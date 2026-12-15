@@ -77,6 +77,7 @@ import type {
   MessageBoxOptions,
 } from "electron";
 import type {
+  DesktopAppSnapSettingsPane,
   DesktopTheme,
   DesktopUpdateActionResult,
   DesktopUpdateState,
@@ -391,7 +392,7 @@ import {
 import { hardenBrowserAnnotationWebviewPreferences } from "./browserAnnotations/webviewSecurity";
 import { LOCAL_HTML_PREVIEW_SCHEME } from "./localHtmlPreviewProtocol";
 import {
-  APP_SNAP_SETTINGS_PANE_URLS,
+  resolveAppSnapSettingsPaneUrl,
   registerAppSnapIpcHandlers,
   sendAppSnapCaptured,
   sendAppSnapError,
@@ -2454,8 +2455,8 @@ function resolveAppSnapHelperPath(): string {
   return Path.resolve(__dirname, "..", ".electron-runtime", "appsnap", "synara-appsnap-helper");
 }
 
-/// The .app bundle that owns this process; the permission guide drags this
-/// bundle into the System Settings privacy lists.
+/// The .app bundle that owns this process, which is the copy the permission
+/// guide asks the user to turn on in the System Settings privacy lists.
 function resolveAppSnapAppBundlePath(): string {
   let directory = Path.dirname(app.getPath("exe"));
   while (directory !== Path.dirname(directory)) {
@@ -2495,6 +2496,16 @@ function sendAppSnapEvent(
   return true;
 }
 
+async function openAppSnapSettingsPane(pane: DesktopAppSnapSettingsPane): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  try {
+    await shell.openExternal(resolveAppSnapSettingsPaneUrl(pane, process.getSystemVersion()));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function initializeDesktopAppSnap(): void {
   if (appSnapManager) return;
   appSnapManager = new DesktopAppSnapManager({
@@ -2505,10 +2516,7 @@ function initializeDesktopAppSnap(): void {
     appDisplayName: APP_DISPLAY_NAME,
     appBundlePath: resolveAppSnapAppBundlePath(),
     shortcutRegistry: globalShortcut,
-    openSettingsPane: (pane) => {
-      const paneUrl = APP_SNAP_SETTINGS_PANE_URLS[pane];
-      if (paneUrl) void shell.openExternal(paneUrl).catch(() => undefined);
-    },
+    openSettingsPane: openAppSnapSettingsPane,
     // Best effort: quit System Settings after a permission setup session lands
     // every grant, so the user is not left staring at a pane they are done with.
     closeSettingsApp: () => {
@@ -6381,14 +6389,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   );
   if (appSnapManager) {
     registerAppSnapIpcHandlers(ipcMain, appSnapManager, {
-      openPermissionSettingsPane: (pane) => {
-        const paneUrl = APP_SNAP_SETTINGS_PANE_URLS[pane];
-        if (!paneUrl) return Promise.resolve(false);
-        return shell
-          .openExternal(paneUrl)
-          .then(() => true)
-          .catch(() => false);
-      },
+      openPermissionSettingsPane: openAppSnapSettingsPane,
       restartApp: () => {
         app.relaunch();
         requestGracefulAppQuit("appsnap-permission-relaunch");
@@ -6574,6 +6575,7 @@ function createWindow(): BrowserWindow {
     process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
   const preloadBootConfig = Buffer.from(
     JSON.stringify({
+      systemVersion: process.platform === "darwin" ? process.getSystemVersion() : undefined,
       windowTranslucency: desktopWindowTranslucency ?? null,
       betaDiagnosticsEnabled: betaDiagnostics !== null,
       hasStorageMigrationSnapshot: FS.existsSync(

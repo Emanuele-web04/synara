@@ -201,6 +201,45 @@ describe("AppSnapSettingsPanel", () => {
     expect(guideUnsubscribe).toHaveBeenCalledOnce();
   });
 
+  it("keeps AppSnap off when the helper cannot verify the running copy", async () => {
+    let finish!: (state: DesktopAppSnapState) => void;
+    const requestPermissions = vi.fn(
+      () =>
+        new Promise<DesktopAppSnapState>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const setEnabled = vi.fn().mockResolvedValue(READY_STATE);
+    setDesktopBridge({
+      appSnap: {
+        getState: async () => ({ ...DENIED_STATE, enabled: false, status: "disabled" }),
+        requestPermissions,
+        setEnabled,
+        onState: () => vi.fn(),
+        onPermissionGuideState: () => vi.fn(),
+      },
+    });
+    const mounted = await render(<AppSnapActivityHarness />);
+    const toggle = mounted.getByLabelText("Enable AppSnap");
+    await expect.element(toggle).toBeEnabled();
+    await toggle.click();
+    await expect.element(toggle).toBeDisabled();
+    finish({
+      ...DENIED_STATE,
+      enabled: false,
+      status: "error",
+      permissionSetupErrorCode: "permission_setup_identity_mismatch",
+      message: "Wrong app copy",
+    });
+    await expect.element(toggle).toBeEnabled();
+    expect(setEnabled).not.toHaveBeenCalled();
+    expect(harness.updateSettings).not.toHaveBeenCalled();
+    requestPermissions.mockResolvedValueOnce(READY_STATE);
+    await toggle.click();
+    await vi.waitFor(() => expect(setEnabled).toHaveBeenCalledExactlyOnceWith(true));
+    await mounted.unmount();
+  });
+
   it("records two keys, checks availability, and saves the shortcut", async () => {
     const checkShortcut = vi.fn().mockResolvedValue({ available: true, reason: null });
     const nextState = {
@@ -267,17 +306,43 @@ describe("AppSnapSettingsPanel", () => {
     await mounted.unmount();
   });
 
+  it("keeps a newer native permission state when the opening read returns late", async () => {
+    let finishRead!: (state: DesktopAppSnapState) => void;
+    const initial = new Promise<DesktopAppSnapState>((resolve) => {
+      finishRead = resolve;
+    });
+    const onState = vi.fn((_listener: (state: DesktopAppSnapState) => void) => vi.fn());
+    setDesktopBridge({
+      appSnap: {
+        getState: () => initial,
+        onState,
+        onPermissionGuideState: () => vi.fn(),
+      },
+    });
+    const mounted = await render(<AppSnapActivityHarness />);
+    await vi.waitFor(() => expect(onState).toHaveBeenCalledOnce());
+    onState.mock.calls[0]![0](READY_STATE);
+    await expect.element(mounted.getByText(/Listening — press/)).toBeVisible();
+    finishRead(DENIED_STATE);
+    await mounted.getByRole("button", { name: "Leave AppSnap" }).click();
+    await mounted.getByRole("button", { name: "Return to AppSnap" }).click();
+    await expect.element(mounted.getByText(/Listening — press/)).toBeVisible();
+    await mounted.unmount();
+  });
+
   it("walks through a denied permission with the guided flow", async () => {
     const pushedStateRef: { current: ((state: DesktopAppSnapState) => void) | null } = {
       current: null,
     };
     const openPermissionSettings = vi.fn().mockResolvedValue(true);
+    const getState = vi.fn().mockResolvedValue(DENIED_STATE);
     const restartApp = vi.fn();
     const showPermissionGuide = vi.fn().mockResolvedValue(undefined);
     const hidePermissionGuide = vi.fn().mockResolvedValue(undefined);
     setDesktopBridge({
+      systemVersion: "27.0.1",
       appSnap: {
-        getState: vi.fn().mockResolvedValue(DENIED_STATE),
+        getState,
         requestPermissions: vi.fn().mockResolvedValue(DENIED_STATE),
         setEnabled: vi.fn().mockResolvedValue(DENIED_STATE),
         checkShortcut: vi.fn().mockResolvedValue({ available: true, reason: null }),
@@ -298,13 +363,21 @@ describe("AppSnapSettingsPanel", () => {
     });
 
     const mounted = await render(<AppSnapActivityHarness />);
-    await expect.element(mounted.getByText("Denied").first()).toBeVisible();
+    await expect.element(mounted.getByText("Denied", { exact: true }).first()).toBeVisible();
 
-    await mounted.getByRole("button", { name: "Grant" }).first().click();
+    await mounted.getByLabelText("Enable AppSnap").click();
     await expect
       .element(mounted.getByRole("button", { name: "Open Input Monitoring settings" }))
       .toBeVisible();
-    expect(mounted.getByText("Find Synara (Dev) in the list and turn on its toggle.")).toBeTruthy();
+    await expect
+      .element(
+        mounted
+          .getByRole("list")
+          .getByText(
+            "Turn Synara (Dev) on in the list. If it’s missing, drag it from the floating guide or press Add and choose it from Applications.",
+          ),
+      )
+      .toBeVisible();
 
     await vi.waitFor(() => {
       expect(openPermissionSettings).toHaveBeenCalledWith("input-monitoring");
@@ -319,7 +392,11 @@ describe("AppSnapSettingsPanel", () => {
     pushedStateRef.current?.({ ...DENIED_STATE, inputMonitoringPermission: "granted" });
     await vi.waitFor(() => {
       expect(harness.toastAdd).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "success", title: "Permission granted" }),
+        expect.objectContaining({
+          type: "success",
+          title: "Permission granted",
+          description: "Input Monitoring is ready for AppSnap.",
+        }),
       );
       expect(hidePermissionGuide).toHaveBeenCalled();
       expect(
@@ -327,6 +404,60 @@ describe("AppSnapSettingsPanel", () => {
       ).not.toBeInTheDocument();
     });
 
+    // The page macOS 15 renamed, granted through the guide: the row and the
+    // step name the page, while the toast that reports the grant names the
+    // grant — "Screen & System Audio Recording is ready" would be a page title
+    // in a sentence about a permission.
+    pushedStateRef.current?.({
+      ...DENIED_STATE,
+      inputMonitoringPermission: "granted",
+      screenRecordingPermission: "denied",
+    });
+    await mounted.getByRole("button", { name: "Grant" }).click();
+    await expect
+      .element(
+        mounted.getByRole("button", { name: "Open Screen & System Audio Recording settings" }),
+      )
+      .toBeVisible();
+    pushedStateRef.current?.({
+      ...DENIED_STATE,
+      inputMonitoringPermission: "granted",
+      screenRecordingPermission: "granted",
+    });
+    await vi.waitFor(() => {
+      expect(harness.toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "success",
+          title: "Permission granted",
+          description: "Screen Recording is ready for AppSnap.",
+        }),
+      );
+    });
+
+    // A recheck can finish after the native guide has already published a grant.
+    getState.mockImplementationOnce(async () => {
+      pushedStateRef.current?.(READY_STATE);
+      return DENIED_STATE;
+    });
+    await mounted.getByRole("button", { name: "Recheck permissions" }).click();
+    await expect
+      .element(mounted.getByRole("button", { name: "Recheck permissions" }))
+      .toBeEnabled();
+    await expect
+      .element(mounted.getByText("Denied", { exact: true }).first())
+      .not.toBeInTheDocument();
+
+    getState.mockResolvedValueOnce({
+      ...DENIED_STATE,
+      status: "error",
+      message: "Helper unavailable",
+    });
+    await mounted.getByRole("button", { name: "Recheck permissions" }).click();
+    await vi.waitFor(() =>
+      expect(harness.toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", description: "Helper unavailable" }),
+      ),
+    );
     await mounted.unmount();
   });
 
@@ -338,6 +469,7 @@ describe("AppSnapSettingsPanel", () => {
     const showPermissionGuide = vi.fn().mockResolvedValue(undefined);
     const hidePermissionGuide = vi.fn().mockResolvedValue(undefined);
     setDesktopBridge({
+      systemVersion: "27.0.1",
       appSnap: {
         getState: vi.fn().mockResolvedValue(DENIED_STATE),
         requestPermissions: vi.fn().mockResolvedValue(DENIED_STATE),
@@ -362,7 +494,7 @@ describe("AppSnapSettingsPanel", () => {
     });
 
     const mounted = await render(<AppSnapActivityHarness />);
-    await expect.element(mounted.getByText("Denied").first()).toBeVisible();
+    await expect.element(mounted.getByText("Denied", { exact: true }).first()).toBeVisible();
 
     await mounted.getByRole("button", { name: "Grant" }).first().click();
     await expect
@@ -374,11 +506,30 @@ describe("AppSnapSettingsPanel", () => {
       expect(showPermissionGuide).toHaveBeenCalledWith("input-monitoring");
     });
 
+    openPermissionSettings.mockResolvedValueOnce(false);
+    await mounted.getByRole("button", { name: "Open Input Monitoring settings" }).click();
+    await vi.waitFor(() =>
+      expect(harness.toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "error",
+          title: expect.stringContaining("Privacy & Security"),
+        }),
+      ),
+    );
     pushedGuideStateRef.current?.("closed");
     await vi.waitFor(async () => {
       expect(hidePermissionGuide).toHaveBeenCalled();
       await expect.element(mounted.getByRole("button", { name: "Grant" }).first()).toBeVisible();
     });
+
+    await mounted.getByRole("button", { name: "Grant" }).first().click();
+    await expect.poll(() => showPermissionGuide.mock.calls.length).toBe(2);
+    await mounted.getByRole("button", { name: "Leave AppSnap" }).click();
+    await mounted.getByRole("button", { name: "Return to AppSnap" }).click();
+    await expect
+      .element(mounted.getByRole("button", { name: "Hide steps" }))
+      .not.toBeInTheDocument();
+    expect(showPermissionGuide).toHaveBeenCalledTimes(2);
 
     await mounted.unmount();
   });

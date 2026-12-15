@@ -4,6 +4,7 @@
 // Depends on: Electron IPC and DesktopAppSnapManager.
 
 import type { IpcMain, WebContents } from "electron";
+import { computerPermissionPaneKey } from "@synara/shared/computerGrants";
 import type {
   DesktopAppSnapCapture,
   DesktopAppSnapErrorEvent,
@@ -19,12 +20,24 @@ import { APPSNAP_IPC_CHANNELS } from "./ipcChannels";
 const MAX_MACOS_WINDOW_ID = 0xffff_ffff;
 const MAX_PERMISSION_KINDS = 8;
 
-export const APP_SNAP_SETTINGS_PANE_URLS: Record<DesktopAppSnapSettingsPane, string> = {
+const APP_SNAP_SETTINGS_PANE_URLS: Record<DesktopAppSnapSettingsPane, string> = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
   "input-monitoring": "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
   "screen-recording":
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
 };
+
+export function resolveAppSnapSettingsPaneUrl(
+  pane: DesktopAppSnapSettingsPane,
+  osVersion: string,
+): string {
+  // On 27.3+, do not use the obsolete Accessibility sub-pane URL for Synara.
+  // Open the parent settings page; the guide names the pane to select.
+  return pane === "accessibility" &&
+    computerPermissionPaneKey("accessibility", osVersion) === "systemAndAppProtectionOverride"
+    ? "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
+    : APP_SNAP_SETTINGS_PANE_URLS[pane];
+}
 
 export interface AppSnapIpcHandlerOptions {
   openPermissionSettingsPane: (pane: DesktopAppSnapSettingsPane) => Promise<boolean>;
@@ -37,15 +50,15 @@ function parseSettingsPane(value: unknown): DesktopAppSnapSettingsPane | null {
     : null;
 }
 
-function parsePermissionKinds(value: unknown): DesktopAppSnapPermissionKind[] | null {
-  if (value === undefined || value === null) return null;
+function parsePermissionKinds(value: unknown): DesktopAppSnapPermissionKind[] | undefined {
+  if (value === undefined) return;
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_PERMISSION_KINDS) {
-    return null;
+    throw new Error("Invalid AppSnap permission list.");
   }
   const kinds = new Set<DesktopAppSnapPermissionKind>();
   for (const entry of value) {
     if (entry !== "accessibility" && entry !== "inputMonitoring" && entry !== "screenRecording") {
-      return null;
+      throw new Error("Invalid AppSnap permission list.");
     }
     kinds.add(entry);
   }
@@ -99,7 +112,8 @@ export function registerAppSnapIpcHandlers(
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.getState);
   ipcMain.handle(APPSNAP_IPC_CHANNELS.getState, async (_event, permissions: unknown) =>
-    manager.refreshState(parsePermissionKinds(permissions) ?? undefined),
+    // Explicit checks after returning from Settings must see immediate revocations.
+    manager.refreshState(parsePermissionKinds(permissions), { force: true }),
   );
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.setEnabled);
@@ -119,7 +133,7 @@ export function registerAppSnapIpcHandlers(
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.requestPermissions);
   ipcMain.handle(APPSNAP_IPC_CHANNELS.requestPermissions, async (_event, permissions: unknown) =>
-    manager.requestPermissions(parsePermissionKinds(permissions) ?? undefined),
+    manager.requestPermissions(parsePermissionKinds(permissions)),
   );
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.startPermissionSetup);
@@ -128,7 +142,7 @@ export function registerAppSnapIpcHandlers(
     async (_event, permissions: unknown) => {
       const kinds = parsePermissionKinds(permissions);
       if (!kinds) throw new Error("Permission setup requires at least one grant.");
-      return manager.startPermissionSetup(kinds);
+      return manager.startPermissionSetup(kinds, { throwOnFailure: true });
     },
   );
 
@@ -183,6 +197,6 @@ export function registerAppSnapIpcHandlers(
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.hidePermissionGuide);
   ipcMain.handle(APPSNAP_IPC_CHANNELS.hidePermissionGuide, async () => {
-    manager.hidePermissionGuide();
+    manager.hideInlinePermissionGuide();
   });
 }

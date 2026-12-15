@@ -160,16 +160,10 @@ do {
             )
             let parentProcessMonitor = ParentProcessMonitor()
             parentProcessMonitor.start()
-            coach.present(
-                onGranted: {
-                    emitter.emitPermissionGuide(state: "granted")
-                    exit(0)
-                },
-                onDismissed: {
-                    emitter.emitPermissionGuide(state: "closed")
-                    exit(0)
-                }
-            )
+            coach.present {
+                emitter.emitPermissionGuide(state: "closed")
+                exit(0)
+            }
             return (coach, parentProcessMonitor)
         }
 
@@ -183,11 +177,7 @@ do {
             let line = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard line == "close" else { return }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    coach.dismissFromEscape()
-                }
-            }
+            Task { @MainActor in coach.dismiss() }
         }
 
         // NSApplication.run() is what pumps NSEvents; a bare RunLoop.main.run()

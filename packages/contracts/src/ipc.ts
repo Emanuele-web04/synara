@@ -1138,6 +1138,8 @@ export interface DesktopBridge {
     revealApp: () => Promise<boolean>;
   };
   getWsUrl: () => string | null;
+  /** `process.getSystemVersion()` ("27.0.1"); a renderer's user agent is frozen at 10.15.7. */
+  systemVersion?: string;
   /** Resolves once the desktop has seen its backend become ready, or stop trying. */
   whenBackendReady?: () => Promise<void>;
   remoteResourceUrl?: (hostId: string, reference: RemoteResourceReference) => string | null;
@@ -1296,10 +1298,8 @@ export interface DesktopBridge {
       permissions?: readonly DesktopAppSnapPermissionKind[],
     ) => Promise<DesktopAppSnapState>;
     /**
-     * Reads current grants without prompting, then walks the floating permission
-     * coach through each pane still missing a grant — opening its System
-     * Settings page and raising that pane's prompt as each step begins, so macOS
-     * never shows several permission dialogs at once.
+     * Opens Settings for each missing grant without raising permission prompts.
+     * Rejects if the helper cannot verify the running app or read its permissions.
      */
     startPermissionSetup: (
       permissions: readonly DesktopAppSnapPermissionKind[],

@@ -18,6 +18,7 @@ import {
 } from "@synara/contracts";
 import {
   COMPUTER_PERMISSION_KINDS,
+  computerPermissionPaneMessageKey,
   computerPermissionSetupMessage,
   missingComputerAppSnapPermissions,
 } from "@synara/shared/computerGrants";
@@ -26,7 +27,7 @@ import {
   readLocalComputerPermissionBridge,
 } from "~/lib/computerProvisioning";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   DEFAULT_AGENT_CURSOR_COLOR_MODE,
@@ -35,7 +36,7 @@ import {
   type AppSettingsBinding,
   type ComputerPreviewSize,
 } from "~/appSettings";
-import type { DesktopAppSnapSettingsPane, DesktopAppSnapState } from "@synara/contracts";
+import type { DesktopAppSnapState } from "@synara/contracts";
 import {
   computerReconnectsNote,
   computerStatusNeedsSetup,
@@ -51,7 +52,7 @@ import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
 import {
   AppSnapPermissionSection,
   COMPUTER_PERMISSION_PANES,
-  useAppSnapPermissionGuideBridge,
+  useAppSnapPermissionGuide,
 } from "./AppSnapPermissionSection";
 import {
   COMPUTER_STATUS_VISIBLE_REFETCH_INTERVAL_MS,
@@ -203,13 +204,14 @@ function LocalComputerSettingsPanel({
 
   const status = statusQuery.data;
   const [appSnapState, setAppSnapState] = useState<DesktopAppSnapState | null>(null);
-  const [guidePane, setGuidePane] = useState<DesktopAppSnapSettingsPane | null>(null);
+  const [guidePane, setGuidePane] = useAppSnapPermissionGuide(active);
   // Advanced is details, not a default: the surface opens calm and stays that
   // way until the user asks for permissions, grants, and abilities.
   const [advancedOpen, setAdvancedOpen] = useState(false);
   // The native permission surface is the AppSnap helper: the same coach that
   // AppSnap's own settings drive, asked about the computer-use grant set.
   const localPermissionBridge = readLocalComputerPermissionBridge();
+  const osVersion = localPermissionBridge ? window.desktopBridge?.systemVersion : undefined;
   const hasNativePermissionSetup =
     localPermissionBridge !== null && computerPermissionSetupSupported(appSnapState);
   const nativePermissionSetupError =
@@ -219,39 +221,29 @@ function LocalComputerSettingsPanel({
   // Returning from System Settings must re-pull both the server status and the
   // native grant snapshot — the toggle the user just flipped lives in the
   // second one.
-  const refreshPermissionState = useCallback(() => {
-    const bridge = readLocalComputerPermissionBridge();
-    if (!bridge) return;
-    void bridge
-      .getState(COMPUTER_PERMISSION_KINDS)
-      .then((next) => setAppSnapState(next))
-      .catch(() => undefined);
-  }, []);
+  // getState publishes changes through onState. A delayed reply must not
+  // overwrite a newer push from the guide.
+  function refreshPermissionState() {
+    return readLocalComputerPermissionBridge()?.getState(COMPUTER_PERMISSION_KINDS);
+  }
   useRefreshOnWindowReturn(() => {
     void statusQuery.refetch({ cancelRefetch: false });
-    refreshPermissionState();
+    return refreshPermissionState();
   }, active);
-
-  // Panel-level on purpose: hooks above the `!active` return stay mounted while
-  // the surface is hidden, so a dismissed coach still clears the remembered
-  // pane instead of resurrecting the guide on return.
-  useAppSnapPermissionGuideBridge({
-    permissionKinds: COMPUTER_PERMISSION_KINDS,
-    onStateChange: setAppSnapState,
-    onGuidePaneChange: setGuidePane,
-  });
 
   useEffect(() => {
     const bridge = readLocalComputerPermissionBridge();
     if (!bridge || !active) return;
     let disposed = false;
+    let receivedPush = false;
     const unsubscribe = bridge.onState((state) => {
+      receivedPush = true;
       if (!disposed) setAppSnapState(state);
     });
     void bridge
       .getState(COMPUTER_PERMISSION_KINDS)
       .then((next) => {
-        if (!disposed) setAppSnapState(next);
+        if (!disposed && !receivedPush) setAppSnapState(next);
       })
       .catch(() => undefined);
     return () => {
@@ -268,12 +260,12 @@ function LocalComputerSettingsPanel({
     hasNativePermissionSetup && appSnapState
       ? missingComputerAppSnapPermissions(appSnapState)
       : EMPTY_PERMISSIONS;
+  const reported = status?.availability;
+  const permissionReport = reported?.kind === "permission-required" ? reported : undefined;
   const missingPermissions =
     nativeMissingPermissions.length > 0
       ? nativeMissingPermissions
-      : status?.availability.kind === "permission-required"
-        ? status.availability.missing
-        : EMPTY_PERMISSIONS;
+      : (permissionReport?.missing ?? EMPTY_PERMISSIONS);
   // macOS itself says every grant is in place. This is what lets an idle
   // backend, which has checked nothing since launch, still show as ready.
   const grantsConfirmed =
@@ -281,17 +273,24 @@ function LocalComputerSettingsPanel({
     appSnapState !== null &&
     nativePermissionSetupError === null &&
     nativeMissingPermissions.length === 0;
-  // Idle status is intentionally side-effect-free. Fresh local grant evidence
-  // can reveal setup needs without starting Computer or its input listener.
+  // The driver may still report the previous grant set or generic pane names.
+  // Keep its build identity for recovery advice, but use the local Mac's current grants.
+  const buildSignature = permissionReport?.buildSignature ?? "unknown";
   const availability =
-    nativeMissingPermissions.length > 0 && status?.availability.kind === "available"
+    nativeMissingPermissions.length > 0 && (reported?.kind === "available" || permissionReport)
       ? {
+          ...permissionReport,
           kind: "permission-required" as const,
           missing: nativeMissingPermissions,
-          buildSignature: "unknown" as const,
-          message: computerPermissionSetupMessage(nativeMissingPermissions, "unknown"),
+          buildSignature,
+          message: computerPermissionSetupMessage(
+            nativeMissingPermissions,
+            buildSignature,
+            permissionReport?.bundleId,
+            osVersion,
+          ),
         }
-      : status?.availability;
+      : reported;
   // The same provision the chat's setup card runs, through the same hook: one
   // call in flight at a time whichever surface started it, and one account of
   // what happened. This surface keeps that account inline rather than as a
@@ -309,7 +308,7 @@ function LocalComputerSettingsPanel({
             ? statusQuery.error.message
             : t("settings:theServerCouldNotBeReached"),
       }
-    : resolveComputerAvailabilityView(availability, status?.health, grantsConfirmed);
+    : resolveComputerAvailabilityView(availability, status?.health, grantsConfirmed, osVersion);
   const backend =
     status?.availability.kind === "available" ? (status.availability.backend ?? null) : null;
   const health = status?.health;
@@ -344,7 +343,8 @@ function LocalComputerSettingsPanel({
    * entirely green while every screenshot fails.
    */
   const captureUnavailable = health?.captureAvailable === false;
-  const captureBlocked = captureUnavailable && health?.status === "connected";
+  const captureBlocked =
+    availability?.kind === "available" && captureUnavailable && health?.status === "connected";
   const localPlatformUnsupported =
     localPermissionBridge !== null && appSnapState !== null && appSnapState.platform !== "macos";
   // Shared with the chat's setup card, which asks the same question of the same
@@ -375,11 +375,14 @@ function LocalComputerSettingsPanel({
     : captureBlocked
       ? t("settings:screenCaptureIsNotAllowedYet")
       : availabilityView.title;
+  const capturePageKey = computerPermissionPaneMessageKey("screenRecording", osVersion);
   const attentionDescription =
     nativePermissionSetupError ??
     (captureBlocked
-      ? backend === COMPUTER_MAC_BACKEND
-        ? t("settings:theAgentCanActOnTheDesktopButCannot2")
+      ? backend === COMPUTER_MAC_BACKEND || (backend === "cua" && hasNativePermissionSetup)
+        ? capturePageKey
+          ? t("settings:theAgentCanActOnTheDesktopButCannot2", { value0: t(capturePageKey) })
+          : t("settings:theAgentCanActOnTheDesktopButCannot3")
         : t("settings:theAgentCanActOnTheDesktopButCannot")
       : availabilityView.description);
   const attentionTone = cn(
@@ -406,7 +409,7 @@ function LocalComputerSettingsPanel({
         disabled={statusQuery.isFetching}
         onClick={() => {
           void statusQuery.refetch();
-          refreshPermissionState();
+          void refreshPermissionState()?.catch(() => undefined);
         }}
       >
         {statusQuery.isFetching ? t("settings:checking") : t("settings:checkAgain")}
@@ -576,7 +579,10 @@ function LocalComputerSettingsPanel({
             size="xs"
             variant="ghost"
             aria-expanded={advancedOpen}
-            onClick={() => setAdvancedOpen((open) => !open)}
+            onClick={() => {
+              if (advancedOpen) setGuidePane(null);
+              setAdvancedOpen(!advancedOpen);
+            }}
           >
             <DisclosureChevron open={advancedOpen} />
             {advancedOpen ? t("chat:hide") : t("chat:show")}
@@ -593,10 +599,8 @@ function LocalComputerSettingsPanel({
               // panel's one check action.
               <AppSnapPermissionSection
                 panes={COMPUTER_PERMISSION_PANES}
-                permissionKinds={COMPUTER_PERMISSION_KINDS}
                 feature="Computer control"
                 state={appSnapState}
-                onStateChange={setAppSnapState}
                 guidePane={guidePane}
                 onGuidePaneChange={setGuidePane}
                 showRecheck={false}

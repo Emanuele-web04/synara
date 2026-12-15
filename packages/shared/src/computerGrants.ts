@@ -14,11 +14,12 @@ import type {
   ComputerBuildSignature,
   ComputerPermission,
   DesktopAppSnapPermissionKind,
+  DesktopAppSnapSettingsPane,
   DesktopAppSnapState,
 } from "@synara/contracts";
 
 /**
- * Fixed setup order, shared with the native permission guide.
+ * Display order. The native setup checks Input Monitoring before Screen Recording.
  */
 export const COMPUTER_PERMISSIONS: readonly ComputerPermission[] = [
   "accessibility",
@@ -76,12 +77,88 @@ export function computerGrantsBlockControl(permissions: readonly ComputerPermiss
   return COMPUTER_BLOCKING_PERMISSIONS.some((permission) => permissions.includes(permission));
 }
 
-/** Exactly what System Settings › Privacy & Security calls each grant. */
-export const COMPUTER_PERMISSION_LABELS: Readonly<Record<ComputerPermission, string>> = {
+export type ComputerPermissionPaneKey = keyof typeof COMPUTER_PERMISSION_PAGE_LABELS;
+
+const COMPUTER_PERMISSION_PAGE_LABELS = {
   accessibility: "Accessibility",
+  deviceControlAndDataAccess: "Device Control and Data Access",
+  systemAndAppProtectionOverride: "System & App Protection Override",
   screenRecording: "Screen Recording",
+  screenAndSystemAudioRecording: "Screen & System Audio Recording",
   inputMonitoring: "Input Monitoring",
 };
+
+// Electron supplies the system version. Chromium reports a frozen 10.15.7.
+function macOsVersion(version: string | null | undefined): { major: number; minor: number } | null {
+  const match = /^(\d+)(?:\.(\d+))?(?:\.\d+)*$/.exec(version?.trim() ?? "");
+  if (!match) return null;
+  const major = Number.parseInt(match[1]!, 10);
+  const minor = Number.parseInt(match[2] ?? "0", 10);
+  if (!Number.isSafeInteger(major) || major < 11 || !Number.isSafeInteger(minor)) return null;
+  return { major, minor };
+}
+
+/** Unknown versions fall back to grant names. */
+export function computerPermissionPaneKey(
+  permission: ComputerPermission,
+  osVersion?: string | null,
+): ComputerPermissionPaneKey | null {
+  const version = macOsVersion(osVersion);
+  if (!version) return null;
+  switch (permission) {
+    case "accessibility":
+      // From 27.3, Accessibility is for assistive technology. Apple DTS directs
+      // other products using these facilities to System & App Protection Override:
+      // https://developer.apple.com/forums/thread/857997
+      if (version.major > 27 || (version.major === 27 && version.minor >= 3)) {
+        return "systemAndAppProtectionOverride";
+      }
+      return version.major === 27 ? "deviceControlAndDataAccess" : "accessibility";
+    case "screenRecording":
+      // Later Sonoma releases already show the combined pane. Avoid guessing
+      // the title on earlier 14.x releases.
+      if (version.major === 14 && version.minor < 4) return null;
+      return version.major >= 14 ? "screenAndSystemAudioRecording" : "screenRecording";
+    case "inputMonitoring":
+      return "inputMonitoring";
+  }
+}
+
+/** The `settings:` message a page's name is translated by, or null when the macOS is unknown. */
+export function computerPermissionPaneMessageKey(
+  permission: ComputerPermission,
+  osVersion?: string | null,
+): string | null {
+  const paneKey = computerPermissionPaneKey(permission, osVersion);
+  return paneKey ? `settings:${paneKey}` : null;
+}
+
+const PERMISSION_FOR_PANE = {
+  accessibility: "accessibility",
+  "input-monitoring": "inputMonitoring",
+  "screen-recording": "screenRecording",
+} satisfies Record<DesktopAppSnapSettingsPane, ComputerPermission>;
+
+export function computerPermissionForPane(pane: DesktopAppSnapSettingsPane): ComputerPermission {
+  return PERMISSION_FOR_PANE[pane];
+}
+
+export function computerPermissionGrantMessageKey(
+  pane: DesktopAppSnapSettingsPane,
+  osVersion?: string | null,
+): string {
+  return `settings:${computerPermissionGrantKey(computerPermissionForPane(pane), osVersion)}`;
+}
+
+// Accessibility follows its renamed pane. The other grants keep their original names.
+function computerPermissionGrantKey(
+  permission: ComputerPermission,
+  osVersion?: string | null,
+): ComputerPermissionPaneKey {
+  return permission === "accessibility"
+    ? (computerPermissionPaneKey(permission, osVersion) ?? permission)
+    : permission;
+}
 
 /**
  * The service name `tccutil` files each grant under, which is not the label:
@@ -106,42 +183,50 @@ export function sortComputerPermissions(
   return COMPUTER_PERMISSIONS.filter((permission) => permissions.includes(permission));
 }
 
-/** "Accessibility", or "Accessibility and Screen Recording". */
-export function listComputerPermissions(permissions: readonly ComputerPermission[]): string {
-  const labels = sortComputerPermissions(permissions).map(
-    (permission) => COMPUTER_PERMISSION_LABELS[permission],
+/**
+ * "Accessibility", or "Accessibility and Screen Recording" — the grants as this
+ * macOS names them, for prose about the grant itself. Copy that names a page
+ * uses the version-specific page name when available.
+ */
+export function listComputerPermissions(
+  permissions: readonly ComputerPermission[],
+  osVersion?: string | null,
+): string {
+  return joinLabels(
+    sortComputerPermissions(permissions).map(
+      (permission) =>
+        COMPUTER_PERMISSION_PAGE_LABELS[computerPermissionGrantKey(permission, osVersion)],
+    ),
   );
+}
+
+/**
+ * "Device Control and Data Access", or "Screen & System Audio Recording and
+ * Input Monitoring" — the pages the grants are listed on, for copy that sends
+ * the reader to a page. Null when the macOS is unknown: no page name is true
+ * on every supported version, so the caller names the grant instead.
+ */
+export function listComputerPermissionPages(
+  permissions: readonly ComputerPermission[],
+  osVersion?: string | null,
+): string | null {
+  const names: string[] = [];
+  for (const permission of sortComputerPermissions(permissions)) {
+    const paneKey = computerPermissionPaneKey(permission, osVersion);
+    if (!paneKey) return null;
+    names.push(COMPUTER_PERMISSION_PAGE_LABELS[paneKey]);
+  }
+  return joinLabels(names);
+}
+
+function joinLabels(labels: readonly string[]): string {
   if (labels.length === 0) return "";
   if (labels.length === 1) return labels[0]!;
   return `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
 }
 
-/**
- * What to tell a user whose System Settings already shows Synara switched on
- * while the helper still reports the grant missing — or null when that cannot be
- * what happened.
- *
- * macOS pins an ad-hoc signature's grant to the binary's cdhash, so a local
- * rebuild invalidates it without changing anything the user can see. A
- * Developer ID signature keys on identifier plus team and survives rebuilds, so
- * this advice would be a red herring on a release build and is withheld there.
- * The grant is filed against the app, not the helper bundle it spawns, which is
- * why the reset names the app's identifier.
- *
- * The application does not reset grants automatically. The user can remove
- * and re-add this specific build in System Settings, or reset its own bundle
- * explicitly when the responsible identity is known.
- *
- * `bundleId` is the *responsible* app's identifier — the Synara the grant is
- * actually filed against, which `.dev` and `.canary` builds do not share with a
- * released one. It is optional because nothing can derive it: a server started
- * outside the desktop shell has no app behind it, and the desktop tells the
- * backend which flavor it is through
- * `SYNARA_DESKTOP_BUNDLE_ID_ENV`. When it is unknown the whole `tccutil`
- * sentence is withheld rather than printed with a guess, because the guess a
- * user would paste into Terminal resets a *different* Synara's grants — the one
- * they have installed — and leaves this one exactly as broken as before.
- */
+// A local rebuild can invalidate ad-hoc grants. Only offer targeted reset
+// commands for a known app identifier, never a helper or assumed flavor.
 export function computerStaleGrantAdvice(
   permissions: readonly ComputerPermission[],
   buildSignature: ComputerBuildSignature,
@@ -155,7 +240,8 @@ export function computerStaleGrantAdvice(
     "an earlier build. Remove this app from the permission list, add the current build again, " +
     "then fully quit and reopen it.";
   const responsibleBundleId = bundleId?.trim();
-  if (!responsibleBundleId) return base;
+  if (!responsibleBundleId || !/^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/u.test(responsibleBundleId))
+    return base;
   const commands = sorted
     .map((permission) => `tccutil reset ${TCC_SERVICE_NAMES[permission]} ${responsibleBundleId}`)
     .join(", then ");
@@ -170,11 +256,18 @@ export function computerPermissionSetupMessage(
   permissions: readonly ComputerPermission[],
   buildSignature: ComputerBuildSignature,
   bundleId?: string | undefined,
+  osVersion?: string | null,
 ): string {
-  const labels = listComputerPermissions(permissions);
+  // Name the page when the caller knows the reader's macOS, and the grant when
+  // it does not: a page name from the wrong version sends the reader hunting
+  // for one that is not there, while a grant name is true on every version.
+  // Either way no sub-path, because pages are renamed between minors.
+  const labels =
+    listComputerPermissionPages(permissions, osVersion) ??
+    listComputerPermissions(permissions, osVersion);
   const base =
     labels.length > 0
-      ? `Synara needs ${labels} to control this Mac. Turn Synara on in System Settings › Privacy & Security › ${labels}, then try again.`
+      ? `Synara needs ${labels} to control this Mac. Turn Synara on in System Settings › Privacy & Security, then try again.`
       : "Synara needs a macOS privacy permission to control this Mac. Grant it in System Settings › Privacy & Security, then try again.";
   const advice = computerStaleGrantAdvice(permissions, buildSignature, bundleId);
   return advice ? `${base} ${advice}` : base;

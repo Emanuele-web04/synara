@@ -1,87 +1,36 @@
 import AppKit
-import ApplicationServices
 
-/// Synara permission coach: draggable app chip next to System Settings.
-/// Drag follows zats/permiso's AppDragSourceView. Panel moves by background;
-/// the chip opts out so dragging it never moves the coach.
-
-final class AppDragView: NSView, NSPasteboardItemDataProvider, NSDraggingSource {
-    private let dragURL: URL
-    private let titleField: NSTextField
-    private let iconView = NSImageView()
-    private let gripView = NSImageView()
-    init(frame frameRect: NSRect, appName: String, appPath: String, toolTipText: String) {
-        dragURL = URL(fileURLWithPath: appPath)
-        titleField = NSTextField(labelWithString: appName)
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.cornerRadius = 8
-        layer?.cornerCurve = .continuous
-        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        layer?.borderColor = NSColor.separatorColor.cgColor
-        layer?.borderWidth = 0.5
-        gripView.image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: nil)
-        gripView.contentTintColor = .tertiaryLabelColor
-        gripView.imageScaling = .scaleProportionallyUpOrDown
-        addSubview(gripView)
-        if let icon = NSWorkspace.shared.icon(forFile: appPath) as NSImage?,
-           !icon.isTemplate, icon.size.width > 1 {
-            iconView.image = icon
-        } else if let symbol = NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil) {
-            iconView.image = symbol
-            iconView.contentTintColor = .labelColor
-        }
-        iconView.imageScaling = .scaleProportionallyUpOrDown
-        addSubview(iconView)
-        titleField.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        titleField.textColor = .labelColor
-        titleField.alignment = .left
-        addSubview(titleField)
-        toolTip = toolTipText
+/// Use the running bundle itself as the file pasteboard writer.
+private final class AppDragView: NSButton, NSDraggingSource {
+    let url: NSURL
+    init(appName: String, path: String) {
+        url = NSURL(fileURLWithPath: path)
+        super.init(frame: .zero)
+        title = appName
+        image = NSWorkspace.shared.icon(forFile: path)
+        image?.size = NSSize(width: 20, height: 20)
+        imagePosition = .imageLeading
+        bezelStyle = .regularSquare
+        isBordered = true
+        setAccessibilityLabel("Drag \(appName) into the permission list")
     }
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func viewDidChangeEffectiveAppearance() {
-        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        layer?.borderColor = NSColor.separatorColor.cgColor
-    }
-    override func layout() {
-        super.layout()
-        let icon: CGFloat = 16, inset: CGFloat = 8, gap: CGFloat = 4
-        gripView.frame = NSRect(x: inset, y: (bounds.height - 12) / 2, width: 12, height: 12)
-        let iconX = inset + 14 + gap
-        iconView.frame = NSRect(x: iconX, y: (bounds.height - icon) / 2, width: icon, height: icon)
-        let titleX = iconX + icon + gap
-        titleField.frame = NSRect(x: titleX, y: (bounds.height - 20) / 2, width: max(0, bounds.width - titleX - inset), height: 20)
-    }
+    required init?(coder: NSCoder) { fatalError() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard bounds.contains(point) else { return nil }
-        return self
-    }
     override func mouseDown(with event: NSEvent) {
-        let item = NSPasteboardItem()
-        item.setDataProvider(self, forTypes: [.fileURL])
-        let fileItem = NSDraggingItem(pasteboardWriter: item)
-        fileItem.setDraggingFrame(bounds, contents: dragImage())
-        let session = beginDraggingSession(with: [fileItem], event: event, source: self)
-        session.animatesToStartingPositionsOnCancelOrFail = true
+        let item = NSDraggingItem(pasteboardWriter: url)
+        guard let snapshot = bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        cacheDisplay(in: bounds, to: snapshot)
+        let preview = NSImage(size: bounds.size)
+        preview.addRepresentation(snapshot)
+        item.setDraggingFrame(bounds, contents: preview)
+        beginDraggingSession(with: [item], event: event, source: self)
     }
-    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        guard type == .fileURL else { return }
-        item.setData(dragURL.dataRepresentation, forType: .fileURL)
-    }
-    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) { isHidden = true }
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { isHidden = false }
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
-    private func dragImage() -> NSImage {
-        let image = NSImage(size: bounds.size)
-        image.lockFocus()
-        displayIgnoringOpacity(bounds, in: NSGraphicsContext.current!)
-        image.unlockFocus()
-        return image
-    }
+}
+
+private final class GuideCard: NSVisualEffectView {
+    override var isFlipped: Bool { true }
 }
 
 @MainActor
@@ -89,193 +38,151 @@ final class GrantCoach: NSObject {
     private let appName: String
     private let appPath: String
     private let pane: String
-    private var isPresented = false
-    private var settingsOpen = false
     private var panel: NSPanel?
-    private var grantTimer: Timer?
     private var followTimer: Timer?
     private var escapeMonitor: Any?
-    private var onGranted: (() -> Void)?
     private var onDismissed: (() -> Void)?
     private var lastFollow = CGRect.null
     init(appName: String, appPath: String, pane: String) {
         self.appName = appName
-        self.appPath = appPath
         self.pane = pane
+        self.appPath = appPath
         super.init()
     }
-    private var paneTitle: String {
-        switch pane {
-        case "accessibility": "Accessibility"
-        case "input-monitoring": "Input Monitoring"
-        default: "Screen Recording"
-        }
-    }
-    private var headline: String {
-        "Drop \(appName) on the list above."
-    }
-    func present(onGranted: @escaping () -> Void, onDismissed: (() -> Void)? = nil) {
-        self.onGranted = onGranted
+    func present(onDismissed: @escaping () -> Void) {
         self.onDismissed = onDismissed
-        if panel == nil { build() }
-        isPresented = true
-        settingsOpen = false
-        lastFollow = .null
-        installEscapeMonitor()
+        build()
         follow()
-        grantTimer?.invalidate()
-        grantTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkGranted() }
-        }
-        followTimer?.invalidate()
-        followTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        followTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.follow() }
         }
-    }
-    func dismiss() {
-        guard isPresented else { return }
-        isPresented = false
-        settingsOpen = false
-        grantTimer?.invalidate()
-        grantTimer = nil
-        followTimer?.invalidate()
-        followTimer = nil
-        removeEscapeMonitor()
-        panel?.orderOut(nil)
-    }
-    func dismissFromEscape() {
-        guard isPresented else { return }
-        dismiss()
-        onDismissed?()
-    }
-    @objc private func closeGuide() {
-        dismissFromEscape()
-    }
-    private func installEscapeMonitor() {
-        guard escapeMonitor == nil else { return }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let strongSelf = self else { return event }
-            if event.keyCode == 53 {
-                Task { @MainActor in strongSelf.dismissFromEscape() }
-                return nil
-            }
-            return event
+            guard event.keyCode == 53, let self else { return event }
+            Task { @MainActor in self.dismiss() }
+            return nil
         }
     }
-    private func removeEscapeMonitor() {
-        if let monitor = escapeMonitor {
-            NSEvent.removeMonitor(monitor)
-            escapeMonitor = nil
-        }
+
+    @objc func dismiss() {
+        guard let onDismissed else { return }
+        self.onDismissed = nil
+        followTimer?.invalidate()
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        panel?.orderOut(nil)
+        onDismissed()
     }
-    private func checkGranted() {
-        let granted: Bool
-        switch pane {
-        case "accessibility": granted = AXIsProcessTrusted()
-        case "input-monitoring": granted = CGPreflightListenEventAccess()
-        default: granted = CGPreflightScreenCaptureAccess()
-        }
-        if granted {
-            onGranted?()
-            dismiss()
-        }
-    }
+
     private func build() {
-        let width: CGFloat = 360, pad: CGFloat = 16, gap: CGFloat = 12, row: CGFloat = 20, chipHeight: CGFloat = 36
-        let height = pad + row + gap + chipHeight + pad
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let modern = (version.majorVersion, version.minorVersion) >= (27, 3)
+        let width: CGFloat = 360, pad: CGFloat = 16
+        let contentWidth = width - 2 * pad
+        let card = GuideCard()
+        card.material = .popover
+        card.state = .active
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 16
+        card.layer?.cornerCurve = .continuous
+        card.layer?.masksToBounds = true
+        var y = pad
+        func row(_ symbol: String, _ text: String, heading: Bool = false) {
+            let label = NSTextField(wrappingLabelWithString: text)
+            label.font = .systemFont(ofSize: 13, weight: heading ? .semibold : .regular)
+            let w = contentWidth - 28 - (heading ? 24 : 0)
+            label.preferredMaxLayoutWidth = w
+            let h = max(20, ceil(label.intrinsicContentSize.height))
+            label.frame = NSRect(x: pad + 26, y: y, width: w, height: h)
+            card.addSubview(label)
+            let icon = NSImageView(frame: NSRect(x: pad, y: y + 1, width: 18, height: 18))
+            icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            icon.contentTintColor = heading ? .labelColor : .controlAccentColor
+            icon.imageScaling = .scaleProportionallyUpOrDown
+            card.addSubview(icon)
+            y += h + 10
+        }
+        if modern {
+            switch pane {
+            case "accessibility":
+                row("gearshape", "Allow app control", heading: true)
+                row("lock.shield", "In Privacy & Security, open System & App Protection Override.")
+            case "input-monitoring":
+                row("gearshape", "Input Monitoring", heading: true)
+            default:
+                row("gearshape", "Screen & System Audio Recording", heading: true)
+            }
+            row("plus.circle", "Turn on \(appName). If it’s missing, click + and select \(appName) in Applications.")
+            if pane == "accessibility" {
+                row("app.badge.checkmark", "If prompted, click Choose Apps. Select only the apps \(appName) should control.")
+            }
+            row("checkmark.shield", "Authenticate if prompted. Restart \(appName) if macOS asks.")
+        } else {
+            row("arrow.up", "Drag \(appName) into the list, then turn it on.", heading: true)
+            let chip = AppDragView(appName: appName, path: appPath)
+            chip.frame = NSRect(x: pad, y: y, width: contentWidth, height: 36)
+            card.addSubview(chip)
+            y += 46
+        }
+        let height = y - 10 + pad
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.hidesOnDeactivate = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .stationary]
         panel.isMovableByWindowBackground = true
-        let card = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 12
-        card.layer?.cornerCurve = .continuous
-        card.layer?.borderWidth = 0.5
-        card.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        card.layer?.borderColor = NSColor.separatorColor.cgColor
         panel.contentView = card
-        let arrowY = height - pad - row
-        let arrow = NSImageView(frame: NSRect(x: pad, y: arrowY, width: row, height: row))
-        arrow.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil)
-        arrow.contentTintColor = .controlAccentColor
-        arrow.imageScaling = .scaleProportionallyUpOrDown
-        card.addSubview(arrow)
-        let title = NSTextField(labelWithString: headline)
-        title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        title.textColor = .labelColor
-        title.lineBreakMode = .byTruncatingTail
-        title.frame = NSRect(x: pad + row + 8, y: arrowY, width: width - pad * 2 - row * 2 - 16, height: row)
-        card.addSubview(title)
-        // A direct close action also works before keyboard-monitoring permission
-        // is granted, while System Settings keeps the keyboard focus.
-        let closeButton = NSButton(title: "", target: self, action: #selector(closeGuide))
-        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
-        closeButton.frame = NSRect(x: width - pad - row, y: arrowY, width: row, height: row)
-        closeButton.isBordered = false
-        closeButton.refusesFirstResponder = true
-        closeButton.imagePosition = .imageOnly
-        closeButton.contentTintColor = .secondaryLabelColor
-        closeButton.toolTip = "Close permission guide"
-        closeButton.setAccessibilityLabel("Close permission guide")
-        card.addSubview(closeButton)
-        let chip = AppDragView(frame: NSRect(x: pad, y: pad, width: width - pad * 2, height: chipHeight),
-                               appName: appName, appPath: appPath,
-                               toolTipText: "Drag \(appName) onto the \(paneTitle) list")
-        card.addSubview(chip)
+        let close = NSButton(title: "", target: self, action: #selector(dismiss))
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
+        close.setAccessibilityLabel("Close permission guide")
+        close.frame = NSRect(x: width - pad - 20, y: pad, width: 20, height: 20)
+        close.isBordered = false
+        close.contentTintColor = .secondaryLabelColor
+        card.addSubview(close)
+        panel.setAccessibilityLabel("\(appName) permission guide")
         self.panel = panel
     }
     private func follow() {
-        guard isPresented, let panel else { return }
+        guard onDismissed != nil, let panel else { return }
+        // A status-level panel must not float over another app or Space.
         guard let settings = settingsCocoaFrame() else {
-            // System Settings is closed: hide the coach instead of parking it
-            // mid-screen. The session survives; reopening Settings (or pressing
-            // Grant again) brings the coach back.
-            if settingsOpen {
-                settingsOpen = false
-                panel.orderOut(nil)
-            }
+            if panel.isVisible { panel.orderOut(nil) }
+            lastFollow = .null
             return
         }
-        let size = panel.frame.size
-        let next = attachedFrame(settings: settings, size: size)
-        if !settingsOpen {
-            settingsOpen = true
-            panel.orderFrontRegardless()
-        }
-        if !lastFollow.isNull {
-            if abs(next.midX - lastFollow.midX) < 3, abs(next.midY - lastFollow.midY) < 3 { return }
-        }
+        let next = attachedFrame(settings: settings, size: panel.frame.size)
+        if !lastFollow.isNull, panel.isVisible,
+           abs(next.midX - lastFollow.midX) < 3, abs(next.midY - lastFollow.midY) < 3 { return }
         lastFollow = next
         panel.setFrame(next, display: true)
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
     private func attachedFrame(settings: CGRect, size: CGSize) -> CGRect {
-        let sidebar = min(280, max(200, floor(settings.width * 0.34)))
-        let paneX = settings.minX + sidebar
-        let paneW = max(size.width, settings.width - sidebar)
-        var x = paneX + paneW / 2 - size.width / 2
-        var y = settings.minY - size.height + 28
-        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(settings) }) ?? NSScreen.main {
-            let visible = screen.visibleFrame
-            x = min(max(x, visible.minX + 12), visible.maxX - size.width - 12)
-            y = min(max(y, visible.minY + 8), settings.minY - 8)
+        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: settings.midX, y: settings.midY)) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? settings
+        let gap: CGFloat = 10
+        var x = settings.midX + settings.width * 0.16 - size.width / 2
+        var y = settings.minY - size.height - gap
+        // Keep the Add button and the app list clear, even on a short display.
+        if y < visible.minY {
+            y = settings.maxY - size.height
+            x = settings.maxX + size.width + gap <= visible.maxX
+                ? settings.maxX + gap : settings.minX - size.width - gap
         }
-        return CGRect(x: x, y: y, width: size.width, height: size.height)
+        return CGRect(x: max(visible.minX, min(x, visible.maxX - size.width)),
+                      y: max(visible.minY, min(y, visible.maxY - size.height)),
+                      width: size.width, height: size.height)
     }
     private func settingsCocoaFrame() -> CGRect? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier == "com.apple.systempreferences" else { return nil }
         let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let info = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return nil }
         var best: CGRect?
         var bestArea: CGFloat = 0
         for w in info {
-            let owner = w[kCGWindowOwnerName as String] as? String ?? ""
-            guard owner == "System Settings" || owner == "System Preferences" else { continue }
+            guard w[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier else { continue }
             guard (w[kCGWindowLayer as String] as? Int ?? 0) == 0 else { continue }
             let raw = w[kCGWindowBounds as String] as? [String: CGFloat] ?? [:]
             let cg = CGRect(x: raw["X"] ?? 0, y: raw["Y"] ?? 0, width: raw["Width"] ?? 0, height: raw["Height"] ?? 0)

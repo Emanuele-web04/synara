@@ -31,22 +31,26 @@ import { localizedComputerPermissions } from "./computerToolPresentation";
 import { computerStatusNeedsSetup } from "~/components/ComputerPanel.logic";
 import { isLoopbackHostname } from "~/components/Sidebar.logic";
 
-/** The desktop bridge identifies its live server; remote servers own their own grants. */
-export function readLocalComputerPermissionBridge(): DesktopBridge["appSnap"] | null {
-  // An injected NativeApi can target a different host than the desktop bridge.
-  if (globalThis.window?.nativeApi || readExecutionContext()?.remote) return null;
+/** A remote host owns its own permissions and may run a different OS. */
+export function readLocalComputerDesktop(): DesktopBridge | undefined {
+  if (globalThis.window?.nativeApi || readExecutionContext()?.remote) return;
   const bridge = globalThis.window?.desktopBridge;
-  if (!bridge?.appSnap) return null;
+  if (!bridge?.getWsUrl) return bridge;
   try {
-    const endpoint = bridge.getWsUrl?.();
-    if (!endpoint) return null;
+    const endpoint = bridge.getWsUrl();
+    if (!endpoint) return;
     const url = new URL(endpoint);
-    return (url.protocol === "ws:" || url.protocol === "wss:") && isLoopbackHostname(url.hostname)
-      ? bridge.appSnap
-      : null;
+    if ((url.protocol === "ws:" || url.protocol === "wss:") && isLoopbackHostname(url.hostname)) {
+      return bridge;
+    }
   } catch {
-    return null;
+    return;
   }
+}
+
+export function readLocalComputerPermissionBridge(): DesktopBridge["appSnap"] | null {
+  const bridge = readLocalComputerDesktop();
+  return bridge?.getWsUrl ? (bridge.appSnap ?? null) : null;
 }
 
 export function computerPermissionSetupSupported(state: DesktopAppSnapState | null): boolean {
@@ -68,7 +72,8 @@ export async function prepareComputerPermissionGuide(input: {
   const state = await input.getPermissionState(COMPUTER_PERMISSION_KINDS);
   if (!input.isCurrent()) return false;
   if (!computerPermissionSetupSupported(state)) return true;
-  if (missingComputerAppSnapPermissions(state).length === 0) return true;
+  if (!state.permissionSetupErrorCode && missingComputerAppSnapPermissions(state).length === 0)
+    return true;
   await input.startPermissionSetup(COMPUTER_PERMISSION_KINDS);
   return false; // Preserve the draft; granting access never auto-sends the task.
 }
@@ -104,8 +109,9 @@ export interface ComputerProvisionToast {
  */
 export function computerProvisionStartToast(
   missing: readonly ComputerPermission[] = [],
+  osVersion?: string | null,
 ): ComputerProvisionToast {
-  const labels = localizedComputerPermissions(missing);
+  const labels = localizedComputerPermissions(missing, osVersion);
   return {
     type: "info",
     title: t("computer:provisionStarting"),
@@ -150,13 +156,15 @@ export function provisionErrorMessage(error: unknown): string {
 export function computerProvisionNote(state: {
   readonly isPending: boolean;
   readonly missing?: readonly ComputerPermission[];
+  /** The macOS to name grants for; unknown keeps the pre-27 names. */
+  readonly osVersion?: string | null;
   readonly error?: unknown;
   readonly result?: ComputerProvisionResult | undefined;
 }): string | undefined {
   if (state.isPending) {
     if (state.missing?.length) {
       return t("computer:provisionCheckingPermissions", {
-        permissions: localizedComputerPermissions(state.missing),
+        permissions: localizedComputerPermissions(state.missing, state.osVersion),
       });
     }
     return t("computer:provisionPending");

@@ -5,11 +5,7 @@ import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
 // Layer: Settings UI components
 // Exports: NotificationsSettingsPanel, AppSnapSettingsPanel
 
-import {
-  type DesktopAppSnapSettingsPane,
-  type DesktopAppSnapState,
-  type ResolvedKeybindingsConfig,
-} from "@synara/contracts";
+import { type DesktopAppSnapState, type ResolvedKeybindingsConfig } from "@synara/contracts";
 import { appSnapShortcutLabels } from "@synara/shared/appSnapShortcut";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -17,6 +13,7 @@ import { useEffect, useState } from "react";
 import type { AppSettingsBinding } from "~/appSettings";
 import { createLatestAppSnapRequestGuard } from "~/appSnap.logic";
 import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
+import { settleAfter } from "~/lib/settle";
 import { playAppSnapCaptureSound } from "~/lib/appSnapSound";
 import { CentralIcon } from "~/lib/central-icons";
 import { cn } from "~/lib/utils";
@@ -33,7 +30,7 @@ import {
 import {
   APP_SNAP_PERMISSION_PANES,
   AppSnapPermissionSection,
-  useAppSnapPermissionGuideBridge,
+  useAppSnapPermissionGuide,
 } from "./AppSnapPermissionSection";
 import { AppSnapShortcutControl } from "./AppSnapShortcutControl";
 import { SettingResetButton } from "./SettingControls";
@@ -266,8 +263,9 @@ function LocalAppSnapSettingsPanel({
   const { t } = useTranslation();
 
   const [appSnapState, setAppSnapState] = useState<DesktopAppSnapState | null>(null);
-  const [openGuidePane, setOpenGuidePane] = useState<DesktopAppSnapSettingsPane | null>(null);
+  const [openGuidePane, setOpenGuidePane] = useAppSnapPermissionGuide(active);
   const [appSnapRequestGuard] = useState(createLatestAppSnapRequestGuard);
+  const [changing, setChanging] = useState(false);
   const serverConfigQuery = useQuery({ ...serverConfigQueryOptions(), enabled: active });
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
 
@@ -275,34 +273,38 @@ function LocalAppSnapSettingsPanel({
   // invalidate an enable request that is waiting for the macOS permission dialog.
   useRefreshOnWindowReturn(() => window.desktopBridge?.appSnap?.getState(), active);
 
-  // Panel-level on purpose: hooks above the `!active` return stay mounted while
-  // the surface is hidden, so a dismissed coach still clears the remembered
-  // pane instead of resurrecting the guide on return.
-  useAppSnapPermissionGuideBridge({
-    onStateChange: setAppSnapState,
-    onGuidePaneChange: setOpenGuidePane,
-  });
-
   useEffect(() => {
     const bridge = window.desktopBridge?.appSnap;
     if (!bridge) return;
     let disposed = false;
+    let receivedPush = false;
     const unsubscribe = bridge.onState((state) => {
+      receivedPush = true;
       if (!disposed) setAppSnapState(state);
     });
     void bridge
       .getState()
       .then((state) => {
-        if (!disposed) setAppSnapState(state);
+        if (!disposed && !receivedPush) setAppSnapState(state);
       })
       .catch(() => undefined);
     return () => {
       disposed = true;
+      appSnapRequestGuard.begin();
       unsubscribe();
     };
-  }, []);
+  }, [appSnapRequestGuard]);
 
-  async function setAppSnapEnabled(nextEnabled: boolean) {
+  function setAppSnapEnabled(nextEnabled: boolean) {
+    if (changing) return;
+    setChanging(true);
+    return settleAfter(
+      () => applyAppSnapEnabled(nextEnabled),
+      () => setChanging(false),
+    );
+  }
+
+  async function applyAppSnapEnabled(nextEnabled: boolean) {
     const requestGuard = appSnapRequestGuard;
     const requestId = requestGuard.begin();
     const bridge = window.desktopBridge?.appSnap;
@@ -319,20 +321,24 @@ function LocalAppSnapSettingsPanel({
       if (nextEnabled) {
         const permissionState = await bridge.requestPermissions();
         if (!requestGuard.isCurrent(requestId)) return;
-        setAppSnapState(permissionState);
+        // Registration errors are already displayed by the native error event.
+        if (permissionState.permissionSetupErrorCode) return;
+        if (permissionState.status === "error") {
+          throw new Error(permissionState.message ?? t("settings:permissionCheckFailed"));
+        }
       }
-      if (!requestGuard.isCurrent(requestId)) return;
-      updateSettings({ enableAppSnap: nextEnabled });
       const state = await bridge.setEnabled(nextEnabled);
+      updateSettings({ enableAppSnap: state.enabled });
       if (!requestGuard.isCurrent(requestId)) return;
-      setAppSnapState(state);
       if (nextEnabled && state.status === "permission-required") {
         if (state.inputMonitoringPermission !== "granted") {
           setOpenGuidePane("input-monitoring");
         } else if (state.screenRecordingPermission !== "granted") {
           setOpenGuidePane("screen-recording");
         }
-      } else if (nextEnabled && state.status === "error") {
+      } else if (!nextEnabled) {
+        setOpenGuidePane(null);
+      } else if (state.status === "error") {
         toastManager.add({
           type: "warning",
           title: t("settings:finishAppSnapSetup"),
@@ -341,7 +347,6 @@ function LocalAppSnapSettingsPanel({
       }
     } catch (error) {
       if (!requestGuard.isCurrent(requestId)) return;
-      updateSettings({ enableAppSnap: false });
       toastManager.add({
         type: "error",
         title: t("settings:appSnapSetupFailed"),
@@ -396,7 +401,7 @@ function LocalAppSnapSettingsPanel({
           control={
             <Switch
               checked={enabled}
-              disabled={!supported}
+              disabled={!supported || changing}
               onCheckedChange={(checked) => void setAppSnapEnabled(Boolean(checked))}
               aria-label={t("settings:enableAppSnap")}
             />
@@ -471,7 +476,6 @@ function LocalAppSnapSettingsPanel({
           panes={APP_SNAP_PERMISSION_PANES}
           feature="AppSnap"
           state={appSnapState}
-          onStateChange={setAppSnapState}
           guidePane={openGuidePane}
           onGuidePaneChange={setOpenGuidePane}
         />
