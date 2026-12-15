@@ -9,7 +9,7 @@ import { sameAppSnapShortcut } from "@synara/shared/appSnapShortcut";
 import { useState } from "react";
 
 import { type AppSettings, isGitTextGenerationSettingsDirty } from "~/appSettings";
-import { CHAT_RECAPS_ON, GROUPS_ON } from "~/betaFeatures";
+import { CHAT_RECAPS_ON, GROUPS_ON, TASKS_LIST_VIEW_ON } from "~/betaFeatures";
 import { isProviderInstallSettingsDirty } from "~/components/settings/providers/providerInstallSettings";
 import {
   DEFAULT_DIFF_RENDER_MODE,
@@ -96,6 +96,9 @@ export function useSettingsRestoreDefaults({
       : []),
     ...(settings.nestAgentCreatedThreads !== defaults.nestAgentCreatedThreads
       ? ["settings:childThreads"]
+      : []),
+    ...(TASKS_LIST_VIEW_ON && settings.tasksListView !== defaults.tasksListView
+      ? ["settings:tasksListView"]
       : []),
     ...(settings.showAsciiBackground !== defaults.showAsciiBackground ||
     settings.emptyChatBackdropStyle !== defaults.emptyChatBackdropStyle

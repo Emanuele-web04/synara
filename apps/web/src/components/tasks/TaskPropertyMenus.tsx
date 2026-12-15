@@ -1,6 +1,7 @@
 // FILE: TaskPropertyMenus.tsx
 // Purpose: The to-do property pickers (priority, project, due date) shared by the task
-//          row and the task inspector — each surface supplies its own trigger chrome.
+//          card and the list view's bulk bar — each surface supplies its own trigger chrome.
+//          Priority and due can be opened from outside (the list's P and D keys).
 // Layer: Tasks UI component
 // Exports: TaskPriorityMenu, TaskProjectMenu, TaskDueMenu
 
@@ -20,23 +21,33 @@ interface TaskPropertyMenuProps {
   /** What the trigger shows — the property's current value. */
   children: ReactNode;
   align?: "start" | "end" | undefined;
+  /** Set to open the menu from outside its trigger, e.g. a keyboard shortcut. */
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
 function TaskPropertyMenu({
   trigger,
   triggerContent,
   align,
+  open,
+  onOpenChange,
   popupClassName,
   children,
 }: {
   trigger: ReactElement;
   triggerContent: ReactNode;
   align: "start" | "end" | undefined;
+  open: boolean | undefined;
+  onOpenChange: ((open: boolean) => void) | undefined;
   popupClassName: string;
   children: ReactNode;
 }) {
   return (
-    <Menu>
+    <Menu
+      {...(open === undefined ? {} : { open })}
+      {...(onOpenChange ? { onOpenChange: (next: boolean) => onOpenChange(next) } : {})}
+    >
       <MenuTrigger render={trigger}>{triggerContent}</MenuTrigger>
       <ComposerPickerMenuPopup align={align ?? "start"} className={popupClassName}>
         {children}
@@ -51,8 +62,11 @@ export function TaskPriorityMenu({
   trigger,
   children,
   align,
+  open,
+  onOpenChange,
 }: TaskPropertyMenuProps & {
-  priority: TodoPriority;
+  /** Null when several to-dos with different priorities are edited together. */
+  priority: TodoPriority | null;
   onChange: (priority: TodoPriority) => void;
 }) {
   const { t } = useTranslation();
@@ -61,6 +75,8 @@ export function TaskPriorityMenu({
       trigger={trigger}
       triggerContent={children}
       align={align}
+      open={open}
+      onOpenChange={onOpenChange}
       popupClassName="min-w-40"
     >
       <MenuRadioGroup value={priority} onValueChange={(value) => onChange(value as TodoPriority)}>
@@ -113,6 +129,8 @@ export function TaskDueMenu({
   trigger,
   children,
   align,
+  open,
+  onOpenChange,
 }: TaskPropertyMenuProps & {
   dueDate: TodoDueDate | null;
   now: Date;
@@ -125,6 +143,8 @@ export function TaskDueMenu({
       trigger={trigger}
       triggerContent={children}
       align={align}
+      open={open}
+      onOpenChange={onOpenChange}
       popupClassName="min-w-36"
     >
       {DUE_PRESET_OPTIONS.map((option) => (

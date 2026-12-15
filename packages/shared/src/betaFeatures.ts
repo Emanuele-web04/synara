@@ -85,7 +85,14 @@ export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
  */
 export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+/**
+ * Tasks list view (pre-release builds, off until turned on in Settings): grouping, filter chips,
+ * keyboard moves and bulk edits on the Tasks list. Client-only: it reads and writes to-dos through
+ * the `todo.*` RPCs Stable already serves, so there is no server surface to refuse.
+ */
+export const TASKS_LIST_VIEW_BETA_FEATURE = "tasks-list-view";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [TASKS_LIST_VIEW_BETA_FEATURE];
 
 /**
  * Whether a listed pre-release feature is on for this host. Only the Stable

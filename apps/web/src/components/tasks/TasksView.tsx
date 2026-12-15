@@ -2,21 +2,26 @@
 // Purpose: The Tasks route — one calm list of everything to do, any of which can be handed to
 //          an agent. Open to-dos come first (what needs the user, then what's working, then
 //          the rest), a line at the end adds a new one, and finished ones fade out below.
-//          Selecting a to-do opens its card, floating beside the list.
+//          Selecting a to-do opens its card, floating beside the list. With the Beta list view
+//          on (Settings › Layout › Tasks) the body is TaskGroupedList instead.
 // Layer: Tasks route surface
 // Exports: TasksView (default)
 
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useAppSettings } from "~/appSettings";
+import { TASKS_LIST_VIEW_ON } from "~/betaFeatures";
 import { Button } from "~/components/ui/button";
 import { useNowMs } from "~/hooks/useNowMs";
+import { cn } from "~/lib/utils";
 import { isNewTaskShortcut } from "~/lib/newTaskShortcut";
 import { useTasksSurfaceEnabled } from "../../tasksSurface";
 import { RouteInsetSurface } from "../RouteInsetSurface";
 import { RouteSurface, RouteSurfaceHeader } from "../RouteSurface";
 import { WorkspaceSurfaceComputerPicker } from "../hosts/ComputerPicker";
 import { TaskCardSurface, useTaskSelection } from "./TaskCardSurface";
+import { TaskGroupedList } from "./TaskGroupedList";
 import { TaskListItem } from "./TaskListItem";
 import { TaskQuickAdd } from "./TaskQuickAdd";
 import { TasksViewSwitch } from "./TasksViewSwitch";
@@ -31,6 +36,9 @@ export default function TasksView() {
   const { t } = useTranslation();
 
   const navigate = useNavigate();
+  // Stable ignores a stored `true`: the view ships only in pre-release builds.
+  const { settings } = useAppSettings();
+  const listViewOn = TASKS_LIST_VIEW_ON && settings.tasksListView;
   // The connected server may not offer Tasks (an older server): back to Kanban.
   const tasksSurfaceEnabled = useTasksSurfaceEnabled();
   useEffect(() => {
@@ -85,7 +93,12 @@ export default function TasksView() {
         </RouteSurfaceHeader>
 
         <TaskCardSurface selection={selection} now={now} mutations={mutations}>
-          <div className="mx-auto flex w-full max-w-[36rem] flex-col gap-7 px-6 pt-10 pb-20">
+          <div
+            className={cn(
+              "mx-auto flex w-full flex-col gap-7 px-6 pt-10 pb-20",
+              listViewOn ? "max-w-[56rem]" : "max-w-[36rem]",
+            )}
+          >
             <header className="flex flex-col gap-1 px-3">
               <h1 className="text-2xl font-semibold tracking-tight text-foreground">
                 {t("chat:tasks")}
@@ -104,36 +117,48 @@ export default function TasksView() {
               </div>
             ) : null}
 
-            <div className="flex flex-col gap-0.5">
-              <div role="list" aria-label={t("common:toDo")} className="flex flex-col gap-0.5">
-                {openRows.map(renderRow)}
-              </div>
-              <TaskQuickAdd inputRef={quickAddRef} onCreate={selection.addTask} />
-            </div>
-
-            {completed.length > 0 ? (
-              <div className="flex flex-col gap-0.5 opacity-80">
-                <div
-                  role="list"
-                  aria-label={t("git:detail_done")}
-                  className="flex flex-col gap-0.5"
-                >
-                  {shownDone.map(renderRow)}
+            {listViewOn ? (
+              <TaskGroupedList
+                rows={rows}
+                now={now}
+                selection={selection}
+                mutations={mutations}
+                quickAddRef={quickAddRef}
+              />
+            ) : (
+              <>
+                <div className="flex flex-col gap-0.5">
+                  <div role="list" aria-label={t("common:toDo")} className="flex flex-col gap-0.5">
+                    {openRows.map(renderRow)}
+                  </div>
+                  <TaskQuickAdd inputRef={quickAddRef} onCreate={selection.addTask} />
                 </div>
-                {completed.length > DONE_PREVIEW_COUNT ? (
-                  <button
-                    type="button"
-                    aria-expanded={showsAllDone}
-                    onClick={() => setShowsAllDone((current) => !current)}
-                    className="self-start px-3 py-1.5 text-ui-sm text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
-                  >
-                    {showsAllDone
-                      ? t("workspace:timeline_showLess")
-                      : t("common:showAllDone", { value0: completed.length })}
-                  </button>
+
+                {completed.length > 0 ? (
+                  <div className="flex flex-col gap-0.5 opacity-80">
+                    <div
+                      role="list"
+                      aria-label={t("git:detail_done")}
+                      className="flex flex-col gap-0.5"
+                    >
+                      {shownDone.map(renderRow)}
+                    </div>
+                    {completed.length > DONE_PREVIEW_COUNT ? (
+                      <button
+                        type="button"
+                        aria-expanded={showsAllDone}
+                        onClick={() => setShowsAllDone((current) => !current)}
+                        className="self-start px-3 py-1.5 text-ui-sm text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
+                      >
+                        {showsAllDone
+                          ? t("workspace:timeline_showLess")
+                          : t("common:showAllDone", { value0: completed.length })}
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
-              </div>
-            ) : null}
+              </>
+            )}
           </div>
         </TaskCardSurface>
       </RouteSurface>

@@ -50,3 +50,22 @@ it("follows task project edits until Run in is explicitly chosen", async () => {
     useLatestProjectStore.setState({ latestProjectId: previousLatest });
   }
 });
+
+it("seeds the fallback once projects load after the form mounted", async () => {
+  const previous = useStore.getState().projects;
+  const previousLatest = useLatestProjectStore.getState().latestProjectId;
+  const first = makeProject({ id: ProjectId.makeUnsafe("target-late") });
+  useStore.setState({ projects: [] });
+  useLatestProjectStore.setState({ latestProjectId: null });
+  const hook = await renderHook(() => useTaskDelegateTarget(null));
+  try {
+    expect(hook.result.current.target).toBeNull();
+    useStore.setState({ projects: [first] });
+    await hook.rerender();
+    expect(hook.result.current.target).toEqual({ kind: "project", projectId: first.id });
+  } finally {
+    await hook.unmount();
+    useStore.setState({ projects: previous });
+    useLatestProjectStore.setState({ latestProjectId: previousLatest });
+  }
+});

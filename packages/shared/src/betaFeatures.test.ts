@@ -4,6 +4,7 @@ import {
   desktopFlavorFromBundleId,
   desktopFlavorFromProtocol,
   isBetaFeatureEnabled,
+  TASKS_LIST_VIEW_BETA_FEATURE,
 } from "./betaFeatures";
 import {
   SYNARA_CANARY_BUNDLE_ID,
@@ -26,6 +27,15 @@ describe("isBetaFeatureEnabled", () => {
       "production",
     ] as const) {
       expect(isBetaFeatureEnabled("codex", flavor)).toBe(true);
+    }
+  });
+});
+
+describe("Tasks list view", () => {
+  it("stays out of Stable and ships in every pre-release build", () => {
+    expect(isBetaFeatureEnabled(TASKS_LIST_VIEW_BETA_FEATURE, "production")).toBe(false);
+    for (const flavor of ["development", "canary", "cua", "remote", "unknown"] as const) {
+      expect(isBetaFeatureEnabled(TASKS_LIST_VIEW_BETA_FEATURE, flavor)).toBe(true);
     }
   });
 });

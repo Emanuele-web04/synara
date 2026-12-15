@@ -31,12 +31,15 @@ export function useTaskDelegateTarget(todoProjectId: Todo["projectId"]) {
   const [selectedTarget, setTarget] = useState<DelegateTarget | null>(null);
   // The layout's current project only seeds the form; switching spaces later must
   // not silently retarget an unassigned task. A deleted fallback requires a choice.
-  const [fallbackProjectId] = useState(
-    () =>
-      userProjects.find((project) => project.id === latestProjectId)?.id ??
-      userProjects[0]?.id ??
-      null,
-  );
+  const seedFallback = () =>
+    userProjects.find((project) => project.id === latestProjectId)?.id ??
+    userProjects[0]?.id ??
+    null;
+  const [fallbackProjectId, setFallbackProjectId] = useState(seedFallback);
+  // A form that mounts before the projects load (Tasks opened at launch) seeds once they do.
+  if (fallbackProjectId === null && userProjects.length > 0) {
+    setFallbackProjectId(seedFallback());
+  }
   const preferredProjectId = todoProjectId ?? fallbackProjectId;
   const projectId = userProjects.some((project) => project.id === preferredProjectId)
     ? preferredProjectId

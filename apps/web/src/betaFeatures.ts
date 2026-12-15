@@ -15,6 +15,7 @@ import {
   NATIVE_EDITOR_BETA_FEATURE,
   PULL_REQUEST_AUTO_FIX_BETA_FEATURE,
   MATES_BETA_FEATURE,
+  TASKS_LIST_VIEW_BETA_FEATURE,
 } from "@synara/shared/betaFeatures";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 
@@ -56,6 +57,12 @@ export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
  * the Inbox page instead (see chatRecapsStore.inboxChatOpens).
  */
 export const CHAT_RECAPS_ON = isBetaFeatureOn(CHAT_RECAPS_BETA_FEATURE) && INBOX_ON;
+
+/**
+ * The Tasks list view (grouping, filters, keyboard, bulk edits): pre-release builds only, and
+ * there only once turned on in Settings (`tasksListView`). Stable ignores a stored `true`.
+ */
+export const TASKS_LIST_VIEW_ON = isBetaFeatureOn(TASKS_LIST_VIEW_BETA_FEATURE);
 
 /** Account-saved Inbox history is available in all builds. */
 export const ACCOUNT_INBOX_ON = isBetaFeatureOn(ACCOUNT_INBOX_BETA_FEATURE);

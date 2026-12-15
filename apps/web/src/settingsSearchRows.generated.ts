@@ -73,6 +73,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:nestAgentCreatedThreadsDescription",
   },
   {
+    target: "setting-tasks-list-view",
+    section: "layout",
+    title: "settings:tasksListView",
+    description: "settings:tasksListViewDescription",
+  },
+  {
     target: "setting-open-by-default",
     section: "layout",
     title: "settings:openByDefault",
