@@ -25,13 +25,13 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import type * as Statement from "effect/unstable/sql/Statement";
 
 import { ServerConfig } from "./config";
+import { HEATMAP_WINDOW_DAYS, heatmapIntensity } from "@synara/shared/profileHeatmap";
 import {
   claudeTokenActivityCtes,
   type TokenStatsThreadScope,
   tokenStatsThreadFilter,
 } from "./claudeTokenStats";
 
-const HEATMAP_WINDOW_DAYS = 274;
 const SKILL_RESULT_LIMIT = 12;
 const PROVIDER_KINDS = new Set<ProviderKind>([
   "codex",
@@ -370,33 +370,6 @@ function addDaysIso(day: string, delta: number): string {
 function weekdayOf(day: string): number {
   const [year = 1970, month = 1, date = 1] = day.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, date)).getUTCDay();
-}
-
-// Number of non-empty intensity levels (1–4); level 0 is reserved for empty days.
-const HEATMAP_LEVELS = 4;
-
-// Rank a day against the distribution of active days instead of against the window
-// max. Percent-of-max bucketing collapses on skewed data — token counts routinely
-// span orders of magnitude, so one spike day drops every other day below 25% of the
-// max and flattens the entire grid to level 1. Ranking spreads active days across
-// all four levels regardless of scale, and ties share a level (a window where every
-// active day is identical renders uniformly at level 4).
-export function heatmapIntensity(count: number, sortedActiveCounts: readonly number[]): number {
-  if (count <= 0 || sortedActiveCounts.length === 0) {
-    return 0;
-  }
-  let low = 0;
-  let high = sortedActiveCounts.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (sortedActiveCounts[mid]! <= count) {
-      low = mid + 1;
-    } else {
-      high = mid;
-    }
-  }
-  const level = Math.ceil((low * HEATMAP_LEVELS) / sortedActiveCounts.length);
-  return Math.min(HEATMAP_LEVELS, Math.max(1, level));
 }
 
 function percent1(part: number, total: number): number {

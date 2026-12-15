@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { UsageSummary } from "@synara/contracts";
+import { HEATMAP_WINDOW_DAYS } from "@synara/shared/profileHeatmap";
 import {
-  ACCOUNT_HEATMAP_WINDOW_DAYS,
   computeAccountStreaks,
   localDayKey,
   selectAccountHeatmap,
@@ -162,7 +162,7 @@ describe("selectAccountModelUsage", () => {
 describe("selectAccountHeatmap", () => {
   it("covers the full rolling window ending today, with correct weekdays", () => {
     const { cells, unit } = selectAccountHeatmap(EMPTY_SUMMARY, "2026-08-12");
-    expect(cells).toHaveLength(ACCOUNT_HEATMAP_WINDOW_DAYS);
+    expect(cells).toHaveLength(HEATMAP_WINDOW_DAYS);
     expect(cells.at(-1)?.day).toBe("2026-08-12");
     expect(cells.at(-1)?.weekday).toBe(3);
     expect(cells.every((cell) => cell.count === 0 && cell.intensity === 0)).toBe(true);
@@ -222,7 +222,7 @@ describe("selectAccountUsageView", () => {
     expect(view.skills).toEqual([]);
     expect(view.skillsExplored).toBe(0);
     expect(view.totalSkillsUsed).toBe(0);
-    expect(view.heatmap.cells).toHaveLength(ACCOUNT_HEATMAP_WINDOW_DAYS);
+    expect(view.heatmap.cells).toHaveLength(HEATMAP_WINDOW_DAYS);
   });
 
   it("aggregates a populated summary into panel shapes", () => {

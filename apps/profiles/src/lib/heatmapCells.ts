@@ -2,39 +2,11 @@
 // Pure date/rank math (no I/O) so the page can stay fully SSR.
 
 import type { HeatmapCell } from "@synara/profile-ui/heatmap";
+import { HEATMAP_WINDOW_DAYS, heatmapIntensity } from "@synara/shared/profileHeatmap";
+
 import type { PublicProfileHeatmapDay } from "./publicProfile";
 
 const DAY_MS = 86_400_000;
-// Number of non-empty intensity levels (1–4); level 0 is reserved for empty days.
-const HEATMAP_LEVELS = 4;
-// Trailing window: the SAME ~9-month span the in-app dashboard uses
-// (HEATMAP_WINDOW_DAYS in apps/server/src/profileStats.ts) — the public page
-// must show the identical grid the owner sees in the app.
-const WINDOW_DAYS = 274;
-
-/**
- * Rank-based intensity, mirroring `heatmapIntensity` in apps/server/src/profileStats.ts.
- * Percent-of-max bucketing collapses on skewed data — token counts routinely span orders
- * of magnitude, so one spike day flattens the rest of the grid to level 1. Ranking spreads
- * active days across all four levels regardless of scale; ties share a level.
- */
-export function heatmapIntensity(count: number, sortedActiveCounts: readonly number[]): number {
-  if (count <= 0 || sortedActiveCounts.length === 0) {
-    return 0;
-  }
-  let low = 0;
-  let high = sortedActiveCounts.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (sortedActiveCounts[mid]! <= count) {
-      low = mid + 1;
-    } else {
-      high = mid;
-    }
-  }
-  const level = Math.ceil((low * HEATMAP_LEVELS) / sortedActiveCounts.length);
-  return Math.min(HEATMAP_LEVELS, Math.max(1, level));
-}
 
 function utcMsOf(day: string): number {
   const [year = 1970, month = 1, date = 1] = day.split("-").map(Number);
@@ -55,7 +27,7 @@ function utcMsOf(day: string): number {
 export function buildHeatmapCells(
   days: readonly PublicProfileHeatmapDay[],
   localToday?: string,
-  windowDays: number = WINDOW_DAYS,
+  windowDays: number = HEATMAP_WINDOW_DAYS,
 ): HeatmapCell[] {
   const tokensByDay = new Map(days.map((entry) => [entry.day, entry.tokens]));
   const now = new Date();

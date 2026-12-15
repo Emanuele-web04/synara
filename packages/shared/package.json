@@ -16,6 +16,10 @@
       "types": "./src/releaseHistory.ts",
       "import": "./src/releaseHistory.ts"
     },
+    "./profileHeatmap": {
+      "types": "./src/profileHeatmap.ts",
+      "import": "./src/profileHeatmap.ts"
+    },
     "./projectImport": {
       "types": "./src/projectImport.ts",
       "import": "./src/projectImport.ts"
