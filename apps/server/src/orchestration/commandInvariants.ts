@@ -31,8 +31,18 @@ import { Effect } from "effect";
 
 import { OrchestrationCommandInvariantError } from "./Errors.ts";
 
-// Delegation Stop uses the ordinary durable interrupt event with a turn-bound target.
+// Background owners can stop their exact turn without pausing the user's
+// goal, clearing queued work or interrupting a replacement turn.
 export const MATE_DELEGATION_STOP_COMMAND_PREFIX = "mates:exact-turn-stop:";
+export const AUTOMATION_TURN_STOP_COMMAND_PREFIX = "automation:exact-turn-stop:";
+
+export function isExactTurnStopCommand(commandId: string | null): boolean {
+  return (
+    commandId !== null &&
+    (commandId.startsWith(MATE_DELEGATION_STOP_COMMAND_PREFIX) ||
+      commandId.startsWith(AUTOMATION_TURN_STOP_COMMAND_PREFIX))
+  );
+}
 
 function invariantError(commandType: string, detail: string): OrchestrationCommandInvariantError {
   return new OrchestrationCommandInvariantError({

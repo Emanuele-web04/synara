@@ -36,6 +36,7 @@ import {
 } from "~/projectInstructionsStore";
 import { dispatchThreadGoal } from "~/threadGoal";
 import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
+import { composerDraftHasUnsentContent } from "../../composerDraftDomain";
 import {
   useComposerDraftStore,
   type ComposerDraftContent,
@@ -241,7 +242,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
         }
         return false;
       }
-      let createdServerThreadForLocalDraft = false;
+      let hasServerThread = isServerThread;
       let createdWorktreeForSendPath: string | null = null;
       // Set once the server reports that it started cloning dependency trees.
       let worktreeCopiesDependencies = false;
@@ -276,7 +277,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               })
               .catch(() => undefined);
           }
-          if (isServerThread || createdServerThreadForLocalDraft) {
+          if (hasServerThread) {
             await api.orchestration.dispatchCommand({
               type: "thread.meta.update",
               commandId: newCommandId(),
@@ -339,7 +340,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             threadNotes,
             projectInstructions: inheritedProjectInstructions,
           });
-          await promoteThreadCreate(
+          const promotion = await promoteThreadCreate(
             {
               type: "thread.create",
               commandId: newCommandId(),
@@ -364,37 +365,40 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             },
             api,
           );
-          createdServerThreadForLocalDraft = true;
-          // `thread.create` does not carry notes, so seed the freshly created
-          // server thread's notepad with the inherited project instructions via a
-          // dedicated meta update. Best-effort: a failure here must not abort the turn.
-          if (inheritedThreadNotes !== threadNotes && inheritedThreadNotes.trim().length > 0) {
-            try {
-              await dispatchThreadNotes(threadIdForSend, inheritedThreadNotes);
-            } catch {
-              // Seeding is non-critical; project instructions can still be copied
-              // into the notepad manually from the Environment panel.
+          hasServerThread = promotion !== "unavailable";
+          // A recovered chat already owns its notes, goal and project title.
+          if (promotion === "created") {
+            // `thread.create` does not carry notes, so seed the freshly created
+            // server thread's notepad with the inherited project instructions via a
+            // dedicated meta update. Best-effort: a failure here must not abort the turn.
+            if (inheritedThreadNotes !== threadNotes && inheritedThreadNotes.trim().length > 0) {
+              try {
+                await dispatchThreadNotes(threadIdForSend, inheritedThreadNotes);
+              } catch {
+                // Seeding is non-critical; project instructions can still be copied
+                // into the notepad manually from the Environment panel.
+              }
             }
-          }
-          // Same for a goal staged on the draft via /goal: persist it now so the
-          // decider stamps goalStartedAt when the thread actually starts working.
-          const draftGoalForSend = activeThread.goal?.trim() ?? "";
-          if (draftGoalForSend.length > 0) {
-            try {
-              await dispatchThreadGoal(threadIdForSend, draftGoalForSend, {
-                startBehavior: "defer",
+            // Same for a goal staged on the draft via /goal: persist it now so the
+            // decider stamps goalStartedAt when the thread actually starts working.
+            const draftGoalForSend = activeThread.goal?.trim() ?? "";
+            if (draftGoalForSend.length > 0) {
+              try {
+                await dispatchThreadGoal(threadIdForSend, draftGoalForSend, {
+                  startBehavior: "defer",
+                });
+              } catch {
+                // Non-critical: the goal can be set again with /goal on the live thread.
+              }
+            }
+            if (targetProjectKindForSend === "chat") {
+              await api.orchestration.dispatchCommand({
+                type: "project.meta.update",
+                commandId: newCommandId(),
+                projectId: targetProjectIdForSend,
+                title,
               });
-            } catch {
-              // Non-critical: the goal can be set again with /goal on the live thread.
             }
-          }
-          if (targetProjectKindForSend === "chat") {
-            await api.orchestration.dispatchCommand({
-              type: "project.meta.update",
-              commandId: newCommandId(),
-              projectId: targetProjectIdForSend,
-              title,
-            });
           }
         }
 
@@ -455,7 +459,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             nextAssociatedWorktreePath = nextAssociatedWorktree.associatedWorktreePath;
             nextAssociatedWorktreeBranch = nextAssociatedWorktree.associatedWorktreeBranch;
             nextAssociatedWorktreeRef = nextAssociatedWorktree.associatedWorktreeRef;
-            if (isServerThread || createdServerThreadForLocalDraft) {
+            if (hasServerThread) {
               await api.orchestration.dispatchCommand({
                 type: "thread.meta.update",
                 commandId: newCommandId(),
@@ -480,15 +484,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
 
         const setupScript = switchedToLocalCheckout ? null : setupScriptForWorktree;
         if (setupScript) {
-          let shouldRunSetupScript = false;
-          if (isServerThread) {
-            shouldRunSetupScript = true;
-          } else {
-            if (createdServerThreadForLocalDraft) {
-              shouldRunSetupScript = true;
-            }
-          }
-          if (shouldRunSetupScript) {
+          if (hasServerThread) {
             beginLocalDispatch({
               worktreeSetupStepId: "run-setup-action",
               setupScriptName: setupScript.name,
@@ -756,16 +752,8 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               () => undefined,
             );
         }
-        if (createdServerThreadForLocalDraft && canRollback && !baseBranchForWorktree) {
-          // This rollback cleans up a retryable draft promotion; do not tombstone the draft id.
-          await api.orchestration
-            .dispatchCommand({
-              type: "thread.delete",
-              commandId: newCommandId(),
-              threadId: threadIdForSend,
-            })
-            .catch(() => undefined);
-        }
+        // A created chat remains the retry target. Deletion would reserve its ID
+        // and could also discard a turn that another client just started.
         if (createdWorktreeForSendPath && canRollback) {
           const removed = await api.git
             .removeWorktree({
@@ -778,7 +766,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               () => true,
               () => false,
             );
-          if (removed && (isServerThread || createdServerThreadForLocalDraft)) {
+          if (removed && hasServerThread) {
             await api.orchestration
               .dispatchCommand({
                 type: "thread.meta.update",
@@ -806,7 +794,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           }
         }
         const isFocusedSend = activeThreadIdRef.current === threadIdForSend;
-        if (queuedChatTurn !== null && !turnStartSucceeded && isFocusedSend) {
+        if (!turnStartSucceeded && isFocusedSend) {
           setOptimisticUserMessages((existing) => {
             for (const message of existing) {
               if (message.id === messageIdForSend) revokeUserMessagePreviewUrls(message);
@@ -821,24 +809,11 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           !turnStartSucceeded &&
           (!retryDraft ||
             (retryDraft.prompt.length === 0 &&
-              retryDraft.images.length === 0 &&
-              retryDraft.files.length === 0 &&
-              retryDraft.assistantSelections.length === 0 &&
-              retryDraft.browserAnnotations.length === 0 &&
-              retryDraft.fileComments.length === 0 &&
+              retryDraft.skills.length === 0 &&
+              retryDraft.mentions.length === 0 &&
               retryDraft.terminalContexts.length === 0 &&
-              retryDraft.pastedTexts.length === 0 &&
-              retryDraft.pullRequestContexts.length === 0))
+              !composerDraftHasUnsentContent(retryDraft)))
         ) {
-          if (isFocusedSend)
-            setOptimisticUserMessages((existing) => {
-              const removed = existing.filter((message) => message.id === messageIdForSend);
-              for (const message of removed) {
-                revokeUserMessagePreviewUrls(message);
-              }
-              const next = existing.filter((message) => message.id !== messageIdForSend);
-              return next.length === existing.length ? existing : next;
-            });
           const draft = useComposerDraftStore.getState();
           const { prompt } = content;
           if (isFocusedSend) promptRef.current = prompt;

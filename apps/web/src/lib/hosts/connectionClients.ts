@@ -163,7 +163,9 @@ export async function bootstrapExecutionContext(): Promise<void> {
     const url = new URL(rawSocketUrl(null));
     url.pathname = `${connection.wsPath}/ws`;
     execution = new WsTransport(url.toString(), {
-      onGenerationChanged: () => generationChanged?.(),
+      onGenerationChanged: () => {
+        if (execution && clients?.execution === execution) generationChanged?.();
+      },
     });
     clients = { controller: current.controller, execution };
     // The descriptor comes through the authenticated real-host stream, not the directory.
@@ -203,11 +205,18 @@ export async function disposeConnectionClients(): Promise<void> {
   bootstrapLifetime = undefined;
   unregisterConnectionRecovery?.();
   unregisterConnectionRecovery = undefined;
+  const invalidate = generationChanged;
   generationChanged = undefined;
   if (!current) return;
-  await Promise.all(
-    [...new Set([current.controller, current.execution])].map((client) => client.dispose()),
-  );
+  // A replacement transport has no previous server ID to compare on its first
+  // handshake. Retire the old execution's pending work before it can reconnect.
+  try {
+    invalidate?.();
+  } finally {
+    await Promise.all(
+      [...new Set([current.controller, current.execution])].map((client) => client.dispose()),
+    );
+  }
 }
 
 /** Controller reconnects refetch account state without touching execution stores. */

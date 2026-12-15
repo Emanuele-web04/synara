@@ -114,6 +114,18 @@ function respondToBootstrapRead(url: unknown, method: unknown) {
 }
 
 describe("initial remote relationship recovery", () => {
+  it("invalidates pending work exactly once when the execution transport is disposed", async () => {
+    const api = await bootstrap();
+    api.getConnectionClients();
+    const invalidate = vi.fn();
+    api.setExecutionGenerationHandler(invalidate);
+    const disposal = api.disposeConnectionClients();
+    expect(invalidate).toHaveBeenCalledOnce();
+    await disposal;
+    await api.disposeConnectionClients();
+    expect(invalidate).toHaveBeenCalledOnce();
+  });
+
   it.each(["revoked", "needs-sign-in", "incompatible"])(
     "waits for verified retry after an initial %s refusal and retains the same frame",
     async (state) => {

@@ -21,7 +21,9 @@ import { automationRequiresTargetThread } from "@synara/shared/automationMode";
 import { Effect, Layer, Option, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
+import type { Fragment } from "effect/unstable/sql/Statement";
 
+import { failedAutomationRunResult } from "../../automation/runResult.ts";
 import { resolveAutomationStopPolicy } from "../../automation/stopPolicy.ts";
 
 import {
@@ -61,6 +63,7 @@ import {
   MarkAutomationRunStartedInput,
   MarkAutomationRunSucceededInput,
   MarkAutomationRunWaitingForApprovalInput,
+  PendingAutomationDisableActivity,
   ReserveDeferredAutomationRunInput,
   RecordAutomationDefinitionRunFailureInput,
   RecordAutomationDefinitionRunFailureResult,
@@ -72,6 +75,10 @@ import {
   SetAutomationWatchGateStateInput,
   UpsertAutomationMemoryInput,
 } from "../Services/AutomationRepository.ts";
+
+// The public AutomationRunResult decoder ignores this private delivery state.
+const pendingDisableActivityKey = "_pendingAutoDisableActivity";
+const pendingDisableActivityPath = `$.${pendingDisableActivityKey}`;
 
 const AutomationDefinitionDbRow = Schema.Struct({
   id: AutomationDefinition.fields.id,
@@ -149,16 +156,12 @@ type AutomationRunDbRow = typeof AutomationRunDbRow.Type;
 
 const AutomationMemoryDbRow = AutomationMemory;
 
-function withResultDefaults(run: AutomationRun): NonNullable<AutomationRun["result"]> {
-  return (
-    run.result ?? {
-      outcome: "unknown",
-      summary: null,
-      unread: true,
-      archivedAt: null,
-    }
-  );
-}
+const emptyRunResultJson = JSON.stringify({
+  outcome: "unknown",
+  summary: null,
+  unread: true,
+  archivedAt: null,
+} satisfies NonNullable<AutomationRun["result"]>);
 
 const decodeDefinition = Schema.decodeUnknownEffect(AutomationDefinition);
 const decodeRun = Schema.decodeUnknownEffect(AutomationRun);
@@ -755,15 +758,18 @@ const makeAutomationRepository = Effect.gen(function* () {
       `,
   });
 
-  const cancelRunRow = SqlSchema.void({
+  const cancelRunRow = SqlSchema.findAll({
     Request: Schema.Struct({
       id: GetAutomationRunInput.fields.id,
       now: Schema.String,
+      result: MarkAutomationRunResultInput.fields.result,
     }),
-    execute: ({ id, now }) =>
+    Result: Schema.Struct({ id: AutomationRun.fields.id }),
+    execute: ({ id, now, result }) =>
       sql`
         UPDATE automation_runs
         SET status = 'cancelled',
+            result_json = ${result === null ? null : JSON.stringify(result)},
             finished_at = ${now},
             updated_at = ${now},
             deferred_until = NULL,
@@ -771,6 +777,7 @@ const makeAutomationRepository = Effect.gen(function* () {
             claimed_by = NULL
         WHERE run_id = ${id}
           AND status IN ('pending', 'claimed', 'running', 'waiting-for-approval')
+        RETURNING run_id AS "id"
       `,
   });
 
@@ -834,7 +841,10 @@ const makeAutomationRepository = Effect.gen(function* () {
 
   const markRunFailedRow = SqlSchema.findAll({
     Request: MarkAutomationRunFailedInput,
-    Result: Schema.Struct({ id: AutomationRun.fields.id }),
+    Result: Schema.Struct({
+      automationId: AutomationRun.fields.automationId,
+      threadId: AutomationRun.fields.threadId,
+    }),
     execute: ({ id, error, finishedAt }) =>
       sql`
         UPDATE automation_runs
@@ -847,7 +857,65 @@ const makeAutomationRepository = Effect.gen(function* () {
             claimed_by = NULL
         WHERE run_id = ${id}
           AND status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted', 'skipped')
-        RETURNING run_id AS "id"
+        RETURNING automation_id AS "automationId", thread_id AS "threadId"
+      `,
+  });
+
+  const listPendingDisableActivityRows = SqlSchema.findAll({
+    Request: Schema.Struct({
+      excludeProjectManaged: Schema.Boolean,
+      limit: NonNegativeInt,
+      after: Schema.optional(
+        Schema.Struct({ createdAt: Schema.String, runId: AutomationRun.fields.id }),
+      ),
+    }),
+    Result: Schema.Struct({ activity: Schema.fromJsonString(PendingAutomationDisableActivity) }),
+    execute: ({ excludeProjectManaged, limit, after }) =>
+      sql`
+        -- A malformed legacy result must not prevent other runs from recovering.
+        -- Verify ownership before LIMIT: the activity selects both the destination
+        -- chat and the run whose pending marker is cleared after dispatch.
+        WITH pending AS (
+          SELECT run_id, automation_id, thread_id, finished_at,
+                 CASE WHEN json_valid(result_json) THEN
+                   CASE WHEN json_type(result_json, ${pendingDisableActivityPath}) = 'object'
+                     THEN json_extract(result_json, ${pendingDisableActivityPath}) END
+                 END AS activity
+          FROM automation_runs
+          WHERE status = 'failed' AND instr(result_json, ${pendingDisableActivityKey}) > 0
+            ${after ? sql`AND (finished_at, run_id) > (${after.createdAt}, ${after.runId})` : sql``}
+            ${excludeProjectManaged ? sql`AND automation_id NOT IN (${projectManagedAutomationIds})` : sql``}
+        )
+        SELECT activity FROM pending
+        -- SQLite reads the first occurrence of a key and JSON.parse the last.
+        -- Do not dispatch an object different from the one validated here.
+        WHERE NOT EXISTS (SELECT 1 FROM json_each(activity) GROUP BY key HAVING COUNT(*) > 1)
+          AND json_type(activity, '$.runId') = 'text'
+          AND json_type(activity, '$.automationId') = 'text'
+          AND json_type(activity, '$.threadId') = 'text'
+          AND json_type(activity, '$.createdAt') = 'text'
+          AND json_extract(activity, '$.runId') = run_id
+          AND json_extract(activity, '$.automationId') = automation_id
+          AND json_extract(activity, '$.threadId') = COALESCE(thread_id, (
+            SELECT source_thread_id FROM automation_definitions
+            WHERE automation_id = pending.automation_id
+          ))
+          AND json_extract(activity, '$.createdAt') = finished_at
+          AND json_type(activity, '$.automationName') = 'text'
+          AND json_type(activity, '$.consecutiveFailureCount') = 'integer'
+          AND json_extract(activity, '$.consecutiveFailureCount') BETWEEN 1 AND 9007199254740991
+        ORDER BY finished_at, run_id
+        LIMIT ${limit}
+      `,
+  });
+
+  const acknowledgeDisableActivityRow = SqlSchema.void({
+    Request: GetAutomationRunInput,
+    execute: ({ id }) =>
+      sql`
+        UPDATE automation_runs
+        SET result_json = json_remove(result_json, ${pendingDisableActivityPath})
+        WHERE run_id = ${id} AND json_type(result_json, ${pendingDisableActivityPath}) = 'object'
       `,
   });
 
@@ -888,14 +956,25 @@ const makeAutomationRepository = Effect.gen(function* () {
       `,
   });
 
+  // Triage and background updates see the public result. Carry the private marker
+  // from the current row so neither a stale update nor a concurrent acknowledgement
+  // can remove a pending notice or restore an already delivered one.
+  const preservePendingDisableActivity = (result: Fragment) => sql`
+    CASE WHEN json_type(result_json, ${pendingDisableActivityPath}) = 'object' THEN
+      json_set(COALESCE(${result}, result_json), ${pendingDisableActivityPath},
+        json_extract(result_json, ${pendingDisableActivityPath}))
+    ELSE ${result}
+    END
+  `;
+
   const markRunResultRow = SqlSchema.void({
     Request: MarkAutomationRunResultInput,
-    execute: ({ id, result, updatedAt }) =>
+    execute: ({ id, result, updatedAt, expectedStatus }) =>
       sql`
         UPDATE automation_runs
-        SET result_json = ${result === null ? null : JSON.stringify(result)},
+        SET result_json = ${preservePendingDisableActivity(sql`${result === null ? null : JSON.stringify(result)}`)},
             updated_at = ${updatedAt}
-        WHERE run_id = ${id}
+        WHERE run_id = ${id} AND status = COALESCE(${expectedStatus ?? null}, status)
       `,
   });
 
@@ -906,16 +985,16 @@ const makeAutomationRepository = Effect.gen(function* () {
   // 0/1 that json_extract yields.
   const markRunResultPreservingTriageRow = SqlSchema.void({
     Request: MarkAutomationRunResultInput,
-    execute: ({ id, result, updatedAt }) =>
+    execute: ({ id, result, updatedAt, expectedStatus }) =>
       result === null
         ? sql`
             UPDATE automation_runs
-            SET result_json = NULL, updated_at = ${updatedAt}
-            WHERE run_id = ${id}
+            SET result_json = ${preservePendingDisableActivity(sql`NULL`)}, updated_at = ${updatedAt}
+            WHERE run_id = ${id} AND status = COALESCE(${expectedStatus ?? null}, status)
           `
         : sql`
             UPDATE automation_runs
-            SET result_json = CASE
+            SET result_json = ${preservePendingDisableActivity(sql`CASE
                   WHEN result_json IS NULL THEN ${JSON.stringify(result)}
                   ELSE json_set(
                     json_set(
@@ -936,9 +1015,9 @@ const makeAutomationRepository = Effect.gen(function* () {
                       END
                     )
                   )
-                END,
+                END`)},
                 updated_at = ${updatedAt}
-            WHERE run_id = ${id}
+            WHERE run_id = ${id} AND status = COALESCE(${expectedStatus ?? null}, status)
           `,
   });
 
@@ -1158,6 +1237,8 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: Schema.Struct({
       consecutiveFailureCount: NonNegativeInt,
       autoDisabled: Schema.Number,
+      name: AutomationDefinition.fields.name,
+      sourceThreadId: AutomationDefinition.fields.sourceThreadId,
     }),
     execute: ({ id, now }) =>
       sql`
@@ -1193,7 +1274,8 @@ const makeAutomationRepository = Effect.gen(function* () {
           AND archived_at IS NULL
         RETURNING
           consecutive_failure_count AS "consecutiveFailureCount",
-          CASE WHEN enabled = 0 THEN 1 ELSE 0 END AS "autoDisabled"
+          CASE WHEN enabled = 0 THEN 1 ELSE 0 END AS "autoDisabled",
+          name, source_thread_id AS "sourceThreadId"
       `,
   });
 
@@ -1666,33 +1748,78 @@ const makeAutomationRepository = Effect.gen(function* () {
     sql
       .withTransaction(
         Effect.gen(function* () {
-          const rows = yield* markRunFailedRow(input);
-          const run = yield* requireRunById(input.id, "AutomationRepository.markRunFailed");
-          if (rows.length === 0) {
+          const [transition] = yield* markRunFailedRow(input);
+          if (!transition) {
             return {
-              run,
+              run: yield* requireRunById(input.id, "AutomationRepository.markRunFailed"),
               transitioned: false,
               failureAccounting: Option.none(),
+              pendingDisableActivity: Option.none(),
             };
           }
           const accountingRow = yield* recordDefinitionRunFailureRow({
-            id: run.automationId,
+            id: transition.automationId,
             now: input.finishedAt,
           });
+          const failureAccounting = Option.map(
+            accountingRow,
+            (row): RecordAutomationDefinitionRunFailureResult => ({
+              consecutiveFailureCount: row.consecutiveFailureCount,
+              autoDisabled: row.autoDisabled === 1,
+            }),
+          );
+          const accounting = Option.getOrUndefined(failureAccounting);
+          const pendingDisableActivity = Option.flatMap(accountingRow, (row) => {
+            const threadId = transition.threadId ?? row.sourceThreadId;
+            if (row.autoDisabled !== 1 || !threadId) return Option.none();
+            return Option.some({
+              runId: input.id,
+              automationId: transition.automationId,
+              automationName: row.name,
+              threadId,
+              consecutiveFailureCount: row.consecutiveFailureCount,
+              createdAt: input.finishedAt,
+            });
+          });
+          // The run, failure count and existing stop notice must survive the same commit.
+          const result = failedAutomationRunResult(
+            input.error,
+            accounting?.autoDisabled ? accounting.consecutiveFailureCount : undefined,
+          );
+          const resultJson = Option.match(pendingDisableActivity, {
+            onNone: () => JSON.stringify(result),
+            onSome: (activity) =>
+              JSON.stringify({ ...result, [pendingDisableActivityKey]: activity }),
+          });
+          yield* sql`UPDATE automation_runs SET result_json = ${resultJson} WHERE run_id = ${input.id}`;
           return {
-            run,
+            run: yield* requireRunById(input.id, "AutomationRepository.markRunFailed"),
             transitioned: true,
-            failureAccounting: Option.map(
-              accountingRow,
-              (row): RecordAutomationDefinitionRunFailureResult => ({
-                consecutiveFailureCount: row.consecutiveFailureCount,
-                autoDisabled: row.autoDisabled === 1,
-              }),
-            ),
+            failureAccounting,
+            pendingDisableActivity,
           };
         }),
       )
       .pipe(Effect.mapError(toPersistenceSqlError("AutomationRepository.markRunFailed:update")));
+
+  const listPendingDisableActivities: AutomationRepositoryShape["listPendingDisableActivities"] = (
+    input,
+  ) =>
+    listPendingDisableActivityRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlError("AutomationRepository.listPendingDisableActivities:query"),
+      ),
+      Effect.map((rows) => rows.map(({ activity }) => activity)),
+    );
+
+  const acknowledgeDisableActivity: AutomationRepositoryShape["acknowledgeDisableActivity"] = (
+    input,
+  ) =>
+    acknowledgeDisableActivityRow(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlError("AutomationRepository.acknowledgeDisableActivity:update"),
+      ),
+    );
 
   const markRunSkipped: AutomationRepositoryShape["markRunSkipped"] = (input) =>
     markRunSkippedRow(input).pipe(
@@ -1754,11 +1881,16 @@ const makeAutomationRepository = Effect.gen(function* () {
       ),
     );
 
-  const cancelRun: AutomationRepositoryShape["cancelRun"] = ({ runId, now }) =>
-    cancelRunRow({ id: runId, now }).pipe(
-      Effect.mapError(toPersistenceSqlError("AutomationRepository.cancelRun:update")),
-      Effect.flatMap(() => requireRunById(runId, "AutomationRepository.cancelRun")),
-    );
+  const cancelRun: AutomationRepositoryShape["cancelRun"] = ({ runId, now, result }) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* cancelRunRow({ id: runId, now, result });
+          const run = yield* requireRunById(runId, "AutomationRepository.cancelRun");
+          return { run, transitioned: rows.length > 0 };
+        }),
+      )
+      .pipe(Effect.mapError(toPersistenceSqlError("AutomationRepository.cancelRun:update")));
 
   const getRunByThreadId: AutomationRepositoryShape["getRunByThreadId"] = (input) =>
     getRunRowByThread(input).pipe(
@@ -1835,29 +1967,26 @@ const makeAutomationRepository = Effect.gen(function* () {
     );
 
   const markRunRead: AutomationRepositoryShape["markRunRead"] = ({ runId, unread, now }) =>
-    requireRunById(runId, "AutomationRepository.markRunRead:load").pipe(
-      Effect.flatMap((run) =>
-        markRunResult({
-          id: run.id,
-          result: { ...withResultDefaults(run), unread },
-          updatedAt: now,
-        }),
-      ),
+    sql`
+      UPDATE automation_runs
+      SET result_json = json_set(COALESCE(result_json, ${emptyRunResultJson}), '$.unread', json(${JSON.stringify(unread)})),
+          updated_at = ${now}
+      WHERE run_id = ${runId}
+    `.pipe(
+      Effect.mapError(toPersistenceSqlError("AutomationRepository.markRunRead:update")),
+      Effect.flatMap(() => requireRunById(runId, "AutomationRepository.markRunRead:load")),
     );
 
   const archiveRun: AutomationRepositoryShape["archiveRun"] = ({ runId, archived, now }) =>
-    requireRunById(runId, "AutomationRepository.archiveRun:load").pipe(
-      Effect.flatMap((run) =>
-        markRunResult({
-          id: run.id,
-          result: {
-            ...withResultDefaults(run),
-            unread: archived ? false : withResultDefaults(run).unread,
-            archivedAt: archived ? now : null,
-          },
-          updatedAt: now,
-        }),
-      ),
+    sql`
+      UPDATE automation_runs
+      SET result_json = json_set(COALESCE(result_json, ${emptyRunResultJson}),
+        '$.archivedAt', ${archived ? now : null}${archived ? sql`, '$.unread', json('false')` : sql``}),
+          updated_at = ${now}
+      WHERE run_id = ${runId}
+    `.pipe(
+      Effect.mapError(toPersistenceSqlError("AutomationRepository.archiveRun:update")),
+      Effect.flatMap(() => requireRunById(runId, "AutomationRepository.archiveRun:load")),
     );
 
   const getMemory: AutomationRepositoryShape["getMemory"] = (input) =>
@@ -1986,6 +2115,8 @@ const makeAutomationRepository = Effect.gen(function* () {
     markRunStarted,
     reserveDeferredRun,
     markRunFailed,
+    listPendingDisableActivities,
+    acknowledgeDisableActivity,
     markRunSkipped,
     markRunSucceeded,
     markRunResult,

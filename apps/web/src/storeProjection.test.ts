@@ -12,7 +12,7 @@ import {
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
 } from "@synara/contracts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   applyShellEvent,
@@ -1728,6 +1728,109 @@ describe("store projection", () => {
     });
   });
 
+  describe("thread detail ahead of the shell", () => {
+    const threadId = ThreadId.makeUnsafe("promoted-draft");
+    const turnId = TurnId.makeUnsafe("promoted-turn");
+    const thread = makeReadModelThread({
+      id: threadId,
+      latestTurn: makeTurn(turnId, { state: "completed", completedAt: at(3) }),
+      session: makeReadModelSession(threadId, "ready", "codex", at(3)),
+    });
+    const shell = makeShellSnapshot({
+      ...thread,
+      title: "Shell rename",
+      latestTurn: makeTurn(turnId),
+      session: makeReadModelSession(threadId, "running", "codex", at(2), {
+        activeTurnId: turnId,
+        lastError: "Earlier provider failure",
+      }),
+    });
+
+    afterEach(resetThreadDetailResumeCursorsForTests);
+
+    function promoteDraft() {
+      const initial = syncServerShellSnapshot(makeState(makeThread()), {
+        ...shell,
+        snapshotSequence: 1,
+        threads: [],
+      });
+      const promoted = syncServerThreadDetailHotPath(initial, thread, 3);
+      setThreadDetailResumeCursor(threadId, 3);
+      return promoted;
+    }
+
+    it.each(["snapshot", "upsert"])("keeps newer runtime state across an older %s", (kind) => {
+      const promoted = promoteDraft();
+      const next =
+        kind === "snapshot"
+          ? syncServerShellSnapshot(promoted, shell)
+          : applyShellEvent(promoted, {
+              kind: "thread-upserted",
+              sequence: shell.snapshotSequence,
+              thread: shell.threads[0]!,
+            });
+
+      expect(getThreadFromState(next, threadId)).toMatchObject({
+        title: "Shell rename",
+        error: null,
+        latestTurn: { state: "completed" },
+        session: { orchestrationStatus: "ready" },
+      });
+      expect(next.sidebarThreadSummaryById[threadId]?.latestTurn?.state).toBe("completed");
+      expect(next.threadSessionById?.[threadId]).toBe(promoted.threadSessionById?.[threadId]);
+    });
+
+    it.each(["snapshot", "removal"])("ignores an older %s until the shell catches up", (kind) => {
+      const refresh = (state: AppState, sequence: number) =>
+        kind === "snapshot"
+          ? syncServerShellSnapshot(state, { ...shell, snapshotSequence: sequence, threads: [] })
+          : applyShellEvent(state, { kind: "thread-removed", sequence, threadId });
+      const promoted = promoteDraft();
+      const next = refresh(promoted, 2);
+      expect(next.threadShellById?.[threadId]).toBe(promoted.threadShellById?.[threadId]);
+      expect(hasThreadDetailResumeCursor(threadId)).toBe(true);
+
+      expect(refresh(next, 3).threadShellById?.[threadId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(threadId)).toBe(false);
+    });
+
+    it.each(["deleted", "missing project", "server reset"])("allows pruning after %s", (reason) => {
+      const promoted = promoteDraft();
+      if (reason === "server reset") resetThreadDetailResumeCursorsForTests();
+      const next = syncServerShellSnapshot(
+        reason === "deleted" ? { ...promoted, deletedThreadIdsById: { [threadId]: 3 } } : promoted,
+        { ...shell, projects: reason === "missing project" ? [] : shell.projects, threads: [] },
+      );
+      expect(next.threadShellById?.[threadId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(threadId)).toBe(false);
+    });
+
+    it("ignores buffered changes older than a duplicate-create lookup", () => {
+      const state = syncServerShellSnapshot(makeState(makeThread()), {
+        ...shell,
+        snapshotSequence: 8,
+        threads: [thread],
+      });
+      expect(applyShellEvent(state, { kind: "thread-removed", sequence: 7, threadId })).toBe(state);
+      expect(
+        applyShellEvent(state, {
+          kind: "thread-upserted",
+          sequence: 7,
+          thread: shell.threads[0]!,
+        }),
+      ).toBe(state);
+    });
+
+    it("accepts a session clear at the detail sequence", () => {
+      const next = syncServerShellSnapshot(promoteDraft(), {
+        ...shell,
+        snapshotSequence: 3,
+        threads: [{ ...thread, session: null, latestTurn: null }],
+      });
+      expect(getThreadFromState(next, threadId)).toMatchObject({ session: null, latestTurn: null });
+    });
+  });
+
   it("keeps createBranchFlowCompleted sticky during stale hot-path detail syncs", () => {
     const threadId = ThreadId.makeUnsafe("thread-hot-path-branch-flow");
     const liveState = makeState(
@@ -1924,6 +2027,23 @@ describe("store projection", () => {
     expect(next.sidebarThreadSummaryById[threadId]).toBeUndefined();
   });
 
+  it.each(["shell", "read model"])("rejects a %s query that predates a live rename", (source) => {
+    const thread = makeReadModelThread({ title: "Before rename" });
+    const shell = makeShellSnapshot(thread);
+    const state = syncServerShellSnapshot(makeState(makeThread()), shell);
+    const renamed = applyShellEvent(state, {
+      kind: "thread-upserted",
+      sequence: 5,
+      thread: { ...thread, title: "Live rename" },
+    });
+    const delayed =
+      source === "shell"
+        ? syncServerShellSnapshot(renamed, { ...shell, snapshotSequence: 4 })
+        : syncServerReadModel(renamed, { ...makeReadModel(thread), snapshotSequence: 4 });
+    expect(delayed.threadShellById?.[thread.id]?.title).toBe("Live rename");
+    expect(delayed).toBe(renamed);
+  });
+
   it("does not tombstone shell-only removals so rollback draft ids can rehydrate", () => {
     const threadId = ThreadId.makeUnsafe("thread-shell-removed");
     const initialState = syncServerReadModel(
@@ -1941,16 +2061,22 @@ describe("store projection", () => {
       sequence: 3,
       threadId,
     } satisfies OrchestrationShellStreamEvent);
-    const next = syncServerShellSnapshot(
-      removedState,
-      makeShellSnapshot(
-        makeShellThread(
-          threadId,
-          ProjectId.makeUnsafe("project-1"),
-          "Rehydrated shell removed thread",
-        ),
+    const shell = makeShellSnapshot(
+      makeShellThread(
+        threadId,
+        ProjectId.makeUnsafe("project-1"),
+        "Rehydrated shell removed thread",
       ),
     );
+    expect(syncServerShellSnapshot(removedState, shell)).toBe(removedState);
+    expect(
+      applyShellEvent(removedState, {
+        kind: "thread-upserted",
+        sequence: 2,
+        thread: shell.threads[0]!,
+      }),
+    ).toBe(removedState);
+    const next = syncServerShellSnapshot(removedState, { ...shell, snapshotSequence: 4 });
 
     expect(removedState.deletedThreadIdsById?.[threadId]).toBeUndefined();
     expect(threadsOf(next)).toHaveLength(1);
@@ -2313,6 +2439,22 @@ describe("deletion tombstone retirement", () => {
     expect(Object.keys(next.threadSessionById ?? {})).toEqual([]);
     // And the thread still reads back as sessionless, exactly as it did with the explicit null.
     expect(getThreadFromState(next, threadId)?.session).toBeNull();
+  });
+
+  it("keeps an optimistic delete newer than the last live shell event", () => {
+    const renamed = applyShellEvent(makeState(makeThread({ id: deletedThreadId, projectId })), {
+      kind: "thread-upserted",
+      sequence: 30,
+      thread: makeUpsertedShellThread({ id: deletedThreadId, projectId }),
+    });
+    const deleted = removeDeletedThreadFromClientState(renamed, deletedThreadId);
+    const confirmed = syncServerShellSnapshot(deleted, makeEmptyShellSnapshot(30));
+    expect(confirmed.deletedThreadIdsById?.[deletedThreadId]).toBe(31);
+    expect(
+      syncServerShellSnapshot(confirmed, makeEmptyShellSnapshot(31)).deletedThreadIdsById?.[
+        deletedThreadId
+      ],
+    ).toBeUndefined();
   });
 
   it("advances the snapshot sequence when a newer read model carries the same content", () => {

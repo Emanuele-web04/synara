@@ -1,4 +1,5 @@
 import { assert, it, type Vitest } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AutomationId,
   DEFAULT_SERVER_SETTINGS,
@@ -45,10 +46,12 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { resolveAgentGatewayTarget } from "../../agentGateway/targetResolver.ts";
 import { readModelSelectionArg } from "../../agentGateway/toolInput.ts";
+import { ServerConfig } from "../../config.ts";
 import type { ProviderDiscoveryServiceShape } from "../../provider/Services/ProviderDiscoveryService.ts";
 import { GitCore, type GitCoreShape } from "../../git/Services/GitCore.ts";
 import { TextGeneration, type TextGenerationShape } from "../../git/Services/TextGeneration.ts";
 import { OrchestrationCommandInternalError } from "../../orchestration/Errors.ts";
+import { OrchestrationLayerLive } from "../../orchestration/runtimeLayer.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import type { OrchestrationEngineShape } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -1846,6 +1849,7 @@ layer("AutomationService", (it) => {
           if (run) {
             yield* repository
               .cancelRun({
+                result: null,
                 runId: run.id,
                 now: "2026-06-16T10:00:30.000Z",
               })
@@ -1928,6 +1932,7 @@ layer("AutomationService", (it) => {
           if (run) {
             yield* repository
               .cancelRun({
+                result: null,
                 runId: run.id,
                 now: "2026-06-16T10:00:30.000Z",
               })
@@ -2953,6 +2958,49 @@ layer("AutomationService", (it) => {
     }),
   );
 
+  it.effect("targets the active heartbeat turn when cancelling a shared chat run", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const projectionTurns = yield* ProjectionTurnRepository;
+      const targetThreadId = ThreadId.makeUnsafe("heartbeat-cancel-owned");
+      const turnId = TurnId.makeUnsafe("heartbeat-cancel-turn");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      const created = yield* service.create({
+        ...createInput("local"),
+        mode: "heartbeat",
+        targetThreadId,
+      });
+      const { run } = yield* service.runNow({ automationId: created.id });
+      yield* projectionTurns.upsertByTurnId({
+        threadId: targetThreadId,
+        turnId,
+        pendingMessageId: run.messageId,
+        sourceProposedPlanThreadId: null,
+        sourceProposedPlanId: null,
+        assistantMessageId: null,
+        state: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointTurnCount: null,
+        checkpointRef: null,
+        checkpointStatus: null,
+        checkpointFiles: [],
+      });
+      threadShell = Option.some(
+        makeThreadShell({ id: targetThreadId, latestTurn: makeLatestTurn("running", turnId) }),
+      );
+      yield* service.cancelRun({ runId: run.id });
+      const stop = dispatchedCommands.find((command) => command.type === "thread.turn.interrupt");
+      assert.strictEqual(stop?.turnId, turnId);
+      assert.strictEqual(
+        stop?.commandId,
+        CommandId.makeUnsafe(`automation:exact-turn-stop:${run.id}`),
+      );
+    }),
+  );
+
   it.effect("interrupts a heartbeat run superseded by a strictly newer foreign turn", () =>
     Effect.gen(function* () {
       resetHarness();
@@ -3071,6 +3119,10 @@ layer("AutomationService", (it) => {
       assert.strictEqual(
         (yield* service.list({ projectId })).runs.find((entry) => entry.id === run.id)?.status,
         "running",
+      );
+      yield* service.cancelRun({ runId: run.id });
+      assert.isFalse(
+        dispatchedCommands.some((command) => command.type === "thread.turn.interrupt"),
       );
     }),
   );
@@ -5516,6 +5568,14 @@ layer("AutomationService", (it) => {
         })).definitions.find((entry) => entry.id === created.id);
         assert.strictEqual(definition?.consecutiveFailureCount, failureNumber);
         assert.strictEqual(definition?.enabled, failureNumber < 3);
+        assert.lengthOf(
+          dispatchedCommands.filter(
+            (command) =>
+              command.type === "thread.activity.append" &&
+              command.activity.kind === "automation.disabled",
+          ),
+          failureNumber === 3 ? 1 : 0,
+        );
       }
 
       const stopped = (yield* service.list({ projectId })).definitions.find(
@@ -5523,7 +5583,174 @@ layer("AutomationService", (it) => {
       );
       assert.strictEqual(stopped?.disabledReason, "failures");
       assert.isNotNull(stopped?.disabledAt ?? null);
+      const another = yield* service.create(createInput("local"));
+      yield* service.update({ id: another.id, enabled: false });
+      assert.lengthOf(
+        dispatchedCommands.filter(
+          (command) =>
+            command.type === "thread.activity.append" &&
+            command.activity.kind === "automation.disabled",
+        ),
+        1,
+      );
     }),
+  );
+
+  it.effect("reaches later notices when a full page cannot be acknowledged", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const sql = yield* SqlClient.SqlClient;
+      const definition = yield* service.create({
+        ...createInput("local"),
+        stopAfterConsecutiveFailures: 1,
+      });
+      const { run } = yield* service.runNow({ automationId: definition.id });
+      yield* repository.markRunFailed({ id: run.id, error: "failed", finishedAt: now });
+      // Simulate 100 older notices whose delivery keeps failing, all at the same instant.
+      yield* sql`WITH RECURSIVE backlog(n) AS (
+        VALUES(1) UNION ALL SELECT n+1 FROM backlog WHERE n < 100
+      )
+      INSERT INTO automation_runs
+        (run_id, automation_id, project_id, thread_id, trigger_type, status, scheduled_for,
+         finished_at, result_json, permission_snapshot_json, created_at, updated_at)
+      SELECT '!' || n, automation_id, project_id, thread_id, trigger_type, status, scheduled_for,
+        finished_at, json_set(result_json, '$._pendingAutoDisableActivity.runId', '!' || n),
+        permission_snapshot_json, created_at, updated_at
+      FROM automation_runs, backlog WHERE run_id = ${run.id}`;
+      const attempts = () =>
+        dispatchedCommands
+          .filter(
+            (command) =>
+              command.type === "thread.activity.append" &&
+              command.activity.kind === "automation.disabled",
+          )
+          .map((command) => command.commandId);
+      yield* sql`CREATE TEMP TRIGGER keep_backlog BEFORE UPDATE ON automation_runs
+        WHEN OLD.run_id LIKE '!%' BEGIN SELECT RAISE(IGNORE); END`;
+      yield* service.recoverPendingRuns();
+      assert.strictEqual(new Set(attempts()).size, 100);
+      yield* service.recoverPendingRuns();
+      assert.strictEqual(
+        attempts().at(-1),
+        CommandId.makeUnsafe(`automation:${definition.id}:disabled:${run.id}`),
+      );
+      yield* sql`DROP TRIGGER keep_backlog`;
+      yield* service.recoverPendingRuns();
+      assert.deepEqual(
+        yield* repository.listPendingDisableActivities({ limit: 1, excludeProjectManaged: false }),
+        [],
+      );
+    }),
+  );
+
+  it.effect(
+    "replays a durable failure notice after losing the acknowledgement without duplicating the activity",
+    () =>
+      Effect.gen(function* () {
+        resetHarness();
+        const service = yield* AutomationService;
+        const repository = yield* AutomationRepository;
+        const sql = yield* SqlClient.SqlClient;
+        const definition = yield* service.create({
+          ...createInput("local"),
+          stopAfterConsecutiveFailures: 1,
+        });
+        const { run } = yield* service.runNow({ automationId: definition.id });
+        const threadId = Option.getOrThrow(Option.fromNullOr(run.threadId));
+
+        // Commit the failure as though the old process stopped before publishing it.
+        yield* repository.markRunFailed({
+          id: run.id,
+          error: "Provider unavailable",
+          finishedAt: now,
+        });
+        const commandId = CommandId.makeUnsafe(`automation:${definition.id}:disabled:${run.id}`);
+        const readEvents = () => sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_events WHERE command_id = ${commandId}
+      `;
+        const readNotices = () =>
+          repository.listPendingDisableActivities({ limit: 10, excludeProjectManaged: false });
+        assert.strictEqual((yield* readEvents())[0]?.count, 0);
+        assert.lengthOf(yield* readNotices(), 1);
+
+        const liveOrchestration = OrchestrationLayerLive.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "synara-automation-notice-" }),
+          ),
+          Layer.provide(NodeServices.layer),
+        );
+        const recoverWithRealReceipts = (createThread: boolean) =>
+          Effect.gen(function* () {
+            const engine = yield* OrchestrationEngineService;
+            if (createThread) {
+              yield* engine.dispatch({
+                type: "project.create",
+                commandId: CommandId.makeUnsafe("auto-disable-recovery-create-project"),
+                projectId,
+                title: "Automation notice recovery",
+                workspaceRoot: project.workspaceRoot,
+                createdAt: now,
+              });
+              yield* engine.dispatch({
+                type: "thread.create",
+                commandId: CommandId.makeUnsafe("auto-disable-recovery-create-thread"),
+                threadId,
+                projectId,
+                title: "Automation notice recovery",
+                modelSelection: definition.modelSelection,
+                interactionMode: "default",
+                runtimeMode: "approval-required",
+                branch: null,
+                worktreePath: null,
+                createdAt: now,
+              });
+            }
+            dispatchHook = (command) =>
+              engine.dispatch(command).pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationCommandInternalError({
+                      commandType: command.type,
+                      commandId: command.commandId,
+                      detail: "Unexpected dispatch failure during notice recovery",
+                      cause,
+                    }),
+                ),
+              );
+            yield* service.recoverPendingRuns();
+          }).pipe(
+            Effect.provide(Layer.fresh(liveOrchestration)),
+            Effect.ensuring(
+              Effect.sync(() => {
+                dispatchHook = null;
+              }),
+            ),
+          );
+
+        yield* sql`
+        CREATE TEMP TRIGGER reject_disable_acknowledgement
+        BEFORE UPDATE OF result_json ON automation_runs
+        WHEN json_type(OLD.result_json, '$._pendingAutoDisableActivity') = 'object'
+          AND json_type(NEW.result_json, '$._pendingAutoDisableActivity') IS NULL
+        BEGIN
+          SELECT RAISE(ABORT, 'lost acknowledgement after activity commit');
+        END
+      `;
+        yield* recoverWithRealReceipts(true);
+        assert.strictEqual((yield* readEvents())[0]?.count, 1);
+        assert.lengthOf(yield* readNotices(), 1);
+        yield* sql`DROP TRIGGER reject_disable_acknowledgement`;
+
+        yield* recoverWithRealReceipts(false);
+        assert.strictEqual((yield* readEvents())[0]?.count, 1);
+        assert.deepEqual(yield* readNotices(), []);
+        const attempts = dispatchedCommands.filter((command) => command.commandId === commandId);
+        assert.lengthOf(attempts, 2);
+        assert.deepEqual(attempts[0], attempts[1]);
+      }),
   );
 
   it.effect("resets consecutive failures after a successful run", () =>
@@ -5712,7 +5939,10 @@ layer("AutomationService", (it) => {
       })).definitions.find((entry) => entry.id === created.id);
 
       assert.match(rerunError.message, /re-enable/i);
-      assert.strictEqual(dispatchedCommands.length, 2);
+      assert.deepEqual(
+        dispatchedCommands.map(({ type }) => type),
+        ["thread.create", "thread.turn.start", "thread.activity.append"],
+      );
       assert.isFalse(definition?.enabled ?? true);
       assert.strictEqual(definition?.iterationCount, 1);
       assert.strictEqual(definition?.consecutiveFailureCount, 1);
@@ -5741,10 +5971,7 @@ layer("AutomationService", (it) => {
         (entry) => entry.id === run.id,
       );
       assert.isAtMost(failedRun?.result?.summary?.length ?? 0, 2_000);
-      assert.match(
-        failedRun?.result?.summary ?? "",
-        /Automation was stopped after 1 consecutive failed runs\.$/,
-      );
+      assert.match(failedRun?.result?.summary ?? "", /Automation stopped after 1 failed run\.$/);
     }),
   );
 
@@ -6733,6 +6960,7 @@ layer("AutomationService", (it) => {
               const run = Option.getOrThrow(runOption);
               yield* repository
                 .cancelRun({
+                  result: null,
                   runId: run.id,
                   now: "2026-06-16T10:00:30.000Z",
                 })
@@ -6856,12 +7084,47 @@ layer("AutomationService", (it) => {
           ),
         );
 
+        const archived = yield* service.archiveRun({ runId: run.id, archived: true });
+        const repeated = yield* service.cancelRun({ runId: run.id });
+        assert.deepEqual(repeated.run, archived.run);
+        assert.lengthOf(
+          dispatchedCommands.filter((command) => command.type === "thread.turn.interrupt"),
+          1,
+        );
+
         threadShell = Option.some(makeThreadShell({ latestTurn: makeLatestTurn("completed") }));
         yield* service.reconcileThread({ threadId });
 
         const reloaded = yield* service.list({ projectId });
         assert.strictEqual(reloaded.runs.find((entry) => entry.id === run.id)?.status, "cancelled");
       }),
+  );
+
+  it.effect("does not adopt or interrupt a manual replacement in an automation-created chat", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const created = yield* service.create(createInput("local"));
+      const { run } = yield* service.runNow({ automationId: created.id });
+      const threadId = run.threadId!;
+      threadShell = Option.some(
+        makeThreadShell({
+          id: threadId,
+          latestTurn: {
+            ...makeLatestTurn("running")!,
+            pendingMessageId: MessageId.makeUnsafe("manual"),
+          },
+          hasPendingApprovals: true,
+        }),
+      );
+      yield* service.reconcileThread({ threadId });
+      const listed = yield* service.list({ projectId });
+      assert.strictEqual(listed.runs.find((item) => item.id === run.id)?.status, "running");
+      yield* service.cancelRun({ runId: run.id });
+      assert.isFalse(
+        dispatchedCommands.some((command) => command.type === "thread.turn.interrupt"),
+      );
+    }),
   );
 
   it.effect("deleting an automation cancels and interrupts its active runs", () =>

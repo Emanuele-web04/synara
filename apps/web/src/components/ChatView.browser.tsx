@@ -1558,6 +1558,7 @@ const turnStartText = (request: (typeof wsRequests)[number]): string | null =>
     : null;
 
 function installDeterministicSendNativeApi(options?: {
+  duplicateThreadCreate?: boolean;
   rejectTurnStart?: boolean;
   beforeWorktreeCreation?: () => Promise<void>;
   beforeTurnStart?: () => Promise<void>;
@@ -1626,6 +1627,13 @@ function installDeterministicSendNativeApi(options?: {
             await options?.beforeTurnStart?.();
           if (options?.rejectTurnStart && command.type === "thread.turn.start") {
             throw new Error("Turn start failed for test.");
+          }
+          if (options?.duplicateThreadCreate && command.type === "thread.create") {
+            // Another client promoted the draft before the send reached the server.
+            fixture.snapshot = addThreadToSnapshot(fixture.snapshot, command.threadId);
+            throw new Error(
+              `Orchestration command invariant failed (thread.create): Thread '${command.threadId}' already exists and cannot be created twice.`,
+            );
           }
           if (options?.projectThreadCommands && command.type === "thread.create") {
             const snapshot = addThreadToSnapshot(fixture.snapshot, command.threadId);
@@ -2862,6 +2870,7 @@ describe("ChatView transcript geometry (full app)", () => {
     });
     useStore.setState({
       shellSnapshotSequence: 0,
+      shellEventSequence: 0,
       spaces: [],
       projects: [],
       threadIds: [],
@@ -6763,6 +6772,105 @@ describe("ChatView transcript geometry (full app)", () => {
           };
         })
         .toMatchObject({ text: modelName, legible: true, truncated: true });
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it.each([
+    { hasHistory: false, label: "Starting Codex…" },
+    { hasHistory: true, label: "Reconnecting to Codex…" },
+  ])("shows $label for the provider without a transport outage", async ({ hasHistory, label }) => {
+    const snapshot = createSnapshotWithLongAssistantResponse();
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID && thread.session
+            ? {
+                ...thread,
+                latestTurn: hasHistory ? thread.latestTurn : null,
+                messages: hasHistory
+                  ? thread.messages
+                  : [
+                      createUserMessage({
+                        id: MessageId.makeUnsafe("pending-first-send"),
+                        text: "This is the first send.",
+                        offsetSeconds: 1,
+                      }),
+                    ],
+                session: { ...thread.session, status: "starting" },
+              }
+            : thread,
+        ),
+      },
+    });
+    try {
+      await expect.element(page.getByText(label, { exact: true })).toBeVisible();
+      await expect
+        .element(page.getByText("Reconnecting to Synara…", { exact: true }))
+        .not.toBeInTheDocument();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("keeps the automation stop notice visible when finished work is collapsed", async () => {
+    localStorage.setItem("synara:app-settings:v1", JSON.stringify({ collapseFinishedTurns: true }));
+    const summary = "Watch CI stopped after 3 consecutive failures.";
+    const turnId = TurnId.makeUnsafe("auto-disable-finished-turn");
+    const user = createUserMessage({
+      id: MessageId.makeUnsafe("auto-disable-user"),
+      text: "Watch CI",
+      offsetSeconds: 1,
+    });
+    const assistant = createAssistantMessage({
+      id: MessageId.makeUnsafe("auto-disable-assistant"),
+      text: "CI did not recover.",
+      offsetSeconds: 3,
+    });
+    const snapshot = createSnapshotWithLongAssistantResponse();
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID
+            ? {
+                ...thread,
+                latestTurn: {
+                  turnId,
+                  state: "completed",
+                  requestedAt: user.createdAt,
+                  startedAt: user.createdAt,
+                  completedAt: assistant.createdAt,
+                  assistantMessageId: assistant.id,
+                },
+                messages: [
+                  { ...user, turnId },
+                  { ...assistant, turnId },
+                ],
+                activities: [
+                  {
+                    id: EventId.makeUnsafe("auto-disable-finished-notice"),
+                    tone: "error",
+                    kind: "automation.disabled",
+                    summary,
+                    payload: { automationName: "Watch CI", consecutiveFailureCount: 3 },
+                    turnId: null,
+                    createdAt: new Date(BASE_TIME_MS + 2000).toISOString(),
+                  },
+                ],
+              }
+            : thread,
+        ),
+      },
+    });
+
+    try {
+      await expect.element(page.getByText("CI did not recover.", { exact: true })).toBeVisible();
+      await expect.element(page.getByText(summary, { exact: true })).toBeVisible();
     } finally {
       await mounted.cleanup();
     }
@@ -14252,6 +14360,129 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("removes a rejected first send without overwriting a newer prompt", async () => {
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const restoreNativeApi = installDeterministicSendNativeApi({
+      beforeTurnStart: async () => {
+        started.resolve();
+        await release.promise;
+        throw new Error("Turn start failed for test.");
+      },
+    });
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+    });
+    try {
+      const editor = page.getByTestId("composer-editor");
+      await editor.fill("Rejected first send");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await started.promise;
+      await vi.waitFor(() =>
+        expect(document.querySelector('[data-message-role="user"]')?.textContent).toContain(
+          "Rejected first send",
+        ),
+      );
+      await editor.fill("My newer draft");
+      release.resolve();
+      await vi.waitFor(() => {
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+        expect(document.querySelector('[data-message-role="user"]')).toBeNull();
+      });
+      await expect.element(editor).toHaveTextContent("My newer draft");
+    } finally {
+      release.resolve();
+      restoreNativeApi();
+      await mounted.cleanup();
+    }
+  });
+
+  it("retries a rejected first send in the same newly created chat", async () => {
+    const firstStart = deferred<void>();
+    const retryStart = deferred<void>();
+    const restoreNativeApi = installDeterministicSendNativeApi({
+      beforeTurnStart: vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          firstStart.resolve();
+          throw new Error("Turn start failed for test.");
+        })
+        .mockImplementationOnce(async () => retryStart.resolve()),
+    });
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+    });
+    try {
+      const prompt = "Retry in this chat";
+      await page.getByTestId("composer-editor").fill(prompt);
+      const send = page.getByRole("button", { name: "Send message", exact: true });
+      await send.click();
+      await firstStart.promise;
+      await vi.waitFor(() => {
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt).toBe(prompt);
+      });
+      expect(hasDispatchedCommandType("thread.delete")).toBe(false);
+      fixture.snapshot = addThreadToSnapshot(fixture.snapshot, THREAD_ID);
+      useStore
+        .getState()
+        .syncServerShellSnapshot(createShellSnapshotFromReadModel(fixture.snapshot));
+      expect(useStore.getState().sidebarThreadSummaryById[THREAD_ID]).toBeDefined();
+      await waitForLayout();
+      await expect.element(page.getByTestId("composer-editor")).toHaveTextContent(prompt);
+      await send.click();
+      await retryStart.promise;
+      await vi.waitFor(() => {
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+        const commands = wsRequests.map(readDispatchedCommand);
+        expect(commands.filter((command) => command?.type === "thread.create")).toHaveLength(1);
+        expect(
+          commands
+            .filter((command) => command?.type === "thread.turn.start")
+            .map((command) => command?.threadId),
+        ).toEqual([THREAD_ID, THREAD_ID]);
+        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt ?? "").toBe("");
+      });
+    } finally {
+      restoreNativeApi();
+      await mounted.cleanup();
+    }
+  });
+
+  it("preserves an existing chat after a rejected first send recovers a duplicate create", async () => {
+    const started = deferred<void>();
+    const restoreNativeApi = installDeterministicSendNativeApi({
+      duplicateThreadCreate: true,
+      beforeTurnStart: async () => started.resolve(),
+      rejectTurnStart: true,
+    });
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+    });
+    try {
+      const prompt = "Keep the chat promoted by another client";
+      await page.getByTestId("composer-editor").fill(prompt);
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await started.promise;
+      expect(hasDispatchedCommandType("thread.create")).toBe(true);
+      expect(hasDispatchedCommandType("thread.turn.start")).toBe(true);
+      await vi.waitFor(() => {
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt).toBe(prompt);
+      });
+      expect(hasDispatchedCommandType("thread.delete")).toBe(false);
+    } finally {
+      restoreNativeApi();
+      await mounted.cleanup();
+    }
+  });
+
   it("preserves a promoted chat and reconciles its exact late first message on retry", async () => {
     const turnStarts = () =>
       wsRequests
@@ -14335,6 +14566,7 @@ describe("ChatView transcript geometry (full app)", () => {
       wsRequests
         .map(readDispatchedCommand)
         .find((command) => command?.type === "thread.turn.start");
+    const recorded = deferred<void>();
     // The server records the first message, then the acknowledgement fails.
     const restoreNativeApi = installDeterministicSendNativeApi({
       rejectTurnStart: true,
@@ -14358,6 +14590,7 @@ describe("ChatView transcript geometry (full app)", () => {
           .getState()
           .syncServerShellSnapshot(createShellSnapshotFromReadModel(fixture.snapshot));
         useStore.getState().syncServerThreadDetailHotPath(startedThread);
+        recorded.resolve();
       },
     });
     useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
@@ -14367,11 +14600,10 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     try {
-      useComposerDraftStore.getState().setPrompt(THREAD_ID, "Send this only once");
-      const sendButton = await waitForSendButton();
-      await vi.waitFor(() => expect(sendButton.disabled).toBe(false));
-      sendButton.click();
-      await vi.waitFor(() => expect(turnStartCommand()).toBeDefined());
+      await page.getByTestId("composer-editor").fill("Send this only once");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await recorded.promise;
+      expect(turnStartCommand()).toBeDefined();
       await vi.waitFor(() => expect(hasActiveComposerSend(THREAD_ID)).toBe(false), {
         timeout: 8_000,
         interval: 16,

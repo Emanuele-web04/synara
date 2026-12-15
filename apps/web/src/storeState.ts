@@ -24,6 +24,8 @@ export type ThreadDetailSyncState = "synced" | "failed";
 export interface AppState {
   /** Highest authoritative snapshot integrated by this store instance. */
   shellSnapshotSequence?: number;
+  /** Live shell updates can overtake snapshot queries without proving a full refresh. */
+  shellEventSequence?: number;
   spaces: Space[];
   projects: Project[];
   sidebarThreadSummaryById: Record<string, SidebarThreadSummary>;
@@ -81,6 +83,7 @@ export const EMPTY_TURN_DIFF_BY_THREAD: Record<
 
 export const initialState: AppState = {
   shellSnapshotSequence: 0,
+  shellEventSequence: 0,
   spaces: [],
   projects: [],
   sidebarThreadSummaryById: {},

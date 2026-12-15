@@ -14,9 +14,11 @@ import type {
 
 import { isGroupThreadRoute } from "../components/SidebarGroupsSurface.logic";
 import { resolveRestorableThreadRoute, type LastThreadRoute } from "../chatRouteRestore";
+import type { DraftThreadState } from "../composerDraftDomain";
 import type { ServerWorkspacePaths } from "../lib/serverWorkspacePaths";
 import { isThreadReachableFromSpace } from "../lib/spaceNavigation";
 import type { Project } from "../types";
+import { hasThreadCreateReceiptAfter } from "../threadExecutionState";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
 /**
@@ -30,6 +32,33 @@ export interface ChatIndexLandingSpace {
   readonly spaceId: SpaceId | null;
   readonly projectById: ReadonlyMap<ProjectId, Project>;
   readonly workspacePaths: ServerWorkspacePaths;
+}
+
+export function collectRestorableChatDraftProjects(
+  drafts: Readonly<Record<string, DraftThreadState>>,
+  input: {
+    readonly shellSequence: number;
+    readonly deletedProjectIds?: Readonly<Record<string, number>> | undefined;
+    readonly deletedThreadIds: Readonly<Record<string, number>> | undefined;
+  },
+): ReadonlyMap<string, ProjectId> {
+  const projects = new Map<string, ProjectId>();
+  for (const [threadId, draft] of Object.entries(drafts)) {
+    const targetId = draft.promotedTo ?? threadId;
+    if (
+      draft.entryPoint !== "chat" ||
+      input.deletedProjectIds?.[draft.projectId] !== undefined ||
+      input.deletedThreadIds?.[targetId] !== undefined
+    )
+      continue;
+    if (
+      draft.promotedTo === undefined ||
+      hasThreadCreateReceiptAfter(draft.promotedTo, draft.projectId, input.shellSequence)
+    ) {
+      projects.set(targetId, draft.projectId);
+    }
+  }
+  return projects;
 }
 
 export function resolveChatIndexRestoreRoute(input: {
