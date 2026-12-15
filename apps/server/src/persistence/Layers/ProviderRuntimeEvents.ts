@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { NonNegativeInt, ProviderRuntimeEvent } from "@synara/contracts";
 import { Effect, Layer, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -7,6 +8,7 @@ import { selectTurnRemoval } from "../turnRemoval.ts";
 import { stripDiagnosticImages } from "../../provider/stripDiagnosticImages.ts";
 import {
   PersistenceDecodeError,
+  toPersistenceDecodeCauseError,
   toPersistenceDecodeError,
   toPersistenceSqlError,
 } from "../Errors.ts";
@@ -225,6 +227,19 @@ const make = Effect.gen(function* () {
             Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.conflictRow")),
           );
       if (persisted.eventJson !== eventJson) {
+        // Provider payloads can be reconstructed with a different property order.
+        // Compare the actual JSON values only on a byte mismatch, keeping ordered
+        // arrays significant and returning the original journal representation.
+        const sameContent = yield* Effect.try({
+          try: () => isDeepStrictEqual(JSON.parse(persisted.eventJson), JSON.parse(eventJson)),
+          catch: toPersistenceDecodeCauseError("ProviderRuntimeEvent.append.conflictRow"),
+        });
+        if (sameContent) {
+          const original = yield* decodeEvent(persisted.eventJson).pipe(
+            Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.conflictRow")),
+          );
+          return { sequence: persisted.sequence, event: original };
+        }
         return yield* new PersistenceDecodeError({
           operation: "ProviderRuntimeEvent.append",
           issue: `Provider event '${persistedEvent.eventId}' was reused with different content.`,

@@ -81,6 +81,27 @@ it.effect("indexes and deduplicates the canonical identity of a padded native ev
   ),
 );
 
+it.effect("deduplicates reordered provider fields but rejects a change in array order", () =>
+  Effect.gen(function* () {
+    const repository = yield* ProviderRuntimeEventRepository;
+    const event = (payload: unknown): ProviderRuntimeEvent => ({
+      ...runtimeEvent("reordered-fields", "hello"),
+      raw: { source: "codex.eventmsg", payload },
+    });
+    const first = yield* repository.append(event({ a: 1, b: { values: [1, 2], extra: null } }));
+    const duplicate = yield* repository.append(event({ b: { extra: null, values: [1, 2] }, a: 1 }));
+    assert.deepStrictEqual(duplicate, first);
+    const changed = yield* Effect.flip(
+      repository.append(event({ a: 1, b: { values: [2, 1], extra: null } })),
+    );
+    assert.strictEqual(changed._tag, "PersistenceDecodeError");
+  }).pipe(
+    Effect.provide(
+      ProviderRuntimeEventRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
+    ),
+  ),
+);
+
 const insertLiveProjectionThread = (threadId: string, createdAt: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
