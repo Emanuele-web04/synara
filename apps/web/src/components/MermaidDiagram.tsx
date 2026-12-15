@@ -13,7 +13,6 @@ import { MAX_MERMAID_DIAGRAM_LENGTH } from "../lib/syntaxHighlightingLimits";
 // run through one queue; two diagrams with different themes must not exchange them.
 let renderQueue: Promise<void> = Promise.resolve();
 let nextDiagramId = 0;
-const MAX_DIAGRAM_EDGES = 500;
 
 type MermaidTheme = "light" | "dark";
 
@@ -104,7 +103,7 @@ export default function MermaidDiagram({
         layout: "elk",
         flowchart: { htmlLabels: false },
         maxTextSize: MAX_MERMAID_DIAGRAM_LENGTH,
-        maxEdges: MAX_DIAGRAM_EDGES,
+        maxEdges: 500,
         suppressErrorRendering: true,
         // Diagram directives and frontmatter cannot override application-owned
         // settings: themes, layout, sanitizer options or resource limits. The root
