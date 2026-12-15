@@ -40,8 +40,6 @@ export function useStartGitHubItemThread(input: {
     gitPreparePullRequestThreadMutationOptions({ cwd: input.workspaceRoot, queryClient }),
   );
 
-  // Promise chain instead of async/try-finally: React Compiler does not yet support
-  // try/finally and would skip this hook.
   const start = (request: StartGitHubItemThreadRequest) => {
     if (inFlight.current) return;
     inFlight.current = true;

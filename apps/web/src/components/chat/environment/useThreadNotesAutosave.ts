@@ -77,10 +77,6 @@ export function useThreadNotesAutosave({
     }
     saveInFlightRef.current = true;
     let saved = false;
-    // Promise chain instead of async/try-finally: React Compiler does not yet
-    // support try/finally, and it would skip optimizing this whole hook. The
-    // .finally keeps the exact same run-always semantics, including rejection
-    // propagation to the caller's .catch.
     return Promise.resolve(onChangeRef.current(threadIdRef.current, next))
       .then(() => {
         saved = true;

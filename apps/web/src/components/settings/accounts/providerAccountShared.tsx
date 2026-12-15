@@ -18,6 +18,7 @@ import { useTranslation } from "~/i18n";
 import type { ProviderAccountStatusTone } from "~/lib/providerSetupStatus";
 
 import { toastManager } from "../../ui/toast";
+import { settleAfter } from "~/lib/settle";
 
 const ProviderSignInDialog = lazy(() => import("./ProviderSignInDialog"));
 
@@ -103,27 +104,29 @@ export function useProviderAccountSignIn(
     if (signInPendingRef.current) return false;
     signInPendingRef.current = true;
     setStartingSignIn(true);
-    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
-    return (async () => {
-      try {
-        // This is queued behind edits already being saved; the server must see
-        // the account's latest settings before it resolves the login environment.
-        await updateSettingsAndWait({});
-        if (mountedRef.current) setSignInAccount(account);
-        return mountedRef.current;
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: t("settings:unableToStartSignIn"),
-          description:
-            error instanceof Error ? error.message : t("settings:unableToSaveProviderSettings"),
-        });
-        return false;
-      }
-    })().finally(() => {
-      signInPendingRef.current = false;
-      if (mountedRef.current) setStartingSignIn(false);
-    });
+    return settleAfter(
+      async () => {
+        try {
+          // This is queued behind edits already being saved; the server must see
+          // the account's latest settings before it resolves the login environment.
+          await updateSettingsAndWait({});
+          if (mountedRef.current) setSignInAccount(account);
+          return mountedRef.current;
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: t("settings:unableToStartSignIn"),
+            description:
+              error instanceof Error ? error.message : t("settings:unableToSaveProviderSettings"),
+          });
+          return false;
+        }
+      },
+      () => {
+        signInPendingRef.current = false;
+        if (mountedRef.current) setStartingSignIn(false);
+      },
+    );
   };
 
   const signInDialog = signInAccount ? (

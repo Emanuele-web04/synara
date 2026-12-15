@@ -370,8 +370,6 @@ export default function TerminalViewport({
     if (!api) return;
     const requestId = ++selectionActionRequestIdRef.current;
     selectionActionOpenRef.current = true;
-    // Promise chain instead of async/try-finally: React Compiler does not yet
-    // support try/finally, and it would skip optimizing this whole component.
     void api.contextMenu
       .show(contextMenuItems, nextAction.position)
       .then((clicked) => {

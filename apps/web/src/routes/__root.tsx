@@ -271,7 +271,7 @@ import {
 import { createDesktopProjectRecoveryAttemptGate } from "./-desktopProjectRecoveryAttempt";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
-import { runThenSettle } from "~/lib/settle";
+import { settleAfter, runThenSettle } from "~/lib/settle";
 
 const SHELL_SNAPSHOT_BOOTSTRAP_FALLBACK_DELAY_MS = 1_500;
 const THREAD_DETAIL_CATCHUP_INTERVAL_MS = 1_500;
@@ -2120,38 +2120,41 @@ function EventRouter() {
         shellSnapshotFallbackTimer = null;
       }
       scheduleShellSnapshotFallback(generation);
-      const refresh = (async () => {
-        shellSnapshotSequence = -1;
-        pendingShellEvents = [];
-        // Pipeline shell and active-thread subscriptions concurrently so the
-        // initial transcript streams alongside the sidebar snapshot instead of
-        // waiting an extra round trip.
-        const subscribeShellPromise = api.orchestration
-          .subscribeShell()
-          .catch(() => loadBootstrapShellSnapshotIfMissing(generation));
-        const reconcileThreadsPromise = enqueueThreadSubscriptionOperation(async () => {
-          const previousThreadIds = threadStates.resetForReconnect();
-          // Reconnect drops every lease at once, so the reconcile below sees no
-          // removals to clean up. Free detail for threads that retention does not
-          // own and the reconcile will not re-lease, while leaving the threads it
-          // does re-lease untouched so a reconnect never blanks the open chat.
-          releaseOrphanedThreadDetail({
-            releasedThreadIds: previousThreadIds,
-            keptThreadIds: new Set(visibleThreadIdsRef.current),
+      const refresh = settleAfter(
+        async () => {
+          shellSnapshotSequence = -1;
+          pendingShellEvents = [];
+          // Pipeline shell and active-thread subscriptions concurrently so the
+          // initial transcript streams alongside the sidebar snapshot instead of
+          // waiting an extra round trip.
+          const subscribeShellPromise = api.orchestration
+            .subscribeShell()
+            .catch(() => loadBootstrapShellSnapshotIfMissing(generation));
+          const reconcileThreadsPromise = enqueueThreadSubscriptionOperation(async () => {
+            const previousThreadIds = threadStates.resetForReconnect();
+            // Reconnect drops every lease at once, so the reconcile below sees no
+            // removals to clean up. Free detail for threads that retention does not
+            // own and the reconcile will not re-lease, while leaving the threads it
+            // does re-lease untouched so a reconnect never blanks the open chat.
+            releaseOrphanedThreadDetail({
+              releasedThreadIds: previousThreadIds,
+              keptThreadIds: new Set(visibleThreadIdsRef.current),
+            });
+            await Promise.all(
+              previousThreadIds.map((threadId) =>
+                api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
+              ),
+            );
+            if (!disposed) await reconcileThreadSubscriptions(visibleThreadIdsRef.current);
           });
-          await Promise.all(
-            previousThreadIds.map((threadId) =>
-              api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
-            ),
-          );
-          if (!disposed) await reconcileThreadSubscriptions(visibleThreadIdsRef.current);
-        });
-        await Promise.all([subscribeShellPromise, reconcileThreadsPromise]);
-      })().finally(() => {
-        if (scopedSubscriptionRefresh === refresh) {
-          scopedSubscriptionRefresh = null;
-        }
-      });
+          await Promise.all([subscribeShellPromise, reconcileThreadsPromise]);
+        },
+        () => {
+          if (scopedSubscriptionRefresh === refresh) {
+            scopedSubscriptionRefresh = null;
+          }
+        },
+      );
       scopedSubscriptionRefresh = refresh;
       return refresh;
     };

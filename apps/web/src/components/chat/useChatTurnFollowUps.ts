@@ -257,10 +257,9 @@ export function useChatTurnFollowUps({
       anchorSentMessagesToTop ? { threadId: threadIdForSend, messageId: messageIdForSend } : null,
     );
 
-    // Nested function so the `try` body holds no value blocks — see the comment on
-    // `deleteEmptyTerminalThread` above for why React Compiler requires this shape.
     const computerControlSequenceForSend = computerControlChangeSequence.current;
 
+    // Nested: React Compiler cannot lower a value block (`?.`, `??`, ternary) inside a `try`.
     const dispatchPlanFollowUpTurn = async () => {
       if (needsProviderHandoff && prepareProviderHandoffForSend) {
         await prepareProviderHandoffForSend(activeThread, modelSelectionForPlanDispatch);

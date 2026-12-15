@@ -101,8 +101,6 @@ export function ShareDialog({
     return (await copyImageToClipboard(blob)) ? "copied" : "clipboard-unavailable";
   };
 
-  // Promise chains instead of async/try-finally in these handlers: React
-  // Compiler does not yet support try/finally and would skip this component.
   const handleCopy = () => {
     setBusy("copy");
     setStatus(null);

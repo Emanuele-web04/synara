@@ -34,6 +34,7 @@ import type { TerminalRuntimeStatus } from "../../terminal/terminalRuntimeTypes"
 import { disposeAndCloseTerminalSession } from "../../terminal/terminalSession";
 import { Button } from "../../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../../ui/dialog";
+import { settleAfter } from "~/lib/settle";
 
 const ignoreMetadata = () => {};
 
@@ -179,25 +180,30 @@ function ProviderSignInAttempt(
   const checkStatus = useCallback(() => {
     if (checkInFlight.current) return checkInFlight.current;
     setChecking(true);
-    const check = (async () => {
-      const statuses = await refreshRef.current({ silent: true });
-      if (!alive.current) return;
-      const status = statuses?.find((entry) => (entry.instanceId ?? entry.provider) === instanceId);
-      // An account can be signed in and still have no usable models.
-      if (status?.authStatus === "authenticated" && !status.available) {
-        setAuthCheck("unavailable");
-        setStatusProblem(status.unavailableReason ?? status.message ?? null);
-      } else {
-        setAuthCheck(status?.authStatus ?? "unknown");
-        setStatusProblem(null);
-        if (status?.authStatus === "authenticated") setAccount(status.accountEmail ?? null);
-      }
-      void queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
-      void queryClient.invalidateQueries({ queryKey: serverQueryKeys.allProviderUsage() });
-    })().finally(() => {
-      checkInFlight.current = null;
-      if (alive.current) setChecking(false);
-    });
+    const check = settleAfter(
+      async () => {
+        const statuses = await refreshRef.current({ silent: true });
+        if (!alive.current) return;
+        const status = statuses?.find(
+          (entry) => (entry.instanceId ?? entry.provider) === instanceId,
+        );
+        // An account can be signed in and still have no usable models.
+        if (status?.authStatus === "authenticated" && !status.available) {
+          setAuthCheck("unavailable");
+          setStatusProblem(status.unavailableReason ?? status.message ?? null);
+        } else {
+          setAuthCheck(status?.authStatus ?? "unknown");
+          setStatusProblem(null);
+          if (status?.authStatus === "authenticated") setAccount(status.accountEmail ?? null);
+        }
+        void queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
+        void queryClient.invalidateQueries({ queryKey: serverQueryKeys.allProviderUsage() });
+      },
+      () => {
+        checkInFlight.current = null;
+        if (alive.current) setChecking(false);
+      },
+    );
     checkInFlight.current = check;
     return check;
   }, [instanceId, queryClient]);
@@ -273,30 +279,32 @@ function ProviderSignInAttempt(
     if (closingRef.current) return;
     closingRef.current = true;
     setClosing(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      try {
-        await disposeAndCloseTerminalSession({
-          api: readNativeApi(),
-          ...session,
-          requireStructuredClose: true,
-        });
-        await queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
-        if (alive.current) {
-          if (retry) props.onRetry();
-          else onClose();
+    await settleAfter(
+      async () => {
+        try {
+          await disposeAndCloseTerminalSession({
+            api: readNativeApi(),
+            ...session,
+            requireStructuredClose: true,
+          });
+          await queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
+          if (alive.current) {
+            if (retry) props.onRetry();
+            else onClose();
+          }
+        } catch (error) {
+          if (alive.current) {
+            setProblem(
+              error instanceof Error ? error.message : t("settings:signInFlow_unableToClose"),
+            );
+          }
         }
-      } catch (error) {
-        if (alive.current) {
-          setProblem(
-            error instanceof Error ? error.message : t("settings:signInFlow_unableToClose"),
-          );
-        }
-      }
-    })().finally(() => {
-      closingRef.current = false;
-      if (alive.current) setClosing(false);
-    });
+      },
+      () => {
+        closingRef.current = false;
+        if (alive.current) setClosing(false);
+      },
+    );
   };
   const closeLatest = useRef(close);
   useLayoutEffect(() => {

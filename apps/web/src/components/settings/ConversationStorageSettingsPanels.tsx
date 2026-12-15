@@ -25,6 +25,7 @@ import { formatWorktreePathForDisplay, isThreadAssociatedWithWorktree } from "~/
 import { toastManager } from "../ui/toast";
 import { SettingsEmptyState, SettingsListRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 type ArchivedSortableThread = {
   id: string;
@@ -448,33 +449,35 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     );
     if (!confirmed) return;
     setIsDeletingAll(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      try {
-        await deleteArchivedThreadsFromClient({
-          api: api.orchestration,
-          threadIds: rootThreadIds.flatMap(collectSubtreeDeletionOrder),
-          removeDeletedThreadFromClientState,
-        });
-        toastManager.add({
-          type: "success",
-          title: t("settings:archivedThreadsDeleted"),
-          description: t("settings:archivedPermanentlyRemoved", {
-            value0: archivedThreadCount,
-            value1: pluralize(archivedThreadCount, "thread was", "threads were"),
-          }),
-        });
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: t("settings:couldNotDeleteAllArchivedThreads"),
-          description:
-            error instanceof Error ? error.message : t("settings:unableToDeleteTheThreads"),
-        });
-      }
-    })().finally(() => {
-      setIsDeletingAll(false);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await deleteArchivedThreadsFromClient({
+            api: api.orchestration,
+            threadIds: rootThreadIds.flatMap(collectSubtreeDeletionOrder),
+            removeDeletedThreadFromClientState,
+          });
+          toastManager.add({
+            type: "success",
+            title: t("settings:archivedThreadsDeleted"),
+            description: t("settings:archivedPermanentlyRemoved", {
+              value0: archivedThreadCount,
+              value1: pluralize(archivedThreadCount, "thread was", "threads were"),
+            }),
+          });
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: t("settings:couldNotDeleteAllArchivedThreads"),
+            description:
+              error instanceof Error ? error.message : t("settings:unableToDeleteTheThreads"),
+          });
+        }
+      },
+      () => {
+        setIsDeletingAll(false);
+      },
+    );
   }, [
     archivedGroups,
     archivedThreadCount,

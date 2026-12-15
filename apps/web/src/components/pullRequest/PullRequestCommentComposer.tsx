@@ -34,8 +34,6 @@ export function PullRequestCommentComposer({
   const trimmed = body.trim();
   const canSubmit = trimmed.length > 0 && !mutation.isPending;
 
-  // Promise chain instead of async/try-catch-finally: React Compiler does not
-  // yet support try/finally, and it would skip optimizing this whole component.
   const submit = () => {
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;

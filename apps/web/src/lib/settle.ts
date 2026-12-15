@@ -4,9 +4,9 @@
 // automatic memoization entirely. Components call these module-level helpers instead.
 
 /** Awaits `task`, then runs `settle` however it ended. A rejection still propagates. */
-export async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+export async function settleAfter<T>(task: () => Promise<T>, settle: () => void): Promise<T> {
   try {
-    await task();
+    return await task();
   } finally {
     settle();
   }

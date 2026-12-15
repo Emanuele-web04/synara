@@ -1586,8 +1586,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         return Promise.resolve();
       }
       setSubmittingEditedUserMessageId(messageId);
-      // Promise chain instead of async/try-finally: React Compiler does not yet
-      // support try/finally, and it would skip optimizing this whole component.
       return Promise.resolve(onEditUserMessage(messageId, nextText))
         .then((saved) => {
           if (saved) {

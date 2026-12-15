@@ -4793,8 +4793,7 @@ export default function Sidebar() {
       );
       if (!confirmed) return;
 
-      // Nested function so the `try` body stays free of value blocks — see the comment on
-      // `runAddProject` above for why React Compiler requires this shape.
+      // Nested: React Compiler cannot lower a value block (`?.`, `??`, ternary) inside a `try`.
       const runRemoveProject = async () => {
         // `project.delete` refuses non-empty folders, so `Remove` clears threads first.
         const deletionResult = await deleteProjectThreads(projectId, {

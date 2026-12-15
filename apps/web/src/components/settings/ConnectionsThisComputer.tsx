@@ -37,6 +37,7 @@ import {
   SettingsSection,
   SettingsSectionShell,
 } from "./SettingsPanelPrimitives";
+import { settleAfter } from "~/lib/settle";
 
 function confirmAction(message: string): Promise<boolean> {
   return (readNativeApi() ?? ensureNativeApi()).dialogs.confirm(message);
@@ -90,17 +91,19 @@ export function ConnectionsThisComputer({
     if (busy) return;
     setBusy(true);
     setError(null);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      try {
-        await callRemoteAccess(request);
-        await refresh();
-      } catch (cause) {
-        setError(remoteAccessErrorMessage(cause, failure));
-      }
-    })().finally(() => {
-      setBusy(false);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await callRemoteAccess(request);
+          await refresh();
+        } catch (cause) {
+          setError(remoteAccessErrorMessage(cause, failure));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   };
 
   const setAllow = async (enabled: boolean) => {

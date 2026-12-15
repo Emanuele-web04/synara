@@ -184,9 +184,6 @@ function EditProfileDialogContent({
         : (accountProfile.avatarUrl ?? null)
     : draftImage;
 
-  // Promise chains instead of async/try-catch in the handlers below: React
-  // Compiler does not yet support try/catch|finally and would skip this
-  // component (same reason as ShareDialog's handlers).
   const handlePickFile = (file: File | undefined) => {
     if (!file) {
       return Promise.resolve();

@@ -31,6 +31,7 @@ import {
   type ProviderModelOption,
 } from "../providerModelOptions";
 import type { ProviderModelOptionsByProviderInstance } from "../components/chat/ProviderModelPicker";
+import { settleAfter } from "~/lib/settle";
 
 export interface ProviderModelCatalog {
   refreshModels: (
@@ -166,25 +167,28 @@ export function useProviderModelCatalog(input: {
         refresh,
       });
       const releasePriority = prioritizeProviderModelDiscovery(options.queryKey);
-      // `.finally` instead of try/finally: React Compiler skips hooks that use it.
-      await (async () => {
-        // A prefetch already running may return a stale snapshot or fail. Wait
-        // for it without losing the interactive read's priority or refresh intent.
-        const wasFetching = queryClient.getQueryState(options.queryKey)?.fetchStatus === "fetching";
-        if (wasFetching) {
-          await queryClient.fetchQuery({ ...options, retry: false }).catch(() => undefined);
-        }
-        const result = await queryClient.fetchQuery({
-          ...options,
-          // A recent client snapshot may still be stale on the server. Explicit
-          // reads must reach its freshness/single-flight gate, which owns reuse.
-          staleTime: 0,
-          retry: false,
-        });
-        if (result.error) throw new Error(result.error);
-      })().finally(() => {
-        releasePriority?.();
-      });
+      await settleAfter(
+        async () => {
+          // A prefetch already running may return a stale snapshot or fail. Wait
+          // for it without losing the interactive read's priority or refresh intent.
+          const wasFetching =
+            queryClient.getQueryState(options.queryKey)?.fetchStatus === "fetching";
+          if (wasFetching) {
+            await queryClient.fetchQuery({ ...options, retry: false }).catch(() => undefined);
+          }
+          const result = await queryClient.fetchQuery({
+            ...options,
+            // A recent client snapshot may still be stale on the server. Explicit
+            // reads must reach its freshness/single-flight gate, which owns reuse.
+            staleTime: 0,
+            retry: false,
+          });
+          if (result.error) throw new Error(result.error);
+        },
+        () => {
+          releasePriority?.();
+        },
+      );
     },
     [queryClient, settings, discoveryCwd],
   );

@@ -166,8 +166,6 @@ export function RestoreOrCreateChatRoute({
         return;
       }
       createFreshChatInFlightRef.current = true;
-      // .finally instead of try/finally: React Compiler does not yet support
-      // try/finally and would skip optimizing this whole component.
       const result: StartContainerChatResult = await createFreshChat().finally(() => {
         createFreshChatInFlightRef.current = false;
       });

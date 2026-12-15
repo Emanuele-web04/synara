@@ -258,8 +258,7 @@ export function useChatAutomationCreation({
       }
 
       const title = buildPromptThreadTitleFallback(input.titleSeed || GENERIC_CHAT_THREAD_TITLE);
-      // Nested function so the `try` body holds no value blocks — see the comment on
-      // `deleteEmptyTerminalThread` above for why React Compiler requires this shape.
+      // Nested: React Compiler cannot lower a value block (`?.`, `??`, ternary) inside a `try`.
       const promoteDraftForAutomation = async (): Promise<ThreadId | null> => {
         const result = await promoteThreadCreate(
           {

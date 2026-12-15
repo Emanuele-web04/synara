@@ -70,6 +70,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project, SidebarThreadSummary } from "../types";
 import { t, useTranslation } from "~/i18n";
 import { requestShellSnapshotRefresh } from "~/routeRestoreRefreshCoordinator";
+import { settleAfter } from "~/lib/settle";
 
 /**
  * How long a confirmed settle override may outlive its projection push. Well
@@ -818,29 +819,31 @@ export function useSidebarThreadActions(input: {
       const deletedThreadIds = new Set(deletionOrder);
       const successfullyDeletedIds: ThreadId[] = [];
       const deferredWorktreeRemovals = new Map<string, (() => Promise<void>) | null>();
-      // `.finally` instead of try/finally: React Compiler skips hooks that use it.
-      await (async () => {
-        for (const id of deletionOrder) {
-          await deleteThread(id, {
-            deletedThreadIds,
-            reconcileDeletedThread: false,
-            deferredWorktreeRemovals,
-            onThreadDeleted: (deletedId) => successfullyDeletedIds.push(deletedId),
-          });
-        }
-        if (successfullyDeletedIds.length === deletedThreadIds.size) {
-          for (const removeWorktree of deferredWorktreeRemovals.values()) {
-            await removeWorktree?.();
+      await settleAfter(
+        async () => {
+          for (const id of deletionOrder) {
+            await deleteThread(id, {
+              deletedThreadIds,
+              reconcileDeletedThread: false,
+              deferredWorktreeRemovals,
+              onThreadDeleted: (deletedId) => successfullyDeletedIds.push(deletedId),
+            });
           }
-        }
-      })().finally(() => {
-        removeFromSelection(successfullyDeletedIds);
-        void reconcileDeletedThreadsFromClient({
-          threadIds: successfullyDeletedIds,
-          removeDeletedThreadFromClientState:
-            useStore.getState().removeDeletedThreadFromClientState,
-        });
-      });
+          if (successfullyDeletedIds.length === deletedThreadIds.size) {
+            for (const removeWorktree of deferredWorktreeRemovals.values()) {
+              await removeWorktree?.();
+            }
+          }
+        },
+        () => {
+          removeFromSelection(successfullyDeletedIds);
+          void reconcileDeletedThreadsFromClient({
+            threadIds: successfullyDeletedIds,
+            removeDeletedThreadFromClientState:
+              useStore.getState().removeDeletedThreadFromClientState,
+          });
+        },
+      );
     },
     [
       deleteThread,

@@ -147,8 +147,6 @@ function PullRequestThreadDialogContent(
       statusTone = "text-muted-foreground";
   }
 
-  // Promise chain instead of async/try-finally: React Compiler does not yet
-  // support try/finally, and it would skip optimizing this whole component.
   const handleLink = () => {
     if (!parsedReference) {
       setReferenceDirty(true);

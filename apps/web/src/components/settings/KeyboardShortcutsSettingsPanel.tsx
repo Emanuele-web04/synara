@@ -34,6 +34,7 @@ import {
 import { SettingsCard, SettingsEmptyState } from "./SettingsPanelPrimitives";
 import { ShortcutRecorderDialog, type ShortcutRecorderTarget } from "./ShortcutRecorderDialog";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 // Stable empty reference while the server config query is still loading.
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -102,14 +103,16 @@ function LocalKeyboardShortcutsResetButton() {
       : await showConfirmDialogFallback(message);
     if (!confirmed) return;
     setIsResetting(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      if (await applyEdits([{ type: "reset" }])) {
-        toastManager.add({ type: "success", title: t("settings:shortcutsResetToDefaults") });
-      }
-    })().finally(() => {
-      setIsResetting(false);
-    });
+    await settleAfter(
+      async () => {
+        if (await applyEdits([{ type: "reset" }])) {
+          toastManager.add({ type: "success", title: t("settings:shortcutsResetToDefaults") });
+        }
+      },
+      () => {
+        setIsResetting(false);
+      },
+    );
   };
 
   return (
@@ -162,12 +165,14 @@ function LocalKeyboardShortcutsSettingsPanel() {
   const remove = async (binding: ShortcutEditorBinding) => {
     if (isRemoving) return;
     setIsRemoving(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      await applyEdits(shortcutRemoveEdits(binding));
-    })().finally(() => {
-      setIsRemoving(false);
-    });
+    await settleAfter(
+      async () => {
+        await applyEdits(shortcutRemoveEdits(binding));
+      },
+      () => {
+        setIsRemoving(false);
+      },
+    );
   };
 
   return (

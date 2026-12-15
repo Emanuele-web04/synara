@@ -291,8 +291,6 @@ export function useComposerVoiceController(
       composerProviderInstanceRef.current === requestProviderInstanceId &&
       voiceProviderInstanceRef.current === requestVoiceProviderInstanceId;
 
-    // Promise chain instead of async/try-catch-finally: React Compiler does
-    // not yet support try/finally, and it would skip optimizing this hook.
     return stopVoiceRecording()
       .then(async (clips) => {
         if (!isCurrentVoiceRequest()) {

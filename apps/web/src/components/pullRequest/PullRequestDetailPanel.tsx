@@ -184,9 +184,6 @@ export function PullRequestDetailPanel({
         ? [{ projectId: detail.projectId, projectTitle: detail.projectTitle }]
         : [];
 
-  // Promise chain instead of async/try-finally in the runner below:
-  // React Compiler does not yet support try/finally and would skip this
-  // component entirely.
   const runAction = (action: PullRequestAction, method?: PullRequestMergeMethod) => {
     if (actionInFlightRef.current) return;
     actionInFlightRef.current = true;

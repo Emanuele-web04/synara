@@ -24,6 +24,7 @@ import { useStore } from "../../store";
 import { createThreadSelector } from "../../storeSelectors";
 import { retainThreadDetailSubscription } from "../../threadDetailSubscriptionRetention";
 import type { TaskStatusKind } from "./tasks.logic";
+import { settleAfter } from "~/lib/settle";
 
 const RECENT_ACTIVITY_LIMIT = 4;
 
@@ -107,46 +108,51 @@ export function useTaskAgentActions(
     requestKind?: PendingApproval["requestKind"],
   ) => {
     setRespondingKey(requestId);
-    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
-    await (async () => {
-      try {
-        await respondToThreadApproval({
-          threadId,
-          requestId,
-          decision,
-          lifecycleGeneration,
-          requestKind,
-          runtimeMode:
-            useComposerDraftStore.getState().draftsByThreadId[threadId]?.runtimeMode ??
-            threadRuntimeMode ??
-            "approval-required",
-        });
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: t("workspace:couldnTSendYourAnswer"),
-          description: error instanceof Error ? error.message : t("common:tryAgainFromTheChat"),
-        });
-      }
-    })().finally(() => {
-      setRespondingKey(null);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await respondToThreadApproval({
+            threadId,
+            requestId,
+            decision,
+            lifecycleGeneration,
+            requestKind,
+            runtimeMode:
+              useComposerDraftStore.getState().draftsByThreadId[threadId]?.runtimeMode ??
+              threadRuntimeMode ??
+              "approval-required",
+          });
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: t("workspace:couldnTSendYourAnswer"),
+            description: error instanceof Error ? error.message : t("common:tryAgainFromTheChat"),
+          });
+        }
+      },
+      () => {
+        setRespondingKey(null);
+      },
+    );
   };
   const stop = async () => {
     setIsStopping(true);
-    await (async () => {
-      try {
-        await interruptThreadTurn(threadId);
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: t("common:couldnTStopTheAgent"),
-          description: error instanceof Error ? error.message : t("common:unexpectedError"),
-        });
-      }
-    })().finally(() => {
-      setIsStopping(false);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await interruptThreadTurn(threadId);
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: t("common:couldnTStopTheAgent"),
+            description: error instanceof Error ? error.message : t("common:unexpectedError"),
+          });
+        }
+      },
+      () => {
+        setIsStopping(false);
+      },
+    );
   };
 
   return { respondingKey, isStopping, respondToApproval, stop };

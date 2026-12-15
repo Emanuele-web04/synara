@@ -12,6 +12,7 @@ import {
 import { pendingApprovals, remotePairingLink } from "@synara/shared/remotePairing";
 import { Button } from "../ui/button";
 import { RemoteDeviceIcon } from "./ConnectionsRows";
+import { settleAfter } from "~/lib/settle";
 
 export type PendingDeviceApproval = ReturnType<typeof pendingApprovals>[number];
 
@@ -46,17 +47,19 @@ export function useDevicePairing({
     if (busy) return;
     setBusy(true);
     setError(null);
-    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
-    await (async () => {
-      try {
-        await work();
-        await onChanged();
-      } catch (cause) {
-        if (mounted.current) setError(remoteAccessErrorMessage(cause, failure));
-      }
-    })().finally(() => {
-      if (mounted.current) setBusy(false);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await work();
+          await onChanged();
+        } catch (cause) {
+          if (mounted.current) setError(remoteAccessErrorMessage(cause, failure));
+        }
+      },
+      () => {
+        if (mounted.current) setBusy(false);
+      },
+    );
   };
 
   const pending = pendingApprovals(state, now);
