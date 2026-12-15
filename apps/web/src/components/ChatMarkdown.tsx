@@ -31,7 +31,9 @@ import React, {
   useContext,
   type CSSProperties,
   isValidElement,
+  lazy,
   memo,
+  Suspense,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -50,7 +52,10 @@ import { copyTextToClipboard, useCopyToClipboard } from "../hooks/useCopyToClipb
 import { resolveDiffThemeName, type DiffThemeName } from "../lib/diffTheme";
 import { LRUCache } from "../lib/lruCache";
 import { dedentCode, parseCodeFenceInfo, type CodeFenceInfo } from "../lib/codeFence";
-import { MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS } from "../lib/syntaxHighlightingLimits";
+import {
+  MAX_MERMAID_DIAGRAM_LENGTH,
+  MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS,
+} from "../lib/syntaxHighlightingLimits";
 import { getFileIconName, pathLooksLikeKnownFile } from "../file-icons";
 import { CentralIcon } from "~/lib/central-icons";
 import {
@@ -122,6 +127,7 @@ import {
   FindAwareCodeFallback,
   FindAwareMarkdownText,
   FindAwareShikiHtml,
+  useChatFindActive,
 } from "./ChatMarkdownFind";
 import { useTranslation } from "~/i18n";
 
@@ -132,6 +138,8 @@ const MARKDOWN_LINK_POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 const MARKDOWN_EXTERNAL_LINK_CLASS_NAME =
   "inline font-medium text-[var(--info-foreground)] underline-offset-2 hover:underline";
 const MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME = `${COMPOSER_INLINE_CHIP_TOKEN_ICON_CLASS_NAME} ${COMPOSER_INLINE_CHIP_ICON_LABEL_GAP_CLASS_NAME}`;
+// Mermaid is heavy and only fences that need it should download it.
+const LazyMermaidDiagram = lazy(() => import("./MermaidDiagram"));
 
 function isExternalHttpHref(href: string | undefined): href is string {
   return typeof href === "string" && EXTERNAL_HTTP_HREF_PATTERN.test(href);
@@ -1844,7 +1852,9 @@ const MARKDOWN_COMPONENTS: Components = {
       defaultWrapCode,
       isUserVariant,
       usesAutomaticBlockDirection,
+      resolvedTheme,
     } = useContext(MarkdownRenderContext)!;
+    const chatFindActive = useChatFindActive();
     const sourceText = useContext(MarkdownSourceTextContext);
     const renderInlineVisual = useContext(InlineVisualEmbedContext);
     const codeBlock = extractCodeBlock(children);
@@ -1887,7 +1897,20 @@ const MARKDOWN_COMPONENTS: Components = {
         direction={usesAutomaticBlockDirection ? "ltr" : undefined}
         defaultWrap={defaultWrapCode}
       >
-        {code.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS ? (
+        {fence.language === "mermaid" &&
+        !isStreaming &&
+        !chatFindActive &&
+        code.length <= MAX_MERMAID_DIAGRAM_LENGTH ? (
+          <CodeHighlightErrorBoundary fallback={highlightedFallback}>
+            <Suspense fallback={highlightedFallback}>
+              <LazyMermaidDiagram
+                code={code}
+                theme={resolvedTheme === "dark" ? "dark" : "light"}
+                fallback={highlightedFallback}
+              />
+            </Suspense>
+          </CodeHighlightErrorBoundary>
+        ) : code.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS ? (
           highlightedFallback
         ) : (
           <CodeHighlightErrorBoundary fallback={highlightedFallback}>

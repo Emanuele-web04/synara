@@ -133,3 +133,9 @@ export function FindAwareShikiHtml(props: { html: string; sourceOffset: number }
       : props.html;
   return <div className="chat-markdown-shiki" dangerouslySetInnerHTML={{ __html: html }} />;
 }
+
+/** True while in-thread find has a query, so code-like blocks stay searchable. */
+export function useChatFindActive(): boolean {
+  const highlight = React.useContext(ChatFindRenderContext);
+  return normalizeFindQuery(highlight.query).length > 0;
+}
