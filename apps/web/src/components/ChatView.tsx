@@ -157,10 +157,8 @@ import {
   resolveThreadMentionForThreadId,
   useComposerCommandMenuItems,
 } from "../hooks/useComposerCommandMenuItems";
-import { MCP_CONNECTORS_ON } from "../betaFeatures";
 import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
-import { mcpConnectorsQueryOptions } from "../lib/mcpConnectorsReactQuery";
-import { providerSupportsMcpConnectors } from "@synara/shared/mcpConnectors";
+import { useMentionableConnectors } from "../lib/mcpConnectorsReactQuery";
 import { useComposerThreadMentionDrop } from "../hooks/useComposerThreadMentionDrop";
 import { splitComposerDropzoneFiles, useComposerDropzone } from "../hooks/useComposerDropzone";
 import { useComposerImageIntake } from "../hooks/useComposerImageIntake";
@@ -2785,20 +2783,7 @@ export default function ChatView({
     threadExportBlockedReason(activeThread) === null;
   // Dock sidechats (the canvas's own chat among them) have no dock to open a design beside.
   const canOfferDesignCommand = designCanvasAccess !== "pending" && !hideHeader;
-  // Connectors are mentionable only where the session receives them.
-  const connectorsMentionable =
-    MCP_CONNECTORS_ON && providerSupportsMcpConnectors(selectedProvider);
-  const connectorsQuery = useQuery({
-    ...mcpConnectorsQueryOptions(),
-    enabled: connectorsMentionable,
-  });
-  const mentionableConnectors = useMemo(
-    () =>
-      connectorsMentionable
-        ? (connectorsQuery.data ?? []).filter((connector) => connector.status === "connected")
-        : [],
-    [connectorsMentionable, connectorsQuery.data],
-  );
+  const mentionableConnectors = useMentionableConnectors(selectedProvider);
   // A sidebar update can touch thousands of mention candidates. Subscribe only
   // while the @ menu needs them and read a fresh snapshot for drag and drop.
   const mentionMenuActive = effectiveComposerTriggerKind === "mention";

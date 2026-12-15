@@ -370,6 +370,17 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: ["matesEditor:parallelTasksKeywords"],
     applies: () => isSettingsSectionAvailable("mates"),
   },
+  {
+    target: SETTINGS_TARGETS.matesPointAndAsk,
+    id: "mates:point-and-ask",
+    section: "mates",
+    title: "matesEditor:pointAndAsk",
+    keywords: ["matesEditor:pointAndAskKeywords"],
+    applies: () =>
+      isSettingsSectionAvailable("mates") &&
+      typeof window !== "undefined" &&
+      !!window.desktopBridge?.pointAsk,
+  },
 
   {
     id: "usage:usage",

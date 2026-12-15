@@ -362,7 +362,8 @@ final class NDJSONEmitter {
         sourceAppName: String?,
         sourceBundleIdentifier: String?,
         sourceAppIconDataURL: String?,
-        sourceWindowTitle: String?
+        sourceWindowTitle: String?,
+        pointer: [String: Any]? = nil
     ) {
         var payload: [String: Any] = [
             "type": "captured",
@@ -382,6 +383,9 @@ final class NDJSONEmitter {
         }
         if let sourceWindowTitle, !sourceWindowTitle.isEmpty {
             payload["sourceWindowTitle"] = sourceWindowTitle
+        }
+        if let pointer {
+            payload["pointer"] = pointer
         }
         emit(payload)
     }
