@@ -201,6 +201,45 @@ describe("AppSnapSettingsPanel", () => {
     expect(guideUnsubscribe).toHaveBeenCalledOnce();
   });
 
+  it("keeps AppSnap off when the helper cannot verify the running copy", async () => {
+    let finish!: (state: DesktopAppSnapState) => void;
+    const requestPermissions = vi.fn(
+      () =>
+        new Promise<DesktopAppSnapState>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const setEnabled = vi.fn().mockResolvedValue(READY_STATE);
+    setDesktopBridge({
+      appSnap: {
+        getState: async () => ({ ...DENIED_STATE, enabled: false, status: "disabled" }),
+        requestPermissions,
+        setEnabled,
+        onState: () => vi.fn(),
+        onPermissionGuideState: () => vi.fn(),
+      },
+    });
+    const mounted = await render(<AppSnapActivityHarness />);
+    const toggle = mounted.getByLabelText("Enable AppSnap");
+    await expect.element(toggle).toBeEnabled();
+    await toggle.click();
+    await expect.element(toggle).toBeDisabled();
+    finish({
+      ...DENIED_STATE,
+      enabled: false,
+      status: "error",
+      permissionSetupErrorCode: "permission_setup_identity_mismatch",
+      message: "Wrong app copy",
+    });
+    await expect.element(toggle).toBeEnabled();
+    expect(setEnabled).not.toHaveBeenCalled();
+    expect(harness.updateSettings).not.toHaveBeenCalled();
+    requestPermissions.mockResolvedValueOnce(READY_STATE);
+    await toggle.click();
+    await vi.waitFor(() => expect(setEnabled).toHaveBeenCalledExactlyOnceWith(true));
+    await mounted.unmount();
+  });
+
   it("records two keys, checks availability, and saves the shortcut", async () => {
     const checkShortcut = vi.fn().mockResolvedValue({ available: true, reason: null });
     const nextState = {

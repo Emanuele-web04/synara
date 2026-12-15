@@ -197,24 +197,25 @@ function LocalAppSnapCoordinator() {
       shortcutModifier && shortcutKey
         ? { kind: "key-chord", modifier: shortcutModifier, key: shortcutKey }
         : { kind: "both-option-keys" };
-    // The opt-in preference lives in the renderer settings store. This root
-    // coordinator is mounted for the full UI lifetime and owns the native listener.
-    // AppSnap is macOS-only, so unsupported desktop platforms must not attempt
-    // shortcut registration or log the expected platform availability result.
+    // setShortcut already returns native state. Avoid probing permissions at
+    // startup when AppSnap is off, or enabling it twice after a settings change.
+    let disposed = false;
     void bridge
-      .getState()
-      .then((state) => {
-        if (!state.supported) return;
-        return bridge.setShortcut(shortcut).then((result) => {
-          if (!result.availability.available) {
-            console.warn("[appsnap] Saved shortcut is unavailable", result.availability.reason);
-          }
+      .setShortcut(shortcut)
+      .then(({ state, availability }) => {
+        if (disposed || !state.supported) return;
+        if (!availability.available) {
+          console.warn("[appsnap] Saved shortcut is unavailable", availability.reason);
+        }
+        if (state.enabled !== settings.enableAppSnap)
           return bridge.setEnabled(settings.enableAppSnap);
-        });
       })
       .catch((error) => {
         console.warn("[appsnap] Could not update native listener state", error);
       });
+    return () => {
+      disposed = true;
+    };
   }, [shortcutModifier, shortcutKey, settings.enableAppSnap]);
 
   const activateExistingTarget = useCallback(

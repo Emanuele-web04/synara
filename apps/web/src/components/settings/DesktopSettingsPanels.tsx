@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 import type { AppSettingsBinding } from "~/appSettings";
 import { createLatestAppSnapRequestGuard } from "~/appSnap.logic";
 import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
+import { settleAfter } from "~/lib/settle";
 import { playAppSnapCaptureSound } from "~/lib/appSnapSound";
 import { CentralIcon } from "~/lib/central-icons";
 import { cn } from "~/lib/utils";
@@ -264,6 +265,7 @@ function LocalAppSnapSettingsPanel({
   const [appSnapState, setAppSnapState] = useState<DesktopAppSnapState | null>(null);
   const [openGuidePane, setOpenGuidePane] = useAppSnapPermissionGuide(active);
   const [appSnapRequestGuard] = useState(createLatestAppSnapRequestGuard);
+  const [changing, setChanging] = useState(false);
   const serverConfigQuery = useQuery({ ...serverConfigQueryOptions(), enabled: active });
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
 
@@ -288,11 +290,21 @@ function LocalAppSnapSettingsPanel({
       .catch(() => undefined);
     return () => {
       disposed = true;
+      appSnapRequestGuard.begin();
       unsubscribe();
     };
-  }, []);
+  }, [appSnapRequestGuard]);
 
-  async function setAppSnapEnabled(nextEnabled: boolean) {
+  function setAppSnapEnabled(nextEnabled: boolean) {
+    if (changing) return;
+    setChanging(true);
+    return settleAfter(
+      () => applyAppSnapEnabled(nextEnabled),
+      () => setChanging(false),
+    );
+  }
+
+  async function applyAppSnapEnabled(nextEnabled: boolean) {
     const requestGuard = appSnapRequestGuard;
     const requestId = requestGuard.begin();
     const bridge = window.desktopBridge?.appSnap;
@@ -309,13 +321,15 @@ function LocalAppSnapSettingsPanel({
       if (nextEnabled) {
         const permissionState = await bridge.requestPermissions();
         if (!requestGuard.isCurrent(requestId)) return;
-        setAppSnapState(permissionState);
+        // Registration errors are already displayed by the native error event.
+        if (permissionState.permissionSetupErrorCode) return;
+        if (permissionState.status === "error") {
+          throw new Error(permissionState.message ?? t("settings:permissionCheckFailed"));
+        }
       }
-      if (!requestGuard.isCurrent(requestId)) return;
-      updateSettings({ enableAppSnap: nextEnabled });
       const state = await bridge.setEnabled(nextEnabled);
+      updateSettings({ enableAppSnap: state.enabled });
       if (!requestGuard.isCurrent(requestId)) return;
-      setAppSnapState(state);
       if (nextEnabled && state.status === "permission-required") {
         if (state.inputMonitoringPermission !== "granted") {
           setOpenGuidePane("input-monitoring");
@@ -333,7 +347,6 @@ function LocalAppSnapSettingsPanel({
       }
     } catch (error) {
       if (!requestGuard.isCurrent(requestId)) return;
-      updateSettings({ enableAppSnap: false });
       toastManager.add({
         type: "error",
         title: t("settings:appSnapSetupFailed"),
@@ -388,7 +401,7 @@ function LocalAppSnapSettingsPanel({
           control={
             <Switch
               checked={enabled}
-              disabled={!supported}
+              disabled={!supported || changing}
               onCheckedChange={(checked) => void setAppSnapEnabled(Boolean(checked))}
               aria-label={t("settings:enableAppSnap")}
             />

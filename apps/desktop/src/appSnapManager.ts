@@ -576,7 +576,7 @@ export class DesktopAppSnapManager {
   } | null = null;
   #disposed = false;
   #requestedCapture: { id: string; cancel: () => void } | null = null;
-  #intentionalWatchStop = false;
+  #watchReady = false;
   #pendingCaptures: PendingAppSnapCaptureRecord[] = [];
   #pendingCapturesLoadPromise: Promise<void> | null = null;
   #captureReadQueue: Promise<void> = Promise.resolve();
@@ -1065,11 +1065,22 @@ export class DesktopAppSnapManager {
           ? this.#guideSessionKinds
           : [computerPermissionForPane(pane)];
       watch.pending = true;
+      const before = this.getState();
       void this.#runPermissionCommand("--check-permissions", kinds)
         .then((ok) => {
-          if (!ok || this.#guideProcess !== child || this.#activeGuidePane !== pane) return;
-          if (this.#panePermission(pane) !== "granted") return;
-          this.#onGuidePaneGranted(child);
+          if (!ok) return;
+          // AppSnap can regain its own permissions while Computer is still
+          // waiting for a different grant. Leave unrelated listener errors alone.
+          const granted = this.#panePermission(pane) === "granted";
+          if (
+            granted ||
+            before.accessibilityPermission !== this.#accessibilityPermission ||
+            before.inputMonitoringPermission !== this.#inputMonitoringPermission ||
+            before.screenRecordingPermission !== this.#screenRecordingPermission
+          ) {
+            void this.#reconcileWatchProcess();
+          }
+          if (granted && this.#activeGuidePane === pane) this.#onGuidePaneGranted(child);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -1103,7 +1114,6 @@ export class DesktopAppSnapManager {
     this.#stopGuideProcess();
     // The watch just checked every requested permission in one fresh report.
     if (this.#guideSessionKinds.length) this.#advancePermissionGuide();
-    if (this.#enabled) void this.#reconcileWatchProcess();
   }
 
   #recheckGuideSession(): void {
@@ -1608,6 +1618,18 @@ export class DesktopAppSnapManager {
     }
   }
 
+  #stopForMissingPermissions(): void {
+    this.#stopWatchProcess();
+    this.#releaseShortcutReservation();
+    this.#setState(
+      "permission-required",
+      permissionRequiredMessage({
+        inputMonitoring: this.#inputMonitoringPermission,
+        screenRecording: this.#screenRecordingPermission,
+      }),
+    );
+  }
+
   async #reconcileWatchProcessOnce(): Promise<void> {
     if (this.#disposed || this.#platform !== "macos") return;
     if (!this.#enabled) {
@@ -1620,15 +1642,7 @@ export class DesktopAppSnapManager {
       this.#inputMonitoringPermission !== "granted" ||
       this.#screenRecordingPermission !== "granted"
     ) {
-      this.#stopWatchProcess();
-      this.#releaseShortcutReservation();
-      this.#setState(
-        "permission-required",
-        permissionRequiredMessage({
-          inputMonitoring: this.#inputMonitoringPermission,
-          screenRecording: this.#screenRecordingPermission,
-        }),
-      );
+      this.#stopForMissingPermissions();
       return;
     }
     if (!FS.existsSync(this.#options.helperPath)) {
@@ -1643,7 +1657,11 @@ export class DesktopAppSnapManager {
       return;
     }
     if (this.#shortcut.kind === "both-option-keys") this.#releaseShortcutReservation();
-    if (this.#watchProcess) return;
+    if (this.#watchProcess) {
+      // An Accessibility-only probe can fail without stopping the AppSnap listener.
+      if (this.#status === "error") this.#setState(this.#watchReady ? "ready" : "starting", null);
+      return;
+    }
     try {
       await FS.promises.mkdir(this.#options.captureDirectory, { recursive: true, mode: 0o700 });
       await FS.promises.chmod(this.#options.captureDirectory, 0o700).catch(() => undefined);
@@ -1668,7 +1686,7 @@ export class DesktopAppSnapManager {
   }
 
   #startWatchProcess(): void {
-    this.#intentionalWatchStop = false;
+    this.#watchReady = false;
     this.#setState("starting", null);
     // Key chords are detected by Electron's reserved accelerator; the helper
     // only captures on demand, driven by "trigger" lines on its stdin.
@@ -1708,7 +1726,7 @@ export class DesktopAppSnapManager {
       this.#watchOutputLines?.close();
       this.#watchOutputLines = null;
       this.#rejectPendingRequests("AppSnap stopped listening while a request was in flight.");
-      if (this.#disposed || this.#intentionalWatchStop || !this.#enabled) return;
+      if (this.#disposed || !this.#enabled) return;
       this.#releaseShortcutReservation();
       const message = `The AppSnap helper stopped unexpectedly (${signal ?? `exit ${code ?? "unknown"}`}).`;
       this.#setState("error", message);
@@ -1723,7 +1741,6 @@ export class DesktopAppSnapManager {
     this.#watchOutputLines = null;
     this.#rejectPendingRequests("AppSnap stopped listening while a request was in flight.");
     if (!child) return;
-    this.#intentionalWatchStop = true;
     child.kill("SIGTERM");
   }
 
@@ -1843,6 +1860,15 @@ export class DesktopAppSnapManager {
     }
     if (message.screenRecording !== undefined) {
       this.#screenRecordingPermission = message.screenRecording;
+    }
+    // A guide may stay on a different pane for minutes after a revocation.
+    // Stop the listener before publishing the new permission snapshot.
+    if (
+      this.#watchProcess &&
+      (message.inputMonitoring === "denied" || message.screenRecording === "denied")
+    ) {
+      this.#stopForMissingPermissions();
+      return;
     }
     this.#emitState();
   }
@@ -2028,6 +2054,7 @@ export class DesktopAppSnapManager {
       // `ready` only proves the event tap installed, i.e. Input Monitoring.
       // Screen Recording state is owned by permission checks and capture errors.
       this.#inputMonitoringPermission = "granted";
+      this.#watchReady = true;
       this.#setState("ready", null);
       return;
     }
@@ -2130,15 +2157,7 @@ export class DesktopAppSnapManager {
       this.#screenRecordingPermission = "denied";
     }
     if (isPermissionErrorCode(message.code)) {
-      this.#stopWatchProcess();
-      this.#releaseShortcutReservation();
-      this.#setState(
-        "permission-required",
-        permissionRequiredMessage({
-          inputMonitoring: this.#inputMonitoringPermission,
-          screenRecording: this.#screenRecordingPermission,
-        }),
-      );
+      this.#stopForMissingPermissions();
     }
     // Benign overlap errors surface as a toast without yanking Synara to the
     // foreground while the user is still working in the captured app.
