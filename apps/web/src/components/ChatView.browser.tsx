@@ -14547,6 +14547,7 @@ describe("ChatView transcript geometry (full app)", () => {
       wsRequests
         .map(readDispatchedCommand)
         .find((command) => command?.type === "thread.turn.start");
+    const recorded = deferred<void>();
     // The server records the first message, then the acknowledgement fails.
     const restoreNativeApi = installDeterministicSendNativeApi({
       rejectTurnStart: true,
@@ -14570,6 +14571,7 @@ describe("ChatView transcript geometry (full app)", () => {
           .getState()
           .syncServerShellSnapshot(createShellSnapshotFromReadModel(fixture.snapshot));
         useStore.getState().syncServerThreadDetailHotPath(startedThread);
+        recorded.resolve();
       },
     });
     useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
@@ -14579,11 +14581,10 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     try {
-      useComposerDraftStore.getState().setPrompt(THREAD_ID, "Send this only once");
-      const sendButton = await waitForSendButton();
-      await vi.waitFor(() => expect(sendButton.disabled).toBe(false));
-      sendButton.click();
-      await vi.waitFor(() => expect(turnStartCommand()).toBeDefined());
+      await page.getByTestId("composer-editor").fill("Send this only once");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await recorded.promise;
+      expect(turnStartCommand()).toBeDefined();
       await vi.waitFor(() => expect(hasActiveComposerSend(THREAD_ID)).toBe(false), {
         timeout: 8_000,
         interval: 16,
