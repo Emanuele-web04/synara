@@ -1,4 +1,3 @@
-// Keep Apple submission state beside the exact payload, never in shared caches.
 import { spawn, spawnSync } from "node:child_process";
 import { hashFile } from "./file-digest.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,14 +11,6 @@ export interface NotarySubmission {
   stapledSha256?: string;
 }
 export const payloadDigest = hashFile;
-/**
- * `ditto` arguments for the archive uploaded to Apple's notary service. The
- * archive is read once by Apple and discarded, so it trades a slightly larger
- * upload for much less compression time: level 1 archived the 850 MB app in
- * 6.8 s against 18.3 s at the default level, for a 9% larger file, and
- * extracts to an identical bundle. The update ZIP that ships to users keeps
- * the default level.
- */
 export function appNotaryArchiveArgs(app: string, archive: string): string[] {
   return [
     "-c",
@@ -92,8 +83,6 @@ export function runMacCommand(command: string, args: readonly string[], stage: s
       console.warn(
         `[notarization] ${stage}: ticket connection lost; retry ${attempt + 1}/3 in ${delayMs / 1000}s.`,
       );
-      // This build-only command runner is synchronous. Wait without starting a
-      // second subprocess or resubmitting/rebuilding the signed payload.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
     }
   });
@@ -164,7 +153,6 @@ export async function notarizeMacPayload(
   } catch (error) {
     throw waitError ?? error;
   }
-  // Save Apple's diagnostics on success and failure, without credentials.
   const logPath = join(stateDir, `${state.id}.log.json`);
   try {
     runMacCommand(

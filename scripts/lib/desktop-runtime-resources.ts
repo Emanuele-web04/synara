@@ -1,7 +1,3 @@
-// FILE: desktop-runtime-resources.ts
-// Purpose: Stages runtime resources without bundling installer-only artwork.
-// Layer: Release/build helper
-
 import { Effect, FileSystem, Path } from "effect";
 
 // Build-time output and external executables that only the app bundle reads

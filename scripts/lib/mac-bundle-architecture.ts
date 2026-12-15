@@ -1,8 +1,3 @@
-// FILE: mac-bundle-architecture.ts
-// Purpose: Proves every native binary in a packaged macOS app runs on its target CPU.
-// Layer: Release verification helper
-// Exports: findMacBundleArchitectureMismatches for the packaged startup smoke.
-
 import { closeSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
@@ -20,7 +15,6 @@ function readMachOArchitectures(path: string): string[] | null {
     const magic = header.readUInt32BE(0);
     if (magic === 0xcffaedfe || magic === 0xcefaedfe) return [cpuName(header.readUInt32LE(4))];
     if (magic !== 0xcafebabe && magic !== 0xcafebabf) return null;
-    // Java class files share the universal magic; their version reads as a large count.
     const count = header.readUInt32BE(4);
     if (count === 0 || count > 20) return null;
     const entrySize = magic === 0xcafebabe ? 20 : 32;

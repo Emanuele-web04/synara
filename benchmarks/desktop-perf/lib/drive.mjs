@@ -1,5 +1,3 @@
-// Drives the app window through the DevTools protocol: real mouse, wheel and key
-// events enter Chromium's input pipeline, the same path as hardware input.
 import { sleep, waitFor } from "./cdp.mjs";
 
 export const SELECTORS = {
@@ -50,7 +48,6 @@ export async function clickSelector(session, selector, { timeoutMs = 15_000 } = 
   return settled;
 }
 
-/** Clicks the first button-like element whose label starts with one of `labels`. */
 export async function clickLabel(session, labels) {
   const point = await session.call((labels) => {
     const candidates = [
@@ -76,7 +73,6 @@ export async function clickLabel(session, labels) {
   return point.label;
 }
 
-/** Dismisses first-run and announcement dialogs until none appears for `quietMs`. */
 export async function dismissAnnouncements(
   session,
   {
@@ -130,7 +126,6 @@ export async function pressKey(session, key, modifiers = 0) {
   await session.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
 }
 
-/** One printable character as a full keydown/char/keyup sequence. */
 export async function typeCharacter(session, character) {
   const upper = character.toUpperCase();
   const code = upper.charCodeAt(0);
@@ -162,7 +157,6 @@ export async function screenshot(session, path) {
   writeFileSync(path, Buffer.from(shot.data, "base64"));
 }
 
-/** Opens a thread from its sidebar row with a real click and waits for the route to change. */
 export async function openThreadFromSidebar(session, threadId, { attempts = 4 } = {}) {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     await clickSelector(session, SELECTORS.threadRow(threadId), { timeoutMs: 30_000 });

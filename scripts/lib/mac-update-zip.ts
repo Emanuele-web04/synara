@@ -1,8 +1,3 @@
-// FILE: mac-update-zip.ts
-// Purpose: Validates and patches macOS update zip metadata before release publish.
-// Layer: Release/build helper
-// Exports: macOS zip symlink checks and latest-mac.yml update helpers.
-
 export const MAC_UPDATE_ZIP_FRAMEWORK_SYMLINK_SUFFIXES = [
   "Contents/Frameworks/Electron Framework.framework/Electron Framework",
   "Contents/Frameworks/Electron Framework.framework/Helpers",

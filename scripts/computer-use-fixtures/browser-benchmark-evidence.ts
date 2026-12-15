@@ -56,7 +56,6 @@ export type NeweggCategory = (typeof NEWEGG_CORE_CATEGORIES)[number] | "cooler";
 export interface NeweggProduct {
   itemId: string;
   title: string;
-  /** Visible product breadcrumbs, never the model's suggested category. */
   breadcrumbs: string[];
   facts: { label: string; value: string }[];
 }
@@ -70,7 +69,6 @@ export interface NeweggCartItem {
 }
 export interface NeweggCart {
   items: NeweggCartItem[];
-  /** Explicitly labeled rendered cart count; used to detect omitted rows. */
   itemCount: number | null;
   subtotalMinor: number | null;
   currency: "USD" | null;
@@ -92,7 +90,6 @@ const nonnegativeInteger = (value: unknown): value is number =>
 const shortText = (value: unknown, max = 1024): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= max;
 
-/** Prices use integer cents. A bare dollar sign alone does not prove USD. */
 export function parseNeweggPrice(text: string, currencyHint: string | null = null) {
   const input = text.replace(/\s+/g, " ").trim();
   const usd = currencyHint === "USD" || /\bUSD\b|US\s*\$/i.test(input);
@@ -183,8 +180,6 @@ export function parseNeweggPageEvidence(value: unknown): NeweggPageEvidence | nu
   return result.product || result.cart ? result : null;
 }
 
-/** Category coverage requires retailer taxonomy observed on the exact SKU's
- * product page. Matching words in a cart title are not sufficient evidence. */
 export function observedNeweggCategory(product: NeweggProduct): NeweggCategory | null {
   const categories: [NeweggCategory, RegExp][] = [
     [

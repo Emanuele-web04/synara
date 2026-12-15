@@ -1,9 +1,3 @@
-// FILE: check-server-perf-budgets.ts
-// Purpose: Enforce deterministic and runtime performance budgets on the built
-//          Synara server bundle so startup, bundle size, and lazy-import gains
-//          cannot silently regress in CI.
-// Layer: CI verification script
-
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import * as net from "node:net";
@@ -19,18 +13,14 @@ const entryPath = join(distDir, "index.mjs");
 const MULTIPLIER = Math.max(1, Number(process.env.SYNARA_PERF_BUDGET_MULTIPLIER ?? "1") || 1);
 
 const BUDGETS = {
-  // Minified dist/index.mjs was ~9.00 MB pre-optimization, ~4.60-4.90 MB after.
   entryBytes: Math.round(5.5 * 1024 * 1024),
   // Total dist/*.mjs includes lazy bundled pure-JS feature chunks (MCP, ACP,
   // @peculiar/x509, @xterm/headless, mdast, jose) kept out of node_modules.
   totalMjsBytes: Math.round(7.5 * 1024 * 1024),
-  // Cold `--help` module load (locally ~140-220ms; generous headroom for shared CI runners).
   coldModuleLoadP50Ms: Math.round(1_500 * MULTIPLIER),
-  // Existing-DB spawn -> /health startupReady (locally ~330-420ms; generous CI headroom).
   existingDbStartupReadyMs: Math.round(3_000 * MULTIPLIER),
 } as const;
 
-// Heavy optional/feature packages kept off the server boot path via lazy loaders.
 const FORBIDDEN_BOOT_STATIC_IMPORTS = [
   "undici",
   "jose",
@@ -40,11 +30,6 @@ const FORBIDDEN_BOOT_STATIC_IMPORTS = [
   "shiki",
 ] as const;
 
-// Matches static ESM imports in both formatted and minified bundles:
-//   import{a as b}from"pkg";
-//   import * as x from "pkg";
-//   import x from "pkg";
-//   import"pkg";
 const STATIC_IMPORT_RE =
   /(?:^|[;\n])\s*import(?:\s*(?:[A-Za-z0-9_$,*\s{}]+?)\s*from\s*|\s*)["']([^"'\s$]+)["']\s*(?=[;\n]|$)/g;
 
@@ -143,9 +128,7 @@ async function measureServerBoot(homeDir: string): Promise<{ startupReadyMs: num
             return { startupReadyMs: performance.now() - t0 };
           }
         }
-      } catch {
-        // Not listening yet.
-      }
+      } catch {}
       await new Promise((r) => setTimeout(r, 15));
     }
     throw new Error(`Timed out waiting for server /health startupReady:\n${stderr}`);
@@ -170,7 +153,6 @@ async function measureServerBoot(homeDir: string): Promise<{ startupReadyMs: num
 async function main(): Promise<void> {
   const failures: string[] = [];
 
-  // 1. Bundle size budgets
   let entryBytes: number;
   try {
     entryBytes = statSync(entryPath).size;
@@ -193,7 +175,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // 2. Boot-path static external import guard
   const eagerImports = collectEagerBootImports(entryPath);
   const nonBuiltinImports = [...eagerImports]
     .filter((spec) => !spec.startsWith("node:"))
@@ -210,7 +191,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // 3. Cold `--help` module-load latency (median of 3)
   const moduleLoadRuns: number[] = [];
   for (let i = 0; i < 3; i += 1) {
     const t0 = performance.now();
@@ -235,7 +215,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // 4. Existing-DB spawn -> /health startupReady latency
   const tempHome = mkdtempSync(join(tmpdir(), "synara-perf-budget-"));
   let existingDbStartupReadyMs = 0;
   try {

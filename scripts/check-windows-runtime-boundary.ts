@@ -1,13 +1,9 @@
-// FILE: check-windows-runtime-boundary.ts
-// Purpose: Prevents application/provider code from reintroducing Windows process workarounds.
-
 import fs from "node:fs";
 import path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 
-/** Application process code that must reach the window decision through processRuntime. */
 const scopedRoots = [
   "apps/server/src/provider",
   "apps/server/src/git",
@@ -16,10 +12,6 @@ const scopedRoots = [
 ] as const;
 const scopedFiles = ["apps/server/src/open.ts", "apps/server/src/processRunner.ts"] as const;
 
-/**
- * Boundary code runs the inverse rule: it may decide window visibility itself,
- * but every raw `node:child_process` launch has to declare that decision.
- */
 const windowPolicyRoots = ["packages/shared/src"] as const;
 
 /**
@@ -28,7 +20,6 @@ const windowPolicyRoots = ["packages/shared/src"] as const;
  * implements, and only that rule is skipped for it.
  */
 const ownedWindowsDecisions = new Map<string, readonly string[]>([
-  // Forwards the launch plan's window policy to the patched Effect spawner.
   ["apps/server/src/platform/effectProcessRuntime.ts", ["windowsHide", "windowsVerbatimArguments"]],
 ]);
 
@@ -41,7 +32,6 @@ const ownedWindowsDecisions = new Map<string, readonly string[]>([
  */
 const unsafeDirectDependencies = new Set(["tree-kill"]);
 
-/** A raw child_process call, as opposed to the `spawnProcess`/`execProcessFile` wrappers. */
 const RAW_PROCESS_LAUNCH =
   /(?<![\w.$])(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\(/;
 
@@ -101,7 +91,6 @@ function hasUnsafeWindowsCommand(source: string): boolean {
   return /\b(?:where\.exe|taskkill)\b/i.test(source.replace(/execProcessFile\(\s*"taskkill"/g, ""));
 }
 
-/** Parenthesis balance of one line, used to read a multi-line launch statement. */
 function parenDelta(line: string): number {
   let delta = 0;
   for (const char of line) {
@@ -130,7 +119,6 @@ function launchStatement(lines: readonly string[], start: number): string {
   return statement.join("\n");
 }
 
-/** Workspace `package.json` files, excluding anything below `node_modules`. */
 function workspaceManifests(dir: string, depth: number): string[] {
   if (depth > 3) return [];
   let entries: fs.Dirent[];
@@ -226,8 +214,6 @@ for (const file of windowPolicyFiles) {
   });
 }
 
-// Patched dependencies are how third-party process code reaches the runtime.
-// Only lines that survive into the installed package count; `-` lines are gone.
 const patchDir = path.join(repoRoot, "patches");
 const patchNames = fs.existsSync(patchDir)
   ? fs

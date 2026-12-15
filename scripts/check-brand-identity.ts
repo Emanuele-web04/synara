@@ -1,6 +1,3 @@
-// FILE: check-brand-identity.ts
-// Purpose: Prevents retired first-party identities from returning to tracked files.
-
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -53,7 +50,6 @@ interface ApprovedIdentityLine {
 }
 
 const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
-  // Exact upstream/license provenance only; surrounding product copy still fails.
   {
     path: "docs/implementation/cloudflare-remote/UPSTREAM-COMPATIBILITY.md",
     markdownSection: "# Upstream managed-connection compatibility",
@@ -78,7 +74,6 @@ const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
     line: `"A review of the Synara codebase found an analytics configuration that came from the original ${retiredFirstSpacedDisplayName} codebase when Synara was created as a clone in March.",`,
   },
   {
-    // The website's copy of the same published disclosure as CHANGELOG.md.
     path: "apps/marketing/src/data/changelog.ts",
     line: `"A review of the Synara codebase found an analytics configuration that came from the original ${retiredFirstDisplayName.slice(0, 2)} Code codebase when Synara was created as a clone in March.",`,
   },
@@ -88,7 +83,6 @@ const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
     path: "apps/marketing/src/data/testimonials.ts",
     line: `"I've been using @trySynara for a few hours now. I'm really impressed. I'd already tried ${retiredFirstDisplayName.slice(0, 2)} Chat, Orca, and Terax, but none of them managed to grab my attention quite like Synara did.",`,
   },
-  // The Antigravity reader records the source of its undocumented field and model maps.
   ...[
     `// the model ID table and the rate-model rules follow ${retiredFirstName}'s antigravityUsageReader`,
     `// (github.com/pingdotgg/${retiredFirstName}, MIT License, Copyright (c) ${retiredCompanyDisplayName} Inc.), checked against`,
@@ -115,8 +109,6 @@ const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
     markdownSection: "## Current state",
     line: `The tree already carries two licenses. The Synara repo is MIT, held by ${retiredCompanyDisplayName} Inc and Emanuele Di Pietro (\`LICENSE:1\`, \`LICENSE:3\`). The Cua driver redistribution license is MIT, held by Cua AI Inc (\`docs/computer-use-cua/CUA-LICENSE.txt:1\`, \`docs/computer-use-cua/CUA-LICENSE.txt:3\`). The redistribution license is referenced from the computer use README (\`docs/computer-use-cua/README.md:15\`). A full read of \`package.json:1\` through the end of the file shows no license field, so the root manifest states no license of its own. This is unverified as a problem, but an auditor will flag it.`,
   },
-  // These two terms are the cubic time coefficient in the reviewed native
-  // patch. Keep the patch and its recorded checksum unchanged.
   ...[0, 1].map((axis) => ({
     path: "apps/desktop/patches/cua-driver/0001-synara-native.patch",
     line: `+                            + ${retiredShortName} * self.to.${axis}`,
@@ -328,8 +320,6 @@ export function readTrackedFiles(cwd = process.cwd()): BrandIdentityBinaryFile[]
   })
     .split("\0")
     .filter(Boolean);
-  // Gitlinks name another repository, not a file owned by this checkout. They may
-  // exist as directories or be absent when submodules have not been initialized.
   const paths = entries
     .filter((entry) => !entry.startsWith("160000 "))
     .map((entry) => entry.slice(entry.indexOf("\t") + 1));

@@ -89,7 +89,6 @@ async function boot({ profileDir, extraEnv = {}, settleSeconds = 0 }) {
   }
   await sleep(300);
   if (settleSeconds > 0) {
-    // Memory of the backend alone, with no window connected to it.
     await sleep(settleSeconds * 1000);
     marks.footprintMbNoClient =
       Math.round((footprintMb([child.pid]).get(child.pid) ?? 0) * 10) / 10;
@@ -116,7 +115,6 @@ out.boot = {
 
 out.memoryWithoutClient = await boot({ settleSeconds: 30 });
 
-// One profiled boot: self time by file, and by package for node_modules.
 const profileDir = join(root, "profile");
 rmSync(profileDir, { recursive: true, force: true });
 mkdirSync(profileDir, { recursive: true });

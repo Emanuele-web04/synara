@@ -1,13 +1,3 @@
-/**
- * Belief canary main-process entry. It is the probe sibling of the desktop
- * fixture runner (apps/desktop/src/cuaFixtures/electron.ts): same driver host
- * and backend mechanics, different flow. A belief-probe helper posts one
- * candidate focus-belief phase, then the backend types a unique string into a
- * background target window of this same process. Each phase records an
- * Electron readback and an AX readback; the first phase whose exact text lands
- * ends the ladder. The only artifact is report.json under
- * SYNARA_CUA_CANARY_DIR; the app prints nothing user-facing.
- */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -18,14 +8,11 @@ import { cuaRequest, type CuaReply } from "@synara/shared/cuaDriverProtocol";
 import { CuaDriverHost } from "../../apps/desktop/src/cuaDriverHost";
 import { CuaComputerBackend } from "../../apps/server/src/computer/CuaComputerBackend";
 
-// Electron adds resourcesPath to the main process; the Node type does not.
 const resourcesPath = (process as unknown as { resourcesPath: string }).resourcesPath;
 const directory = process.env.SYNARA_CUA_CANARY_DIR ?? "";
 const directoryValid = directory.startsWith("/private/tmp/synara-cua-implementation/");
 if (directoryValid) app.setPath("userData", join(directory, "electron-profile"));
 app.setName("Synara Cua Canary");
-// Closing the last window is never the end of a canary run; keep the app alive
-// until the report has been written.
 app.on("window-all-closed", () => undefined);
 
 const nonce = `Synara Cua Canary ${process.pid}`;
@@ -62,9 +49,6 @@ interface PhaseRecord {
   axTreeError: string | null;
 }
 
-/** One exact AX field resolution, shaped like the desktop fixture's resolved
- * semantic target. The backend consumes this object to run the accessibility
- * rung instead of refusing process-scoped synthetic keys. */
 interface ResolvedCanaryTarget {
   target: { windowId: string; label: string };
   node: ComputerUiNode;
@@ -88,9 +72,6 @@ const phaseRecords = report.phases as PhaseRecord[];
 let host: CuaDriverHost | undefined;
 let backend: CuaComputerBackend | undefined;
 
-/** One helper run per phase. Its own JSON report is the record of what it
- * posted; a missing or unreadable report is preserved as `{ error }` so the
- * phase record never invents a result. */
 const runHelper = (stage: number, nativeWindowId: number): Promise<HelperRecord> =>
   new Promise((resolve) => {
     const helperReportPath = join(directory, `helper-stage-${stage}.json`);
@@ -136,11 +117,6 @@ async function main(): Promise<void> {
   await mkdir(directory, { recursive: true });
   await app.whenReady();
 
-  // show:false + showInactive(): under an `open -g` launch, `show: true` calls
-  // orderFront, which a never-activated app defers — the window reads
-  // isVisible() in-process but never enters WindowServer's on-screen list.
-  // showInactive() uses orderFrontRegardless, which registers the window with
-  // WindowServer immediately without activating the app.
   const sentinel = new BrowserWindow({
     title: `${nonce} Canary Sentinel`,
     width: 400,
@@ -155,9 +131,6 @@ async function main(): Promise<void> {
       `<!doctype html><title>${nonce} Canary Sentinel</title><style>body{font:18px system-ui;padding:24px}</style><h1>Canary sentinel</h1><p>No canary window may hold focus; the app must never become frontmost while the target receives text.</p>`,
     )}`,
   );
-  // Never call focus(): BrowserWindow.focus() activates the app even under an
-  // `open -g` launch — the exact focus theft the canary must not cause. The
-  // phase records below report that every canary window stayed unfocused.
 
   const target = new BrowserWindow({
     title: `${nonce} Canary Target`,
@@ -174,13 +147,6 @@ async function main(): Promise<void> {
     )}`,
   );
 
-  // SYNARA_CUA_CANARY_ENDPOINT/CAPABILITY: connect to an externally hosted
-  // driver instead of embedding one. The adhoc canary bundle holds no TCC
-  // grants of its own, so an embedded driver is attributed to it and every AX
-  // surface comes back empty. An external host spawned under a trusted
-  // ancestry (the operator terminal) serves the same protocol with grants —
-  // the semantic path being certified is identical; only the TCC provisioning
-  // differs, and the report records which mode ran.
   const externalEndpoint = process.env.SYNARA_CUA_CANARY_ENDPOINT ?? "";
   const capability =
     externalEndpoint.length > 0
@@ -239,12 +205,6 @@ async function main(): Promise<void> {
     report.nativePermissions = { error: String(error) };
   }
 
-  // `open -g` launches keep the app invisible to LaunchServices activation but
-  // the windows still take a beat to register with WindowServer — the same lag
-  // `launch_app`'s retry loop absorbs. Poll instead of racing the first read.
-  // Identity is by exact geometry, not title: the embedded driver is a child
-  // of this adhoc bundle, so WindowServer strips kCGWindowTitle for it (no
-  // screen-capture grant) — titles arrive as "".
   const boundsMatch = (
     window: {
       pid: number;
@@ -276,10 +236,6 @@ async function main(): Promise<void> {
       args: {},
       capability,
     }).catch((error: unknown) => ({ error: String(error) }));
-    // Self-target probe: does the embedded driver hold enough AX trust to
-    // inspect and mutate windows owned by its own responsible host even when
-    // check_permissions reports accessibility:false? The answer decides whether
-    // the canary can drive itself or whether TCC must grant the bundle first.
     const selfProbe: Record<string, unknown> = {};
     const rawWindows = ((
       raw as {
@@ -342,9 +298,7 @@ async function main(): Promise<void> {
         includeTree: true,
       });
       if (findNode(observation.root, "Canary text")) break;
-    } catch {
-      // Keep polling: the window is real, only the AX tree is still empty.
-    }
+    } catch {}
     await pause(250);
   }
 
@@ -353,19 +307,11 @@ async function main(): Promise<void> {
     const stage = phase === "baseline" ? null : Number(phase.slice("stage-".length));
     const typed = `canary-${phase}`;
     const helper = stage === null ? null : await runHelper(stage, nativeWindowId);
-    // Belief posts are asynchronous; give the target time to process the
-    // signal before any input is sent.
     if (stage !== null) await pause(1500);
 
-    // Never re-focus the sentinel: activating the app would steal the
-    // operator's focus. The field records whether any canary window holds OS
-    // focus — the expectation is that none ever does.
     await pause(300);
     const sentinelFocusedBefore = BrowserWindow.getFocusedWindow()?.id === sentinel.id;
 
-    // Resolve the exact AX field once per phase, fresh from a new observation.
-    // A stale or unresolved node would send the backend down the process-scoped
-    // keyboard route, which it refuses while sibling windows exist.
     let resolved: ResolvedCanaryTarget | undefined;
     let resolveError: string | null = null;
     try {
@@ -402,8 +348,6 @@ async function main(): Promise<void> {
       continue;
     }
 
-    // Background click on the exact element before typing. A refused click is
-    // recorded, never fatal.
     let clickResult: unknown = null;
     try {
       clickResult = await backend.click(
@@ -461,7 +405,6 @@ async function main(): Promise<void> {
       axElementCount,
       axTreeError,
     });
-    // Never retry or replay a phase: the first exact readback ends the ladder.
     if (electronReadback === typed) break;
   }
 

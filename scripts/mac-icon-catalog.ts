@@ -1,11 +1,3 @@
-// FILE: mac-icon-catalog.ts
-// Purpose: Fingerprints, compiles and verifies the release macOS icon catalog.
-// Usage:
-//   node scripts/mac-icon-catalog.ts key --flavor FLAVOR
-//   node scripts/mac-icon-catalog.ts compile --flavor FLAVOR --output DIR   (macOS 26, pinned Xcode)
-//   node scripts/mac-icon-catalog.ts verify --flavor FLAVOR --dir DIR
-// `key` and `verify` run on any host before dependency installation.
-
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -61,7 +53,6 @@ if (command === "key") {
   try {
     const compiled = join(work, "compiled");
     mkdirSync(compiled);
-    // The .icon folder must be named Synara to match CFBundleIconName.
     execFileSync(
       "xcrun",
       macIconActoolArguments(

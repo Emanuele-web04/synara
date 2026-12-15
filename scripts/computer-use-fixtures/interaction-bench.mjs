@@ -1,4 +1,3 @@
-// Prepare and observe one owned native app. Only the system under test drives its controls.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -74,7 +73,6 @@ assert(
   "Use prepare, registration, start, observe or stop.",
 );
 assert(prepare ? !directory : directory, "Use the directory printed by prepare.");
-// LaunchServices may ignore bundles in macOS temporary directories.
 const build = fileURLToPath(new URL("../../build", import.meta.url));
 if (prepare) await mkdir(build, { recursive: true });
 const root = prepare ? await mkdtemp(join(build, "cu-interaction-")) : await realpath(directory);
@@ -160,7 +158,6 @@ if (prepare) {
     );
   } else {
     assert.equal(running.length, 1, "Ambiguous fixture process.");
-    // Nonces bind each read to a new observation inside the exact process.
     let state;
     for (let attempt = 0; attempt < 10 && !state; attempt++) {
       const sampleId = execute(executable, ["--sample", running[0], bundle]);

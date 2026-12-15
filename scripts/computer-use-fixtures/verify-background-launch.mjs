@@ -44,7 +44,6 @@ function launch(path, args, options = {}) {
       child.lines.push(JSON.parse(line));
     } catch {}
   });
-  // Consume diagnostics without persisting user window titles or payloads.
   child.stderr.resume();
   return child;
 }
@@ -256,8 +255,6 @@ try {
     } catch {}
   }
   if (registered) {
-    // A timed-out OS launch can still have started a process without returning
-    // its PID. Cleanup is bound to both our unique identity and exact bundle.
     try {
       execFileSync(executable, ["--terminate-bundle", bundleId, appPath]);
     } catch {}

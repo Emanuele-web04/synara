@@ -1,5 +1,4 @@
 #!/bin/sh
-# Build the display-ctl helper used for multi-display certification.
 set -eu
 cd "$(dirname "$0")/../.."
 mkdir -p /private/tmp/synara-cua-implementation

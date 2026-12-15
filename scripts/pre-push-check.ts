@@ -1,12 +1,3 @@
-// FILE: pre-push-check.ts
-// Purpose: The pre-push gate. Formats, lints and type-checks only what the push
-//          changes, so it stays fast enough that nobody skips it.
-// Layer: .githooks/pre-push, installed by scripts/install-git-hooks.ts.
-// Depends on: git, oxfmt, oxlint and tsrs from the root node_modules, and
-//             TYPECHECK_PROJECTS from scripts/typecheck.ts.
-// CI stays authoritative: it formats, lints and type-checks the whole tree and
-// also runs the Effect diagnostics, which are too slow for a hook.
-
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,7 +8,6 @@ import { TYPECHECK_PROJECTS } from "./typecheck.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ZERO = /^0+$/;
 
-/** One `<local ref> <local oid> <remote ref> <remote oid>` line per pushed ref. */
 export type PushedRef = { readonly localOid: string; readonly remoteOid: string };
 
 export function parsePushedRefs(stdin: string): PushedRef[] {
@@ -37,7 +27,6 @@ function git(args: readonly string[], allowMissing = false): string | null {
   );
 }
 
-/** The commit the remote already has, or where a new branch left the default branch. */
 function baseFor(ref: PushedRef): string | null {
   if (
     !ZERO.test(ref.remoteOid) &&
@@ -53,7 +42,6 @@ function baseFor(ref: PushedRef): string | null {
   return null;
 }
 
-/** Paths whose change can affect every project's types. */
 const SHARED = [
   /^packages\//,
   /^scripts\/lib\//,
@@ -63,19 +51,16 @@ const SHARED = [
 ];
 
 const projectDir = (project: string) => (project.endsWith(".json") ? dirname(project) : project);
-/** The workspace a project belongs to: its files may include any of the workspace's sources. */
 const workspaceOf = (project: string) =>
   project
     .split("/")
     .slice(0, project.startsWith("scripts") ? 1 : 2)
     .join("/");
 
-/** Projects to type-check for a set of changed files. */
 export function affectedProjects(files: readonly string[]): string[] {
   if (files.some((file) => SHARED.some((pattern) => pattern.test(file))))
     return [...TYPECHECK_PROJECTS];
   const typed = files.filter((file) => /\.(?:[cm]?[jt]sx?|json)$/.test(file));
-  // The script projects import server and desktop sources across workspace boundaries.
   const affectsScripts = typed.some((file) => /^apps\/(?:server|desktop)\//.test(file));
   return TYPECHECK_PROJECTS.filter((project) => {
     const workspace = workspaceOf(project);
@@ -102,11 +87,9 @@ function run(label: string, command: string, args: readonly string[]): Promise<R
   });
 }
 
-// Bun installs native executable shims on Windows.
 const bin = (name: string) =>
   join(root, "node_modules/.bin", process.platform === "win32" ? `${name}.exe` : name);
 
-/** tsrs keeps incremental build info per project, so a re-check takes ~0.15 s. */
 async function typecheck(projects: readonly string[]): Promise<Result> {
   const started = performance.now();
   let ok = true;
@@ -139,7 +122,7 @@ async function typecheck(projects: readonly string[]): Promise<Result> {
 
 async function main() {
   const refs = parsePushedRefs(readFileSync(0, "utf8")).filter((ref) => !ZERO.test(ref.localOid));
-  if (refs.length === 0) return; // Only deletions.
+  if (refs.length === 0) return;
   for (const tool of ["oxfmt", "oxlint", "tsrs"]) {
     if (!existsSync(bin(tool))) {
       console.error(
@@ -151,7 +134,6 @@ async function main() {
   const changed = new Set<string>();
   for (const ref of refs) {
     const base = baseFor(ref);
-    // Keep old paths for rename/deletion so they still invalidate owning projects.
     const diff = base
       ? git(["diff", "--name-only", "--no-renames", "-z", base, ref.localOid])
       : git(["ls-tree", "-r", "--name-only", "-z", ref.localOid]);
@@ -164,7 +146,6 @@ async function main() {
   const files = [...changed].filter((file) =>
     statSync(join(root, file), { throwIfNoEntry: false })?.isFile(),
   );
-  // A bulk push can exceed the platform's argument limit. Use the normal tree scope then.
   const paths = Buffer.byteLength(files.join("\0")) > 16_000 ? [] : ["--", ...files];
   const results = await Promise.all([
     files.length > 0

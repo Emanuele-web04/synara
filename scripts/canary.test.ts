@@ -72,7 +72,6 @@ describe("canary tooling", () => {
     const app = `${source}/apps/desktop/.electron-runtime/Synara Canary.app/Contents/MacOS/Electron`;
     const pattern = new RegExp(canaryAppCommandPattern(source), "u");
     expect(pattern.test(`${app} ${source}/apps/desktop/dist-electron/main.js`)).toBe(true);
-    // The app stops its own backend; another checkout's app is not Canary.
     expect(
       pattern.test(`${app} --max-old-space-size=8192 ${source}/apps/server/dist/index.mjs`),
     ).toBe(false);
@@ -87,7 +86,6 @@ describe("canary tooling", () => {
     "stops the app that LaunchServices started, even after its launcher is gone",
     async () => {
       const root = FS.realpathSync(FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-canary-stop-")));
-      // A configured source may be a symlink and contain spaces or regex characters.
       const source = Path.join(root, "a (b)+[c]{d}|$^.*?\\");
       const desktop = Path.join(source, "apps/desktop");
       const main = Path.join(desktop, "dist-electron/main.js");
@@ -98,7 +96,6 @@ describe("canary tooling", () => {
         SYNARA_CANARY_HOME: Path.join(root, "home"),
         SYNARA_CANARY_SOURCE: Path.join(root, "link"),
       });
-      // The launcher opens the app by its real path, and the app outlives the launcher.
       const app = spawn(process.execPath, [main], {
         argv0: Path.join(desktop, ".electron-runtime/Synara Canary.app/Contents/MacOS/Electron"),
         stdio: "ignore",

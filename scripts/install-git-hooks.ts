@@ -1,8 +1,3 @@
-// FILE: install-git-hooks.ts
-// Purpose: Installs a launcher for the tracked pre-push check in a developer clone.
-// Layer: Root `prepare` lifecycle (runs on `bun install`, never with --ignore-scripts)
-// Depends on: scripts/lib/env-bool.ts and the `git` executable when present.
-
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -26,7 +21,6 @@ function runsInCi(value: string | undefined): boolean {
   try {
     return parseOptionalBooleanEnvValue("CI", value, false);
   } catch {
-    // Providers that set CI to a name rather than a boolean are still CI.
     return true;
   }
 }
@@ -36,10 +30,6 @@ function git(root: string, args: readonly string[]) {
   return { ok: !result.error && result.status === 0, stdout: result.stdout?.trim() ?? "" };
 }
 
-/**
- * Adds only the pre-push hook in Git's default directory. The launcher uses
- * the current worktree's tracked hook, which may be absent on older branches.
- */
 export function installGitHooks(
   root: string,
   env: Readonly<Record<string, string | undefined>> = process.env,

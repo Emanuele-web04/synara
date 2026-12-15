@@ -14,7 +14,6 @@ import {
   type NeweggRunEvidence,
 } from "./browser-benchmark-evidence.ts";
 
-/** Canonical retailer SKU from current and legacy public product URLs. */
 export function neweggItemIdFromUrl(value: string): string | null {
   try {
     const url = new URL(value);
@@ -32,8 +31,6 @@ export function neweggItemIdFromUrl(value: string): string | null {
   }
 }
 
-/** Serialized into the explicitly owned browser. It reads rendered product
- * specs/cart controls, with no navigation, account data or hidden app state. */
 export function readNeweggPageDom(): NeweggPageEvidence {
   const visible = (element: Element) => {
     const style = getComputedStyle(element);
@@ -185,8 +182,6 @@ export function readNeweggPageDom(): NeweggPageEvidence {
     const explicitPrice = row.querySelector(
       '[data-testid="unit-price"], [data-price-type="unit"], .item-unit-price',
     );
-    // An unlabeled cart price is ambiguous for multiple units; never treat a
-    // line total as a unit price in that case.
     const priceNode =
       explicitPrice ?? (quantity === 1 ? row.querySelector(".price-current") : null);
     const price = parseNeweggPrice(text(priceNode), currencyHint);
@@ -406,7 +401,6 @@ async function verifyDescriptor(
     throw new Error("Observer listener ownership was not verified");
 }
 
-/** Public GitHub data only; no auth header, account cookie, or private-repo fallback. */
 export async function readGitHubReference(repo: string) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return null;
   const pages = [];
@@ -580,7 +574,6 @@ export function createBrowserObserver(input: {
       }
     } catch {
       issues.add("observer-descriptor-or-page-unavailable");
-      // Revalidate ownership before reconnecting even when PID/port are reused.
       descriptorKey = "";
       close();
     }

@@ -1,7 +1,3 @@
-// FILE: release-update-policy.ts
-// Purpose: Resolves release identities and updater manifests while keeping
-// Stable and Remote feeds isolated from the historical compatibility line.
-
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -117,7 +113,6 @@ export function resolveReleaseUpdatePolicy(
     );
   }
 
-  // Isolated prereleases resolve their package and updater channel together.
   const prereleaseFlavor = requested.prereleaseId === "remote" ? "remote" : undefined;
 
   return {
@@ -148,11 +143,6 @@ export function channelManifestNames(channel: string): readonly string[] {
  */
 export const LINUX_ARM64_UPDATE_MANIFEST = "latest-linux-arm64.yml";
 
-/**
- * Dedicated arm64 Linux feed for a channel. electron-updater derives Linux
- * manifest names as `<channel>-linux` plus `-<arch>` for any architecture other
- * than x64, so `synara` resolves to `synara-linux-arm64.yml` on arm64.
- */
 export function linuxArm64ChannelManifestName(channel: string): string {
   if (!CHANNEL_PATTERN.test(channel) || channel === "latest") {
     throw new Error(`Invalid dedicated update channel: ${channel}`);
@@ -166,10 +156,6 @@ interface LinuxArm64ManifestPlan {
   readonly destinationName: string;
 }
 
-/**
- * Resolves the arm64 feed without touching the directory, so a release either
- * publishes every channel manifest or none.
- */
 function planLinuxArm64Manifest(
   assetDirectory: string,
   channel: string,
@@ -201,12 +187,10 @@ interface UpdaterManifest {
 }
 
 function readUpdaterManifest(path: string): UpdaterManifest | null {
-  // Release preflight resolves version policy before installing dependencies.
   const { parse } = createRequire(import.meta.url)("yaml") as typeof import("yaml");
   return parse(readFileSync(path, "utf8"), { maxAliasCount: 0 }) as UpdaterManifest | null;
 }
 
-/** Validate the builder's feed against the bytes selected for publication. */
 function validateLinuxArm64Manifest(assetDirectory: string, manifestPath: string): void {
   const version = readUpdaterManifest(resolve(assetDirectory, "latest-linux.yml"))?.version;
   const manifest = readUpdaterManifest(manifestPath);
@@ -292,7 +276,6 @@ export function prepareReleaseUpdateManifests(
   const normalizedConfig = validateReleaseUpdatePolicyConfig(config);
   const channel = channelOverride ?? normalizedConfig.channel;
   if (channel === "remote") {
-    // Remote requires all supported platforms, with no Latest/Stable aliases.
     if (normalizedConfig.lane !== "clean")
       throw new Error("Remote releases require the clean release lane.");
     const sourceNames = ["latest-mac.yml", "latest.yml", "latest-linux.yml"];
@@ -322,12 +305,7 @@ export function prepareReleaseUpdateManifests(
   if (missing.length > 0) {
     throw new Error(`Latest release is missing update manifests: ${missing.join(", ")}`);
   }
-  // Resolve the arm64 feed before any copy so a rejected release directory stays
-  // untouched and a published one carries every channel manifest.
   const linuxArm64 = planLinuxArm64Manifest(assetDirectory, channel, true);
-  // Stable 0.5.x releases are GitHub Latest, but shipped desktop binaries still
-  // request the dedicated `synara` channel. Keep both filenames in the same
-  // release so existing installations and new Latest installs use the same feed.
   copyChannelManifests(assetDirectory, sourceNames, destinationNames);
   return [...sourceNames, ...destinationNames, ...writeLinuxArm64Manifest(linuxArm64)];
 }

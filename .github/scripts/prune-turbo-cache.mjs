@@ -10,7 +10,6 @@ import { pathToFileURL } from "node:url";
 
 const TASK_HASH = /^[0-9a-f]{16}$/;
 
-/** Prunes `<root>/.turbo/cache` to the tasks of the single run summary in `<root>/.turbo/runs`. */
 export function pruneTurboCache(root) {
   const runs = join(root, ".turbo", "runs");
   const cache = join(root, ".turbo", "cache");
@@ -32,7 +31,6 @@ export function pruneTurboCache(root) {
     keep.add(task.hash);
   }
   const result = { kept: 0, keptBytes: 0, removed: 0, removedBytes: 0 };
-  // Entries are `<hash>.tar.zst`, `<hash>-meta.json` and `<hash>-manifest.json`.
   for (const name of existsSync(cache) ? readdirSync(cache) : []) {
     const path = join(cache, name);
     const bytes = statSync(path).size;

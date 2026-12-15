@@ -1,14 +1,6 @@
-// FILE: ci-audit.mjs
-// Purpose: Splits every job of the most recent ci.yml runs into waiting, setup
-//          and running time, at p50 and p95, so CI changes start from numbers.
-//          Blocked (run created to job created) is reported beside them.
-// Layer: Maintainer tool. Reads the GitHub API through the `gh` CLI; no writes.
-// Usage: node .github/scripts/ci-audit.mjs [--runs=150] [--workflow=ci.yml] [--steps] [--json]
-
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-/** Steps that prepare a runner rather than check the change. */
 const SETUP_STEP =
   /^(Set up job|Checkout|Detect code changes|Setup workspace|Setup Node|Setup Bun|Restore |Cache |Save |Fingerprint |Wait for Chromium cache|Install browser test runtime|Configure Electron sandbox helper|Post |Complete job)/;
 const DAY = 86_400;
@@ -24,23 +16,15 @@ export function percentile(values, p) {
   return sorted[low] + (sorted[high] - sorted[low]) * (rank - low);
 }
 
-/**
- * One job's buckets in seconds. Waiting is created to started (runner queue).
- * Setup is the sum of preparation steps. Running is the rest of the job, taken
- * from the job's own clock so overlapping `parallel` members are not counted twice.
- */
 export function splitJob(job) {
   const created = seconds(job.created_at);
   const started = seconds(job.started_at);
   const completed = seconds(job.completed_at);
   if (created === null || started === null || completed === null) return null;
-  // Background steps overlap the step after them, so count the union of the
-  // setup intervals rather than their sum.
   const intervals = [];
   for (const step of job.steps ?? []) {
     const from = seconds(step.started_at);
     const to = seconds(step.completed_at);
-    // The API reports placeholder timestamps for some skipped steps.
     if (from === null || to === null || to < from || to - from > DAY) continue;
     if (SETUP_STEP.test(step.name)) intervals.push([from, to]);
   }
@@ -60,7 +44,6 @@ export function splitJob(job) {
   };
 }
 
-/** Aggregates runs into per-job percentiles plus whole-run wall time. */
 export function audit(runs) {
   const jobs = new Map();
   const steps = new Map();
@@ -86,9 +69,6 @@ export function audit(runs) {
       };
       for (const bucket of ["waiting", "setup", "running", "total"])
         entry[bucket].push(split[bucket]);
-      // Blocked is run created to job created: time spent behind `needs` or
-      // scheduling. A rerun keeps the run's original creation time, so only
-      // first attempts count.
       if (first) entry.blocked.push(Math.max(0, seconds(job.created_at) - runCreated));
       jobs.set(name, entry);
       spent += split.total;

@@ -1,10 +1,3 @@
-// Boots one production build on a copy of the seeded home and drives the boot path plus
-// lazy surfaces, to prove a chunking change still evaluates and resolves at runtime (a
-// chunk-import cycle or a missing chunk can build cleanly and fail here). No provider
-// session is started; the composer text is typed, never sent.
-//
-//   node benchmarks/web-boot/smoke-ui.mjs --data <dir> --variant name=<checkout>[@<dist>] \
-//     [--port 3932] [--screenshots <dir>]
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -68,8 +61,6 @@ async function step(name, run) {
   }
 }
 
-// First-run surfaces on a fresh data home block clicks until dismissed: the "Import
-// projects" prompt ("Not now"), the app tour (its close button or Escape) and any dialog.
 async function dismissDialogs() {
   for (let i = 0; i < 6; i += 1) {
     const notNow = page.getByRole("button", { name: "Not now" }).first();
@@ -94,7 +85,6 @@ try {
     await page.goto(server.url, { waitUntil: "load" });
     await page.waitForSelector(".app-boot-splash", { state: "detached", timeout: 15_000 });
     await page.waitForTimeout(1500);
-    // bootstrap.ts replaces the page with this screen when importing main.tsx throws.
     const failure = await page.evaluate(() => {
       const heading = document.querySelector("body > main > h1");
       return heading
@@ -102,7 +92,6 @@ try {
         : null;
     });
     if (failure) throw new Error(`boot failed: ${failure.replace(/^.*·/, "")}`);
-    // The tour opens a few seconds after boot; keep dismissing until the UI is quiet.
     for (let i = 0; i < 12; i += 1) {
       await dismissDialogs();
       await page.waitForTimeout(500);

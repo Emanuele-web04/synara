@@ -62,7 +62,6 @@ describe.skipIf(process.platform !== "darwin")("macOS packaged app identity", ()
         () => verifyMacAppSignature(appPath, false, CUA_BUNDLE_ID),
         /Expected a sealed macOS app signature/,
       );
-      // Production build-only artifacts retain their existing optional policy.
       verifyMacAppSignature(appPath, false);
     });
   });

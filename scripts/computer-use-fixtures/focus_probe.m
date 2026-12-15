@@ -47,8 +47,6 @@
 typedef void (*SLPSGetFrontProcessFn)(ProcessSerialNumber *psn);
 typedef int (*CGSMainConnectionIDFn)(void);
 typedef uint64_t (*SLSGetActiveSpaceFn)(int);
-// Private HIServices bridge: AXUIElement -> CGWindowID. Resolved dynamically,
-// same story as the SkyLight symbols in space_ctl.m.
 typedef AXError (*AXUIElementGetWindowFn)(AXUIElementRef element, CGWindowID *windowId);
 
 static volatile sig_atomic_t gSignalStop = 0;
@@ -104,8 +102,6 @@ static void cfText(CFStringRef string, char *buffer, size_t size) {
 }
 
 static pid_t frontmostPid(void) {
-  // NSWorkspace's cached frontmost application needs a serviced run loop.
-  // This sampler polls synchronously, so prefer the native current reading.
   if (gGetFront) {
     ProcessSerialNumber psn = {0, 0};
     gGetFront(&psn);
@@ -113,7 +109,6 @@ static pid_t frontmostPid(void) {
     if (GetProcessPID(&psn, &pid) == noErr && pid > 0)
       return pid;
   }
-  // Only the fallback needs AppKit's cached observation refreshed.
   CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
   NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
   if (front)
@@ -131,8 +126,6 @@ static void frontmostName(pid_t pid, char *buffer, size_t size) {
     strncpy(buffer, name.UTF8String, size - 1);
 }
 
-// One AX round trip for a list of attributes; failed entries come back as
-// AXValue-wrapped AXError and are skipped by the string/number readers.
 static CFArrayRef copyAttributes(AXUIElementRef element, CFArrayRef attributes) {
   CFArrayRef values = NULL;
   if (AXUIElementCopyMultipleAttributeValues(element, attributes,
@@ -147,11 +140,6 @@ static bool attrIsError(CFTypeRef value) {
   return !value || CFGetTypeID(value) != CFStringGetTypeID();
 }
 
-// AX focused ("key") window of the frontmost app + the system focused element.
-// Both need this process to hold the Accessibility grant. focusedPid is the
-// owner of the system-wide focused element: typing focus can move to another
-// app (desktop, menu bar, agent target) while frontmostApplication still
-// reads the human's app, so it is a first-class theft field.
 static void axSample(pid_t frontPid, CGWindowID *keyWindow, char *keyTitle, size_t keyTitleSize,
                      pid_t *focusedPid, char *focused, size_t focusedSize) {
   *keyWindow = kCGNullWindowID;
@@ -224,7 +212,6 @@ static void axSample(pid_t frontPid, CGWindowID *keyWindow, char *keyTitle, size
     CFRelease(attributes);
     if (*focusedPid < 1)
       AXUIElementGetPid((AXUIElementRef)element, focusedPid);
-    // A compact identity string: the analyzer only needs change detection.
     snprintf(focused, focusedSize, "%d:%s:%s", (int)*focusedPid, role, label);
     CFRelease(element);
   } else if (element) {
@@ -233,8 +220,6 @@ static void axSample(pid_t frontPid, CGWindowID *keyWindow, char *keyTitle, size
   CFRelease(system);
 }
 
-// Topmost normal-layer onscreen window owned by the frontmost process. Needs
-// no grant for the id; the title follows the screen-recording grant.
 static void topWindowSample(pid_t frontPid, CGWindowID *window, char *title, size_t titleSize) {
   *window = kCGNullWindowID;
   title[0] = 0;
@@ -278,9 +263,6 @@ static void emitSample(double tMs, bool withTopWindow) {
   char focused[384];
   axSample(pid, &keyWindow, keyTitle, sizeof(keyTitle), &focusedPid, focused, sizeof(focused));
 
-  // CGWindowListCopyWindowInfo costs ~5-10 ms per call, so this field runs on
-  // a divisor of the tick rate. An unsampled tick emits null rather than a
-  // stale repeat, so the analyzer never mistakes a repeat for a reading.
   CGWindowID topWindow = kCGNullWindowID;
   char topTitle[512];
   topTitle[0] = 0;
@@ -330,16 +312,10 @@ static bool stdinClosed(void) {
   return false;
 }
 
-// nanosleep/usleep/mach_wait_until all overshoot badly under macOS timer
-// coalescing on this class of process (measured: 40-80% over the ask). poll()
-// wakes within ~5% and a short spin closes the rest, so the tick cadence the
-// report advertises is the cadence samples actually ran at.
 static void waitUntil(double deadlineMs, double startEpochMs, uint64_t startTicks) {
   double remainingMs = deadlineMs - monotonicMs();
   if (remainingMs <= 0)
     return;
-  // deadlineMs is on the monotonicMs() scale whose zero is startEpochMs;
-  // convert the *delta* to mach ticks or the deadline lands eons out.
   uint64_t deadline = startTicks + (uint64_t)((deadlineMs - startEpochMs) * 1e6 *
                                             (double)gTimebase.denom / (double)gTimebase.numer);
   if (remainingMs > 3.0)

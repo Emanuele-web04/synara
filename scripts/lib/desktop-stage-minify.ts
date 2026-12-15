@@ -1,8 +1,3 @@
-// FILE: desktop-stage-minify.ts
-// Purpose: Minifies oversized unminified third-party JS bundles in the desktop packaging stage.
-// Layer: Release/build helper
-// Depends on: rolldown/experimental (resolved from the workspace tsdown installation).
-
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -28,9 +23,6 @@ export interface StagedMinifyTarget {
   readonly mangle: boolean | { readonly keepNames: boolean };
 }
 
-// These three files are shipped unminified upstream (~15.3 MiB combined, >370k lines)
-// and sit directly inside app.asar. Minifying only in the temporary desktop stage keeps
-// workspace node_modules and the published @synara/cli package untouched.
 export const STAGED_DESKTOP_MINIFY_TARGETS: ReadonlyArray<StagedMinifyTarget> = [
   {
     relativePath: "node_modules/typescript/lib/typescript.js",
@@ -112,9 +104,6 @@ export function minifyStagedDesktopDependencies(
     const afterBytes = Buffer.byteLength(result.code, "utf8");
     if (afterBytes >= beforeBytes) continue;
 
-    // Write to a sibling temp file and rename so hardlinked/symlinked entries
-    // from Bun's package cache are replaced only inside stageAppDir and never
-    // mutated in-place.
     const tempPath = `${filePath}.${process.pid}.minify.tmp`;
     try {
       writeFileSync(tempPath, result.code, "utf8");

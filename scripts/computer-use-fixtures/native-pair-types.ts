@@ -8,10 +8,8 @@ export interface PreActionObservation {
   lastOutputTokens?: number | null;
 }
 
-// Only metadata from the benchmark's own fresh provider turn belongs in the trace.
 export interface NativeArmTrace {
   terminal: string;
-  /** Runner monotonic clock, from prompt handoff to the first confirmed terminal receipt. */
   dispatchToTerminalObservationMs: number | null;
   providerWallMs: number | null;
   turns: number | null;
@@ -21,11 +19,9 @@ export interface NativeArmTrace {
   approvalRequestsObserved: number | null;
   events: Array<{ ms: number; kind: string; tool?: string; status?: string }>;
   issues: string[];
-  /** Synara operator trace only. Null when the fresh turn or first native call cannot be proven. */
   beforeFirstNativeCall?: PreActionObservation[] | null;
 }
 
-/** The judging packet contains only metrics shared by the two arms. */
 export function blindNativeTrace(trace: NativeArmTrace, adapterElapsedMs: number) {
   return {
     terminal: trace.terminal,
@@ -42,7 +38,6 @@ export function blindNativeTrace(trace: NativeArmTrace, adapterElapsedMs: number
   };
 }
 
-/** These counts describe outer calls. An observed later invocation does not reveal why it was made. */
 export function observedNativeToolCalls(trace: NativeArmTrace, arm: "synara" | "codex") {
   const unknown = {
     onlyExpectedToolFamilyObserved: false,
@@ -114,8 +109,6 @@ export function observedNativeToolCalls(trace: NativeArmTrace, arm: "synara" | "
       ends.some((end, i) => end.ms < starts[i]!)
     )
       return unknown;
-    // At the last start timestamp, a failure can belong to a different call
-    // only if at least two calls were still unfinished at that timestamp.
     const unfinishedAtLastStart = ends.filter((end) => end.ms >= lastStart).length;
     completed += ends.length;
     for (const end of ends) {

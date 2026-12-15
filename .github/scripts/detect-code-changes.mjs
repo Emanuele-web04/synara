@@ -1,9 +1,3 @@
-// FILE: detect-code-changes.mjs
-// Purpose: Decides inside each CI lane whether a change is docs-only, so no
-//          lane waits for a separate filter job before it starts.
-// Layer: First step after checkout in every heavy ci.yml lane.
-// Usage: node .github/scripts/detect-code-changes.mjs  (writes code=true|false)
-
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -26,13 +20,10 @@ export function isDocsPath(path) {
   );
 }
 
-/** True unless every changed path is code-free. An empty list proves nothing. */
 export function hasCodeChanges(paths) {
   return paths.length === 0 || paths.some((path) => !isDocsPath(path));
 }
 
-// Read the exact tested tree. Listing a PR through the API in 17 separate
-// jobs can observe different heads, particularly during a force push.
 export function changedPaths({ eventName, event, cwd }) {
   const pr = eventName === "pull_request";
   if (!pr && (eventName !== "push" || event.forced)) return null;
@@ -43,14 +34,11 @@ export function changedPaths({ eventName, event, cwd }) {
   const [commit, parent, second, extra] = git("log", "-1", "--format=%H %P", "HEAD")
     .trim()
     .split(" ");
-  // A stale merge, missing history or multi-commit push proves nothing.
   if (parent !== base) return null;
   if (pr) {
     if (!second || second !== event.pull_request.head.sha || extra) return null;
   } else if (commit !== event.after) return null;
 
-  // Deletion and addition expose both sides of a rename. NUL separates paths
-  // even when a filename contains a newline. A Git error runs the full suite.
   return git(
     "diff",
     "--no-renames",

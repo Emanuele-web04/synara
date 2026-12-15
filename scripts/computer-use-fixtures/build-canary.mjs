@@ -55,9 +55,6 @@ for (const [key, value] of Object.entries({
 run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", destination]);
 run("/usr/bin/codesign", ["--verify", "--deep", "--strict", destination]);
 
-// App payload: the canary main-process entry, its app manifest, the bundled
-// driver, and the native release manifest the entry reports. Every addition
-// above invalidates the earlier seal, so signing runs again after them.
 await mkdir(join(resources, "app"), { recursive: true });
 run("bun", [
   "build",

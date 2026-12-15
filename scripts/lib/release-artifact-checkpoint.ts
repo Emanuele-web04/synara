@@ -1,5 +1,3 @@
-// Verifies the bytes and identity of a checkpoint downloaded from this workflow run.
-// The packaging job owns native signature verification; this is not cross-run authorization.
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,8 +13,6 @@ import type {
   ReleaseArtifactProvenanceManifest,
 } from "./release-artifact-provenance.ts";
 
-// Qualification has no dependency install. Resolve this owned, dependency-free shared
-// module from the checkout, while keeping its types behind the shared subpath export.
 const { matchesDistinguishedName }: typeof import("@synara/shared/windowsCertificate") =
   await import(new URL("../../packages/shared/src/windowsCertificate.ts", import.meta.url).href);
 
@@ -39,7 +35,6 @@ export interface ReleaseArtifactCheckpointInput extends Pick<
   readonly flavor: "production" | "remote";
 }
 
-// Windows still ships one x64 installer; macOS and Linux package per architecture.
 const SUPPORTED_ARCHES: Record<DesktopArtifactPlatform, ReadonlyArray<DesktopArtifactArch>> = {
   mac: ["arm64", "x64"],
   linux: ["x64", "arm64"],

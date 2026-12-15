@@ -1,4 +1,3 @@
-// Process-tree memory, CPU, wake-ups and GPU readings from macOS tools that need no sudo.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +34,6 @@ export function footprintMb(pids) {
   return result;
 }
 
-/** One memory snapshot of the app's whole process tree, grouped by process role. */
 export function memorySnapshot(app) {
   const backendPid = app.backendState()?.pid;
   const tree = processTree(app.pid);
@@ -69,7 +67,6 @@ export function memorySnapshot(app) {
   };
 }
 
-/** Fast total (RSS based) for sampling a peak once a second without `footprint`'s cost. */
 export function rssTotalMb(app) {
   return (
     Math.round((processTree(app.pid).reduce((total, row) => total + row.rssKb, 0) / 1024) * 10) / 10
@@ -88,11 +85,6 @@ function cpuByRole(app) {
   return { totals, pids };
 }
 
-/**
- * CPU use over a window as percent of one core, from cumulative CPU time of every
- * process in the tree. Processes that start or exit inside the window are counted
- * for the time they were seen.
- */
 export async function cpuOverWindow(app, seconds) {
   const before = cpuByRole(app);
   const startedAt = performance.now();
@@ -122,11 +114,6 @@ export async function cpuOverWindow(app, seconds) {
   };
 }
 
-/**
- * Idle wake-ups per second for the tree over a window. top's IDLEW column counts
- * wake-ups since each process started, so this is the difference between the two
- * samples `top -l 2` prints, per process, divided by the interval.
- */
 export function wakeupsOverWindow(app, seconds) {
   const backendPid = app.backendState()?.pid;
   const tree = processTree(app.pid);
@@ -196,10 +183,6 @@ export function wakeupsOverWindow(app, seconds) {
   });
 }
 
-/**
- * System-wide GPU readings from the IOAccelerator registry entry (no sudo needed).
- * This is the whole machine, not one app: compare it with the reading taken before launch.
- */
 export function gpuSystemSample() {
   const output =
     spawnSync("ioreg", ["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"], { encoding: "utf8" })
@@ -218,7 +201,6 @@ export function gpuSystemSample() {
   };
 }
 
-/** Samples system GPU utilization once a second for a window and returns every reading. */
 export async function gpuSystemOverWindow(seconds) {
   const samples = [];
   for (let index = 0; index < seconds; index += 1) {

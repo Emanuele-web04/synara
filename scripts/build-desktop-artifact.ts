@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// FILE: build-desktop-artifact.ts
-// Purpose: Stages and builds packaged desktop artifacts plus updater metadata for GitHub releases.
-// Layer: Release/build script
-// Depends on: apps/desktop package metadata, electron-builder, and GitHub release config.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -231,9 +227,7 @@ interface ResolvedBuildOptions {
   readonly outputDir: string;
   readonly skipBuild: boolean;
   readonly keepStage: boolean;
-  /** Stage everything that does not read portable outputs, then stop (see prepareDesktopStage). */
   readonly prepareOnly: boolean;
-  /** Absolute stage directory shared by a prepare-only run and the packaging run after it. */
   readonly stageDir: string | undefined;
   readonly checkSizeBudget: boolean;
   readonly signed: boolean;
@@ -386,8 +380,6 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     });
   }
   if (input.prepareOnly && signed) {
-    // Nothing the prepare phase stages is signed; signing inputs belong only
-    // to the packaging run.
     return yield* new BuildScriptError({
       message: "--prepare-only never signs; pass --signed only to the packaging run.",
     });
@@ -538,15 +530,12 @@ function stageMacIcons(
       })`sips -z 512 512 ${modernIconSource} --out ${iconPngPath}`,
     );
 
-    // The solid ICNS is the bundle icon on every macOS release; Icon Composer glass alters the mark.
     yield* runCommand(
       ChildProcess.make({
         ...commandOutputOptions(verbose),
       })`sips -z 1024 1024 ${legacyIconSource} --out ${dockIconPngPath}`,
     );
 
-    // The ICNS is the bundle icon Finder and Notification Center draw; it can
-    // differ from the runtime dock-icon.png that backs the "Light" choice.
     const bundleIconSource =
       iconPaths.macBundleLegacyIconPng === undefined
         ? legacyIconSource
@@ -564,8 +553,6 @@ function stageMacIcons(
     const assetCatalogPath = path.join(stageResourcesDir, "Assets.car");
     const precompiledCatalog = process.env.SYNARA_MAC_ICON_CATALOG?.trim();
     if (precompiledCatalog) {
-      // Release CI compiles this architecture-independent resource from the
-      // same checkout on macOS 26; native code retains the macOS 15 SDK.
       yield* fs.copyFile(precompiledCatalog, assetCatalogPath);
     } else {
       yield* runCommand(
@@ -848,8 +835,6 @@ const installFrozenStageDependencies = Effect.fn("installFrozenStageDependencies
       })`bun install --omit=dev --ignore-scripts --linker hoisted`,
     );
   } else {
-    // Optional per-CPU packages (Claude SDK, esbuild, msgpackr) must match the
-    // target, not the host: release CI builds the Intel app on Apple Silicon.
     const cpu = arch === "universal" ? "*" : arch;
     yield* runCommand(
       ChildProcess.make({
@@ -973,8 +958,6 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   }
 });
 
-// Builds one of the macOS native pieces (AppSnap helper, window-material addon) into the
-// stage tree, where the mac build config's extraFiles picks it up.
 const stageMacNativeBuild = Effect.fn("stageMacNativeBuild")(function* (
   label: string,
   buildScriptName: string,
@@ -1036,7 +1019,6 @@ const assertPackagedMacDeviceHelper = Effect.fn("assertPackagedMacDeviceHelper")
   });
 });
 
-// Written last by a successful --prepare-only run, outside the packaged app.
 const PREPARED_STAGE_MARKER = "prepared-stage.json";
 
 const PreparedDesktopStage = Schema.Struct({
@@ -1081,14 +1063,12 @@ const openDesktopStage = Effect.fn("openDesktopStage")(function* (
       message: `${stageRoot} was not completed by a --prepare-only run (no ${PREPARED_STAGE_MARKER}).`,
     });
   }
-  // Like a single run, the stage is removed afterwards unless it is kept.
   if (!options.keepStage) {
     yield* Effect.addFinalizer(() => fs.remove(stageRoot, { recursive: true }).pipe(Effect.ignore));
   }
   return stageRoot;
 });
 
-// A stage is packaged once, by the build it was prepared for.
 const assertPreparedDesktopStage = Effect.fn("assertPreparedDesktopStage")(function* (
   stageRoot: string,
   stageAppDir: string,
@@ -1215,7 +1195,6 @@ const prepareDesktopStage = Effect.fn("prepareDesktopStage")(function* (
     ),
   );
 
-  // Only third-party bundles under node_modules are minified.
   const minifySummary = yield* timedBuildStage(
     "minify-staged-dependencies",
     Effect.try({
@@ -1374,9 +1353,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       });
     }
   }
-  // A single run prepares and packages one temporary stage. Release CI splits
-  // it: --prepare-only stages everything that does not read portable outputs
-  // while the job waits for them, then a second run packages that stage.
   const mode: StageMode = options.prepareOnly
     ? "prepare"
     : options.stageDir !== undefined
@@ -1466,8 +1442,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
   yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
 
-  // Icons read the macOS icon catalog, which can arrive after the prepare
-  // phase started; runtime resources mirror the staged icons.
   yield* timedBuildStage(
     "platform-icons",
     assertPlatformBuildResources(
@@ -1597,8 +1571,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   if (options.platform === "mac") {
     const updateZip = timedBuildStage(
       "update-zip",
-      // Wait for archive subprocesses and extraction cleanup before the
-      // enclosing build scope removes the staging directory on interruption.
       Effect.tryPromise({
         try: () =>
           finalizeMacUpdateZip({
@@ -1619,10 +1591,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     );
     let finalizedZip: Effect.Success<typeof updateZip>;
     if (options.target === "dmg" && options.signed) {
-      // The app was notarized and stapled during packaging. DMG finalization
-      // verifies, notarizes and staples only the disk image; the update ZIP only
-      // reads that app and writes its own ZIP and feed. While Apple processes the
-      // DMG, the ZIP is packed from the same final app it always used.
       yield* Effect.log(
         "[desktop-artifact] Notarizing the signed macOS DMG while repacking the update zip...",
       );

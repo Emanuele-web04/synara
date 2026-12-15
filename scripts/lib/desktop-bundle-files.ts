@@ -1,13 +1,6 @@
-// FILE: desktop-bundle-files.ts
-// Purpose: Exclude non-runtime files from desktop artifacts without changing the staged install.
-// Layer: Release/build helper
-
 const DIAGNOSTIC_FILES = [
   "!node_modules/**/*.{js,mjs,cjs,ts,mts,cts}.map",
   "!node_modules/**/*.{d.mts,d.cts,tsbuildinfo}",
-  // These packages execute their compiled JS exports. Keep arbitrary dependency
-  // sources: extension loaders and native helpers can legitimately need them.
-  // Remove only TypeScript, retaining vendored licenses and other source assets.
   "!node_modules/effect/src/**/*.ts",
   "!node_modules/@effect/{platform-node,platform-node-shared,sql-sqlite-bun}/src/**/*.ts",
   "!node_modules/openai/src/**/*.ts",
@@ -51,21 +44,14 @@ const UNUSED_DEPENDENCY_RUNTIME_FILES = [
   "!node_modules/betterwright/dist/src/{daemon,daemon-client,mcp-server,pi-extension,configure,vault-cli,onboard,cli-help,doctor,skill-install,chromium-fork-install,vault-type,boxes-cli,session-store,cli-io,cli-theme,cli-spinner,cli-flags,sdk,secret-prompt}.js",
   // Compile-time C++ headers (node-pty build dep); never loaded at runtime.
   "!node_modules/node-addon-api/**",
-  // rookie-cookies ships Rust source and build scripts alongside its native binding.
   "!node_modules/rookie-cookies/{src,scripts}/**",
   // js-yaml is only loaded via CJS require("js-yaml") by electron-updater (index.js + lib/);
   // browser UMD/ESM bundles (dist/) and its CLI (bin/ + argparse) are unused at runtime.
   "!node_modules/js-yaml/{dist,bin}/**",
   "!node_modules/argparse/**",
-  // yaml is only loaded in Node (dist/); drop the redundant browser ESM build.
   "!node_modules/yaml/browser/**",
-  // @earendil-works/pi-coding-agent ships a standalone CLI bundle (dist/bundle) and
-  // markdown docs + screenshots (docs/) that are not referenced by its library entrypoint.
   "!node_modules/@earendil-works/pi-coding-agent/dist/bundle/**",
   "!node_modules/@earendil-works/pi-coding-agent/docs/**",
-  // EditorLanguageService only imports typescript/lib/typescript.js and lib.*.d.ts
-  // (English diagnostics are embedded; CLI compiler, tsserver helpers, and localized
-  // catalogs are unused).
   "!node_modules/typescript/bin/**",
   "!node_modules/typescript/lib/{tsc,_tsc,_tsserver,tsserver,tsserverlibrary,typingsInstaller,watchGuard}.js",
   "!node_modules/typescript/lib/typesMap.json",
@@ -86,10 +72,7 @@ const UNUSED_DEPENDENCY_RUNTIME_FILES = [
   "!node_modules/@google/genai/dist/web/**",
   "!node_modules/@google/genai/dist/index.{cjs,mjs}",
   "!node_modules/@google/genai/dist/vertex_internal/**",
-  // fetch-blob/streams.cjs only references dist/ponyfill.es2018.js as a fallback;
-  // drop redundant ES5/ES6/polyfill/minified variants.
   "!node_modules/web-streams-polyfill/dist/{polyfill,polyfill.es6,polyfill.es2018,polyfill.min,polyfill.es6.min,polyfill.es2018.min,ponyfill,ponyfill.es6}.{js,mjs}",
-  // Undici markdown documentation trees.
   "!node_modules/undici/docs/**",
   "!node_modules/**/node_modules/undici/docs/**",
 ] as const;
@@ -121,18 +104,13 @@ export function createDesktopBundleFilePatterns(
     files.push("!**/node_modules/rookie-cookies/**", "!**/node_modules/rookie-cookies-*/**");
   }
 
-  // node-pty is rebuilt before packaging. Its platform prebuilds are not
-  // interchangeable; retain both same-platform architectures for universal Mac.
   if (platform !== "mac") files.push("!node_modules/node-pty/prebuilds/darwin-*/**");
   if (platform !== "win") files.push("!node_modules/node-pty/prebuilds/win32-*/**");
   files.push("!node_modules/node-pty/lib/*.test.js");
-  // MSVC leaves incremental-link inputs and build logs next to the rebuilt
-  // addon. These are build products, not DLLs, executables, or native addons.
   files.push(
     "!node_modules/node-pty/build/**/*.{iobj,ipdb,tlog,vcxproj,filters,recipe,lastbuildstate,exp,lib}",
   );
 
-  // All icon preferences for the target OS and the menu fallback remain intact.
   const resources = "!apps/desktop/prod-resources/";
   files.push(`${resources}entitlements.mac*.plist`, `${resources}icon.icns`);
   if (platform !== "mac") {

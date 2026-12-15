@@ -225,11 +225,6 @@ export function createDevRunnerEnv({
         output.PATH = augmentedPath;
       }
     }
-    // The dev runner itself is launched from the user's terminal environment.
-    // Tell the child server not to synchronously source the login shell again:
-    // that duplicate probe can block listening for the full timeout when a
-    // shell plugin hangs. An empty inherited PATH remains unmarked so the
-    // server still performs its normal recovery.
     applyShellEnvironmentHydrationMarker(output, inheritedPathIsUsable);
 
     if (authToken !== undefined) {
@@ -266,8 +261,6 @@ export function createDevRunnerEnv({
       delete output.SYNARA_DESKTOP_WS_URL;
     }
 
-    // A web-mode server has no desktop shell to name its flavor. Name it Dev, so host gates see
-    // local development (SynMate is free there) rather than an unknown host, which fails closed.
     if (mode !== "dev:desktop") {
       output[SYNARA_DESKTOP_BUNDLE_ID_ENV] ??= SYNARA_DEVELOPMENT_BUNDLE_ID;
     }

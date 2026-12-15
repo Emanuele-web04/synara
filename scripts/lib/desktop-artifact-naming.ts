@@ -1,15 +1,6 @@
-// FILE: desktop-artifact-naming.ts
-// Purpose: Names staged desktop payloads and updater manifests so the build
-//          script, provenance record and checkpoint verifier spell them the same way.
-
 export type DesktopArtifactPlatform = "linux" | "mac" | "win";
 export type DesktopArtifactArch = "arm64" | "x64" | "universal";
 
-/**
- * Architecture label electron-builder embeds in a payload file name. The
- * AppImage target uses the native x86_64 alias for Intel while every other
- * target keeps the matrix spelling.
- */
 export function payloadArchLabel(
   platform: DesktopArtifactPlatform,
   arch: DesktopArtifactArch,
@@ -18,7 +9,6 @@ export function payloadArchLabel(
   return arch;
 }
 
-/** Updater manifest electron-builder writes for the platform's x64 build. */
 export function stagedUpdaterManifestSource(platform: DesktopArtifactPlatform): string {
   if (platform === "mac") return "latest-mac.yml";
   if (platform === "linux") return "latest-linux.yml";
@@ -45,7 +35,6 @@ export function stagedUpdaterManifestName(
   return stagedUpdaterManifestSource(platform);
 }
 
-/** Renames the staged updater manifest entry, leaving every other file alone. */
 export function retargetStagedEntry(
   entry: string,
   platform: DesktopArtifactPlatform,

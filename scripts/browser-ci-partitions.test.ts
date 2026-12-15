@@ -12,7 +12,6 @@ async function collectPartitions(config: string) {
     return specifications.map((specification) => ({
       file: specification.moduleId,
       project: specification.project.name,
-      // Vitest applies the root pattern as a runtime override of each project.
       pattern:
         vitest.getGlobalTestNamePattern() ?? specification.project.serializedConfig.testNamePattern,
       fileParallelism: specification.project.config.browser.fileParallelism,
@@ -22,11 +21,8 @@ async function collectPartitions(config: string) {
   }
 }
 
-// Expected independently of the config under test: the slices CI runs per project.
 const CHAT_SLICES = { "chat-follow": 2, "chat-projects": 3, "chat-workflows": 3 } as const;
 
-// Resolve the same configuration as each GitHub browser process: one project
-// with one slice. Other projects resolved with that slice are not run by CI.
 async function collectChatSlices() {
   const slices: (Awaited<ReturnType<typeof collectPartitions>>[number] & { slice: string })[] = [];
   try {
@@ -99,7 +95,6 @@ describe("browser CI partitions", () => {
           ["does not rearm detached reading for non-message activity", "chat-follow"],
           ["keeps the surviving non-route chat mounted when a split collapses", "chat-follow"],
           ["closes only the inactive ordinary source pane", "chat-follow"],
-          // Follow keywords keep precedence over the projects group.
           [
             `${geometry} keeps subagents out of the sidebar while navigating ('click', scroll takeover: false)`,
             "chat-follow",
@@ -117,20 +112,16 @@ describe("browser CI partitions", () => {
           ],
           ["a newly added case", "chat-workflows"],
         ] as const) {
-          // Expected membership must not come from the config being checked.
           const selected = owners.filter(({ pattern }) => pattern?.test(name));
           expect(
             selected.map(({ project }) => project),
             name,
           ).toEqual([`${lane} (chromium)`]);
-          // Exactly one process of the owning project runs the case: a case in
-          // no slice would be missing from a green gate, a case in two is wasted.
           const sliceOwners = ciOwners.filter(({ pattern }) => pattern?.test(name));
           expect(
             sliceOwners.map(({ project }) => project),
             name,
           ).toEqual([`${lane} (chromium)`]);
-          // Exercise a full period of every length bucket, including non-ASCII names.
           const expected = {
             "chat-follow": [1, 2, 2, 1],
             "chat-projects": [1, 2, 3],

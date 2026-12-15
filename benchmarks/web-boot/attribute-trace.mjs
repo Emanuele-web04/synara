@@ -1,11 +1,3 @@
-// Attributes renderer main-thread time of a profile.mjs trace: long tasks (RunTask >= 50 ms)
-// and the whole boot window, split into JS self time per chunk (and per source module when
-// the build has source maps, e.g. SYNARA_WEB_SOURCEMAP=hidden), module compile, GC, style,
-// layout and paint.
-//
-//   node benchmarks/web-boot/attribute-trace.mjs <trace.json> [...] [--dist <dist>] [--top 12]
-//
-// Several traces of one variant are summed and divided by their count (mean per boot).
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -41,7 +33,6 @@ function sourceOf(url, line, column) {
   const pos = consumer.originalPositionFor({ line: line + 1, column });
   return pos.source ? normalizeSource(pos.source) : null;
 }
-// node_modules paths collapse to the package; app paths keep their repository path.
 function normalizeSource(source) {
   const nm = source.lastIndexOf("node_modules/");
   if (nm >= 0) {
@@ -67,7 +58,6 @@ function analyse(file) {
   const { pid, tid } = mainThread;
   const onMain = events.filter((e) => e.pid === pid && e.tid === tid && e.ph === "X");
   const fcp = events.find((e) => e.name === "firstContentfulPaint" && e.pid === pid)?.ts ?? null;
-  // Top-level tasks only.
   const tasks = onMain.filter((e) => e.name === "RunTask").sort((a, b) => a.ts - b.ts);
   const topTasks = [];
   let end = -Infinity;
@@ -79,7 +69,6 @@ function analyse(file) {
   }
   const longTasks = topTasks.filter((t) => t.dur >= 50_000 && t.ts >= navStart);
 
-  // CPU samples of the main thread's profile.
   const profile = events.find((e) => e.name === "Profile" && e.pid === pid && e.tid === tid);
   const nodes = new Map();
   const samples = [];
@@ -98,7 +87,6 @@ function analyse(file) {
     }
     samples.sort((a, b) => a.t - b.t);
   }
-  // Source of a profile node, cached: the module its function was defined in.
   const sourceCache = new Map();
   const nodeSource = (id) => {
     if (!sourceCache.has(id)) {
@@ -113,7 +101,6 @@ function analyse(file) {
   const selfIn = (from, to) => {
     const byChunk = new Map();
     const bySource = new Map();
-    // Inclusive: each source on the sample's stack counted once (callers included).
     const inclusive = new Map();
     for (let i = 0; i < samples.length - 1; i += 1) {
       const s = samples[i];

@@ -1,5 +1,3 @@
-// FILE: desktop-artifact-identity.ts
-// Purpose: Keeps packaged metadata, native identity and artifact names aligned.
 import {
   synaraDesktopIdentity,
   type SynaraPackagedDesktopFlavor,

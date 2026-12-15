@@ -1,4 +1,3 @@
-// Startup: spawn of the Electron process -> first paint, sidebar, transcript, typing.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { LAST_ROUTE_THREAD } from "./builds.mjs";
@@ -50,8 +49,6 @@ function probe({ composer, messageRow }) {
   };
 }
 
-// Give the text and restored thread a chance to paint, then check they survived.
-// A hidden window may stop receiving animation frames.
 function afterFrame() {
   return new Promise((resolve) => {
     const timeout = setTimeout(() => resolve(false), 500);
@@ -97,7 +94,6 @@ async function measureReady(session, startedAt, expectTranscript, timeoutMs, mar
       await typeCharacter(session, sentinel[1]);
       continue;
     }
-    // A restored draft might already contain the sentinel. Verify the actual insertion.
     const text = state.composerText;
     const inserted =
       before !== undefined &&

@@ -1,8 +1,3 @@
-// FILE: mac-update-zip-finalize.ts
-// Purpose: Rebuilds and validates macOS Squirrel update zip artifacts before publishing.
-// Layer: Release/build helper
-// Exports: finalizeMacUpdateZip for build scripts and smoke checks.
-
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -39,9 +34,7 @@ export interface FinalizeMacUpdateZipOptions {
   readonly stageDistDir: string;
   readonly signed: boolean;
   readonly verbose?: boolean;
-  /** Scripted-update flavors have no updater feed; artifact checks still run. */
   readonly requireUpdateManifest?: boolean;
-  /** Also require a sealed app with this code and Info.plist identity. */
   readonly expectedBundleIdentifier?: string;
 }
 
@@ -246,8 +239,6 @@ function resolveDmgUpdateZip(
   };
 }
 
-// Recreates the update zip with macOS-native metadata, then validates the same
-// extracted app shape Squirrel.Mac will hand to ShipIt during installation.
 export async function finalizeMacUpdateZip(
   options: FinalizeMacUpdateZipOptions,
 ): Promise<FinalizedMacUpdateZip> {

@@ -22,7 +22,6 @@ export interface SourceInspection {
   literals: LocalizationDiagnostic[];
 }
 
-// These are product/protocol identifiers, not untranslated application copy.
 export const PROTECTED_TOKENS = [
   "Synara",
   "Codex",
@@ -170,7 +169,6 @@ function protectedTokens(value: string): string[] {
     ...PROTECTED_TOKENS.filter(
       (token) =>
         (words.has(token) || (token === "worktree" && words.has("worktrees"))) &&
-        // This setting names the editor caret; it does not refer to the Cursor provider.
         !(token === "Cursor" && value === "Cursor colors"),
     ),
     ...[...value.matchAll(/`([^`\n]+)`/g)].map((match) => match[0]),
@@ -178,7 +176,6 @@ function protectedTokens(value: string): string[] {
   ];
 }
 
-/** Catalog parity is exact; the English catalog owns message identities, not UI source text. */
 export function validateCatalogs(
   catalogs: Catalogs,
   locales: readonly string[],
@@ -291,7 +288,6 @@ function isAllowedLiteral(value: string): boolean {
     !/\p{L}/u.test(normalized.replace(/&(?:[a-z]+|#\d+|#x[\da-f]+);/gi, "")) ||
     Object.hasOwn(UI_LITERAL_ALLOWLIST, normalized) ||
     /^[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(normalized) ||
-    // Executable paths, URLs, flags, and key chords are literal examples/data.
     /^(?:https?:\/\/|file:\/\/|(?:~|\.)?\/|[A-Za-z]:\\)\S+$/.test(normalized) ||
     /^--[a-z][a-z0-9-]*(?:=\S+)?$/.test(normalized) ||
     /^(?:(?:Ctrl|Control|Alt|Option|Shift|Meta|Cmd|Command)[+ -])+(?:[A-Z0-9]|Enter|Tab|Escape|Backspace|Delete|Space|Arrow(?:Up|Down|Left|Right))$/.test(
@@ -308,7 +304,6 @@ function catalogHasKey(english: Catalogs[string], key: string): boolean {
   if (!namespace) return false;
   return (
     Object.hasOwn(namespace, name) ||
-    // i18next resolves count/context variants from a base message identity.
     Object.keys(namespace).some((candidate) => candidate.startsWith(`${name}_`))
   );
 }
@@ -408,8 +403,6 @@ function isKnownUiMetadataValue(node: ts.Node): boolean {
   return false;
 }
 
-// These helpers return display copy. Adjacent serialization/parsing helpers still
-// own user content and protocol strings, so do not scan every string in the file.
 const UI_PRESENTATION_HELPERS: Readonly<Record<string, readonly string[]>> = {
   "apps/web/src/lib/composerPastedText.ts": ["formatPastedTextCountLabel", "pastedTextTitle"],
   "apps/web/src/components/chat/ComposerSlashStatusDialog.tsx": [
@@ -463,7 +456,6 @@ function isKnownUiPresentationValue(node: ts.Node, file: string): boolean {
         parent.expression.text === "renderListSectionHeader"
       )
         return parent.arguments[0] === child;
-      // The first argument is clipboard data; only the second is a displayed title.
       return (
         file === "apps/web/src/components/settings/ExternalMcpSettingsPanel.tsx" &&
         ts.isIdentifier(parent.expression) &&
@@ -572,7 +564,6 @@ export function inspectUiSource(
         ? stringValue(sibling.initializer)
         : undefined;
     };
-    // English aliases remain searchable; their explicit sibling key owns displayed copy.
     const siblingKey = ["label", "keywords"].includes(name)
       ? siblingValue(`${name}Key`)
       : undefined;
@@ -588,8 +579,6 @@ export function inspectUiSource(
       // Project colors export legacy English aliases beside a complete key dictionary.
       if (ancestor.name.text === "PROJECT_COLOR_LABELS")
         translatedKey = dictionaries.get("PROJECT_COLOR_LABEL_KEYS")?.get(name);
-      // Device actions retain source labels for metadata consumers; require their keyed
-      // dictionary AND an actual translator call using that dictionary in this module.
       if (
         ancestor.name.text === "DEVICE_RAIL_GROUPS" &&
         name === "label" &&
@@ -645,7 +634,6 @@ export function inspectUiSource(
     if (ts.isParenthesizedExpression(argument))
       return inspectTranslationArgument(argument.expression);
     if (ts.isConditionalExpression(argument)) {
-      // Only outputs reach the translator. Conditions and dynamic branches are data.
       const dynamicWhenTrue = inspectTranslationArgument(argument.whenTrue);
       const dynamicWhenFalse = inspectTranslationArgument(argument.whenFalse);
       return dynamicWhenTrue || dynamicWhenFalse;
@@ -724,7 +712,6 @@ export function inspectUiSource(
       !isEmbeddedCode(node) &&
       !hasLocalizedMetadata(node)
     ) {
-      // Inspect only static copy; interpolation expressions remain application data.
       literal(
         node,
         [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(" "),

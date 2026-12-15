@@ -1,5 +1,3 @@
-/** Owner connection to one explicitly selected isolated desktop. Credentials
- * are obtained from its preload bridge and are never written to evidence. */
 import {
   WS_CLIENT_REQUIRED_CAPABILITIES,
   WS_COMPATIBILITY_QUERY,
@@ -34,8 +32,6 @@ export function assertLoopbackUrl(value: string, protocol: "http:" | "ws:"): URL
   return url;
 }
 
-/** Fresh isolated homes have no discovery cache. Wait only for the requested
- * entry, never for an unavailable provider to become healthy or a fallback. */
 export async function waitForSelectedProvider(input: {
   provider: ProviderKind;
   initial: readonly ServerProviderStatus[];
@@ -72,8 +68,6 @@ async function desktopSocketUrl(cdpPort: number): Promise<string> {
   if (pages.length !== 1) throw new Error("Expected exactly one isolated Synara Cua renderer.");
   const endpoint = assertLoopbackUrl(pages[0].webSocketDebuggerUrl, "ws:");
   if (Number(endpoint.port) !== cdpPort) throw new Error("Unexpected desktop debugging port.");
-  // CDP is only used for this preload read. All task operations use the same
-  // authenticated, schema-checked owner RPC contract as the application UI.
   return new Promise<string>((resolve, reject) => {
     const socket = new WebSocket(endpoint);
     const timer = setTimeout(() => fail(), 5_000);

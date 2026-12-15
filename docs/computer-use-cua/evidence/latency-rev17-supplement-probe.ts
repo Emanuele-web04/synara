@@ -130,7 +130,6 @@ async function main() {
   meta.date = new Date().toISOString();
   meta.frontmostBefore = frontmost();
 
-  // ---- 20 cold starts.
   for (let i = 0; i < N_COLD; i++) {
     const h = await makeHost();
     const t0 = performance.now();
@@ -158,7 +157,6 @@ async function main() {
     if (i % 5 === 4) console.log(`cold ${i + 1}/${N_COLD} done`);
   }
 
-  // ---- Interleaved get_window_state on a fresh TextEdit.
   const warm = await makeHost();
   try {
     await call(warm.endpoint, "get_screen_size");
@@ -188,7 +186,6 @@ async function main() {
       max_depth: 25,
     };
     const shotArgs = { ...treeArgs, include_screenshot: true, max_dimension: 1536 };
-    // seed modest text so the tree is non-trivial
     const st = await call(warm.endpoint, "get_window_state", treeArgs);
     const ta = (st.reply.result?.structuredContent?.elements ?? []).find(
       (e: any) => e.role === "AXTextArea",

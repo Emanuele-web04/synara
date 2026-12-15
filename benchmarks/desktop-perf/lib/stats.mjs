@@ -1,4 +1,3 @@
-// Summaries in the shape of the reference benchmark file, plus every raw sample.
 export function median(values) {
   const sorted = values.toSorted((a, b) => a - b);
   if (sorted.length === 0) return null;

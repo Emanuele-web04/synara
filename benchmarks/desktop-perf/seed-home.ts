@@ -1,15 +1,3 @@
-// Fills an isolated Synara data home through the server's own orchestration engine
-// (decider -> event store -> projection pipeline), so the rows are the ones the app
-// itself writes. The harness copies this file into `<build>/apps/server/.bench/` and
-// runs it with Bun, which is why the server imports are relative to that location.
-//
-//   BENCH_SEED_HOME=<home> BENCH_SEED_WORKSPACES=<dir> [BENCH_SEED_SHAPE=<json>] bun .bench/seed-home.ts
-//
-// `realisticThreads: true` in the shape also writes the long threads of
-// seed-realistic-threads.ts; `BENCH_SEED_MODE=append-realistic` writes only those into a
-// home that is already seeded (the generic threads stay byte-for-byte the same).
-//
-// The app must not be running on that home. Output is deterministic for a given shape.
 import { resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -37,13 +25,10 @@ import { seedRealisticThreads } from "./seed-realistic-threads.ts";
 
 interface SeedShape {
   readonly projects: number;
-  /** Messages per thread for the named large threads, largest first. */
   readonly largeThreads: ReadonlyArray<number>;
   readonly smallThreads: number;
   readonly smallThreadMessages: number;
-  /** Tool calls per assistant message; each writes started, updated and completed rows. */
   readonly toolCallsPerAssistantMessage: number;
-  /** Adds the long threads of seed-realistic-threads.ts to the first project. */
   readonly realisticThreads?: boolean;
 }
 
@@ -68,7 +53,6 @@ for (const name of [".synara", ".synara-beta", ".synara-dev", ".synara-canary", 
   }
 }
 
-// Deterministic generator so every seeded home holds the same threads.
 let randomState = 0x5eed1234;
 function random(): number {
   randomState |= 0;
@@ -131,9 +115,6 @@ function assistantAnswer(): string {
   return parts.slice(0, count).join("\n\n");
 }
 
-// Activity rows copy what one real Claude turn writes (checked against a real turn in an
-// isolated home): turn.started, then tool.started / tool.updated / tool.completed per
-// tool call with the provider's payload fields, then turn.completed.
 interface SeedActivity {
   readonly id: EventId;
   readonly tone: "tool" | "info";
@@ -343,8 +324,6 @@ const manifest: Array<{
 for (const [threadIndex, plan] of threadPlan.entries()) {
   const threadId = ThreadId.makeUnsafe(`seed-thread-${plan.key}`);
   const projectId = projectIds[threadIndex % projectIds.length]!;
-  // Large threads are the most recent, then the first 24 small threads (two per project,
-  // so the sidebar's first page shows them); the other small threads spread over 56 days.
   const smallIndex = threadIndex - shape.largeThreads.length;
   const threadStart = plan.key.startsWith("large")
     ? 58 * DAY + threadIndex * 3_600_000
