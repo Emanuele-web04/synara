@@ -90,8 +90,7 @@ const READ_VERBS = new Set(["Read", "Reading"]);
 const SEARCH_VERBS = new Set(["Searched", "Searching", "Found", "Finding"]);
 // Provider tools that only read or search, named the way Claude and ACP agents
 // report them (`Read`, `read_file`, `view`, `Grep`, `Glob`, `search`, `find`).
-// Keep in sync with the icon matchers in TimelineWorkEntryRow.tsx.
-const READ_TOOL_NAMES = new Set([
+export const READ_TOOL_NAMES = new Set([
   "read",
   "reading",
   "readfile",
@@ -102,7 +101,7 @@ const READ_TOOL_NAMES = new Set([
   "viewtextfile",
   "hashlineread",
 ]);
-const SEARCH_TOOL_NAMES = new Set([
+export const SEARCH_TOOL_NAMES = new Set([
   "grep",
   "glob",
   "search",

@@ -100,6 +100,7 @@ import {
   isLiveActivityInProgress,
   useLiveActivityNow,
 } from "../../lib/liveActivityPresentation";
+import { READ_TOOL_NAMES, SEARCH_TOOL_NAMES } from "./toolCallGroup.logic";
 import { deriveToolFailureSummary } from "../../lib/toolCallDetails";
 import { openWorkspaceFileReference, useWorkspaceFileOpener } from "../../lib/workspaceFileOpener";
 import { DISCLOSURE_CLEANUP_BUFFER_MS, DISCLOSURE_TRANSITION_MS } from "../../lib/disclosureMotion";
@@ -236,45 +237,14 @@ function toolIdentityWord(workEntry: TimelineWorkEntry): string {
   return firstWord.toLowerCase().replace(/[^a-z]/g, "");
 }
 
-// Provider read tools (Claude's `Read`, Grok/ACP `read_file`/`view`) arrive as
-// generic dynamic tool calls without a `file-read` requestKind, so match their
-// tool name to surface the read icon instead of the generic tool/wrench
-// fallback. The collapsed group summary shares the same read-name set in
-// toolCallGroup.logic.ts (READ_TOOL_NAMES).
+// Read and search tools arrive as generic dynamic calls without a `requestKind`, so only
+// their name can pick the icon.
 function isFileReadToolEntry(workEntry: TimelineWorkEntry): boolean {
-  const name = toolIdentityWord(workEntry);
-  return (
-    name === "read" ||
-    name === "reading" ||
-    name === "readfile" ||
-    name === "readfiles" ||
-    name === "readtextfile" ||
-    name === "view" ||
-    name === "viewfile" ||
-    name === "viewtextfile" ||
-    name === "hashlineread"
-  );
+  return READ_TOOL_NAMES.has(toolIdentityWord(workEntry));
 }
 
-// Provider search tools (Claude's `Grep`/`Glob`, Grok/ACP `search`/`find`) wear
-// the magnifier like search commands do. Keep in sync with SEARCH_TOOL_NAMES
-// in toolCallGroup.logic.ts.
 function isSearchToolEntry(workEntry: TimelineWorkEntry): boolean {
-  const name = toolIdentityWord(workEntry);
-  return (
-    name === "grep" ||
-    name === "glob" ||
-    name === "search" ||
-    name === "searching" ||
-    name === "searched" ||
-    name === "find" ||
-    name === "finding" ||
-    name === "found" ||
-    name === "findfiles" ||
-    name === "searchfiles" ||
-    name === "searchtool" ||
-    name === "hashlinegrep"
-  );
+  return SEARCH_TOOL_NAMES.has(toolIdentityWord(workEntry));
 }
 
 // Command rows reuse toolCallLabel's wrapper-aware classifier so reads wear the
