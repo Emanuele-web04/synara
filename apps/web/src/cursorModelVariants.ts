@@ -1,5 +1,5 @@
 import type { ProviderModelDescriptor } from "@synara/contracts";
-import { parseCursorCliReasoningEffort } from "@synara/shared/model";
+import { normalizeCursorCliBaseModelId, parseCursorCliReasoningEffort } from "@synara/shared/model";
 
 function uniqueByValue<T extends { readonly value: string }>(values: ReadonlyArray<T>): T[] {
   const seen = new Set<string>();
@@ -25,38 +25,8 @@ function cursorReasoningLabel(value: string): string {
   }
 }
 
-function stripCursorParameterizedSuffix(value: string): string {
-  return value.trim().replace(/\[[^\]]*\]$/u, "");
-}
-
 export function normalizeCursorModelVariantBaseId(model: string | null | undefined): string | null {
-  const trimmed = model?.trim();
-  if (!trimmed) {
-    return null;
-  }
-  let base = stripCursorParameterizedSuffix(trimmed)
-    .replace(/-fast$/u, "")
-    .replace(/-(?:extra-high|none|low|medium|high|xhigh)$/u, "")
-    .replace(/-thinking$/u, "")
-    .replace(/-fast$/u, "")
-    .replace(/-(?:extra-high|none|low|medium|high|xhigh)$/u, "");
-
-  if (base.endsWith("-max") && !base.includes("codex-max")) {
-    base = base.slice(0, -"-max".length);
-  }
-  base = base
-    .replace(/^claude-(\d+(?:\.\d+)?)-([a-z]+)-max$/u, "claude-$1-$2")
-    .replace(/-preview$/u, "");
-
-  const claudeReordered = base.match(/^claude-(\d+(?:\.\d+)?)-([a-z]+)$/u);
-  if (claudeReordered) {
-    const version = claudeReordered[1];
-    const family = claudeReordered[2];
-    if (version && family) {
-      return `claude-${family}-${version.replace(".", "-")}`;
-    }
-  }
-  return base;
+  return model?.trim() ? normalizeCursorCliBaseModelId(model) : null;
 }
 
 function removeVariantNameSuffix(name: string): string {
@@ -149,27 +119,22 @@ export function collapseCursorModelVariants(
   }
 
   return Array.from(groups.entries()).map(([baseSlug, variants]) => {
+    const base = variants.find((variant) => variant.slug === baseSlug);
     const preferredName =
-      variants.find((variant) => variant.slug === baseSlug)?.name ??
+      base?.name ??
       variants.find((variant) => !variant.slug.endsWith("-fast"))?.name ??
       variants[0]?.name ??
       baseSlug;
-    const efforts = uniqueByValue(
-      variants.flatMap((variant) => [
-        ...(variant.supportedReasoningEfforts ?? []),
-        ...(parseCursorCliReasoningEffort(variant.slug)
-          ? [
-              {
-                value: parseCursorCliReasoningEffort(variant.slug)!,
-                label: cursorReasoningLabel(parseCursorCliReasoningEffort(variant.slug)!),
-              },
-            ]
-          : []),
-      ]),
-    );
+    // Prefer published labels and ranks even when the CLI lists a suffix first.
+    const efforts = uniqueByValue([
+      ...variants.flatMap((variant) => variant.supportedReasoningEfforts ?? []),
+      ...variants.flatMap((variant) => {
+        const value = parseCursorCliReasoningEffort(variant.slug);
+        return value ? [{ value, label: cursorReasoningLabel(value) }] : [];
+      }),
+    ]);
     const defaultEffort =
-      variants.find((variant) => normalizeCursorModelVariantBaseId(variant.slug) === variant.slug)
-        ?.defaultReasoningEffort ??
+      base?.defaultReasoningEffort ??
       defaultEffortForGroup(
         baseSlug,
         efforts.map((effort) => effort.value),
@@ -186,19 +151,19 @@ export function collapseCursorModelVariants(
     ]);
 
     return {
+      ...base,
       slug: baseSlug,
       name: removeVariantNameSuffix(preferredName),
-      ...(variants[0]?.upstreamProviderId
+      ...(!base?.upstreamProviderId && variants[0]?.upstreamProviderId
         ? { upstreamProviderId: variants[0].upstreamProviderId }
         : {}),
-      ...(variants[0]?.upstreamProviderName
+      ...(!base?.upstreamProviderName && variants[0]?.upstreamProviderName
         ? { upstreamProviderName: variants[0].upstreamProviderName }
         : {}),
       ...(efforts.length > 0
         ? {
             supportedReasoningEfforts: efforts.map((effort) => ({
-              value: effort.value,
-              label: effort.label,
+              ...effort,
               ...(effort.value === defaultEffort ? { isDefault: true as const } : {}),
             })),
             ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),

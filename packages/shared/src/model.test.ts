@@ -7,6 +7,9 @@ import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   MODEL_OPTIONS_BY_PROVIDER,
+  type ModelCapabilities,
+  type ProviderOptionChoice,
+  type SelectProviderOptionDescriptor,
 } from "@synara/contracts";
 
 import {
@@ -28,6 +31,7 @@ import {
   normalizeCursorModelOptions,
   normalizeGrokModelOptions,
   normalizeModelDisplayName,
+  resolveReasoningControl,
   normalizeOmpModelOptions,
   normalizeModelSlug,
   normalizeStoredModelSlug,
@@ -45,6 +49,12 @@ import {
 
 describe("parseCursorCliReasoningEffort", () => {
   it.each([
+    ["gpt-5.1-codex-max", undefined],
+    ["gpt-5.1-codex-max-fast", undefined],
+    ["gpt-5.1-codex-max-medium-fast", "medium"],
+    ["custom-high-throughput", undefined],
+    ["claude-4.6-opus-max-thinking-fast", "max"],
+    ["custom-high[thinking=false]", undefined],
     ["gpt-5.5-xhigh", "xhigh"],
     ["gpt-5.5-extra-high", "xhigh"],
     ["claude-fable-5-max", "max"],
@@ -1043,6 +1053,18 @@ describe("normalizePiModelOptions", () => {
     expect(normalizePiModelOptions(undefined)).toBeUndefined();
     expect(normalizePiModelOptions({})).toBeUndefined();
   });
+
+  it("drops a level the model's own ladder does not offer", () => {
+    const narrowCaps: ModelCapabilities = {
+      ...EMPTY_MODEL_CAPABILITIES,
+      reasoningEffortLevels: [{ value: "low", label: "Low" }],
+    };
+    expect(normalizePiModelOptions({ thinkingLevel: "max" }, narrowCaps)).toBeUndefined();
+    expect(normalizePiModelOptions({ thinkingLevel: "low" }, narrowCaps)).toEqual({
+      thinkingLevel: "low",
+    });
+    expect(normalizePiModelOptions({ thinkingLevel: "max" })).toEqual({ thinkingLevel: "max" });
+  });
 });
 
 describe("normalizeOmpModelOptions", () => {
@@ -1060,6 +1082,17 @@ describe("normalizeOmpModelOptions", () => {
     expect(normalizeOmpModelOptions(null)).toBeUndefined();
     expect(normalizeOmpModelOptions(undefined)).toBeUndefined();
     expect(normalizeOmpModelOptions({})).toBeUndefined();
+  });
+
+  it("drops a level the model's own ladder does not offer", () => {
+    const narrowCaps: ModelCapabilities = {
+      ...EMPTY_MODEL_CAPABILITIES,
+      reasoningEffortLevels: [{ value: "medium", label: "Medium" }],
+    };
+    expect(normalizeOmpModelOptions({ thinkingLevel: "max" }, narrowCaps)).toBeUndefined();
+    expect(normalizeOmpModelOptions({ thinkingLevel: "medium" }, narrowCaps)).toEqual({
+      thinkingLevel: "medium",
+    });
   });
 });
 
@@ -1099,5 +1132,158 @@ describe("isClaudeUltrathinkPrompt", () => {
     expect(isClaudeUltrathinkPrompt("Ultrathink:\nInvestigate")).toBe(true);
     expect(isClaudeUltrathinkPrompt("Think hard about this")).toBe(false);
     expect(isClaudeUltrathinkPrompt(undefined)).toBe(false);
+  });
+});
+
+function reasoningDescriptor(
+  options: readonly Omit<ProviderOptionChoice, "label">[],
+): SelectProviderOptionDescriptor {
+  return {
+    id: "reasoningEffort",
+    label: "Reasoning",
+    type: "select",
+    role: "reasoning",
+    options: options.map((option) => ({ ...option, label: option.id })),
+  };
+}
+
+describe("resolveReasoningControl", () => {
+  it("splits levels, modes, and presets and keys the active value", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 5 },
+        { id: "ultracode", kind: "mode", apiEffortValue: "high" },
+        { id: "creative", kind: "preset" },
+      ]),
+      activeValue: "ultracode",
+    });
+
+    expect(control.levels.map((choice) => choice.value)).toEqual(["low", "high"]);
+    expect(control.modes.map((choice) => choice.value)).toEqual(["ultracode"]);
+    expect(control.presets.map((choice) => choice.value)).toEqual(["creative"]);
+    expect(control.activeKind).toBe("mode");
+    expect(control.activeLevelValue).toBe("high");
+    expect(control.ladder).not.toBeNull();
+  });
+
+  it("does not fill a preset from the model default", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 5 },
+        { id: "creative", kind: "preset" },
+      ]),
+      activeValue: "creative",
+    });
+
+    expect(control.activeKind).toBe("preset");
+    expect(control.activeLevelValue).toBeNull();
+    expect(control.ladder).toBeNull();
+  });
+
+  it("fails closed when a level has no rank", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "custom", kind: "level" },
+        { id: "high", kind: "level", rank: 5 },
+      ]),
+      activeValue: "high",
+    });
+
+    expect(control.ladder).toBeNull();
+  });
+
+  it("demotes a duplicate rank to a preset without hiding the ladder", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 3 },
+        { id: "max", kind: "level", rank: 7 },
+      ]),
+      activeValue: "low",
+    });
+
+    expect(control.levels.map((choice) => choice.value)).toEqual(["low", "max"]);
+    expect(control.presets.map((choice) => choice.value)).toEqual(["high"]);
+    expect(control.presets[0]).toMatchObject({ kind: "preset", rank: 3 });
+    expect(control.ladder).not.toBeNull();
+  });
+
+  it("fills a demoted alias from the level that shares its rank", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 3 },
+        { id: "max", kind: "level", rank: 7 },
+      ]),
+      activeValue: "high",
+    });
+
+    expect(control.activeKind).toBe("preset");
+    expect(control.activeLevelValue).toBe("low");
+    expect(control.ladder).not.toBeNull();
+  });
+
+  it("accepts a model-variant control with an explicit rank", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "fast", controlSource: "model-variant", rank: 3 },
+        { id: "high", kind: "level", rank: 5 },
+      ]),
+      activeValue: "fast",
+    });
+
+    expect(control.levels.map((choice) => choice.value)).toEqual(["fast", "high"]);
+    expect(control.ladder).not.toBeNull();
+  });
+
+  it("does not fill a prompt-prefix mode from apiEffortValue", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 5 },
+        {
+          id: "ultrathink",
+          kind: "mode",
+          controlSource: "prompt-prefix",
+          apiEffortValue: "high",
+        },
+      ]),
+      activeValue: "ultrathink",
+    });
+
+    expect(control.activeKind).toBe("mode");
+    expect(control.activeLevelValue).toBeNull();
+    expect(control.ladder).toBeNull();
+  });
+
+  it("falls back to canonical effort ids when metadata is absent", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([{ id: "low" }, { id: "high" }]),
+      activeValue: "low",
+    });
+
+    expect(control.levels.map((choice) => choice.rank)).toEqual([3, 5]);
+    expect(control.ladder).not.toBeNull();
+  });
+
+  it("fails closed when an unmarked unknown is mixed into a ladder", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([{ id: "low" }, { id: "turbo" }]),
+      activeValue: "low",
+    });
+
+    expect(control.ladder).toBeNull();
+  });
+
+  it("keeps a single level as a label, not a selector", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([{ id: "high", kind: "level", rank: 5 }]),
+      activeValue: "high",
+    });
+
+    expect(control.levels).toHaveLength(1);
+    expect(control.ladder).toBeNull();
   });
 });

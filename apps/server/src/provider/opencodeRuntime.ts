@@ -12,8 +12,10 @@ import type {
   ChatAttachment,
   ProviderApprovalDecision,
   ProviderInteractionMode,
+  ProviderReasoningEffortDescriptor,
   RuntimeMode,
 } from "@synara/contracts";
+
 import type {
   ConsoleState,
   Agent,
@@ -59,7 +61,11 @@ import {
   type ProviderProcessTeardownPreparationOptions,
 } from "./supervisedProcessTeardown.ts";
 import { isWindowsShellCommandMissingResult } from "../shell-command-detection.ts";
-import { parseOpenCodeReasoningOptions } from "./openCodeReasoningOptions.ts";
+import {
+  inferOpenCodeDefaultReasoningEffort,
+  readOpenCodeReasoning,
+  isOpenCodeVariantDisabled,
+} from "./openCodeReasoningOptions.ts";
 import { detectOpenCodeProtocol } from "./openCodeProtocol.ts";
 import { isOpenCodeV2Client, withOpenCodeV2Client } from "./openCodeV2Client.ts";
 
@@ -220,17 +226,17 @@ export interface ParsedOpenCodeModelSlug {
   readonly modelID: string;
 }
 
+export interface OpenCodeSessionModel extends ParsedOpenCodeModelSlug {
+  readonly variant: string;
+}
+
 export interface OpenCodeCliModelDescriptor {
   readonly slug: string;
   readonly providerID: string;
   readonly modelID: string;
   readonly name: string;
   readonly variants: ReadonlyArray<string>;
-  readonly supportedReasoningEfforts: ReadonlyArray<{
-    readonly value: string;
-    readonly label?: string;
-    readonly description?: string;
-  }>;
+  readonly supportedReasoningEfforts: ReadonlyArray<ProviderReasoningEffortDescriptor>;
   readonly defaultReasoningEffort?: string;
   readonly contextWindowOptions?: ReadonlyArray<{
     readonly value: string;
@@ -293,6 +299,7 @@ export interface OpenCodeRuntimeShape {
     readonly isolationRootDir?: string;
   }) => Effect.Effect<OpenCodeCommandResult, OpenCodeRuntimeError>;
   readonly createOpenCodeSdkClient: (input: {
+    readonly sessionModel?: OpenCodeSessionModel;
     readonly baseUrl: string;
     readonly directory: string;
     readonly external?: boolean;
@@ -301,6 +308,7 @@ export interface OpenCodeRuntimeShape {
   }) => OpencodeClient;
   readonly loadOpenCodeInventory: (
     client: OpencodeClient,
+    options?: { readonly modelsOnly: boolean },
   ) => Effect.Effect<OpenCodeInventory, OpenCodeRuntimeError>;
   readonly listOpenCodeCliModels: (input: {
     readonly binaryPath: string;
@@ -497,72 +505,6 @@ function parseOpenCodeContextWindowOptions(object: Record<string, unknown>):
   };
 }
 
-function readOpenCodeVariantEffort(
-  variantKey: string,
-  variantObject: Record<string, unknown>,
-): string | null {
-  const directEffort =
-    trimToNull(variantObject.reasoningEffort) ??
-    trimToNull(variantObject.reasoning_effort) ??
-    trimToNull(variantObject.effort);
-  if (directEffort) {
-    return directEffort;
-  }
-
-  const thinkingConfig =
-    variantObject.thinkingConfig &&
-    typeof variantObject.thinkingConfig === "object" &&
-    !Array.isArray(variantObject.thinkingConfig)
-      ? (variantObject.thinkingConfig as Record<string, unknown>)
-      : variantObject.thinking_config &&
-          typeof variantObject.thinking_config === "object" &&
-          !Array.isArray(variantObject.thinking_config)
-        ? (variantObject.thinking_config as Record<string, unknown>)
-        : null;
-  const thinkingLevel =
-    trimToNull(thinkingConfig?.thinkingLevel) ?? trimToNull(thinkingConfig?.thinking_level);
-  if (thinkingLevel) {
-    return thinkingLevel;
-  }
-
-  const reasoning =
-    variantObject.reasoning &&
-    typeof variantObject.reasoning === "object" &&
-    !Array.isArray(variantObject.reasoning)
-      ? (variantObject.reasoning as Record<string, unknown>)
-      : null;
-  const reasoningConfig =
-    variantObject.reasoningConfig &&
-    typeof variantObject.reasoningConfig === "object" &&
-    !Array.isArray(variantObject.reasoningConfig)
-      ? (variantObject.reasoningConfig as Record<string, unknown>)
-      : variantObject.reasoning_config &&
-          typeof variantObject.reasoning_config === "object" &&
-          !Array.isArray(variantObject.reasoning_config)
-        ? (variantObject.reasoning_config as Record<string, unknown>)
-        : null;
-  const nestedReasoningEffort =
-    trimToNull(reasoning?.effort) ??
-    trimToNull(reasoningConfig?.maxReasoningEffort) ??
-    trimToNull(reasoningConfig?.max_reasoning_effort);
-  if (nestedReasoningEffort) {
-    return nestedReasoningEffort;
-  }
-
-  if (
-    "thinking" in variantObject ||
-    "thinkingConfig" in variantObject ||
-    "thinking_config" in variantObject ||
-    "reasoning" in variantObject ||
-    "reasoningConfig" in variantObject ||
-    "reasoning_config" in variantObject ||
-    Object.keys(variantObject).length === 0
-  ) {
-    return trimToNull(variantKey);
-  }
-  return null;
-}
-
 export function parseOpenCodeCredentialProviderIDs(content: string): ReadonlyArray<string> {
   const parsed = JSON.parse(content) as unknown;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -641,63 +583,21 @@ function parseOpenCodeCliModelJson(
   const providerID = trimToNull(object.providerID) ?? parsedSlug.providerID;
   const modelID = trimToNull(object.id) ?? parsedSlug.modelID;
   const name = trimToNull(object.name) ?? fallbackOpenCodeModelName(slug, parsedSlug);
-  const hasNormalizedVariants =
-    object.variants !== null &&
-    typeof object.variants === "object" &&
-    !Array.isArray(object.variants);
-  const variantsObject = hasNormalizedVariants ? (object.variants as Record<string, unknown>) : {};
-  const variants = Object.keys(variantsObject)
-    .map((variant) => variant.trim())
-    .filter((variant) => variant.length > 0)
+  const {
+    variants: records,
+    hasRequestedDefault,
+    supportedReasoningEfforts,
+    defaultReasoningEffort: declared,
+  } = readOpenCodeReasoning(object);
+  const variants = Object.entries(records ?? {})
+    .filter(([key, variant]) => key && key === key.trim() && !isOpenCodeVariantDisabled(variant))
+    .map(([key]) => key)
     .toSorted((left, right) => left.localeCompare(right));
-  const rawReasoningOptions =
-    object.reasoning_options !== undefined
-      ? object.reasoning_options
-      : object.reasoningOptions !== undefined
-        ? object.reasoningOptions
-        : object.options && typeof object.options === "object" && !Array.isArray(object.options)
-          ? (object.options as Record<string, unknown>).reasoning_options !== undefined
-            ? (object.options as Record<string, unknown>).reasoning_options
-            : (object.options as Record<string, unknown>).reasoningOptions
-          : undefined;
-  const variantReasoningEfforts = Object.entries(variantsObject).flatMap(
-    ([variantKey, variant]) => {
-      const variantObject =
-        variant && typeof variant === "object" && !Array.isArray(variant)
-          ? (variant as Record<string, unknown>)
-          : null;
-      if (!variantObject) {
-        return [];
-      }
-
-      const reasoningValue = readOpenCodeVariantEffort(variantKey, variantObject);
-      if (!reasoningValue) {
-        return [];
-      }
-
-      const label = trimToNull(variantObject.label) ?? undefined;
-      const description = trimToNull(variantObject.description) ?? undefined;
-      return [
-        {
-          value: reasoningValue,
-          ...(label ? { label } : {}),
-          ...(description ? { description } : {}),
-        },
-      ];
-    },
-  );
-  const supportedReasoningEfforts = hasNormalizedVariants
-    ? Array.from(new Map(variantReasoningEfforts.map((effort) => [effort.value, effort])).values())
-    : parseOpenCodeReasoningOptions(rawReasoningOptions);
   const defaultReasoningEffort =
-    trimToNull(object.defaultReasoningEffort) ??
-    trimToNull(object.default_reasoning_effort) ??
-    (object.options && typeof object.options === "object" && !Array.isArray(object.options)
-      ? (trimToNull((object.options as Record<string, unknown>).reasoningEffort) ??
-        trimToNull((object.options as Record<string, unknown>).reasoning_effort) ??
-        trimToNull((object.options as Record<string, unknown>).effort))
-      : null) ??
-    undefined;
+    declared ??
+    (hasRequestedDefault || supportedReasoningEfforts.some((option) => option.apiEffortValue)
+      ? inferOpenCodeDefaultReasoningEffort(providerID, supportedReasoningEfforts)
+      : undefined);
   const contextWindowOptions = parseOpenCodeContextWindowOptions(object);
 
   return {
@@ -1697,6 +1597,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
         baseUrl: input.baseUrl,
         directory: input.directory,
         ...(input.external === undefined ? {} : { external: input.external }),
+        ...(input.sessionModel ? { sessionModel: input.sessionModel } : {}),
         headers,
       });
     };
@@ -1744,16 +1645,26 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
         Effect.catch(() => Effect.succeed(null)),
       );
 
-    const loadOpenCodeInventory: OpenCodeRuntimeShape["loadOpenCodeInventory"] = (client) =>
-      Effect.all([loadProviders(client), loadOptionalAgents(client), loadConsoleState(client)], {
-        concurrency: "unbounded",
-      }).pipe(
-        Effect.map(([providerList, agents, consoleState]) => ({
-          providerList,
-          agents,
-          consoleState,
-        })),
-      );
+    const loadOpenCodeInventory: OpenCodeRuntimeShape["loadOpenCodeInventory"] = (
+      client,
+      request,
+    ) =>
+      request?.modelsOnly
+        ? loadProviders(client).pipe(
+            Effect.map((providerList) => ({ providerList, agents: [], consoleState: null })),
+          )
+        : Effect.all(
+            [loadProviders(client), loadOptionalAgents(client), loadConsoleState(client)],
+            {
+              concurrency: "unbounded",
+            },
+          ).pipe(
+            Effect.map(([providerList, agents, consoleState]) => ({
+              providerList,
+              agents,
+              consoleState,
+            })),
+          );
 
     const loadOpenCodePaths = (client: OpencodeClient) =>
       runOpenCodeSdk("path.get", () => client.path.get()).pipe(

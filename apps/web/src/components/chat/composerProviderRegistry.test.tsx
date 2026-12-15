@@ -1,4 +1,8 @@
-import { type ProviderModelDescriptor, ThreadId } from "@synara/contracts";
+import {
+  type ProviderModelDescriptor,
+  type ProviderModelOptions,
+  ThreadId,
+} from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { getComposerProviderState } from "./composerProviderRegistry";
@@ -33,6 +37,18 @@ const OPENCODE_RUNTIME_MODEL_WITHOUT_DEFAULT: ProviderModelDescriptor = {
   ],
 };
 
+const OPENCODE_RUNTIME_MODEL_WITH_VARIANT_ALIASES: ProviderModelDescriptor = {
+  slug: "openai/gpt-5.6",
+  name: "GPT-5.6",
+  upstreamProviderId: "openai",
+  upstreamProviderName: "OpenAI",
+  supportedReasoningEfforts: [
+    { value: "fast", label: "Fast", kind: "level", rank: 5, apiEffortValue: "high" },
+    { value: "deep", label: "Deep", kind: "level", rank: 6, apiEffortValue: "xhigh" },
+  ],
+  defaultReasoningEffort: "deep",
+};
+
 const CURSOR_RUNTIME_MODEL_300K: ProviderModelDescriptor = {
   slug: "claude-opus-4-7",
   name: "Claude Opus 4.7",
@@ -58,6 +74,30 @@ const OMP_RUNTIME_MODEL_WITH_REASONING: ProviderModelDescriptor = {
     { value: "max", label: "Max" },
   ],
   defaultReasoningEffort: "medium",
+};
+
+const OMP_RUNTIME_MODEL_WITHOUT_MAX: ProviderModelDescriptor = {
+  slug: "deepseek/deepseek-v4-mini",
+  name: "DeepSeek V4 Mini",
+  upstreamProviderId: "deepseek",
+  upstreamProviderName: "DeepSeek",
+  supportedReasoningEfforts: [
+    { value: "off", label: "Off" },
+    { value: "medium", label: "Medium" },
+    { value: "high", label: "High" },
+  ],
+  defaultReasoningEffort: "medium",
+};
+
+const PI_RUNTIME_MODEL_WITHOUT_XHIGH: ProviderModelDescriptor = {
+  slug: "pi/glm-5",
+  name: "GLM 5",
+  supportedReasoningEfforts: [
+    { value: "off", label: "Off" },
+    { value: "low", label: "Low" },
+    { value: "high", label: "High" },
+  ],
+  defaultReasoningEffort: "low",
 };
 
 const DROID_RUNTIME_GPT_5_6_WITH_REASONING: ProviderModelDescriptor = {
@@ -898,6 +938,42 @@ describe("getComposerProviderState", () => {
     });
   });
 
+  it.each([
+    ["omp", OMP_RUNTIME_MODEL_WITHOUT_MAX, "max", "medium"],
+    ["pi", PI_RUNTIME_MODEL_WITHOUT_XHIGH, "xhigh", "low"],
+  ] as const)(
+    "restricts %s dispatch to the current model without overwriting the saved level",
+    (provider, runtimeModel, thinkingLevel, fallback) => {
+      const saved = { [provider]: { thinkingLevel } };
+      const select = (model: ProviderModelDescriptor, modelOptions: ProviderModelOptions = saved) =>
+        getComposerProviderState({
+          provider,
+          model: model.slug,
+          runtimeModel: model,
+          prompt: "",
+          modelOptions,
+        });
+      expect(select(runtimeModel)).toEqual({
+        provider,
+        promptEffort: fallback,
+        modelOptionsForDispatch: undefined,
+      });
+      expect(select(runtimeModel, { [provider]: { thinkingLevel: "high" } })).toEqual({
+        provider,
+        promptEffort: "high",
+        modelOptionsForDispatch: { thinkingLevel: "high" },
+      });
+      if (provider === "omp") {
+        expect(select(OMP_RUNTIME_MODEL_WITH_REASONING)).toEqual({
+          provider,
+          promptEffort: thinkingLevel,
+          modelOptionsForDispatch: { thinkingLevel },
+        });
+      }
+      expect(saved[provider]?.thinkingLevel).toBe(thinkingLevel);
+    },
+  );
+
   it("does not render a traits picker for OpenCode models without exposed controls", () => {
     const threadId = ThreadId.makeUnsafe("thread-opencode-traits-hidden");
 
@@ -967,6 +1043,38 @@ describe("getComposerProviderState", () => {
       provider: "opencode",
       promptEffort: "minimal",
       modelOptionsForDispatch: undefined,
+    });
+  });
+
+  it("resolves a persisted OpenCode inner effort to its variant key for dispatch", () => {
+    const state = getComposerProviderState({
+      provider: "opencode",
+      model: "openai/gpt-5.6",
+      runtimeModel: OPENCODE_RUNTIME_MODEL_WITH_VARIANT_ALIASES,
+      prompt: "",
+      modelOptions: { opencode: { variant: "high", agent: "build" } },
+    });
+
+    expect(state).toEqual({
+      provider: "opencode",
+      promptEffort: "fast",
+      modelOptionsForDispatch: { variant: "fast", agent: "build" },
+    });
+  });
+
+  it("keeps a persisted OpenCode variant key for dispatch", () => {
+    const state = getComposerProviderState({
+      provider: "opencode",
+      model: "openai/gpt-5.6",
+      runtimeModel: OPENCODE_RUNTIME_MODEL_WITH_VARIANT_ALIASES,
+      prompt: "",
+      modelOptions: { opencode: { variant: "deep" } },
+    });
+
+    expect(state).toEqual({
+      provider: "opencode",
+      promptEffort: "deep",
+      modelOptionsForDispatch: { variant: "deep" },
     });
   });
 });

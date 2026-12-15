@@ -429,6 +429,12 @@ Providers expose different selection models:
 Synara normalizes these choices into the composer where possible without pretending that every
 provider has identical capabilities.
 
+The composer bars, slider, and effort shortcut use the selected account’s model catalog.
+Each bar represents one ordered level. The wheel stops at either end and the shortcut wraps.
+Modes and presets stay in the menu. When a mode or alias maps to a level, the bars show
+that level and the button keeps the mode or alias name. With fewer than two comparable
+levels or no known position for the selection, the composer hides the bars.
+
 Antigravity uses the active ACP session's model catalog when available. Its model picker keeps
 planner IDs distinct and shows the thinking levels each model advertises. Older runtimes use
 the CLI catalog. A saved planner that the session no longer offers requires a new selection.
@@ -524,7 +530,12 @@ model discovery. V2 uses `@opencode/cli` or `anomalyco/tap/opencode-v2` for pack
 V1 retains its own packages. External-server updates belong to that server's operator.
 
 V2 discovery loads models before reading provider metadata, so Console providers initialized by
-that first lookup appear on cold servers. When CLI help advertises `--standalone`, the model-list
+that first lookup appear on cold servers. When a turn requests a variant, Synara checks the
+selected model's advertised keys before sending it. On a cold V2 server, the first such turn
+can wait for the startup catalog request, which has a ten-second timeout. Saved inner effort
+names resolve to an advertised alias, with an exact variant key taking priority.
+
+When CLI help advertises `--standalone`, the model-list
 fallback uses a private server with the selected account's environment instead of the background
 service's shared port.
 

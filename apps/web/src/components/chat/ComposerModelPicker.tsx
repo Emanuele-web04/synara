@@ -74,7 +74,6 @@ import { COMPOSER_PICKER_MODEL_LIST_SCROLL_CLASS_NAME } from "./composerPickerSt
 import {
   getComposerTraitSelection,
   planComposerEffortChange,
-  resolveComposerOrderedEffortLadder,
   resolveComposerTraitStatusLabel,
   showsComposerFastModeBadge,
 } from "./composerTraits";
@@ -188,8 +187,9 @@ function groupRowElements(
 export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const { t } = useTranslation();
 
-  const { onOpenChange, onRefreshModels, open, lockedProvider, threadId } = props;
+  const { onOpenChange, onRefreshModels, lockedProvider, threadId } = props;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = props.disabled ? false : props.open;
   const isMenuOpen = open ?? uncontrolledOpen;
   // Keep the rows through the exit transition, then stop rebuilding them while typing.
   const [menuMounted, setMenuMounted] = useState(isMenuOpen);
@@ -250,7 +250,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   // focus hand-off; it is paid when the panel finally closes.
   const selectionCommittedWhileOpenRef = useRef(false);
   const setMenuOpen = (nextOpen: boolean) => {
-    if (open === undefined) {
+    if (props.open === undefined) {
       setUncontrolledOpen(nextOpen);
     }
     onOpenChange?.(nextOpen);
@@ -260,37 +260,41 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     }
   };
 
+  const closeDisabledMenu = useEffectEvent(() => setMenuOpen(false));
+  useEffect(() => {
+    if (props.disabled && (props.open ?? uncontrolledOpen)) closeDisabledMenu();
+  }, [props.disabled, props.open, uncontrolledOpen]);
+
   useEffect(() => {
     if (!isMenuOpen) return;
     const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [isMenuOpen, tab]);
 
-  // Options a provider's models would run with: the composer's own for the selected
-  // provider, otherwise that provider's draft / sticky selection.
+  // A sibling account can have a different catalog and a different saved effort.
   const draftSelectionByProvider = useComposerDraftStore(
     (store) => store.draftsByThreadId[threadId]?.modelSelectionByProvider,
   );
   const stickySelectionByProvider = useComposerDraftStore(
     (store) => store.stickyModelSelectionByProvider,
   );
-  const providerOptionsFor = (provider: ProviderKind): ProviderOptions | undefined =>
-    provider === props.provider
-      ? props.modelOptions
-      : (draftSelectionByProvider?.[provider]?.options ??
-        stickySelectionByProvider[provider]?.options);
+  const providerOptionsFor = (instanceId: string): ProviderOptions | undefined => {
+    if (instanceId === activeInstanceId) return props.modelOptions;
+    const key = instanceId as ProviderInstanceId;
+    return (draftSelectionByProvider?.[key] ?? stickySelectionByProvider[key])?.options;
+  };
   const promptFor = (provider: ProviderKind) => (provider === props.provider ? props.prompt : "");
   const runtimeModelsFor = (provider: ProviderKind, instanceId: string) =>
-    provider === "codex"
-      ? (props.runtimeModelsByProviderInstance?.[instanceId as ProviderInstanceId] ??
-        (instanceId === activeInstanceId ? props.runtimeModelsByProvider?.codex : undefined))
-      : props.runtimeModelsByProvider?.[provider];
+    props.runtimeModelsByProviderInstance?.[instanceId as ProviderInstanceId] ??
+    (instanceId === (provider === activeProvider ? activeInstanceId : provider)
+      ? props.runtimeModelsByProvider?.[provider]
+      : undefined);
   const traitSelectionFor = (provider: ProviderKind, model: string, instanceId: string) =>
     getComposerTraitSelection(
       provider,
       model,
       promptFor(provider),
-      providerOptionsFor(provider),
+      providerOptionsFor(instanceId),
       resolveRuntimeModelDescriptor({
         provider,
         model,
@@ -323,10 +327,18 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     props.runtimeModel,
     t,
   );
+  // Wheel, drag and preview state belong to this account and ladder only.
+  const effortControlKey = JSON.stringify([
+    threadId,
+    activeInstanceId,
+    props.model,
+    currentTraitSelection.reasoningControl.levels.map((level) => level.value),
+  ]);
   const effortBarsLadder =
-    (props.showEffortBars ?? true)
-      ? resolveComposerOrderedEffortLadder(currentTraitSelection)
-      : null;
+    (props.showEffortBars ?? true) ? currentTraitSelection.reasoningControl.ladder : null;
+  // A mode or preset is not visible in the bars alone; keep its name even when
+  // the user chose bars without the effort label.
+  const keepsChoiceLabel = currentTraitSelection.reasoningControl.activeKind !== "level";
 
   const visibleProviderOptions = resolveVisibleProviderOptions({
     provider: props.provider,
@@ -468,11 +480,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     ) as ProviderInstanceId;
     if (Object.keys(patch).length > 0) {
       props.onProviderModelChange(row.provider, model, {
-        modelOptions: buildNextProviderOptions(
-          row.provider,
-          providerOptionsFor(row.provider),
-          patch,
-        ),
+        modelOptions: buildNextProviderOptions(row.provider, providerOptionsFor(instanceId), patch),
         instanceId,
       });
     } else {
@@ -579,7 +587,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         accountAccentColor={activeProviderTab?.accentColor}
         modelLabel={composerModelDisplayName(activeProvider, modelLabel)}
         statusLabel={
-          effortBarsLadder && props.showEffortLabel === false
+          effortBarsLadder && props.showEffortLabel === false && !keepsChoiceLabel
             ? null
             : resolveComposerTraitStatusLabel(currentTraitSelection, t)
         }
@@ -597,6 +605,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
       />
       {effortBarsLadder ? (
         <ComposerEffortBars
+          key={effortControlKey}
           provider={props.provider}
           providerInstanceId={props.selectedProviderInstanceId}
           threadId={threadId}
@@ -735,7 +744,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
                         ? `${shortcutModifierLabel}${index + 1}`
                         : null
                     }
-                    providerOptions={providerOptionsFor(row.provider)}
+                    providerOptions={providerOptionsFor(row.instanceId ?? row.provider)}
                     runtimeModels={runtimeModelsFor(row.provider, row.instanceId ?? row.provider)}
                     prompt={promptFor(row.provider)}
                     starredModelSlots={starredModelSlots}
@@ -776,6 +785,8 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
               />
             ))}
           <ComposerModelPickerTraitRows
+            key={effortControlKey}
+            selection={currentTraitSelection}
             provider={props.provider}
             providerInstanceId={props.selectedProviderInstanceId}
             threadId={threadId}

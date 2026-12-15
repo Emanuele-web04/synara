@@ -84,6 +84,7 @@ const WORK_ACCOUNT_MODELS = {
 };
 
 type HarnessProps = {
+  disabled?: boolean;
   providers?: ReadonlyArray<ServerProviderStatus>;
   providerInstances?: ReadonlyArray<ProviderModelPickerInstance>;
   selectedProviderInstanceId?: ProviderInstanceId;
@@ -116,6 +117,7 @@ function Harness(props: HarnessProps) {
   });
   return (
     <ComposerModelPicker
+      disabled={props.disabled ?? false}
       provider="codex"
       model={(selectedModel ?? GPT_5_5) as ModelSlug}
       lockedProvider={props.lockedProvider ?? null}
@@ -478,6 +480,49 @@ describe("ComposerModelPicker", () => {
     }
   });
 
+  it("shares ranked stops with the slider and resets from a level to a default alias", async () => {
+    const screen = await mountPicker(
+      {
+        effortControl: "slider",
+        runtimeModelsByProviderInstance: {
+          codex: [
+            {
+              slug: GPT_5_5,
+              name: "GPT-5.5",
+              defaultReasoningEffort: "deep",
+              supportedReasoningEfforts: [
+                { value: "high" },
+                { value: "deep", kind: "level", rank: 5 },
+                { value: "low" },
+                { value: "auto", kind: "mode" },
+              ],
+            },
+          ],
+        },
+      },
+      { reasoningEffort: "low" },
+    );
+    try {
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
+      await expect.element(slider).toHaveAttribute("max", "1");
+      await page.getByRole("button", { name: "Reset effort and speed" }).click();
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+      expect(stickyCodexEffort()).toBe("deep");
+      expect(wheelOver(slider.element(), -100)).toBe(true);
+      expect(stickyCodexEffort()).toBe("deep");
+      await userEvent.keyboard("{Escape}");
+      const bars = page.getByRole("slider", { name: "Reasoning effort" });
+      await expect.element(bars).toHaveAttribute("aria-valuenow", "2");
+      await bars.element().focus();
+      await userEvent.keyboard("{ArrowUp}");
+      expect(stickyCodexEffort()).toBe("deep");
+      await userEvent.keyboard("{ArrowDown}");
+      expect(stickyCodexEffort()).toBe("low");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("renders the effort ladder as a footer slider and commits keyboard steps", async () => {
     const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
     try {
@@ -584,6 +629,42 @@ describe("ComposerModelPicker", () => {
       }
     } finally {
       root.style.removeProperty("--app-font-size-ui-sm");
+      await screen.unmount();
+    }
+  });
+
+  it("locks the open effort slider when the composer becomes disabled", async () => {
+    const screen = await mountPicker({ effortControl: "slider" });
+    try {
+      const slider = page.getByRole("menu").getByRole("slider");
+      await expect.element(slider).toBeVisible();
+      await screen.rerender(<Harness effortControl="slider" disabled />);
+      await expect.element(slider).not.toBeInTheDocument();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("does not carry a partial wheel gesture into another account", async () => {
+    const props: HarnessProps = {
+      effortControl: "slider",
+      providers: [readyProvider("codex"), WORK_ACCOUNT_STATUS],
+      providerInstances: CODEX_ACCOUNTS,
+    };
+    const screen = await mountPicker(props, { reasoningEffort: "medium" });
+    try {
+      const slider = page.getByRole("menu").getByRole("slider");
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+      wheelOver(menuSliderTrack(), -25);
+      await screen.rerender(<Harness {...props} selectedProviderInstanceId="codex_work" />);
+      const before = useComposerDraftStore.getState().stickyModelSelectionByProvider;
+      wheelOver(menuSliderTrack(), -25);
+      expect(useComposerDraftStore.getState().stickyModelSelectionByProvider).toBe(before);
+      wheelOver(menuSliderTrack(), -100);
+      expect(
+        useComposerDraftStore.getState().stickyModelSelectionByProvider.codex_work?.options,
+      ).toMatchObject({ reasoningEffort: "high" });
+    } finally {
       await screen.unmount();
     }
   });
@@ -1010,7 +1091,7 @@ describe("ComposerModelPicker with several accounts", () => {
           provider: "pi",
           instanceId: piInstanceId,
           model,
-          effort: null,
+          effort: "high",
           fastMode: null,
           thinking: null,
         })),
@@ -1029,17 +1110,26 @@ describe("ComposerModelPicker with several accounts", () => {
       await screen.rerender(
         <Harness
           {...props}
+          runtimeModelsByProviderInstance={{
+            pi: [{ slug: piModel, name: "Default", supportedReasoningEfforts: [{ value: "off" }] }],
+            [piInstanceId]: [
+              {
+                slug: piModel,
+                name: "Example Pi",
+                supportedReasoningEfforts: [{ value: "low" }, { value: "high" }],
+              },
+            ],
+          }}
           modelOptionsByProviderInstance={{
             [piInstanceId]: [{ slug: piModel, name: "Example Pi" }],
           }}
         />,
       );
       await page.getByRole("menuitem", { name: /Example Pi/u }).click();
-      expect(onProviderModelChange).toHaveBeenCalledWith(
-        "pi",
-        piModel,
-        expect.objectContaining({ instanceId: piInstanceId }),
-      );
+      expect(onProviderModelChange).toHaveBeenCalledWith("pi", piModel, {
+        instanceId: piInstanceId,
+        modelOptions: { thinkingLevel: "high" },
+      });
       expect(onRefreshModels).toHaveBeenCalledTimes(1);
     } finally {
       await screen.unmount();

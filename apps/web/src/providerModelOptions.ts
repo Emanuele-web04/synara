@@ -8,27 +8,8 @@ import {
 import {
   MODEL_OPTIONS_BY_PROVIDER,
   PROVIDER_DISPLAY_NAMES,
-  type AntigravityModelOptions,
-  type AntigravityModelSelection,
-  type ClaudeModelOptions,
-  type ClaudeModelSelection,
   type CodexModelOptions,
-  type CodexModelSelection,
-  type CursorModelOptions,
-  type CursorModelSelection,
-  type DroidModelOptions,
-  type DroidModelSelection,
-  type DevinModelOptions,
-  type DevinModelSelection,
-  type GrokModelOptions,
-  type GrokModelSelection,
   type ModelSelection,
-  type OmpModelOptions,
-  type OmpModelSelection,
-  type OpenCodeModelOptions,
-  type OpenCodeModelSelection,
-  type PiModelOptions,
-  type PiModelSelection,
   type ProviderInstanceId,
   type ProviderKind,
   type ProviderModelOptions,
@@ -433,6 +414,11 @@ export function resolveModelGroupDefaultOpen(input: {
   return input.options.some((option) => option.slug === input.activeModel);
 }
 
+export function buildNextProviderOptions<P extends ProviderKind>(
+  provider: P,
+  modelOptions: ProviderModelOptions[P] | null | undefined,
+  patch: Record<string, unknown>,
+): NonNullable<ProviderModelOptions[P]>;
 export function buildNextProviderOptions(
   provider: ProviderKind,
   modelOptions: ProviderOptions | null | undefined,
@@ -451,52 +437,7 @@ export function buildNextProviderOptions(
     }
     return next;
   }
-  if (provider === "claudeAgent") {
-    return { ...(modelOptions as ClaudeModelOptions | undefined), ...patch } as ClaudeModelOptions;
-  }
-  if (provider === "cursor") {
-    return { ...(modelOptions as CursorModelOptions | undefined), ...patch } as CursorModelOptions;
-  }
-  if (provider === "antigravity") {
-    return {
-      ...(modelOptions as AntigravityModelOptions | undefined),
-      ...patch,
-    } as AntigravityModelOptions;
-  }
-  if (provider === "grok") {
-    return {
-      ...(modelOptions as GrokModelOptions | undefined),
-      ...patch,
-    } as GrokModelOptions;
-  }
-  if (provider === "droid") {
-    return {
-      ...(modelOptions as DroidModelOptions | undefined),
-      ...patch,
-    } as DroidModelOptions;
-  }
-  if (provider === "devin") {
-    return {
-      ...(modelOptions as DevinModelOptions | undefined),
-      ...patch,
-    } as DevinModelOptions;
-  }
-  if (provider === "opencode") {
-    return {
-      ...(modelOptions as OpenCodeModelOptions | undefined),
-      ...patch,
-    } as OpenCodeModelOptions;
-  }
-  if (provider === "omp") {
-    return {
-      ...(modelOptions as OmpModelOptions | undefined),
-      ...patch,
-    } as OmpModelOptions;
-  }
-  return {
-    ...(modelOptions as PiModelOptions | undefined),
-    ...patch,
-  } as PiModelOptions;
+  return { ...modelOptions, ...patch };
 }
 
 export function buildProviderOptionPatch(
@@ -507,152 +448,25 @@ export function buildProviderOptionPatch(
   return { [optionId]: value };
 }
 
-export function buildModelSelection(
-  provider: "codex",
+// All providers share this envelope. Keep the provider-specific option and
+// return types tied to the same contract, including when a provider is added.
+export function buildModelSelection<P extends ProviderKind>(
+  provider: P,
   model: string,
-  options?: CodexModelOptions | null | undefined,
+  options?: ProviderModelOptions[P] | null,
+  supportsAutoModeOrMetadata?: boolean | ModelSelectionBuildMetadata,
   metadata?: ModelSelectionBuildMetadata,
-): CodexModelSelection;
-export function buildModelSelection(
-  provider: "claudeAgent",
-  model: string,
-  options?: ClaudeModelOptions | null | undefined,
-  supportsAutoModeOrMetadata?: boolean | ModelSelectionBuildMetadata | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): ClaudeModelSelection;
-export function buildModelSelection(
-  provider: "cursor",
-  model: string,
-  options?: CursorModelOptions | null | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): CursorModelSelection;
-export function buildModelSelection(
-  provider: "antigravity",
-  model: string,
-  options?: AntigravityModelOptions | null | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): AntigravityModelSelection;
-export function buildModelSelection(
-  provider: "grok",
-  model: string,
-  options?: GrokModelOptions | null | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): GrokModelSelection;
-export function buildModelSelection(
-  provider: "droid",
-  model: string,
-  options?: DroidModelOptions | null | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): DroidModelSelection;
-export function buildModelSelection(
-  provider: "opencode",
-  model: string,
-  options?: OpenCodeModelOptions | null | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): OpenCodeModelSelection;
-export function buildModelSelection(
-  provider: "pi",
-  model: string,
-  options?: PiModelOptions | null | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): PiModelSelection;
-export function buildModelSelection(
-  provider: "devin",
-  model: string,
-  options?: DevinModelOptions | null | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): DevinModelSelection;
-export function buildModelSelection(
-  provider: "omp",
-  model: string,
-  options?: OmpModelOptions | null | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): OmpModelSelection;
-export function buildModelSelection(
-  provider: ProviderKind,
-  model: string,
-  options?: ProviderOptions | null | undefined,
-  supportsAutoModeOrMetadata?: boolean | ModelSelectionBuildMetadata | undefined,
-  metadata?: ModelSelectionBuildMetadata,
-): ModelSelection;
-export function buildModelSelection(
-  provider: ProviderKind,
-  model: string,
-  options?: ProviderOptions | null | undefined,
-  supportsAutoModeOrMetadata?: boolean | ModelSelectionBuildMetadata | undefined,
-  explicitMetadata?: ModelSelectionBuildMetadata,
-): ModelSelection {
-  const supportsAutoMode =
-    typeof supportsAutoModeOrMetadata === "boolean" ? supportsAutoModeOrMetadata : undefined;
-  const metadata =
-    typeof supportsAutoModeOrMetadata === "object" ? supportsAutoModeOrMetadata : explicitMetadata;
-  switch (provider) {
-    case "antigravity":
-      return attachModelSelectionMetadata(
-        options
-          ? { provider, model, options: options as AntigravityModelOptions }
-          : { provider, model },
-        metadata,
-      );
-    case "codex":
-      return attachModelSelectionMetadata(
-        options ? { provider, model, options: options as CodexModelOptions } : { provider, model },
-        metadata,
-      );
-    case "claudeAgent":
-      return attachModelSelectionMetadata(
-        {
-          provider,
-          model,
-          ...(options ? { options: options as ClaudeModelOptions } : {}),
-          ...(typeof supportsAutoMode === "boolean" ? { supportsAutoMode } : {}),
-        },
-        metadata,
-      );
-    case "cursor":
-      return attachModelSelectionMetadata(
-        options ? { provider, model, options: options as CursorModelOptions } : { provider, model },
-        metadata,
-      );
-    case "devin":
-      return attachModelSelectionMetadata(
-        options ? { provider, model, options: options as DevinModelOptions } : { provider, model },
-        metadata,
-      );
-    case "grok":
-      return attachModelSelectionMetadata(
-        options ? { provider, model, options: options as GrokModelOptions } : { provider, model },
-        metadata,
-      );
-    case "droid":
-      return attachModelSelectionMetadata(
-        options ? { provider, model, options: options as DroidModelOptions } : { provider, model },
-        metadata,
-      );
-    case "opencode":
-      return attachModelSelectionMetadata(
-        options
-          ? { provider, model, options: options as OpenCodeModelOptions }
-          : { provider, model },
-        metadata,
-      );
-    case "pi":
-      return attachModelSelectionMetadata(
-        options ? { provider, model, options: options as PiModelOptions } : { provider, model },
-        metadata,
-      );
-    case "omp":
-      return attachModelSelectionMetadata(
-        options ? { provider, model, options: options as OmpModelOptions } : { provider, model },
-        metadata,
-      );
-  }
-}
-
-function attachModelSelectionMetadata<T extends ModelSelection>(
-  selection: T,
-  metadata: ModelSelectionBuildMetadata | null | undefined,
-): T {
-  const instanceId = metadata?.instanceId?.trim();
-  return instanceId ? ({ ...selection, instanceId } as T) : selection;
+): Extract<ModelSelection, { provider: P }> {
+  const instanceId = (
+    typeof supportsAutoModeOrMetadata === "object" ? supportsAutoModeOrMetadata : metadata
+  )?.instanceId?.trim();
+  return {
+    provider,
+    model,
+    ...(options ? { options } : {}),
+    ...(instanceId ? { instanceId } : {}),
+    ...(provider === "claudeAgent" && typeof supportsAutoModeOrMetadata === "boolean"
+      ? { supportsAutoMode: supportsAutoModeOrMetadata }
+      : {}),
+  } as Extract<ModelSelection, { provider: P }>;
 }

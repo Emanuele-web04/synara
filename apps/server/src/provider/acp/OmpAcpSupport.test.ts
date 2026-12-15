@@ -417,11 +417,11 @@ describe("parseOmpCliModelList", () => {
         name: "GLM-5.2",
         upstreamProviderId: "alibaba-token-plan",
         supportedReasoningEfforts: [
-          { value: "minimal", label: "Minimal" },
-          { value: "low", label: "Low" },
-          { value: "medium", label: "Medium" },
-          { value: "high", label: "High" },
-          { value: "max", label: "Max" },
+          { value: "minimal", label: "Minimal", kind: "level", rank: 2 },
+          { value: "low", label: "Low", kind: "level", rank: 3 },
+          { value: "medium", label: "Medium", kind: "level", rank: 4 },
+          { value: "high", label: "High", kind: "level", rank: 5 },
+          { value: "max", label: "Max", kind: "level", rank: 7 },
         ],
       }),
       expect.objectContaining({
@@ -480,8 +480,8 @@ describe("parseOmpCliModelList", () => {
         slug: "p/x",
         name: "X",
         supportedReasoningEfforts: [
-          { value: "low", label: "Low" },
-          { value: "xhigh", label: "XHigh" },
+          { value: "low", label: "Low", kind: "level", rank: 3 },
+          { value: "xhigh", label: "XHigh", kind: "level", rank: 6 },
         ],
       }),
     ]);
@@ -504,8 +504,8 @@ describe("parseOmpCliModelList", () => {
         slug: "p/a",
         name: "A",
         supportedReasoningEfforts: [
-          { value: "high", label: "High" },
-          { value: "max", label: "Max" },
+          { value: "high", label: "High", kind: "level", rank: 5 },
+          { value: "max", label: "Max", kind: "level", rank: 7 },
         ],
       }),
     ]);

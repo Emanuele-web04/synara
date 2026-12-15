@@ -192,7 +192,7 @@ const baseInput: Omit<MessagesTimelineRowsInput, "timelineEntries"> = {
   ...workingInput("turn-live", isoAt(22)),
   worktreeSetup: null,
   worktreeSetupOpen: false,
-  collapseFinishedTurns: true,
+  transcriptDetail: "standard",
   turnDiffSummaryByAssistantMessageId: new Map(),
   revertTurnCountByUserMessageId: new Map(),
 };
@@ -442,7 +442,7 @@ describe("deriveMessagesTimelineRowsIncremental", () => {
     [
       "keeps finished turns expanded when folding is off",
       transcript(4, 40),
-      { collapseFinishedTurns: false },
+      { transcriptDetail: "full" },
       isoAt(62),
     ],
     [

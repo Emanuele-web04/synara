@@ -286,19 +286,27 @@ export function useChatProviderModels({
       selectedProviderInstanceId,
     ],
   );
-  const { modelOptions: composerModelOptions, selectedModel } = useEffectiveComposerModelState({
-    threadId,
-    selectedProvider,
-    selectedProviderInstanceId,
-    threadModelSelection: activeThread?.modelSelection,
-    projectModelSelection: activeProject?.defaultModelSelection,
-    customModelsByProvider,
-    availableModelOptionsByProvider: selectedInstanceModelOptionsByProvider,
-  });
+  const { modelOptions: composerModelOptions, selectedModel: effectiveModel } =
+    useEffectiveComposerModelState({
+      threadId,
+      selectedProvider,
+      selectedProviderInstanceId,
+      threadModelSelection: activeThread?.modelSelection,
+      projectModelSelection: activeProject?.defaultModelSelection,
+      customModelsByProvider,
+      availableModelOptionsByProvider: selectedInstanceModelOptionsByProvider,
+    });
   const draftModelSelectionForSelectedProvider =
     composerDraft.modelSelectionByProvider[
       providerInstanceModelSelectionKey(selectedProvider, selectedProviderInstanceId)
     ] ?? null;
+  // Dynamic selectors can be absent from the catalog. Resolve capabilities
+  // for the exact draft model that will be sent, even while discovery loads.
+  const selectedModel =
+    (selectedProvider === "pi" || selectedProvider === "omp") &&
+    draftModelSelectionForSelectedProvider?.provider === selectedProvider
+      ? draftModelSelectionForSelectedProvider.model
+      : effectiveModel;
   const persistedClaudeSupportsAutoMode =
     selectedProvider === "claudeAgent"
       ? draftModelSelectionForSelectedProvider?.provider === "claudeAgent" &&
@@ -348,33 +356,23 @@ export function useChatProviderModels({
   );
   const selectedPromptEffort = composerProviderState.promptEffort;
   const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
-  const selectedModelSelection = useMemo<ModelSelection>(() => {
-    if (
-      (selectedProvider === "pi" || selectedProvider === "omp") &&
-      draftModelSelectionForSelectedProvider?.provider === selectedProvider
-    ) {
-      return buildModelSelection(
+  const selectedModelSelection = useMemo<ModelSelection>(
+    () =>
+      buildModelSelection(
         selectedProvider,
-        draftModelSelectionForSelectedProvider.model,
-        selectedModelOptionsForDispatch ?? draftModelSelectionForSelectedProvider.options,
+        selectedModel,
+        selectedModelOptionsForDispatch,
+        selectedProvider === "claudeAgent" ? selectedRuntimeModel?.supportsAutoMode : undefined,
         { instanceId: selectedProviderInstanceId },
-      );
-    }
-    return buildModelSelection(
-      selectedProvider,
+      ),
+    [
       selectedModel,
       selectedModelOptionsForDispatch,
-      selectedProvider === "claudeAgent" ? selectedRuntimeModel?.supportsAutoMode : undefined,
-      { instanceId: selectedProviderInstanceId },
-    );
-  }, [
-    draftModelSelectionForSelectedProvider,
-    selectedModel,
-    selectedModelOptionsForDispatch,
-    selectedProvider,
-    selectedProviderInstanceId,
-    selectedRuntimeModel,
-  ]);
+      selectedProvider,
+      selectedProviderInstanceId,
+      selectedRuntimeModel,
+    ],
+  );
   const providerOptionsForDispatch = useMemo(
     // A seeded overlay (group worker routing) sits on top of the user's own
     // start options instead of replacing them wholesale, so a send on any
@@ -386,21 +384,17 @@ export function useChatProviderModels({
       ),
     [composerDraft.providerOptionsForDispatch, selectedProviderInstanceId, settings],
   );
-  const selectedModelForPicker =
-    selectedModelSelection.provider === selectedProvider
-      ? selectedModelSelection.model
-      : selectedModel;
   const selectedModelForPickerWithCustomFallback = useMemo(() => {
     const currentOptions =
       modelOptionsByProviderInstance[selectedProviderInstanceId] ??
       modelOptionsByProvider[selectedProvider];
-    return currentOptions.some((option) => option.slug === selectedModelForPicker)
-      ? selectedModelForPicker
-      : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
+    return currentOptions.some((option) => option.slug === selectedModel)
+      ? selectedModel
+      : (normalizeModelSlug(selectedModel, selectedProvider) ?? selectedModel);
   }, [
     modelOptionsByProvider,
     modelOptionsByProviderInstance,
-    selectedModelForPicker,
+    selectedModel,
     selectedProvider,
     selectedProviderInstanceId,
   ]);

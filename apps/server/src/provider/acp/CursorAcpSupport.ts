@@ -7,7 +7,12 @@
  * @module CursorAcpSupport
  */
 import { type CursorModelOptions, type ProviderModelDescriptor } from "@synara/contracts";
-import { formatModelDisplayName, parseCursorCliReasoningEffort } from "@synara/shared/model";
+import {
+  formatModelDisplayName,
+  parseCursorCliReasoningEffort,
+  normalizeCursorCliBaseModelId,
+  reasoningValueSemantics,
+} from "@synara/shared/model";
 import { Effect, Layer, Schema, Scope, ServiceMap } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import * as AcpErrors from "./AcpErrors.ts";
@@ -419,6 +424,7 @@ export function parseCursorCliModelList(stdout: string): ReadonlyArray<ProviderM
               {
                 value: options.reasoningEffort,
                 label: cursorReasoningLabel(options.reasoningEffort),
+                ...reasoningValueSemantics(options.reasoningEffort),
               },
             ],
             defaultReasoningEffort: options.reasoningEffort,
@@ -504,7 +510,15 @@ function buildCursorAcpAvailableModelDescriptor(
     effortOption?.type === "select"
       ? flattenSessionConfigSelectOptions(effortOption).flatMap((entry) => {
           const value = normalizeCursorReasoningValue(entry.value);
-          return value ? [{ value, label: cursorReasoningLabel(value) }] : [];
+          return value
+            ? [
+                {
+                  value,
+                  label: cursorReasoningLabel(value),
+                  ...reasoningValueSemantics(value),
+                },
+              ]
+            : [];
         })
       : [];
   const defaultReasoningEffort =
@@ -594,31 +608,9 @@ export function fetchCursorAcpModelDescriptors(
   );
 }
 
-function normalizeCursorCliBaseModelId(model: string): string {
-  const trimmed = model.trim();
-  const withoutVariantSuffixes = trimmed
-    .replace(/-fast$/u, "")
-    .replace(/-(?:extra-high|none|low|medium|high|xhigh)$/u, "")
-    .replace(/-thinking$/u, "")
-    .replace(/-fast$/u, "")
-    .replace(/-(?:extra-high|none|low|medium|high|xhigh)$/u, "")
-    // `cursor-agent models` namespaces Grok as `cursor-grok-*`, while the ACP
-    // session model option exposes the same model as `grok-*`.
-    .replace(/^cursor-(?=grok-)/u, "")
-    .replace(/^claude-(\d+(?:\.\d+)?)-([a-z]+)-max$/u, "claude-$1-$2")
-    .replace(/-preview$/u, "");
-
-  const claudeReordered = withoutVariantSuffixes.match(/^claude-(\d+(?:\.\d+)?)-([a-z]+)$/u);
-  if (claudeReordered) {
-    const version = claudeReordered[1];
-    const family = claudeReordered[2];
-    if (!version || !family) {
-      return withoutVariantSuffixes;
-    }
-    return `claude-${family}-${version.replace(".", "-")}`;
-  }
-  return withoutVariantSuffixes;
-}
+// CLI Grok names carry a namespace that the ACP session omits.
+const cursorAcpBaseFromCli = (model: string) =>
+  normalizeCursorCliBaseModelId(model).replace(/^cursor-(?=grok-)/u, "");
 
 function isCursorCliOneMillionContextModel(model: string): boolean {
   const normalized = model.trim().toLowerCase();
@@ -834,7 +826,7 @@ function toConfigValue(
 
 function cursorChoiceMatchesBase(choice: CursorAcpModelChoice, baseModel: string): boolean {
   const choiceBase = resolveCursorAcpBaseModelId(choice.slug);
-  const cliBaseModel = normalizeCursorCliBaseModelId(baseModel);
+  const cliBaseModel = cursorAcpBaseFromCli(baseModel);
   return choiceBase === baseModel || choiceBase === cliBaseModel;
 }
 
@@ -1209,7 +1201,7 @@ function resolveCursorAcpModelSelection(
   if (baseModel === "auto") {
     return { _tag: "None" };
   }
-  const cliBaseModel = normalizeCursorCliBaseModelId(baseModel);
+  const cliBaseModel = cursorAcpBaseFromCli(baseModel);
 
   const acpModelValue =
     exactChoice?.slug ??

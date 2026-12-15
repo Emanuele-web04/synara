@@ -50,13 +50,7 @@ const LEVEL_INDEX_ATTRIBUTE = "data-effort-level-index";
 export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   const { t } = useTranslation();
   const { provider, selection, prompt, ladder } = props;
-  const commitTrait = useComposerTraitCommit({
-    threadId: props.threadId,
-    provider,
-    providerInstanceId: props.providerInstanceId,
-    model: props.model,
-    modelOptions: props.modelOptions,
-  });
+  const commitTrait = useComposerTraitCommit(props);
   // Controlled so wheel stepping can show the ladder before the hover delay runs out.
   const [isLadderOpen, setIsLadderOpen] = useState(false);
   // The bar under the pointer, shown star-rating style until the pointer leaves. Visual
@@ -111,7 +105,8 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
     const index = resolveEffortSliderKeyIndex(event.key, ladder.index, ladder.levels.length);
     if (index === null) return;
     event.preventDefault();
-    setLevel(index);
+    setPreviewIndex(null);
+    if (index !== ladder.index) setLevel(index);
   };
 
   const { levels, index } = ladder;

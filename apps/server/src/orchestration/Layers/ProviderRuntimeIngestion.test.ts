@@ -59,6 +59,10 @@ import {
   ProviderService,
   type ProviderServiceShape,
 } from "../../provider/Services/ProviderService.ts";
+import {
+  makeAcpContentDeltaEvent,
+  makeAcpTranscriptItemEvent,
+} from "../../provider/acp/AcpCoreRuntimeEvents.ts";
 import { projectProviderRuntimeActivities } from "../providerRuntimeActivityProjection.ts";
 import { OrchestrationEngineLive } from "./OrchestrationEngine.ts";
 import { GitCoreLive } from "../../git/Layers/GitCore.ts";
@@ -342,6 +346,14 @@ type ProviderRuntimeTestMessage = ProviderRuntimeTestThread["messages"][number];
 type ProviderRuntimeTestProposedPlan = ProviderRuntimeTestThread["proposedPlans"][number];
 type ProviderRuntimeTestActivity = ProviderRuntimeTestThread["activities"][number];
 type ProviderRuntimeTestCheckpoint = ProviderRuntimeTestThread["checkpoints"][number];
+
+// Activity payloads are decoded JSON, so a status read has to narrow first.
+function activityStatus(activity: ProviderRuntimeTestActivity): string | undefined {
+  const payload: unknown = activity.payload;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return undefined;
+  const status = (payload as { readonly status?: unknown }).status;
+  return typeof status === "string" ? status : undefined;
+}
 
 function singleLineFileDiff(path: string): string {
   return [
@@ -3311,6 +3323,102 @@ describe("ProviderRuntimeIngestion", () => {
     },
   );
 
+  it.each(
+    (["streaming", "buffered"] as const).flatMap((mode) =>
+      [false, true].map((restart) => ({ mode, restart })),
+    ),
+  )(
+    "preserves reasoning boundaries inside a single $mode answer (restart=$restart)",
+    async ({ mode, restart }) => {
+      const harness = await createHarness();
+      const now = "2026-10-03T10:00:30.000Z";
+      await requestTurn(harness, "start", "thread-1", "question", "Test", mode, now);
+      await harness.drain();
+      const turnId = asTurnId("turn");
+      const itemId = asItemId("answer");
+      const push = (event: ProviderRuntimeEvent) =>
+        Effect.runPromise(harness.runtimeEventRepository.append(event));
+      const base = {
+        provider: "codex" as const,
+        createdAt: now,
+        threadId: asThreadId("thread-1"),
+        turnId,
+      };
+      let drain = harness.drain;
+      for (const [index, [streamKind, delta]] of (
+        [
+          ["assistant_text", "First"],
+          ["reasoning_text", "private"],
+          ["assistant_text", "."],
+          ["reasoning_summary_text", "Summary"],
+          ["assistant_text", "Second"],
+          ["reasoning_summary_text", " continued"],
+          ["assistant_text", "."],
+        ] as const
+      ).entries()) {
+        if (restart && index === 4) {
+          await drain();
+          await Effect.runPromise(Scope.close(scope!, Exit.void));
+          scope = null;
+          drain = await harness.restartIngestion();
+        }
+        await push({
+          ...base,
+          type: "content.delta",
+          eventId: asEventId("part-" + index),
+          itemId: streamKind === "assistant_text" ? itemId : asItemId("thought"),
+          payload: { streamKind, delta },
+        });
+      }
+      await push({
+        ...base,
+        type: "item.completed",
+        eventId: asEventId("done"),
+        itemId,
+        payload: { itemType: "assistant_message", status: "completed" },
+      });
+      await drain();
+      const thread = await harness.readProjectedThread();
+      const segments = thread?.messages.find((m) => m.role === "assistant")?.textSegments;
+      const thought = thread?.activities.find((row) => row.summary === "Reasoning trace");
+      expect(segments?.map((segment) => segment.text)).toEqual(["First.", "Second."]);
+      expect(segments?.[0]?.sequence).toBeLessThan(thought!.sequence!);
+      expect(segments?.[1]?.sequence).toBeGreaterThan(thought!.sequence!);
+    },
+  );
+
+  it.each(["item.started", "item.updated"] as const)(
+    "preserves a readable %s snapshot and whitespace before a delta",
+    async (type) => {
+      const harness = await createHarness();
+      const base = { turnId: asTurnId("turn"), itemId: asItemId("snapshot") };
+      const now = new Date().toISOString();
+      emitCodex(harness, now, {
+        ...base,
+        type,
+        eventId: asEventId("snapshot"),
+        payload: { itemType: "reasoning", detail: "Part one " },
+      });
+      emitCodex(harness, now, {
+        ...base,
+        type: "content.delta",
+        eventId: asEventId("delta"),
+        payload: { streamKind: "reasoning_summary_text", delta: "and two" },
+      });
+      emitCodex(harness, now, {
+        ...base,
+        type: "item.completed",
+        eventId: asEventId("done"),
+        payload: { itemType: "reasoning" },
+      });
+      await harness.drain();
+      const thread = await harness.readProjectedThread();
+      expect(
+        thread?.activities.find((row) => row.summary === "Reasoning trace")?.payload,
+      ).toMatchObject({ status: "completed", detail: "Part one and two" });
+    },
+  );
+
   it("marks streamed assistant text segments at tool-intervention boundaries", async () => {
     const harness = await createHarness();
     const turnId = asTurnId("turn-segment-interleave");
@@ -4927,9 +5035,172 @@ describe("ProviderRuntimeIngestion", () => {
     );
   });
 
-  it("does not project reasoning content deltas into transcript work rows", async () => {
+  it("isolates reused reasoning IDs across turns and subagent threads", async () => {
+    const harness = await createHarness();
+    const firstAt = "2026-10-03T10:00:30.000Z";
+    const lastAt = "2026-10-03T10:00:31.000Z";
+    const child = { providerThreadId: "child", providerParentThreadId: "parent" };
+    for (const id of ["first", "second", "child"]) {
+      const base = {
+        turnId: asTurnId(id === "child" ? "first" : id),
+        itemId: asItemId("thought"),
+        ...(id === "child" ? { providerRefs: child } : {}),
+      };
+      emitCodex(harness, firstAt, {
+        ...base,
+        type: "content.delta",
+        eventId: asEventId(id + "-delta"),
+        payload: { streamKind: "reasoning_summary_text", delta: id },
+      });
+      emitCodex(harness, lastAt, {
+        ...base,
+        type: "item.completed",
+        eventId: asEventId(id + "-done"),
+        payload: { itemType: "reasoning" },
+      });
+    }
+    await harness.drain();
+    const parent = await harness.readProjectedThread();
+    const rows = parent?.activities.filter((row) => row.summary === "Reasoning trace");
+    expect(rows).toHaveLength(2);
+    for (const id of ["first", "second"]) {
+      expect(rows?.find((row) => row.turnId === id)).toMatchObject({
+        createdAt: firstAt,
+        payload: { status: "completed", detail: id, lastActivityAt: lastAt },
+      });
+    }
+    const projected = await harness.readProjectedThread(asThreadId("subagent:thread-1:child"));
+    expect(projected?.activities.filter((row) => row.summary === "Reasoning trace")).toMatchObject([
+      { payload: { status: "completed", detail: "child" } },
+    ]);
+  });
+
+  it("keeps durable reasoning IDs distinct across colon-delimited child and item IDs", async () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
+    for (const [child, item] of [
+      ["one", "two:thought"],
+      ["one:two", "thought"],
+    ] as const) {
+      emitCodex(harness, now, {
+        type: "item.completed",
+        eventId: asEventId("done-" + child),
+        providerRefs: { providerThreadId: child, providerParentThreadId: "parent" },
+        turnId: asTurnId("same-turn"),
+        itemId: asItemId(item),
+        payload: { itemType: "reasoning", detail: child },
+      });
+    }
+    await harness.drain();
+    for (const child of ["one", "one:two"]) {
+      const thread = await harness.readProjectedThread(asThreadId("subagent:thread-1:" + child));
+      expect(
+        thread?.activities.find((row) => row.summary === "Reasoning trace")?.payload,
+      ).toMatchObject({ detail: child });
+    }
+  });
+
+  it("settles buffered detail on terminal updates and ignores stale in-progress flags", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    for (const [type, status, expected] of [
+      ["item.updated", "declined", "failed"],
+      ["item.updated", "completed", "completed"],
+      ["item.completed", "inProgress", "completed"],
+    ] as const) {
+      const itemId = asItemId(status);
+      const turnId = asTurnId("first");
+      emitCodex(harness, now, {
+        type: "content.delta",
+        eventId: asEventId("delta-" + status),
+        itemId,
+        turnId,
+        payload: { streamKind: "reasoning_summary_text", delta: status },
+      });
+      emitCodex(harness, now, {
+        type,
+        eventId: asEventId("done-" + status),
+        itemId,
+        turnId,
+        payload: { itemType: "reasoning", status },
+      });
+      await harness.drain();
+      const row = (await harness.readProjectedThread())?.activities.find(
+        (row) => row.id === "provider-reasoning:thread-1:" + itemId,
+      );
+      expect.soft(row?.payload).toMatchObject({ status: expected, detail: status });
+    }
+  });
+
+  it("settles a reasoning snapshot without deltas or a final detail", async () => {
+    const harness = await createHarness();
+    const base = { turnId: asTurnId("first"), itemId: asItemId("thought") };
+    for (const detail of ["partial", "full snapshot"]) {
+      emitCodex(harness, "2026-10-03T10:00:30.000Z", {
+        ...base,
+        type: "item.updated",
+        eventId: asEventId("update-" + detail),
+        payload: { itemType: "reasoning", detail },
+      });
+    }
+    await harness.drain();
+    expect((await harness.readProjectedThread())?.activities.at(-1)?.payload).toMatchObject({
+      status: "inProgress",
+      detail: "full snapshot",
+    });
+    emitCodex(harness, "2026-10-03T10:00:31.000Z", {
+      type: "turn.aborted",
+      turnId: base.turnId,
+      eventId: asEventId("stop"),
+      payload: { reason: "User interrupted" },
+    });
+    await harness.drain();
+    expect(
+      (await harness.readProjectedThread())?.activities.find(
+        (row) => row.summary === "Reasoning trace",
+      )?.payload,
+    ).toMatchObject({ status: "failed", detail: "full snapshot" });
+  });
+
+  it("keeps reasoning buffers separate for turn and item IDs containing colons", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    for (const [turn, item] of [
+      ["a", "b:c"],
+      ["a:b", "c"],
+    ] as const) {
+      emitCodex(harness, now, {
+        type: "content.delta",
+        eventId: asEventId("delta-" + turn),
+        turnId: asTurnId(turn),
+        itemId: asItemId(item),
+        payload: { streamKind: "reasoning_summary_text", delta: turn },
+      });
+    }
+    emitCodex(harness, now, {
+      type: "turn.completed",
+      eventId: asEventId("complete-a"),
+      turnId: asTurnId("a"),
+      payload: { state: "completed" },
+    });
+    await harness.drain();
+    const rows = (await harness.readProjectedThread())?.activities.filter(
+      (row) => row.summary === "Reasoning trace",
+    );
+    expect(rows?.find((row) => row.turnId === "a")?.payload).toMatchObject({
+      detail: "a",
+      status: "completed",
+    });
+    expect(rows?.find((row) => row.turnId === "a:b")?.payload).toMatchObject({
+      detail: "a:b",
+      status: "inProgress",
+    });
+  });
+
+  it("streams and settles reasoning without an item lifecycle, ignoring late previews", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const activityId = "provider-reasoning:thread-1:thought-1";
 
     harness.emit({
       type: "content.delta",
@@ -4963,12 +5234,208 @@ describe("ProviderRuntimeIngestion", () => {
       ),
     );
 
-    expect(
-      thread.activities.some(
-        (activity: ProviderRuntimeTestActivity) => activity.id === "evt-reasoning-delta",
-      ),
-    ).toBe(false);
+    const thoughts = thread.activities.filter(
+      (activity: ProviderRuntimeTestActivity) => activity.id === activityId,
+    );
+    expect(thoughts).toHaveLength(1);
+    expect(thoughts[0]).toMatchObject({
+      kind: "task.progress",
+      summary: "Reasoning trace",
+      payload: {
+        status: "completed",
+        detail: "checking files",
+        data: { toolCallId: "thought-1" },
+      },
+    });
+    // Reasoning is its own row: it never enters the assistant message text.
     expect(thread.messages).toHaveLength(0);
+
+    const lateItem = {
+      provider: "cursor" as const,
+      createdAt: now,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-reasoning"),
+      itemId: asItemId("late-thought"),
+    };
+    harness.emit({
+      ...lateItem,
+      type: "content.delta",
+      eventId: asEventId("evt-late-reasoning-delta"),
+      payload: { streamKind: "reasoning_text", delta: "late reasoning" },
+    });
+    harness.emit({
+      ...lateItem,
+      itemId: asItemId("late-reasoning-item"),
+      type: "item.updated",
+      eventId: asEventId("evt-late-reasoning-item"),
+      payload: { itemType: "reasoning", status: "inProgress", detail: "late snapshot" },
+    });
+    await harness.drain();
+
+    const persistedThread = await harness.readProjectedThread();
+    expect(
+      persistedThread?.activities.filter((activity) => activity.summary === "Reasoning trace"),
+    ).toEqual([
+      expect.objectContaining({
+        id: activityId,
+        payload: expect.objectContaining({ status: "completed" }),
+      }),
+    ]);
+
+    // A real item completion can still settle the buffered late detail.
+    harness.emit({
+      ...lateItem,
+      type: "item.completed",
+      eventId: asEventId("evt-late-reasoning-completed"),
+      payload: { itemType: "reasoning", status: "completed" },
+    });
+    await harness.drain();
+    expect(
+      (await harness.readProjectedThread())?.activities.find(
+        (activity) => activity.id === "provider-reasoning:thread-1:late-thought",
+      )?.payload,
+    ).toMatchObject({ status: "completed", detail: "late reasoning" });
+  });
+
+  it("rebuilds an accepted ACP reasoning item and settles it separately from the answer", async () => {
+    const harness = await createHarness({ startIngestion: false });
+    const base = {
+      provider: "grok" as const,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-acp-reasoning"),
+    };
+    const itemId = "grok:turn-acp-reasoning:acp-reasoning:session:runtime:0";
+    const createdAt = "2026-10-03T10:02:00.000Z";
+    const append = (event: ProviderRuntimeEvent) =>
+      Effect.runPromise(harness.runtimeEventRepository.append(event));
+    const first = await append(
+      makeAcpContentDeltaEvent({
+        ...base,
+        stamp: { eventId: asEventId("acp-thought-start"), createdAt },
+        itemId,
+        streamKind: "reasoning_text",
+        text: "Checking ",
+        rawPayload: {},
+      }),
+    );
+    await Effect.runPromise(
+      harness.runtimeEventRepository.advanceConsumerCursor({
+        consumerName: PROVIDER_RUNTIME_INGESTION_CONSUMER,
+        eventSequence: first.sequence,
+        updatedAt: createdAt,
+      }),
+    );
+    await harness.startIngestion();
+    await harness.drain();
+
+    await append(
+      makeAcpContentDeltaEvent({
+        ...base,
+        stamp: { eventId: asEventId("acp-thought-delta"), createdAt: "2026-10-03T10:02:00.300Z" },
+        itemId,
+        streamKind: "reasoning_text",
+        text: "the files.",
+        rawPayload: {},
+      }),
+    );
+    await append(
+      makeAcpTranscriptItemEvent({
+        ...base,
+        stamp: { eventId: asEventId("acp-thought-end"), createdAt: "2026-10-03T10:02:01.000Z" },
+        itemId,
+        itemType: "reasoning",
+        lifecycle: "item.completed",
+      }),
+    );
+    await append(
+      makeAcpContentDeltaEvent({
+        ...base,
+        stamp: { eventId: asEventId("acp-answer-delta"), createdAt: "2026-10-03T10:02:02.000Z" },
+        itemId: "answer",
+        text: "Visible answer.",
+        rawPayload: {},
+      }),
+    );
+    await harness.drain();
+
+    const thread = await harness.readProjectedThread();
+    expect(thread?.activities.filter((activity) => activity.summary === "Reasoning trace")).toEqual(
+      [
+        expect.objectContaining({
+          id: `provider-reasoning-turn:${JSON.stringify([base.threadId, base.turnId, itemId])}`,
+          createdAt,
+          sequence: first.sequence,
+          payload: expect.objectContaining({ status: "completed", detail: "Checking the files." }),
+        }),
+      ],
+    );
+    expect(thread?.messages.map((message) => message.text)).toEqual(["Visible answer."]);
+  });
+
+  it("never publishes Codex raw reasoning, with or without a summary", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const rawOnly = "reasoning-raw-only";
+    const rawThenSummary = "reasoning-raw-and-summary";
+    const emitRaw = (itemId: string, eventId: string) =>
+      harness.emit({
+        type: "content.delta",
+        eventId: asEventId(eventId),
+        provider: "codex",
+        createdAt: now,
+        threadId: asThreadId("thread-1"),
+        turnId: asTurnId("turn-raw"),
+        itemId: asItemId(itemId),
+        payload: { streamKind: "reasoning_text", delta: "raw chain of thought" },
+      });
+
+    emitRaw(rawOnly, "evt-raw-only-1");
+    emitRaw(rawThenSummary, "evt-raw-and-summary-1");
+    harness.emit({
+      type: "content.delta",
+      eventId: asEventId("evt-raw-and-summary-2"),
+      provider: "codex",
+      createdAt: now,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-raw"),
+      itemId: asItemId(rawThenSummary),
+      payload: { streamKind: "reasoning_summary_text", summaryIndex: 0, delta: "**Plan**" },
+    });
+    for (const itemId of [rawOnly, rawThenSummary]) {
+      harness.emit({
+        type: "item.completed",
+        eventId: asEventId(`evt-raw-completed-${itemId}`),
+        provider: "codex",
+        createdAt: now,
+        threadId: asThreadId("thread-1"),
+        turnId: asTurnId("turn-raw"),
+        itemId: asItemId(itemId),
+        payload: { itemType: "reasoning", status: "completed", title: "Reasoning" },
+      });
+    }
+    harness.emit({
+      type: "turn.completed",
+      eventId: asEventId("evt-raw-turn-completed"),
+      provider: "codex",
+      createdAt: now,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-raw"),
+      payload: { state: "completed" },
+    });
+
+    const thread = await waitForThread(harness.engine, (entry) =>
+      entry.activities.some(
+        (activity: ProviderRuntimeTestActivity) => activity.id === "evt-raw-turn-completed",
+      ),
+    );
+    const reasoningRows = thread.activities.filter(
+      (activity: ProviderRuntimeTestActivity) => activity.summary === "Reasoning trace",
+    );
+    // The item with a summary shows the summary; the raw-only item shows nothing.
+    expect(reasoningRows.map((activity) => activity.id)).toEqual([
+      `provider-reasoning:thread-1:${rawThenSummary}`,
+    ]);
+    expect(JSON.stringify(reasoningRows)).not.toContain("raw chain of thought");
   });
 
   it("streams one coalesced Claude reasoning row and keeps its position when it completes", async () => {
@@ -5081,7 +5548,7 @@ describe("ProviderRuntimeIngestion", () => {
     };
     const activityId = "provider-reasoning:thread-1:opencode-thought-1";
     const firstAt = "2026-10-03T10:00:30.000Z";
-    const completedItemAt = "2026-10-03T10:00:30.200Z";
+    const completedItemAt = "2026-10-03T10:00:30.600Z";
     const appendDelta = (eventId: string, createdAt: string, delta: string) =>
       Effect.runPromise(
         harness.runtimeEventRepository.append({
@@ -5094,15 +5561,18 @@ describe("ProviderRuntimeIngestion", () => {
       );
 
     await appendDelta("opencode-reasoning-1", firstAt, "Reading the adapter ");
-    await appendDelta("opencode-reasoning-2", "2026-10-03T10:00:30.100Z", "boundary.");
+    await appendDelta("opencode-reasoning-2", "2026-10-03T10:00:30.300Z", "boundary.");
     await harness.startIngestion();
     await harness.drain();
-    // OpenCode publishes no live reasoning preview.
+    // Every provider streams its reasoning while the item is still open.
     expect(
       (await harness.readProjectedThread())?.activities.find(
         (activity) => activity.id === activityId,
       ),
-    ).toBeUndefined();
+    ).toMatchObject({
+      createdAt: firstAt,
+      payload: { status: "inProgress", detail: "Reading the adapter boundary." },
+    });
 
     if (completion !== "turn-only") {
       await Effect.runPromise(
@@ -5135,7 +5605,8 @@ describe("ProviderRuntimeIngestion", () => {
     const thoughts = thread?.activities.filter((activity) => activity.id === activityId);
     expect(thoughts).toHaveLength(1);
     expect(thoughts?.[0]).toMatchObject({
-      createdAt: completion === "turn-only" ? firstAt : completedItemAt,
+      // The row opens at the first reasoning delta and keeps that position.
+      createdAt: firstAt,
       kind: "task.progress",
       summary: "Reasoning trace",
       payload: {
@@ -5274,8 +5745,9 @@ describe("ProviderRuntimeIngestion", () => {
     async (newerRows) => {
       const harness = await createHarness({ startIngestion: false });
       const createdAt = "2026-10-03T10:02:00.000Z";
+      const itemId = asItemId(newerRows ? "persisted-thought" : "legacy:thought");
       const activity = {
-        id: asEventId("provider-reasoning:thread-1:persisted-thought"),
+        id: asEventId(`provider-reasoning:thread-1:${itemId}`),
         tone: "tool" as const,
         kind: "task.progress",
         summary: "Reasoning trace",
@@ -5311,8 +5783,8 @@ describe("ProviderRuntimeIngestion", () => {
       }
       const readDurableThought = () =>
         Effect.runPromise(sql`
-      SELECT payload_json, created_at, sequence FROM projection_thread_activities
-      WHERE activity_id = ${activity.id}
+      SELECT activity_id, payload_json, created_at, sequence FROM projection_thread_activities
+      WHERE turn_id = ${activity.turnId} AND summary = ${activity.summary}
     `);
       const persisted = await readDurableThought();
       expect(persisted).toHaveLength(1);
@@ -5323,7 +5795,7 @@ describe("ProviderRuntimeIngestion", () => {
           eventId: asEventId("late-persisted-thought-completion"),
           threadId: asThreadId("thread-1"),
           turnId: activity.turnId,
-          itemId: asItemId("persisted-thought"),
+          itemId,
           createdAt: "2026-10-03T10:02:01.000Z",
           payload: { itemType: "reasoning", status: "completed", detail: "Late success" },
         }),
@@ -5455,7 +5927,8 @@ describe("ProviderRuntimeIngestion", () => {
     const stableActivityId = "provider-reasoning:thread-1:antigravity-reasoning-1";
     const thread = await waitForThread(harness.engine, (entry) =>
       entry.activities.some(
-        (activity: ProviderRuntimeTestActivity) => activity.id === stableActivityId,
+        (activity: ProviderRuntimeTestActivity) =>
+          activity.id === stableActivityId && activityStatus(activity) === "completed",
       ),
     );
 
@@ -5532,7 +6005,8 @@ describe("ProviderRuntimeIngestion", () => {
     const stableActivityId = "provider-reasoning:thread-1:reasoning-buffered-1";
     const thread = await waitForThread(harness.engine, (entry) =>
       entry.activities.some(
-        (activity: ProviderRuntimeTestActivity) => activity.id === stableActivityId,
+        (activity: ProviderRuntimeTestActivity) =>
+          activity.id === stableActivityId && activityStatus(activity) === "completed",
       ),
     );
     const reasoningActivities = thread.activities.filter(
@@ -5594,13 +6068,11 @@ describe("ProviderRuntimeIngestion", () => {
       });
 
       const stableActivityId = "provider-reasoning:thread-1:reasoning-aborted-1";
-      const thread = await waitForThread(
-        harness.engine,
-        (entry) =>
-          (type !== "turn.completed" || publishedActivities.length >= 2) &&
-          entry.activities.some(
-            (activity: ProviderRuntimeTestActivity) => activity.id === stableActivityId,
-          ),
+      const thread = await waitForThread(harness.engine, (entry) =>
+        entry.activities.some(
+          (activity: ProviderRuntimeTestActivity) =>
+            activity.id === stableActivityId && activityStatus(activity) !== "inProgress",
+        ),
       );
 
       expect(
@@ -5615,11 +6087,11 @@ describe("ProviderRuntimeIngestion", () => {
         },
       });
       if (type === "turn.completed") {
+        // The row opens as a live preview and is settled in place, never appended
+        // a second time.
         expect(
-          publishedActivities.filter(
-            (id) => id === stableActivityId || id === "evt-aborted-reasoning-terminal",
-          ),
-        ).toEqual([stableActivityId, "evt-aborted-reasoning-terminal"]);
+          publishedActivities.filter((id) => id === stableActivityId).length,
+        ).toBeGreaterThanOrEqual(2);
       }
     },
   );
@@ -5655,7 +6127,8 @@ describe("ProviderRuntimeIngestion", () => {
     const stableActivityId = "provider-reasoning:thread-1:reasoning-errored-1";
     const thread = await waitForThread(harness.engine, (entry) =>
       entry.activities.some(
-        (activity: ProviderRuntimeTestActivity) => activity.id === stableActivityId,
+        (activity: ProviderRuntimeTestActivity) =>
+          activity.id === stableActivityId && activityStatus(activity) === "failed",
       ),
     );
 
@@ -5670,75 +6143,6 @@ describe("ProviderRuntimeIngestion", () => {
         detail: "**Preserve this failed summary**\n\n<!-- -->",
       },
     });
-  });
-
-  it("does not project unsupported or unidentified reasoning lifecycle rows", async () => {
-    const harness = await createHarness();
-    const now = new Date().toISOString();
-
-    harness.emit({
-      type: "item.started",
-      eventId: asEventId("evt-pi-reasoning-started"),
-      provider: "pi",
-      createdAt: now,
-      threadId: asThreadId("thread-1"),
-      turnId: asTurnId("turn-reasoning"),
-      itemId: asItemId("pi-reasoning-1"),
-      payload: {
-        itemType: "reasoning",
-        status: "inProgress",
-        title: "Reasoning",
-      },
-    });
-    harness.emit({
-      type: "item.completed",
-      eventId: asEventId("evt-pi-reasoning-completed"),
-      provider: "pi",
-      createdAt: now,
-      threadId: asThreadId("thread-1"),
-      turnId: asTurnId("turn-reasoning"),
-      itemId: asItemId("pi-reasoning-1"),
-      payload: {
-        itemType: "reasoning",
-        status: "completed",
-        title: "Reasoning",
-      },
-    });
-    harness.emit({
-      type: "item.started",
-      eventId: asEventId("evt-codex-reasoning-without-item-id"),
-      provider: "codex",
-      createdAt: now,
-      threadId: asThreadId("thread-1"),
-      turnId: asTurnId("turn-reasoning"),
-      payload: {
-        itemType: "reasoning",
-        status: "inProgress",
-        title: "Reasoning",
-      },
-    });
-    harness.emit({
-      type: "turn.completed",
-      eventId: asEventId("evt-reasoning-filter-turn-completed"),
-      provider: "codex",
-      createdAt: now,
-      threadId: asThreadId("thread-1"),
-      turnId: asTurnId("turn-reasoning"),
-      payload: { state: "completed" },
-    });
-
-    const thread = await waitForThread(harness.engine, (entry) =>
-      entry.activities.some(
-        (activity: ProviderRuntimeTestActivity) =>
-          activity.id === "evt-reasoning-filter-turn-completed",
-      ),
-    );
-
-    expect(
-      thread.activities.filter(
-        (activity: ProviderRuntimeTestActivity) => activity.summary === "Reasoning trace",
-      ),
-    ).toHaveLength(0);
   });
 
   it("uses assistant item completion detail when no assistant deltas were streamed", async () => {
@@ -10438,10 +10842,10 @@ describe("ProviderRuntimeIngestion", () => {
         thread?.messages.find((message) => message.id === "assistant:ambiguous-item"),
       ).toMatchObject({ text: "Still", streaming: true });
       expect(
-        thread?.activities.some(
+        thread?.activities.find(
           (activity) => activity.id === "provider-reasoning:thread-1:ambiguous-thought",
-        ),
-      ).toBe(false);
+        )?.payload,
+      ).toMatchObject({ status: "inProgress", detail: "Thinking" });
 
       // The live turn still finalizes normally when its own terminal arrives.
       await push(harness, {

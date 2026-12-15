@@ -15,12 +15,12 @@ import {
   type ProviderModelOption,
 } from "../../providerModelOptions";
 import {
-  type getComposerTraitSelection,
+  type ComposerTraitSelection,
   planComposerEffortChange,
   supportsComposerFastModeControl,
 } from "./composerTraits";
+import { resolveOpenCodeVariantKey } from "./runtimeModelCapabilities";
 
-type ComposerTraitSelection = ReturnType<typeof getComposerTraitSelection>;
 type StarredTraits = Pick<StarredModel, "effort" | "fastMode" | "serviceTier" | "thinking">;
 
 /** Tab id of the starred presets list; every other tab id is a provider account
@@ -100,7 +100,10 @@ export function buildStarredModelOptionsPatch(input: {
       // A preset is applied independently of the prompt's Ultrathink lock.
       selection: { ...selection, ultrathinkPromptControlled: false },
       prompt: "",
-      value: starred.effort,
+      value:
+        provider === "opencode"
+          ? (resolveOpenCodeVariantKey(starred.effort, selection.effortLevels) ?? starred.effort)
+          : starred.effort,
     });
     if (plan?.kind === "options") {
       Object.assign(patch, plan.patch);
@@ -251,11 +254,19 @@ export function buildStarredTabRows(input: {
     ) {
       return [];
     }
+    const model = selectableModel ?? entry.model;
+    const levels = input.effortLevelsFor(entry.provider, model, instanceId);
+    // Persist and unstar by the original key, but compare against the native
+    // variant that restoring this preset would dispatch.
+    const traits =
+      entry.provider === "opencode"
+        ? { ...entry, effort: resolveOpenCodeVariantKey(entry.effort, levels) ?? null }
+        : entry;
     const traitsLabel = formatStarredTraitsLabel(
-      entry.serviceTier && !input.supportsUltrafastFor?.(entry.model, instanceId)
-        ? { ...entry, serviceTier: undefined }
-        : entry,
-      input.effortLevelsFor(entry.provider, entry.model, instanceId),
+      traits.serviceTier && !input.supportsUltrafastFor?.(model, instanceId)
+        ? { ...traits, serviceTier: undefined }
+        : traits,
+      levels,
     );
     return [
       {
@@ -274,7 +285,7 @@ export function buildStarredTabRows(input: {
           entry.provider === input.current.provider &&
           instanceId === input.current.instanceId &&
           selectableModel === input.current.model &&
-          starredTraitsMatch(entry, input.current),
+          starredTraitsMatch(traits, input.current),
         groupLabel: null,
         preset: entry,
       },

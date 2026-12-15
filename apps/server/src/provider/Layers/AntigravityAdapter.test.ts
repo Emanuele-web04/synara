@@ -1747,9 +1747,9 @@ GPT-OSS 120B (Medium)
         slug: "Gemini 3.5 Flash",
         name: "Gemini 3.5 Flash",
         supportedReasoningEfforts: [
-          { value: "low", label: "Low" },
-          { value: "medium", label: "Medium" },
-          { value: "high", label: "High" },
+          { value: "low", label: "Low", kind: "level", rank: 3 },
+          { value: "medium", label: "Medium", kind: "level", rank: 4 },
+          { value: "high", label: "High", kind: "level", rank: 5 },
         ],
         defaultReasoningEffort: "medium",
       },
@@ -1757,27 +1757,31 @@ GPT-OSS 120B (Medium)
         slug: "Gemini 3.1 Pro",
         name: "Gemini 3.1 Pro",
         supportedReasoningEfforts: [
-          { value: "low", label: "Low" },
-          { value: "high", label: "High" },
+          { value: "low", label: "Low", kind: "level", rank: 3 },
+          { value: "high", label: "High", kind: "level", rank: 5 },
         ],
         defaultReasoningEffort: "low",
       },
       {
         slug: "Claude Sonnet 4.6",
         name: "Claude Sonnet 4.6",
-        supportedReasoningEfforts: [{ value: "thinking", label: "Thinking" }],
+        supportedReasoningEfforts: [
+          { value: "thinking", label: "Thinking", kind: "level", rank: 6 },
+        ],
         defaultReasoningEffort: "thinking",
       },
       {
         slug: "Claude Opus 4.6",
         name: "Claude Opus 4.6",
-        supportedReasoningEfforts: [{ value: "thinking", label: "Thinking" }],
+        supportedReasoningEfforts: [
+          { value: "thinking", label: "Thinking", kind: "level", rank: 6 },
+        ],
         defaultReasoningEffort: "thinking",
       },
       {
         slug: "GPT-OSS 120B",
         name: "GPT-OSS 120B",
-        supportedReasoningEfforts: [{ value: "medium", label: "Medium" }],
+        supportedReasoningEfforts: [{ value: "medium", label: "Medium", kind: "level", rank: 4 }],
         defaultReasoningEffort: "medium",
       },
     ]);
@@ -1798,9 +1802,9 @@ claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)
         slug: "Gemini 3.6 Flash",
         name: "Gemini 3.6 Flash",
         supportedReasoningEfforts: [
-          { value: "low", label: "Low" },
-          { value: "medium", label: "Medium" },
-          { value: "high", label: "High" },
+          { value: "low", label: "Low", kind: "level", rank: 3 },
+          { value: "medium", label: "Medium", kind: "level", rank: 4 },
+          { value: "high", label: "High", kind: "level", rank: 5 },
         ],
         defaultReasoningEffort: "medium",
       },
@@ -1808,15 +1812,17 @@ claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)
         slug: "Gemini 3.1 Pro",
         name: "Gemini 3.1 Pro",
         supportedReasoningEfforts: [
-          { value: "low", label: "Low" },
-          { value: "high", label: "High" },
+          { value: "low", label: "Low", kind: "level", rank: 3 },
+          { value: "high", label: "High", kind: "level", rank: 5 },
         ],
         defaultReasoningEffort: "low",
       },
       {
         slug: "Claude Sonnet 4.6",
         name: "Claude Sonnet 4.6",
-        supportedReasoningEfforts: [{ value: "thinking", label: "Thinking" }],
+        supportedReasoningEfforts: [
+          { value: "thinking", label: "Thinking", kind: "level", rank: 6 },
+        ],
         defaultReasoningEffort: "thinking",
       },
     ]);

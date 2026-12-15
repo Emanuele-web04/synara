@@ -14,7 +14,12 @@ import {
   type ProviderKind,
   type UploadChatAttachment,
 } from "@synara/contracts";
-import { applyClaudePromptEffortPrefix, getModelCapabilities } from "@synara/shared/model";
+import {
+  applyClaudePromptEffortPrefix,
+  getModelCapabilities,
+  getModelSelectionStringOptionValue,
+  reasoningDescriptorId,
+} from "@synara/shared/model";
 import { parseComputerInvocation } from "@synara/shared/computerInvocation";
 
 import {
@@ -222,29 +227,12 @@ export function formatOutgoingComposerPrompt(params: {
 export function resolvePromptEffortFromModelSelection(
   modelSelection: ModelSelection,
 ): string | null {
-  switch (modelSelection.provider) {
-    case "antigravity":
-      return null;
-    case "codex":
-      return modelSelection.options?.reasoningEffort ?? null;
-    case "claudeAgent":
-      return modelSelection.options?.effort ?? null;
-    case "cursor":
-      return modelSelection.options?.reasoningEffort ?? null;
-    case "grok":
-    case "droid":
-      return modelSelection.options?.reasoningEffort ?? null;
-    case "pi":
-    case "omp":
-      return modelSelection.options?.thinkingLevel ?? null;
-    case "devin":
-      return (
-        modelSelection.options?.reasoningEffort ??
-        (modelSelection.options?.fastMode === true ? "fast" : null)
-      );
-    case "opencode":
-      return null;
-  }
+  const { provider } = modelSelection;
+  if (provider === "antigravity" || provider === "opencode") return null;
+  return (
+    getModelSelectionStringOptionValue(modelSelection, reasoningDescriptorId(provider)) ??
+    (provider === "devin" && modelSelection.options?.fastMode ? "fast" : null)
+  );
 }
 
 export interface StagedComposerAttachments {

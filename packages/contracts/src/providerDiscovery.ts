@@ -5,7 +5,7 @@
 
 import { Schema } from "effect";
 import { ProcessEnvRecord, TrimmedNonEmptyString } from "./baseSchemas";
-import { ProviderOptionDescriptor } from "./model";
+import { ProviderOptionDescriptor, reasoningChoiceFields } from "./model";
 import { ProviderInstanceId } from "./providerInstance";
 
 const ProviderDiscoveryKind = Schema.Literals([
@@ -299,6 +299,7 @@ export const ProviderReasoningEffortDescriptor = Schema.Struct({
   value: TrimmedNonEmptyString,
   label: Schema.optional(TrimmedNonEmptyString),
   description: Schema.optional(TrimmedNonEmptyString),
+  ...reasoningChoiceFields,
 });
 export type ProviderReasoningEffortDescriptor = typeof ProviderReasoningEffortDescriptor.Type;
 

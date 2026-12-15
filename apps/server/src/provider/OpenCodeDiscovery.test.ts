@@ -1,9 +1,10 @@
 import type { Agent, Model, Provider } from "@opencode-ai/sdk/v2";
 import { describe, expect, it } from "vitest";
 
-import { OpenCodeRuntimeError } from "./opencodeRuntime.ts";
+import { OpenCodeRuntimeError, parseOpenCodeCliModelsOutput } from "./opencodeRuntime.ts";
 import {
   buildOpenCodeModelContextLimitMap,
+  buildOpenCodeModelReasoningVariantMap,
   flattenOpenCodeAgents,
   flattenOpenCodeCliModels,
   flattenOpenCodeCommands,
@@ -12,6 +13,7 @@ import {
   mergeOpenCodeCliModelDescriptors,
   resolvePreferredOpenCodeModelProviders,
 } from "./OpenCodeDiscovery.ts";
+import { openCodeV2Inventory } from "./openCodeV2Mapping.ts";
 
 type OpenCodeCommandInput = Parameters<typeof flattenOpenCodeCommands>[0][number];
 
@@ -291,6 +293,26 @@ describe("resolvePreferredOpenCodeModelProviders", () => {
   });
 });
 describe("flattenOpenCodeModels", () => {
+  it.each(["constructor", "__proto__"])(
+    "keeps a custom provider named %s in the CLI catalog",
+    (providerID) => {
+      const [model] = flattenOpenCodeCliModels({
+        models: [
+          {
+            slug: providerID + "/test",
+            providerID,
+            modelID: "test",
+            name: "Test",
+            variants: [],
+            supportedReasoningEfforts: [],
+          },
+        ],
+      });
+      expect(model?.upstreamProviderId).toBe(providerID);
+      expect(typeof model?.upstreamProviderName).toBe("string");
+    },
+  );
+
   it("converts OpenCode CLI model output into grouped model descriptors", () => {
     const models = flattenOpenCodeCliModels({
       models: [
@@ -582,28 +604,164 @@ describe("flattenOpenCodeModels", () => {
         contextWindowOptions: [{ value: "128k", label: "128K", isDefault: true }],
         defaultContextWindow: "128k",
         supportedReasoningEfforts: [
-          {
-            value: "none",
-          },
-          {
-            value: "low",
-          },
-          {
-            value: "minimal",
-          },
-          {
-            value: "medium",
-          },
-          {
-            value: "high",
-          },
-          {
-            value: "xhigh",
-          },
+          { value: "none", kind: "level", rank: 1 },
+          { value: "minimal", kind: "level", rank: 2 },
+          { value: "low", kind: "level", rank: 3 },
+          { value: "medium", kind: "level", rank: 4 },
+          { value: "high", kind: "level", rank: 5 },
+          { value: "xhigh", kind: "level", rank: 6 },
         ],
         defaultReasoningEffort: "medium",
       },
     ]);
+  });
+
+  it("matches CLI and server choices for nested defaults, labeled variants and disabled keys", () => {
+    const model = {
+      id: "sample",
+      name: "Sample",
+      options: { thinkingConfig: { thinkingLevel: "high" } },
+      variants: {
+        low: { label: "Quick" },
+        deep: { reasoning: { effort: "high" } },
+        max: { disabled: true },
+        " bad ": {},
+      },
+    };
+    const provider = makeProvider({ id: "google", name: "Google", models: { sample: model } });
+    const inventory = { providerList: { connected: ["google"], all: [provider] } };
+    const cli = flattenOpenCodeCliModels({
+      models: parseOpenCodeCliModelsOutput(`google/sample
+${JSON.stringify(model)}`),
+    });
+    const [server] = flattenOpenCodeModels({ inventory });
+    expect(server?.supportedReasoningEfforts).toEqual([
+      { value: "low", label: "Quick", kind: "level", rank: 3 },
+      { value: "deep", apiEffortValue: "high", kind: "level", rank: 5 },
+    ]);
+    expect(server?.defaultReasoningEffort).toBe("deep");
+    expect(cli[0]?.supportedReasoningEfforts).toEqual(server?.supportedReasoningEfforts);
+    expect(cli[0]?.defaultReasoningEffort).toBe("deep");
+    const variants = buildOpenCodeModelReasoningVariantMap(inventory).get("google/sample");
+    expect(variants?.get("high")).toBe("deep");
+    expect(variants?.get("max")).toBeNull();
+  });
+
+  it("keeps the variant key for dispatch and the inner effort for rank", () => {
+    const models = flattenOpenCodeModels({
+      inventory: {
+        providerList: {
+          connected: ["openai"],
+          all: [
+            makeProvider({
+              id: "openai",
+              name: "OpenAI",
+              source: "api",
+              models: {
+                "gpt-5.4": {
+                  id: "gpt-5.4",
+                  name: "GPT-5.4",
+                  options: { reasoningEffort: "high" },
+                  variants: {
+                    fast: { reasoningEffort: "high" },
+                    deep: { reasoningEffort: "xhigh" },
+                  },
+                },
+              },
+            }),
+          ],
+        },
+        consoleState: null,
+      },
+    });
+
+    expect(models[0]?.supportedReasoningEfforts).toEqual([
+      { value: "fast", kind: "level", rank: 5, apiEffortValue: "high" },
+      { value: "deep", kind: "level", rank: 6, apiEffortValue: "xhigh" },
+    ]);
+    expect(models[0]?.defaultReasoningEffort).toBe("fast");
+  });
+
+  it("projects canonical V2 reasoning metadata without copying provider request settings", () => {
+    const providerList = openCodeV2Inventory(
+      [{ id: "openai", name: "OpenAI", activation: "enabled", package: "openai" }],
+      [
+        {
+          id: "gpt-5.4",
+          modelID: "gpt-5.4",
+          providerID: "openai",
+          name: "GPT-5.4",
+          settings: { reasoning_effort: " HIGH ", apiKey: "model-secret" },
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          variants: [
+            { id: "fast", settings: { thinking_config: { thinking_level: "high" } } },
+            { id: "deep", settings: { reasoning: { effort: "xhigh", token: "variant-secret" } } },
+            {
+              id: "custom",
+              settings: { reasoningEffort: "configured-secret" },
+              headers: { Authorization: "header-secret" },
+              body: { effort: "medium", bot: "body-secret" },
+            },
+          ],
+          time: { released: 0 },
+          cost: [],
+          status: "active",
+          enabled: true,
+          limit: { context: 200_000, output: 8_192 },
+        },
+      ],
+    );
+    expect(providerList.all[0]?.models["gpt-5.4"]).toEqual({
+      id: "gpt-5.4",
+      name: "GPT-5.4",
+      capabilities: { reasoning: true },
+      limit: { context: 200_000, output: 8_192 },
+      options: { reasoningEffort: "high" },
+      variants: {
+        fast: { reasoningEffort: "high" },
+        deep: { reasoningEffort: "xhigh" },
+        custom: {},
+      },
+    });
+    const models = flattenOpenCodeModels({ inventory: { providerList } });
+    expect(models[0]?.supportedReasoningEfforts).toEqual([
+      { value: "fast", kind: "level", rank: 5, apiEffortValue: "high" },
+      { value: "deep", kind: "level", rank: 6, apiEffortValue: "xhigh" },
+      { value: "custom", kind: "preset" },
+    ]);
+    expect(models[0]?.defaultReasoningEffort).toBe("fast");
+  });
+
+  it("prefers an exact native key and then the default alias for a shared legacy effort", () => {
+    const variants = buildOpenCodeModelReasoningVariantMap({
+      providerList: {
+        connected: ["openai"],
+        all: [
+          makeProvider({
+            id: "openai",
+            name: "OpenAI",
+            models: {
+              "gpt-5.4": {
+                id: "gpt-5.4",
+                name: "GPT-5.4",
+                options: { reasoningEffort: "deep" },
+                variants: {
+                  quick: { effort: "low" },
+                  low: { thinking: { budgetTokens: 32 } },
+                  normal: { effort: "high" },
+                  deep: { effort: "high" },
+                },
+              },
+            },
+          }),
+        ],
+      },
+    }).get("openai/gpt-5.4");
+
+    expect(variants?.get("low")).toBe("low");
+    expect(variants?.get("high")).toBe("deep");
+    expect(variants?.get("quick")).toBe("quick");
+    expect(variants?.has("unadvertised")).toBe(false);
   });
 
   it.each([
@@ -636,7 +794,9 @@ describe("flattenOpenCodeModels", () => {
       },
     });
 
-    expect(models[0]?.supportedReasoningEfforts).toEqual([{ value: "high" }]);
+    expect(models[0]?.supportedReasoningEfforts).toEqual([
+      { value: "high", kind: "level", rank: 5 },
+    ]);
   });
 
   it.each([{ variants: {} }, { variants: { creative: { temperature: 0.9 } } }])(
@@ -712,11 +872,11 @@ describe("flattenOpenCodeModels", () => {
         contextWindowOptions: [{ value: "128k", label: "128K", isDefault: true }],
         defaultContextWindow: "128k",
         supportedReasoningEfforts: [
-          { value: "minimal" },
-          { value: "low" },
-          { value: "medium" },
-          { value: "high" },
-          { value: "xhigh" },
+          { value: "minimal", kind: "level", rank: 2 },
+          { value: "low", kind: "level", rank: 3 },
+          { value: "medium", kind: "level", rank: 4 },
+          { value: "high", kind: "level", rank: 5 },
+          { value: "xhigh", kind: "level", rank: 6 },
         ],
       },
     ]);

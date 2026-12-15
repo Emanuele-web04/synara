@@ -16,7 +16,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import { TraitsPicker } from "./TraitsPicker";
-import { ComposerEffortSliderCard } from "./ComposerEffortSliderCard";
+import { ComposerModelPickerTraitRows } from "./ComposerModelPickerTraitRows";
+import { getComposerTraitSelection } from "./composerTraits";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   ComposerThreadDraftState,
@@ -59,17 +60,30 @@ function ClaudeTraitsPickerHarness(props: {
     setPrompt(CLAUDE_THREAD_ID, nextPrompt);
   };
 
-  const Control = props.slider ? ComposerEffortSliderCard : TraitsPicker;
-  return (
-    <Control
-      provider="claudeAgent"
-      threadId={CLAUDE_THREAD_ID}
-      model={selectedModel ?? props.model}
-      prompt={prompt}
-      modelOptions={modelOptions?.claudeAgent}
-      onPromptChange={handlePromptChange}
-      {...(props.runtimeModel ? { runtimeModel: props.runtimeModel } : {})}
+  const control = {
+    provider: "claudeAgent" as const,
+    threadId: CLAUDE_THREAD_ID,
+    model: selectedModel ?? props.model,
+    prompt,
+    modelOptions: modelOptions?.claudeAgent,
+    onPromptChange: handlePromptChange,
+    runtimeModel: props.runtimeModel,
+  };
+  return props.slider ? (
+    <ComposerModelPickerTraitRows
+      {...control}
+      effortControl="slider"
+      runtimeAgents={undefined}
+      selection={getComposerTraitSelection(
+        control.provider,
+        control.model,
+        prompt,
+        control.modelOptions,
+        props.runtimeModel,
+      )}
     />
+  ) : (
+    <TraitsPicker {...control} />
   );
 }
 
