@@ -141,6 +141,8 @@ vi.mock("../../lib/utils", () => ({
   isWindowsPlatform: () => false,
 }));
 
+let shortcutWindow = fakeWindow;
+vi.mock("../ui/portalContainer", () => ({ usePortalWindow: () => shortcutWindow }));
 const { useChatKeyboardShortcuts } = await import("./useChatKeyboardShortcuts");
 const { DEFAULT_SHORTCUT_FALLBACKS } = await import("../../keybindings");
 const { useTerminalStateStore, selectThreadTerminalState } =
@@ -295,6 +297,19 @@ function mountHarness(options: HarnessOptions = {}) {
 }
 
 describe("mod+w chord ownership", () => {
+  it("handles shortcuts only in the window hosting the chat", () => {
+    shortcutWindow = new EventTarget();
+    try {
+      const { calls } = mountHarness();
+      keydown("w", { meta: true });
+      expect(calls.onCloseActiveThreadTab).not.toHaveBeenCalled();
+      shortcutWindow.dispatchEvent(new FakeKeyboardEvent({ key: "w", metaKey: true }));
+      expect(calls.onCloseActiveThreadTab).toHaveBeenCalledOnce();
+    } finally {
+      shortcutWindow = fakeWindow;
+    }
+  });
+
   it("closes the active thread tab on a regular chat surface", () => {
     const { calls } = mountHarness();
     const event = keydown("w", { meta: true });

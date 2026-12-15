@@ -129,6 +129,15 @@ function draftSignature(draft: ComposerThreadDraftState): string {
   ]);
 }
 
+export function hasUnsettledComposerTurn(threadId: ThreadId): boolean {
+  try {
+    return readPendingComposerTurn(threadId) !== null;
+  } catch {
+    // Unreadable delivery state is not proof that a retry is safe.
+    return true;
+  }
+}
+
 export function ownsUnsettledComposerTurn(threadId: ThreadId, messageId: MessageId): boolean {
   try {
     return readPendingComposerTurn(threadId, messageId) !== null;

@@ -77,7 +77,9 @@ import type {
   DesktopUpdateState,
   DesktopWindowButtonLayout,
   DesktopWindowState,
+  DesktopWindowTranslucency,
 } from "@synara/contracts";
+import { DESKTOP_MINI_CHAT_WINDOW_NAME } from "@synara/contracts";
 import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater";
 
 import { buildContextMenuTemplate } from "./contextMenuTemplate";
@@ -382,7 +384,29 @@ import {
   AUDIO_TRAIL_BETA_FEATURE,
   isBetaFeatureEnabled,
   MATES_BETA_FEATURE,
+  NOTCH_ISLAND_BETA_FEATURE,
 } from "@synara/shared/betaFeatures";
+import {
+  createNotchIslandController,
+  NotchIslandHost,
+  type NotchIslandController,
+  readNotchIslandPreference,
+  writeNotchIslandPreference,
+} from "./notchIsland";
+import {
+  attachMiniChatWindow,
+  MINI_CHAT_COMPACT_SIZE,
+  resolveMiniChatWindowOptions,
+  setMiniChatCompact,
+  setMiniChatCompactHeight,
+} from "./miniChatWindow";
+import {
+  EMPTY_NOTCH_ISLAND_SNAPSHOT,
+  sanitizeNotchIslandChat,
+  sanitizeNotchIslandSnapshot,
+} from "./notchIslandSnapshot";
+import { isQuickChatAvailable } from "@synara/shared/quickChat";
+import { QuickChatController, quickChatWindowBounds } from "./quickChatShortcut";
 import { hardenBrowserAnnotationWebviewPreferences } from "./browserAnnotations/webviewSecurity";
 import { LOCAL_HTML_PREVIEW_SCHEME } from "./localHtmlPreviewProtocol";
 import {
@@ -456,6 +480,7 @@ function translateAutoUpdateDisabledReason(reason: string): string {
 
 const AGENT_CURSOR_PREFERENCE_PATH = Path.join(STATE_DIR, "agent-cursor-colors.json");
 const KEEP_AWAKE_PREFERENCE_PATH = Path.join(STATE_DIR, "keep-awake.json");
+const NOTCH_ISLAND_PREFERENCE_PATH = Path.join(STATE_DIR, "notch-island.json");
 const DESKTOP_SCHEME = desktopIdentity.scheme;
 const ROOT_DIR = Path.resolve(__dirname, "../../..");
 const APP_DISPLAY_NAME = desktopIdentity.displayName;
@@ -1062,7 +1087,7 @@ function ensureInitialBackendWindowOpen(baseUrl: string): void {
   openInitialBackendWindow({
     isDevelopment,
     baseUrl,
-    hasExistingWindow: () => (mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null) !== null,
+    hasExistingWindow: () => (mainWindow ?? appWindows()[0] ?? null) !== null,
     createWindow: () => {
       mainWindow = createWindow();
     },
@@ -1908,8 +1933,7 @@ function registerDesktopProtocol(): void {
 
 function dispatchMenuAction(action: string): void {
   if (isQuitting || isMacUpdateShuttingDown()) return;
-  const existingWindow =
-    BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0];
+  const existingWindow = resolveMenuTargetWindow();
   const targetWindow = existingWindow ?? createWindow();
   if (!existingWindow) {
     mainWindow = targetWindow;
@@ -1935,8 +1959,11 @@ function dispatchMenuAction(action: string): void {
   send();
 }
 
+// Menu actions belong to the app window: the mini chat has no page of its own.
 function resolveMenuTargetWindow(): BrowserWindow | null {
-  return BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
+  const focused = BrowserWindow.getFocusedWindow();
+  const focusedAppWindow = focused && isAppWindow(focused) ? focused : null;
+  return focusedAppWindow ?? mainWindow ?? appWindows()[0] ?? null;
 }
 
 function sendDesktopZoomFactor(webContents: Electron.WebContents): void {
@@ -2042,7 +2069,7 @@ function handleCheckForUpdatesMenuClick(): void {
     return;
   }
 
-  if (!BrowserWindow.getAllWindows().length) {
+  if (!appWindows().length) {
     mainWindow = createWindow();
   }
   void checkForUpdatesFromMenu();
@@ -2326,7 +2353,8 @@ function resolveAppSnapAppBundlePath(): string {
   return app.getPath("exe");
 }
 
-function ensureMainWindowForAppSnap(): BrowserWindow | null {
+/** Brings the main window to the front, opening it first when it was closed. */
+function ensureFocusedMainWindow(): BrowserWindow | null {
   if (mainWindow?.isDestroyed()) {
     mainWindow = null;
   }
@@ -2390,7 +2418,7 @@ function initializeDesktopAppSnap(): void {
       );
     },
     onCaptured: (capture) => {
-      const window = ensureMainWindowForAppSnap();
+      const window = ensureFocusedMainWindow();
       if (sendAppSnapEvent(window, (webContents) => sendAppSnapCaptured(webContents, capture))) {
         return;
       }
@@ -2401,7 +2429,7 @@ function initializeDesktopAppSnap(): void {
       }
     },
     onError: (error, focusApp) => {
-      const window = focusApp ? ensureMainWindowForAppSnap() : mainWindow;
+      const window = focusApp ? ensureFocusedMainWindow() : mainWindow;
       if (!sendAppSnapEvent(window, (webContents) => sendAppSnapError(webContents, error))) {
         showDesktopNotification({
           title:
@@ -2453,13 +2481,28 @@ function focusMainWindow(options: { stealAppFocus?: boolean } = {}): void {
     mainWindow.show();
   }
   if (process.platform === "darwin" && options.stealAppFocus === true) {
-    // BrowserWindow.focus() alone does not activate the app while another macOS app owns focus; only AppSnap is a global user gesture.
+    // BrowserWindow.focus() alone does not activate an app while another macOS
+    // application owns focus. Only AppSnap, the notch island and the mini chat are
+    // explicit global user gestures; notification clicks and ordinary activation keep
+    // their existing focus policy.
     app.show();
     app.focus({ steal: true });
   }
   mainWindow.focus();
 }
 
+/** Brings the window forward and opens a chat (notification and notch island clicks). */
+function openThreadFromDesktop(threadId: string, options: { stealAppFocus?: boolean } = {}): void {
+  focusMainWindow(options);
+  if (!mainWindow) {
+    return;
+  }
+  if (threadId.length > 0) {
+    mainWindow.webContents.send(IPC.menuAction, `notification-open-thread:${threadId}`);
+  }
+}
+
+// Show a native OS notification and refocus the app window when the alert is clicked.
 function showDesktopNotification(input: {
   title: string;
   body?: string;
@@ -2497,13 +2540,7 @@ function showDesktopNotification(input: {
   notification.on("click", () => {
     if (isQuitting || isMacUpdateShuttingDown()) return;
     clearUnreadNotificationBadge();
-    focusMainWindow();
-    if (!mainWindow) {
-      return;
-    }
-    if (threadId.length > 0) {
-      mainWindow.webContents.send(IPC.menuAction, `notification-open-thread:${threadId}`);
-    }
+    openThreadFromDesktop(threadId);
   });
 
   desktopNotificationRetainer.retain(notification);
@@ -5193,6 +5230,8 @@ async function disposeBrowserHostPipeServerForShutdown(reason: string): Promise<
   disposeComputerDesktopLifecycle = undefined;
   escapeKillSwitchMonitor?.dispose();
   escapeKillSwitchMonitor = undefined;
+  notchIslandController?.dispose();
+  notchIslandController = undefined;
   audioLevelMonitor?.dispose();
   audioLevelMonitor = undefined;
   audioLevelSubscribers.clear();
@@ -5552,6 +5591,15 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     syncUnreadNotificationBadge();
   });
 
+  // Only the main window reports shortcuts.
+  ipcMain.removeHandler(IPC.quickChat.setShortcuts);
+  ipcMain.handle(IPC.quickChat.setShortcuts, (event, rawShortcuts: unknown) => {
+    const controller = getQuickChatController();
+    if (event.sender !== mainWindow?.webContents) return controller.state;
+    return controller.setShortcuts(rawShortcuts);
+  });
+  app.once("will-quit", () => quickChatController?.dispose());
+
   ipcMain.removeHandler(IPC.setTheme);
   ipcMain.handle(IPC.setTheme, async (_event, rawTheme: unknown) => {
     const theme = getSafeTheme(rawTheme);
@@ -5793,6 +5841,128 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
       ? getKeepAwakeController().setEnabled(rawEnabled)
       : getKeepAwakeController().getState(),
   );
+
+  // The controller is the gate: it answers `supported: false` off macOS and on Stable.
+  ipcMain.removeHandler(IPC.notchIsland.getState);
+  ipcMain.handle(IPC.notchIsland.getState, async () => getNotchIslandController().getState());
+
+  // Only the main window's top frame may say what the island shows; when that page
+  // goes away the island empties instead of showing stale chats.
+  ipcMain.removeAllListeners(IPC.notchIsland.publishSnapshot);
+  ipcMain.on(IPC.notchIsland.publishSnapshot, (event: IpcMainEvent, rawSnapshot: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    const snapshot = sanitizeNotchIslandSnapshot(rawSnapshot);
+    if (!snapshot) return;
+    if (!notchIslandSnapshotSenders.has(event.sender)) {
+      const sender = event.sender;
+      notchIslandSnapshotSenders.add(sender);
+      const clear = () => {
+        sender.off("destroyed", clear);
+        sender.off("did-navigate", clear);
+        notchIslandSnapshotSenders.delete(sender);
+        notchIslandController?.setSnapshot(EMPTY_NOTCH_ISLAND_SNAPSHOT);
+        // A reloaded page reads the account again before the island returns.
+        notchIslandController?.setEntitled(false);
+      };
+      sender.once("destroyed", clear);
+      sender.once("did-navigate", clear);
+    }
+    getNotchIslandController().setSnapshot(snapshot);
+  });
+
+  // The transcript of the chat the island has open, from the same page as the snapshot.
+  ipcMain.removeAllListeners(IPC.notchIsland.publishChat);
+  ipcMain.on(IPC.notchIsland.publishChat, (event: IpcMainEvent, rawChat: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    const chat = sanitizeNotchIslandChat(rawChat);
+    if (chat) getNotchIslandController().setChat(chat);
+  });
+
+  // The page draws the mini chat, so it knows when a new chat got its first message:
+  // the window then grows from the composer to the full chat, where it is.
+  ipcMain.removeAllListeners(IPC.miniChat.setCompact);
+  ipcMain.on(IPC.miniChat.setCompact, (event: IpcMainEvent, rawCompact: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    const child = liveMiniChatWindow();
+    if (!child || typeof rawCompact !== "boolean" || rawCompact === miniChatCompact) return;
+    miniChatCompact = rawCompact;
+    const at = rawCompact ? pendingQuickChatBounds : null;
+    pendingQuickChatBounds = null;
+    setMiniChatCompact({
+      child,
+      compact: rawCompact,
+      workArea: screen.getDisplayMatching(at ?? child.getBounds()).workArea,
+      animate: !systemPreferences.getAnimationSettings().prefersReducedMotion,
+      at,
+    });
+  });
+
+  // A compact mini chat is as tall as its composer, which the page measures.
+  ipcMain.removeAllListeners(IPC.miniChat.setCompactHeight);
+  ipcMain.on(IPC.miniChat.setCompactHeight, (event: IpcMainEvent, rawHeight: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    const child = liveMiniChatWindow();
+    if (!child || !miniChatCompact) return;
+    if (typeof rawHeight !== "number" || !Number.isFinite(rawHeight) || rawHeight <= 0) return;
+    setMiniChatCompactHeight({
+      child,
+      height: rawHeight,
+      workArea: screen.getDisplayMatching(child.getBounds()).workArea,
+    });
+  });
+
+  // The mini chat's "Dock in notch": the island opens that chat itself.
+  ipcMain.removeAllListeners(IPC.miniChat.dockChat);
+  ipcMain.on(IPC.miniChat.dockChat, (event: IpcMainEvent, rawThreadId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    if (typeof rawThreadId !== "string" || rawThreadId.length === 0 || rawThreadId.length > 256) {
+      return;
+    }
+    getNotchIslandController().openChat(rawThreadId);
+  });
+
+  // The mini chat's "Open in app": the same path as a click on the island's row.
+  ipcMain.removeAllListeners(IPC.miniChat.openThreadInApp);
+  ipcMain.on(IPC.miniChat.openThreadInApp, (event: IpcMainEvent, rawThreadId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    if (typeof rawThreadId !== "string" || rawThreadId.length === 0 || rawThreadId.length > 256) {
+      return;
+    }
+    openThreadFromDesktop(rawThreadId, { stealAppFocus: true });
+  });
+
+  ipcMain.removeHandler(IPC.notchIsland.setEnabled);
+  ipcMain.handle(IPC.notchIsland.setEnabled, async (_event, rawEnabled: unknown) =>
+    typeof rawEnabled === "boolean"
+      ? getNotchIslandController().setEnabled(rawEnabled)
+      : getNotchIslandController().getState(),
+  );
+
+  // Synara Alto access, as the main window's app reads it from the account. Only that
+  // page may grant it, the same page that publishes what the island shows.
+  ipcMain.removeHandler(IPC.notchIsland.setEntitled);
+  ipcMain.handle(IPC.notchIsland.setEntitled, async (event, rawEntitled: unknown) => {
+    if (
+      typeof rawEntitled !== "boolean" ||
+      event.sender !== mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    ) {
+      return getNotchIslandController().getState();
+    }
+    return getNotchIslandController().setEntitled(rawEntitled);
+  });
 
   ipcMain.removeHandler(IPC.keepAwake.setRemoteAccessAllowed);
   ipcMain.handle(IPC.keepAwake.setRemoteAccessAllowed, async (_event, rawAllowed: unknown) =>
@@ -6103,6 +6273,64 @@ function getKeepAwakeController(): KeepAwakeController {
   return keepAwakeController;
 }
 
+let notchIslandController: NotchIslandController | undefined;
+const notchIslandSnapshotSenders = new WeakSet<Electron.WebContents>();
+
+/** The notch island's mini chat window, while one is open. */
+let miniChatWindow: BrowserWindow | null = null;
+
+/** Created on first use after `app` is ready; only macOS ever starts the helper. */
+function getNotchIslandController(): NotchIslandController {
+  notchIslandController ??= createNotchIslandController({
+    supported:
+      process.platform === "darwin" &&
+      isBetaFeatureEnabled(NOTCH_ISLAND_BETA_FEATURE, desktopFlavor),
+    host: new NotchIslandHost({
+      helperPath: resolveAppSnapHelperPath(),
+      labels: () => ({
+        empty: t("desktop:notchIsland_empty"),
+        openApp: t("desktop:notchIsland_openApp", { app: APP_DISPLAY_NAME }),
+        needYou: t("desktop:notchIsland_needYou"),
+        working: t("desktop:notchIsland_working"),
+        approval: t("desktop:notchIsland_approval"),
+        input: t("desktop:notchIsland_input"),
+        plan: t("desktop:notchIsland_plan"),
+        stateWorking: t("desktop:notchIsland_stateWorking"),
+        completed: t("desktop:notchIsland_completed"),
+        stateFailed: t("desktop:notchIsland_stateFailed"),
+        review: t("desktop:notchIsland_review"),
+        needsYouTitle: t("desktop:notchIsland_needsYouTitle"),
+        readyForReview: t("desktop:notchIsland_readyForReview"),
+        chats: t("desktop:notchIsland_chats"),
+        reply: t("desktop:notchIsland_reply"),
+        steer: t("desktop:notchIsland_steer"),
+        allow: t("desktop:notchIsland_allow"),
+        deny: t("desktop:notchIsland_deny"),
+        popOut: t("desktop:notchIsland_popOut"),
+        loadingChat: t("desktop:notchIsland_loadingChat"),
+        send: t("desktop:notchIsland_send"),
+        stop: t("desktop:notchIsland_stop"),
+      }),
+      // Replies and answers typed in the island are carried out by the app's own page.
+      onChatCommand: (command) => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        mainWindow.webContents.send(IPC.notchIsland.chatCommand, command);
+        // "Pop out": the island lets go of the chat and the mini chat window takes it.
+        if (command.type === "popout") openThreadInMiniChat(command.threadId);
+      },
+      // A click on the island is an explicit gesture in another process, so
+      // Synara has to take focus itself, as it does for AppSnap.
+      onOpenThread: (threadId) => openThreadFromDesktop(threadId, { stealAppFocus: true }),
+      onOpenApp: () => focusMainWindow({ stealAppFocus: true }),
+      onError: (message) => safeConsoleError(`[desktop] Notch island: ${message}`),
+    }),
+    load: () => readNotchIslandPreference(NOTCH_ISLAND_PREFERENCE_PATH),
+    save: (preference) => writeNotchIslandPreference(NOTCH_ISLAND_PREFERENCE_PATH, preference),
+    onError: (error) => safeConsoleError("[desktop] notch island preference write failed", error),
+  });
+  return notchIslandController;
+}
+
 async function getDesktopCustomTitleBarState() {
   const saved = readCustomTitleBarSettings(DESKTOP_CUSTOM_TITLE_BAR_PATH);
   return resolveDesktopCustomTitleBarState({
@@ -6113,6 +6341,177 @@ async function getDesktopCustomTitleBarState() {
     roundedCornersActive,
     windowButtonLayout: customTitleBarActive ? await readWindowButtonLayoutOnce() : null,
   });
+}
+
+/**
+ * What every window showing the app's own page needs: the editing context menu, links
+ * opening in the default browser, subframe navigation kept inside the app, and the
+ * app's name as the title.
+ */
+function attachAppPageHandlers(
+  window: BrowserWindow,
+  /** A window the page itself may open, as its options; everything else is refused. */
+  allowWindow?: (details: {
+    readonly url: string;
+    readonly frameName: string;
+  }) => BrowserWindowConstructorOptions | null,
+): void {
+  window.webContents.on("context-menu", (event, params) => {
+    event.preventDefault();
+
+    const menuTemplate: MenuItemConstructorOptions[] = [];
+
+    if (params.misspelledWord) {
+      for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
+        menuTemplate.push({
+          label: suggestion,
+          click: () => window.webContents.replaceMisspelling(suggestion),
+        });
+      }
+      if (params.dictionarySuggestions.length === 0) {
+        menuTemplate.push({ label: t("desktop:noSuggestions"), enabled: false });
+      }
+      menuTemplate.push({ type: "separator" });
+    }
+
+    if (params.mediaType === "image") {
+      menuTemplate.push({
+        label: t("desktop:copyImage"),
+        click: () => window.webContents.copyImageAt(params.x, params.y),
+      });
+      menuTemplate.push({ type: "separator" });
+    }
+
+    menuTemplate.push(
+      { role: "cut", enabled: params.editFlags.canCut },
+      { role: "copy", enabled: params.editFlags.canCopy },
+      { role: "paste", enabled: params.editFlags.canPaste },
+      { role: "selectAll", enabled: params.editFlags.canSelectAll },
+    );
+
+    Menu.buildFromTemplate(menuTemplate).popup({ window });
+  });
+
+  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    const allowed = allowWindow?.({ url, frameName });
+    if (allowed) return { action: "allow", overrideBrowserWindowOptions: allowed };
+    const externalUrl = getSafeExternalUrl(url);
+    if (externalUrl) {
+      void shell.openExternal(externalUrl);
+    }
+    return { action: "deny" };
+  });
+  attachAppSubframeNavigationGuard(window.webContents);
+
+  window.on("page-title-updated", (event) => {
+    event.preventDefault();
+    window.setTitle(APP_DISPLAY_NAME);
+  });
+}
+
+let quickChatController: QuickChatController | null = null;
+
+function getQuickChatController(): QuickChatController {
+  quickChatController ??= new QuickChatController({
+    available: isQuickChatAvailable({ platform: process.platform, flavor: desktopFlavor }),
+    platform: process.platform,
+    shortcutRegistry: globalShortcut,
+    onToggle: toggleQuickChat,
+    onError: (message) => safeConsoleError(`[desktop] quick chat ${message}`),
+  });
+  return quickChatController;
+}
+
+/**
+ * Windows that show the app itself. The mini chat has no page of its own to receive menu
+ * commands: while it is focused, commands go to the app window behind it.
+ */
+function isAppWindow(window: BrowserWindow): boolean {
+  return window !== miniChatWindow;
+}
+
+function appWindows(): BrowserWindow[] {
+  return BrowserWindow.getAllWindows().filter(isAppWindow);
+}
+
+/**
+ * The mini chat needs no plan: it is there wherever the quick chat or the notch island
+ * is, which is every macOS desktop. The island itself stays pre-release and requires
+ * Synara Alto.
+ */
+function isMiniChatAvailable(): boolean {
+  return (
+    process.platform === "darwin" &&
+    (getQuickChatController().state.available || getNotchIslandController().getState().supported)
+  );
+}
+
+/** Where the next mini chat opens compact; read once when the page opens the window. */
+let pendingQuickChatBounds: Electron.Rectangle | null = null;
+/** Whether the open mini chat is compact: a new chat with no message yet. */
+let miniChatCompact = false;
+
+function liveMiniChatWindow(): BrowserWindow | null {
+  return miniChatWindow && !miniChatWindow.isDestroyed() ? miniChatWindow : null;
+}
+
+/** The main window's page, when it is there to draw the mini chat. */
+function miniChatPage(): Electron.WebContents | null {
+  const window = mainWindow;
+  if (
+    !isMiniChatAvailable() ||
+    !window ||
+    window.isDestroyed() ||
+    window.webContents.isDestroyed() ||
+    window.webContents.isLoadingMainFrame()
+  ) {
+    return null;
+  }
+  return window.webContents;
+}
+
+/**
+ * Asks the main window's page to draw this chat in the mini chat window. False when
+ * there is no loaded page to draw it, so the caller can open the chat another way.
+ */
+function openThreadInMiniChat(threadId: string): boolean {
+  const page = miniChatPage();
+  if (!page) return false;
+  pendingQuickChatBounds = null;
+  page.send(IPC.miniChat.open, { kind: "thread", threadId });
+  // An open mini chat only swaps its chat; it comes forward where it already is.
+  liveMiniChatWindow()?.show();
+  return true;
+}
+
+/**
+ * The quick chat shortcut: a new chat in the mini chat window, on the display the pointer
+ * is on, drawn by the app's own new-chat composer. Pressed again on that window while the
+ * chat is still unsent, it puts the window away. Without a page to draw it, the app
+ * comes forward instead.
+ */
+function toggleQuickChat(): void {
+  const open = liveMiniChatWindow();
+  if (open && miniChatCompact && open.isFocused()) {
+    open.close();
+    return;
+  }
+  const page = miniChatPage();
+  if (!page) {
+    ensureFocusedMainWindow();
+    return;
+  }
+  pendingQuickChatBounds = quickChatWindowBounds(
+    screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    MINI_CHAT_COMPACT_SIZE,
+  );
+  page.send(IPC.miniChat.open, { kind: "new" });
+  if (open) {
+    // Already compact: it stays where the user left it.
+    if (miniChatCompact) pendingQuickChatBounds = null;
+    open.show();
+    open.focus();
+  }
 }
 
 function createWindow(): BrowserWindow {
@@ -6197,54 +6596,38 @@ function createWindow(): BrowserWindow {
     }
   });
 
-  window.webContents.on("context-menu", (event, params) => {
-    event.preventDefault();
-
-    const menuTemplate: MenuItemConstructorOptions[] = [];
-
-    if (params.misspelledWord) {
-      for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
-        menuTemplate.push({
-          label: suggestion,
-          click: () => window.webContents.replaceMisspelling(suggestion),
-        });
-      }
-      if (params.dictionarySuggestions.length === 0) {
-        menuTemplate.push({ label: t("desktop:noSuggestions"), enabled: false });
-      }
-      menuTemplate.push({ type: "separator" });
-    }
-
-    if (params.mediaType === "image") {
-      menuTemplate.push({
-        label: t("desktop:copyImage"),
-        click: () => window.webContents.copyImageAt(params.x, params.y),
-      });
-      menuTemplate.push({ type: "separator" });
-    }
-
-    menuTemplate.push(
-      { role: "cut", enabled: params.editFlags.canCut },
-      { role: "copy", enabled: params.editFlags.canCopy },
-      { role: "paste", enabled: params.editFlags.canPaste },
-      { role: "selectAll", enabled: params.editFlags.canSelectAll },
-    );
-
-    Menu.buildFromTemplate(menuTemplate).popup({ window });
+  attachAppPageHandlers(window, ({ url, frameName }) => {
+    // The mini chat: a blank native window the page draws a chat into.
+    return resolveMiniChatWindowOptions({
+      url,
+      frameName,
+      platform: process.platform,
+      available: isMiniChatAvailable(),
+      alreadyOpen: miniChatWindow !== null,
+      openAt: pendingQuickChatBounds,
+    });
   });
-
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    const externalUrl = getSafeExternalUrl(url);
-    if (externalUrl) {
-      void shell.openExternal(externalUrl);
+  window.webContents.on("did-create-window", (child, details) => {
+    // Only the mini chat passes the handler above; anything else is closed unseen.
+    if (details.frameName !== DESKTOP_MINI_CHAT_WINDOW_NAME || miniChatWindow !== null) {
+      child.destroy();
+      return;
     }
-    return { action: "deny" };
-  });
-  attachAppSubframeNavigationGuard(window.webContents);
-
-  window.on("page-title-updated", (event) => {
-    event.preventDefault();
-    window.setTitle(APP_DISPLAY_NAME);
+    miniChatWindow = child;
+    miniChatCompact = pendingQuickChatBounds !== null;
+    pendingQuickChatBounds = null;
+    attachMiniChatWindow({
+      opener: window,
+      child,
+      compact: miniChatCompact,
+      onClosed: () => {
+        if (miniChatWindow !== child) return;
+        miniChatWindow = null;
+        miniChatCompact = false;
+      },
+    });
+    // The quick chat is for typing straight away.
+    if (miniChatCompact) child.focus();
   });
   window.webContents.on("did-finish-load", () => {
     window.setTitle(APP_DISPLAY_NAME);
@@ -6789,6 +7172,8 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   configureMediaPermissions();
   initializeDesktopAppSnap();
   registerIpcHandlers(() => browserToolsReady);
+  // Start the saved notch island at launch (macOS Beta only; inert elsewhere).
+  getNotchIslandController();
   const disposeRemoteResources = registerRemoteResourceBroker({
     trustedRenderer: () =>
       mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,
@@ -6922,7 +7307,7 @@ if (hasSingleInstanceLock) {
           return;
         }
         handleDesktopAppForegrounded();
-        if (BrowserWindow.getAllWindows().length === 0) {
+        if (appWindows().length === 0) {
           ensureInitialBackendWindowOpen(backendHttpUrl);
           return;
         }

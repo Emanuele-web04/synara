@@ -860,7 +860,118 @@ export interface DesktopKeepAwakeState {
   onBattery: boolean;
 }
 
-/** beta is retired: no build offers it, but it stays decodable so saved settings that hold it keep loading. */
+/**
+ * Notch island (macOS, Synara Beta): agent status at the notch. `supported`
+ * is false on Stable and other platforms; `enabled` is the saved choice.
+ */
+export interface DesktopNotchIslandState {
+  supported: boolean;
+  enabled: boolean;
+  /**
+   * Whether this account may use the island (Synara Alto, or a build without
+   * billing). False until the app reports it, so the island stays off meanwhile.
+   */
+  entitled: boolean;
+}
+
+/** The status a chat shows on the notch island, matching the sidebar's status pills. */
+export type DesktopNotchIslandRowState =
+  | "approval"
+  | "input"
+  | "plan"
+  | "working"
+  | "done"
+  | "failed";
+
+export interface DesktopNotchIslandRow {
+  readonly threadId: string;
+  readonly title: string;
+  readonly project: string | null;
+  /** Provider key, matching a key of `icons` when its glyph is known. */
+  readonly provider: string | null;
+  readonly state: DesktopNotchIslandRowState;
+}
+
+/**
+ * Renderer → main: what the notch island should show, built from the same grouping
+ * the Inbox uses. Counts cover every chat; `rows` is the short list shown on hover.
+ * `icons` maps provider keys to SVG markup of the glyphs the app already draws.
+ */
+export interface DesktopNotchIslandSnapshot {
+  readonly needsYou: number;
+  readonly working: number;
+  readonly done: number;
+  readonly failed: number;
+  readonly rows: ReadonlyArray<DesktopNotchIslandRow>;
+  readonly icons: Readonly<Record<string, string>>;
+}
+
+/** One line of the chat the island has open: a message, or a line of work. */
+export interface DesktopNotchIslandChatItem {
+  readonly id: string;
+  readonly kind: "user" | "assistant" | "tool";
+  readonly text: string;
+  /** A line of work's leading glyph, as a key into the chat's `icons`. */
+  readonly icon?: string;
+}
+
+/** What the agent is waiting on in that chat, answered from the island with Allow or Deny. */
+export interface DesktopNotchIslandChatApproval {
+  readonly requestId: string;
+  readonly summary: string;
+  readonly detail: string | null;
+}
+
+/**
+ * Renderer → main: the live transcript of the one chat the island has open (a
+ * right-click on the island opens it). Main validates and caps it like the snapshot.
+ */
+export interface DesktopNotchIslandChat {
+  readonly threadId: string;
+  readonly title: string;
+  readonly project: string | null;
+  readonly provider: string | null;
+  readonly state: DesktopNotchIslandRowState | null;
+  /** A turn is running: the island shows it working and offers Stop. */
+  readonly working: boolean;
+  readonly items: ReadonlyArray<DesktopNotchIslandChatItem>;
+  /** The glyphs its lines of work use, as SVG markup by key: the ones the chat itself draws. */
+  readonly icons: Readonly<Record<string, string>>;
+  readonly approval: DesktopNotchIslandChatApproval | null;
+}
+
+/** Main → renderer: what the user did in the island's chat. The app carries it out. */
+export type DesktopNotchIslandChatCommand =
+  | { readonly type: "open"; readonly threadId: string }
+  | { readonly type: "close" }
+  | { readonly type: "send"; readonly threadId: string; readonly text: string }
+  | {
+      readonly type: "approval";
+      readonly threadId: string;
+      readonly requestId: string;
+      readonly decision: "accept" | "decline";
+    }
+  | { readonly type: "stop"; readonly threadId: string }
+  /** Pop out: the island's chat moves into the mini chat window the page opens. */
+  | { readonly type: "popout"; readonly threadId: string };
+
+/**
+ * `window.open` name of the mini chat window. Desktop main allows only this blank
+ * window, and gives it a native title bar; the page renders its own chat into it.
+ */
+export const DESKTOP_MINI_CHAT_WINDOW_NAME = "synara-mini-chat";
+
+/** What desktop main asks the page to draw in the mini chat window. */
+export type DesktopMiniChatOpenRequest =
+  /** An existing chat (the notch island's "Pop out"). */
+  | { readonly kind: "thread"; readonly threadId: string }
+  /** A new chat (the quick chat shortcut): the app's own new-chat composer. */
+  | { readonly kind: "new" };
+
+/**
+ * "beta" is retired: no build offers it, and readers fall back to the default
+ * icon. It stays decodable so saved settings that still hold it keep loading.
+ */
 export const DesktopAppIcon = Schema.Literals(["default", "icon", "dark", "beta"]);
 export type DesktopAppIcon = typeof DesktopAppIcon.Type;
 
@@ -887,6 +998,28 @@ export const DesktopMenuShortcuts = Schema.Struct({
   "browser.toggle": Schema.NullOr(DesktopMenuShortcut),
 });
 export type DesktopMenuShortcuts = typeof DesktopMenuShortcuts.Type;
+
+/** Every shortcut of the `quickChat.toggle` command; the desktop registers them system-wide. */
+export const DesktopQuickChatShortcuts = Schema.Array(DesktopMenuShortcut).check(
+  Schema.isMaxLength(16),
+);
+export type DesktopQuickChatShortcuts = typeof DesktopQuickChatShortcuts.Type;
+
+/**
+ * How the desktop took one quick chat shortcut: `taken` means another app already holds
+ * it; `refused` means it would break typing or a universal action in other apps.
+ */
+export interface DesktopQuickChatShortcutStatus {
+  readonly shortcut: DesktopQuickChatShortcuts[number];
+  readonly status: "registered" | "taken" | "refused";
+  readonly reason?: string;
+}
+
+export interface DesktopQuickChatState {
+  /** False where the quick chat shortcut cannot run (off macOS). */
+  readonly available: boolean;
+  readonly shortcuts: readonly DesktopQuickChatShortcutStatus[];
+}
 
 export interface SynaraStorageSnapshot {
   readonly version: 1;
@@ -1091,6 +1224,54 @@ export interface DesktopBridge {
     setEnabled: (enabled: boolean) => Promise<DesktopKeepAwakeState>;
     setRemoteAccessAllowed: (allowed: boolean) => Promise<DesktopKeepAwakeState>;
   };
+  /**
+   * Notch island (macOS, Synara Beta). The main process is the gate: it
+   * reports `supported: false` and ignores changes everywhere else.
+   */
+  notchIsland?: {
+    getState: () => Promise<DesktopNotchIslandState>;
+    setEnabled: (enabled: boolean) => Promise<DesktopNotchIslandState>;
+    /** Reports the account's Synara Alto access; the island only runs while it is true. */
+    setEntitled: (entitled: boolean) => Promise<DesktopNotchIslandState>;
+    /** Fire-and-forget; main validates, caps and forwards it to the island. */
+    publishSnapshot: (snapshot: DesktopNotchIslandSnapshot) => void;
+    /** Fire-and-forget; the transcript of the chat the island has open. */
+    publishChat: (chat: DesktopNotchIslandChat) => void;
+    /** Opening, closing, replying, answering and stopping from the island's chat. */
+    onChatCommand: (listener: (command: DesktopNotchIslandChatCommand) => void) => () => void;
+  };
+  /**
+   * The mini chat window (macOS): one chat in a small native window that floats above
+   * other apps. The quick chat shortcut opens a new chat in it, and the notch island pops
+   * a chat out into it. Older desktops lack it.
+   */
+  miniChat?: {
+    /**
+     * Main → renderer: draw a chat in the mini chat window, opening it if needed: an
+     * existing chat, or (the quick chat shortcut) a new one.
+     */
+    onOpen: (listener: (request: DesktopMiniChatOpenRequest) => void) => () => void;
+    /**
+     * Fire-and-forget; tells main whether the window shows a new chat that has no
+     * message yet. It stays the size of the composer until the chat starts.
+     */
+    setCompact: (compact: boolean) => void;
+    /**
+     * Fire-and-forget; while the window is compact, the height its composer needs, in
+     * CSS pixels. The window follows it, so a composer that grows (more lines, an
+     * attachment) is never cut off.
+     */
+    setCompactHeight: (height: number) => void;
+    /** Fire-and-forget; opens this chat inside the notch island ("Dock in notch"). */
+    dockChat: (threadId: string) => void;
+    /** Fire-and-forget; brings the app forward on this chat ("Open in app"). */
+    openThreadInApp: (threadId: string) => void;
+  };
+  /**
+   * Live desktop frames from the native computer frame tap, desktop app only.
+   * Plain browser clients never see this member; their preview keeps drawing
+   * the WebSocket stills stream.
+   */
   computerPreview?: {
     onFrame: (listener: (frame: DesktopComputerPreviewFrame) => void) => () => void;
   };
@@ -1108,6 +1289,15 @@ export interface DesktopBridge {
   onMenuAction: (listener: (action: string) => void) => () => void;
   setMenuShortcuts?: (shortcuts: DesktopMenuShortcuts) => Promise<void>;
   setAttentionBadgeCount?: (count: number) => void;
+  /**
+   * The quick chat shortcut (macOS): a system-wide chord that opens a new chat in the
+   * mini chat window. Older desktops lack it.
+   */
+  quickChat?: {
+    /** Main window: reports the `quickChat.toggle` shortcuts to register system-wide. */
+    setShortcuts: (shortcuts: DesktopQuickChatShortcuts) => Promise<DesktopQuickChatState>;
+  };
+  /** Main → renderer: ask whether quit should proceed while chats are running. */
   onQuitConfirmationRequest: (
     listener: (request: DesktopQuitConfirmationReference) => void,
   ) => () => void;

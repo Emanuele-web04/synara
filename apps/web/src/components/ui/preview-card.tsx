@@ -1,6 +1,10 @@
 import { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 
 import { cn } from "~/lib/utils";
+import { inPortalContainer } from "./portalContainer";
+
+/** Opens in the trigger's own window (see portalContainer.tsx). */
+const PreviewCardContainedPortal = inPortalContainer(PreviewCardPrimitive.Portal);
 
 const PreviewCard = PreviewCardPrimitive.Root;
 
@@ -29,7 +33,7 @@ function PreviewCardPopup({
   const side = sideProp ?? "right";
   const sideOffset = sideOffsetProp ?? 8;
   return (
-    <PreviewCardPrimitive.Portal>
+    <PreviewCardContainedPortal>
       <PreviewCardPrimitive.Positioner
         align={align}
         anchor={anchor}
@@ -52,7 +56,7 @@ function PreviewCardPopup({
           {children}
         </PreviewCardPrimitive.Popup>
       </PreviewCardPrimitive.Positioner>
-    </PreviewCardPrimitive.Portal>
+    </PreviewCardContainedPortal>
   );
 }
 

@@ -19,6 +19,10 @@ import {
 } from "./checkbox";
 import { ShortcutKbd } from "./kbd";
 import { SWITCH_THUMB_CLASS_NAME, SWITCH_TRACK_CLASS_NAME } from "./switch";
+import { inPortalContainer } from "./portalContainer";
+
+/** Opens in the trigger's own window (see portalContainer.tsx). */
+const MenuContainedPortal = inPortalContainer(MenuPrimitive.Portal);
 
 const MenuCreateHandle = MenuPrimitive.createHandle;
 
@@ -99,7 +103,7 @@ function MenuPopupBase({
   const popupOwnsClassName = surface !== "default";
 
   return (
-    <MenuPrimitive.Portal>
+    <MenuContainedPortal>
       <MenuPrimitive.Positioner
         ref={observeNativeSurfaceOverlay}
         align={align}
@@ -140,7 +144,7 @@ function MenuPopupBase({
           )}
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
-    </MenuPrimitive.Portal>
+    </MenuContainedPortal>
   );
 }
 

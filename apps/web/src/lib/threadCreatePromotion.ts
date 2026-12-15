@@ -1,3 +1,9 @@
+// FILE: threadCreatePromotion.ts
+// Purpose: Makes draft-to-server thread promotion idempotent across racing UI callers.
+// Layer: Web orchestration helper
+// Exports: promoteThreadCreate, isDuplicateThreadCreateError
+
+import { observeThreadWrite } from "./temporaryThread";
 import type { ClientOrchestrationCommand, NativeApi, ThreadId } from "@synara/contracts";
 import { markPromotedDraftThreads } from "../composerDraftStore";
 import { readNativeApi } from "../nativeApi";
@@ -34,8 +40,10 @@ async function recoverPromotedThreadFromShellSnapshot(
 ): Promise<boolean> {
   const snapshot = await api.orchestration.getShellSnapshot();
   useStore.getState().syncServerShellSnapshot(snapshot);
-  markPromotedDraftThreads(new Set(snapshot.threads.map((thread) => thread.id)));
-  return getThreadFromState(useStore.getState(), threadId) !== undefined;
+  // The store can reject a stale snapshot or filter out a deleted thread.
+  if (!getThreadFromState(useStore.getState(), threadId)) return false;
+  markPromotedDraftThreads(new Set([threadId]));
+  return true;
 }
 
 async function dispatchPromoteThreadCreate(
@@ -83,5 +91,6 @@ export async function promoteThreadCreate(
     inFlightThreadCreateById.delete(command.threadId);
   });
   inFlightThreadCreateById.set(command.threadId, promise);
+  observeThreadWrite(command.threadId, promise, (result) => result !== "unavailable");
   return promise;
 }

@@ -1,3 +1,12 @@
+// FILE: draftThreadDispatch.ts
+// Purpose: Sends a local draft thread's composer prompt as the first queued turn —
+//          promotes the draft to a durable thread when needed. Shared by the Tasks view
+//          (delegating a to-do) and Kanban (dropping a Draft card on In Progress).
+// Layer: Web orchestration helper
+// Exports: dispatchDraftThread, DraftThreadDispatchHooks, DraftThreadDispatchResult,
+//          DraftThreadOpenReason
+
+import { observeThreadWrite } from "./temporaryThread";
 import type {
   AssistantDeliveryMode,
   ModelSelection,
@@ -205,6 +214,7 @@ export function dispatchDraftThread(
       inFlightDispatchByThreadId.delete(input.threadId);
     });
   inFlightDispatchByThreadId.set(input.threadId, dispatchPromise);
+  observeThreadWrite(input.threadId, dispatchPromise, (result) => result.kind === "dispatched");
   return dispatchPromise;
 }
 

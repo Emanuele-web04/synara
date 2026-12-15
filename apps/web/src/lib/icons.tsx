@@ -218,6 +218,8 @@ export const WindowIcon: LucideIcon = centralIconWrapper("window");
 export const LayoutSidebarIcon: LucideIcon = centralIconWrapper("layout-sidebar");
 export const PENCIL_ICON_NAME = "pencil";
 export const PencilIcon: LucideIcon = centralIconWrapper(PENCIL_ICON_NAME);
+/** A chat popped out into its own small window (the mini chat). */
+export const PICTURE_IN_PICTURE_ICON_NAME = "picture-in-picture";
 export const PIN_ICON_NAME = "pin";
 export const PinIcon: LucideIcon = centralIconWrapper(PIN_ICON_NAME);
 export const PinFilledIcon: LucideIcon = centralIconWrapper("pin", "fill");

@@ -1,5 +1,5 @@
 import { type ProjectId, ThreadId } from "@synara/contracts";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -14,6 +14,7 @@ import {
 } from "../chatRouteRecovery";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { parseDiffRouteSearch, stripDiffSearchParams } from "../diffRouteSearch";
+import { reopenDeletingTemporaryDraft } from "../hooks/useTemporaryThreadLifecycle";
 import { readNativeApi } from "../nativeApi";
 import { isSplitRoute } from "../splitViewRoute";
 import { selectSplitView, useSplitViewStore } from "../splitViewStore";
@@ -215,5 +216,10 @@ function ChatThreadRouteContent() {
 
 export const Route = createFileRoute("/_chat/$threadId")({
   validateSearch: (search) => parseDiffRouteSearch(search),
+  beforeLoad: ({ params, preload }) => {
+    if (preload) return;
+    const threadId = reopenDeletingTemporaryDraft(ThreadId.makeUnsafe(params.threadId));
+    if (threadId) throw redirect({ to: "/$threadId", params: { threadId }, replace: true });
+  },
   component: ChatThreadRouteView,
 });

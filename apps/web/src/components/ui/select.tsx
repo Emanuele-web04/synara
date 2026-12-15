@@ -18,6 +18,10 @@ import {
   COMPOSER_PICKER_SELECT_OPTION_CLASS_NAME,
   COMPOSER_SURFACE_SHADOW_CLASS_NAME,
 } from "../chat/composerPickerStyles";
+import { inPortalContainer } from "./portalContainer";
+
+/** Opens in the trigger's own window (see portalContainer.tsx). */
+const SelectContainedPortal = inPortalContainer(SelectPrimitive.Portal);
 
 const Select = SelectPrimitive.Root;
 
@@ -174,7 +178,7 @@ function SelectPopup({
 
   return (
     <SelectPopupSurfaceContext.Provider value={surface}>
-      <SelectPrimitive.Portal>
+      <SelectContainedPortal>
         <SelectPrimitive.Positioner
           align={align}
           alignItemWithTrigger={alignItemWithTrigger}
@@ -219,7 +223,7 @@ function SelectPopup({
             </SelectPrimitive.ScrollDownArrow>
           </SelectPrimitive.Popup>
         </SelectPrimitive.Positioner>
-      </SelectPrimitive.Portal>
+      </SelectContainedPortal>
     </SelectPopupSurfaceContext.Provider>
   );
 }

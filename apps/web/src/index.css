@@ -3257,6 +3257,37 @@ diffs-container {
   background: var(--composer-tray-tone);
 }
 
+/* Notch island mini chat: a small window, so the row under the composer (access, model)
+   sits tighter against the tray's bottom edge than in the app's full-size chat. */
+[data-mini-chat] [data-chat-composer-status-row] {
+  min-height: 1.5rem;
+  padding-top: 0;
+  padding-bottom: 0;
+  /* Its ghost controls are taller than their glyphs; pull the row into that slack, a
+     little further at the bottom so the glyphs sit midway between the card and the
+     tray's edge. */
+  margin-top: -0.125rem;
+  margin-bottom: -0.375rem;
+}
+
+/* The window's corners are round, so the tray keeps the same distance from the bottom
+   edge as from the sides. */
+[data-mini-chat] [data-chat-composer-bottom-gap] {
+  padding-bottom: var(--app-density-chat-gutter-x, 0.75rem);
+}
+
+/* The quick chat: a new chat in the mini chat window is the app's own new-chat screen with
+   only its composer showing, since the window is the size of the composer until the
+   first message. */
+[data-mini-chat][data-mini-chat-compact] [data-empty-chat-backdrop],
+[data-mini-chat][data-mini-chat-compact] [data-empty-chat-backdrop-quiet] {
+  display: none;
+}
+
+/* Electron: leading inset for sidebar toggle + route nav past the window controls at the
+   top-left: macOS traffic lights, or Linux caption buttons a GNOME button layout puts there.
+   The native macOS controls are out of the content layout in fullscreen. Otherwise the
+   gutter is inverse-scaled on View zoom for the traffic lights. */
 :root[data-runtime="electron"]:not([data-macos-fullscreen]) .desktop-top-bar-traffic-light-gutter {
   padding-left: var(--desktop-top-bar-traffic-light-gutter, 90px) !important;
 }

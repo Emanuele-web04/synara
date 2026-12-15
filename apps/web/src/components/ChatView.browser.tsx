@@ -1539,9 +1539,11 @@ const turnStartText = (request: (typeof wsRequests)[number]): string | null =>
     : null;
 
 function installDeterministicSendNativeApi(options?: {
+  duplicateCreate?: boolean;
   rejectTurnStart?: boolean;
   beforeWorktreeCreation?: () => Promise<void>;
-  beforeTurnStart?: () => Promise<void>;
+  beforeTurnStart?: (command: { threadId: ThreadId }) => Promise<void>;
+  beforeThreadDelete?: () => Promise<void>;
   beforeShellSnapshot?: () => Promise<void>;
   beforeTerminalOpen?: () => Promise<void>;
   projectThreadCommands?: boolean;
@@ -1604,7 +1606,16 @@ function installDeterministicSendNativeApi(options?: {
             command,
           });
           if (command.type === "thread.turn.start" || command.type === "thread.turn.resume")
-            await options?.beforeTurnStart?.();
+            await options?.beforeTurnStart?.(command);
+          if (command.type === "thread.delete" && options?.beforeThreadDelete) {
+            await options.beforeThreadDelete();
+            fixture.snapshot = {
+              ...fixture.snapshot,
+              snapshotSequence: fixture.snapshot.snapshotSequence + 1,
+              threads: fixture.snapshot.threads.filter((thread) => thread.id !== command.threadId),
+            };
+            useStore.getState().removeDeletedThreadFromClientState(command.threadId);
+          }
           if (options?.rejectTurnStart && command.type === "thread.turn.start") {
             throw new Error("Turn start failed for test.");
           }
@@ -1619,6 +1630,11 @@ function installDeterministicSendNativeApi(options?: {
               ),
             };
             useStore.getState().syncServerReadModel(fixture.snapshot);
+          }
+          if (options?.duplicateCreate && command.type === "thread.create") {
+            throw new Error(
+              `Orchestration command invariant failed (thread.create): Thread '${command.threadId}' already exists and cannot be created twice.`,
+            );
           }
           if (options?.projectThreadCommands && command.type === "thread.meta.update") {
             const patch = Object.fromEntries(
@@ -13960,6 +13976,126 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect
         .element(page.getByText("Turn start failed for test.", { exact: true }))
         .toBeVisible();
+    } finally {
+      restoreNativeApi();
+      await mounted.cleanup();
+    }
+  });
+
+  it.each(["local", "worktree"] as const)(
+    "retries a temporary %s draft after an already submitted cleanup delete",
+    async (envMode) => {
+      let finishDelete: () => void = noop;
+      const deleting = new Promise<void>((resolve) => {
+        finishDelete = resolve;
+      });
+      let serverDeleted = false;
+      let acceptedTurns = 0;
+      const restoreNativeApi = installDeterministicSendNativeApi({
+        projectThreadCommands: true,
+        beforeThreadDelete: async () => {
+          await deleting;
+          serverDeleted = true;
+        },
+        beforeTurnStart: async (command) => {
+          finishDelete();
+          await deleting;
+          if (command.threadId === THREAD_ID && serverDeleted) {
+            throw new Error("The server has already deleted this thread.");
+          }
+          acceptedTurns++;
+        },
+      });
+      useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID, {
+        isTemporary: true,
+        envMode,
+        ...(envMode === "worktree" ? { branch: "main" } : {}),
+      });
+      useTemporaryThreadStore.getState().markTemporaryThread(THREAD_ID);
+      const snapshot = addThreadToSnapshot(
+        createSnapshotForTargetUser({
+          targetMessageId: "temporary-retry" as MessageId,
+          targetText: "previous send",
+        }),
+        OTHER_THREAD_ID,
+      );
+      const mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: {
+          ...snapshot,
+          threads: snapshot.threads.map((thread) =>
+            thread.id === THREAD_ID
+              ? { ...thread, envMode, messages: [], session: null, latestTurn: null }
+              : thread,
+          ),
+        },
+      });
+      const commands = () => wsRequests.map(readDispatchedCommand);
+      try {
+        await page.getByTestId("composer-editor").fill("Keep my retry");
+        await mounted.router.navigate({ to: "/$threadId", params: { threadId: OTHER_THREAD_ID } });
+        await vi.waitFor(() =>
+          expect(commands()).toContainEqual(
+            expect.objectContaining({ type: "thread.delete", threadId: THREAD_ID }),
+          ),
+        );
+        await mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
+        const send = await waitForSendButton();
+        await vi.waitFor(() => expect(send.disabled).toBe(false));
+        send.click();
+        await vi.waitFor(() => {
+          expect(serverDeleted).toBe(true);
+          const fresh = ThreadId.makeUnsafe(mounted.router.state.location.pathname.slice(1));
+          expect(fresh).not.toBe(THREAD_ID);
+          expect(hasActiveComposerSend(fresh)).toBe(false);
+        });
+        const turn = commands().find((command) => command?.type === "thread.turn.start");
+        expect(turn?.threadId).not.toBe(THREAD_ID);
+        expect(turn?.message).toMatchObject({ text: "Keep my retry" });
+        expect(commands()).toContainEqual(
+          expect.objectContaining({ type: "thread.create", threadId: turn?.threadId, envMode }),
+        );
+        expect(mounted.router.state.location.pathname).toBe(`/${turn?.threadId}`);
+        if (envMode === "worktree") {
+          expect(wsRequests).toContainEqual(
+            expect.objectContaining({ _tag: WS_METHODS.gitCreateDetachedWorktree }),
+          );
+        }
+        expect(acceptedTurns).toBe(1);
+      } finally {
+        finishDelete();
+        restoreNativeApi();
+        await mounted.cleanup();
+      }
+    },
+  );
+
+  it("does not roll back an existing thread when a duplicate creation precedes a rejected send", async () => {
+    const restoreNativeApi = installDeterministicSendNativeApi({
+      duplicateCreate: true,
+      projectThreadCommands: true,
+      rejectTurnStart: true,
+    });
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+    });
+    try {
+      await page.getByTestId("composer-editor").fill("Retry me");
+      const button = await waitForSendButton();
+      await vi.waitFor(() => expect(button.disabled).toBe(false));
+      button.click();
+      await vi.waitFor(() => {
+        expect(
+          wsRequests.map(readDispatchedCommand).some((c) => c?.type === "thread.turn.start"),
+        ).toBe(true);
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+      });
+      expect(wsRequests.map(readDispatchedCommand).some((c) => c?.type === "thread.delete")).toBe(
+        false,
+      );
+      expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt).toBe("Retry me");
     } finally {
       restoreNativeApi();
       await mounted.cleanup();

@@ -12,6 +12,7 @@ import {
   encodeKeybindingWhen,
   resolvedKeybindingRuleIdentity,
 } from "@synara/shared/keybindingRules";
+import { quickChatShortcutConflict } from "@synara/shared/quickChat";
 
 import { fixedShortcutsForPlatform } from "./fixedShortcuts";
 import {
@@ -22,6 +23,7 @@ import {
 } from "./keybindings";
 import { keybindingValueFromShortcut } from "./lib/keybindingCapture";
 import { isMacPlatform } from "./lib/utils";
+import { isQuickChatShortcutAvailable } from "./quickChatSurface";
 import {
   listShortcutEditorDefinitions,
   shortcutSheetCommandLabel,
@@ -218,7 +220,9 @@ function singleRow(
 }
 
 export function buildShortcutEditorRows(source: ShortcutEditorSource): ShortcutEditorRow[] {
-  return listShortcutEditorDefinitions().flatMap((definition) => {
+  return listShortcutEditorDefinitions({
+    quickChat: isQuickChatShortcutAvailable(source.platform),
+  }).flatMap((definition) => {
     if (!definition.members) return [singleRow(source, definition)];
     const bindings = numberedFamilyBindings(source, definition.commands);
     if (!bindings) return definition.members.map((member) => singleRow(source, member));
@@ -393,6 +397,11 @@ export function evaluateRecordedShortcut(input: {
   }
   const fixed = fixedShortcutReason(source, candidates);
   if (fixed) return { status: "problem", message: `${fixed}. Try another.` };
+  // The quick chat shortcut is reserved in every app, not only inside Synara.
+  const systemWide = row.commands.includes("quickChat.toggle")
+    ? quickChatShortcutConflict(shortcut)
+    : null;
+  if (systemWide) return { status: "problem", message: `${systemWide} Try another.` };
 
   const colliding = collidingRules(source, candidates, replaced);
   const rowCommands = new Set(row.commands);

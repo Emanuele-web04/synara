@@ -111,7 +111,11 @@ afterEach(() => {
 describe("NotificationsSettingsPanel", () => {
   it("keeps the preference disabled and explains a denied browser permission", async () => {
     harness.requestBrowserPermission.mockResolvedValue("denied");
-    const mounted = await render(<NotificationsSettingsPanel active {...settingsBinding()} />);
+    const mounted = await render(
+      <QueryClientProvider client={queryClient}>
+        <NotificationsSettingsPanel active {...settingsBinding()} />
+      </QueryClientProvider>,
+    );
 
     await mounted.getByLabelText("Desktop activity notifications").click();
 

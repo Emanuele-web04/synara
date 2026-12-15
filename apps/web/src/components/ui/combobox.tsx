@@ -13,6 +13,10 @@ import {
   COMPOSER_PICKER_RADIUS_CLASS_NAME,
 } from "../chat/composerPickerStyles";
 import { useTranslation } from "~/i18n";
+import { inPortalContainer } from "./portalContainer";
+
+/** Opens in the trigger's own window (see portalContainer.tsx). */
+const ComboboxContainedPortal = inPortalContainer(ComboboxPrimitive.Portal);
 
 const ComboboxContext = React.createContext<{
   chipsRef: React.RefObject<Element | null> | null;
@@ -170,7 +174,7 @@ function ComboboxPopup({
   const anchor = anchorProp ?? chipsRef;
 
   return (
-    <ComboboxPrimitive.Portal>
+    <ComboboxContainedPortal>
       <ComboboxPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
@@ -197,7 +201,7 @@ function ComboboxPopup({
           </ComboboxPrimitive.Popup>
         </span>
       </ComboboxPrimitive.Positioner>
-    </ComboboxPrimitive.Portal>
+    </ComboboxContainedPortal>
   );
 }
 

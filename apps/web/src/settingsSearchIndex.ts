@@ -1,5 +1,6 @@
 import { inboxChatOpens } from "~/chatRecaps/chatRecapsStore";
 import { isElectron } from "~/env";
+import { isNotchIslandAvailable } from "~/hooks/useDesktopNotchIsland";
 import { rankProviderDiscoveryItems } from "~/lib/providerDiscovery";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
 import { getNavigatorPlatform, isLinuxPlatform, isWindowsPlatform } from "~/lib/utils";
@@ -111,6 +112,7 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   "setting-activity-toasts": ["settings:showAnInAppToastWhenAChatOr2"],
   "setting-desktop-notifications": ["settings:showAnOSNotificationWhenAChatOrManaged2"],
   "setting-wait-for-subagents": ["settings:alertOnceTheAgentAndAllOfItsBackground2"],
+  "setting-notch-island": ["settings:notchIslandKeywords", "settings:notchIslandDescription"],
   "setting-enable-appsnap": ["settings:captureTheFrontmostMacOSAppWindowWithAConfigurable"],
   "setting-shortcut": ["settings:pressTheLeftAndRightOptionKeysAtThe"],
   "setting-destination": ["settings:snapsJoinTheTaskYouInteractedWithInThe"],
@@ -159,6 +161,7 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 
 export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContext) => boolean>> = {
   "setting-app-icon": () => isElectron,
+  "setting-notch-island": () => isNotchIslandAvailable(),
   "setting-use-custom-title-bar": () => {
     const platform = getNavigatorPlatform();
     return isElectron && (isWindowsPlatform(platform) || isLinuxPlatform(platform));

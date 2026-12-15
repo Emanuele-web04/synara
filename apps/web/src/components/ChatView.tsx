@@ -7311,7 +7311,10 @@ export default function ChatView({
                   >
                     <div className="pointer-events-auto">{composerSection}</div>
                   </div>
-                  <div className={composerStatusInBar ? "pt-3" : "pb-1.5"} />
+                  <div
+                    data-chat-composer-bottom-gap=""
+                    className={composerStatusInBar ? "pt-3" : "pb-1.5"}
+                  />
                   {composerStatusTarget
                     ? createPortal(mateComposerStatusRow, composerStatusTarget)
                     : null}

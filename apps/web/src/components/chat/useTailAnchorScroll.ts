@@ -29,9 +29,18 @@ interface UseTailAnchorScrollOptions {
   animateAnchorSlide?: boolean | undefined;
 }
 
-function getScrollContainer(listRef: ScrollableListRef): HTMLElement | null {
+/**
+ * The list's scroll container. The transcript can be drawn in another window (the mini
+ * chat), whose elements are not this window's `HTMLElement`, so the check is made against
+ * the node's own window.
+ */
+export function getScrollContainer(listRef: ScrollableListRef): HTMLElement | null {
   const node: unknown = listRef.current?.getScrollableNode?.();
-  return node instanceof HTMLElement ? node : null;
+  const view =
+    typeof node === "object" && node !== null && "ownerDocument" in node
+      ? (node.ownerDocument as Document | null)?.defaultView
+      : null;
+  return view && node instanceof view.HTMLElement ? (node as HTMLElement) : null;
 }
 
 function anchoredScrollTargetPx(
