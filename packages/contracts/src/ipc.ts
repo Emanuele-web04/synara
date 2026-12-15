@@ -794,6 +794,58 @@ export interface DesktopAppSnapCapture {
   sourceBundleIdentifier: string | null;
   sourceAppIconDataUrl: string | null;
   sourceWindowTitle: string | null;
+  /** Where the pointer was, for a capture taken by Point and ask. */
+  pointer?: DesktopAppSnapPointer | undefined;
+}
+
+/** What the user pointed at when asking SynMate, in points relative to the captured window. */
+export interface DesktopAppSnapPointer {
+  /** A freehand mark on the window or an image containing only the user's crop. */
+  selection?: "lasso" | "crop";
+  x: number;
+  y: number;
+  windowWidth: number;
+  windowHeight: number;
+  /** The accessibility element under the pointer, when macOS could read one. */
+  element: {
+    role: string | null;
+    text: string;
+    frame: { x: number; y: number; width: number; height: number } | null;
+  } | null;
+  /** Text selected in that app, when there is some. */
+  selectedText: string | null;
+}
+
+/** Picking can leave the original attachment intact only on an explicit cancel. */
+export type DesktopPointAskSelection =
+  | { type: "selected"; capture: DesktopAppSnapCapture }
+  | { type: "cancelled" }
+  | { type: "failed"; code: string | null };
+
+/** Point and ask: the desktop's side of one ask, sent to the window that shows the ask panel. */
+export type DesktopPointAskEvent =
+  | { type: "opened"; requestId: string }
+  | { type: "captured"; requestId: string; capture: DesktopAppSnapCapture }
+  | { type: "failed"; requestId: string; code: string | null; message: string };
+
+export const POINT_ASK_SHORTCUTS = ["Alt+Space", "Alt+Shift+Space", "Control+Alt+Space"] as const;
+export type PointAskShortcut = (typeof POINT_ASK_SHORTCUTS)[number];
+
+export interface DesktopPointAskLayout {
+  requestId: string;
+  height: number;
+  /** While tucked away, only the small handle occupies screen space. */
+  edge?: "left" | "right";
+  /** Move to the edge at full size before shrinking the native surface. */
+  folding?: boolean;
+}
+
+export interface DesktopPointAskState {
+  enabled: boolean;
+  /** Electron accelerator of the shortcut, such as "Alt+Space". */
+  accelerator: string;
+  /** False while another app holds the shortcut. */
+  registered: boolean;
 }
 
 export interface DesktopAppSnapErrorEvent {
@@ -1318,6 +1370,19 @@ export interface DesktopBridge {
     onCaptured: (listener: (capture: DesktopAppSnapCapture) => void) => () => void;
     onError: (listener: (error: DesktopAppSnapErrorEvent) => void) => () => void;
     onState: (listener: (state: DesktopAppSnapState) => void) => () => void;
+  };
+  /** Point and ask (macOS): a shortcut, a capture of what the pointer is on, a panel. */
+  pointAsk?: {
+    setEnabled: (enabled: boolean, shortcut: PointAskShortcut) => Promise<DesktopPointAskState>;
+    onEvent: (listener: (event: DesktopPointAskEvent) => void) => () => void;
+    /** Shows the ask panel by the pointer at this height (CSS px); later calls resize it. */
+    present: (input: DesktopPointAskLayout) => Promise<void>;
+    /** Temporarily hide the active panel to pick a new element or region on screen. */
+    select: (requestId: string) => Promise<DesktopPointAskSelection>;
+    /** Closes the panel; the app the user pointed at keeps focus. */
+    dismiss: (requestId: string) => Promise<void>;
+    /** Closes the panel and brings Synara forward. */
+    openSynara: () => Promise<void>;
   };
   storageMigration: {
     readSnapshot: () => SynaraStorageSnapshot | null;
