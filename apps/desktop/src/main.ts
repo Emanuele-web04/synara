@@ -2559,6 +2559,13 @@ function registerSurfaceIpcHandlers(): void {
     if (event.sender !== mainWindow?.webContents || typeof surfaceId !== "string") return;
     surfaceWindows.setAlwaysOnTop(surfaceId, onTop === true);
   });
+  const setHeight = DESKTOP_IPC_CHANNELS.surfaces.setHeight;
+  ipcMain.removeHandler(setHeight);
+  ipcMain.handle(setHeight, (event, surfaceId: unknown, height: unknown) => {
+    if (event.sender !== mainWindow?.webContents || typeof surfaceId !== "string") return;
+    if (typeof height !== "number") return;
+    surfaceWindows.setHeight(surfaceId, height);
+  });
   const showMain = DESKTOP_IPC_CHANNELS.surfaces.showMain;
   ipcMain.removeHandler(showMain);
   ipcMain.handle(showMain, (event) => {

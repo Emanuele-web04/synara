@@ -27,11 +27,15 @@ describe("childWindowKindFor", () => {
     expect(surfaces.prepare("s-abc", true)).toBe(true);
     expect(childWindowKindFor(kinds, "about:blank", "synara-point-ask:r1")).toBe(panel);
     expect(childWindowKindFor(kinds, "about:blank", surfaceFrameName("s-abc"))).toBe(surfaces);
+    expect(childWindowKindFor(kinds, "about:blank", surfaceFrameName("s-abc", "k3x9"))).toBe(
+      surfaces,
+    );
   });
 
   it("refuses unknown names and anything but the blank page", () => {
     expect(childWindowKindFor(kinds, "about:blank", "synara-point-ask:other")).toBeNull();
     expect(childWindowKindFor(kinds, "about:blank", "synara-surface:../etc")).toBeNull();
+    expect(childWindowKindFor(kinds, "about:blank", "synara-surface:s-abc~Bad!")).toBeNull();
     // A surface the renderer never registered.
     expect(childWindowKindFor(kinds, "about:blank", surfaceFrameName("s-other"))).toBeNull();
     expect(surfaces.prepare("../etc", true)).toBe(false);

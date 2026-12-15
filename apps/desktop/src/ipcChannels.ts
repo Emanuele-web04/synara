@@ -119,6 +119,7 @@ export const DESKTOP_IPC_CHANNELS = {
     zoom: "desktop:surface-zoom",
     gone: "desktop:surface-gone",
     prepare: "desktop:surface-prepare",
+    setHeight: "desktop:surface-set-height",
   },
   browser: {
     vault: {

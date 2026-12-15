@@ -65,7 +65,6 @@ import { replyTo, useMateReplies } from "./replyStore";
 import type { TranscriptEdges } from "./Transcript";
 import { useMateAnswering } from "./useMateThread";
 import "./thread.css";
-import { PopOutPageButton } from "~/surfaces/PopOutPageButton";
 
 /** The top strip's height, published on the pane: the list keeps its first row clear of it. */
 export function useBarHeights(
@@ -163,12 +162,7 @@ function TopBar({
           <span className="thread-pill__name">{mate.name}</span>
         </button>
       }
-      trailing={
-        <>
-          <div className="thread-controls" ref={controlsRef} />
-          <PopOutPageButton />
-        </>
-      }
+      trailing={<div className="thread-controls" ref={controlsRef} />}
     />
   );
 }

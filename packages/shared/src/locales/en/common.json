@@ -1251,7 +1251,6 @@
   "surface_zoomOut": "Zoom out",
   "surface_zoomReset": "{{zoom}}, reset zoom",
   "surface_pin": "Keep above other apps",
-  "surface_unpin": "Stop keeping above other apps",
   "surface_openInMain": "Open in main window",
   "surface_collapse": "Collapse",
   "surface_expand": "Expand",
@@ -1267,5 +1266,6 @@
   "surface_projectMissing": "This project is no longer available.",
   "surface_search": "Find a chat, project or page",
   "surface_noMatches": "Nothing matches.",
-  "surface_chats": "Chats"
+  "surface_chats": "Chats",
+  "surface_more": "Window options"
 }

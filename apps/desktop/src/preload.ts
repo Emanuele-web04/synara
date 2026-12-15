@@ -500,6 +500,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     setAlwaysOnTop: (surfaceId: string, onTop: boolean) =>
       ipcRenderer.invoke(IPC.surfaces.setAlwaysOnTop, surfaceId, onTop),
     showMain: () => ipcRenderer.invoke(IPC.surfaces.showMain),
+    setHeight: (surfaceId: string, height: number) =>
+      ipcRenderer.invoke(IPC.surfaces.setHeight, surfaceId, height),
     onZoomShortcut: (listener: (surfaceId: string, action: DesktopSurfaceZoomAction) => void) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, id: unknown, action: unknown) => {
         if (typeof id !== "string") return;

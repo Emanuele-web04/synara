@@ -251,6 +251,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+shift+a", command: "thread.archive", when: "!terminalFocus || isMac" },
   { key: "mod+alt+shift+s", command: "thread.snooze", when: "!terminalFocus || isMac" },
   { key: "mod+alt+shift+u", command: "thread.markUnread", when: "!terminalFocus || isMac" },
+  // O for "out": the page the main window is on, in a window of its own.
+  { key: "mod+alt+shift+o", command: "view.popOut", when: "!terminalFocus || isMac" },
   { key: "mod+shift+]", command: "chat.visible.next", when: "!terminalFocus" },
   { key: "mod+shift+[", command: "chat.visible.previous", when: "!terminalFocus" },
   // Codex's chord for the same jump; Cmd+Option+Shift+A stays Archive.

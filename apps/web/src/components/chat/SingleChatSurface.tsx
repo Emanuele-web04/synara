@@ -137,6 +137,7 @@ import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindin
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 
 const PullRequestDockPane = lazy(() => import("../pullRequest/PullRequestDockPane"));
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -425,6 +426,7 @@ export function SingleChatSurface(props: {
   // these actions, while the shipped !terminalFocus guard keeps shell input intact.
   const shortcutConfig = useQuery(serverConfigQueryOptions());
   const searchKeybindings = shortcutConfig.data?.keybindings ?? EMPTY_KEYBINDINGS;
+  const hostWindow = useHostWindow();
   useEffect(() => {
     // Editor view returns before rendering the palette, so leave its shortcuts
     // available to the editor instead of swallowing them invisibly.
@@ -443,9 +445,9 @@ export function SingleChatSurface(props: {
       setSearchPaletteMode(mode);
       setSearchPaletteOpen(true);
     };
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [editorViewActive, searchKeybindings]);
+    hostWindow.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => hostWindow.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [hostWindow, editorViewActive, searchKeybindings]);
 
   const handleOpenEditorView = () => {
     void navigate({

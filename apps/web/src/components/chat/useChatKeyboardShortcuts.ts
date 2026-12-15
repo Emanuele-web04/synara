@@ -29,6 +29,7 @@ import { useComposerVoiceController } from "./useComposerVoiceController";
 import { toastManager } from "../ui/toast";
 import type { ComposerModelSelectionOptions } from "./ComposerModelPicker";
 import { MODEL_PICKER_POPUP_ATTRIBUTE } from "./ComposerModelPicker.logic";
+import { useHostWindow } from "~/lib/hostWindow";
 function eventTargetsComposer(
   event: globalThis.KeyboardEvent,
   composerForm: HTMLFormElement | null,
@@ -182,6 +183,7 @@ export function useChatKeyboardShortcuts({
   runProjectScript,
   activeThread,
 }: ChatKeyboardShortcutsInput) {
+  const hostWindow = useHostWindow();
   useEffect(() => {
     if (surfaceMode === "split" && !isFocusedPane) {
       return;
@@ -513,9 +515,10 @@ export function useChatKeyboardShortcuts({
       event.stopPropagation();
       void runProjectScript(script);
     };
-    window.addEventListener("keydown", handler, { capture: true });
-    return () => window.removeEventListener("keydown", handler, { capture: true });
+    hostWindow.addEventListener("keydown", handler, { capture: true });
+    return () => hostWindow.removeEventListener("keydown", handler, { capture: true });
   }, [
+    hostWindow,
     composerFormRef,
     setThreadFindOpen,
     setThreadFindFocusNonce,

@@ -26,6 +26,8 @@ import { createThreadExistsSelector, createThreadProjectIdSelector } from "../st
 import { ChatPaneKeepAliveProvider, KeptChatPanesHold } from "../components/chat/ChatPaneKeepAlive";
 import { SingleChatSurface } from "../components/chat/SingleChatSurface";
 import { resolveSingleProjectId } from "./-chatThreadRoute.logic";
+import { useInsideSurface } from "~/lib/hostWindow";
+import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
 
 // Split views are opt-in; lazy-load the multi-pane surface so single-chat cold
 // starts do not parse split layout machinery on the boot path.
@@ -52,6 +54,12 @@ function ChatThreadRouteContent() {
     select: (params) => ThreadId.makeUnsafe(params.threadId),
   });
   const search = Route.useSearch();
+  // The main window streams the chats it shows; a chat in a pop-out window holds its own.
+  const insideSurface = useInsideSurface();
+  useEffect(
+    () => (insideSurface ? retainThreadDetailSubscription(threadId) : undefined),
+    [insideSurface, threadId],
+  );
   const threadProjectIdSelector = createThreadProjectIdSelector(threadId);
   const threadExistsSelector = createThreadExistsSelector(threadId);
   const threadProjectId: ProjectId | null = useStore(threadProjectIdSelector);

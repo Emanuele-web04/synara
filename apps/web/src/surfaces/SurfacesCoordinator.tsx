@@ -8,32 +8,27 @@
 // Exports: SurfacesCoordinator
 
 import { surfaceFrameName, SURFACE_COLLAPSED_HEIGHT } from "@synara/shared/surfaces";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import type { ResolvedKeybindingsConfig } from "@synara/contracts";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Fragment,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+  createMemoryHistory,
+  createRouter,
+  RouterProvider,
+  useRouter,
+} from "@tanstack/react-router";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { useAppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
 import { HostWindowContext } from "~/lib/hostWindow";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
-import {
-  ArrowUpRightIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  MinusIcon,
-  PinIcon,
-  PlusIcon,
-  XIcon,
-} from "~/lib/icons";
+import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
+import { isTerminalFocused } from "~/lib/terminalFocus";
+import { resolveShortcutCommand } from "~/keybindings";
+import { ChevronDownIcon, EllipsisIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
+import { routeTree } from "~/routeTree.gen";
 import { useStore } from "~/store";
 import { useMatesStore } from "~/mates/matesStore";
 import { mateById, orderedMates } from "~/mates/matesState.logic";
@@ -58,21 +53,33 @@ import {
   ComboboxSeparator,
   ComboboxTrigger,
 } from "~/components/ui/combobox";
+import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
 import { IconButton } from "~/components/ui/icon-button";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { PortalContainerContext } from "~/components/ui/portalContainer";
 
 import { openDetachedWindow, type DetachedWindow } from "./detachedWindow";
-import { SurfaceContentView } from "./SurfaceContentView";
-import { useSurfaceStore } from "./surfaceStore";
+import "./surfaces.css";
+import { popOutSurface, useSurfaceStore } from "./surfaceStore";
 import {
   stepSurfaceZoom,
   surfaceWindowFeatures,
   type Surface,
+  surfaceContentForLocation,
+  surfacePath,
   type SurfaceContent,
 } from "./surfaces.logic";
 
 type SurfacesBridge = NonNullable<NonNullable<typeof window.desktopBridge>["surfaces"]>;
 
+const NO_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const RECENT_CHATS = 12;
 const SEARCH_RESULTS = 40;
 const SWITCHER_PROJECTS = 8;
@@ -120,7 +127,7 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
           // Refused or closed meanwhile: it stays saved and gets another try on the next launch.
           if (!allowed || !current || live.current.has(surface.id)) return;
           const view = openDetachedWindow({
-            name: surfaceFrameName(surface.id),
+            name: surfaceFrameName(surface.id, Date.now().toString(36)),
             title: "Synara",
             features: surfaceWindowFeatures(current.bounds),
           });
@@ -144,9 +151,37 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
     [bridge],
   );
 
+  const router = useRouter();
+  // The Pop out shortcut (⌥⇧⌘O by default) shows the page the main window is on. It listens on the
+  // main window only: inside a surface the same keys do nothing.
+  const keybindings =
+    useQuery({ ...serverConfigQueryOptions(), select: (config) => config.keybindings }).data ??
+    NO_KEYBINDINGS;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      const command = resolveShortcutCommand(event, keybindings, {
+        context: { terminalFocus: isTerminalFocused() },
+      });
+      if (command !== "view.popOut") return;
+      const { pathname, searchStr, href } = router.state.location;
+      const content = surfaceContentForLocation(pathname, searchStr);
+      // A draft has no saved chat yet for the window to show.
+      if (
+        content?.kind === "thread" &&
+        !(content.threadId in useStore.getState().sidebarThreadSummaryById)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      popOutSurface(href);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keybindings, router]);
+
   // A popped page that opens something (a chat from Tasks, say) moves the main window: bring it
   // forward, or the click looks like it did nothing.
-  const router = useRouter();
   useEffect(
     () =>
       router.subscribe("onBeforeNavigate", () => {
@@ -203,8 +238,22 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
   });
 }
 
-function useSurfaceTitle(content: SurfaceContent): string {
+/** Splits a router href ("/mates?mate=m1") into its path and search. */
+function splitHref(href: string): { readonly pathname: string; readonly search: string } {
+  const index = href.indexOf("?");
+  return index === -1
+    ? { pathname: href, search: "" }
+    : { pathname: href.slice(0, index), search: href.slice(index) };
+}
+
+/** A page's name for the header: the chat, mate or project when it is one, else its route. */
+function useSurfaceTitle(path: string): string {
   const { t } = useTranslation();
+  const { pathname, search } = splitHref(path);
+  const content = surfaceContentForLocation(pathname, search) ?? {
+    kind: "page" as const,
+    name: pathname.split("/").find(Boolean) ?? "",
+  };
   const threadTitle = useStore((store) =>
     content.kind === "thread"
       ? store.sidebarThreadSummaryById[
@@ -236,6 +285,10 @@ function useSurfaceTitle(content: SurfaceContent): string {
       return t("common:surface_tasks");
     case "project":
       return projectName ?? t("common:surface_project");
+    case "page":
+      return content.name
+        ? content.name.charAt(0).toUpperCase() + content.name.slice(1).replace(/-/g, " ")
+        : t("common:surface_home");
   }
 }
 
@@ -284,8 +337,32 @@ function SurfaceFrame({
   readonly bridge: SurfacesBridge;
 }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const title = useSurfaceTitle(surface.content);
+  const title = useSurfaceTitle(surface.path);
+  // The same routes and pages as the main window, on a router of its own: navigating inside a
+  // pop-out stays in it, and the saved path follows along.
+  const mainRouter = useRouter();
+  const queryClient = useQueryClient();
+  const [surfaceRouter] = useState(() =>
+    createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: [surface.path] }),
+      defaultPreload: "intent",
+      context: { queryClient },
+    }),
+  );
+  useEffect(
+    () =>
+      surfaceRouter.subscribe("onResolved", ({ toLocation }) => {
+        const path = toLocation.href;
+        if (
+          useSurfaceStore.getState().surfaces.find((entry) => entry.id === surface.id)?.path !==
+          path
+        ) {
+          useSurfaceStore.getState().update(surface.id, { path });
+        }
+      }),
+    [surface.id, surfaceRouter],
+  );
   const update = useSurfaceStore((store) => store.update);
   const close = useSurfaceStore((store) => store.close);
   const [switching, setSwitching] = useState(false);
@@ -303,12 +380,14 @@ function SurfaceFrame({
   // Read once per toggle, not on every saved move.
   const expandedHeight = useRef(surface.bounds?.height);
   expandedHeight.current = surface.bounds?.height;
-  useLayoutEffect(() => {
+  useEffect(() => {
     const child = view.window;
     const height = surface.collapsed ? SURFACE_COLLAPSED_HEIGHT : expandedHeight.current;
-    if (height !== undefined && child.outerHeight !== height)
-      child.resizeTo(child.outerWidth, height);
-  }, [surface.collapsed, view]);
+    // Through the desktop app: a page's own resizeTo stops at Chromium's 100 px floor.
+    if (height !== undefined && child.outerHeight !== height) {
+      void bridge.setHeight(surface.id, height).catch(() => undefined);
+    }
+  }, [bridge, surface.collapsed, surface.id, view]);
 
   // ⌘K in a surface picks what it shows. The main window's shortcuts listen on its own document,
   // so keys pressed here never reach them.
@@ -326,24 +405,7 @@ function SurfaceFrame({
   }, [view]);
 
   const openInMain = () => {
-    const content = surface.content;
-    switch (content.kind) {
-      case "thread":
-        void navigate({ to: "/$threadId", params: { threadId: content.threadId } });
-        break;
-      case "mates":
-        void navigate({ to: "/mates", search: content.mateId ? { mate: content.mateId } : {} });
-        break;
-      case "inbox":
-        void navigate({ to: "/inbox" });
-        break;
-      case "tasks":
-        void navigate({ to: "/tasks" });
-        break;
-      case "project":
-        void navigate({ to: "/kanban/$projectId", params: { projectId: content.projectId } });
-        break;
-    }
+    mainRouter.history.push(surface.path);
     void bridge.showMain().catch(() => undefined);
   };
 
@@ -356,71 +418,72 @@ function SurfaceFrame({
       >
         <SurfaceSwitcher
           title={title}
-          current={surface.content}
+          currentPath={surface.path}
           open={switching}
           onOpenChange={setSwitching}
-          onPick={(content) => update(surface.id, { content })}
+          onPick={(path) => surfaceRouter.history.push(path)}
         />
         <div className="flex-1" />
-        <HeaderButton
-          label={t("common:surface_zoomOut")}
-          onClick={() => update(surface.id, { zoom: stepSurfaceZoom(surface.zoom, -1) })}
-        >
-          <MinusIcon className="size-3.5" />
-        </HeaderButton>
-        <button
-          type="button"
-          className="min-w-10 rounded-md px-1 text-ui-xs text-muted-foreground tabular-nums hover:text-foreground"
-          aria-label={t("common:surface_zoomReset", { zoom: zoomLabel })}
-          title={t("common:surface_zoomReset", { zoom: zoomLabel })}
-          onClick={() => update(surface.id, { zoom: stepSurfaceZoom(surface.zoom, 0) })}
-        >
-          {zoomLabel}
-        </button>
-        <HeaderButton
-          label={t("common:surface_zoomIn")}
-          onClick={() => update(surface.id, { zoom: stepSurfaceZoom(surface.zoom, 1) })}
-        >
-          <PlusIcon className="size-3.5" />
-        </HeaderButton>
-        <HeaderButton
-          label={t(surface.alwaysOnTop ? "common:surface_unpin" : "common:surface_pin")}
-          pressed={surface.alwaysOnTop}
-          onClick={() => update(surface.id, { alwaysOnTop: !surface.alwaysOnTop })}
-        >
-          <PinIcon
-            className={cn("size-3.5", surface.alwaysOnTop ? "text-foreground" : "opacity-50")}
+        <Menu modal={false}>
+          <MenuTrigger
+            render={
+              <IconButton
+                variant="ghost"
+                size="icon-xs"
+                label={t("common:surface_more")}
+                title={t("common:surface_more")}
+                className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <EllipsisIcon className="size-3.5" />
+              </IconButton>
+            }
           />
-        </HeaderButton>
-        <HeaderButton label={t("common:surface_openInMain")} onClick={openInMain}>
-          <ArrowUpRightIcon className="size-3.5" />
-        </HeaderButton>
-        <HeaderButton
-          label={t(surface.collapsed ? "common:surface_expand" : "common:surface_collapse")}
-          pressed={surface.collapsed}
-          onClick={() => update(surface.id, { collapsed: !surface.collapsed })}
-        >
-          {surface.collapsed ? (
-            <ChevronDownIcon className="size-3.5" />
-          ) : (
-            <ChevronUpIcon className="size-3.5" />
-          )}
-        </HeaderButton>
+          <ComposerPickerMenuPopup align="end" side="bottom" sideOffset={6} className="w-60">
+            <MenuItem
+              closeOnClick={false}
+              onClick={() => update(surface.id, { zoom: stepSurfaceZoom(surface.zoom, 1) })}
+            >
+              <span className="flex-1">{t("common:surface_zoomIn")}</span>
+              <MenuShortcut>⌘=</MenuShortcut>
+            </MenuItem>
+            <MenuItem
+              closeOnClick={false}
+              onClick={() => update(surface.id, { zoom: stepSurfaceZoom(surface.zoom, -1) })}
+            >
+              <span className="flex-1">{t("common:surface_zoomOut")}</span>
+              <MenuShortcut>⌘−</MenuShortcut>
+            </MenuItem>
+            <MenuItem
+              onClick={() => update(surface.id, { zoom: stepSurfaceZoom(surface.zoom, 0) })}
+            >
+              <span className="flex-1">{t("common:surface_zoomReset", { zoom: zoomLabel })}</span>
+              <MenuShortcut>⌘0</MenuShortcut>
+            </MenuItem>
+            <MenuSeparator />
+            <MenuCheckboxItem
+              checked={surface.alwaysOnTop}
+              onCheckedChange={(checked) => update(surface.id, { alwaysOnTop: checked })}
+            >
+              {t("common:surface_pin")}
+            </MenuCheckboxItem>
+            <MenuItem onClick={() => update(surface.id, { collapsed: !surface.collapsed })}>
+              {t(surface.collapsed ? "common:surface_expand" : "common:surface_collapse")}
+            </MenuItem>
+            <MenuItem onClick={openInMain}>{t("common:surface_openInMain")}</MenuItem>
+          </ComposerPickerMenuPopup>
+        </Menu>
         <HeaderButton label={t("common:surface_close")} onClick={() => close(surface.id)}>
           <XIcon className="size-3.5" />
         </HeaderButton>
       </header>
       {/* Collapsed keeps the page mounted, so a chat stays live while it is a strip. */}
       <div
+        data-surface-body
         className="min-h-0 flex-1 overflow-hidden"
         hidden={surface.collapsed}
         style={{ zoom: surface.zoom }}
       >
-        <SurfaceContentView
-          surfaceId={surface.id}
-          content={surface.content}
-          onContentChange={(content) => update(surface.id, { content })}
-        />
+        <RouterProvider router={surfaceRouter} />
       </div>
     </div>
   );
@@ -428,12 +491,10 @@ function SurfaceFrame({
 
 function HeaderButton({
   label,
-  pressed,
   onClick,
   children,
 }: {
   readonly label: string;
-  readonly pressed?: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }) {
@@ -443,7 +504,6 @@ function HeaderButton({
       size="icon-xs"
       label={label}
       title={label}
-      aria-pressed={pressed}
       className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
       onClick={onClick}
     >
@@ -455,7 +515,6 @@ function HeaderButton({
 interface SwitcherOption {
   readonly key: string;
   readonly label: string;
-  readonly content: SurfaceContent;
 }
 
 interface SwitcherGroup {
@@ -464,32 +523,19 @@ interface SwitcherGroup {
   readonly options: readonly SwitcherOption[];
 }
 
-function contentKey(content: SurfaceContent): string {
-  switch (content.kind) {
-    case "thread":
-      return `thread:${content.threadId}`;
-    case "project":
-      return `project:${content.projectId}`;
-    case "mates":
-      return "page:mates";
-    default:
-      return `page:${content.kind}`;
-  }
-}
-
 /** The title is the switcher: type to find any chat, project or page (also ⌘K). */
 function SurfaceSwitcher({
   title,
-  current,
+  currentPath,
   open,
   onOpenChange,
   onPick,
 }: {
   readonly title: string;
-  readonly current: SurfaceContent;
+  readonly currentPath: string;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly onPick: (content: SurfaceContent) => void;
+  readonly onPick: (path: string) => void;
 }) {
   const { t } = useTranslation();
   const summaries = useStore((store) => store.sidebarThreadSummaryById);
@@ -498,10 +544,10 @@ function SurfaceSwitcher({
   const groups = useMemo<readonly SwitcherGroup[]>(() => {
     const needle = query.trim().toLocaleLowerCase();
     const matches = (label: string) => !needle || label.toLocaleLowerCase().includes(needle);
+    // Keys are the pages' paths, so picking one is navigating there.
     const page = (content: SurfaceContent, label: string): SwitcherOption => ({
-      key: contentKey(content),
+      key: surfacePath(content),
       label,
-      content,
     });
     const pages: SwitcherOption[] = [
       ...(MATES_ON ? [page({ kind: "mates", mateId: null }, t("common:surface_mates"))] : []),
@@ -511,19 +557,13 @@ function SurfaceSwitcher({
     const codeProjects: SwitcherOption[] = projects
       .filter((project) => project.kind === "project" && matches(project.name))
       .slice(0, needle ? SEARCH_RESULTS : SWITCHER_PROJECTS)
-      .map((project) => {
-        const content = { kind: "project", projectId: project.id } as const;
-        return { key: contentKey(content), label: project.name, content };
-      });
+      .map((project) => page({ kind: "project", projectId: project.id }, project.name));
     // Recent chats when idle; any chat that matches once the user types.
     const chats: SwitcherOption[] = Object.values(summaries)
       .filter((thread) => !thread.archivedAt && !thread.parentThreadId && matches(thread.title))
       .toSorted((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""))
       .slice(0, needle ? SEARCH_RESULTS : RECENT_CHATS)
-      .map((thread) => {
-        const content = { kind: "thread", threadId: thread.id } as const;
-        return { key: contentKey(content), label: thread.title, content };
-      });
+      .map((thread) => page({ kind: "thread", threadId: thread.id }, thread.title));
     return [
       {
         key: "pages",
@@ -539,8 +579,7 @@ function SurfaceSwitcher({
     ].filter((group) => group.options.length > 0);
   }, [projects, query, summaries, t]);
   const options = groups.flatMap((group) => group.options);
-  const byKey = new Map(options.map((option) => [option.key, option]));
-  const currentKey = contentKey(current);
+  const currentKey = currentPath;
   return (
     <Combobox
       items={options.map((option) => option.key)}
@@ -552,8 +591,7 @@ function SurfaceSwitcher({
         if (!next) setQuery("");
       }}
       onValueChange={(key: string | null) => {
-        const option = key ? byKey.get(key) : undefined;
-        if (option) onPick(option.content);
+        if (key) onPick(key);
         onOpenChange(false);
         setQuery("");
       }}

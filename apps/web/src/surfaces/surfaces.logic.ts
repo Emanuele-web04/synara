@@ -1,11 +1,11 @@
 // FILE: surfaces.logic.ts
-// Purpose: Surfaces' pure rules. A surface is a page shown in a window of its own: what it shows
-//          (a chat, Mates or one mate, Inbox, Tasks, a project), where its window sits, and how
-//          (collapsed to its header, zoom, above other apps). The saved list is read defensively,
-//          since it outlives versions of this code.
+// Purpose: Surfaces' pure rules. A surface is any page of the app (its path, the same routes the
+//          main window shows) in a window of its own: where that window sits, and how (collapsed
+//          to its header, zoom, above other apps). The saved list is read defensively, since it
+//          outlives versions of this code.
 // Layer: Web domain logic (no I/O)
 // Exports: Surface, SurfaceContent, SurfaceBounds, MAX_SURFACES, readSavedSurfaces, openSurface,
-//          stepSurfaceZoom, surfaceWindowFeatures, sameSurfaceContent, newSurfaceId,
+//          stepSurfaceZoom, surfaceWindowFeatures, surfacePath, newSurfaceId,
 //          surfaceContentForLocation
 
 export type SurfaceContent =
@@ -28,7 +28,8 @@ export interface SurfaceBounds {
 
 export interface Surface {
   readonly id: string;
-  readonly content: SurfaceContent;
+  /** The page it shows, as the main window's router would: "/inbox", "/<threadId>". */
+  readonly path: string;
   /** Null until the window has been placed once: the desktop app picks a spot. */
   readonly bounds: SurfaceBounds | null;
   readonly collapsed: boolean;
@@ -41,8 +42,11 @@ export const MAX_SURFACES = 8;
 
 export const SURFACE_ZOOM_STEPS = [0.67, 0.75, 0.85, 1, 1.1, 1.25, 1.5] as const;
 const DEFAULT_ZOOM = 1;
-const DEFAULT_SIZE = { width: 420, height: 640 } as const;
+// Wider than tall, so a popped page keeps the shape of a small screen.
+const DEFAULT_SIZE = { width: 800, height: 520 } as const;
+const MAX_PATH_LENGTH = 2000;
 const MAX_ID_LENGTH = 64;
+const CASCADE_OFFSET = 32;
 
 export function newSurfaceId(random: () => number = Math.random): string {
   return `s-${Math.floor(random() * 36 ** 8)
@@ -50,46 +54,51 @@ export function newSurfaceId(random: () => number = Math.random): string {
     .padStart(8, "0")}`;
 }
 
-export function sameSurfaceContent(left: SurfaceContent, right: SurfaceContent): boolean {
-  switch (left.kind) {
-    case "thread":
-      return right.kind === "thread" && right.threadId === left.threadId;
-    case "mates":
-      // One Mates window: switching mates happens inside it.
-      return right.kind === "mates";
-    case "project":
-      return right.kind === "project" && right.projectId === left.projectId;
-    default:
-      return right.kind === left.kind;
-  }
-}
-
 /**
- * Opens `content`: a surface already showing it is reused (the caller brings its window
- * forward), otherwise a new one joins the list unless the list is full.
+ * Opens `path`: a surface already showing it is reused (the caller brings its window forward),
+ * otherwise a new one joins the list unless the list is full.
  */
 export function openSurface(
   surfaces: readonly Surface[],
-  content: SurfaceContent,
+  path: string,
   id: string,
 ): { readonly surfaces: readonly Surface[]; readonly id: string | null } {
-  const existing = surfaces.find((surface) => sameSurfaceContent(surface.content, content));
+  const existing = surfaces.find((surface) => surface.path === path);
   if (existing) {
     return {
       surfaces: surfaces.map((surface) =>
-        surface === existing ? { ...surface, content, collapsed: false } : surface,
+        surface === existing ? { ...surface, collapsed: false } : surface,
       ),
       id: existing.id,
     };
   }
   if (surfaces.length >= MAX_SURFACES) return { surfaces, id: null };
+  // Cascade from the last window so a new one never hides it; the desktop app keeps it on screen.
+  const last = surfaces.at(-1)?.bounds;
+  const bounds = last ? { ...last, x: last.x + CASCADE_OFFSET, y: last.y + CASCADE_OFFSET } : null;
   return {
     surfaces: [
       ...surfaces,
-      { id, content, bounds: null, collapsed: false, zoom: DEFAULT_ZOOM, alwaysOnTop: true },
+      { id, path, bounds, collapsed: false, zoom: DEFAULT_ZOOM, alwaysOnTop: true },
     ],
     id,
   };
+}
+
+/** The path that shows `content` in the app's router. */
+export function surfacePath(content: SurfaceContent): string {
+  switch (content.kind) {
+    case "thread":
+      return `/${encodeURIComponent(content.threadId)}`;
+    case "mates":
+      return content.mateId ? `/mates?mate=${encodeURIComponent(content.mateId)}` : "/mates";
+    case "inbox":
+      return "/inbox";
+    case "tasks":
+      return "/tasks";
+    case "project":
+      return `/kanban/${encodeURIComponent(content.projectId)}`;
+  }
 }
 
 /** The next zoom step in `direction`; 0 resets. Off-step values snap to the nearest step. */
@@ -113,29 +122,8 @@ export function surfaceWindowFeatures(bounds: SurfaceBounds | null): string {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
-const isId = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0 && value.length <= 200;
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
-
-function readContent(value: unknown): SurfaceContent | null {
-  if (!isRecord(value)) return null;
-  switch (value.kind) {
-    case "thread":
-      return isId(value.threadId) ? { kind: "thread", threadId: value.threadId } : null;
-    case "mates":
-      return value.mateId === null || isId(value.mateId)
-        ? { kind: "mates", mateId: value.mateId }
-        : null;
-    case "inbox":
-    case "tasks":
-      return { kind: value.kind };
-    case "project":
-      return isId(value.projectId) ? { kind: "project", projectId: value.projectId } : null;
-    default:
-      return null;
-  }
-}
 
 function readBounds(value: unknown): SurfaceBounds | null {
   if (!isRecord(value)) return null;
@@ -158,13 +146,14 @@ export function readSavedSurfaces(value: unknown): Surface[] {
     if (!isRecord(entry) || typeof entry.id !== "string") continue;
     const { id } = entry;
     if (!/^[a-z0-9-]+$/.test(id) || id.length > MAX_ID_LENGTH || seen.has(id)) continue;
-    const content = readContent(entry.content);
-    if (!content) continue;
+    const path = entry.path;
+    if (typeof path !== "string" || !path.startsWith("/") || path.length > MAX_PATH_LENGTH)
+      continue;
     const zoom = isFiniteNumber(entry.zoom) ? entry.zoom : DEFAULT_ZOOM;
     seen.add(id);
     surfaces.push({
       id,
-      content,
+      path,
       bounds: readBounds(entry.bounds),
       collapsed: entry.collapsed === true,
       zoom: Math.min(Math.max(zoom, SURFACE_ZOOM_STEPS[0]), SURFACE_ZOOM_STEPS.at(-1)!),
@@ -201,7 +190,8 @@ export function surfaceContentForLocation(pathname: string, search: string): Sur
     case "mates":
       return { kind: "mates", mateId: new URLSearchParams(search).get("mate") || null };
     case "inbox":
-      return segments.length === 1 ? { kind: "inbox" } : null;
+      // The Inbox and its chat view (/inbox/chat) are one page.
+      return { kind: "inbox" };
     case "tasks":
       return segments.length === 1 ? { kind: "tasks" } : null;
     case "kanban":

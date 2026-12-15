@@ -95,6 +95,7 @@ import {
 } from "./ProviderModelPicker";
 import { resolveRuntimeModelDescriptor } from "./runtimeModelCapabilities";
 import { useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 
 export type ComposerModelSelectionOptions = {
   /** Provider options to commit together with the model (starred presets, row effort). */
@@ -550,12 +551,13 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     const row = rows[rowIndex];
     if (row) selectRow(row);
   });
+  const hostWindow = useHostWindow();
   useEffect(() => {
     if (!isMenuOpen) return;
     const listener = (event: KeyboardEvent) => onShortcutKeyDown(event);
-    window.addEventListener("keydown", listener, { capture: true });
-    return () => window.removeEventListener("keydown", listener, { capture: true });
-  }, [isMenuOpen]);
+    hostWindow.addEventListener("keydown", listener, { capture: true });
+    return () => hostWindow.removeEventListener("keydown", listener, { capture: true });
+  }, [hostWindow, isMenuOpen]);
 
   const shortcutModifierLabel = isMacNavigatorPlatform() ? "⌘" : "Ctrl ";
   const isTabLoading =

@@ -1391,6 +1391,8 @@ export interface DesktopBridge {
     prepare: (surfaceId: string, alwaysOnTop: boolean) => Promise<boolean>;
     /** Pins the surface's window above other apps, or lets it go behind them. */
     setAlwaysOnTop: (surfaceId: string, onTop: boolean) => Promise<void>;
+    /** Sets the window's height: collapsing to the header strip, or expanding back. */
+    setHeight: (surfaceId: string, height: number) => Promise<void>;
     /** Brings the main window forward (after the renderer routed it somewhere). */
     showMain: () => Promise<void>;
     /** A zoom shortcut pressed inside a surface's window, for that surface alone. */

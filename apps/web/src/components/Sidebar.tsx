@@ -84,7 +84,7 @@ import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
 import { popOutSurface } from "~/surfaces/surfaceStore";
-import { surfaceContentForLocation } from "~/surfaces/surfaces.logic";
+import { surfaceContentForLocation, surfacePath } from "~/surfaces/surfaces.logic";
 import {
   getActiveComposerSendThreadIds,
   subscribeComposerSends,
@@ -4200,7 +4200,7 @@ export default function Sidebar() {
         return;
       }
       if (clicked === "pop-out") {
-        popOutSurface({ kind: "thread", threadId });
+        popOutSurface(surfacePath({ kind: "thread", threadId }));
         return;
       }
       if (clicked === "rename") {
@@ -7859,10 +7859,13 @@ export default function Sidebar() {
     [chatWorkspaceRoot, homeDir, projects, spaces, studioWorkspaceRoot, voidSpace, t],
   );
   const popOutEnabled = appSettings.popOutWindows && Boolean(window.desktopBridge?.surfaces);
-  const popOutHere = useMemo(
-    () => (popOutEnabled ? surfaceContentForLocation(pathname, activeWorkspaceSearch) : null),
-    [activeWorkspaceSearch, pathname, popOutEnabled],
-  );
+  // Any page can pop out, except a draft: it has no saved chat yet for the window to show.
+  const popOutHere = useMemo(() => {
+    if (!popOutEnabled) return null;
+    const content = surfaceContentForLocation(pathname, activeWorkspaceSearch);
+    if (content?.kind === "thread" && !(content.threadId in sidebarThreadSummaryById)) return null;
+    return `${pathname}${activeWorkspaceSearch}`;
+  }, [activeWorkspaceSearch, pathname, popOutEnabled, sidebarThreadSummaryById]);
   const searchPaletteActions = useMemo<SidebarSearchAction[]>(
     () => [
       ...(popOutHere
@@ -7889,7 +7892,7 @@ export default function Sidebar() {
             description: t("common:surface_popOutPageDescription"),
             keywords: ["pop", "out", "window", "float", "detach", content.kind],
             requiresQuery: true,
-            run: () => popOutSurface(content),
+            run: () => popOutSurface(surfacePath(content)),
           }))
         : []),
       {

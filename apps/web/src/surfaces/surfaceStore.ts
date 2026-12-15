@@ -9,13 +9,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { executionStorage } from "~/lib/hosts/executionStorage";
 
-import {
-  newSurfaceId,
-  openSurface,
-  readSavedSurfaces,
-  type Surface,
-  type SurfaceContent,
-} from "./surfaces.logic";
+import { newSurfaceId, openSurface, readSavedSurfaces, type Surface } from "./surfaces.logic";
 
 const SURFACES_STORAGE_KEY = "synara:surfaces:v1";
 
@@ -23,7 +17,7 @@ interface SurfaceStore {
   readonly surfaces: readonly Surface[];
   /** Bumped when a surface is asked to come forward (it may already be open). */
   readonly focusRequest: { readonly id: string; readonly at: number } | null;
-  open(content: SurfaceContent): string | null;
+  open(path: string): string | null;
   update(id: string, patch: Partial<Omit<Surface, "id">>): void;
   close(id: string): void;
 }
@@ -33,8 +27,8 @@ export const useSurfaceStore = create<SurfaceStore>()(
     (set, get) => ({
       surfaces: [],
       focusRequest: null,
-      open: (content) => {
-        const result = openSurface(get().surfaces, content, newSurfaceId());
+      open: (path) => {
+        const result = openSurface(get().surfaces, path, newSurfaceId());
         set({
           surfaces: result.surfaces,
           focusRequest: result.id ? { id: result.id, at: Date.now() } : get().focusRequest,
@@ -63,7 +57,7 @@ export const useSurfaceStore = create<SurfaceStore>()(
   ),
 );
 
-/** Shows `content` in a window of its own (or brings forward the one already showing it). */
-export function popOutSurface(content: SurfaceContent): void {
-  useSurfaceStore.getState().open(content);
+/** Shows the page at `path` in a window of its own (or brings forward the one showing it). */
+export function popOutSurface(path: string): void {
+  useSurfaceStore.getState().open(path);
 }

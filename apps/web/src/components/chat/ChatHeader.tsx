@@ -29,7 +29,6 @@ import {
   TerminalIcon,
   WorkflowIcon,
   XIcon,
-  ArrowUpRightIcon,
   GitBranchIcon,
 } from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
@@ -51,7 +50,6 @@ import { SidebarHeaderNavigationControls } from "../SidebarHeaderNavigationContr
 import ProjectScriptsControl, { type NewProjectScriptInput } from "../ProjectScriptsControl";
 import { Toggle } from "../ui/toggle";
 import { useAppSettings } from "../../appSettings";
-import { popOutSurface } from "../../surfaces/surfaceStore";
 import { useStore } from "../../store";
 import { createSidebarDisplayThreadsSelector } from "../../storeSelectors";
 import { sortThreadsForSidebar } from "../Sidebar.logic";
@@ -907,7 +905,6 @@ export function ChatHeader({
             {rightPanelToggleControl}
           </>
         )}
-        <PopOutThreadButton threadId={activeThreadId} />
         {isSplitPane && onCloseThreadPane ? (
           <Tooltip>
             <TooltipTrigger
@@ -931,31 +928,5 @@ export function ChatHeader({
         ) : null}
       </div>
     </div>
-  );
-}
-
-/** Pops this chat out into a window of its own (Beta setting, desktop only). */
-function PopOutThreadButton({ threadId }: { readonly threadId: ThreadId }) {
-  const { t } = useTranslation();
-  const { settings } = useAppSettings();
-  // A draft has no saved chat yet for the window to show.
-  const saved = useStore((store) => threadId in store.sidebarThreadSummaryById);
-  if (!settings.popOutWindows || !window.desktopBridge?.surfaces || !saved) return null;
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <ChatHeaderIconButton
-            type="button"
-            tone="surface"
-            label={t("common:surface_popOutThread")}
-            onClick={() => popOutSurface({ kind: "thread", threadId })}
-          >
-            <ArrowUpRightIcon className="size-4" />
-          </ChatHeaderIconButton>
-        }
-      />
-      <TooltipPopup side="bottom">{t("common:surface_popOutThread")}</TooltipPopup>
-    </Tooltip>
   );
 }

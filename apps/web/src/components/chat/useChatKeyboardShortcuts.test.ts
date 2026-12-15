@@ -126,6 +126,8 @@ vi.stubGlobal("localStorage", {
 
 // Quiet heavy deps the hook imports but this suite does not exercise.
 vi.mock("~/lib/starredModels", () => ({ readStarredModelSlugs: () => [] }));
+// The hook listens on the window it renders in; here, the stubbed global one.
+vi.mock("~/lib/hostWindow", () => ({ useHostWindow: () => globalThis.window }));
 vi.mock("../../env", () => ({ isElectron: true }));
 vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("~/projectScripts", () => ({ projectScriptIdFromCommand: () => null }));

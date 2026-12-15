@@ -84,6 +84,7 @@ import type { SidebarResizableOptions } from "~/components/ui/sidebar";
 import { cn, getNavigatorPlatform } from "~/lib/utils";
 import { t } from "~/i18n";
 import { useMateProjectIds, withoutMateHubs } from "~/mates/mateHubs";
+import { useInsideSurface } from "~/lib/hostWindow";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
@@ -626,7 +627,22 @@ function ChatRouteGlobalShortcuts() {
   );
 }
 
+/** In a pop-out window the page fills it: no rail, panel or main-window shortcuts. */
 function ChatRouteLayout() {
+  return useInsideSurface() ? <SurfaceChatLayout /> : <MainWindowChatLayout />;
+}
+
+function SurfaceChatLayout() {
+  return (
+    <ChatShell open={false}>
+      <div className="relative flex h-svh min-h-0 min-w-0 flex-1">
+        <Outlet />
+      </div>
+    </ChatShell>
+  );
+}
+
+function MainWindowChatLayout() {
   const workspaceSidebarControls = useWorkspaceSidebarControls();
   const isEditorView = useLocation({
     select: (location) => (location.search as { view?: unknown }).view === "editor",

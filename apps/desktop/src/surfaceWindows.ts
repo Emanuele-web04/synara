@@ -11,6 +11,7 @@ import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 import {
   SURFACE_COLLAPSED_HEIGHT,
   SURFACE_MIN_WIDTH,
+  isSurfaceId,
   surfaceIdFromFrameName,
 } from "@synara/shared/surfaces";
 
@@ -114,7 +115,7 @@ export class SurfaceWindows implements ChildWindowKind {
 
   /** The renderer registers a surface before opening its window; only registered names open. */
   prepare(surfaceId: string, alwaysOnTop: boolean): boolean {
-    if (surfaceIdFromFrameName(`synara-surface:${surfaceId}`) !== surfaceId) return false;
+    if (!isSurfaceId(surfaceId)) return false;
     if (!this.#allowed.has(surfaceId) && this.#allowed.size >= MAX_SURFACE_WINDOWS) return false;
     this.#allowed.set(surfaceId, { alwaysOnTop });
     return true;
@@ -161,14 +162,14 @@ export class SurfaceWindows implements ChildWindowKind {
       event.preventDefault();
       this.#onZoom(id, action);
     });
-    window.on("close", () => {
-      if (!this.#closingAll && !this.#appLeaving() && this.#windows.get(id) === window) {
-        this.#allowed.delete(id);
-        this.#onGone(id, "closed");
-      }
-    });
+    // "closed" fires however the window went (⌘W, the window menu, its page closing itself). A
+    // window replaced, reloaded or closed with the rest is no longer this id's by then.
     window.once("closed", () => {
-      if (this.#windows.get(id) === window) this.#windows.delete(id);
+      if (this.#windows.get(id) !== window) return;
+      this.#windows.delete(id);
+      if (this.#closingAll || this.#appLeaving()) return;
+      this.#allowed.delete(id);
+      this.#onGone(id, "closed");
     });
   }
 
@@ -192,6 +193,15 @@ export class SurfaceWindows implements ChildWindowKind {
       visibleOnFullScreen: onTop,
       skipTransformProcessType: true,
     });
+  }
+
+  /** Sets the window's height (collapse to the header strip, or back): a page's own
+   *  window.resizeTo stops at Chromium's 100 px floor. */
+  setHeight(surfaceId: string, height: number): void {
+    const window = this.#windows.get(surfaceId);
+    if (!window || window.isDestroyed() || !Number.isFinite(height)) return;
+    const [width = SURFACE_MIN_WIDTH] = window.getSize();
+    window.setSize(width, Math.max(SURFACE_COLLAPSED_HEIGHT, Math.round(height)));
   }
 
   /** The renderer that drew them reloaded, died or closed: their documents are gone, so are

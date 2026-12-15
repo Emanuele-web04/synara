@@ -5,6 +5,7 @@ import { isEditableEventTarget } from "../lib/editableEventTarget";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { resolveShortcutCommand } from "../keybindings";
 import type { DiffChangeNavigationDirection } from "../components/DiffPanel.logic";
+import { useHostWindow } from "~/lib/hostWindow";
 
 function isDisplayed(element: HTMLElement): boolean {
   return typeof element.checkVisibility === "function"
@@ -28,6 +29,7 @@ export function useDiffChangeNavigationShortcuts({
   surfaceRef: RefObject<HTMLElement | null>;
   onNavigate: (direction: DiffChangeNavigationDirection) => void;
 }): void {
+  const hostWindow = useHostWindow();
   useEffect(() => {
     if (!enabled) return;
     const handler = (event: globalThis.KeyboardEvent) => {
@@ -42,7 +44,7 @@ export function useDiffChangeNavigationShortcuts({
       event.stopPropagation();
       onNavigate(command === "diff.change.next" ? "next" : "previous");
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [enabled, keybindings, onNavigate, surfaceRef]);
+    hostWindow.addEventListener("keydown", handler);
+    return () => hostWindow.removeEventListener("keydown", handler);
+  }, [hostWindow, enabled, keybindings, onNavigate, surfaceRef]);
 }

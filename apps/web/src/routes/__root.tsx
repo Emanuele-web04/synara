@@ -274,6 +274,7 @@ import { createDesktopProjectRecoveryAttemptGate } from "./-desktopProjectRecove
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
 import { runThenSettle } from "~/lib/settle";
+import { useInsideSurface } from "~/lib/hostWindow";
 
 const SHELL_SNAPSHOT_BOOTSTRAP_FALLBACK_DELAY_MS = 1_500;
 const THREAD_DETAIL_CATCHUP_INTERVAL_MS = 1_500;
@@ -355,7 +356,15 @@ export const Route = createRootRouteWithContext<{
   }),
 });
 
+/**
+ * A pop-out window (a surface) renders this route tree on a router of its own inside the main
+ * window's React tree: the app-wide work below already runs there, so it shows the page only.
+ */
 function RootRouteView() {
+  return useInsideSurface() ? <Outlet /> : <MainWindowRootView />;
+}
+
+function MainWindowRootView() {
   const { t } = useTranslation();
 
   useAppTypography();

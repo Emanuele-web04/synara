@@ -84,6 +84,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "thread.archive",
   "thread.snooze",
   "thread.markUnread",
+  "view.popOut",
   "chat.visible.next",
   "chat.visible.previous",
   "chat.attention.next",

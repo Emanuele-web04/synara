@@ -13,6 +13,7 @@ import { Kbd } from "../ui/kbd";
 import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "./composerPickerStyles";
 import { useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 
 /** Key hint chip in the card footer, sized to the hint text beside it. */
 const HINT_KBD_CLASS_NAME = "h-4 min-w-4 rounded-[4px] px-1 text-ui-xs font-normal leading-none";
@@ -128,12 +129,13 @@ export function UserInputQuestionForm({
 
   // Blocking composer prompts keep global shortcuts. Inline forms only respond
   // to keys inside themselves, so multiple open questions cannot answer each other.
+  const hostWindow = useHostWindow();
   useEffect(() => {
     if (keyboardShortcuts !== "global" || !activeQuestion || isResponding) return;
     const handler = (event: KeyboardEvent) => handleEffectShortcut(event);
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [activeQuestion, isResponding, keyboardShortcuts]);
+    hostWindow.document.addEventListener("keydown", handler);
+    return () => hostWindow.document.removeEventListener("keydown", handler);
+  }, [hostWindow, activeQuestion, isResponding, keyboardShortcuts]);
 
   if (!activeQuestion) {
     return null;
