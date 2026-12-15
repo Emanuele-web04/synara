@@ -9374,11 +9374,22 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     // can be steered; with no live turn (or only a synthetic one wrapping
     // background agent output) the message dispatches as a normal turn.
     const steerTurn: ClaudeAdapterShape["steerTurn"] = (input, options) => {
-      if (isClaudeCompactionCommand(input.input)) return sendTurn(input, options);
+      if (options?.expectedTurnId === undefined && isClaudeCompactionCommand(input.input))
+        return sendTurn(input, options);
       return withPendingDispatch(input, () =>
         Effect.gen(function* () {
           const context = yield* requireSession(input.threadId);
           const liveTurnState = context.turnState;
+          if (
+            options?.expectedTurnId !== undefined &&
+            (liveTurnState?.turnId !== options.expectedTurnId || liveTurnState.synthetic === true)
+          ) {
+            return yield* new ProviderAdapterValidationError({
+              provider: PROVIDER,
+              operation: "turn/steer.stale",
+              issue: "The requested steering turn has already ended or changed.",
+            });
+          }
           if (liveTurnState === undefined || liveTurnState.synthetic === true) {
             return yield* sendTurn(input);
           }

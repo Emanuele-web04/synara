@@ -62,6 +62,7 @@ import { computerActivationMetadata } from "../computer/computerActivation.ts";
 import {
   NATIVE_REVIEW_ATTACHMENTS_UNSUPPORTED,
   OrchestrationCommandInvariantError,
+  STEER_TARGET_TURN_NOT_RUNNING,
   threadModelSelectionChangedDetail,
 } from "./Errors.ts";
 import { projectEvent } from "./projector.ts";
@@ -709,9 +710,13 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
   readModel,
   workspacePaths,
   backgroundTaskThreadIds,
+  readLiveSteerTurn,
 }: {
   readonly command: OrchestrationCommand;
   readonly backgroundTaskThreadIds?: ReadonlySet<ThreadId> | undefined;
+  readonly readLiveSteerTurn?:
+    | ((ownerThreadId: ThreadId) => Effect.Effect<TurnId | undefined>)
+    | undefined;
   readonly readModel: OrchestrationReadModel;
   /** Reserved container roots; when provided, space assignment rejects legacy chat containers. */
   readonly workspacePaths?: SpaceAssignmentWorkspacePaths | undefined;
@@ -2566,6 +2571,29 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
               : `Subagent '${targetThread.id}' is no longer running.`,
         });
       }
+      if (dispatchMode === "steer" && command.expectedActiveTurnId !== undefined) {
+        if (command.reviewTarget !== undefined) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: "A review cannot steer an existing turn.",
+          });
+        }
+        const projectedTurnId = isThreadRunning ? targetThread.session?.activeTurnId : undefined;
+        // The serialized projection can lag the provider's terminal event.
+        const liveTurnId =
+          readLiveSteerTurn && projectedTurnId === command.expectedActiveTurnId
+            ? yield* readLiveSteerTurn(targetThread.parentThreadId ?? targetThread.id)
+            : projectedTurnId;
+        if (
+          projectedTurnId !== command.expectedActiveTurnId ||
+          liveTurnId !== command.expectedActiveTurnId
+        ) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: STEER_TARGET_TURN_NOT_RUNNING,
+          });
+        }
+      }
       // Subagent threads never queue: their messages steer the running child task
       // through the parent session, so deferring until the turn settles would
       // deliver the message only after the subagent already finished.
@@ -2643,6 +2671,9 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         ...computerActivationMetadata({ ...command, userMessageText: command.message.text }),
         assistantDeliveryMode: command.assistantDeliveryMode ?? DEFAULT_ASSISTANT_DELIVERY_MODE,
         dispatchMode,
+        ...(dispatchMode === "steer" && command.expectedActiveTurnId !== undefined
+          ? { expectedActiveTurnId: command.expectedActiveTurnId }
+          : {}),
         dispatchOrigin: command.dispatchOrigin ?? "user",
         runtimeMode,
         interactionMode,
