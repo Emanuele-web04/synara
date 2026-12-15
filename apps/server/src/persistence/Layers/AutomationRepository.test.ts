@@ -2182,11 +2182,13 @@ layer("AutomationRepository", (it) => {
       });
 
       // Cancelling an already-succeeded run is a no-op, not a clobber of its outcome.
-      const cancelled = yield* repository.cancelRun({
+      const { run: cancelled, transitioned } = yield* repository.cancelRun({
+        result: null,
         runId: AutomationRunId.makeUnsafe("run-cancel-done"),
         now: "2026-06-16T10:05:00.000Z",
       });
 
+      assert.isFalse(transitioned);
       assert.strictEqual(cancelled.status, "succeeded");
       assert.strictEqual(cancelled.finishedAt, "2026-06-16T10:01:00.000Z");
     }),
@@ -2292,7 +2294,10 @@ layer("AutomationRepository", (it) => {
           repository
             .markRunFailed({ id, error: "boom", finishedAt: at })
             .pipe(Effect.map((result) => result.run)),
-        cancelled: (id) => repository.cancelRun({ runId: id, now: at }),
+        cancelled: (id) =>
+          repository
+            .cancelRun({ runId: id, now: at, result: null })
+            .pipe(Effect.map(({ run }) => run)),
         interrupted: (id) => repository.markRunInterrupted({ id, turnId: null, finishedAt: at }),
         skipped: (id) => repository.markRunSkipped({ id, reason: "missed", finishedAt: at }),
       } satisfies Partial<

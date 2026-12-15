@@ -544,6 +544,31 @@ describe("decider thread goal timing", () => {
     expect(achievements?.[19]?.goal).toBe("Objective 20");
   });
 
+  it("leaves the chat goal alone when an automation stops its own turn", async () => {
+    const now = new Date().toISOString();
+    const model = await createThreadReadModel(now);
+    const goal = await decideGoalUpdate(model, {
+      commandId: "cmd-goal-before-automation",
+      goal: "Keep working",
+    });
+    const result = await Effect.runPromise(
+      decideOrchestrationCommand({
+        command: {
+          type: "thread.turn.interrupt",
+          commandId: CommandId.makeUnsafe("automation:exact-turn-stop:run-1"),
+          threadId: THREAD_ID,
+          turnId: TurnId.makeUnsafe("owned-turn"),
+          createdAt: now,
+        },
+        readModel: await applyEvent(model, goal, 3),
+      }),
+    );
+    expect(result).toMatchObject({
+      type: "thread.turn-interrupt-requested",
+      payload: { turnId: "owned-turn" },
+    });
+  });
+
   it("pauses an active goal atomically before interrupting its turn", async () => {
     const now = new Date().toISOString();
     let readModel = await createThreadReadModel(now);

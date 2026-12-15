@@ -758,15 +758,18 @@ const makeAutomationRepository = Effect.gen(function* () {
       `,
   });
 
-  const cancelRunRow = SqlSchema.void({
+  const cancelRunRow = SqlSchema.findAll({
     Request: Schema.Struct({
       id: GetAutomationRunInput.fields.id,
       now: Schema.String,
+      result: MarkAutomationRunResultInput.fields.result,
     }),
-    execute: ({ id, now }) =>
+    Result: Schema.Struct({ id: AutomationRun.fields.id }),
+    execute: ({ id, now, result }) =>
       sql`
         UPDATE automation_runs
         SET status = 'cancelled',
+            result_json = ${result === null ? null : JSON.stringify(result)},
             finished_at = ${now},
             updated_at = ${now},
             deferred_until = NULL,
@@ -774,6 +777,7 @@ const makeAutomationRepository = Effect.gen(function* () {
             claimed_by = NULL
         WHERE run_id = ${id}
           AND status IN ('pending', 'claimed', 'running', 'waiting-for-approval')
+        RETURNING run_id AS "id"
       `,
   });
 
@@ -1877,11 +1881,16 @@ const makeAutomationRepository = Effect.gen(function* () {
       ),
     );
 
-  const cancelRun: AutomationRepositoryShape["cancelRun"] = ({ runId, now }) =>
-    cancelRunRow({ id: runId, now }).pipe(
-      Effect.mapError(toPersistenceSqlError("AutomationRepository.cancelRun:update")),
-      Effect.flatMap(() => requireRunById(runId, "AutomationRepository.cancelRun")),
-    );
+  const cancelRun: AutomationRepositoryShape["cancelRun"] = ({ runId, now, result }) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* cancelRunRow({ id: runId, now, result });
+          const run = yield* requireRunById(runId, "AutomationRepository.cancelRun");
+          return { run, transitioned: rows.length > 0 };
+        }),
+      )
+      .pipe(Effect.mapError(toPersistenceSqlError("AutomationRepository.cancelRun:update")));
 
   const getRunByThreadId: AutomationRepositoryShape["getRunByThreadId"] = (input) =>
     getRunRowByThread(input).pipe(

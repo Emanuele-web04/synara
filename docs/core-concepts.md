@@ -432,7 +432,8 @@ when you come back to it.
 The transcript shows **Starting** with the provider name for a first connection and
 **Reconnecting to** with the provider name when resuming a conversation. If an automation
 reaches its consecutive failure limit, the run history records why it stopped. The chat
-also shows the stop notice when finished work is collapsed.
+also shows the stop notice when finished work is collapsed. If a manual turn takes over
+the conversation, cancelling the automation leaves that turn running.
 
 If a connection drops while sending, Synara shows **Checking message delivery…** while it checks the original
 command's durable receipt. An accepted message is retained without resending it to the provider.

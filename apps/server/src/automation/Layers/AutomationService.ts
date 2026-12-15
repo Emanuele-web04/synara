@@ -60,7 +60,10 @@ import {
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { providerDisabledSettingsMessage } from "../../provider/enabledProviderAdapter.ts";
-import { threadHasInFlightTurn } from "../../orchestration/commandInvariants.ts";
+import {
+  AUTOMATION_TURN_STOP_COMMAND_PREFIX,
+  threadHasInFlightTurn,
+} from "../../orchestration/commandInvariants.ts";
 import { isServerMatesEnabled } from "../../mates/matesGate.ts";
 import {
   AutomationRepository,
@@ -265,10 +268,6 @@ function makeAutomationId(): AutomationId {
 
 function makeAutomationRunId(): AutomationRunId {
   return AutomationRunId.makeUnsafe(`automation-run:${randomUUID()}`);
-}
-
-function makeAutomationCommandId(runId: AutomationRunId, suffix: string): CommandId {
-  return CommandId.makeUnsafe(`automation:${runId}:${suffix}`);
 }
 
 function deriveAutomationRunIds(runId: AutomationRunId) {
@@ -680,8 +679,13 @@ function hasExceededMaxRuntime(
   );
 }
 
-function runUsesExistingThread(run: AutomationRun): boolean {
-  return run.threadCreateCommandId === null;
+// A human can take over even a freshly created automation chat. Prefer a
+// durable message/turn match over the fact that the run created the thread.
+function runCanUseLatestTurn(run: AutomationRun, shell: OrchestrationThreadShell): boolean {
+  const latest = shell.latestTurn;
+  if (latest && run.turnId && latest.turnId !== run.turnId) return false;
+  if (latest?.pendingMessageId) return latest.pendingMessageId === run.messageId;
+  return run.threadCreateCommandId !== null;
 }
 
 function definitionReachedMaxIterations(definition: AutomationDefinition): boolean {
@@ -1296,7 +1300,7 @@ export const AutomationServiceLive = Layer.effect(
       ProjectionTurn | OrchestrationThreadShell["latestTurn"] | null,
       AutomationServiceError
     > => {
-      if (!runUsesExistingThread(run)) {
+      if (runCanUseLatestTurn(run, shell)) {
         return Effect.succeed(shell.latestTurn);
       }
       if (!run.threadId || !run.messageId) {
@@ -1328,7 +1332,7 @@ export const AutomationServiceLive = Layer.effect(
       shell: OrchestrationThreadShell,
       turn: ProjectionTurn | OrchestrationThreadShell["latestTurn"] | null,
     ) =>
-      !runUsesExistingThread(run) ||
+      runCanUseLatestTurn(run, shell) ||
       (turn?.turnId !== null &&
         turn?.turnId !== undefined &&
         shell.latestTurn?.turnId === turn.turnId);
@@ -2507,7 +2511,6 @@ export const AutomationServiceLive = Layer.effect(
       status: AutomationRunStatus,
       now: string,
       summary?: string | null,
-      interruptBeforePublish = false,
     ) =>
       automationRepository
         .markRunResult({
@@ -2521,9 +2524,6 @@ export const AutomationServiceLive = Layer.effect(
         })
         .pipe(
           Effect.mapError(toServiceError("Failed to update automation run result.")),
-          Effect.tap((updated) =>
-            interruptBeforePublish ? interruptRunBestEffort(updated, now) : Effect.void,
-          ),
           Effect.tap((updated) => publish({ type: "run-upserted", run: updated })),
         );
 
@@ -2631,7 +2631,7 @@ export const AutomationServiceLive = Layer.effect(
           // the run terminal. Detect the supersession (a strictly newer turn owns the
           // thread) and close the run out as interrupted instead of looping here.
           if (
-            runUsesExistingThread(run) &&
+            !runCanUseLatestTurn(run, shell) &&
             turn !== null &&
             turn.turnId !== null &&
             shell.latestTurn !== null &&
@@ -3337,47 +3337,61 @@ export const AutomationServiceLive = Layer.effect(
         return { definition };
       });
 
-    const interruptRunBestEffort = (run: AutomationRun, now: string) => {
-      if (!run.threadId) {
-        return Effect.void;
-      }
-      return orchestrationEngine
-        .dispatch({
+    const interruptRunBestEffort = (run: AutomationRun, now: string) =>
+      Effect.gen(function* () {
+        if (!run.threadId || !run.startedAt) return;
+        const shell = yield* projectionSnapshotQuery.getThreadShellById(run.threadId);
+        let turnId = run.turnId;
+        if (Option.isSome(shell) && shell.value.latestTurn) {
+          // A queued check-in can sit behind a manual turn. A newer manual turn
+          // can also take over between this lookup and provider delivery.
+          const latest = shell.value.latestTurn;
+          if (latest.state !== "running") return;
+          const turn = yield* resolveRunTurn(run, shell.value);
+          if (!turn?.turnId || turn.state !== "running" || turn.turnId !== latest.turnId) return;
+          turnId = turn.turnId;
+        } else if (run.threadCreateCommandId === null) {
+          // Only a run that just created its own thread may need to stop a
+          // first send before the thread has a projected turn.
+          return;
+        }
+        yield* orchestrationEngine.dispatch({
           type: "thread.turn.interrupt",
-          commandId: makeAutomationCommandId(run.id, "interrupt"),
-          threadId: run.threadId,
-          ...(run.turnId ? { turnId: run.turnId } : {}),
-          createdAt: now,
-        })
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("automation run interrupt failed", {
-              runId: run.id,
-              threadId: run.threadId,
-              error: errorMessage(error),
-            }),
+          commandId: CommandId.makeUnsafe(
+            turnId
+              ? `${AUTOMATION_TURN_STOP_COMMAND_PREFIX}${run.id}`
+              : `automation:${run.id}:interrupt`,
           ),
-          Effect.asVoid,
-        );
-    };
+          threadId: run.threadId,
+          ...(turnId ? { turnId } : {}),
+          createdAt: now,
+        });
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("automation run interrupt failed", {
+            runId: run.id,
+            threadId: run.threadId,
+            error: errorMessage(error),
+          }),
+        ),
+      );
 
     const cancelRunById = (input: { readonly runId: AutomationRunId }) =>
       Effect.gen(function* () {
         const now = isoNow();
-        const run = yield* automationRepository
-          .cancelRun({ ...input, now })
+        const { run, transitioned } = yield* automationRepository
+          .cancelRun({
+            ...input,
+            now,
+            result: resultForRunStatus("cancelled", {
+              now,
+              summary: "Automation run was cancelled.",
+            }),
+          })
           .pipe(Effect.mapError(toServiceError("Failed to cancel automation run.")));
-        if (run.status !== "cancelled") {
-          yield* publish({ type: "run-upserted", run });
-          return run;
-        }
-        return yield* publishRunResult(
-          run,
-          "cancelled",
-          now,
-          "Automation run was cancelled.",
-          true,
-        );
+        if (transitioned) yield* interruptRunBestEffort(run, now);
+        yield* publish({ type: "run-upserted", run });
+        return run;
       });
 
     const deleteAutomation: AutomationServiceShape["delete"] = (input) =>

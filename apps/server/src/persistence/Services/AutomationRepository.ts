@@ -491,8 +491,14 @@ export interface AutomationRepositoryShape {
     input: MarkAutomationRunWaitingForApprovalInput,
   ) => Effect.Effect<AutomationRun, AutomationRepositoryError>;
   readonly cancelRun: (
-    input: AutomationCancelRunInput & { readonly now: string },
-  ) => Effect.Effect<AutomationRun, AutomationRepositoryError>;
+    input: AutomationCancelRunInput & {
+      readonly now: string;
+      readonly result: AutomationRunResult | null;
+    },
+  ) => Effect.Effect<
+    { readonly run: AutomationRun; readonly transitioned: boolean },
+    AutomationRepositoryError
+  >;
   /** Returns the newest active run for a thread; terminal history rows are intentionally ignored. */
   readonly getRunByThreadId: (
     input: GetAutomationRunByThreadInput,

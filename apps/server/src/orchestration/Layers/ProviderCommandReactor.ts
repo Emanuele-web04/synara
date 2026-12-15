@@ -88,7 +88,7 @@ import { assessClaudeCache } from "@synara/shared/claudeCache";
 import { claudeCacheForModel } from "../../provider/claudeCacheObservation.ts";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import { gatewayWakeOperationId } from "../../agentGateway/gatewayWake.ts";
-import { MATE_DELEGATION_STOP_COMMAND_PREFIX } from "../commandInvariants.ts";
+import { isExactTurnStopCommand } from "../commandInvariants.ts";
 import { resolveExecutionWorkingDirectory, resolveWslWorkspace } from "@synara/shared/wslBridge";
 import {
   formatProviderDeliveryBlockDetail,
@@ -7742,7 +7742,7 @@ const make = Effect.gen(function* () {
     readonly preserveQueuedWork?: boolean;
     readonly threadId: ThreadId;
     readonly turnId?: TurnId | undefined;
-    readonly turnTarget?: "explicit" | "delegation";
+    readonly turnTarget?: "explicit" | "owned";
     readonly createdAt: string;
     readonly intentionalQuit?: boolean;
     readonly requestedBy?: "user" | "agent" | "system";
@@ -7755,8 +7755,7 @@ const make = Effect.gen(function* () {
       return;
     }
     const observedRuntime = yield* readRuntimeStopTarget(input);
-    const exactOwnerTurn =
-      input.turnTarget === "delegation" && providerThread?.id === input.threadId;
+    const exactOwnerTurn = input.turnTarget === "owned" && providerThread?.id === input.threadId;
     const observedTurnId = observedRuntime.session?.activeTurnId;
     if (exactOwnerTurn && observedTurnId !== undefined && observedTurnId !== input.turnId) return;
     if (
@@ -7965,7 +7964,7 @@ const make = Effect.gen(function* () {
       });
 
     if (!providerThread || !providerThread.session || providerThread.session.status === "stopped") {
-      if (input.turnTarget === "delegation") return;
+      if (input.turnTarget === "owned") return;
       if (
         input.intentionalQuit &&
         providerThread?.session?.status === "stopped" &&
@@ -8200,13 +8199,11 @@ const make = Effect.gen(function* () {
       cause?.eventId === event.causationEventId &&
       cause?.type === "thread.turn-queued" &&
       cause.payload.dispatchMode === "steer";
-    const exactMateTurn =
-      event.payload.turnId !== undefined &&
-      event.commandId?.startsWith(MATE_DELEGATION_STOP_COMMAND_PREFIX) === true;
+    const exactTurn = event.payload.turnId !== undefined && isExactTurnStopCommand(event.commandId);
     yield* interruptProviderTurn({
       controlRequestId: turnStartKeyForEvent(event),
-      preserveQueuedWork: preservesQueuedSteer || exactMateTurn,
-      ...(exactMateTurn ? { turnTarget: "delegation" as const } : {}),
+      preserveQueuedWork: preservesQueuedSteer || exactTurn,
+      ...(exactTurn ? { turnTarget: "owned" as const } : {}),
       threadId: event.payload.threadId,
       turnId: event.payload.turnId,
       createdAt: event.payload.createdAt,

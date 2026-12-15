@@ -1849,6 +1849,7 @@ layer("AutomationService", (it) => {
           if (run) {
             yield* repository
               .cancelRun({
+                result: null,
                 runId: run.id,
                 now: "2026-06-16T10:00:30.000Z",
               })
@@ -1931,6 +1932,7 @@ layer("AutomationService", (it) => {
           if (run) {
             yield* repository
               .cancelRun({
+                result: null,
                 runId: run.id,
                 now: "2026-06-16T10:00:30.000Z",
               })
@@ -2956,6 +2958,49 @@ layer("AutomationService", (it) => {
     }),
   );
 
+  it.effect("targets the active heartbeat turn when cancelling a shared chat run", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const projectionTurns = yield* ProjectionTurnRepository;
+      const targetThreadId = ThreadId.makeUnsafe("heartbeat-cancel-owned");
+      const turnId = TurnId.makeUnsafe("heartbeat-cancel-turn");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      const created = yield* service.create({
+        ...createInput("local"),
+        mode: "heartbeat",
+        targetThreadId,
+      });
+      const { run } = yield* service.runNow({ automationId: created.id });
+      yield* projectionTurns.upsertByTurnId({
+        threadId: targetThreadId,
+        turnId,
+        pendingMessageId: run.messageId,
+        sourceProposedPlanThreadId: null,
+        sourceProposedPlanId: null,
+        assistantMessageId: null,
+        state: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointTurnCount: null,
+        checkpointRef: null,
+        checkpointStatus: null,
+        checkpointFiles: [],
+      });
+      threadShell = Option.some(
+        makeThreadShell({ id: targetThreadId, latestTurn: makeLatestTurn("running", turnId) }),
+      );
+      yield* service.cancelRun({ runId: run.id });
+      const stop = dispatchedCommands.find((command) => command.type === "thread.turn.interrupt");
+      assert.strictEqual(stop?.turnId, turnId);
+      assert.strictEqual(
+        stop?.commandId,
+        CommandId.makeUnsafe(`automation:exact-turn-stop:${run.id}`),
+      );
+    }),
+  );
+
   it.effect("interrupts a heartbeat run superseded by a strictly newer foreign turn", () =>
     Effect.gen(function* () {
       resetHarness();
@@ -3074,6 +3119,10 @@ layer("AutomationService", (it) => {
       assert.strictEqual(
         (yield* service.list({ projectId })).runs.find((entry) => entry.id === run.id)?.status,
         "running",
+      );
+      yield* service.cancelRun({ runId: run.id });
+      assert.isFalse(
+        dispatchedCommands.some((command) => command.type === "thread.turn.interrupt"),
       );
     }),
   );
@@ -6911,6 +6960,7 @@ layer("AutomationService", (it) => {
               const run = Option.getOrThrow(runOption);
               yield* repository
                 .cancelRun({
+                  result: null,
                   runId: run.id,
                   now: "2026-06-16T10:00:30.000Z",
                 })
@@ -7034,12 +7084,47 @@ layer("AutomationService", (it) => {
           ),
         );
 
+        const archived = yield* service.archiveRun({ runId: run.id, archived: true });
+        const repeated = yield* service.cancelRun({ runId: run.id });
+        assert.deepEqual(repeated.run, archived.run);
+        assert.lengthOf(
+          dispatchedCommands.filter((command) => command.type === "thread.turn.interrupt"),
+          1,
+        );
+
         threadShell = Option.some(makeThreadShell({ latestTurn: makeLatestTurn("completed") }));
         yield* service.reconcileThread({ threadId });
 
         const reloaded = yield* service.list({ projectId });
         assert.strictEqual(reloaded.runs.find((entry) => entry.id === run.id)?.status, "cancelled");
       }),
+  );
+
+  it.effect("does not adopt or interrupt a manual replacement in an automation-created chat", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const created = yield* service.create(createInput("local"));
+      const { run } = yield* service.runNow({ automationId: created.id });
+      const threadId = run.threadId!;
+      threadShell = Option.some(
+        makeThreadShell({
+          id: threadId,
+          latestTurn: {
+            ...makeLatestTurn("running")!,
+            pendingMessageId: MessageId.makeUnsafe("manual"),
+          },
+          hasPendingApprovals: true,
+        }),
+      );
+      yield* service.reconcileThread({ threadId });
+      const listed = yield* service.list({ projectId });
+      assert.strictEqual(listed.runs.find((item) => item.id === run.id)?.status, "running");
+      yield* service.cancelRun({ runId: run.id });
+      assert.isFalse(
+        dispatchedCommands.some((command) => command.type === "thread.turn.interrupt"),
+      );
+    }),
   );
 
   it.effect("deleting an automation cancels and interrupts its active runs", () =>

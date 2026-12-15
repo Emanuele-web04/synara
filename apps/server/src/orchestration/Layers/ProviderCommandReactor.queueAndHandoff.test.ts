@@ -446,35 +446,42 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
-  it("keeps a replacement running when a delegation Stop reaches the reactor late", async () => {
-    const harness = await createHarness({ startReactor: false });
-    const threadId = ThreadId.makeUnsafe("thread-1");
-    const handoff = asTurnId("turn-handoff");
-    const replacement = asTurnId("turn-replacement");
-    const now = new Date().toISOString();
-    await setHarnessSession(harness, {
-      commandId: "cmd-session-handoff",
-      status: "running",
-      activeTurnId: handoff,
-      at: now,
-    });
-    await Effect.runPromise(
-      harness.engine.dispatch({
-        type: "thread.turn.interrupt",
-        commandId: CommandId.makeUnsafe("mates:exact-turn-stop:handoff"),
+  it.each(["mates", "automation"])(
+    "keeps a replacement running when a %s Stop reaches the reactor late",
+    async (owner) => {
+      const harness = await createHarness({ startReactor: false });
+      const threadId = ThreadId.makeUnsafe("thread-1");
+      const handoff = asTurnId("turn-handoff");
+      const replacement = asTurnId("turn-replacement");
+      const now = new Date().toISOString();
+      await setHarnessSession(harness, {
+        commandId: "cmd-session-handoff",
+        status: "running",
+        activeTurnId: handoff,
+        at: now,
+      });
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.turn.interrupt",
+          commandId: CommandId.makeUnsafe(`${owner}:exact-turn-stop:handoff`),
+          threadId,
+          turnId: handoff,
+          requestedBy: "user",
+          createdAt: now,
+        }),
+      );
+      harness.setRuntimeSessionTurnState({
         threadId,
-        turnId: handoff,
-        requestedBy: "user",
-        createdAt: now,
-      }),
-    );
-    harness.setRuntimeSessionTurnState({ threadId, status: "running", activeTurnId: replacement });
-    await harness.startReactor();
-    await harness.drain();
+        status: "running",
+        activeTurnId: replacement,
+      });
+      await harness.startReactor();
+      await harness.drain();
 
-    expect(harness.interruptTurn).not.toHaveBeenCalled();
-    expect(harness.stopRuntimeSession).not.toHaveBeenCalled();
-  });
+      expect(harness.interruptTurn).not.toHaveBeenCalled();
+      expect(harness.stopRuntimeSession).not.toHaveBeenCalled();
+    },
+  );
 
   it("retries a durable delegation Stop after provider lifecycle lock contention", async () => {
     const harness = await createHarness({ startReactor: false });
