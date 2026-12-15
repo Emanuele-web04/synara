@@ -128,6 +128,7 @@ import {
 import { OmpAdapter, type OmpAdapterShape } from "../Services/OmpAdapter.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 import { createLogger } from "../../logger.ts";
+import { requireIdleForkSource } from "../forkSource.ts";
 
 const PROVIDER = "omp" as const;
 const log = createLogger(PROVIDER);
@@ -1861,16 +1862,11 @@ export function makeOmpAdapter(
           );
 
         const activeSource = sessions.get(input.sourceThreadId);
-        // Forking mid-turn would branch from incomplete in-flight state, so
-        // let the retained-transcript fallback handle busy sources.
-        if (activeSource?.activeTurnId !== undefined) {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: "forkThread",
-            issue:
-              "The source Omp session has a turn in flight; Synara will rebuild the fork from its retained transcript.",
-          });
-        }
+        yield* requireIdleForkSource({
+          provider: PROVIDER,
+          displayName: "Omp",
+          activeTurnId: activeSource?.activeTurnId,
+        });
         const forked = activeSource
           ? yield* forkRuntime(activeSource.acp)
           : yield* Effect.gen(function* () {
@@ -1917,10 +1913,6 @@ export function makeOmpAdapter(
               return yield* forkRuntime(runtime);
             }).pipe(Effect.scoped);
 
-        // Return only the cursor: ProviderService registers the binding under
-        // a committed lifecycle lease and the target's first turn resumes it
-        // there. Starting the runtime here would capture an undefined
-        // lifecycle generation, orphaning the fork's approval requests.
         return {
           threadId: input.threadId,
           resumeCursor: {

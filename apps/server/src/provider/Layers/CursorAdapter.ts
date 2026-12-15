@@ -136,6 +136,7 @@ import { CursorAdapter, type CursorAdapterShape } from "../Services/CursorAdapte
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 import { discoverCursorSkills } from "../cursorSkillsDiscovery.ts";
 import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
+import { requireIdleForkSource } from "../forkSource.ts";
 
 const PROVIDER = "cursor" as const;
 export const resolveCursorStartInstanceId = resolveProviderSessionInstanceId;
@@ -1809,16 +1810,11 @@ export function makeCursorAdapter(
           });
 
         const activeSource = sessions.get(input.sourceThreadId);
-        // Forking mid-turn would branch from incomplete in-flight state, so
-        // let the retained-transcript fallback handle busy sources.
-        if (activeSource?.activeTurnId !== undefined) {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: "forkThread",
-            issue:
-              "The source Cursor session has a turn in flight; Synara will rebuild the fork from its retained transcript.",
-          });
-        }
+        yield* requireIdleForkSource({
+          provider: PROVIDER,
+          displayName: "Cursor",
+          activeTurnId: activeSource?.activeTurnId,
+        });
         const forked = activeSource
           ? yield* forkRuntime(activeSource.acp)
           : yield* Effect.gen(function* () {
@@ -1870,10 +1866,6 @@ export function makeCursorAdapter(
               return yield* forkRuntime(runtime);
             }).pipe(Effect.scoped);
 
-        // Return only the cursor: ProviderService registers the binding under
-        // a committed lifecycle lease and the target's first turn resumes it
-        // there. Starting the runtime here would capture an undefined
-        // lifecycle generation, orphaning the fork's approval requests.
         return {
           threadId: input.threadId,
           resumeCursor: {

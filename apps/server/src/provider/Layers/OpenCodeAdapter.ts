@@ -134,6 +134,7 @@ import {
 import { nonNegativeFiniteNumber, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
 import type { NormalizedOpenCodeEvent } from "../openCodeV2Messages.ts";
 import { isOpenCodeV2Client, openCodeV2ExecutionOutcome } from "../openCodeV2Client.ts";
+import { requireIdleForkSource } from "../forkSource.ts";
 
 export { flattenOpenCodeCliModels, flattenOpenCodeModels, resolvePreferredOpenCodeModelProviders };
 
@@ -5936,15 +5937,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           const sourceContext = sessions.get(input.sourceThreadId);
           const providerInstanceId =
             sourceContext?.session.providerInstanceId ?? input.modelSelection?.instanceId;
-          // Forking mid-turn would branch from incomplete in-flight state, so
-          // let the retained-transcript fallback handle busy sources.
-          if (sourceContext?.activeTurnId !== undefined) {
-            return yield* new ProviderAdapterValidationError({
-              provider,
-              operation: "forkThread",
-              issue: `The source ${adapterConfig.displayName} session has a turn in flight; Synara will rebuild the fork from its retained transcript.`,
-            });
-          }
+          yield* requireIdleForkSource({
+            provider,
+            displayName: adapterConfig.displayName,
+            activeTurnId: sourceContext?.activeTurnId,
+          });
           const sourceSessionId =
             sourceContext?.openCodeSessionId ?? extractResumeSessionId(input.sourceResumeCursor);
           if (!sourceSessionId) {
@@ -6026,10 +6023,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             });
           }
 
-          // Return only the cursor: ProviderService registers the binding under
-          // a committed lifecycle lease and the target's first turn resumes it
-          // there. Starting the runtime here would capture an undefined
-          // lifecycle generation, orphaning the fork's approval requests.
           return {
             threadId: input.threadId,
             resumeCursor: { openCodeSessionId: forkedSessionId, cwd: targetDirectory },

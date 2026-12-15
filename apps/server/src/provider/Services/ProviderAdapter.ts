@@ -365,7 +365,8 @@ export interface ProviderAdapterShape<TError> {
    * Fork one provider thread into another persisted thread cursor when supported.
    *
    * Adapters may omit this to signal that the caller should fall back to
-   * conversation-history-only forking.
+   * conversation-history-only forking. Return only the cursor and never start the target runtime:
+   * it has no committed lifecycle generation yet, so its approval requests would be orphaned.
    */
   readonly forkThread?: (
     input: ProviderAdapterForkThreadInput,

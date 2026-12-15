@@ -133,6 +133,7 @@ import {
 } from "../acp/GrokAcpSupport.ts";
 import { GrokAdapter, type GrokAdapterShape } from "../Services/GrokAdapter.ts";
 import { resolveProviderSessionInstanceId } from "../Services/ProviderAdapter.ts";
+import { requireIdleForkSource } from "../forkSource.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 
 const PROVIDER = "grok" as const;
@@ -2565,16 +2566,11 @@ export function makeGrokAdapter(
           });
 
         const activeSource = sessions.get(input.sourceThreadId);
-        // Forking mid-turn would branch from incomplete in-flight state, so
-        // let the retained-transcript fallback handle busy sources.
-        if (activeSource?.activeTurnId !== undefined) {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: "forkThread",
-            issue:
-              "The source Grok session has a turn in flight; Synara will rebuild the fork from its retained transcript.",
-          });
-        }
+        yield* requireIdleForkSource({
+          provider: PROVIDER,
+          displayName: "Grok",
+          activeTurnId: activeSource?.activeTurnId,
+        });
         const forked = activeSource
           ? yield* forkRuntime(activeSource.acp)
           : yield* Effect.gen(function* () {
@@ -2618,10 +2614,6 @@ export function makeGrokAdapter(
               return yield* forkRuntime(runtime);
             }).pipe(Effect.scoped);
 
-        // Return only the cursor: ProviderService registers the binding under
-        // a committed lifecycle lease and the target's first turn resumes it
-        // there. Starting the runtime here would capture an undefined
-        // lifecycle generation, orphaning the fork's approval requests.
         // The fork inherits the source session's spawn flags.
         return {
           threadId: input.threadId,
