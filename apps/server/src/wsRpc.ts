@@ -605,9 +605,8 @@ const failLiveUiStreamForSnapshotResync = (report: LiveUiStreamDropReport) =>
     }),
   );
 
-// Must mirror the cases of toShellStreamEvent: events rejected here are dropped
-// before the live-UI buffer so the sliding window only holds events that can
-// actually project to a shell update.
+// Applied before the live-UI buffer too, so its sliding window never spends a slot on an event
+// that cannot produce a shell update.
 function isShellRelevantEvent(event: OrchestrationEvent): boolean {
   return (
     event.type === "space.created" ||
@@ -1454,6 +1453,7 @@ const makeWsRpcHandlersLayer = () =>
       const toShellStreamEvent = (
         event: OrchestrationEvent,
       ): Effect.Effect<Option.Option<OrchestrationShellStreamEvent>, never> => {
+        if (!isShellRelevantEvent(event)) return Effect.succeed(Option.none());
         switch (event.type) {
           case "space.created":
           case "space.meta-updated":
@@ -1513,7 +1513,6 @@ const makeWsRpcHandlersLayer = () =>
               }),
             );
           default:
-            if (event.aggregateKind !== "thread") return Effect.succeed(Option.none());
             return projectionReadModelQuery
               .getThreadShellById(ThreadId.makeUnsafe(String(event.aggregateId)), {
                 includeLatestReplyPreview: true,
