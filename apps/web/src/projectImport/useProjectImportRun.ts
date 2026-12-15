@@ -294,6 +294,6 @@ export function useEnableImportSync() {
   const { settings, updateSettingsAndWait } = useAppSettings();
   return async () => {
     if (!settings.syncImportedTranscripts)
-      await updateSettingsAndWait({ syncImportedTranscripts: true });
+      await updateSettingsAndWait({ syncImportedTranscripts: true }, { requireServerAck: true });
   };
 }

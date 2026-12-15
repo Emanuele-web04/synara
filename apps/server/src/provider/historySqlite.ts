@@ -6,6 +6,7 @@ const importRuntimeModule = (specifier: string): Promise<unknown> =>
 interface ReadonlyStatement {
   get: (...params: ReadonlyArray<unknown>) => unknown;
   all: (...params: ReadonlyArray<unknown>) => ReadonlyArray<unknown>;
+  iterate: (...params: ReadonlyArray<unknown>) => Iterable<Record<string, unknown>>;
 }
 
 export interface ReadonlyDatabase {
@@ -37,4 +38,23 @@ export function statement(database: ReadonlyDatabase, sql: string): ReadonlyStat
   const prepared = database.prepare?.(sql) ?? database.query?.(sql);
   if (!prepared) throw new Error("SQLite reader is unavailable on this runtime.");
   return prepared;
+}
+
+// Read incrementally. A row count alone doesn't bound memory when a provider
+// stores attachments or large tool results inline in a single JSON field.
+export function* transcriptRows(
+  database: ReadonlyDatabase,
+  sql: string,
+  sessionId: string,
+  field: "data" | "chat_message",
+) {
+  let bytes = 0;
+  let count = 0;
+  for (const row of statement(database, sql).iterate(sessionId)) {
+    const payload = row[field];
+    if (typeof payload === "string") bytes += Buffer.byteLength(payload);
+    if (++count > 100_000 || bytes > 32 * 1024 * 1024)
+      throw new Error("The local conversation exceeds the transcript size limit.");
+    yield row;
+  }
 }

@@ -5,6 +5,7 @@ import type {
   ThreadHandoffImportedMessage,
   ThreadId,
 } from "@synara/contracts";
+import { piSessionIdFromPath } from "@synara/shared/projectImport";
 import { Data, Effect } from "effect";
 import { parseDevinResume } from "../provider/acp/DevinAcpSupport";
 import { readClaudeImportMessageDates } from "../provider/claudeProjectImport";
@@ -37,7 +38,7 @@ export function nativeImportId(provider: ProjectImportProvider, cursor: unknown)
       typeof cursor === "string"
         ? cursor
         : (cursor as { sessionFile?: unknown } | null)?.sessionFile;
-    return typeof file === "string" ? (/_([a-z0-9-]+)\.jsonl$/iu.exec(file)?.[1] ?? null) : null;
+    return typeof file === "string" ? (piSessionIdFromPath(file) ?? null) : null;
   }
   if (!cursor || typeof cursor !== "object") return null;
   if (provider !== "codex" && provider !== "claudeAgent") {
@@ -130,6 +131,7 @@ export function makeProjectImportHistoryReader(registry: ProviderAdapterRegistry
       const page = yield* projectImportPromise(() =>
         readDevinImportHistory({
           dbPath: input.sourceHome,
+          sourceCwd: input.sourceCwd,
           sessionId: input.nativeId,
           importedAt: input.sourceCreatedAt,
         }),

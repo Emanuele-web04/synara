@@ -55,7 +55,7 @@ export const makeProjectImportRepository = Effect.gen(function* () {
       status, created_at AS "createdAt"
     FROM project_import_origins
   `;
-  const reserve = (origin: ProjectImportOrigin, replacingThreadId?: ThreadId) =>
+  const reserveOrigin = (origin: ProjectImportOrigin, replacingThreadId?: ThreadId) =>
     sql<ProjectImportOrigin>`
     INSERT INTO project_import_origins
       (source_key, provider, source_home, external_id, project_id, thread_id, status, created_at)
@@ -118,6 +118,20 @@ export const makeProjectImportRepository = Effect.gen(function* () {
     VALUES (${state.threadId}, ${state.revision}, ${JSON.stringify(state)})
     ON CONFLICT(thread_id, revision) DO UPDATE SET state_json = excluded.state_json
   `.pipe(Effect.asVoid);
+  // Reserve the transcript and the destination together. A crash before
+  // thread.create must not lose the selected mode, account or frozen messages.
+  const reserve = (
+    origin: ProjectImportOrigin,
+    replacingThreadId?: ThreadId,
+    initial?: ProjectImportHistoryState,
+  ) => {
+    const write = reserveOrigin(origin, replacingThreadId);
+    return initial
+      ? sql.withTransaction(
+          write.pipe(Effect.tap((row) => (row ? saveHistory(initial) : Effect.void))),
+        )
+      : write;
+  };
   const isCompleted = (threadId: ThreadId) =>
     sql<{ status: string }>`
     SELECT status FROM project_import_origins WHERE thread_id = ${threadId}
@@ -146,10 +160,11 @@ export const makeProjectImportRepository = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly projectId: ProjectId;
     readonly provider: string;
+    readonly providerInstanceId: string | null;
     readonly cursor: string | null;
   }>`
     SELECT r.thread_id AS "threadId", t.project_id AS "projectId",
-      r.provider_name AS provider, r.resume_cursor_json AS cursor
+      r.provider_name AS provider, r.provider_instance_id AS "providerInstanceId", r.resume_cursor_json AS cursor
     FROM provider_session_runtime r JOIN projection_threads t ON t.thread_id = r.thread_id
   `;
   // The account an import's native copy is bound to; a retry keeps that account.

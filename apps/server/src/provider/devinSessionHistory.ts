@@ -13,6 +13,7 @@ import {
   openBunDatabase,
   openReadOnlyDatabase,
   statement,
+  transcriptRows,
   type ReadonlyDatabase,
 } from "./historySqlite";
 /** Errors this reader raises with a message meant for the user. */
@@ -164,7 +165,7 @@ function describeStoreFailure(error: unknown, dbPath: string): DevinStoreError {
 function readStore<A>(database: ReadonlyDatabase, run: (database: ReadonlyDatabase) => A): A {
   try {
     // Keep the session pointer and the message chain in the same read snapshot.
-    database.exec("BEGIN");
+    database.exec("PRAGMA trusted_schema=OFF; BEGIN");
     try {
       requireColumns(database, "sessions", SESSION_COLUMNS);
       requireColumns(database, "message_nodes", MESSAGE_NODE_COLUMNS);
@@ -360,14 +361,15 @@ export async function readDevinSession(input: {
       }
     >();
     let lastNodeId: number | null = null;
-    for (const raw of statement(
+    for (const row of transcriptRows(
       database,
       `SELECT ${safeNodeId("node_id")}, ${safeNodeId("parent_node_id")},
               CASE WHEN typeof(chat_message) = 'text' THEN chat_message END AS chat_message,
               ${validEpochSeconds("created_at")} AS created_at
          FROM message_nodes WHERE session_id = ? ORDER BY node_id ASC`,
-    ).all(input.sessionId)) {
-      const row = raw as Record<string, unknown>;
+      input.sessionId,
+      "chat_message",
+    )) {
       const nodeId = asNumber(row.node_id);
       if (nodeId === null) continue;
       lastNodeId = nodeId;

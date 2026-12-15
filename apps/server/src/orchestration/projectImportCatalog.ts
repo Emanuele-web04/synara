@@ -23,6 +23,8 @@ export interface ResolvedImportSession extends NativeImportSession {
   /** The account the session was discovered through; undefined means the default. */
   providerInstanceId?: ProviderInstanceId;
   sourceHome: string;
+  /** Physical path at discovery. Native SDK lookups still use the original cwd. */
+  physicalCwd: string;
 }
 
 export interface ResolvedImportProject {
@@ -236,7 +238,9 @@ export async function buildProjectImportCatalog(
         provider === "codex" && session.projectId
           ? sourceProjects.get(session.projectId)
           : undefined;
-      let root: string | undefined;
+      // A generated empty workspace never inherits a parent checkout, even
+      // when the server data directory is under an existing project.
+      let root: string | undefined = session.unassigned ? cwd : undefined;
       if (sourceProject?.roots.length === 1 && !sourceProject.hasUnavailableRoot) {
         // Explicit assignment survives even after a temporary worktree has been deleted.
         root = sourceProject.roots[0];
@@ -251,7 +255,7 @@ export async function buildProjectImportCatalog(
           }
         }
       }
-      const assigned = root !== undefined;
+      const assigned = sourceProject !== undefined && root !== undefined;
       if (!root) root = await availableImportEntry(() => derivedWorkspace(cwd));
       if (!root) continue;
       const title = assigned ? sourceProject!.title : path.basename(root) || root;
@@ -259,6 +263,7 @@ export async function buildProjectImportCatalog(
       if (!project) continue;
       project.threads.push({
         ...session,
+        physicalCwd: cwd,
         key,
         provider,
         ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),

@@ -2,7 +2,12 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { Predicate } from "effect";
-import { openReadOnlyDatabase, statement, type ReadonlyDatabase } from "./historySqlite";
+import {
+  openReadOnlyDatabase,
+  statement,
+  transcriptRows,
+  type ReadonlyDatabase,
+} from "./historySqlite";
 import { visibleText } from "./exportProjectImport";
 import type { NativeImportSession, NativeProjectImportCatalog } from "./projectImportTypes";
 
@@ -44,6 +49,8 @@ export async function discoverOpenCodeStore(
     for (const row of rows.slice(0, limit) as Row[]) {
       if (
         typeof row.id !== "string" ||
+        !row.id.trim() ||
+        row.id.includes("\0") ||
         typeof row.directory !== "string" ||
         !path.isAbsolute(row.directory)
       )
@@ -54,7 +61,7 @@ export async function discoverOpenCodeStore(
       sessions.push({
         id: row.id,
         cwd: row.directory,
-        title: typeof row.title === "string" ? row.title : row.id,
+        title: typeof row.title === "string" && row.title.trim() ? row.title.trim() : row.id,
         createdAt: created.toISOString(),
         updatedAt: updated.toISOString(),
         projectId: null,
@@ -77,14 +84,17 @@ export async function readOpenCodeStore(file: string, session: string) {
       db,
       "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message'",
     ).get()
-      ? (statement(
+      ? transcriptRows(
           db,
           `SELECT type,data,time_created FROM session_message
         WHERE session_id=? AND type IN ('user','assistant','location-switched') ORDER BY seq LIMIT 10001`,
-        ).all(session) as Row[])
+          session,
+          "data",
+        )
       : [];
-    if (modern.length > 10000) throw new Error("OpenCode history is too large.");
+    let count = 0;
     for (const row of modern) {
+      if (++count > 10000) throw new Error("OpenCode history is too large.");
       if (row.type === "location-switched")
         throw new Error("This conversation changed workspaces.");
       const message: unknown = JSON.parse(String(row.data));
@@ -96,8 +106,8 @@ export async function readOpenCodeStore(file: string, session: string) {
         messages.push({ role, text, createdAt: new Date(Number(row.time_created)).toISOString() });
     }
     // The current release can have both layouts, even in a newly created store.
-    if (!modern.length) {
-      const parts = statement(
+    if (!count) {
+      const parts = transcriptRows(
         db,
         `SELECT m.id,m.time_created,json_extract(m.data,'$.role') AS role,p.data
         FROM message m JOIN part p ON p.message_id=m.id AND p.session_id=m.session_id
@@ -105,10 +115,12 @@ export async function readOpenCodeStore(file: string, session: string) {
           AND json_extract(m.data,'$.role') IN ('user','assistant')
           AND coalesce(json_extract(m.data,'$.summary'),0)=0
         ORDER BY m.time_created,m.id,p.id LIMIT 10001`,
-      ).all(session) as Row[];
-      if (parts.length > 10000) throw new Error("OpenCode history is too large.");
+        session,
+        "data",
+      );
       let previous: unknown;
       for (const row of parts) {
+        if (++count > 10000) throw new Error("OpenCode history is too large.");
         const role = row.role;
         if (role !== "user" && role !== "assistant") continue;
         const text = visibleText([JSON.parse(String(row.data))]);

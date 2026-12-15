@@ -23,6 +23,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   realpath,
   rm,
   symlink,
@@ -139,6 +140,7 @@ function harness(input: {
     threadId: ThreadId;
     projectId: ProjectId;
     provider: string;
+    providerInstanceId?: string;
     cursor: string | null;
   }[] = [];
   // What ProviderService persists for each native copy: the account it is bound to.
@@ -170,18 +172,28 @@ function harness(input: {
       ),
     list: () => Effect.sync(() => [...origins.values()]),
     find: (key: string) => Effect.sync(() => origins.get(key)),
-    reserve: (origin: ProjectImportOrigin, replacingThreadId?: ThreadId) =>
+    reserve: (
+      origin: ProjectImportOrigin,
+      replacingThreadId?: ThreadId,
+      initial?: ProjectImportHistoryState,
+    ) =>
       Effect.sync(() => {
         const current = origins.get(origin.sourceKey);
         if (current && current.threadId !== replacingThreadId) return undefined;
         origins.set(origin.sourceKey, origin);
+        if (initial) historyStates.set(origin.threadId + ":0", initial);
         return origin;
       }),
     complete,
     listCopies: () =>
       Effect.sync(() =>
         [...historyStates.values()]
-          .filter((state) => state.revision === 0)
+          .filter(
+            (state) =>
+              state.revision === 0 &&
+              !state.sync &&
+              (state.provider === "codex" || state.provider === "claudeAgent"),
+          )
           .map((state) => ({ provider: state.provider, nativeId: state.nativeId })),
       ),
     listNativeBindings: () => Effect.sync(() => bindings),
@@ -309,6 +321,7 @@ function harness(input: {
       moved: true,
     }),
   );
+  let revision = 0;
   const makeHandlers = () =>
     makeProjectImportHandlers({
       repository,
@@ -318,7 +331,10 @@ function harness(input: {
         stopRuntimeSession,
       } as unknown as ProviderServiceShape,
       providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
-      serverSettings: { getSettings: Effect.succeed(settings) } as unknown as ServerSettingsShape,
+      serverSettings: {
+        getSettings: Effect.succeed(settings),
+        getSnapshot: Effect.sync(() => ({ settings, revision })),
+      } as unknown as ServerSettingsShape,
       ...(input.useProviderStore ? {} : { discover, lookup, readHistory }),
       relocateClaudeCopy,
       homeDir: path.join(path.dirname(input.root), "server-home"),
@@ -344,6 +360,9 @@ function harness(input: {
     ...handlers,
     /** A new server process: same durable state, empty catalog cache. */
     restart: makeHandlers,
+    updateAccountSettings: () => {
+      revision++;
+    },
     discover,
     lookup,
     preview,
@@ -374,6 +393,150 @@ afterEach(async () => {
 });
 
 describe("project import routes", () => {
+  it("scopes a native binding to the right store and respects explicit resume commands", async () => {
+    const { root, directory } = await workspace();
+    const id = "7f9c2f60-1111-4a2b-9c3d-8e5f6a7b8c9d";
+    const project = existingProject(root);
+    const catalog = (provider: "codex" | "claudeAgent", sourceHome: string) => {
+      const base = nativeCatalog(root, provider);
+      return { ...base, sourceHome, sessions: [{ ...base.sessions[0]!, id }] };
+    };
+    const test = harness({
+      root,
+      projects: [project],
+      providers: ["codex", "claudeAgent"],
+      accounts: [
+        {
+          instanceId: "codex_work",
+          provider: "codex",
+          config: { homePath: path.join(directory, "work") },
+          catalog: catalog("codex", path.join(directory, "work")),
+        },
+      ],
+    });
+    test.catalogs.set("codex", catalog("codex", path.join(directory, "personal")));
+    test.catalogs.set("claudeAgent", catalog("claudeAgent", path.join(directory, "claude")));
+    const threadId = ThreadId.makeUnsafe("existing-thread");
+    test.threads.push({ id: threadId, projectId: project.id, deletedAt: null });
+    test.bindings.push({
+      threadId,
+      projectId: project.id,
+      provider: "codex",
+      providerInstanceId: "codex_work",
+      cursor: JSON.stringify({ threadId: id }),
+    });
+    const found = await Effect.runPromise(
+      test.findProjectImportSessions({ query: "codex resume " + id }),
+    );
+    expect(
+      found.hits.map((hit) => [hit.thread.providerInstanceId, hit.thread.alreadyImported]),
+    ).toEqual([
+      ["codex", false],
+      ["codex_work", true],
+    ]);
+    const personal = found.hits[0]!;
+    expect(
+      (
+        await Effect.runPromise(
+          test.importProject({ projectKey: personal.project.key, threadKey: personal.thread.key }),
+        )
+      ).status,
+    ).toBe("imported");
+  });
+
+  it("finds an OpenCode ID with no title match, without scanning unrelated accounts", async () => {
+    const { root } = await workspace();
+    const id = "ses_d89144064ffecV1H8GPVSCJpQF";
+    const test = harness({ root, providers: ["opencode", "codex"] });
+    const catalog = nativeCatalog(root, "opencode");
+    test.catalogs.set("opencode", { ...catalog, sessions: [{ ...catalog.sessions[0]!, id }] });
+    const found = await Effect.runPromise(test.findProjectImportSessions({ query: id }));
+    expect(found.hits.map((h) => h.thread.externalId)).toEqual([id]);
+    expect(test.discover).not.toHaveBeenCalled();
+    expect(test.lookup.mock.calls.map(([driver]) => driver).sort()).toEqual(["codex", "opencode"]);
+  });
+
+  it("rejects an empty transcript before creating a destination", async () => {
+    const { root } = await workspace();
+    const test = harness({ root, providers: ["devin"] });
+    test.readHistory.mockReturnValueOnce(Effect.succeed({ messages: [], nextCursor: null }));
+    await expect(Effect.runPromise(test.importProject(await test.request()))).rejects.toThrow(
+      /No visible messages/,
+    );
+    expect(test.commands).toHaveLength(0);
+    expect(test.origins.size).toBe(0);
+  });
+
+  it.each(["pi", "omp"] as const)(
+    "reads a forked %s session from a flat directory using its active leaf",
+    async (provider) => {
+      const { root, directory } = await workspace();
+      const home = path.join(directory, "server-home");
+      for (const key of ["PI_CODING_AGENT_SESSION_DIR", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"])
+        vi.stubEnv(key, undefined);
+      const folder = path.join(home, "." + provider, "agent/sessions");
+      await mkdir(folder, { recursive: true });
+      const id = "branch_one";
+      const filename = "2026-09-01T10-00-00-000Z_" + id + ".jsonl";
+      const entries = [
+        {
+          type: "session",
+          version: 3,
+          id,
+          cwd: root,
+          parentSession: "parent.jsonl",
+          forkTrigger: "fork",
+        },
+        { type: "model_change", id: "model", parentId: null, provider: "demo", modelId: "small" },
+        {
+          type: "message",
+          id: "q",
+          parentId: "model",
+          message: { role: "user", content: "question" },
+          timestamp: CREATED_AT,
+        },
+        {
+          type: "message",
+          id: "a",
+          parentId: "q",
+          message: { role: "assistant", content: "answer" },
+          timestamp: UPDATED_AT,
+        },
+        ...(provider === "omp"
+          ? [
+              {
+                type: "message",
+                id: "late",
+                parentId: "q",
+                activeLeafId: "a",
+                message: { role: "assistant", content: "off branch" },
+                timestamp: UPDATED_AT,
+              },
+            ]
+          : []),
+      ];
+      await writeFile(
+        path.join(folder, filename),
+        entries.map((e) => JSON.stringify(e)).join("\n"),
+      );
+      const test = harness({
+        root,
+        providers: [provider],
+        useProviderStore: true,
+        paths: { codexHomePath: path.join(home, ".codex") },
+      });
+      const found = await Effect.runPromise(
+        test.findProjectImportSessions({ query: path.join(folder, filename) }),
+      );
+      expect(found.hits.map((h) => h.thread.externalId)).toEqual([id]);
+      const result = await Effect.runPromise(test.importProject(await test.request()));
+      expect(test.importedMessages.get(result.threadId!)?.map((m) => m.text)).toEqual([
+        "question",
+        "answer",
+      ]);
+    },
+  );
+
   it("scans each account and copies a work-account conversation into that account", async () => {
     const { root } = await workspace();
     const workCatalog = {
@@ -641,6 +804,58 @@ describe("project import routes", () => {
     },
   );
 
+  it("preserves undated messages across atomic replacements and refuses a changed project", async () => {
+    const { root, directory } = await workspace();
+    vi.stubEnv("CURSOR_CONFIG_DIR", undefined);
+    vi.stubEnv("CURSOR_DATA_DIR", undefined);
+    const folder = path.join(directory, "server-home/.cursor/projects/project/agent-transcripts");
+    await mkdir(folder, { recursive: true });
+    const file = path.join(folder, "chat.jsonl");
+    const write = async (cwd: string, ...texts: string[]) => {
+      await writeFile(
+        file + ".tmp",
+        texts
+          .map((text) => JSON.stringify({ role: "user", cwd, message: { content: text } }))
+          .join("\n"),
+      );
+      await rename(file + ".tmp", file);
+    };
+    await write(root, "start");
+    const test = harness({ root, providers: ["cursor"], sync: true, useProviderStore: true });
+    const result = await Effect.runPromise(
+      test.importProject({ ...(await test.request()), sync: true }),
+    );
+    const texts = () => test.importedMessages.get(result.threadId!)?.map((m) => m.text);
+    await write(root, "start", "second");
+    await Effect.runPromise(test.restart().syncTranscripts());
+    expect(texts()).toEqual(["start", "second"]);
+    await write(directory, "start", "second", "another project");
+    await Effect.runPromise(test.restart().syncTranscripts());
+    expect(texts()).toEqual(["start", "second"]);
+  });
+
+  it("maps a linked project folder to its real directory for transcript import", async () => {
+    const { root, directory } = await workspace();
+    const link = path.join(directory, "workspace-alias");
+    await symlink(root, link, process.platform === "win32" ? "junction" : "dir");
+    const folder = path.join(directory, "server-home/.factory/sessions/project");
+    await mkdir(folder, { recursive: true });
+    const file = path.join(folder, "linked.jsonl");
+    await writeFile(
+      file,
+      [
+        { type: "session_start", id: "linked", cwd: link },
+        { type: "message", message: { role: "user", content: "hello" } },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n"),
+    );
+    const test = harness({ root, providers: ["droid"], useProviderStore: true });
+    const result = await Effect.runPromise(test.importProject(await test.request()));
+    expect(result.status).toBe("imported");
+    expect(test.projects[0]?.workspaceRoot).toBe(root);
+  });
+
   it("keeps pathless Cursor history in a dedicated workspace and only follows explicit selections", async () => {
     const { root, directory } = await workspace();
     const home = path.join(directory, "server-home");
@@ -663,7 +878,13 @@ describe("project import routes", () => {
           .join("\n"),
       );
     await write(["first"]);
-    const test = harness({ root, providers: ["cursor"], sync: true, useProviderStore: true });
+    const test = harness({
+      root,
+      projects: [existingProject(directory)],
+      providers: ["cursor"],
+      sync: true,
+      useProviderStore: true,
+    });
     const project = (await test.preview()).projects[0]!;
     expect(project.emptyWorkspace).toBe(true);
     expect(project.workspaceRoot).toBe(
@@ -901,6 +1122,48 @@ describe("project import routes", () => {
       expect(contents()).toEqual(["one", "edited locally"]);
     },
   );
+
+  it("discards an in-flight sync read after account settings change", async () => {
+    const { root, directory } = await workspace();
+    const profileDir = path.join(directory, "devin-profile");
+    const sourceHome = devinStorePathForEnvironment(
+      providerHomeEnvironment(profileDir, process.platform),
+    );
+    const test = harness({
+      root,
+      sync: true,
+      providers: ["devin"],
+      accounts: [
+        {
+          instanceId: "devin",
+          provider: "devin",
+          config: { profileDir },
+          catalog: { ...nativeCatalog(root, "devin"), sourceHome },
+        },
+      ],
+    });
+    const result = await Effect.runPromise(
+      test.importProject({ ...(await test.request()), sync: true }),
+    );
+    const first = test.importedMessages.get(result.threadId!)![0]!;
+    const page = {
+      nextCursor: null,
+      messages: [first, { ...first, messageId: MessageId.makeUnsafe("next"), text: "next" }],
+    };
+    test.readHistory
+      .mockImplementationOnce(() =>
+        Effect.sync(() => {
+          test.updateAccountSettings();
+          return page;
+        }),
+      )
+      .mockReturnValue(Effect.succeed(page));
+    await Effect.runPromise(test.syncTranscripts());
+    expect(test.readHistory).toHaveBeenCalledTimes(2);
+    expect(test.importedMessages.get(result.threadId!)).toEqual([first]);
+    await Effect.runPromise(test.syncTranscripts());
+    expect(test.importedMessages.get(result.threadId!)).toEqual(page.messages);
+  });
 
   it("imports a history-only provider's conversation without starting a provider process", async () => {
     const { root } = await workspace();
@@ -1887,6 +2150,22 @@ describe("project import routes", () => {
     expect(found.hits).toHaveLength(1);
     expect(found.hits[0]).toMatchObject({ location: "worktree", project: { workspaceRoot: root } });
     expect((await test.preview()).projects[0]).toMatchObject({ worktreeCount: 1 });
+  });
+
+  it("invalidates recent results and cached project pages when account settings change", async () => {
+    const { root } = await workspace();
+    const test = harness({ root, providers: [...ProjectImportProvider.literals] });
+    const first = await test.preview();
+    expect(first.projects[0]?.threads.length).toBeGreaterThan(0);
+    for (const [provider, catalog] of test.catalogs)
+      test.catalogs.set(provider, { ...catalog, sessions: [], projects: [] });
+    test.updateAccountSettings();
+    await expect(
+      Effect.runPromise(test.listProjectImportThreads({ projectKey: first.projects[0]!.key })),
+    ).rejects.toThrow(/no longer/);
+    expect(
+      (await Effect.runPromise(test.findProjectImportSessions({ query: "" }))).hits,
+    ).toHaveLength(0);
   });
 
   it("lists recent conversations for an empty query and matches titles", async () => {

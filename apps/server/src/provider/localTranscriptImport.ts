@@ -179,8 +179,12 @@ async function parseStoreFile(
   provider: ProjectImportProvider,
   home: string,
   file: string,
+  originalCreatedAt?: string,
 ): Promise<Transcript> {
-  const { raw, created } = await readFile(home, file);
+  const { raw, created: birthtime } = await readFile(home, file);
+  // Stores without message dates can rewrite a file atomically on every save.
+  // Keep the original fallback date stable across inode changes and restarts.
+  const created = originalCreatedAt ?? birthtime;
   if (provider === "pi" || provider === "omp") {
     const { session, data } = piExport(raw, provider === "omp");
     if (!data.model?.trim()) throw new Error();
@@ -250,6 +254,11 @@ async function candidates(home: string, provider: ProjectImportProvider, externa
     }
   };
   for (const dir of await entries(home)) {
+    // The Pi SDK writes directly into an explicitly configured session directory.
+    if ((provider === "pi" || provider === "omp") && dir.isFile() && dir.name.endsWith(".jsonl")) {
+      await add(dir.name, dir.name.slice(0, -6));
+      continue;
+    }
     if (!dir.isDirectory()) continue;
     if (provider === "antigravity") {
       await add(path.join(dir.name, ".system_generated", "logs", "transcript.jsonl"), dir.name);
@@ -331,7 +340,11 @@ export async function discoverLocalTranscripts(input: {
     }
   }
   // Continue to recognize previously staged exports without requiring an inbox.
-  const exports = await discoverExportProjects(input.exportDir, provider, { limit });
+  if (externalId !== undefined && sessions.length) return { sourceHome, projects: [], sessions };
+  const exports = await discoverExportProjects(input.exportDir, provider, {
+    limit,
+    ...(externalId !== undefined ? { externalId } : {}),
+  });
   const nativeIds = new Set(sessions.map((s) => s.id));
   for (const session of exports.sessions) {
     if ((externalId === undefined || externalId === session.id) && !nativeIds.has(session.id))
@@ -351,6 +364,7 @@ export async function readLocalTranscript(input: {
   provider: ProjectImportProvider;
   sourceHome: string;
   sourceCwd: string;
+  sourceCreatedAt: string;
   nativeId: string;
   threadId: string;
   transcriptFile: string;
@@ -365,7 +379,7 @@ export async function readLocalTranscript(input: {
     const data =
       provider === "opencode"
         ? await readOpenCodeStore(sourceHome, nativeId)
-        : await parseStoreFile(provider, sourceHome, transcriptFile);
+        : await parseStoreFile(provider, sourceHome, transcriptFile, input.sourceCreatedAt);
     const cwd = data.cwd
       ? await realpath(data.cwd).catch(() => path.normalize(data.cwd))
       : sourceCwd;

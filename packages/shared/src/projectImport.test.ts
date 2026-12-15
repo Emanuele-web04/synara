@@ -56,6 +56,28 @@ describe("parseProjectImportQuery", () => {
   });
 
   it.each([
+    ["ses_d89144064ffecV1H8GPVSCJpQF", "opencode", "ses_d89144064ffecV1H8GPVSCJpQF"],
+    ["opencode --session ses_demo", "opencode", "ses_demo"],
+    ["cursor-agent --resume " + CLAUDE_ID, "cursor", CLAUDE_ID],
+    ["droid resume " + CLAUDE_ID, "droid", CLAUDE_ID],
+    ["agy --conversation " + CLAUDE_ID, "antigravity", CLAUDE_ID],
+    ["devin -r work_9", "devin", "work_9"],
+    ["grok --resume demo", "grok", "demo"],
+    ["omp --resume=one", "omp", "one"],
+    ["pi --session my.session_1", "pi", "my.session_1"],
+  ])("recognizes %j without losing the ID's case", (raw, provider, id) => {
+    expect(parseProjectImportQuery(raw)).toEqual({ kind: "id", provider, id });
+  });
+  it.each([
+    ["/work/2026-09-01T10-00-00-000Z_my_session.1.jsonl", "my_session.1"],
+    ["/project/conv-1/updates.jsonl", "conv-1"],
+    ["/brain/thread-7/.system_generated/logs/transcript.jsonl", "thread-7"],
+    ["/project/agent-transcripts/" + CLAUDE_ID + ".jsonl", CLAUDE_ID],
+  ])("extracts the session from %j", (file, id) => {
+    expect(parseProjectImportQuery(file)).toMatchObject({ kind: "path", path: file, id });
+  });
+
+  it.each([
     "Fix the login redirect",
     `claude --resume`,
     `${CLAUDE_ID}-suffix`,

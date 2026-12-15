@@ -3062,24 +3062,31 @@ export function useAppSettings() {
     await invalidateProviderUsageQueries(queryClient).catch(() => undefined);
   };
 
-  const updateSettingsAndWait = async (patch: Partial<AppSettings>): Promise<void> => {
+  const updateSettingsAndWait = async (
+    patch: Partial<AppSettings>,
+    options?: { readonly requireServerAck?: boolean },
+  ): Promise<void> => {
     const providerInstancesBeforePatch =
       patch.providerInstances !== undefined ? localSettings.providerInstances : undefined;
-    setSettings((previous) => {
-      const next = applyLocalAppSettingsPatch(previous, patch);
-      if (hasCompletedServerSettingsMigration()) return next;
-      // Keep the existing import source through unrelated local edits until the
-      // server acknowledges it. Newly entered credentials still stay server-only.
-      return {
-        ...next,
-        ...(patch.providerInstances === undefined
-          ? { providerInstances: previous.providerInstances }
-          : {}),
-        ...(patch.openCodeServerPassword === undefined
-          ? { openCodeServerPassword: previous.openCodeServerPassword }
-          : {}),
-      };
-    });
+    const applyLocal = () =>
+      setSettings((previous) => {
+        const next = applyLocalAppSettingsPatch(previous, patch);
+        if (hasCompletedServerSettingsMigration()) return next;
+        // Keep the existing import source through unrelated local edits until the
+        // server acknowledges it. Newly entered credentials still stay server-only.
+        return {
+          ...next,
+          ...(patch.providerInstances === undefined
+            ? { providerInstances: previous.providerInstances }
+            : {}),
+          ...(patch.openCodeServerPassword === undefined
+            ? { openCodeServerPassword: previous.openCodeServerPassword }
+            : {}),
+        };
+      });
+    // When another operation depends on this write, an optimistic local value
+    // must not count as acknowledgement (including on the next retry).
+    if (!options?.requireServerAck) applyLocal();
     await enqueueServerSettingsMutation(async () => {
       const currentServerSettings =
         queryClient.getQueryData<ServerSettingsView>(serverQueryKeys.settings()) ??
@@ -3093,6 +3100,7 @@ export function useAppSettings() {
       try {
         const nextSettings = await api.server.updateSettings(serverPatch);
         queryClient.setQueryData(serverQueryKeys.settings(), nextSettings);
+        if (options?.requireServerAck) applyLocal();
         if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
           // The repository set changed, so the inbox lists (and the review badge) are stale.
           await queryClient
@@ -3106,8 +3114,8 @@ export function useAppSettings() {
             .invalidateQueries({ queryKey: providerDiscoveryQueryKeys.all })
             .catch(() => undefined);
         }
-      } catch {
-        if (providerInstancesBeforePatch !== undefined) {
+      } catch (error) {
+        if (providerInstancesBeforePatch !== undefined && !options?.requireServerAck) {
           setSettings((prev) => {
             const restored = normalizeAppSettings({
               ...prev,
@@ -3124,6 +3132,7 @@ export function useAppSettings() {
             .invalidateQueries({ queryKey: providerDiscoveryQueryKeys.all })
             .catch(() => undefined);
         }
+        if (options?.requireServerAck) throw error;
       }
     });
   };

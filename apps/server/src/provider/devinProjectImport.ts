@@ -7,6 +7,8 @@
 
 import * as crypto from "node:crypto";
 import path from "node:path";
+import { realpath } from "node:fs/promises";
+import { workspaceRootsEqual } from "@synara/shared/threadWorkspace";
 
 import {
   MessageId,
@@ -106,12 +108,24 @@ export async function readDevinImportHistory(
   input: DevinProjectImportInput & {
     readonly sessionId: string;
     readonly importedAt: string;
+    readonly sourceCwd?: string;
   },
 ): Promise<DevinImportHistoryPage> {
-  const { messages: nodes } = await readDevinSession({
+  const { session, messages: nodes } = await readDevinSession({
     ...(input.dbPath ? { dbPath: input.dbPath } : {}),
     sessionId: input.sessionId,
   });
+  if (
+    input.sourceCwd &&
+    !workspaceRootsEqual(
+      await realpath(session.workingDirectory).catch(() =>
+        path.normalize(session.workingDirectory),
+      ),
+      input.sourceCwd,
+      { platform: process.platform },
+    )
+  )
+    throw new Error("Transcript folder changed. Refresh and retry.");
   const seen = new Set<string>();
   let previousTime = -Infinity;
   const messages: Array<ThreadHandoffImportedMessage> = [];

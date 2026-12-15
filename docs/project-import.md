@@ -46,8 +46,8 @@ documented session commands. Unreadable or unsupported records can be skipped or
 | [Grok Build](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/session/export.rs) | Local session summaries and text chunks in `updates.jsonl`.                                     |
 | [Factory Droid](https://docs.factory.com/harness/hooks)                                                           | Factory session JSONL logs.                                                                     |
 | [OpenCode](https://opencode.ai/docs/cli/commands/)                                                                | Local SQLite database, including the message and part tables.                                   |
-| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)                 | Version 3 session JSONL, following the branch ending at the last entry.                         |
-| [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/session-switching-and-recent-listing.md)            | Pi-style local sessions with model information.                                                 |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)                 | Version 3 JSONL in a project subdirectory or a custom session directory, including forks.       |
+| [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/session-switching-and-recent-listing.md)            | Local sessions with model information, respecting the active branch for background results.     |
 | [Devin](https://docs.devin.ai/cli/essential-commands)                                                             | Main chain in the local CLI session database.                                                   |
 
 ### Optional staged files
@@ -171,7 +171,9 @@ Open the command palette and choose **Import thread**. One field accepts:
 
 - a session or thread ID
 - `claude --resume <id>` or `claude -r <id>`
-- `codex resume <id>`
+- `codex resume <id>` or `opencode --session <id>`
+- `cursor-agent --resume <id>`, `agy --conversation <id>` or `droid resume <id>`
+- `devin --resume <id>`, `grok --resume <id>`, `pi --session <id>` or `omp --resume <id>`
 - an absolute transcript path
 - title text
 
@@ -250,6 +252,9 @@ loads the visible transcript in one read.
 ## Limits
 
 - Cloud-only conversations are not supported.
+- The direct JSONL readers and both SQLite readers limit each conversation to 32 MiB.
+  OpenCode allows up to 10,000 messages or legacy text parts and Devin allows up to
+  100,000 message nodes. Oversized transcripts fail instead of importing a partial chat.
 - Historical tool activity, reasoning, plans, and attachments are not reconstructed as interactive
   UI items.
 - Subagent transcripts are not listed as separate ordinary conversations.

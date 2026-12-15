@@ -185,7 +185,10 @@ describe("project import panel", () => {
     expect(api.importProject).not.toHaveBeenCalled();
     await page.getByRole("button", { name: "Import & sync" }).click();
     await vi.waitFor(() => expect(api.importProject).toHaveBeenCalledTimes(2));
-    expect(api.updateSettingsAndWait).toHaveBeenLastCalledWith({ syncImportedTranscripts: true });
+    expect(api.updateSettingsAndWait).toHaveBeenLastCalledWith(
+      { syncImportedTranscripts: true },
+      { requireServerAck: true },
+    );
     expect(api.importProject.mock.calls.map(([input]) => input.sync)).toEqual([true, true]);
   });
   it("scans on open, preselects recommended projects and retries only failures", async () => {

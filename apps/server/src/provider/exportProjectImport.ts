@@ -78,7 +78,9 @@ export function piExport(source: string, omp = false) {
     !Predicate.isObject(header) ||
     header.type !== "session" ||
     (header.version !== 3 && !(omp && header.version === "3")) ||
-    header.parentSession ||
+    header.forkTrigger === "task" ||
+    header.forkTrigger === "tan" ||
+    header.forkTrigger === "btw" ||
     typeof header.id !== "string" ||
     !header.id ||
     header.id.length > 256
@@ -96,7 +98,15 @@ export function piExport(source: string, omp = false) {
     )
       throw new Error();
     entries.set(entry.id, entry);
-    leaf = entry;
+    // An off-branch background result must not switch the active conversation.
+    if (omp && entry.activeLeafId !== undefined) {
+      if (
+        entry.activeLeafId !== null &&
+        (typeof entry.activeLeafId !== "string" || !entries.has(entry.activeLeafId))
+      )
+        throw new Error();
+      leaf = entry.activeLeafId === null ? undefined : entries.get(entry.activeLeafId);
+    } else leaf = entry;
   }
   // Pi JSONL is a tree. Walk back from the active leaf, never across siblings.
   let title: unknown;
@@ -109,11 +119,22 @@ export function piExport(source: string, omp = false) {
     const msg =
       entry.type === "message" && Predicate.isObject(entry.message) ? entry.message : undefined;
     const selection =
-      entry.type === "model_change" ? entry : msg?.role === "assistant" ? msg : undefined;
+      entry.type === "model_change" && (!omp || !entry.role || entry.role === "default")
+        ? entry
+        : msg?.role === "assistant"
+          ? msg
+          : undefined;
     const id = selection?.modelId ?? selection?.model;
-    if (typeof id === "string" && typeof selection?.provider === "string")
-      model ??= selection.provider + "/" + id;
-    if (omp && typeof id === "string" && id.includes("/")) model ??= id;
+    const provider = typeof selection?.provider === "string" ? selection.provider.trim() : "";
+    if (typeof id === "string" && id.trim()) {
+      if (
+        omp &&
+        id.includes("/") &&
+        (!provider || entry.type === "model_change" || id.startsWith(provider + "/"))
+      )
+        model ??= id;
+      else if (provider) model ??= provider + "/" + id;
+    }
     if (!msg || (msg.role !== "user" && msg.role !== "assistant")) continue;
     const text = visibleText(msg.content).replace(
       /<synara_host_context>[\s\S]*?<\/synara_host_context>/gu,
@@ -211,11 +232,19 @@ export async function discoverExportProjects(
           .toSorted();
   let skippedFile: string | undefined;
   for (const id of ids.slice(0, limit)) {
+    if (
+      options.externalId !== undefined &&
+      !filename.test(provider === "pi" ? id.replace(/\.jsonl$/u, "") : id)
+    )
+      continue;
     let data;
     try {
       data = await readExport(sourceHome, provider, id);
     } catch (error) {
-      if (options.externalId !== undefined) throw error;
+      if (options.externalId !== undefined) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw error;
+      }
       skippedFile ??= id.endsWith(".jsonl") ? id : id + ".json";
       continue;
     }
