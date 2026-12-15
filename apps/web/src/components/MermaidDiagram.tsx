@@ -54,9 +54,31 @@ export default function MermaidDiagram({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [image, setImage] = useState<DiagramImage | null>(null);
+  const [visible, setVisible] = useState(false);
+
+  // Mermaid layout is main-thread work. Wait until the card is near the viewport
+  // so a collapsed card or a long transcript does not render off-screen diagrams.
+  useEffect(() => {
+    const node = hostRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
-    if (!code.trim() || code.length > MAX_MERMAID_DIAGRAM_LENGTH) {
+    if (!visible || !code.trim() || code.length > MAX_MERMAID_DIAGRAM_LENGTH) {
       return;
     }
     let cancelled = false;
@@ -132,7 +154,7 @@ export default function MermaidDiagram({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [code, theme]);
+  }, [code, theme, visible]);
 
   const currentImage = image?.code === code && image.theme === theme ? image : null;
   return (

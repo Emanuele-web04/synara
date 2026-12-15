@@ -156,3 +156,20 @@ it("keeps image-backed flowcharts as source without starting the image load", as
     await screen.unmount();
   }
 });
+
+it("waits to render until the diagram is near the viewport", async () => {
+  const screen = await render(
+    <div>
+      <div style={{ height: "3000px" }} />
+      <ChatMarkdown text={fence(diagram)} cwd={undefined} />
+    </div>,
+  );
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(renderedImage("Review flow")).toBeNull();
+    document.querySelector(".chat-markdown")?.scrollIntoView();
+    await settledSvg("Review flow");
+  } finally {
+    await screen.unmount();
+  }
+});
