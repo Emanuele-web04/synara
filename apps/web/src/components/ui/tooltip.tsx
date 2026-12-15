@@ -5,6 +5,10 @@ import {
   APP_TOOLTIP_SURFACE_CLASS_NAME,
   COMPOSER_PICKER_TOOLTIP_SURFACE_CLASS_NAME,
 } from "../chat/composerPickerStyles";
+import { inPortalContainer } from "./portalContainer";
+
+/** Opens in the trigger's own window (see portalContainer.tsx). */
+const TooltipContainedPortal = inPortalContainer(TooltipPrimitive.Portal);
 
 const TooltipCreateHandle = TooltipPrimitive.createHandle;
 
@@ -65,7 +69,7 @@ function TooltipPopup({
   const sideOffset = sideOffsetProp ?? 4;
   const side = sideProp ?? "top";
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipContainedPortal>
       <TooltipPrimitive.Positioner
         align={align}
         anchor={anchor}
@@ -100,7 +104,7 @@ function TooltipPopup({
           </TooltipPrimitive.Viewport>
         </TooltipPrimitive.Popup>
       </TooltipPrimitive.Positioner>
-    </TooltipPrimitive.Portal>
+    </TooltipContainedPortal>
   );
 }
 

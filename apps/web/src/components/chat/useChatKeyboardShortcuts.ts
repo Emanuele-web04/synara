@@ -1,3 +1,4 @@
+import { usePortalWindow } from "../ui/portalContainer";
 import {
   ThreadId,
   type ModelSlug,
@@ -35,7 +36,9 @@ function eventTargetsComposer(
 ): boolean {
   if (!composerForm) return false;
   const target = event.target;
-  return target instanceof Node ? composerForm.contains(target) : false;
+  return target instanceof (composerForm.ownerDocument?.defaultView?.Node ?? Node)
+    ? composerForm.contains(target)
+    : false;
 }
 
 function canHandleComposerPickerShortcut(
@@ -45,8 +48,10 @@ function canHandleComposerPickerShortcut(
   if (!composerForm) return false;
   if (eventTargetsComposer(event, composerForm)) return true;
   const target = event.target;
+  const document = composerForm.ownerDocument ?? globalThis.document;
   return (
-    (target instanceof Element && target.closest(`[${MODEL_PICKER_POPUP_ATTRIBUTE}]`) !== null) ||
+    (target instanceof (document.defaultView?.Element ?? Element) &&
+      target.closest(`[${MODEL_PICKER_POPUP_ATTRIBUTE}]`) !== null) ||
     target === document.body ||
     target === document.documentElement ||
     document.activeElement === document.body ||
@@ -182,6 +187,7 @@ export function useChatKeyboardShortcuts({
   runProjectScript,
   activeThread,
 }: ChatKeyboardShortcutsInput) {
+  const ownerWindow = usePortalWindow();
   useEffect(() => {
     if (surfaceMode === "split" && !isFocusedPane) {
       return;
@@ -254,7 +260,7 @@ export function useChatKeyboardShortcuts({
       const shortcutContext = {
         composerFocus:
           eventTargetsComposer(event, composerFormRef.current) ||
-          (event.target instanceof Element &&
+          (event.target instanceof (ownerWindow.Element ?? Element) &&
             event.target.closest(`[${MODEL_PICKER_POPUP_ATTRIBUTE}]`) !== null),
         terminalFocus: isTerminalFocused(),
         terminalOpen: Boolean(terminalState.terminalOpen),
@@ -513,9 +519,10 @@ export function useChatKeyboardShortcuts({
       event.stopPropagation();
       void runProjectScript(script);
     };
-    window.addEventListener("keydown", handler, { capture: true });
-    return () => window.removeEventListener("keydown", handler, { capture: true });
+    ownerWindow.addEventListener("keydown", handler, { capture: true });
+    return () => ownerWindow.removeEventListener("keydown", handler, { capture: true });
   }, [
+    ownerWindow,
     composerFormRef,
     setThreadFindOpen,
     setThreadFindFocusNonce,

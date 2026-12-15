@@ -207,9 +207,9 @@ describe("transcript follow after switching threads", () => {
   });
 });
 
-function createOverflowingList() {
+function createOverflowingList(owner = document) {
   // Detached nodes have no layout, so model an overflowing viewport directly.
-  const node = document.createElement("div");
+  const node = owner.createElement("div");
   Object.defineProperties(node, {
     scrollHeight: { value: 1_000 },
     clientHeight: { value: 200 },
@@ -225,8 +225,9 @@ function createOverflowingList() {
 }
 
 describe("transcript detach on reader gestures", () => {
-  it("commits the detached follow state before an already queued frame runs", async () => {
-    const listRef = createOverflowingList();
+  it.each([false, true])("detaches before the queued frame (child window %s)", async (child) => {
+    const frame = child ? document.body.appendChild(document.createElement("iframe")) : null;
+    const listRef = createOverflowingList(frame?.contentDocument ?? document);
     let controls: ReturnType<typeof useChatTranscriptScroll> | undefined;
     // Stands in for the list, which reads `followLiveOutput` from its last committed render.
     const committedFollow = { current: true };
@@ -263,6 +264,7 @@ describe("transcript detach on reader gestures", () => {
       expect(await followSeenByQueuedFrame).toBe(false);
     } finally {
       await screen.unmount();
+      frame?.remove();
     }
   });
 

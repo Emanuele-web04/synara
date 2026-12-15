@@ -175,7 +175,7 @@ import { rewriteThreadIdsAsMarkdownLinks } from "./project/projectPanel.logic";
 import { summarizeToolCallGroup } from "./toolCallGroup.logic";
 import { LiveToolCallLine, ToolCallGroupSummaryRow } from "./ToolCallGroupSummaryRow";
 import { TurnHeaderLine } from "./TurnHeaderLine";
-import { useTailAnchorScroll } from "./useTailAnchorScroll";
+import { getScrollContainer, useTailAnchorScroll } from "./useTailAnchorScroll";
 import { useTimelineRowOverlapGuard } from "./useTimelineRowOverlapGuard";
 import { useTimelineRowHeightHints } from "./useTimelineRowHeightHints";
 import {
@@ -1029,11 +1029,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (tailAnchorMessageId === null) {
       return;
     }
-    const node: unknown = resolvedListRef.current?.getScrollableNode?.();
-    if (!(node instanceof HTMLElement)) {
+    const node = getScrollContainer(resolvedListRef);
+    const view = node?.ownerDocument.defaultView;
+    if (!node || !view) {
       return;
     }
-    const style = getComputedStyle(node);
+    // Measured by the node's own window: in the mini chat it is not this one.
+    const style = view.getComputedStyle(node);
     // Only the *class-based* padding belongs here. The composer inset is applied through
     // `style.paddingBottom`, which the list already reads and reserves for itself —
     // counting it twice would push the anchored message a composer-height off the top.

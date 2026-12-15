@@ -149,6 +149,9 @@ import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
 import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
 import { useMatesStore } from "../mates/matesStore";
 import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
+import { NotchIslandPublisher } from "../notchIsland/NotchIslandPublisher";
+import { MiniChatHost } from "../miniChat/MiniChatHost";
+import { isMiniChatAvailable } from "../miniChat/miniChatWindow";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   getRetainedThreadDetailIdsSnapshot,
@@ -200,6 +203,7 @@ import { useAppDensity } from "../hooks/useAppDensity";
 import { useChatWidth } from "../hooks/useChatWidth";
 import { useCommittedPathname } from "../hooks/useCommittedPathname";
 import { useDesktopAppIcon } from "../hooks/useDesktopAppIcon";
+import { useDesktopQuickChatShortcuts } from "../hooks/useDesktopQuickChatShortcuts";
 import { useDesktopMenuShortcuts } from "../hooks/useDesktopMenuShortcuts";
 import { useAppTypography } from "../hooks/useAppTypography";
 import { usePreloadRouteChunks } from "../hooks/usePreloadRouteChunks";
@@ -465,6 +469,8 @@ function RootRouteView() {
           {MATES_ON && !readWorkspaceFrame() ? <MatesDesktopBridge /> : null}
           {/* Subscribes only while the host serves the canvas (Synara Pro). */}
           <CanvasEventBridge />
+          {!readWorkspaceFrame() && <NotchIslandPublisher />}
+          {!readWorkspaceFrame() && isMiniChatAvailable() ? <MiniChatHost /> : null}
           <QueuedComposerDrainCoordinator />
           <NewThreadDefaultsSyncCoordinator />
           {!readWorkspaceFrame() && (
@@ -947,6 +953,7 @@ function GlobalShortcutsDialog() {
   const { focusedThreadId, activeProject } = useFocusedChatContext();
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   useDesktopMenuShortcuts(serverConfigQuery.data?.keybindings);
+  useDesktopQuickChatShortcuts(serverConfigQuery.data?.keybindings);
   const keybindings = serverConfigQuery.data?.keybindings ?? [];
   const platform = getNavigatorPlatform();
   const activeThreadTerminalState = useTerminalStateStore((state) =>

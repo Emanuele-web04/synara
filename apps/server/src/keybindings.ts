@@ -160,6 +160,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   // A terminal beside the chat, in the right dock. Mirrors mod+j for the in-place terminal.
   // `|| isMac` lets the chord hide the dock from inside its own terminal on macOS.
   { key: "mod+alt+j", command: "rightDock.terminal", when: "!terminalFocus || isMac" },
+  // Registered system-wide by the desktop app (macOS), which ignores `when`.
+  // `isMac` keeps the chord free in the editor elsewhere. Not a macOS default; types nothing.
+  { key: "mod+shift+space", command: "quickChat.toggle", when: "isMac" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "alt+arrowdown", command: "diff.change.next", when: "!terminalFocus" },
   { key: "alt+arrowup", command: "diff.change.previous", when: "!terminalFocus" },
