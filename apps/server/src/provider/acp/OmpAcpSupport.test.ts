@@ -26,7 +26,6 @@ function initializeWithAuthMethods(ids: ReadonlyArray<string>): Acp.InitializeRe
 
 describe("buildOmpAcpSpawnInput", () => {
   it("honors a configured binary path without adding model flags", () => {
-    // omp reads model/thinking from session config options, never CLI flags.
     const spawn = buildOmpAcpSpawnInput({ binaryPath: "/usr/local/bin/omp" }, "/tmp/project");
     expect(spawn.command).toBe("/usr/local/bin/omp");
     expect(spawn.args).toEqual(["acp"]);

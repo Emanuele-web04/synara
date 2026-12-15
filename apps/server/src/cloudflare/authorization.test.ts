@@ -470,7 +470,6 @@ describe("remote authorization lease", () => {
     }
   });
   it("expires a paid lease during an outage even when the wall clock moves backwards", async () => {
-    // Polls retain real promise timers; only lease expiry and monotonic time are controlled.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
     let clock = 10_000;
     let billingAvailable = true;
@@ -544,7 +543,6 @@ describe("remote authorization lease", () => {
         await vi.waitFor(() => expect(poll.available()).toBe(true));
         billingUnavailable = true;
         await vi.waitFor(() => expect(unavailable).toHaveBeenCalledWith(false));
-        // The clock did not advance: a former free-policy lease cannot grant paid access.
         expect(poll.available()).toBe(false);
         expect(unavailable).not.toHaveBeenCalledWith(true);
 
@@ -591,7 +589,6 @@ describe("remote authorization lease", () => {
 });
 
 describe("authorization snapshot request", () => {
-  /** A real account client whose responses come from `answers`, in order; "stall" hangs until aborted. */
   function clientAnswering(answers: Array<"stall" | "reset" | Response>) {
     const fetch = vi.fn(
       (_input: unknown, init?: RequestInit) =>

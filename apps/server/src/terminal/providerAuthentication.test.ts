@@ -1,4 +1,3 @@
-// Authentication launch proof uses disposable CLI fixtures; it never signs in to real providers.
 import {
   existsSync,
   mkdirSync,
@@ -48,7 +47,6 @@ function fixture(
   const stateDir = path.join(root, "state");
   mkdirSync(homeDir);
   mkdirSync(stateDir);
-  // Deliberately exercise an absolute executable containing spaces and shell metacharacters.
   const binaryPath = path.join(root, "provider ' fixture");
   writeFileSync(
     binaryPath,
@@ -244,7 +242,6 @@ it("lets agy open the default Antigravity account's page in the server's own hom
     baseEnv: { ...input.baseEnv, DISPLAY: ":0" },
   });
 
-  // This account keeps the OS keychain, which agy leaves for a file over SSH.
   expect(launch.env.HOME).toBe(input.homeDir);
   expect(launch.env.SSH_CONNECTION).toBeUndefined();
   expect(launch.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
@@ -271,7 +268,6 @@ it("has agy print the default account's link without a forwarded display when th
     },
   });
 
-  // A browser on the forwarded display would open next to the one Synara opens.
   expect(launch.env.SSH_CONNECTION).toBe("10.0.0.2 51000 10.0.0.1 22");
   expect(launch.env.DISPLAY).toBeUndefined();
   expect(launch.env.WAYLAND_DISPLAY).toBeUndefined();

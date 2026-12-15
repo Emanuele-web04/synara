@@ -149,8 +149,6 @@ describe("agent gateway MCP injection", () => {
       SYNARA_MANAGED_CODEX_CONFIG_END,
       "",
     ].join("\n");
-    // A rewrite without appendConfigToml recovers the block so concurrent env
-    // preps (version checks, text generation) don't strip the session's MCP entry.
     assert.equal(extractManagedCodexConfigSection(overlayConfig), section);
     assert.isUndefined(extractManagedCodexConfigSection('[model]\nname = "gpt-5.5"\n'));
   });

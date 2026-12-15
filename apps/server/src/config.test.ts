@@ -124,9 +124,6 @@ describe("resolveCanonicalWorkspaceRoots", () => {
     fs.mkdirSync(realDocuments, { recursive: true });
     const homeDir = path.join(root, "home");
     fs.mkdirSync(homeDir, { recursive: true });
-    // Symlink ~/Documents to a real directory elsewhere, matching the bug
-    // report scenario (e.g. iCloud-managed Documents on macOS). Neither
-    // Synara/ nor Synara/Studio exist yet underneath it.
     const symlinkedDocuments = path.join(homeDir, "Documents");
     fs.symlinkSync(realDocuments, symlinkedDocuments, "dir");
 
@@ -144,8 +141,6 @@ describe("resolveCanonicalWorkspaceRoots", () => {
     expect(fs.existsSync(result.studioWorkspaceRoot)).toBe(false);
     expect(fs.existsSync(result.groupsWorkspaceRoot)).toBe(false);
 
-    // Once the lazily-created directory shows up on disk, realpath must agree
-    // with the previously-reported (pre-creation) canonicalized root.
     fs.mkdirSync(result.studioWorkspaceRoot, { recursive: true });
     expect(fs.realpathSync(result.studioWorkspaceRoot)).toBe(result.studioWorkspaceRoot);
     fs.mkdirSync(result.groupsWorkspaceRoot, { recursive: true });

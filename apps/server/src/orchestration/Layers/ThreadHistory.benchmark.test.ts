@@ -34,8 +34,6 @@ const median = (values: readonly number[]) => {
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 };
 
-// Opt-in only (issue #1900): grows one thread's activity history through the real
-// engine and times the per-event reads that scale with that history.
 it.skipIf(!process.env.SYNARA_HISTORY_BENCHMARK_OUTPUT)(
   "measures thread reads as activity history grows",
   async () => {
@@ -140,7 +138,6 @@ it.skipIf(!process.env.SYNARA_HISTORY_BENCHMARK_OUTPUT)(
           detailMs.push(performance.now() - started);
           expect(detail._tag).toBe("Some");
           started = performance.now();
-          // Absent on builds before #1900; the field then stays empty.
           if ("getThreadDetailWithoutActivitiesById" in snapshots) {
             await runtime.runPromise(snapshots.getThreadDetailWithoutActivitiesById(threadId));
             withoutActivitiesMs.push(performance.now() - started);

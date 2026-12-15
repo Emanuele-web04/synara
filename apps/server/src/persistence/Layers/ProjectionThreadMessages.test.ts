@@ -374,8 +374,6 @@ layer("ProjectionThreadMessageRepository", (it) => {
           updatedAt: "2026-02-28T19:32:01.000Z",
         });
 
-        // A human edit-and-resend replays through the decider, which stamps an
-        // explicit "user" origin; the row must stop being labeled automation.
         yield* repository.upsert({
           messageId,
           threadId,

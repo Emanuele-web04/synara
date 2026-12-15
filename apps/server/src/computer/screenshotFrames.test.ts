@@ -36,8 +36,6 @@ describe("screenshotPointToDesktop", () => {
   });
 
   it("lands a far-edge pixel on the region's last desktop pixel", () => {
-    // Models put controls flush against a border at x === width; that is the
-    // last pixel the picture shows, not the first one past it.
     expect(screenshotPointToDesktop(HALF, 200, 400)).toEqual({ x: 1_449, y: 919 });
   });
 

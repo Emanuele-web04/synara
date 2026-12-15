@@ -36,7 +36,6 @@ async function tempDir(): Promise<string> {
   return dir;
 }
 
-/** Real time for file I/O and watcher events while timers are fake. */
 async function realWait(): Promise<void> {
   const until = Date.now() + 100;
   while (Date.now() < until) await new Promise((resolve) => setImmediate(resolve));
@@ -257,8 +256,6 @@ describe("superviseHostConnectivity", () => {
     await step(50);
     expect(start).toHaveBeenCalledTimes(1);
 
-    // Unlinking must have cleared the refusal; relinking the same host starts
-    // at once, without waiting out a backoff that describes a different state.
     await writeAccountCredentials(dir, LINKED);
     await step(50);
     expect(start).toHaveBeenCalledTimes(2);
@@ -276,7 +273,6 @@ describe("superviseHostConnectivity", () => {
     expect(logs.filter((line) => line.includes("did not start"))).toHaveLength(0);
   });
 
-  /** Fake timers for the supervisor, real time for its file I/O and watcher. */
   async function refusedSupervisor(code: "not_host_owner" | "subscription_required") {
     vi.useFakeTimers({
       toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "performance"],
@@ -305,7 +301,6 @@ describe("superviseHostConnectivity", () => {
       pollIntervalMs: 1_000,
     });
     cleanups.push(() => supervisor.stop());
-    // Real time first so watcher events can schedule their (fake) debounce.
     const step = async (ms: number) => {
       await realWait();
       await vi.advanceTimersByTimeAsync(ms);

@@ -164,7 +164,6 @@ describe("forkAcpTurnIdleWatchdog", () => {
         scope,
         isTurnActive: () => true,
         isAwaitingHuman: () => false,
-        // Always "just now" → never crosses the 60s threshold.
         lastActivityAt: () => Date.now(),
         touchActivity: () => {},
         onIdleTimeout: () =>

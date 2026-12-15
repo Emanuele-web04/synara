@@ -55,7 +55,6 @@ const proSource: ProEntitlementSource = {
 type Handlers = Awaited<ReturnType<typeof setup>>["handlers"];
 type AnyHandler = (input: unknown, options: { clientId: number }) => unknown;
 
-/** Inputs that would succeed or fail on their own merits; the gate must answer first. */
 const inputs: Record<string, unknown> = {
   [WS_METHODS.canvasCreate]: { id: "work", title: "Work" },
   [WS_METHODS.canvasCreateFolder]: { id: "folder", title: "Folder" },

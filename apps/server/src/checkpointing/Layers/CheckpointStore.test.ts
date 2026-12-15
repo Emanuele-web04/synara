@@ -35,8 +35,6 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
   throw new Error("Timed out waiting for condition");
 }
 
-// Mocked repositories have no HEAD to record and checkpoints without a recorded
-// HEAD, so captures and diffs keep their pre-trailer command sequence.
 function legacyCheckpointLookup(args: string) {
   return args === "rev-parse --verify --quiet HEAD^{commit}" || args.startsWith("cat-file commit ")
     ? Effect.succeed({ code: 1, stdout: "", stderr: "" })
@@ -239,8 +237,6 @@ describe("CheckpointStoreLive", () => {
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 25)));
 
         yield* Fiber.interrupt(first);
-        // The owner's interruption must surface to waiters as a typed store
-        // error, not replay as the waiter's own fiber being interrupted.
         const waiterResult = yield* Fiber.join(waiter);
         expect(waiterResult).toBe("CheckpointInvariantError");
 
@@ -460,7 +456,6 @@ describe("CheckpointStoreLive", () => {
       writeFileSync(join(cwd, "binary.dat"), Buffer.from([0, 3, 2]));
       git(["add", "."]);
       const providerPatch = git(["diff", "--cached", "--binary", "--full-index", baseline]);
-      // Real staged/working content can diverge after the selected provider event.
       writeFileSync(join(cwd, "real.txt"), "another session\n");
       writeFileSync(join(cwd, "peer.txt"), "unrelated staged work\n");
       git(["add", "peer.txt", "real.txt"]);
@@ -552,8 +547,6 @@ describe("CheckpointStoreLive", () => {
       for (const ref of [...ownRefs, ...keptRefs]) git(["update-ref", ref, "HEAD"]);
       writeFileSync(join(cwd, "file.txt"), "working changes\n");
       const index = readFileSync(join(cwd, ".git", "index"));
-      // Linux/macOS Git emits LF; retain the same real Git deletion proof while
-      // exercising the Windows-style command-output boundary as well.
       const crlfGit = Layer.effect(
         GitCore,
         Effect.map(Effect.service(GitCore), (core) => ({
@@ -664,9 +657,6 @@ describe("CheckpointStoreLive", () => {
   });
 
   it("reports a git probe failure as a failure instead of reporting no repository", async () => {
-    // A spawn error or timeout means the probe never ran. Reporting it as
-    // "not a repository" would silently turn the turn's checkpoint baseline
-    // into not-applicable and lose diff and file undo without a notice.
     const probeFailure = new GitCommandError({
       operation: "CheckpointStore.isGitRepository",
       command: "git rev-parse --is-inside-work-tree",
@@ -771,8 +761,6 @@ describe("CheckpointStoreLive", () => {
   });
 
   it("treats a working folder that no longer exists as no repository", async () => {
-    // A thread whose worktree was removed must not get a probe-failure notice
-    // on every turn; GitCore's status probe treats the same case as absence.
     const cwd = mkdtempSync(join(tmpdir(), "synara-checkpoint-probe-missing-"));
     try {
       runtime = ManagedRuntime.make(
@@ -802,8 +790,6 @@ describe("CheckpointStoreLive", () => {
   });
 
   it("runs the probe with Git's messages in English", async () => {
-    // The not-a-repository match reads Git's fatal line, which a localized Git
-    // would translate and turn every plain folder into a probe failure.
     const execute = vi.fn<GitCoreShape["execute"]>(() =>
       Effect.succeed({
         code: 128,
@@ -837,8 +823,6 @@ const diffedPaths = (diff: string) =>
   [...diff.matchAll(/^diff --git a\/(.+) b\//gm)].map((match) => match[1]);
 
 describe("CheckpointStoreLive history integration", () => {
-  // Commits dated before the starting checkpoint model history that already
-  // existed (another branch, a remote); undated commits are made during the turn.
   const existingHistoryDate = "2020-01-01T00:00:00Z";
   const fromRef = CheckpointRef.makeUnsafe("refs/synara-checkpoints/thread/turn/start");
   const toRef = CheckpointRef.makeUnsafe("refs/synara-checkpoints/thread/turn/end");
@@ -953,9 +937,7 @@ describe("CheckpointStoreLive history integration", () => {
 
     try {
       git(["merge", "main", "--no-edit"]);
-    } catch {
-      // Expected: both conflicted files need a resolution.
-    }
+    } catch {}
     write("conflict-theirs.txt", "main side\n");
     write("conflict-resolved.txt", "feature side\nmain side\n");
     git(["add", "-A"]);
@@ -996,9 +978,7 @@ describe("CheckpointStoreLive history integration", () => {
     cwd = repositoryRoot;
     try {
       git(["merge", "main", "--no-edit"]);
-    } catch {
-      // Expected: resolve both conflicts to main's side.
-    }
+    } catch {}
     git(["checkout", "--theirs", "--", "conflict-theirs.txt", "conflict-resolved.txt"]);
     git(["add", "-A"]);
     git(["commit", "--no-edit"]);

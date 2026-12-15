@@ -47,8 +47,6 @@ describe("Codex app-server transport", () => {
   });
 
   it("drops an invalid UTF-8 line without ending the stream", () => {
-    // Subprocess output can leak onto app-server stdout; one undecodable line
-    // must not take the session down with it.
     const framer = new CodexJsonlFramer(64);
     expect(
       framer.push(Buffer.concat([Buffer.from([0xff, 0x0a]), Buffer.from('{"id":3}\n')])),

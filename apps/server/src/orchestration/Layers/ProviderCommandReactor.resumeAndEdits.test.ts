@@ -231,8 +231,6 @@ describe("ProviderCommandReactor", () => {
         createdAt: new Date().toISOString(),
       }),
     );
-  // A refused send quarantines the thread; Unblock abandons that delivery and
-  // never retries it, which leaves exactly the message Resume should resend.
   const failThenUnblockSend = async (
     harness: Awaited<ReturnType<typeof createHarness>>,
     send: () => Promise<unknown>,
@@ -1757,7 +1755,6 @@ describe("ProviderCommandReactor", () => {
         expectedLifecycleGeneration: "harness-session-1",
       });
 
-      // Simulate residual cursor loss after the escalated stop (e.g. provider-side wipe).
       await Effect.runPromise(harness.clearSessionResumeCursor({ threadId }));
 
       await dispatchHarnessUserTurn(harness, {
@@ -1809,8 +1806,6 @@ describe("ProviderCommandReactor", () => {
         if (failure === "attachment") {
           const attachmentPath = await harness.stageAttachment(attachment);
           const startSession = harness.startSession.getMockImplementation()!;
-          // Initial command preflight succeeds; the file disappears while the
-          // replacement session starts, before dispatch resolves attachments again.
           harness.startSession.mockImplementationOnce((...args) =>
             startSession(...args).pipe(
               Effect.tap(() => Effect.sync(() => fs.rmSync(attachmentPath))),
@@ -1921,8 +1916,6 @@ describe("ProviderCommandReactor", () => {
                   eventId: "claude-early-completion",
                   turnId: asTurnId("claude-recovered"),
                 });
-                // Let the runtime consumer record completion while send still owns
-                // the attempt and has not returned its provider turn id.
                 await new Promise((resolve) => setTimeout(resolve, 20));
               }
               return { threadId, turnId: asTurnId("claude-recovered") };
@@ -2078,8 +2071,6 @@ describe("ProviderCommandReactor", () => {
       ]);
     });
 
-    // Every non-Codex provider shares one escalation-acceptance branch; Droid
-    // and OpenCode also carry their own context-acceptance tracking.
     const asynchronousProviders = ["claudeAgent", "droid", "opencode"] as const;
 
     it.each(asynchronousProviders)(
@@ -2257,8 +2248,6 @@ describe("ProviderCommandReactor", () => {
   });
 
   describe("typed skills", () => {
-    // The harness session runs in /tmp/provider-project, whose project skill folders
-    // the shared catalog scans. Unique names keep real user skills out of the way.
     const projectRoot = "/tmp/provider-project";
     const suffix = Math.random().toString(36).slice(2, 10);
     const claudeSkillName = `synara-test-claude-${suffix}`;
@@ -2348,7 +2337,6 @@ describe("ProviderCommandReactor", () => {
         { name: codexSkillName, path: codexPath },
         { name: claudeSkillName, path: claudePath },
       ]);
-      // Codex loads its own folder natively; the shared Claude skill travels inline.
       expect(turn.input).toContain("CLAUDE SKILL BODY");
       expect(turn.input).not.toContain("CODEX SKILL BODY");
     });
@@ -3864,9 +3852,6 @@ describe("ProviderCommandReactor", () => {
       expect(
         harness.startSession.mock.calls.map(([, input]) => input.enableComputerControl),
       ).toEqual([false]);
-      // The frozen switch-off turn admitted nothing durable, so the follow-up
-      // ordinary turn reuses the computer-less session (no restart, no second
-      // startSession call) and still sends without Computer.
       expect(harness.sendTurn.mock.calls.length).toBe(2);
       expect(manager.canContinueChatControl(threadId)).toBe(false);
     } finally {
@@ -3928,8 +3913,6 @@ describe("ProviderCommandReactor", () => {
       expect(harness.startSession.mock.calls.at(-1)?.[1].enableComputerControl).toBe(true);
       expect(manager.canContinueChatControl(threadId)).toBe(true);
       await markSessionReady();
-      // Stop is an explicit off: the durable intent is cleared even though no
-      // turn carried a switch-off.
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.turn.interrupt",

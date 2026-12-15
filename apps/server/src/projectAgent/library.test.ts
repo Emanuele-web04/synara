@@ -73,8 +73,6 @@ describe("normalizeLibraryRelativePath", () => {
   });
 
   it("rejects case-variant .git segments on case-insensitive filesystems", () => {
-    // On macOS/Windows ".GIT/config" resolves onto ".git/config", so the
-    // segment check must compare case-folded.
     for (const raw of [".GIT/config", ".Git/objects/x", "sub/.GIT/config", ".git"]) {
       const exit = Effect.runSync(Effect.exit(normalizeLibraryRelativePath(raw)));
       expect(Exit.isFailure(exit), raw).toBe(true);
@@ -251,8 +249,6 @@ it.layer(TestLayer)("hub library", (it) => {
         yield* Effect.promise(() => fs.writeFile(b, "beta", "utf8"));
         const addB = yield* commitLibraryChange(git, root, "Add b.md");
 
-        // Delete a.md, then land commits that never touched a.md — the UI passes
-        // the commit right before the delete, which is just some ancestor.
         yield* deleteLibraryEntry(root, "a.md");
         const del = yield* commitLibraryChange(git, root, "Delete a.md");
         const renamedB = yield* resolveLibraryCreateTarget(root, "c.md");
@@ -266,8 +262,6 @@ it.layer(TestLayer)("hub library", (it) => {
         const history = yield* libraryHistory(git, root, "a.md");
         expect(history[0]?.message).toBe(`Restore a.md from ${addB.commitSha.slice(0, 7)}`);
 
-        // The delete commit itself and a sha where the path never existed still
-        // refuse: no resurrection at a commit that saw the file gone.
         const atDelete = yield* failureOf(restoreLibraryEntry(git, root, "a.md", del.commitSha));
         expect(atDelete).toBeInstanceOf(GitCommandError);
         const init = yield* git.execute({
@@ -366,7 +360,6 @@ it.layer(TestLayer)("hub library", (it) => {
       expect(conflict).toBeInstanceOf(LibraryError);
       expect(conflict.code).toBe("conflict");
 
-      // A destination nested inside the source would copy the tree into itself.
       const nested = yield* failureOf(
         moveLibraryRoot({
           fromRoot,
@@ -408,7 +401,6 @@ it.layer(TestLayer)("hub library", (it) => {
       yield* Effect.promise(() => fs.writeFile(target, "v1", "utf8"));
       const { commitSha } = yield* commitLibraryChange(git, root, "Add doc.md");
 
-      // Abbreviated or option-shaped shas are refused before reaching git argv.
       const short = yield* failureOf(
         restoreLibraryEntry(git, root, "doc.md", commitSha.slice(0, 7)),
       );
@@ -436,8 +428,6 @@ it.layer(TestLayer)("hub library", (it) => {
       const root = yield* makeTmpDir;
       yield* Effect.promise(() => fs.mkdir(path.join(root, ".git"), { recursive: true }));
 
-      // A remote-helper URL would execute on push; it must be rejected before
-      // `git remote add` ever runs.
       yield* pushLibraryIfConfigured({
         git,
         root,
@@ -457,8 +447,6 @@ it.layer(TestLayer)("hub library", (it) => {
       });
       expect(executed).toEqual([]);
 
-      // A well-formed https remote reaches `git remote add`. The earlier
-      // rejections put the push into failure backoff — clear the record first.
       yield* Effect.promise(() =>
         fs.rm(path.join(root, ".git", "synara-push-status.json"), { force: true }),
       );
@@ -525,8 +513,6 @@ it.layer(TestLayer)("hub library", (it) => {
       const root = yield* makeTmpDir;
       const git = yield* GitCore;
       yield* ensureLibraryRepo(git, root, testProjectId);
-      // A .git without our marker is a foreign repository — never adopted at a
-      // caller that did not prove ownership.
       yield* Effect.promise(() => fs.rm(path.join(root, ".synara-library")));
       const error = yield* failureOf(ensureLibraryRepo(git, root, testProjectId));
       expect(error).toBeInstanceOf(LibraryError);
@@ -549,19 +535,12 @@ it.layer(TestLayer)("hub library", (it) => {
       const root = yield* makeTmpDir;
       const git = yield* GitCore;
       yield* ensureLibraryRepo(git, root, testProjectId, { isManaged: true });
-      // A library created before the marker existed carries .git but no
-      // .synara-library: at the Synara-owned root it is adopted once, not
-      // forbidden on every request.
       yield* Effect.promise(() => fs.rm(path.join(root, ".synara-library")));
       yield* ensureLibraryRepo(git, root, testProjectId, { isManaged: true });
       const marker = yield* Effect.promise(() =>
         fs.readFile(path.join(root, ".synara-library"), "utf8"),
       );
       expect(marker).toBe(`synara-library\n${testProjectId}\n`);
-      // The default location stays open for the adoption: .git at the managed
-      // root is never foreign; the same state at a custom path is refused.
-      // The state dir must be a sibling, not nested: a library root that
-      // contains the state dir is an ancestor of it and correctly refused.
       const stateDir = path.join(path.dirname(root), "state");
       yield* assertLibraryRootLocation({
         root,
@@ -627,8 +606,6 @@ it.layer(TestLayer)("hub library", (it) => {
       if (moveError instanceof LibraryError) {
         expect(moveError.code).toBe("conflict");
       }
-      // A custom path resolving inside another group's managed context dir is
-      // refused even before the marker is consulted.
       const managedAreaError = yield* failureOf(
         assertLibraryRootLocation({
           root: path.join(stateDir, "project-context", "other-group", "library"),
@@ -665,9 +642,6 @@ it.layer(TestLayer)("hub library", (it) => {
       const git = yield* GitCore;
       const fromRoot = path.join(base, "library");
       yield* ensureLibraryRepo(git, fromRoot, testProjectId);
-      // Same literal path, a trailing-slash variant, and a symlink back to
-      // the current root all resolve to the one library: the move skips the
-      // copy instead of hanging on a second queue acquisition.
       const aliasLink = path.join(base, "library-alias");
       yield* Effect.promise(() => fs.symlink(fromRoot, aliasLink, "dir"));
       for (const toRoot of [fromRoot, `${fromRoot}/`, aliasLink]) {
@@ -678,10 +652,6 @@ it.layer(TestLayer)("hub library", (it) => {
         });
         expect(result.moved, toRoot).toBe(false);
       }
-      // The multi-root queue acquisition dedupes aliases onto one lock: the
-      // keyed semaphores are not re-entrant, so taking the same canonical key
-      // twice would hang. Completion inside the suite timeout is the
-      // assertion; a real move across two distinct roots still serializes.
       const queued = yield* withLibraryQueues(
         [fromRoot, `${fromRoot}/`, aliasLink],
         Effect.succeed("ok"),
@@ -712,8 +682,6 @@ it.layer(TestLayer)("hub library", (it) => {
       expect(keep).toBe("");
       const names = yield* Effect.promise(() => fs.readdir(dir));
       expect(names).toEqual([".gitkeep"]);
-      // .gitkeep is reserved plumbing: hidden from listings, and the folder
-      // itself is tracked by git so it survives clones.
       const history = yield* libraryHistory(git, root, "Notes/Inbox/.gitkeep");
       expect(history[0]?.message).toBe("Add Notes/Inbox");
       const entries = yield* listLibraryEntries(root, "Notes/Inbox");

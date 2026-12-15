@@ -108,7 +108,6 @@ function mockSignIn(tokens: Record<string, unknown>, resourceMetadata?: { resour
         resourceMetadata,
         authorizationServerMetadata: { issuer: "https://auth.example.com" },
       });
-      // The SDK registers a client only when none was provided.
       if (!(await provider.clientInformation())) {
         mocks.registered();
         provider.saveClientInformation({ client_id: "client-1" });
@@ -1003,7 +1002,6 @@ describe("McpConnectorRuntime persistence", () => {
             status: "connected",
             createdAt: "2026-10-14T10:00:00.000Z",
             updatedAt: "2026-10-14T10:00:00.000Z",
-            // An OAuth connector without tokens cannot be used.
             oauth: null,
           },
           {

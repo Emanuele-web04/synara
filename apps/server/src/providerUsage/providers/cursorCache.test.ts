@@ -19,7 +19,6 @@ vi.mock("../registry", async () => ({
   PROVIDER_USAGE_FETCHERS: { cursor: (await import("./cursor")).cursorUsageFetcher },
 }));
 
-// OpenSSL AES-CBC fixtures using Chromium's macOS v10 parameters, not the decryptor.
 const SEALED = "cursor-safe-storage:v1:djEwoQNoqjHiFmFD35qI68RBs/vxcCaCsYn57EBJrXoOTKs=";
 const ROTATED = "cursor-safe-storage:v1:djEwLDraZMSDmhOIL07ikXjTH7o7qTFxN0adkylMnjI4dgs=";
 const ctx = {

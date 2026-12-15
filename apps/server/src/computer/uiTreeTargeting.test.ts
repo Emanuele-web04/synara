@@ -111,15 +111,11 @@ describe("resolving a labelled desktop target", () => {
   });
 
   it("compares a role verbatim rather than loosely", () => {
-    // AT-SPI role names are a fixed vocabulary, so a near miss is a wrong role
-    // and not a spelling to be forgiven.
     const error = thrown(() => resolveComputerSemanticTarget(DESKTOP, { role: "Push Button" }));
     expect(error.code).toBe("computer_target_not_found");
   });
 
   it("matches a label without trimming the query", () => {
-    // Nothing trims a label arriving over MCP, and quietly acting on a control
-    // the caller did not name is worse than a refusal they can correct.
     const error = thrown(() => resolveComputerSemanticTarget(DESKTOP, { label: " Save " }));
     expect(error.code).toBe("computer_target_not_found");
   });
@@ -247,9 +243,6 @@ describe("resolving the sole writable text control in a window", () => {
 
 describe("naming the candidates", () => {
   it("puts the candidates in the message, not only in the structured field", () => {
-    // Every transport between here and the model — MCP tool errors, WsRpcError —
-    // is only guaranteed to carry the message, and a "no such label" with no
-    // list of the real ones is a dead end.
     const error = thrown(() => resolveComputerSemanticTarget(DESKTOP, { label: "Print" }));
     expect(error.code).toBe("computer_target_not_found");
     expect(error.candidates.length).toBeGreaterThan(0);
@@ -271,11 +264,6 @@ describe("naming the candidates", () => {
   });
 });
 
-/**
- * The digest is what makes labels discoverable to the model: without it the
- * only grounding is pixel estimation from a downscaled screenshot, which is
- * exactly the clunkiness this exists to remove.
- */
 describe("actionableElements", () => {
   it("finds non-breaking-space labels through the same query used for targeting", () => {
     const field = node({
@@ -378,8 +366,6 @@ describe("actionableElements", () => {
       ],
     });
 
-    // Targeting matches on `label ?? description`, so the digest must name the
-    // element by the same words or the model could not act on it by label.
     expect(actionableElements(desktop).items).toEqual([
       { ref: 0, role: "slider", label: "Volume", windowId: windowId("player") },
     ]);

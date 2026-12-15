@@ -19,10 +19,6 @@ interface FakeInternalSocket extends EventEmitter {
 
 const internalSockets = vi.hoisted(() => ({ created: [] as FakeInternalSocket[] }));
 
-// The internal `/ws` socket is faked at the module boundary rather than dialled
-// for real. The close codes this bridge must survive — 1005/1006/1015 and
-// anything outside 1000-4999 — are ones `ws` reports LOCALLY and refuses to put
-// on the wire, so no genuine peer can be made to produce them.
 vi.mock("ws", async () => {
   const { EventEmitter: Emitter } = await import("node:events");
   class FakeWebSocket extends Emitter {

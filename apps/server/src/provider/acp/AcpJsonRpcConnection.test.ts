@@ -26,12 +26,6 @@ const bunExe = process.execPath;
 const LOAD_REPLAY_DONE_MARKER = "load replay done";
 const LOAD_REPLAY_QUIET_MS = 20;
 
-/**
- * A resumed session whose replay gate runs on the test clock. The mock spaces
- * its replay updates wider than the quiet window, so a gate timed by the real
- * clock would open between them; here it opens only when the test advances
- * time, after the mock has reported that the replay is over.
- */
 function makeLoadReplayHarness(env: Record<string, string>) {
   let markReplayDone = () => {};
   const replayDone = new Promise<void>((resolve) => {
@@ -312,9 +306,6 @@ describe("AcpSessionRuntime", () => {
         const started = yield* runtime.start();
         expect(started.sessionId).toBe("mock-session-1");
 
-        // Resumed sessions drop session/update until a consumer attaches, so the
-        // events stream must be taken before prompting (mirrors the adapters,
-        // which fork the drain right after start()).
         const eventsFiber = yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)).pipe(
           Effect.forkChild,
         );
@@ -324,8 +315,6 @@ describe("AcpSessionRuntime", () => {
         expect(promptResult).toMatchObject({ stopReason: "end_turn" });
         expect(yield* runtime.getModeState).toMatchObject({ currentModeId: "code" });
 
-        // The session/load replay chunks are dropped; only the immediate first
-        // prompt's legitimate events arrive after the quiet gate opens.
         const notes = Array.from(yield* Fiber.join(eventsFiber));
         expect(notes.map((note) => note._tag)).toEqual([
           "PlanUpdated",
@@ -369,9 +358,6 @@ describe("AcpSessionRuntime", () => {
         const runtime = yield* AcpSessionRuntime;
         yield* runtime.start();
 
-        // The load response starts in ask mode, then replay reports code mode.
-        // Waiting before reading retained state makes this ask request a real
-        // write instead of incorrectly treating it as an early no-op.
         yield* runtime.setMode("ask");
 
         const modeRequest = requestEvents.find(

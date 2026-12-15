@@ -89,8 +89,6 @@ describe("claudeProcessEnv", () => {
       ...options,
       platform: "darwin",
     });
-    // HOME stays put so the login Keychain stays reachable; the config directory is where
-    // a HOME swap kept it, so sessions and existing files are found as before.
     assert.equal(mac.HOME, "/home/server");
     assert.equal(mac.CLAUDE_CONFIG_DIR, path.join("/home/server", "claude-default", ".claude"));
     assert.equal(mac.CLAUDE_SECURESTORAGE_CONFIG_DIR, mac.CLAUDE_CONFIG_DIR);

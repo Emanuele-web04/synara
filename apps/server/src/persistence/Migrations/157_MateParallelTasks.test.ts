@@ -1,8 +1,3 @@
-/**
- * Verifies that the mate parallel tasks migration moves only the old defaults: a mate's own cap
- * of 1 and a stored Parallel tasks of 3. Ordinary Hubs, explicit values, damaged JSON and every
- * other field survive, and replaying it changes nothing.
- */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -95,7 +90,6 @@ it.effect("lifts only the old mate defaults and keeps every other value", () =>
     for (const kept of ["mate-explicit", "mate-damaged", "mate-text", "hub-one"]) {
       assert.deepEqual(byId.get(kept), beforeById.get(kept), kept);
     }
-    // A server-side normalization: no revision bump a stale client would trip on.
     assert.equal(byId.get("mate-legacy")!.revision, 3);
     assert.equal(byId.get("mate-legacy")!.updatedAt, at);
 

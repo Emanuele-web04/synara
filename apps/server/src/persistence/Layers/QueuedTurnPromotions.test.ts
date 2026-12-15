@@ -124,9 +124,6 @@ layer("QueuedTurnPromotionRepository", (it) => {
           }),
         );
 
-        // The drain's error path releasing the (now cancelled) claim must NOT
-        // resurrect it: releaseClaim only matches state='promoting', which the
-        // cancelled row no longer is, so it reports no-op and the row stays dead.
         const released = yield* repository.releaseClaim({
           queuedEventSequence: laterSteerSequence,
           claimOwner: "owner-later-generation",
@@ -142,9 +139,6 @@ layer("QueuedTurnPromotionRepository", (it) => {
       }),
   );
 
-  // The SQL guards are the authoritative enforcement of the promotion state machine.
-  // Drive every helper from every state so a guard that drifts from the declared table
-  // fails here instead of resurrecting a cancelled turn or double-promoting a message.
   it.effect("moves a promotion only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const repository = yield* QueuedTurnPromotionRepository;
@@ -270,8 +264,6 @@ layer("QueuedTurnPromotionRepository", (it) => {
         }
       }
 
-      // Re-enqueueing a message never revives its row: a terminal row stays put and the
-      // newer sequence becomes a new pending row; a pending row keeps the message's slot.
       for (const from of states) {
         const threadId = `thread-lifecycle-reenqueue-${from}`;
         const sequence = yield* seed(threadId, from);

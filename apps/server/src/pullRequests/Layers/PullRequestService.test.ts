@@ -70,7 +70,6 @@ const noPins: ProjectPullRequestPinsShape = {
   setPinned: () => Effect.void,
 };
 
-/** Build the pull request service on top of a real inbox, as the server layer does. */
 function runServices<A, E>(
   input: {
     projects: OrchestrationProject[];

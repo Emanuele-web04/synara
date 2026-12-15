@@ -1,6 +1,3 @@
-// Integration test for the production /api/local-image Effect-based route.
-// Boots the same `localImageEffectRouteLayer` that `makeEffectHttpRouteLayer` wires
-// into `effectServer.ts` and exercises it through a real HTTP listener.
 import http from "node:http";
 import { execFileSync } from "node:child_process";
 import {
@@ -266,7 +263,6 @@ async function withEffectServer(
     NodeHttpServer.layerHttpServices,
   );
   try {
-    // Keep the database and HTTP services alive through the callback's real requests.
     const services = await Effect.runPromise(Layer.buildWithScope(servicesLayer, scope));
     await Effect.runPromise(
       Scope.provide(
@@ -508,7 +504,6 @@ describe("localImageEffectRouteLayer", () => {
           cwd: workspace,
           download: "1",
         });
-        // A route that rejects the header never ends the response; bound the wait.
         const response = await fetch(`${origin}/api/local-image?${params}`, {
           signal: AbortSignal.timeout(5_000),
         });
@@ -651,16 +646,10 @@ describe("localImageEffectRouteLayer", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("application/pdf");
       expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-      // The in-app viewer fetches bytes cross-origin, but only trusted app
-      // origins should get a CORS-readable response.
       expect(response.headers.get("access-control-allow-origin")).toBe("synara://app");
       expect(response.headers.get("vary")).toBe("Origin");
-      // Streamed responses must still advertise their size so the browser's
-      // PDF viewer can show load progress.
       expect(response.headers.get("content-length")).toBe("8");
       await expect(response.arrayBuffer()).resolves.toHaveProperty("byteLength", 8);
-      // No Content-Disposition: the browser must render the PDF inline in the
-      // preview iframe rather than trigger a download.
       expect(response.headers.get("content-disposition")).toBeNull();
     });
   });
@@ -981,7 +970,6 @@ describe("attachmentsEffectRouteLayer", () => {
           })}`,
         );
 
-      // Staged attachments are not readable yet, thumbnail or not.
       expect((await get(withThumbnail.id, "thumbnail")).status).toBe(404);
 
       const claim = await Effect.runPromise(

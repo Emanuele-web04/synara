@@ -732,8 +732,6 @@ describe("websocket RPC payload admission", () => {
   it("gates HTTP negotiation on trusted origins and reflects CORS for none else", async () => {
     const server = await startTestServer();
     try {
-      // An untrusted origin must be refused before any negotiation data is
-      // produced, and must never see an Access-Control-Allow-Origin header.
       const untrusted = await fetch(negotiateHttpUrl(server), {
         headers: { origin: "http://evil.example" },
       });
@@ -1056,9 +1054,6 @@ describe("websocket permessage-deflate negotiation", () => {
   it("never negotiates compression on the pre-auth bootstrap socket", async () => {
     const server = await startTestServer();
     try {
-      // Offer compression on the bootstrap path: the server must decline the
-      // extension (compression is a post-authentication privilege; pre-auth
-      // connections must not be able to multiply per-connection zlib memory).
       const bootstrapSocket = await connect(`${server.origin}/ws/bootstrap`, {
         perMessageDeflate: true,
       });
@@ -1072,16 +1067,11 @@ describe("websocket permessage-deflate negotiation", () => {
   it("declines compression on every spelling the router still routes to bootstrap", async () => {
     const server = await startTestServer();
     try {
-      // The router matches case-insensitively and normalizes duplicate
-      // slashes, percent-encoding, and `;params`; the upgrade dispatcher must
-      // use the same semantics or an alias would reach bootstrap compressed.
       for (const alias of [
         "/WS/BOOTSTRAP",
         "/ws//bootstrap",
         "/ws/%62ootstrap",
         "/ws/bootstrap;sid=1",
-        // Absolute-form targets cannot be expressed through a ws:// client
-        // URL; nodeHttpServer.upgradePath.test.ts covers them directly.
       ]) {
         const socket = await connect(`${server.origin}${alias}`, { perMessageDeflate: true });
         expect(socket.extensions, alias).not.toContain("permessage-deflate");
@@ -1397,7 +1387,6 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
           _tag: kind === "owner" || kind === "approved-remote" ? "Success" : "Failure",
         });
         if (kind === "owner") {
-          // Logical metadata cannot replace the owner identity from the upgrade.
           const forged = await updaterStatus(socket, [
             [WS_CONNECTION_SESSION_HEADER, "owner:forged"],
           ]);
@@ -1479,10 +1468,6 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
   it("exposes the authenticated session to RPC handlers for the connection lifetime", async () => {
     const server = await startTestServer();
     try {
-      // Regression: RPC handlers run on fibers forked from the layer-build
-      // scope, so the upgrade's authenticated role/principal must travel via
-      // the connection-session registry, not fiber context (the owner-only
-      // external MCP methods failed for everyone when this broke).
       const issued = await Effect.runPromise(server.sessions.issue({ role: "owner" }));
       const websocket = await Effect.runPromise(
         server.sessions.issueWebSocketToken(issued.sessionId),
@@ -1497,8 +1482,6 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
         desktopUpdateAuthority: `owner:${issued.sessionId}`,
       });
 
-      // A client may read Computer state without ever subscribing to its
-      // event stream. The socket scope must still release the remembered view.
       const interests = new ComputerEventInterests(server.connectionSessions.onClose);
       const event = {
         type: "computer.thread-state",

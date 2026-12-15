@@ -23,7 +23,6 @@ import {
 
 const roots: string[] = [];
 
-/** The unambiguous 32-symbol code alphabet, pinned here rather than imported. */
 const PAIRING_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 async function makeSyncKeyPath(label: string): Promise<string> {
@@ -126,9 +125,6 @@ describe("HostSecretsCoordinator pairing", () => {
     await expect(recipient.confirmSyncKey({ verificationCode: "AAAAAA" })).rejects.toThrow(
       /does not match/i,
     );
-    // The thrown rejection is what the UI shows; the file is what the attacker
-    // wanted. A mismatch must leave nothing on disk, or the user sees a refusal
-    // while an unverified key is already sealing every later Host Secret.
     await expectUnpaired(recipientPath);
 
     await recipient.confirmSyncKey({ verificationCode: offered.verificationCode });
@@ -556,10 +552,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
   });
 
   it("still revokes a device when this account has no Host Secrets to rotate", async () => {
-    // Nothing to re-seal is the common case for a new account, and it is the
-    // one shortcut in this method that can return success without doing
-    // anything. The DELETE is the whole point of the call: skipping it leaves
-    // the removed device holding a live credential while the UI says it is gone.
     const api = pairingApi(new Map());
     const coordinator = makeStandaloneCoordinator({
       accountUrl: "https://accounts.example.com",
@@ -578,9 +570,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
   });
 
   it("finishes an unrelated device's journal and then actually revokes the requested device", async () => {
-    // Returning after the resumed rotation would report success for a device
-    // the API was never asked to remove — a silent no-op in exactly the state
-    // where a removal is most urgent.
     const setup = await interruptSecondHostRotation("rotation-other-device");
 
     await expect(
@@ -598,8 +587,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
     });
     expect(adoptedKey).toBeDefined();
     if (!adoptedKey) return;
-    // Both rotations landed: every stored secret opens under the finally
-    // adopted key and no longer under the key the removed devices held.
     for (const [hostId, secret] of setup.stored) {
       await expect(
         openHostSecret({
@@ -703,11 +690,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
   });
 
   it("burns the pairing after three wrong codes rather than allowing endless guesses", async () => {
-    // A typo deserves forgiveness; a code that genuinely differs means the
-    // wrap came from a device other than the one in front of the user. The
-    // cap forgives the first and denies the second an unlimited supply of
-    // attempts — and forces a fresh exchange instead of grinding at a
-    // suspicious one.
     const mailbox = new Map<string, PutSyncKeyWrapRequest["wrap"]>();
     const recipientPath = await makeSyncKeyPath("burn-recipient");
     const existing = makeStandaloneCoordinator({
@@ -738,8 +720,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
     await expect(recipient.confirmSyncKey({ verificationCode: "ZZZZZZ" })).rejects.toMatchObject({
       remainingAttempts: 0,
     });
-    // Burning the pairing must also leave the disk untouched: the last attempt
-    // is the one an attacker times a crash against.
     await expectUnpaired(recipientPath);
     await expect(recipient.confirmSyncKey({ verificationCode: "ZZZZZZ" })).rejects.toThrow(
       /Receive a Sync-Key wrap before confirming/i,
@@ -747,10 +727,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
   });
 
   it("rejects a code that differs in any single position, not just an obviously wrong one", async () => {
-    // Six characters over a 32-symbol alphabet is 30 bits, and that number IS
-    // the security margin: a comparison that inspects only some positions
-    // silently drops it to the handful of bits it does look at. Wholly wrong
-    // codes cannot detect that — only a code that differs in exactly one place.
     const mailbox = new Map<string, PutSyncKeyWrapRequest["wrap"]>();
     const recipientPath = await makeSyncKeyPath("near-miss-recipient");
     const existing = makeStandaloneCoordinator({
@@ -767,8 +743,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
       syncKeyFilePath: recipientPath,
       api: pairingApi(mailbox),
     });
-    // A fresh pairing per near-miss: three attempts is the cap, and a burned
-    // pairing would start rejecting for the wrong reason.
     const freshCode = async (): Promise<string> => {
       const offered = await existing.offerSyncKey(await recipient.beginPairing());
       const received = await recipient.receiveSyncKey();
@@ -788,8 +762,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
       await expectUnpaired(recipientPath);
     }
 
-    // ...and the exact code still pairs, so the rejections above are precision
-    // rather than a gate that refuses everything.
     const code = await freshCode();
     await recipient.confirmSyncKey({ verificationCode: code });
     await expect(
@@ -802,8 +774,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
   });
 
   it("refuses to re-pair a device that already holds the Sync Key", async () => {
-    // A second successful pairing would overwrite the current key and orphan
-    // every Host Secret sealed under it — data loss from a stray re-pair prompt.
     const syncKeyFilePath = await makeSyncKeyPath("already-paired");
     await writeHostSecretsSyncKey({
       filePath: syncKeyFilePath,

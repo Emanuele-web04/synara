@@ -11,15 +11,12 @@ import {
   xcodeAppRoot,
 } from "./helperSandbox.ts";
 
-/** The real profile, so these tests break if it is renamed or removed. */
 const HELPER_SOURCE_DIR = path.resolve(import.meta.dirname, "..", "..", "native", "device-helper");
 
 const darwin = process.platform === "darwin";
 
 describe("xcodeAppRoot", () => {
   it("climbs from a developer dir to the enclosing app bundle", () => {
-    // The profile has to cover the whole bundle: the helper mmaps frameworks
-    // from all over it, not just Contents/Developer.
     expect(xcodeAppRoot("/Applications/Xcode.app/Contents/Developer")).toBe(
       "/Applications/Xcode.app",
     );
@@ -64,8 +61,6 @@ describe("sandboxedHelperCommand", () => {
 
     expect(launch.command).toBe("/usr/bin/sandbox-exec");
     expect(launch.profilePath).toBe(path.join(HELPER_SOURCE_DIR, SANDBOX_PROFILE_NAME));
-    // An unbound parameter is not an error at load time; it silently matches
-    // nothing, so every one the profile references must be passed.
     for (const name of [
       "HELPER_BUNDLE",
       "USER_HOME",
@@ -81,9 +76,6 @@ describe("sandboxedHelperCommand", () => {
   });
 
   it.runIf(darwin)("resolves DARWIN_TMP through symlinks", async () => {
-    // $TMPDIR is /var/folders/... which really lives at /private/var/folders/...
-    // Seatbelt matches the real path, so an unresolved parameter would deny the
-    // frame socket and hang the video path.
     const launch = await sandboxedHelperCommand([context.binaryPath], context);
     const darwinTmp = launch.args.find((arg) => arg.startsWith("DARWIN_TMP="))?.slice(11);
     expect(darwinTmp).toBeDefined();
@@ -115,7 +107,6 @@ describe("sandboxedHelperCommand", () => {
 
 describe("describeSandboxSuspicion", () => {
   it("says nothing when the helper was not confined", () => {
-    // Blaming a sandbox that was never applied would send the reader the wrong way.
     expect(describeSandboxSuspicion(null)).toBe("");
   });
 });

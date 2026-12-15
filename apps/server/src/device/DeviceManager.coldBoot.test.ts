@@ -68,13 +68,9 @@ describe("cold-boot attach", () => {
 
     await manager.attach(THREAD, device.udid);
 
-    // Names what to do instead of repeating the helper's complaint about a
-    // framebuffer surface, which tells the user nothing they can act on.
     expect(await waitForError(manager)).toContain("never published a screen");
     const state = await manager.getThreadState(THREAD);
     expect(state.attachPhase).toBeNull();
-    // The attachment survives: input and the agent's tools still work, so the
-    // device stays selected rather than making the user pick it again.
     expect(state.attachedDeviceUdid).toBe(device.udid);
   });
 
@@ -105,8 +101,6 @@ describe("cold-boot attach", () => {
     await manager.attach(THREAD, second.udid);
 
     await waitFor(() => backend.hasStream(second.udid), "the second device to stream");
-    // A superseded retry loop must not write a phase or an error onto the
-    // device the user actually switched to.
     const state = await manager.getThreadState(THREAD);
     expect(state.attachedDeviceUdid).toBe(second.udid);
     expect(state.lastError).toBeNull();

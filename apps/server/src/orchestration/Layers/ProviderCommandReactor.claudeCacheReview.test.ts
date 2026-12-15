@@ -418,8 +418,6 @@ describe("ProviderCommandReactor", () => {
               updatedAt: now,
             }),
           );
-        // Prior quarantine left a durable fence covering a later asynchronous
-        // cache response, whose source lane completed at claim rather than send.
         await Effect.runPromise(
           harness.deliveryRepository.recordThreadProcessedSequence({
             threadId,
@@ -1391,8 +1389,6 @@ describe("ProviderCommandReactor", () => {
           state: "completed",
           contextCompacted: true,
         });
-        // The terminal removes the blocker before replay finishes; acquire the
-        // reconciliation lock again so the assertion observes the whole operation.
         await Effect.runPromise(
           harness.reactor.reconcileDelivery({
             threadId: ThreadId.makeUnsafe("thread-1"),
@@ -2155,8 +2151,6 @@ describe("ProviderCommandReactor", () => {
             }),
           );
           await waitFor(() => terminalPublished);
-          // Give the independent runtime-event consumer a turn while the
-          // source delivery is deliberately still awaiting provider acceptance.
           await new Promise((resolve) => setTimeout(resolve, 30));
           expect((await readHarnessThread(harness))?.claudeCacheReview?.status).toBe("compacting");
           expect(harness.sendTurn).not.toHaveBeenCalled();
@@ -2802,8 +2796,6 @@ describe("ProviderCommandReactor", () => {
         }
         let uncertainUserDeliverySequence: number | undefined;
         if (evidence === "uncertain-user-delivery" || evidence === "inflight-user-delivery") {
-          // A confirmed compaction may have released the user's message before
-          // its acknowledgement was lost and the old terminal was pruned.
           const continued = await Effect.runPromise(
             harness.engine.dispatch({
               type: "thread.claude-cache.compacted",
@@ -3073,8 +3065,6 @@ describe("ProviderCommandReactor", () => {
           evidence === "confirmed-unacknowledged"
         ) {
           await waitFor(() => harness.sendTurn.mock.calls.length === 1);
-          // The ingestion waiter releases the send asynchronously. Entering
-          // sendTurn does not mean its durable acknowledgement has completed.
           await waitFor(async () => (await readHarnessThread(harness))?.claudeCacheReview === null);
           expect(harness.sendTurn.mock.calls[0]?.[0].input).toBe(
             "Resume the saved original message",
@@ -3106,8 +3096,6 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
-    // Claude Code asks only after a long pause, not because the next send
-    // switches models; a model switch alone sends straight away.
     it.each([{ model: "claude-sonnet-4-6", tokens: 120_000 }])(
       "sends a $tokens-token context on the requested $model model without asking after a short pause",
       async ({ model, tokens }) => {
@@ -4009,8 +3997,6 @@ describe("ProviderCommandReactor", () => {
     const threadId = ThreadId.makeUnsafe("thread-1");
     const now = new Date().toISOString();
 
-    // A missing turn.started can leave a placeholder with a runtime that has
-    // not accepted a turn; any non-running runtime resolves to no live turn.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.set",

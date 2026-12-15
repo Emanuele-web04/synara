@@ -94,8 +94,6 @@ function createStartupHarness(
     ...(resumeExistingThread
       ? {
           resumeCursor: { threadId: "codex-existing-thread" },
-          // Process-env construction is stubbed, so a pinned generation is accepted
-          // without the overlay files a real launch would verify.
           expectedCodexContinuationGeneration: "00000000-0000-4000-8000-000000000002",
         }
       : {}),
@@ -155,8 +153,6 @@ describe("Codex session startup failures", () => {
       });
 
       await vi.waitFor(() => expect(requests).toContain(method));
-      // vi.waitFor advances fake time while the async startup reaches the open request.
-      // Stay comfortably below the ordinary deadline before crossing it.
       await vi.advanceTimersByTimeAsync(19_000);
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1_000);
@@ -301,8 +297,6 @@ describe("Codex session startup failures", () => {
     let acceptedFrame: unknown;
     vi.spyOn(child.stdin, "write").mockImplementation((frame) => {
       acceptedFrame = JSON.parse(String(frame));
-      // The provider can receive the frame before the stream's write callback
-      // confirms it. Closing here loses acknowledgement, not proof of delivery.
       queueMicrotask(() => child.stdin.emit("close"));
       return true;
     });

@@ -229,7 +229,6 @@ describe("thread annotations round-trip", () => {
       const snapshotThread = snapshot.threads.find((candidate) => candidate.id === threadId);
       expect(snapshotThread?.pinnedMessages).toEqual(thread?.pinnedMessages);
 
-      // Shell snapshots feed the sidebar and intentionally avoid the sidepanel payload columns.
       const shellSnapshot = await system.run(system.query.getShellSnapshot());
       const shellThread = shellSnapshot.threads.find((candidate) => candidate.id === threadId);
       expect(shellThread).not.toBeUndefined();

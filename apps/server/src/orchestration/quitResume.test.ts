@@ -97,7 +97,6 @@ const makeRecord = (
   })),
 });
 
-/** A thread whose provider is still connecting: session starting, no turn yet. */
 const makeConnectingThread = (id: string, overrides: Partial<QuitResumeThread> = {}) =>
   makeThread(id, {
     latestTurn: null,
@@ -270,7 +269,6 @@ describe("buildQuitResumeRecord", () => {
         makeRunningThread("a"),
         makeThread("finished", { latestTurn: makeLatestTurn("finished-turn", "completed") }),
         makeRunningThread("deleted", { deletedAt: "2026-06-14T09:30:00.000Z" }),
-        // Provider still starting: in flight, but no turn to name yet.
         makeConnectingThread("connecting"),
         makeConnectingThread("reconnecting", {
           latestTurn: makeLatestTurn("reconnecting-old", "completed", BEFORE_RECORD),
@@ -423,9 +421,7 @@ describe("planQuitResumeTurns", () => {
         { threadId: "answered", turnId: null },
       ]),
       threads: [
-        // Never reached the provider: still no turn after restart reconciliation.
         makeThread("fresh", { latestTurn: null }),
-        // Previous turn had completed before the record; the new one never started.
         makeThread("follow-up", {
           latestTurn: makeLatestTurn("follow-up-old", "completed", BEFORE_RECORD),
         }),

@@ -174,7 +174,6 @@ it("gives up the snapshot of a single turn larger than the limit", async () => {
     expect.objectContaining({ turnId: "huge", restorable: false }),
   ]);
   await expect(history.entries(thread, "huge", "work")).rejects.toThrow("too old");
-  // Later writes in the same turn cannot make it restorable from a partial snapshot.
   await history.record(caller("huge"), work({ main: [] }), work({ main: [frame("late")] }), "main");
   await expect(history.entries(thread, "huge", "work")).rejects.toThrow("too old");
 });

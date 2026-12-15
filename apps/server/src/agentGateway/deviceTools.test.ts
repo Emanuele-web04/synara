@@ -45,9 +45,7 @@ async function setup(options?: {
     | undefined;
 }) {
   const backend = new FakeDeviceBackend();
-  // Virtual clock (as in DeviceManager.observation.test.ts): the fake backend
-  // never changes its foreground app, so a launch would wait out the real
-  // 10 s app-change bound.
+  // Virtual clock: the fake backend never changes its foreground app, so a launch would wait out the real 10 s bound.
   let clock = 0;
   const manager = new DeviceManager({
     backend,
@@ -178,8 +176,6 @@ describe("agent gateway device tool handlers", () => {
     const entry = result.content.find((item) => item.type === "text");
     const message = entry && entry.type === "text" ? entry.text : "";
     expect(result.isError).toBe(true);
-    // A dead-end error is one that names no alternative; the real labels have
-    // to survive into the message the agent reads.
     expect(message).toMatch(/No element labelled/);
     expect(message).toMatch(/Fake Toggle/);
   });
@@ -531,8 +527,6 @@ describe("agent gateway device tools auto-attach", () => {
 
     await structured("device_boot", { udid: "FAKE-0002" });
 
-    // Booting alone has nothing to watch yet, and the first real interaction
-    // surfaces the pane anyway.
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBe("FAKE-0002");
     expect(opened).toHaveLength(0);
   });
@@ -561,8 +555,6 @@ describe("agent gateway device tools auto-attach", () => {
 });
 
 describe("agent gateway device tools surface the pane on any interaction", () => {
-  // The demo failure: an Expo app already running on a booted simulator, so the
-  // agent never installs or launches and goes straight to describe/tap.
   for (const [name, args] of INTERACTION_CALLS) {
     it(`attaches and opens the pane on ${name}`, async () => {
       const { manager, call } = await setup();
@@ -593,8 +585,6 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
     await call(tapName, { ...tapArgs });
     await call(tapName, { ...tapArgs });
 
-    // An agent taps every few seconds; re-requesting per call would spam the
-    // UI and could yank back a user who navigated away.
     expect(opened).toHaveLength(1);
   });
 

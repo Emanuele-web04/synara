@@ -95,9 +95,6 @@ describe("ProviderCommandReactor", () => {
     });
     await harness.drain();
 
-    // A duplicate/late terminal event for the previous turn can arrive after
-    // the promoted turn has fully started. It must not release that promoted
-    // turn's session reservation or drain the next queued message.
     await harness.emitRuntimeEvent({
       type: "turn.aborted",
       eventId: asEventId("evt-late-turn-aborted-after-promotion-started"),
@@ -200,8 +197,6 @@ describe("ProviderCommandReactor", () => {
     });
 
     await harness.drain();
-    // A raw child-id session lookup would miss the parent's live turn and
-    // dispatch immediately, overlapping the shared provider session.
     expect(harness.sendTurn).not.toHaveBeenCalled();
 
     await settleLiveTurn(harness, {
@@ -400,8 +395,6 @@ describe("ProviderCommandReactor", () => {
     await harness.drain();
     expect(harness.sendTurn).not.toHaveBeenCalled();
 
-    // Make the provider idle without a terminal event. The child follow-up is
-    // still queued when the next parent start takes the direct path.
     harness.setRuntimeSessionTurnState({ threadId: "thread-1", status: "ready" });
     await setHarnessSession(harness, {
       commandId: "cmd-direct-failure-session-ready",
@@ -518,9 +511,6 @@ describe("ProviderCommandReactor", () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
 
-    // Projection still says the thread is running (stale), but the provider
-    // turn has already settled: its terminal event was consumed before this
-    // message was queued, so no future drain trigger will ever arrive.
     await setHarnessSession(harness, {
       commandId: "cmd-session-stale-running",
       status: "running",
@@ -549,9 +539,6 @@ describe("ProviderCommandReactor", () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
 
-    // The provider is mid-turn but the projection has no running session yet
-    // (e.g. the gap between a steer interrupt and the steered turn's start):
-    // the decider dispatches directly instead of queueing.
     harness.setRuntimeSessionTurnState({
       threadId: "thread-1",
       status: "running",
@@ -651,8 +638,6 @@ describe("ProviderCommandReactor", () => {
       native: false,
     },
   ])("$name", async ({ text, computerControlMode, native }) => {
-    // A thread another agent created starts without Computer tools, while the
-    // user's composer sends with its chat-mode default on.
     const registry = makeAgentGatewaySessionRegistry();
     const harness = await createHarness({
       threadModelSelection: { provider: "claudeAgent", model: "claude-fable-5-1" },
@@ -726,7 +711,6 @@ describe("ProviderCommandReactor", () => {
     expect(harness.steerTurn).toHaveBeenCalledTimes(native ? 1 : 0);
     expect(harness.interruptTurn).toHaveBeenCalledTimes(native ? 0 : 1);
     expect(harness.sendTurn).not.toHaveBeenCalled();
-    // Riding the live turn never restarts the session to install tools.
     expect(harness.startSession).not.toHaveBeenCalled();
     const message = (
       await Effect.runPromise(harness.engine.getReadModel())
@@ -738,9 +722,6 @@ describe("ProviderCommandReactor", () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
 
-    // Projection lags: it still says running, but the provider runtime has no
-    // live turn. The steer must not ride the native codex steer path (which
-    // would skip the turn-start checkpoint) — it dispatches as a normal turn.
     harness.setRuntimeSessionTurnState({ threadId: "thread-1", status: "ready" });
     await setHarnessSession(harness, {
       commandId: "cmd-session-stale-steer-codex",
@@ -788,9 +769,6 @@ describe("ProviderCommandReactor", () => {
   });
 
   it("never interrupts the live turn for an ordinary queue follow-up", async () => {
-    // Declared policy (agentGateway/followUpDispatchPolicy.ts): queue runs
-    // after the live turn; only steer may interrupt. A steer on the same
-    // provider — the fallback path asserted below — does interrupt.
     const harness = await createHarness({
       threadModelSelection: {
         provider: "cursor",
@@ -1104,7 +1082,6 @@ describe("ProviderCommandReactor", () => {
     });
     harness.startSession.mockClear();
 
-    // A stored pick never restarts the idle session on its own.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.meta.update",
@@ -1194,11 +1171,8 @@ describe("ProviderCommandReactor", () => {
       }),
     );
     await harness.drain();
-    // No idle restart: the session would publish `starting` without a turn.
     expect(harness.startSession.mock.calls.length).toBe(1);
 
-    // A goal continuation or an older client sends no selection; the stored pick
-    // still decides the model the session restarts on.
     await startTurn("restart-only-follow-up");
     await waitFor(() => harness.startSession.mock.calls.length === 2);
     expect(harness.startSession.mock.calls[1]?.[1]).toMatchObject({
@@ -1234,7 +1208,6 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.startSession.mock.calls.length === 1);
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
 
-    // The runtime has started the turn; the projection has not caught up yet.
     const sessions = await Effect.runPromise(harness.listSessions());
     harness.listSessions.mockReturnValue(
       Effect.succeed(
@@ -1277,8 +1250,6 @@ describe("ProviderCommandReactor", () => {
     const harness = await createHarness({ threadModelSelection: initialSelection });
     const threadId = ThreadId.makeUnsafe("thread-1");
 
-    // Mirrors native import: ProviderService owns the runtime start directly,
-    // while the reactor learns the original selection from thread.created.
     await harness.drain();
     const importedSession = await Effect.runPromise(
       harness.startSession(threadId, {
@@ -1323,8 +1294,6 @@ describe("ProviderCommandReactor", () => {
     await harness.drain();
     expect(harness.startSession).not.toHaveBeenCalled();
 
-    // The next turn compares the stored pick with the spawn profile learned from
-    // thread.created, even though the reactor did not start this session.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.turn.start",
@@ -3040,9 +3009,6 @@ describe("ProviderCommandReactor", () => {
       } else {
         expect(startInput).not.toHaveProperty("autoApproveSynaraTools");
       }
-      // File edits and shell still ask: the flag must never widen into
-      // blanket approval, so it travels as a dedicated start option and not
-      // through the runtime mode.
       expect(startInput).toMatchObject({ runtimeMode: "approval-required" });
     },
   );
@@ -3071,9 +3037,6 @@ describe("ProviderCommandReactor", () => {
       autoApproveSynaraTools: true,
     });
 
-    // The group is paused between turns: the running session was provisioned
-    // with the flag, so the next turn must restart it rather than keep a
-    // runtime that silently still pre-approves the Synara tools.
     coordinatorConfigState.pausedAt = new Date(0).toISOString();
     await dispatchHarnessUserTurn(harness, {
       commandId: "cmd-turn-start-flag-2",
@@ -3109,8 +3072,6 @@ describe("ProviderCommandReactor", () => {
         modelSelection: { provider, model },
       });
 
-      // Group settings applies a new coordinator model by writing the stored
-      // selection durably; the next turn must rebind rather than error.
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.meta.update",
@@ -3132,9 +3093,6 @@ describe("ProviderCommandReactor", () => {
         provider: "claudeAgent",
         modelSelection: { provider: "claudeAgent", model: target },
       });
-      // The prior provider's resume cursor is meaningless to Claude: dropped, with the
-      // prior-transcript bootstrap standing in for continuity (Hand off's
-      // mechanism), so the second sendTurn carries the thread context.
       expect(harness.startSession.mock.calls[1]?.[1]).not.toHaveProperty("resumeCursor");
       expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("<thread_context>");
       expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain(`first turn on ${provider}`);
@@ -3218,7 +3176,6 @@ describe("ProviderCommandReactor", () => {
         }),
       );
     }
-    // A linked child with its own runtime does not belong to this Devin session.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.set",
@@ -3291,9 +3248,6 @@ describe("ProviderCommandReactor", () => {
     for (const command of retirementCommands) {
       await Effect.runPromise(harness.engine.dispatch(command));
     }
-    // Session shutdown can record an ordinary local stop even though the
-    // remote Devin child survives. Repeated native resumes must retain its
-    // original Plan launch identity rather than the newer parent's policy.
     for (const attempt of [1, 2]) {
       await Effect.runPromise(
         appendActivity(
@@ -3364,8 +3318,6 @@ describe("ProviderCommandReactor", () => {
       });
       await waitFor(() => harness.sendTurn.mock.calls.length === 1);
 
-      // A plain model save (not Hand off) moves the stored selection to the target.
-      // ProviderService refuses to drop Codex history unless the start says so.
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.meta.update",
@@ -3589,10 +3541,6 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.startSession.mock.calls.length === 1);
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
 
-    // The Claude session dies while the persisted cursor remains, so the next
-    // dispatch resumes from it. The CLI accepts --resume at spawn, so the
-    // stale id only fails once the queued prompt reaches it — the failure
-    // arrives as an async terminal event, not a sendTurn rejection.
     await Effect.runPromise(harness.stopRuntimeSession({ threadId }));
 
     await dispatchHarnessUserTurn(harness, {
@@ -3620,9 +3568,6 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.clearSessionResumeCursor.mock.calls.length === 1);
     expect(harness.clearSessionResumeCursor.mock.calls[0]?.[0]).toMatchObject({ threadId });
 
-    // The next dispatch must start a fresh native session instead of
-    // replaying the dead resume id, with the transcript bootstrap carrying
-    // the earlier context.
     await dispatchHarnessUserTurn(harness, {
       messageId: "user-message-stale-resume-3",
       text: "retry turn",
@@ -3650,8 +3595,6 @@ describe("ProviderCommandReactor", () => {
     });
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
 
-    // Turn in flight: the settings save must not tear it down — the rebind
-    // waits for the turn boundary.
     await setHarnessSession(harness, {
       commandId: "cmd-deferred-session-running",
       status: "running",
@@ -3677,10 +3620,6 @@ describe("ProviderCommandReactor", () => {
       at: now,
     });
 
-    // The next bare turn's turn-start-requested repaints the projected
-    // providerName to the stored selection BEFORE ensure runs — detecting the
-    // rebind requires the provider the session was actually spawned with (the
-    // live session / recorded spawn selection), not the optimistic row.
     await dispatchHarnessUserTurn(harness, {
       commandId: "cmd-turn-start-deferred-2",
       messageId: "user-message-deferred-2",
@@ -3717,10 +3656,6 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.startSession.mock.calls.length === 1);
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
 
-    // The coordinator's session is gone when the settings save lands — an
-    // explicit stop even suppresses synthetic context on the next start. A
-    // provider rebind is the one start that must ignore that suppression,
-    // because the new provider cannot resume the old history natively.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.stop",
@@ -3731,9 +3666,6 @@ describe("ProviderCommandReactor", () => {
     );
     await waitFor(async () => (await readHarnessThread(harness))?.session?.status === "stopped");
 
-    // Group settings writes the new coordinator model durably. With no live
-    // session, nothing applies the selection now — the recorded spawn
-    // selection must keep reading 'grok' so the next turn sees the rebind.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.meta.update",
@@ -3847,8 +3779,6 @@ describe("ProviderCommandReactor", () => {
 
       await dispatchHandoff(harness);
 
-      // The target session starts now, before any new message is sent, and only
-      // after the source's protected native continuation was reset.
       await waitFor(() => harness.startSession.mock.calls.length === 2);
       expect(harness.clearSessionResumeCursor).toHaveBeenCalledWith({ threadId });
       expect(harness.clearSessionResumeCursor.mock.invocationCallOrder.at(-1)).toBeLessThan(
@@ -3976,8 +3906,6 @@ describe("ProviderCommandReactor", () => {
       await sendSecondTurn(harness);
       await waitFor(() => harness.sendTurn.mock.calls.length === 2);
       expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("continue after the handoff");
-      // The source restarts fresh (its continuation was reset), so the turn
-      // carries the transcript instead of losing the conversation.
       expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("<thread_context>");
       expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("first turn on grok");
       expect(harness.sendTurn.mock.calls[1]?.[0].modelSelection).toMatchObject({
@@ -4124,9 +4052,6 @@ describe("ProviderCommandReactor", () => {
             : "server:provider-handoff-revert:cmd-handoff-to-claude";
         harness.interceptEngineDispatch((command) => {
           if (command.commandId !== settlementCommandId) return undefined;
-          // Hold the real engine write after the bounded native phase. The
-          // claim cannot be acknowledged or quarantined while this known
-          // handoff outcome is still waiting for durable settlement.
           return Deferred.succeed(settlementEntered, undefined).pipe(
             Effect.andThen(Deferred.await(releaseSettlement)),
             Effect.andThen(Effect.suspend(() => dispatch(command))),
@@ -4139,8 +4064,6 @@ describe("ProviderCommandReactor", () => {
         };
         try {
           await waitFor(() => Effect.runPromise(Deferred.isDone(settlementEntered)));
-          // Cross the configured 300ms provider deadline after the settlement
-          // has begun; this does not grant more time to provider startup.
           await new Promise((resolve) => setTimeout(resolve, 350));
           const pending = Option.getOrThrow(
             await Effect.runPromise(harness.deliveryRepository.getDelivery(deliveryKey)),
@@ -4397,9 +4320,6 @@ describe("ProviderCommandReactor", () => {
       modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-6" },
     });
 
-    // A turn explicitly requesting the pre-rebind provider is now a foreign
-    // request — neither bound nor stored — and must be rejected rather than
-    // silently resurrecting grok.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.turn.start",

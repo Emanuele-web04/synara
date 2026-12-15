@@ -1,7 +1,3 @@
-/**
- * Verifies that the mate memory-capture migration only adds its table: existing rows of earlier
- * tables survive it, its key holds one cursor per mate, and replaying it keeps the cursors.
- */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";

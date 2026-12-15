@@ -5,26 +5,11 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { migrationEntries, runMigrations } from "../Migrations.ts";
 import * as NodeSqliteClient from "../NodeSqliteClient.ts";
 
-/**
- * A released migration id was renumbered once (54 shipped as
- * `ProjectPullRequestPins`, then became `DurableProviderCommandDelivery`).
- * Lineage reconciliation answers a divergence by forgetting every tracker row
- * from that point onward, which makes the migrator replay the range over a
- * schema that already contains it — migration 56 died on
- * `duplicate column name: fingerprint_version` and the backend never booted.
- *
- * These tests reproduce that post-reconcile state directly, by tracker rows
- * rather than through `Migrations.ts`, so they keep asserting the property the
- * migrations themselves own — every migration at or after this id survives
- * being applied a second time — independently of how reconciliation decides to
- * classify any particular lineage.
- */
 const REPLAY_FROM_MIGRATION_ID = 54;
 
 const replayedEntries = migrationEntries
   .filter(([id]) => id >= REPLAY_FROM_MIGRATION_ID)
-  // `migrationEntries` is `as const`, so an unannotated map widens each pair into an array of
-  // the literal union rather than a tuple. Name the tuple so the comparison stays typed.
+  // migrationEntries is `as const`, so an unannotated map widens each pair to an array instead of a tuple.
   .map(([id, name]): readonly [id: number, name: string] => [id, name]);
 
 const schemaObjects = (sql: SqlClient.SqlClient) =>
@@ -64,8 +49,6 @@ const seedDurableState = Effect.gen(function* () {
       'full-access', 'default', 'local'
     )
   `;
-  // A sequence with no surviving orchestration event: a replayed backfill must
-  // not reset it to NULL.
   yield* sql`
     INSERT INTO projection_thread_messages (
       message_id, thread_id, role, text, is_streaming, sequence, created_at, updated_at

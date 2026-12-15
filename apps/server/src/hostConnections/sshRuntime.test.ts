@@ -47,7 +47,6 @@ describe("ensureLocalSshRuntime", () => {
     });
     expect(await readFile(file)).toEqual(archive);
     expect(progress).toHaveBeenLastCalledWith(archive.byteLength, archive.byteLength);
-    // A verified cache needs no network at all, so offline desktops can still set up hosts.
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Promise.reject(new Error("offline"))),
@@ -195,7 +194,6 @@ describe("installRuntimeScript", () => {
     const runtime = join(root, "home", ".synara-ssh", "scope", "runtime");
     for (const version of ["1.0.0", "1.1.0", "1.2.0"])
       expect((await install(version, archive)).stdout.trim()).toBe("SYNARA_SSH_V1 true");
-    // 1.0.0 went unused for 20 days; 1.1.0 is just as old but its server is still running.
     const stale = new Date(Date.now() - 20 * 86_400_000);
     for (const version of ["1.0.0", "1.1.0"])
       await utimes(join(runtime, version, "last-used"), stale, stale);

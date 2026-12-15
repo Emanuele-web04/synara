@@ -114,7 +114,6 @@ it.skipIf(!process.env.SYNARA_STREAMING_BENCHMARK_OUTPUT)(
           const memory = process.memoryUsage();
           peakRss = Math.max(peakRss, memory.rss);
           peakHeapUsed = Math.max(peakHeapUsed, memory.heapUsed);
-          // Yield every 100 chunks so timer delay has a reproducible sampling window.
           await setImmediate();
         }
       }

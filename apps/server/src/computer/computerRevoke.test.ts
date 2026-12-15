@@ -78,9 +78,6 @@ describe("computer revoke", () => {
     const release = deferred();
     const first = manager.withAgentActivity("overlap-thread", async () => {
       entered.resolve();
-      // A nested overlapping authority on the same thread runs immediately
-      // (same transaction) and completes while the outer call is active: its
-      // cleanup must not drop the outer call's authority entry.
       await manager.withAgentActivity("overlap-thread", async () => "inner");
       await release.promise;
       await manager.click("overlap-thread", { x: 10, y: 10 });
@@ -104,15 +101,11 @@ describe("computer revoke", () => {
     const stopped = await manager.setControlEnabled(threadId, false);
     expect(stopped.enabled).toBe(false);
     expect(stopped.generation).toBe(1);
-    // A request queued before Stop still carries generation 0: it must not
-    // re-arm the thread or authorize anything.
     expect(await manager.admitControl(threadId, "request", 0, true)).toBe(false);
     expect(manager.canActivateControl(threadId, 0)).toBe(false);
     expect(manager.canContinueChatControl(threadId)).toBe(false);
     const reenabled = await manager.setControlEnabled(threadId, true);
     expect(reenabled.enabled).toBe(true);
-    // ...and it does not resurrect the stale generation: an old queued
-    // request still answers false while the current one answers true.
     expect(await manager.admitControl(threadId, "request", 0, true)).toBe(false);
     expect(await manager.admitControl(threadId, "request", 1, true)).toBe(true);
     const stoppedAgain = await manager.setControlEnabled(threadId, false);
@@ -127,18 +120,11 @@ describe("computer revoke", () => {
     const manager = new ComputerManager({ backend, actionSettleMs: 0 });
     const threadId = "stop-race-thread";
     expect(await manager.admitControl(threadId, "chat", 0, true)).toBe(true);
-    // Stop without awaiting: the in-memory latch is held synchronously, but
-    // the durable generation bump lands behind the control-state write chain.
     const stopping = manager.setControlEnabled(threadId, false);
-    // A request queued before Stop carries generation 0. Between the latch
-    // and the bump it looks identical to a fresh invocation — only waiting
-    // out the pending write keeps it from re-arming the thread.
     expect(await manager.admitControl(threadId, "request", 0, true)).toBe(false);
     const stopped = await stopping;
     expect(stopped.enabled).toBe(false);
     expect(stopped.generation).toBe(1);
-    // The thread stayed disabled through the whole race: generation 1 is the
-    // current one and it still answers no.
     expect(manager.canActivateControl(threadId, 0)).toBe(false);
     expect(manager.canActivateControl(threadId, 1)).toBe(false);
     await manager.dispose();
@@ -159,8 +145,6 @@ describe("computer revoke", () => {
     release.resolve();
     await disabling;
     const rejection = await active.catch((error: unknown) => error);
-    // A bare AbortError classifies as retryable; the reason must carry the
-    // revocation flag the gateway's do-not-retry logic reads.
     expect(rejection).toBeInstanceOf(ComputerBackendError);
     expect((rejection as ComputerBackendError).controlRevoked).toBe(true);
     await manager.dispose();

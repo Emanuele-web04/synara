@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { captureProcessTree } from "./processTreeController";
 
-// Routes the requested number of process-table scans to a missing executable,
-// so the real async scan fails the way a timed-out or unspawnable `ps` does.
 const scans = vi.hoisted(() => ({
   failuresRemaining: 0,
   timeouts: [] as Array<number | undefined>,

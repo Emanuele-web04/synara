@@ -34,8 +34,6 @@ function makeManager(
   const manager = new DeviceManager({
     backend,
     ...(options.bootOwnership ? { bootOwnership: options.bootOwnership } : {}),
-    // Attach retries are the default for cold boots; a test that is not about
-    // the retry loop wants the first failure to be final.
     attachDeadlineMs: options.attachDeadlineMs ?? 0,
     attachRetryMs: options.attachRetryMs ?? 1,
   });
@@ -45,14 +43,6 @@ function makeManager(
 
 type ThreadDeviceSnapshot = Awaited<ReturnType<DeviceManager["getThreadState"]>>;
 
-/**
- * Wait for a thread's published state to satisfy a predicate.
- *
- * `attach` resolves once the attachment is recorded and opens the stream in the
- * background, so anything the stream determines — its error, its final phase —
- * settles a few turns later. Polling the published state observes that without
- * reaching into the manager's internals.
- */
 async function waitForStream(
   backend: FakeDeviceBackend,
   udid: string,
@@ -151,8 +141,6 @@ describe("DeviceManager attachment", () => {
     const state = await manager.attach(THREAD_A, DEVICE_A);
     expect(state.attachedDeviceUdid).toBe(DEVICE_A);
 
-    // A permanent refusal is reported without waiting out the retry deadline:
-    // a missing helper will not build itself in the next sixty seconds.
     const settled = await waitForThreadState(manager, THREAD_A, (next) => next.lastError !== null);
     expect(settled.lastError).toBe("helper is not built");
     expect(settled.attachedDeviceUdid).toBe(DEVICE_A);
@@ -171,7 +159,6 @@ describe("DeviceManager attachment", () => {
 });
 
 describe("DeviceManager discovery before the helper exists", () => {
-  /** A fresh machine: simctl works, the helper has not been built yet. */
   const setupRequired = {
     kind: "setup-required" as const,
     steps: [
@@ -240,8 +227,6 @@ describe("DeviceManager keyframe resync", () => {
 
     await manager.attach(THREAD_A, DEVICE_A);
 
-    // Re-attaching an already-attached device is a no-op, so a client cannot
-    // use it to recover a stalled decoder; requestKeyframe exists for that.
     expect(backend.callsOfKind("attachStream")).toHaveLength(1);
   });
 
@@ -395,10 +380,6 @@ describe("DeviceManager boot ownership", () => {
     await manager.boot(DEVICE_B);
     await manager.boot(DEVICE_C);
 
-    // `simctl shutdown all` from the agent's shell, Simulator.app quitting, a
-    // crashed runtime. Each used to leave a phantom holding a slot, so three of
-    // them refused every later boot and offered to shut down devices that were
-    // already off — including the one being asked for.
     backend.shutdownExternally(DEVICE_A);
     backend.shutdownExternally(DEVICE_B);
     backend.shutdownExternally(DEVICE_C);
@@ -413,8 +394,6 @@ describe("DeviceManager boot ownership", () => {
     await manager.boot(DEVICE_C);
     backend.shutdownExternally(DEVICE_B);
 
-    // Still at the cap on paper, but B is gone, so it must not be offered as
-    // something the user can free.
     expect((await manager.synaraBootedDevices()).map((device) => device.udid)).toEqual([
       DEVICE_A,
       DEVICE_C,
@@ -601,7 +580,6 @@ describe("DeviceManager agent-owned idle lifetime", () => {
     expect(backend.callsOfKind("shutdown")).toHaveLength(0);
     finish.resolve();
     await action;
-    // A late admitted call cannot resurrect a lease already released by its exact terminal event.
     await manager.withAgentActivity(THREAD_A, async () => {}, {
       udid: DEVICE_A,
       turnId: "ending-turn",
@@ -613,8 +591,6 @@ describe("DeviceManager agent-owned idle lifetime", () => {
   it("rechecks ownership after asynchronous stream teardown before shutting down", async () => {
     const { manager, backend } = makeManager();
     await manager.boot(DEVICE_A);
-    // Start a user preview, then leave its stream held by the agent attachment.
-    // A background-only agent no longer starts a stream that can delay shutdown.
     await manager.attach(THREAD_B, DEVICE_A);
     await useDevice(manager, THREAD_A, DEVICE_A, "ending-turn");
     await manager.detach(THREAD_B);
@@ -777,8 +753,6 @@ describe("DeviceManager device switching", () => {
 
     await manager.attach(THREAD_A, DEVICE_B);
 
-    // Not after the idle window: the cap is three, and filling every slot with
-    // simulators nobody is watching is what made the fourth pick prompt.
     expect(backend.callsOfKind("shutdown").map((call) => call.udid)).toEqual([DEVICE_A]);
   });
 
@@ -850,10 +824,6 @@ describe("DeviceManager device switching", () => {
 
     await manager.attach(THREAD_A, DEVICE_B);
 
-    // The device stays up for the thread still watching it. Its stream does
-    // not: the helper holds one attachment, so B's stream replaces A's either
-    // way, and stopping A explicitly is what keeps the manager's record honest
-    // instead of leaving a pane frozen on a stream the helper already dropped.
     expect(backend.callsOfKind("shutdown")).toHaveLength(0);
     await waitForStream(backend, DEVICE_B, true);
     await waitForStream(backend, DEVICE_A, false);
@@ -870,8 +840,6 @@ describe("DeviceManager device switching", () => {
 
     const fourth = await manager.boot(DEVICE_D);
 
-    // Two slots were released by the switches, so trying a fourth simulator in
-    // a row just works instead of prompting for a shutdown.
     expect(fourth.kind).toBe("booted");
     expect(backend.callsOfKind("shutdown").map((call) => call.udid)).toEqual([DEVICE_A, DEVICE_B]);
   });
@@ -897,9 +865,6 @@ describe("surviving a crash", () => {
   };
 
   it("writes down every device it boots, so a crash leaves a trail", async () => {
-    // dispose() is the only thing that shuts these down, and a SIGKILL never
-    // reaches it; without this record the next run cannot tell our orphans from
-    // the user's own simulators.
     const owner = makeStore();
     const { manager } = makeManager(new FakeDeviceBackend(), { bootOwnership: owner.store });
 
@@ -921,8 +886,6 @@ describe("surviving a crash", () => {
   });
 
   it("leaves an empty record after a clean quit", async () => {
-    // A clean quit already shut everything down, so the next start must not
-    // adopt these udids and kill whatever the user booted since.
     const owner = makeStore();
     const { manager } = makeManager(new FakeDeviceBackend(), { bootOwnership: owner.store });
     await manager.boot(DEVICE_A);
@@ -978,8 +941,6 @@ describe("DeviceManager lifecycle and agent activity", () => {
     const { backend, manager, events } = makeManager();
     await manager.boot(DEVICE_A);
     await manager.attach(THREAD_A, DEVICE_A);
-    // The background stream bring-up publishes with fresh discovery once it
-    // settles; wait for it so only the activity publishes are observed below.
     await waitForStream(backend, DEVICE_A, true);
     await settleAttach(manager, THREAD_A);
     const availability = vi.spyOn(backend, "availability");
@@ -989,8 +950,6 @@ describe("DeviceManager lifecycle and agent activity", () => {
     await manager.withAgentActivity(THREAD_A, async () => undefined);
     await manager.recordThreadError(THREAD_A, "tap failed");
 
-    // Only the badge and the error changed; the pane's device list was reused
-    // from the attach publish instead of spawning discovery twice per action.
     expect(availability).not.toHaveBeenCalled();
     expect(listDevices).not.toHaveBeenCalled();
     const states = events.flatMap((event) =>
@@ -1120,8 +1079,6 @@ describe("DeviceManager agent auto-attach", () => {
 
     await manager.ensureThreadAttached(THREAD_A, DEVICE_A);
 
-    // Without this the pane auto-opens on the empty picker and the user
-    // watches a black phone while the agent works.
     const state = await manager.getThreadState(THREAD_A);
     expect(state.attachedDeviceUdid).toBe(DEVICE_A);
     expect(backend.hasStream(DEVICE_A)).toBe(false);
@@ -1155,8 +1112,6 @@ describe("DeviceManager agent auto-attach", () => {
 
     await manager.ensureThreadAttached(THREAD_A, DEVICE_A);
 
-    // The existing attachment reflects a deliberate user choice; the agent's
-    // device stays reachable through the picker.
     expect((await manager.getThreadState(THREAD_A)).attachedDeviceUdid).toBe(DEVICE_B);
     expect(backend.hasStream(DEVICE_A)).toBe(false);
   });
@@ -1170,8 +1125,6 @@ describe("DeviceManager agent auto-attach", () => {
     await manager.ensureThreadAttached(THREAD_A, DEVICE_A);
     await manager.ensureThreadAttached(THREAD_A, DEVICE_A);
 
-    // Repeated launches must not churn the stream or bump the version, which
-    // the pane uses to drop stale pushes.
     expect((await manager.getThreadState(THREAD_A)).version).toBe(before);
     expect(backend.callsOfKind("attachStream")).toHaveLength(1);
   });
@@ -1183,8 +1136,6 @@ describe("DeviceManager agent auto-attach", () => {
     await manager.surfaceDeviceForAgent(THREAD_A, DEVICE_A, "agent-tool");
 
     expect((await manager.getThreadState(THREAD_A)).attachedDeviceUdid).toBe(DEVICE_A);
-    // Matched rather than taken from the end: the attachment's stream comes up
-    // in the background and publishes its own state event after this one.
     expect(events).toContainEqual({
       type: "device.open-pane-requested",
       threadId: THREAD_A,
@@ -1234,8 +1185,6 @@ describe("DeviceManager device geometry", () => {
       (device) => device.udid === DEVICE_A,
     );
 
-    // Geometry comes from the helper attachment, so discovery alone cannot
-    // supply it; the pane needs it to map canvas pixels onto device points.
     expect(before?.geometry).toBeUndefined();
     expect(after?.geometry).toEqual({ pointWidth: 402, pointHeight: 874, scale: 3 });
   });
@@ -1248,8 +1197,6 @@ describe("DeviceManager element targeting", () => {
 
     const match = await manager.tapElement(DEVICE_A, { label: "Fake Toggle" });
 
-    // The fake's toggle row spans x 24..369 (centre 196.5) with its control at
-    // x=340, mirroring a real UIKit settings row.
     expect(match.point).toEqual({ x: 340, y: 222 });
     expect(backend.calls.at(-1)).toEqual({ kind: "tap", udid: DEVICE_A, x: 340, y: 222 });
   });
@@ -1260,8 +1207,6 @@ describe("DeviceManager element targeting", () => {
 
     await manager.tapElement(DEVICE_A, { label: "Fake Toggle" });
 
-    // A cached frame is exactly how a tap lands on whatever scrolled into that
-    // position instead, so the describe must precede the tap every time.
     const kinds = backend.calls.map((call) => call.kind);
     expect(kinds.slice(-2)).toEqual(["describeUi", "tap"]);
   });
@@ -1284,7 +1229,6 @@ describe("DeviceManager scrolling to an element", () => {
 
     const match = await manager.scrollToElement(DEVICE_A, { label: "Deep Row" });
 
-    // It arrives inside the safe band rather than merely on screen.
     const centre = match.node.frame.y + match.node.frame.height / 2;
     expect(centre).toBeGreaterThan(852 * 0.12);
     expect(centre).toBeLessThan(852 * 0.88);

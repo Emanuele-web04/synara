@@ -424,8 +424,6 @@ describe("searchWorkspaceEntries", () => {
     clearWorkspaceIndexCache(cwd);
     await staleBuild;
 
-    // The pre-invalidation build must not have re-seeded the cache, so this
-    // search triggers a fresh walk instead of serving the stale snapshot.
     await searchWorkspaceEntries({ cwd, query: "", limit: 100 });
 
     assert.equal(rootReadCount, 2);
@@ -834,8 +832,6 @@ describe("searchWorkspaceContent", () => {
   });
 
   it("scans files past the first 2000 in alphabetical order", async () => {
-    // Regression guard: a fixed file-count cap applied to the sorted index
-    // used to permanently exclude files late in the alphabet from every query.
     const cwd = makeTempDir("synara-content-search-no-count-cap-");
     fs.mkdirSync(path.join(cwd, "bulk"), { recursive: true });
     for (let index = 0; index < 2_000; index += 1) {

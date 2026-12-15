@@ -61,8 +61,6 @@ describe("real TypeScript project intelligence", () => {
       process.platform === "win32" ? "junction" : "dir",
     );
     const originalRealpath = ts.sys.realpath!;
-    // Model Windows short/long paths: both spellings reach the same library files,
-    // while TypeScript canonicalizes them differently from require.resolve().
     const realpath = vi.spyOn(ts.sys, "realpath").mockImplementation((file) => {
       const real = originalRealpath(file);
       return isPathInside(installedLibraryRoot, real)

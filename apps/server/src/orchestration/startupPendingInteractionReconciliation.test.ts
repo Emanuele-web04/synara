@@ -134,8 +134,6 @@ describe("boot-time pending interaction reconciliation", () => {
         createdAt,
       }),
     );
-    // The previous process died hard: no runtime, no in-flight turn, and a
-    // session projection that already looks perfectly idle.
     await Effect.runPromise(
       engine.dispatch({
         type: "thread.session.set",
@@ -236,10 +234,6 @@ describe("boot-time pending interaction reconciliation", () => {
   it("settles interactions left unresolved by a previous process and clears their projections", async () => {
     const harness = await createHarness();
 
-    // Two rows a hard-killed process leaves behind. Neither is visible to the
-    // timeline-derived pending-request scan: the user-input request carries no
-    // structured questions, and the approval already recorded a (non-stale)
-    // failure from an answer attempt that hit the dead runtime.
     await harness.appendActivity({
       id: "user-input-requested-orphaned",
       kind: "user-input.requested",
@@ -627,7 +621,6 @@ describe("boot-time pending interaction reconciliation", () => {
         createdAt: beforeBoot,
       });
     }
-    // Exercise the real bounded projector, while thread detail retains durable task state.
     const model = await Effect.runPromise(harness.engine.getReadModel());
     expect(
       model.threads
@@ -701,8 +694,6 @@ describe("boot-time pending interaction reconciliation", () => {
       summary: "Task stopped",
       payload: { taskId: "task-orphan", status: "stopped", toolUseId: "toolu_orphan" },
     });
-    // Ordering is by sequence alone: the end continues the provider sequence its
-    // start belongs to, rather than taking the unrelated orchestration counter.
     expect(retired[0]!.sequenceSource).toBeUndefined();
     expect(retired[0]!.sequence).toBe(12);
   });

@@ -412,7 +412,6 @@ describe("editDesignFrame", () => {
     };
     const base = created();
     const card = elementOf(base.layers, "card").id;
-    // Editor edits are strict: a value the sanitizer refused would refuse the whole batch.
     const edited = editDesignFrame(base, {
       frameId: "home",
       mutationId: "inspector-sections",
@@ -427,7 +426,6 @@ describe("editDesignFrame", () => {
     expect(edited.dropped).toEqual([]);
     expect(declarationsOf(edited.frame.layers, "card")).toEqual(styles);
     expect(edited.frame.style).toContain("filter:sepia(100%)");
-    // Prefixed names beyond the inspector's few stay refused, and app-region is never kept.
     for (const styles of [
       { "-webkit-app-region": "drag" },
       { "-webkit-user-modify": "read-write" },
@@ -780,7 +778,6 @@ describe("inline SVG subset", () => {
       ],
     ];
     for (const [html, reason] of refused) expect(() => strict(html), html).toThrow(reason);
-    // The HTML parser ends the SVG at an <embed>; as HTML it is dropped like any unknown tag.
     expect(stored(strict('<svg><embed src="https://evil.example/x.swf"/></svg>'))).toBe(
       "<svg></svg>",
     );
@@ -821,7 +818,6 @@ describe("inline SVG subset", () => {
       "focusable",
     ])
       expect(html, forbidden).not.toContain(forbidden);
-    // The same-SVG references stay, xlink:href as plain href; the entity is never expanded.
     expect(html).toContain('<linearGradient id="g" href="#h">');
     expect(html).toContain('stroke="url(#g)"');
     expect(html).toContain("<title>&amp;ext;</title>");
@@ -883,7 +879,6 @@ describe("inline SVG subset", () => {
         { frameId: "home", mutationId: `m-${Math.random()}`, operations },
         { agent: agentEdit },
       );
-    // SVG elements never outside an svg layer; HTML never inside one; text only in title/desc.
     for (const [operation, reason] of [
       [
         {
@@ -941,7 +936,6 @@ describe("inline SVG subset", () => {
         expect(() =>
           edit([operation as DesignLayersEditInput["operations"][number]], agentEdit),
         ).toThrow(reason);
-    // Removing an SVG attribute is always allowed; valid values are set as written.
     const recolored = edit([
       {
         type: "set_attributes",
@@ -1039,7 +1033,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
   let next = 0;
   const ids = () => `h${next++}`;
   const stored = (layers: DesignLayerTree) => serializeDesignLayers(layers, false);
-  /** The editor's import: no notes, the strict SVG rule. */
   const editor = (html: string) => importDesignLayers(html, ids);
   const agent = (html: string, options: { parentTag?: string | undefined } = {}) => {
     const notes: string[] = [];
@@ -1106,7 +1099,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
     const table = agent("<table><form><tr><td>1</td></tr></form></table>");
     expect(stored(table.layers)).toBe("<table><tbody><tr><td>1</td></tr></tbody></table>");
     expect(table.notes[0]).toContain("<form> by its content (inside <table>)");
-    // Both land through the edit path, whose nesting check would refuse a div inside a p.
     const base = putDesignFrame([], putInput({ html: "<p>Start</p>" })).frame;
     const paragraph = base.layers.roots[0]!;
     for (const agentEdit of [false, true])
@@ -1252,7 +1244,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
         '<div style="white-space:pre-wrap">\n  <span>a</span>\n</div>',
         '<div style="white-space:pre-wrap">\n  <span>a</span>\n</div>',
       ],
-      // Flex, grid, table and select children never show it.
       [
         '<div style="display:flex">\n <span>a</span>\n <span>b</span>\n</div>',
         '<div style="display:flex"><span>a</span><span>b</span></div>',
@@ -1300,7 +1291,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
     expect(() => agent("<kbd>x</kbd>".repeat(1_501))).toThrow("3,000-layer limit");
     const indented = agent("<div>x</div>\n  ".repeat(1_400)).layers;
     expect(indented.nodes).toHaveLength(2_800);
-    // Removed content is never parsed into layers, however large.
     expect(agent(`<template>${"<p>x</p>".repeat(5_000)}</template>`).layers.nodes).toEqual([]);
   });
 });

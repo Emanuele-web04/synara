@@ -100,8 +100,6 @@ function guardFixture(): {
       };
     return { ok: true, result: { structuredContent: {} } };
   };
-  // The real host identifies its platform on every reply. Direct input starts
-  // with list_windows, so probe-only metadata does not describe this host yet.
   const request = vi.fn(async (_endpoint: string, req: Record<string, unknown>) => ({
     ...respond(req),
     hostPlatform: "darwin",
@@ -130,7 +128,6 @@ function guardFixture(): {
 describe("computer foreground guard", () => {
   const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
   beforeEach(() => {
-    // The backend may run on Linux while its authenticated native host is macOS.
     Object.defineProperty(process, "platform", { ...platformDescriptor, value: "linux" });
   });
   afterEach(() => {
@@ -178,7 +175,6 @@ describe("computer foreground guard", () => {
         effect: "not-dispatched",
         code: "auth_sheet_focused",
       });
-      // Neither refusal approved, denied, or otherwise touched the live prompt.
       expect(promptId).not.toBe("");
       expect(gate.respond(threadId, promptId, "accept")).toBe(true);
       expect(await prompt).toBe(true);

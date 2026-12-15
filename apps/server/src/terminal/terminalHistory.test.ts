@@ -15,7 +15,6 @@ describe("capHistoryBytes", () => {
   });
 
   it("bounds a newline-sparse ANSI flood to ~maxBytes (the runaway-TUI case)", () => {
-    // A redrawing TUI repaints via cursor moves with almost no newlines.
     const frame = `\u001b[H\u001b[2K${"x".repeat(200)}`;
     const history = frame.repeat(5_000);
     const maxBytes = 16_384;
@@ -23,7 +22,6 @@ describe("capHistoryBytes", () => {
     const capped = capHistoryBytes(history, maxBytes);
 
     expect(Buffer.byteLength(capped, "utf8")).toBeLessThanOrEqual(maxBytes);
-    // The retained tail is still real output, not empty.
     expect(capped.length).toBeGreaterThan(0);
   });
 
@@ -42,8 +40,6 @@ describe("capHistoryBytes", () => {
     const history = `${"a".repeat(100)}${styled.repeat(50)}`;
     const capped = capHistoryBytes(history, 60);
 
-    // The retained text begins with a complete escape sequence, so xterm replay
-    // never starts mid-sequence.
     expect(capped.startsWith("\u001b")).toBe(true);
   });
 
@@ -73,7 +69,6 @@ describe("capHistoryByLimits", () => {
 describe("TerminalHistoryBuffer", () => {
   const ESC = String.fromCharCode(0x1b);
 
-  /** Reference: eager per-chunk capping, the behavior the buffer must reproduce. */
   function eagerCap(chunks: string[], limits: HistoryLimits): string {
     let history = "";
     for (const chunk of chunks) {
@@ -117,7 +112,6 @@ describe("TerminalHistoryBuffer", () => {
 
   it("matches eager per-chunk capping for a byte-bound ANSI redraw stream", () => {
     const limits: HistoryLimits = { maxLines: 5_000, maxBytes: 16_384 };
-    // Cursor-move redraws with almost no newlines: byte cap dominates.
     const chunks = Array.from({ length: 500 }, () => `${ESC}[H${ESC}[2K${"x".repeat(200)}`);
 
     const buffer = new TerminalHistoryBuffer(limits);

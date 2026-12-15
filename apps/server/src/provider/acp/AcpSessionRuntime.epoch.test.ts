@@ -102,8 +102,6 @@ describe("AcpSessionRuntime session epoch transition", () => {
 
       const startFiber = yield* runtime.start().pipe(Effect.forkChild);
 
-      // Wait until setSessionEpoch has captured the pending buffer but has
-      // not yet installed the final epoch.
       yield* Deferred.await(transitionReached);
 
       yield* Effect.promise(() =>

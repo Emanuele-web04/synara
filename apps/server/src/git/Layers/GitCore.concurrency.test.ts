@@ -175,8 +175,6 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
         const holders = yield* Effect.forEach([0, 1, 2, 3], (index) =>
           forkAndYield(core.execute(command(`holder-${index}`))),
         );
-        // readActionStatus schedules its optional refresh before submitting its
-        // own local read. Only that foreground read may join the busy FIFO.
         const query = yield* forkAndYield(core.readActionStatus("/unused"));
         yield* TestClock.adjust("100 millis");
         yield* Deferred.succeed(release, undefined);
@@ -305,8 +303,6 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
           executeOverride: (input) =>
             Effect.gen(function* () {
               if (input.operation === "grant-cancelled") {
-                // This handler is reached only after real FIFO admission. Keep its
-                // external side effect behind a cancellable gate, like process startup.
                 yield* Deferred.succeed(granted, undefined);
                 yield* Deferred.await(release);
               }
@@ -517,8 +513,6 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
         );
         const cancelled = yield* forkAndYield(core.execute(command("cancelled")));
         yield* TestClock.adjust("2001 millis");
-        // Observe real admission evidence before interruption. A missing warning
-        // fails promptly, rather than waiting forever on the fixture's gate.
         expect(yield* Deferred.isDone(queuedObserved)).toBe(true);
         yield* Deferred.await(queuedObserved);
         const replacement = yield* forkAndYield(core.execute(command("replacement")));

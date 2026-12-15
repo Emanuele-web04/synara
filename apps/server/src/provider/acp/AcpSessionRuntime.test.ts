@@ -622,24 +622,13 @@ describe("AcpSessionRuntime initialize validation", () => {
 describe("AcpSessionRuntime startup timeouts", () => {
   const STEP_TIMEOUT_MS = 1_000;
   const TOTAL_TIMEOUT_MS = 60_000;
-  // Generous vitest timeout: the flow is real-async and contains no sleeps,
-  // but a regression that stalls the handshake should fail visibly, not hang.
   const TEST_TIMEOUT_MS = 15_000;
 
-  /**
-   * Returns an ACP request handler that records that the request arrived and
-   * then holds the response open in-process. Only the runtime's step budget
-   * (advanced on the test clock) can resolve it.
-   */
   const holdResponseOpen = (received: Deferred.Deferred<void>) => () => {
     Deferred.doneUnsafe(received, Effect.succeed(undefined));
     return new Promise<never>(() => {});
   };
 
-  /**
-   * Bridges an in-memory OfficialAcp.agent() to the runtime through a fake
-   * ChildProcessSpawner, then runs start until the step budget fires.
-   */
   const runStartTimeout = (input: {
     readonly agentApp: OfficialAcp.AgentApp;
     readonly received: Deferred.Deferred<void>;

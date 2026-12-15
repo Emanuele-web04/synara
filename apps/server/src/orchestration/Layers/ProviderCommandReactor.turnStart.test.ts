@@ -240,8 +240,6 @@ describe("ProviderCommandReactor", () => {
             createdAt,
           }),
         );
-        // Switching chat-mode Computer on never interrupts a live turn: the
-        // steer rides it with the current catalog either way.
         await waitFor(() => harness.steerTurn.mock.calls.length === 1);
         await harness.drain();
         expect(harness.startSession).not.toHaveBeenCalled();
@@ -482,8 +480,6 @@ describe("ProviderCommandReactor", () => {
     const thread = await readHarnessThread(harness);
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.runtimeMode).toBe("approval-required");
-    // One scan rechecks the provider's live-turn race before dispatch; the
-    // session ensure then performs the only full lookup needed for startup.
     expect(harness.listSessions).toHaveBeenCalledTimes(2);
   });
 
@@ -568,7 +564,6 @@ describe("ProviderCommandReactor", () => {
       providerThreadId: "tool-steer-1",
       input: "focus on the tests",
     });
-    // The subagent thread must never boot a provider session of its own.
     expect(harness.startSession).not.toHaveBeenCalled();
     expect(harness.sendTurn).not.toHaveBeenCalled();
   });
@@ -1089,8 +1084,6 @@ describe("ProviderCommandReactor", () => {
       ),
     );
     const now = new Date().toISOString();
-    // An independent checkout can capture concurrently; the same physical checkout
-    // intentionally shares the baseline/undo lease.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.create",
@@ -1127,8 +1120,6 @@ describe("ProviderCommandReactor", () => {
     try {
       await start("thread-1");
       await waitFor(() => captureCheckpoint.mock.calls.length > 0);
-      // A tool/progress burst in the blocked lane must not consume provider
-      // delivery admission: these events have no provider side effect.
       for (let index = 0; index < 300; index += 1) {
         await Effect.runPromise(
           harness.engine.dispatch({
@@ -1149,8 +1140,6 @@ describe("ProviderCommandReactor", () => {
           }),
         );
       }
-      // Real intents from one busy thread remain in its durable lane rather
-      // than occupying every cross-thread admission slot.
       for (let index = 0; index < 300; index += 1) {
         await Effect.runPromise(
           harness.engine.dispatch({
@@ -1737,8 +1726,6 @@ describe("ProviderCommandReactor", () => {
       threadModelSelection: { provider: "claudeAgent", model: "claude-opus-4-8" },
     });
     const now = new Date().toISOString();
-    // Both the original send and the native-resume retry fail stale, so the
-    // reactor falls back to the transcript bootstrap.
     harness.sendTurn
       .mockImplementationOnce(claudeStaleResumeFailure)
       .mockImplementationOnce(claudeStaleResumeFailure);
@@ -1787,7 +1774,6 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(() => harness.sendTurn.mock.calls.length === 3);
-    // Native-resume retry first: stop only the runtime so the persisted cursor survives.
     expect(harness.stopRuntimeSession).toHaveBeenCalledWith({
       threadId: ThreadId.makeUnsafe("thread-1"),
     });
@@ -1797,7 +1783,6 @@ describe("ProviderCommandReactor", () => {
     };
     expect(nativeRetrySendInput.input).not.toContain("<thread_context>");
     expect(nativeRetrySendInput.input?.split(PROVIDER_DEBUG_MODE_PROMPT_PREFIX)).toHaveLength(2);
-    // Second stale failure clears the cursor and bootstraps the transcript.
     expect(harness.clearSessionResumeCursor).toHaveBeenCalledWith({
       threadId: ThreadId.makeUnsafe("thread-1"),
     });
@@ -1909,7 +1894,6 @@ describe("ProviderCommandReactor", () => {
     });
     expect(harness.stopSession).not.toHaveBeenCalled();
     expect(harness.startSession.mock.calls.length).toBe(2);
-    // ...and the retry succeeds natively: no cursor clear, no bootstrap replay.
     expect(harness.clearSessionResumeCursor).not.toHaveBeenCalled();
     const retrySendInput = harness.sendTurn.mock.calls[1]?.[0] as { readonly input?: string };
     expect(retrySendInput.input).not.toContain("<thread_context>");
@@ -1943,8 +1927,6 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(() => harness.sendTurn.mock.calls.length === 2);
-    // Live background tasks own the runtime subprocess: the retry must not
-    // stop it, and recovery goes straight to the transcript bootstrap.
     expect(harness.stopRuntimeSession).not.toHaveBeenCalled();
     expect(harness.stopSession).not.toHaveBeenCalled();
     expect(harness.clearSessionResumeCursor).toHaveBeenCalledWith({
@@ -3002,8 +2984,6 @@ describe("ProviderCommandReactor", () => {
           title: extraMessages > 0 ? "New thread" : firstPrompt,
         }),
       );
-      // A restart can replay the first send after later user messages are durable.
-      // Eligibility belongs to the first message, not the current message count.
       for (const [index, text] of [firstPrompt, "Please preserve the current UI"].entries()) {
         await Effect.runPromise(
           harness.engine.dispatch({
@@ -3036,8 +3016,6 @@ describe("ProviderCommandReactor", () => {
         );
       }
       if (extraMessages > 0) {
-        // Fill the real projection window with later narration without creating provider calls.
-        // The first durable user send must still own naming after it falls outside that window.
         await harness.persistWithoutLivePublication(
           Array.from({ length: extraMessages }, (_, index) => ({
             eventId: asEventId(`title-backlog-narration-${index}`),
@@ -3094,9 +3072,6 @@ describe("ProviderCommandReactor", () => {
         expect(harness.generateThreadTitle).not.toHaveBeenCalled();
         expect((await readHarnessThread(harness))?.title).toBe(manualTitle);
       } else {
-        // Turn start reads the sent message by id (#1900), not from the newest
-        // 2000-message detail window, so the replayed first send still starts
-        // its turn and owns naming. The later prompt never does.
         await waitFor(async () => (await readHarnessThread(harness))?.title === "Server recovery");
         expect(harness.generateThreadTitle).toHaveBeenCalledTimes(1);
         expect(harness.generateThreadTitle.mock.calls[0]?.[0].message).toBe(firstPrompt);
@@ -3133,7 +3108,6 @@ describe("ProviderCommandReactor", () => {
         createdAt: now,
       }),
     );
-    // Promotion is a new start event for the old message; it must not move the naming fence.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.turn.dispatch-queued",
@@ -3160,10 +3134,6 @@ describe("ProviderCommandReactor", () => {
       text: "promote me on the next settle",
     });
 
-    // A checkpoint revert in flight blocks promotion and is deliberately not
-    // retried — it clears through its own completion path. The failed drain
-    // must still release its per-thread in-flight guard, or every later
-    // terminal event for the thread would be ignored for the process lifetime.
     let refusals = 0;
     harness.interceptEngineDispatch((command) => {
       if (command.type !== "thread.turn.dispatch-queued" || refusals > 0) {
@@ -3204,17 +3174,6 @@ describe("ProviderCommandReactor", () => {
 
   it("drains a session again after a promoted turn start failed before dispatch", async () => {
     const harness = await createHarness();
-    // The queued message carries a managed attachment whose file disappears
-    // between queueing and promotion (a real scenario: attachment GC, or the
-    // state dir being cleaned while a turn waits in the queue). The promoted
-    // turn start then fails in `resolveProviderDispatchAttachments`, which sits
-    // *before* `dispatchTurnForThread` — whose own `catchCause` is the only
-    // place that releases the reservation on a failure. The generator is
-    // abandoned while the session still holds its queued-dispatch reservation.
-    // That reservation gates `drainQueuedTurnsForThread` and makes
-    // `processQueueDrainEvent` absorb terminal events instead of draining, so
-    // leaking it strands every later queued message on this provider session
-    // for the rest of the process lifetime.
     const attachment = {
       type: "image",
       id: `att_v2_${"a1b2c3d4".repeat(4)}`,
@@ -3280,8 +3239,6 @@ describe("ProviderCommandReactor", () => {
       }
       return undefined;
     });
-    // Keep the first promotion in flight until closing the reactor scope
-    // interrupts it. The second message must remain durable queued work.
     harness.sendTurn.mockImplementationOnce(() => Effect.never);
 
     await settleLiveTurn(harness, {
@@ -3308,7 +3265,6 @@ describe("ProviderCommandReactor", () => {
 
   it("releases a timed-out promoted turn when its live provider turn settles", async () => {
     const harness = await createHarness({
-      // Admission must finish before the deliberately non-returning provider call times out.
       commandEventTimeout: Duration.seconds(1),
     });
     await seedQueuedTurnBehindLiveTurn(harness, {

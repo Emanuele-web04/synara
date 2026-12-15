@@ -399,8 +399,6 @@ validationLayer("CodexAdapterLive validation", (it) => {
         serviceTier: "fast",
         expectedCodexContinuationGeneration: "123e4567-e89b-42d3-a456-426614174000",
         runtimeMode: "full-access",
-        // The manager owns Codex session restarts, so it carries the capability
-        // facts its gateway lease derives from.
         agentGatewayCapabilityInput: { enableComputerControl: false },
       });
     }),
@@ -2384,7 +2382,6 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
             resetAt: new Date(weeklyReset * 1_000).toISOString(),
           });
         }
-        // A later turn cannot borrow the prior model/account scope's reset.
         const unknown = yield* adapter.streamEvents.pipe(
           Stream.take(2),
           Stream.runCollect,
@@ -3060,9 +3057,6 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
         const adapter = yield* CodexAdapter;
         const firstEventFiber = yield* Stream.runHead(adapter.streamEvents).pipe(Effect.forkChild);
 
-        // `item/agentMessage/completed` has no explicit mapping (only the
-        // `item/agentMessage/delta` stream does); before the passthrough
-        // fallback this event produced no runtime event at all.
         lifecycleManager.emit("event", {
           id: asEventId("evt-unmapped-agent-message-completed"),
           kind: "notification",
@@ -3131,7 +3125,6 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
       emit("session/threadOpenRequested", "session");
       emit("turn/moderationMetadata");
       emit("turn/moderationMetadata");
-      // Real errors and useful unknown events must survive the filter.
       emit("session/threadOpenRequested", "error");
       emit("turn/moderationMetadata", "error");
       emit("item/future/completed");

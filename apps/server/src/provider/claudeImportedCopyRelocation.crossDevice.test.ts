@@ -1,5 +1,3 @@
-// Account stores on different file systems: the copy is copied, flushed and
-// verified in the destination before it leaves the source store.
 import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,

@@ -45,7 +45,6 @@ describe("frame socket client messages", () => {
   });
 
   it("ignores anything that is not a resync request rather than erroring", () => {
-    // A stray log line or a future message type must never kill a stream.
     expect(decodeResyncRequest("hello")).toBeNull();
     expect(decodeResyncRequest("{ not json")).toBeNull();
     expect(decodeResyncRequest(JSON.stringify({ type: "something.else" }))).toBeNull();

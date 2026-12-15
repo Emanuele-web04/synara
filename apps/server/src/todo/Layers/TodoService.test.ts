@@ -145,8 +145,6 @@ layer("TodoService", (it) => {
         Stream.runForEach((event) => Queue.offer(received, event)),
         Effect.forkChild,
       );
-      // The snapshot comes first and only after the stream subscribed, so the
-      // delete below cannot slip in before the live feed.
       const snapshot = yield* Queue.take(received);
       assert.isTrue(
         snapshot.type === "snapshot" && snapshot.todos.some((todo) => todo.id === created.id),

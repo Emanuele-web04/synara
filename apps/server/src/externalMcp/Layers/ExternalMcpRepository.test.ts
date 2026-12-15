@@ -395,9 +395,6 @@ layer("ExternalMcpRepository", (it) => {
         )
       `;
 
-      // A fresh repository value has no shared in-memory admission state. It
-      // must reconstruct the occupied slot from durable task/turn projections.
-      // The newer checkpoint-only row above must not mask the running turn.
       const restartedRepository = yield* makeExternalMcpRepository;
       const retry = yield* restartedRepository.reserveOperation({
         ...first,
@@ -905,9 +902,6 @@ layer("ExternalMcpRepository", (it) => {
     }),
   );
 
-  // Drive every operation/task write from every status. Guarded writes must follow the
-  // declared tables; unguarded ones are pinned as unguarded, because they rely on
-  // `markOperationDispatching` electing a single writer rather than on a SQL check.
   it.effect("moves operations and tasks only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const repository = yield* ExternalMcpRepository;

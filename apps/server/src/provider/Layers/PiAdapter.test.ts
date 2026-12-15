@@ -480,8 +480,6 @@ describe("Pi native Synara gateway tools", () => {
     connection.bearerToken = "revoked";
     const off = await projection();
     expect(off.map((tool) => tool.name)).toEqual([ordinaryTool.name]);
-    // A tool closure already issued to an earlier turn still reaches the
-    // authoritative gateway refusal; no idle model-facing stub is needed.
     await expect(
       on[1]!.execute("stale", { x: 1 }, undefined, undefined, {} as never),
     ).rejects.toThrow("capability_denied");
@@ -714,8 +712,6 @@ describe("getPiDiscoverableModels", () => {
           throw new Error("unused in discovery test");
         },
       });
-      // Drain the background refresh fired by registerNativeProvider while the
-      // provider is still unconfigured so the snapshot starts empty and quiet.
       await initialRefreshEntered;
       await runtime.refresh({ allowNetwork: false });
       providerConfigured = true;
@@ -723,8 +719,6 @@ describe("getPiDiscoverableModels", () => {
       const discovery = getPiDiscoverableModels(runtime);
       await discoveryEntered;
 
-      // Start a second availability refresh while discovery is in flight so
-      // ModelRuntime's snapshot sequence advances before discovery settles.
       supersedingRefreshStarted = true;
       supersedingRefresh = runtime.refresh({ allowNetwork: false });
       await supersedingEntered;
@@ -1215,8 +1209,6 @@ describe("getPiDiscoverableModels", () => {
       const snapshot = await runtime.refresh({ allowNetwork: false });
       let registrationFinished = false;
       const refresh = vi.spyOn(runtime, "refresh").mockResolvedValue(snapshot);
-      // Only the registration refresh waits for I/O. A competing call can
-      // finish immediately, without proving that the first one has returned.
       refresh.mockImplementationOnce(async () => {
         await new Promise<void>((resolve) => setImmediate(resolve));
         registrationFinished = true;
@@ -1319,7 +1311,6 @@ describe("getPiDiscoverableModels", () => {
     const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-chatgpt-"));
     const otherAgentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-chatgpt-other-"));
     try {
-      // Shape written by Pi's /login openai; it does not use openai-codex's store key.
       writeFileSync(
         path.join(agentDir, "auth.json"),
         JSON.stringify({

@@ -299,7 +299,6 @@ it.each(recoveryCases)(
   },
 );
 
-/** Real time for file I/O while the reporter's own timers stay fake. */
 async function waitForIo(ms = 50) {
   const until = Date.now() + ms;
   while (Date.now() < until) await new Promise((resolve) => setImmediate(resolve));
@@ -413,8 +412,6 @@ it("backs off refused reads and reads again whenever a device connects", async (
     expect(fetch).toHaveBeenCalledTimes(2);
     await advancePollClock(1_000);
     expect(fetch).toHaveBeenCalledTimes(3);
-    // A device connecting means access may be back: read within the watched
-    // cadence of the last read, not in four minutes.
     devices.connect();
     await advancePollClock(5_000);
     expect(fetch).toHaveBeenCalledTimes(4);
@@ -445,7 +442,6 @@ it("reads the watch list while devices connect and, after a grace window, once a
     sql: {} as SqlClient.SqlClient,
     remoteSessions: devices.remoteSessions,
   });
-  // One cadence per step: each read finishes real file I/O before it schedules the next.
   const advance = async (ms: number) => {
     for (let left = ms; left >= 0; left -= 15_000) {
       await advancePollClock(Math.min(left, 15_000));
@@ -455,8 +451,6 @@ it("reads the watch list while devices connect and, after a grace window, once a
   try {
     await advance(1_000);
     expect(fetch).toHaveBeenCalledTimes(1);
-    // No device has connected: the next read is a minute away, still inside
-    // the account's 90 s first-report window for a watch registered meanwhile.
     await advance(30_000);
     expect(fetch).toHaveBeenCalledTimes(1);
     devices.connect();

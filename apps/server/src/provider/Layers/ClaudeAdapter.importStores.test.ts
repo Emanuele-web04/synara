@@ -1,5 +1,3 @@
-// Imports from a Claude account whose session store is not the server's own must
-// read, copy and re-date inside that account's store, never the default one.
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -209,7 +207,6 @@ describe("ClaudeAdapterLive forkThread imports from account-scoped stores", () =
       } as const;
 
       const first = yield* adapter.forkThread!(input);
-      // A caller whose binding failed is allowed to retry without another SDK fork.
       const retried = yield* adapter.forkThread!(input);
       assert.deepEqual(retried.resumeCursor, first.resumeCursor);
       assert.deepEqual(transcriptFiles(store), [source.file]);

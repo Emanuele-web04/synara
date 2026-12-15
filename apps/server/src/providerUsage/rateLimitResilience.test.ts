@@ -41,7 +41,6 @@ describe("createRateLimitResilience", () => {
     const resilience = makeResilience();
 
     resilience.enterCooldown("home", NOW_MS, 24 * 60 * 60 * 1000);
-    // Just before the cap it is still cooling down; just after, it lets a live fetch through again.
     expect(
       resilience.serveDuringCooldown("home", NOW_MS + MAX_RATE_LIMIT_COOLDOWN_MS - 1),
     ).not.toBeNull();
@@ -63,7 +62,6 @@ describe("createRateLimitResilience", () => {
 
     const served = resilience.enterCooldown("home", NOW_MS, 120_000);
     expect(served.stale).toBe(true);
-    // `updatedAt` still says when the data was actually fetched, not when it was re-served.
     expect(served.updatedAt).toBe("2026-06-09T12:00:00.000Z");
     expect(goodSnapshot().stale).toBeUndefined();
   });

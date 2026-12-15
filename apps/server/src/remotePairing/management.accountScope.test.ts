@@ -1,5 +1,3 @@
-// Keep pairing redemption's first bearer bound to its captured account authority.
-// Uses the public management entry point, real account helper/client, and an inert fetch observer.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -45,7 +43,6 @@ it.each(["unchanged", "replaced"] as const)(
       hostOwnerUserId: "owner-b",
     };
     const requests: Array<{ url: string; authorization: string | null }> = [];
-    // The actual AccountClient reaches this observer; no request leaves the fixture.
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       requests.push({
         url: String(input),
@@ -80,7 +77,6 @@ it.each(["unchanged", "replaced"] as const)(
         { operation: "redeem-code", code: "ABCD-2345" },
         new AbortController().signal,
       ).catch((error: unknown) => error);
-      // An early rejection must fail fast rather than wait for a dial that never happens.
       await Promise.race([
         entered.promise,
         attempted.then((error) => {

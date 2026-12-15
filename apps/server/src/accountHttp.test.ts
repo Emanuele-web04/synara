@@ -53,8 +53,6 @@ describe("createServerAccountClient", () => {
     vi.stubEnv("SYNARA_ACCOUNT_URL", origin);
     vi.stubEnv("SYNARA_ACCOUNT_ISSUER", "http://identity.invalid/api/v1");
 
-    // `.invalid` never resolves, so a request proves the request used the address;
-    // the stub's body is not instance metadata, so decoding it may fail afterwards.
     const client = createServerAccountClient("http://identity.invalid");
     await client.instance().catch(() => undefined);
     expect(requests).toHaveLength(1);

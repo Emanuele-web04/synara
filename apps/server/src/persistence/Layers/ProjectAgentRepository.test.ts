@@ -295,8 +295,6 @@ layer("ProjectAgentRepository", (it) => {
       const repository = yield* ProjectAgentRepository;
       const inboxProjectId = ProjectId.makeUnsafe("project-inbox-order");
       const sourceThreadId = ThreadId.makeUnsafe("thread-inbox-source");
-      // Random UUIDs deliberately out of order relative to created_at: a cursor
-      // that keyed on inbox_id alone would skip or redeliver these rows.
       const rows = [
         { id: "zzzz-0000-0000-0000-000000000001", createdAt: "2026-09-15T12:00:00.000Z" },
         { id: "0000-0000-0000-0000-0000000000aa", createdAt: "2026-09-15T12:00:00.000Z" },
@@ -432,8 +430,6 @@ layer("ProjectAgentRepository", (it) => {
           taskId: null,
           source: null,
           summary: `page ${index}`,
-          // Same created_at for every row: a (created_at, activity_id) cursor
-          // on random UUIDs could skip rows; the sequence cursor cannot.
           createdAt: "2026-09-15T12:00:00.000Z",
         });
       }
@@ -553,8 +549,6 @@ layer("ProjectAgentRepository", (it) => {
         lastGoodAt: null,
         lastError: null,
       });
-      // Rows written before the save-side cap existed can hold >2,000 chars
-      // with ANSI escapes; loading them must not fail the whole overview.
       const raw = `Codex CLI command failed: \u001b[1mworkdir:\u001b[0m ${"x".repeat(2_500)}`;
       yield* sql`UPDATE project_agent_digests SET last_error = ${raw} WHERE project_id = ${digestProjectId}`;
       const digest = yield* repository.getDigest(digestProjectId);

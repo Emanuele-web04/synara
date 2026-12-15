@@ -1264,7 +1264,6 @@ layer("AutomationRepository", (it) => {
         now: "2026-06-16T10:00:01.000Z",
       });
 
-      // Two distinct rows survive even though they share automation + scheduledFor.
       assert.notStrictEqual(first.id, second.id);
       assert.strictEqual(first.id, AutomationRunId.makeUnsafe("run-manual-1"));
       assert.strictEqual(second.id, AutomationRunId.makeUnsafe("run-manual-2"));
@@ -1351,7 +1350,6 @@ layer("AutomationRepository", (it) => {
         threadId: firstThreadId,
         updatedAt: "2026-06-16T10:05:00.000Z",
       });
-      // A concurrent first run must not repoint the automation at the loser's thread.
       const reattached = yield* repository.attachDefinitionThread({
         id,
         threadId: secondThreadId,
@@ -1659,8 +1657,6 @@ layer("AutomationRepository", (it) => {
         now: archivedAt,
       });
 
-      // A background completion evaluation lands afterwards, carrying stale triage
-      // fields (unarchived / unread) in its result payload.
       const merged = yield* repository.markRunResultPreservingTriage({
         id: AutomationRunId.makeUnsafe("run-completion-merge"),
         result: {
@@ -1949,8 +1945,6 @@ layer("AutomationRepository", (it) => {
         now: "2026-06-16T10:00:00.000Z",
       });
 
-      // The scheduled occurrence must read back its OWN row, not the manual one, so the
-      // scheduler does not mistake the manual run for a completed scheduled occurrence.
       const scheduled = yield* repository.createRun({
         id: AutomationRunId.makeUnsafe("run-occurrence-scheduled"),
         automationId: AutomationId.makeUnsafe("automation-occurrence"),
@@ -2069,9 +2063,6 @@ layer("AutomationRepository", (it) => {
     }),
   );
 
-  // The SQL guards are the authoritative enforcement of the run state machine. Drive
-  // every helper from every status so a guard that drifts from the shared table fails
-  // here instead of letting a late observer overwrite a settled run.
   it.effect("moves a run only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const repository = yield* AutomationRepository;

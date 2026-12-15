@@ -559,8 +559,6 @@ tests("Hub work gateway integration", (it) => {
         );
         assert.equal(records[0]!.routingReason, "Two independent fixes");
 
-        // A retry of the same plan in a new wake, and again after a restart. The
-        // retry cites the original message explicitly, as a later wake must.
         const retryInput = {
           requestId: "keyed-retry",
           threads: keyed.threads.map((thread) => ({
@@ -580,8 +578,6 @@ tests("Hub work gateway integration", (it) => {
         yield* h.recreate().tick;
         assert.equal(h.calls.length, 1);
 
-        // A new key from the same original message adds a task instead of
-        // reworking the frozen one.
         const extended = yield* h.recreate().submit(
           {
             ...retryInput,
@@ -743,8 +739,6 @@ tests("Hub work gateway integration", (it) => {
           2,
         );
 
-        // A finished task frees exactly one slot for the next queued task, even while a replay
-        // of the second call lands during the scan.
         yield* h.gateway.service.setState({ workItemId: running[0]!.id, state: "completed" });
         yield* Effect.all([h.gateway.tick, plan("mate-plan-b", 8, 6)], {
           concurrency: 2,

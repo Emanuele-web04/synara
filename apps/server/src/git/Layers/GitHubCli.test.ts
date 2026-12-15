@@ -698,7 +698,6 @@ layer("GitHubCliLive", (it) => {
         state: "closed",
       });
 
-      // #11 is malformed, so it has no row, but it still marks the viewer as involved.
       assert.deepStrictEqual(involvement.involvedNumbers, [3, 9, 11]);
       assert.deepStrictEqual(
         involvement.items.map((remote) => [remote.kind, remote.item.number, remote.item.title]),
@@ -1205,8 +1204,6 @@ layer("GitHubCliLive", (it) => {
                   oid: "5a554f9e40043fba3184182c22f7f4bab617fc19",
                   messageHeadline: "fix(models): ignore inherited display-name tokens",
                   committedDate: "2026-09-08T13:18:37Z",
-                  // `gh` emits empty-string logins for local-git authors with no
-                  // GitHub account. This must not fail the whole detail payload.
                   authors: [{ id: "", login, name: "Emanuele Di Pietro" }],
                 },
               ],
@@ -1779,8 +1776,6 @@ layer("GitHubCliLive", (it) => {
         number: 357,
       });
       assert.equal(diff.patch, "diff --git a/a.ts b/a.ts\n");
-      // Git resolves the validated remote name itself, preserving its transport and credentials
-      // without putting a token-bearing remote URL in argv or process-runner errors.
       expect(mockedRunProcess.mock.calls[5]?.[1]).toEqual([
         "fetch",
         "--quiet",
@@ -1922,7 +1917,6 @@ layer("GitHubCliLive", (it) => {
         "--body-file",
         "-",
       ]);
-      // The body must never appear in argv — it travels over stdin.
       expect(mockedRunProcess.mock.calls[0]?.[2]).toEqual(
         expect.objectContaining({ stdin: "Looks good!\n\nShipping it." }),
       );
@@ -1949,7 +1943,6 @@ layer("GitHubCliLive", (it) => {
         "--input",
         "-",
       ]);
-      // The title must never appear in argv — it travels over stdin as the request body.
       expect(mockedRunProcess.mock.calls[0]?.[2]).toEqual(
         expect.objectContaining({
           stdin: JSON.stringify({ title: 'fix: keep the title "quoted" --repo other/app' }),
@@ -1995,7 +1988,6 @@ layer("GitHubCliLive", (it) => {
   );
 });
 
-// Own layer: the pause is wall-clock state that would leak into the shared layer's later tests.
 it.effect("pauses background lookups after a rate limit while mutations keep running", () =>
   Effect.gen(function* () {
     const gh = yield* GitHubCli;
@@ -2027,7 +2019,6 @@ it.effect("pauses background lookups after a rate limit while mutations keep run
   }).pipe(Effect.provide(GitHubCliLive)),
 );
 
-// Exercise the real cache and read gate together, with only the gh process stubbed.
 it.effect("serves cached background PR lookups while paused and gates only misses", () =>
   Effect.gen(function* () {
     const gh = yield* GitHubCli;
@@ -2104,7 +2095,6 @@ it.effect("keeps mutation lookups independent of background gate admission", () 
     if (direct._tag === "Success") expect(direct.success.number).toBe(78);
     expect(polled._tag).toBe("Failure");
     if (polled._tag === "Failure") expect(polled.failure.reason).toBe("rate-limited");
-    // The result is shared across modes even though gate admission was not.
     expect((yield* gh.getPullRequest({ ...input, background: true })).number).toBe(78);
     expect(mockedRunProcess).toHaveBeenCalledTimes(2);
   }).pipe(Effect.provide(GitHubCliLive)),

@@ -23,9 +23,6 @@ layer("039_ReconcileLegacyPinnedThreads", (it) => {
         VALUES (36, 'LegacyProjectionThreadsPinned')
       `;
 
-      // The lineage reconciler spots the foreign row at ID 36 before the
-      // migrator runs, so Synara's 36 is replayed in the same pass instead of
-      // being skipped by the max-ID gate.
       yield* runMigrations({ toMigrationInclusive: 38 });
 
       const afterColumns = yield* projectionThreadsColumnNames(sql);

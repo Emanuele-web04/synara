@@ -1,7 +1,3 @@
-// Perf probe: orchestration engine throughput for streaming assistant deltas across T
-// concurrently streaming threads (file-backed WAL SQLite, real engine + projection pipeline).
-// Capacity probe only: provider journal, transport, renderer and provider children are excluded.
-//   SYNARA_PERF=1 bunx vitest run perf/engineStreamingThroughput.perf.test.ts
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

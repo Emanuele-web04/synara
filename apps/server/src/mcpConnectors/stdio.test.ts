@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Fakes for the MCP client and the stdio transport, so no subprocess is spawned.
 const fakes = vi.hoisted(() => {
   const state = {
     transportCloses: 0,

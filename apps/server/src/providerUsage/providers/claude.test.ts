@@ -109,8 +109,6 @@ function writeClaudeCreds(credentialsPath: string, creds: Record<string, unknown
   writeFileSync(credentialsPath, JSON.stringify({ claudeAiOauth: creds }), "utf8");
 }
 
-/** Install a nudge stub so no test can ever exec a real `claude` binary or take the shared
- * process-wide auth-status lock. */
 function stubAuthNudge(
   runAuthStatus: (input: {
     binaryPath: string;
@@ -499,7 +497,6 @@ describe("claudeUsageFetcher", () => {
     expect(throttled.detail).toContain("~2m");
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    // While the cooldown is active, subsequent polls serve the cache without re-hitting Anthropic.
     const cached = await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
     expect(cached.status).toBe("ok");
     expect(cached.limits.find((limit) => limit.window === "5h")?.usedPercent).toBe(33);
@@ -576,8 +573,6 @@ describe("claudeUsageFetcher", () => {
     expect(snapshot.limits).toHaveLength(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Even with no cached usage to show, the cooldown must stop us from hammering the throttled
-    // endpoint on every poll.
     const duringCooldown = await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
     expect(duringCooldown.status).toBe("error");
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -624,7 +619,6 @@ describe("claudeUsageFetcher Cloudflare edge blocks", () => {
     expect(runMock).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    // Backs off briefly instead of re-hitting the blocked edge on every poll.
     await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 61_000 });
@@ -851,7 +845,6 @@ describe("claudeUsageFetcher durable recovery identity", () => {
     const checkout = realpathSync(context.workingDirectory);
     const workingDirectory = nodePath.join(context.homeDir, "linked");
     mkdirSync(workingDirectory);
-    // Git records the resolved checkout, however the project folder was typed.
     writeFileSync(
       nodePath.join(workingDirectory, ".git"),
       `gitdir: ${checkout}/.git/worktrees/example\n`,
@@ -865,7 +858,6 @@ describe("claudeUsageFetcher durable recovery identity", () => {
         await hasNativeClaudeChatProfile({ ...context, workingDirectory, projectRoot }, email),
       ).toBe(true);
     }
-    // A pointer into another repository still keeps the SDK defaults.
     const other = nodePath.join(context.homeDir, "other");
     mkdirSync(nodePath.join(other, ".git"), { recursive: true });
     writeFileSync(

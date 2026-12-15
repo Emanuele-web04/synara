@@ -72,7 +72,6 @@ async function setup(
   return { backend, manager, tools, byName, call };
 }
 
-/** A backend that never implemented the visibility lifecycle methods. */
 function withoutVisibility(backend: FakeComputerBackend): FakeComputerBackend {
   return new Proxy(backend, {
     get: (target, property, receiver) =>
@@ -112,10 +111,6 @@ describe("computer_set_window_minimized", () => {
       (candidate) => candidate.id === "fake-calculator",
     );
     expect(window).toMatchObject({ minimized: true, visible: false });
-    // Nothing activated and nothing was aimed: the window-level visibility
-    // write never reaches the raise/focus actuators. (`focused` on the fake is
-    // the agent's input aim, which the lease claim itself clears — it is not
-    // frontmost state.)
     expect(
       (await backend.listWindows()).find((candidate) => candidate.id === "fake-terminal"),
     ).toMatchObject({ visible: true });
@@ -265,9 +260,6 @@ describe("computer_set_app_visibility", () => {
     const approval = vi.fn(async () => true);
     const backend = new FakeComputerBackend();
     const { call } = await setup(backend, approval);
-    // A pid nothing resolves to still admits under the stable pid key — the
-    // boundary is never skipped for want of a name — then the backend's own
-    // "no such app" refusal is what surfaces.
     const result = await call("computer_set_app_visibility", { pid: 9_999, hidden: true });
     expect(result.isError).toBe(true);
     expect(resultText(result)).toContain("No running application has pid 9999");
@@ -309,8 +301,6 @@ describe("computer_launch_app hidden", () => {
     const windows = await backend.listWindows();
     const launched = windows.find((window) => window.appName === "TextEdit");
     expect(launched).toMatchObject({ focused: false, visible: false });
-    // The other windows' flags are untouched: a hidden launch takes no focus
-    // and renders nothing over them.
     expect(windows.find((window) => window.id === "fake-terminal")).toMatchObject({
       visible: true,
     });

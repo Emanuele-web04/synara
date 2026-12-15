@@ -4,27 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import { agentGatewayCapabilitiesFor, captureAgentGatewayCapabilityInput } from "./sessionLease.ts";
 
-/**
- * Every provider leases its gateway credential from the same helper, and a lease
- * that hands over the wrong object fails silently: the credential is issued, the
- * capability is simply absent, and the tools are missing with no error anywhere.
- * `acquireAgentGatewaySessionLease` requires the capability input, so the type
- * checker catches an omission — but not a site that passes an empty stand-in.
- *
- * This table pins what each site actually hands over. Adding a lease site (or
- * changing one to something that cannot carry the session-start flags) fails
- * here and forces the choice to be deliberate.
- */
 const SESSION_START_INPUT = "input";
 
 interface LeaseSiteExpectation {
   readonly file: string;
-  /**
-   * The fourth argument at each `acquireAgentGatewaySessionLease` call, in
-   * source order. `input` is the provider start input; `context.<field>` is a
-   * captured projection of it (asserted below); the Codex forward carries the
-   * manager's stored capability input.
-   */
   readonly capabilityArguments: readonly string[];
 }
 
@@ -135,16 +118,12 @@ describe("agent gateway lease call sites", () => {
         .map((argument) => ({ file: site.file, field: argument.slice("context.".length) })),
     ),
   )("$file captures $field from the start input for its re-lease", ({ file, field }) => {
-    // A re-lease that reads a stale or hand-picked field would silently drop the
-    // capability; the stored value has to be the shared projection.
     expect(readAdapterSource(file)).toContain(
       `${field}: captureAgentGatewayCapabilityInput(input)`,
     );
   });
 
   it("hands the Codex app-server manager the same captured facts", () => {
-    // Codex leases inside the manager, which owns session restarts, so its
-    // start input reaches the lease through one stored capability input.
     expect(readAdapterSource("CodexAdapter.ts")).toContain(
       "agentGatewayCapabilityInput: captureAgentGatewayCapabilityInput(input)",
     );
@@ -153,7 +132,6 @@ describe("agent gateway lease call sites", () => {
   it("grants computer control through every carrier a site uses", () => {
     const enabled = { enableComputerControl: true, cwd: "/tmp/project" };
     expect(agentGatewayCapabilitiesFor(enabled)).toContain("computer:control");
-    // The projection Pi and the Codex manager store instead.
     expect(agentGatewayCapabilitiesFor(captureAgentGatewayCapabilityInput(enabled))).toContain(
       "computer:control",
     );

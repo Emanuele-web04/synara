@@ -94,9 +94,6 @@ describe("makeProviderModelDiscoveryCache", () => {
 
     expect(stale.models).toEqual(CATALOG.models);
     expect(stale.cached).toBe(true);
-    // The stale read must finish while discovery is still blocked. Wait for
-    // its detached start, then join completion rather than assuming a timer
-    // tick has also committed the refreshed catalog on a busy runner.
     await expect.poll(() => calls).toBe(2);
     Deferred.doneUnsafe(refreshGate, Effect.void);
     await Effect.runPromise(cache.lookup(KEY, discover, "if-stale"));

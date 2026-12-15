@@ -20,9 +20,6 @@ describe("fixPath", () => {
     expect(env.PATH).toBe("/opt/homebrew/bin:/usr/bin:/Users/test/.local/bin");
   });
 
-  // `launchctl getenv PATH` is a launchd-session value something published once and can be
-  // arbitrarily stale, so it stays a fallback: while a login shell answers it is not even
-  // consulted, and its (cheap, cached) answer wins.
   it("does not consult launchctl on macOS when a login shell answers", () => {
     const env: NodeJS.ProcessEnv = {
       SHELL: "/bin/zsh",

@@ -108,8 +108,6 @@ describe("database lifecycle lock", () => {
           await actual.rename(source, destination);
         } catch (cause) {
           collisionCode = (cause as NodeJS.ErrnoException).code;
-          // The actual owner releases after the OS rejects the rename, before
-          // publication can inspect the destination. No filesystem error is fabricated.
           await Effect.runPromise(releaseDatabaseLifecycleLock(competitor));
           competitor = undefined;
           throw cause;

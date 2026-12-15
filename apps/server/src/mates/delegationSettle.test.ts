@@ -121,7 +121,6 @@ describe("evaluateDelegationSettlement", () => {
 
     it("waits for the turn the report wakes, then settles with its answer", () => {
       const reported = onward({ reportMessageId: "mates:report:r1", reportedAt: at(250) });
-      // Reported a moment ago, and the wake has not started yet.
       expect(evaluateChain([turn({})], [{ ...reported, reportedAt: at(30) }]).state).toBe(
         "working",
       );
@@ -268,7 +267,6 @@ describe("evaluateDelegationSettlement", () => {
         nowMs: NOW,
         graceMs: 60_000,
       });
-      // The Hub's wake has not rolled the task up yet: keep waiting out the grace window.
       expect(result.state).toBe("working");
     });
 

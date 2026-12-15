@@ -73,10 +73,6 @@ async function makeDbPath(): Promise<string> {
 const copyWholeFile: MigrationSnapshotCopier = (sourcePath, destinationPath) =>
   nodeFs.promises.copyFile(sourcePath, destinationPath, nodeFs.constants.COPYFILE_EXCL);
 
-/**
- * Opens a WAL database at an old schema with one committed row that is still
- * only in the WAL, then runs `body` on the same connection.
- */
 const withSeededDatabase = <A, E>(
   dbPath: string,
   body: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, SqlClient.SqlClient>,
@@ -137,7 +133,6 @@ describe("copied migration snapshots", () => {
       Effect.gen(function* () {
         expect((yield* Effect.promise(() => fs.stat(`${dbPath}-wal`))).size).toBeGreaterThan(0);
         yield* runWithPreMigrationBackup(dbPath, Effect.void, { snapshotCopier: copyWholeFile });
-        // The live connection keeps working in WAL mode after the snapshot.
         yield* sql`INSERT INTO snapshot_probe(value) VALUES ('after-snapshot')`;
         expect(yield* sql`PRAGMA journal_mode`).toEqual([{ journal_mode: "wal" }]);
         expect(yield* sql`SELECT COUNT(*) AS rows FROM snapshot_probe`).toEqual([{ rows: 2 }]);
@@ -148,7 +143,6 @@ describe("copied migration snapshots", () => {
     expect(names).toHaveLength(1);
     expect(names[0]).toMatch(/\.sqlite$/u);
     const backupPath = path.join(migrationBackupDirectory(dbPath), names[0]!);
-    // Rollback-journal format: restore opens it read-only and must not need a WAL.
     const header = (await fs.readFile(backupPath)).subarray(0, 100);
     expect([header[18], header[19]]).toEqual([1, 1]);
     expect(readProbe(backupPath)).toEqual({ value: "before-upgrade" });
@@ -264,8 +258,6 @@ describe("copied migration snapshots", () => {
     const insert = seeded.prepare("INSERT INTO damaged_probe(value) VALUES (?)");
     for (let row = 0; row < 2_000; row += 1) insert.run("x".repeat(200));
     seeded.close();
-    // The last page is a leaf of the table just filled. The header, the schema
-    // and the migration tracker stay readable, so the database still opens.
     const file = await fs.open(dbPath, "r+");
     const { size } = await file.stat();
     await file.write(randomBytes(4096), 0, 4096, size - 4096);
@@ -463,7 +455,6 @@ describe("compressing copied snapshots", () => {
     }
 
     await Effect.runPromise(pruneMigrationBackups(dbPath, 2));
-    // Left behind, the original would be compressed back into a third backup.
     await compressSettledMigrationBackups(dbPath);
 
     expect(await backupNames(dbPath)).toEqual(kept.toSorted());

@@ -74,7 +74,6 @@ function makeSessionSetEvent(input: {
   });
 }
 
-// Projects "thread-1" through creation (default Codex selection unless overridden).
 function projectThreadCreated(
   createdAt: string,
   modelSelection: { provider: string; model: string } = {
@@ -783,8 +782,6 @@ describe("orchestration projector", () => {
 
     const afterRunning = await projectThreadWithRunningTurn({ createdAt, startedAt });
 
-    // Stop-requested flows emit "interrupted" while keeping the turn active until
-    // the provider's terminal event decides the real outcome.
     const afterStopRequested = await Effect.runPromise(
       projectEvent(
         afterRunning,

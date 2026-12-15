@@ -128,8 +128,6 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
           try {
             denied.accept(socket);
             expect(socket.readyState).toBe(WebSocket.CLOSING);
-            // A real ws Receiver forwards errors to this emitter even during
-            // its close handshake. Inject at that dependency boundary.
             expect(() => socket.emit("error", new Error("closing transport failed"))).not.toThrow();
             expect(socket.readyState).toBe(WebSocket.CLOSING);
             resolve();
@@ -384,8 +382,6 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
                 }
               });
             });
-            // Both replies can reach the bridge while the large message is draining.
-            // They must remain separate UTF-8 text messages in their original order.
             socket.send("snapshot");
             socket.send("following-small");
             await replies;
@@ -400,8 +396,6 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
             const admission = new URL(admissions[0]!, "http://127.0.0.1");
             expect(admission.pathname).toBe(WS_FEATURE_PATH);
             expect(admission.searchParams.get("wsToken")).toBe("large-response-ws-token");
-            // The real bridge may stream a valid large reply, but must still
-            // refuse an aggregate above the independent 32 MiB response cap.
             const closed = once(socket, "close");
             socket.send("oversized-response");
             expect((await closed)[0]).toBe(1009);

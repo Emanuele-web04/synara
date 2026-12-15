@@ -209,8 +209,6 @@ layer("gateway completion outbox", (it) => {
         [running, foreign],
         true,
       );
-      // Looking at a child that is still running is not a read result, and another
-      // thread reading a child says nothing about its creator.
       yield* repository.markReadByCreator(creator, [running], true);
       yield* repository.markReadByCreator("another-thread", [foreign], false);
       yield* storeResults([running, foreign]);
@@ -236,8 +234,6 @@ layer("gateway completion outbox", (it) => {
       const repository = yield* armWave("released-wave", creator, "released-source", [
         "released-child",
       ]);
-      // Synara stops idle runtimes to free memory while the wave runs; only a Stop
-      // of the owning turn cancels the follow-up, and the command queue checks that.
       const wake = wakeDependencies({
         repository,
         creator,
@@ -491,18 +487,12 @@ layer("gateway completion outbox", (it) => {
     }),
   );
 
-  // Delivery reads only the child's pinned-run state and whether the creator
-  // still exists unarchived (completionDelivery.ts:42,109); parent session status
-  // is never consulted and completed/interrupted share the summary path. One row
-  // per distinct branch: each creator availability, the error-text path, and the
-  // not-yet-terminal skip.
   for (const [state, parentState, goal] of [
     ["completed", "idle", false],
     ["completed", "archived", false],
     ["completed", "missing", false],
     ["error", "idle", false],
     ["running", "idle", false],
-    // A goal set during the initial run keeps the child working; the run itself still finished.
     ["completed", "idle", true],
   ] as const) {
     it.effect(
@@ -599,7 +589,6 @@ layer("gateway completion outbox", (it) => {
             status: state,
             summaryTruncated: true,
           });
-          // A goal is reported as a note on the run's own outcome, never as a failure.
           expect(command.activity.tone).toBe(state === "error" ? "error" : "info");
           expect(JSON.stringify(command.activity.payload).includes("pursues a goal")).toBe(goal);
           expect(JSON.stringify(command.activity.payload)).not.toContain("wrong result");
@@ -694,7 +683,6 @@ layer("gateway completion outbox", (it) => {
         ["thread.session-set", "ready"],
         ["thread.session-set", "stopped"],
       ]);
-      // Too recent to tell a recovery from a failure yet.
       expect(
         yield* repository.initialFailure(
           "recovered",
@@ -702,7 +690,6 @@ layer("gateway completion outbox", (it) => {
           "2026-09-20T09:59:59.000Z",
         ),
       ).toBeNull();
-      // Settled and never restarted: the run ended before its provider turn.
       expect(yield* repository.initialFailure("recovered", "recovered:initial", settled)).toEqual({
         status: "stopped",
         error: null,
@@ -873,7 +860,6 @@ layer("gateway completion outbox", (it) => {
       };
       yield* deliverGatewayCompletions(dependencies);
       expect(yield* repository.pending()).toHaveLength(1);
-      // Reconstruct the repository as a restarted server would; it has no memory of the first attempt.
       const restarted = yield* makeCompletionRepository;
       yield* deliverGatewayCompletions({ ...dependencies, repository: restarted });
       expect(receipts.size).toBe(1);

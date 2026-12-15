@@ -157,16 +157,11 @@ describe("HostMintService", () => {
       async () => mintRequest(await grant({ jkt: "not-the-device" })),
       /not bound to this host, user, and device key/,
     ],
-    // A grant minted for a DIFFERENT host must not be redeemable here: the id
-    // is a real UUID so it survives schema decode and only the host binding
-    // can reject it.
     [
       "another host's grant",
       async () => mintRequest(await grant({ hostId: randomUUID() })),
       /not bound to this host/,
     ],
-    // environmentId is a tenancy boundary — it also forms the host issuer —
-    // so a staging-scoped grant must not be honoured by a production host.
     [
       "another environment's grant",
       async () => mintRequest(await grant({ environmentId: "env-other" })),
@@ -191,8 +186,7 @@ describe("HostMintService", () => {
   });
 
   it("refuses a mint request a device self-issued for an hour", async () => {
-    // Hard-coded span, not MINT_REQUEST_MAX_AGE_SECONDS: a stolen device key
-    // must not gain an unbounded minting window by the cap being widened.
+    // Hard-coded span, not MINT_REQUEST_MAX_AGE_SECONDS: widening the cap must not give a stolen device key a longer minting window.
     await expect(
       service().mint(await mintRequest(await grant(), { expiresAt: NOW + 3_600 })),
     ).rejects.toThrow(/mint request lifetime exceeds/);
@@ -205,8 +199,7 @@ describe("HostMintService", () => {
   });
 
   it("does not refetch the API JWKS when a grant fails for a reason other than an unknown kid", async () => {
-    // A blanket retry would make any forged grant an unauthenticated trigger
-    // for outbound fetches — a DoS amplifier aimed at the account API.
+    // A blanket retry would make any forged grant an unauthenticated trigger for outbound fetches, a DoS amplifier on the account API.
     const refreshApiJwksForUnknownKid = vi.fn(async () => jwks);
     await expect(
       service({ refreshApiJwksForUnknownKid }).mint(

@@ -1,7 +1,3 @@
-// Unit coverage for static-serving policy: encoding negotiation edge cases,
-// cache-control tiers, sidecar path detection, and ETag shape. The HTTP-level
-// behavior is covered in http.test.ts; this table pins the pure logic.
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -40,8 +36,6 @@ describe("negotiateStaticEncodingPreference sidecar ordering", () => {
   it("ignores unknown encodings and rejects malformed q parameters", () => {
     expect(encodings("x-gzip, deflate")).toEqual([]);
     expect(encodings("identity")).toEqual([]);
-    // Out-of-grammar weights are not valid qvalues, so the entry is ignored
-    // rather than treated as fully acceptable.
     expect(encodings("gzip;q=")).toEqual([]);
     expect(encodings("gzip;q=2")).toEqual([]);
     expect(encodings("gzip;q=bogus")).toEqual([]);
@@ -77,8 +71,6 @@ describe("negotiateStaticEncodingPreference identity handling", () => {
   });
 
   it("rejects q parameters with whitespace around the equals sign", () => {
-    // `q =0` is not a q-parameter: defaulting it to 1 would serve the very
-    // encoding the client was trying to refuse.
     expect(ranking("gzip;q =0")).toEqual(["identity"]);
     expect(ranking("gzip;q= 0.5")).toEqual(["identity"]);
   });
@@ -122,7 +114,6 @@ describe("ifNoneMatchSatisfies", () => {
 
   it("matches a single tag, a list member, and the wildcard", () => {
     expect(ifNoneMatchSatisfies(etag, etag)).toBe(true);
-    // RFC 9110 weak comparison ignores the W/ prefix on either side.
     expect(ifNoneMatchSatisfies(etag.slice(2), etag)).toBe(true);
     expect(ifNoneMatchSatisfies(`W/"other", ${etag.slice(2)}`, etag)).toBe(true);
     expect(ifNoneMatchSatisfies(`W/"other", ${etag}`, etag)).toBe(true);

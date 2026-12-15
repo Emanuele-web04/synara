@@ -15,10 +15,6 @@ describe("auth utils", () => {
     expect(resolveSessionCookieName({ mode: "web", port: 3773 })).toBe("synara_session");
   });
 
-  // A desktop host listens on an ephemeral loopback port; naming the cookie
-  // after the port made it a new name — and a lost browser session — on every
-  // launch. The install name keeps one name per app and the per-app separation
-  // the port used to provide (Stable, Beta and Canary all serve 127.0.0.1).
   it("names the desktop cookie after the install, not the ephemeral port", () => {
     expect(resolveSessionCookieName({ mode: "desktop", port: 3773, installName: "synara" })).toBe(
       "synara_session_synara",

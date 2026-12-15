@@ -263,8 +263,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         ids,
       );
 
-      // The key is the server's: the same key with a different plan is refused
-      // instead of creating a second worker.
       assert.equal(
         Exit.isFailure(
           yield* Effect.exit(
@@ -293,7 +291,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         })).replayed,
         true,
       );
-      // A key the server cannot freeze is refused, never silently replaced.
       assert.equal(
         Exit.isFailure(
           yield* Effect.exit(
@@ -410,16 +407,12 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       const first = yield* h.service.submit(plan);
       assert.equal(first.items.length, 2);
       yield* h.setLimits(1);
-      // The frozen plan replays even though the cap no longer admits that many
-      // workers: a replay starts nothing.
       const replayed = yield* h.service.submit({ ...plan, requestId: "cap-replay" });
       assert.equal(replayed.replayed, true);
       assert.deepEqual(
         replayed.items.map((item) => item.id),
         first.items.map((item) => item.id),
       );
-      // Genuinely new work beyond the cap is still refused, even when the same
-      // request also replays frozen tasks.
       assert.equal(
         Exit.isFailure(
           yield* Effect.exit(
@@ -463,7 +456,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         const replay = yield* h.service.admitFollowup(command);
         assert.equal(replay?.revision, admission?.revision);
         assert.equal(replay?.admittedAt, admission?.admittedAt);
-        // Another send shares the live slot and can still recover if it never dispatches.
         yield* h.service.admitFollowup({ ...command, commandId: "another" });
         const pending = yield* h.repository.get(claimed!.id);
         assert.equal(pending?.admissionCommandId, "followup-command");

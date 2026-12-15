@@ -182,7 +182,6 @@ beforeEach(() => {
   runtimeMock.reset();
 });
 
-// Advance the shared-server idle timer without sleeping in real time.
 const advanceIdleClock = Effect.gen(function* () {
   yield* Effect.yieldNow;
   yield* TestClock.adjust(Duration.millis(OPENCODE_TEXT_GENERATION_IDLE_TTL_MS + 1));

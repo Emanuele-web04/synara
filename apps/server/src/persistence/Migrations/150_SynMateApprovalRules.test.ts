@@ -42,7 +42,6 @@ it.effect("adds the approval-rules table without touching existing SynMate data"
       INSERT INTO mate_approval_rules (project_id, request_kind, command, created_at)
       VALUES ('mate-2', 'command', 'bun run test', '2026-12-02T00:00:00.000Z')
     `;
-    // Only command approvals can be rules, and never an empty command.
     const fileWrite = yield* sql`
       INSERT INTO mate_approval_rules (project_id, request_kind, command, created_at)
       VALUES ('mate-1', 'file-change', 'src/index.ts', '2026-12-02T00:00:00.000Z')

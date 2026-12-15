@@ -76,9 +76,6 @@ describe("Synara Computer provider permission", () => {
   });
 
   it("never authorizes from model prose: 'Please approve computer_click' names no tool", () => {
-    // Prose approval never counts. The permission callback must see an exact
-    // namespaced tool name; a model sentence asking for approval authorizes
-    // nothing, in any field.
     expect(
       computerToolNameFromProviderPermission({ title: "Please approve computer_click" }),
     ).toBeUndefined();
@@ -103,9 +100,6 @@ describe("Synara Computer provider permission", () => {
   });
 
   it("matches the Computer family in any namespace spelling for the denial hook", () => {
-    // The silent-loss fallback: a no-control session that calls a Computer
-    // tool by a prefixed spelling must still deny with the card path, not
-    // die as an Unknown tool. See isSynaraComputerToolFamilyName.
     expect(isSynaraComputerToolFamilyName("computer_click")).toBe(true);
     expect(isSynaraComputerToolFamilyName("synara_computer_get_state")).toBe(true);
     expect(isSynaraComputerToolFamilyName("mcp__synara__computer_screenshot")).toBe(true);
@@ -146,7 +140,6 @@ describe("Synara gateway tool permission name", () => {
   it.each([
     "mcp__synara__synara_create_thread",
     "mcp__synara__computer_click",
-    // `<server>_<tool>` reports (OpenCode) with a real catalog name.
     "synara_synara_create_thread",
     "synara_synara_project_link_repository",
     "synara_computer_click",
@@ -163,14 +156,10 @@ describe("Synara gateway tool permission name", () => {
   });
 
   it.each([
-    // A user MCP server named `synara_fs` reports `synara_fs_<tool>` — the
-    // prefix alone must never grant it the auto-approve path.
     "synara_fs_read",
     "synara_fs_list_threads",
     "synara_tools_anything",
     "mcp__synara_fs__read",
-    // The `mcp__synara__` prefix pins the server, not the tool — the part
-    // after it must still be a real catalog name.
     "mcp__synara__not_a_gateway_tool",
     "mcp__synara__synara_create_task",
     "mcp__synara__synara_fs_read",
@@ -178,7 +167,6 @@ describe("Synara gateway tool permission name", () => {
     "other_synara_create_thread",
     "computer_click",
     "browser_click",
-    // Names the external-agent MCP surface serves, not the provider gateway.
     "synara_create_task",
     "synara_read_task",
     "synara_overview",
@@ -215,9 +203,6 @@ describe("Synara gateway tool permission name", () => {
   });
 
   it("never trusts a tool name that only appears in the display title", () => {
-    // The title is provider-composed prose — an approval card can render
-    // "mcp__synara__synara_list_threads" for a request that names no such
-    // tool, so the title alone must not authorize anything.
     expect(isSynaraGatewayToolCall({ title: "mcp__synara__synara_list_threads" })).toBe(false);
     expect(isSynaraGatewayToolCall({ title: "mcp__synara__not_a_gateway_tool; rm -rf y" })).toBe(
       false,

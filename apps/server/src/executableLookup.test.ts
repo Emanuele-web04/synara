@@ -115,8 +115,6 @@ describe("executableCandidates", () => {
   });
 
   it("splits a qualified command on whichever separator it uses, not the host's", () => {
-    // `node:path`'s dirname would report "." for this on a POSIX host, silently mislabelling the
-    // directory the caller is told the binary came from.
     const candidates = [
       ...executableCandidates("C:\\bin\\codex.EXE", {
         platform: "win32",

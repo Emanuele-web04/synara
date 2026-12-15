@@ -183,7 +183,6 @@ describe("OpenCode local server pool identity", () => {
           join(workspace, "link"),
           process.platform === "win32" ? "junction" : "dir",
         );
-        // join/resolve would erase the parent traversal before the test reaches the runtime.
         const absoluteCwd = `${workspace}${sep}link${sep}..`;
         const cwd =
           spelling === "relative"
@@ -205,7 +204,6 @@ describe("OpenCode local server pool identity", () => {
 
               expect(throughLink.url).not.toBe(direct.url);
               expect(state.spawnCwds).toEqual([cwd, workspace]);
-              // Exercise the OS cwd semantics rather than Node's lexical JS realpath implementation.
               const physicalCwd = (directory: string) =>
                 execFileSync(process.execPath, ["-p", "process.cwd()"], {
                   cwd: directory,

@@ -9,8 +9,6 @@ import {
   deterministicAutomationJitterSeconds,
 } from "./schedule.ts";
 
-// Render a UTC instant as "YYYY-MM-DD HH:MM" wall-clock in a timezone, so DST
-// assertions check the local wall time rather than a hardcoded UTC offset.
 function wallClockInZone(iso: string, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -69,8 +67,6 @@ describe("computeNextAutomationRunAt", () => {
   });
 
   it("skips the spring-forward gap for timezone-aware daily schedules", () => {
-    // America/New_York springs forward 2026-03-08 02:00 -> 03:00, so 02:30 does
-    // not exist that day. The gap day must be skipped to the next real 02:30.
     const next = computeNextAutomationRunAt(
       { type: "daily", timeOfDay: "02:30", timezone: "America/New_York" },
       "2026-03-08T05:00:00.000Z",
@@ -80,21 +76,12 @@ describe("computeNextAutomationRunAt", () => {
   });
 
   it("fires a fall-back duplicate hour exactly once per day across both scheduling paths", () => {
-    // America/New_York falls back 2026-11-01 02:00 -> 01:00, so 01:30 happens twice:
-    // the first at 01:30 EDT (05:30Z) and the second at 01:30 EST (06:30Z). Assert the
-    // exact UTC instant, not just the wall clock — both duplicates render "01:30" in the
-    // zone, so a wall-clock-only check could not tell the first from the second.
     const first = computeNextAutomationRunAt(
       { type: "daily", timeOfDay: "01:30", timezone: "America/New_York" },
       "2026-11-01T04:00:00.000Z",
     );
-    expect(first).toBe("2026-11-01T05:30:00.000Z"); // the FIRST 01:30 (EDT), not 06:30Z
-    // No wall-clock assertion on `first`: both duplicate-hour instants (05:30Z and 06:30Z)
-    // render "01:30" in-zone, so wall clock cannot discriminate the first occurrence. The
-    // UTC assertion above is the real check; `afterFirst` below uses wall clock where it differs.
+    expect(first).toBe("2026-11-01T05:30:00.000Z");
 
-    // The occurrence after the first 01:30 is the next day, not the second 01:30 on the
-    // fall-back day (no double fire within the duplicated hour).
     const afterFirst = computeNextAutomationRunAt(
       { type: "daily", timeOfDay: "01:30", timezone: "America/New_York" },
       first!,
@@ -102,8 +89,6 @@ describe("computeNextAutomationRunAt", () => {
     expect(afterFirst).toBe("2026-11-02T06:30:00.000Z");
     expect(wallClockInZone(afterFirst!, "America/New_York")).toBe("2026-11-02 01:30");
 
-    // The dispatcher path (computeNextAutomationRunAtAfter with `now` inside the repeated
-    // hour) must also skip the second same-day 01:30 rather than double-firing.
     const afterInRepeatedHour = computeNextAutomationRunAtAfter(
       { type: "daily", timeOfDay: "01:30", timezone: "America/New_York" },
       first!,
@@ -221,8 +206,6 @@ describe("computeNextAutomationRunAtAfter", () => {
   });
 
   it("coalesces missed interval slots into a single future slot", () => {
-    // 300s interval anchored at 10:00 would tick 10:05, 10:10, 10:15... With the
-    // process down until 10:11, we must skip straight to 10:15 — not replay 10:05.
     expect(
       computeNextAutomationRunAtAfter(
         { type: "interval", everySeconds: 300 },
@@ -253,7 +236,6 @@ describe("computeNextAutomationRunAtAfter", () => {
   });
 
   it("delegates weekday schedules, skipping the weekend after downtime", () => {
-    // Last fired Fri 09:30, back up after the weekend (Mon 08:00) -> next slot is Mon 09:30.
     expect(
       computeNextAutomationRunAtAfter(
         { type: "weekdays", timeOfDay: "09:30" },

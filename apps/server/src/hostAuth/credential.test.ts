@@ -35,11 +35,7 @@ const USER_ID = "user_1";
 const KEY_GENERATION = 4;
 const HTU = "synara://remote/session";
 const HTM = "CONNECT";
-/**
- * Pinned to the literal, not JWT_CLOCK_TOLERANCE_SECONDS: the freshness
- * window is the ONLY bound on a DPoP proof's lifetime (proofs carry no exp),
- * so widening the constant must break these tests rather than move them.
- */
+/** Pinned to the literal: the freshness window is the only bound on a DPoP proof's lifetime (no exp), so widening must break tests. */
 const CLOCK_TOLERANCE_SECONDS = 60;
 
 type KeyPair = GenerateKeyPairResult & { publicJwk: JWK };
@@ -110,7 +106,6 @@ describe("verifySessionCredential", () => {
       .sign(device.privateKey);
   }
 
-  /** A real host-signed credential, produced by the shipping mint path. */
   async function mint() {
     return new HostMintService({
       authorizeDevice: async () => 1,
@@ -177,8 +172,6 @@ describe("verifySessionCredential", () => {
   }
 
   it("accepts a well-formed proof from the bound device", async () => {
-    // Anchors the builders: every rejection case below differs from this one
-    // in exactly one respect, so only the checked guard can explain it.
     await expect(verify({ dpop: await dpopProof() })).resolves.toEqual({
       trustGeneration: 1,
       userId: USER_ID,
@@ -188,19 +181,12 @@ describe("verifySessionCredential", () => {
   });
 
   it("refuses a stolen credential presented with the thief's own device key", async () => {
-    // Without the cnf.jkt binding the credential degrades to a bearer token:
-    // this proof is perfectly formed (correct typ/alg/htu/htm/iat, and an
-    // `ath` over the credential actually being presented) and signed by a key
-    // the host has never seen. Only the sender-constraint can reject it.
     await expect(verify({ dpop: await dpopProof({ signer: otherDevice }) })).rejects.toThrow(
       /does not match credential cnf\.jkt/,
     );
   });
 
   it("refuses a proof whose ath hashes a different credential", async () => {
-    // `ath` pins one proof to one credential. Without it a proof captured
-    // alongside credential A is replayable against credential B held by the
-    // same device key.
     const otherCredential = (await mint()).credential;
     expect(otherCredential).not.toBe(credential);
     await expect(
@@ -219,8 +205,6 @@ describe("verifySessionCredential", () => {
     ["htu naming another endpoint", { htu: "synara://other" }],
     ["htm naming another method", { htm: "GET" }],
   ])("refuses a proof harvested from another operation: %s", async (_label, overrides) => {
-    // htu/htm bind a proof to one endpoint and method; without them a proof
-    // minted for any other DPoP-protected call authorizes a session.
     await expect(verify({ dpop: await dpopProof(overrides) })).rejects.toThrow(
       /DPoP claims are invalid/,
     );

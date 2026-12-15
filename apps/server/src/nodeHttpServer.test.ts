@@ -45,8 +45,6 @@ function openPendingUpgrade(port: number, server: http.Server) {
     server.once("upgrade", (_request, socket) => resolve(socket));
   });
   const client = net.createConnection({ host: "127.0.0.1", port });
-  // A reset is expected in these tests and must not become a client-side
-  // unhandled event either.
   client.on("error", () => undefined);
   return waitForConnect(client).then(() => {
     client.write(
@@ -108,8 +106,6 @@ describe("bounded Node HTTP server socket lifecycle", () => {
       if (!server) throw new Error("Expected the Node HTTP server");
       serverForCleanup = server;
 
-      // Exercise an actual TCP RST from a client while the Effect upgrade
-      // handler is waiting and `ws.handleUpgrade()` has not run yet.
       const first = await withTimeout(openPendingUpgrade(port, server), "first upgrade");
       activeSockets.add(first.client);
       activeSockets.add(first.socket);

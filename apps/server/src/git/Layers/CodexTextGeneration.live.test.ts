@@ -1,11 +1,3 @@
-// Live contract check for isolated Codex text generation against a real `codex` binary.
-// Skipped unless SYNARA_LIVE_CODEX_TEXT_GENERATION=1 is set; CI never runs it. Run locally
-// after a Codex CLI update:
-//   SYNARA_LIVE_CODEX_TEXT_GENERATION=1 bunx vitest run src/git/Layers/CodexTextGeneration.live.test.ts
-// Uses `codex` on PATH, or CODEX_LIVE_BINARY. No model request leaves the machine: the CLI
-// talks to a local Responses endpoint with a placeholder API key, and every other host is
-// sent to a local proxy that refuses it.
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -198,7 +190,5 @@ describe.skipIf(!LIVE)("Codex text generation live contract", () => {
       const tools = (request.body as { tools?: unknown } | undefined)?.tools;
       expect(tools ?? []).toEqual([]);
     }
-    // Codex's own feature-flag fetch (ab.chatgpt.com) still goes to the refusing proxy;
-    // it is not a model tool, so it is captured above but not asserted here.
   });
 });

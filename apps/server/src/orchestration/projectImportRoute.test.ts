@@ -403,7 +403,6 @@ describe("project import routes", () => {
       truncated: false,
       error: null,
     };
-    // Different Codex homes: a copy cannot continue with the other account.
     expect(preview.sources).toEqual([
       {
         ...sourceSummary,
@@ -479,12 +478,10 @@ describe("project import routes", () => {
     ).toEqual([
       ["codex", true, 1, null],
       ["codex_work", true, 0, null],
-      // Listed so it can be enabled, but never read.
       ["codex_off", false, 0, null],
     ]);
     expect(preview.sources[1]?.sharedWith).toContain("Codex");
     expect(test.discover.mock.calls.map(([, source]) => source.instanceId)).toEqual(["codex"]);
-    // Accounts on one Codex store can continue each other's copies; a disabled one cannot.
     expect(
       preview.sources.map((source) => [
         source.providerInstanceId,
@@ -522,8 +519,6 @@ describe("project import routes", () => {
       paths: { codexBinaryPath: " /custom/bin/codex ", codexHomePath: " /custom/codex-home " },
       expected: { codex: { binaryPath: "/custom/bin/codex", homePath: "/custom/codex-home" } },
     },
-    // A Claude copy carries the options its first turn launches with (app-wide
-    // settings, then the account's), or that turn refuses to resume it.
     {
       name: "empty Claude executable",
       provider: "claudeAgent" as const,
@@ -1105,8 +1100,6 @@ describe("project import routes", () => {
       expect(copy.providerOptions?.claudeAgent).toMatchObject(expectedOptions);
       const history = test.readHistory.mock.calls[0]![0];
       expect(history.providerInstanceId).toBe(instanceId);
-      // The account's store is not the server's own, so history is read through
-      // that account's environment.
       expect(history.claudeEnvironment).toBeDefined();
     },
   );
@@ -1490,7 +1483,6 @@ describe("project import routes", () => {
     const base = nativeCatalog(root, "claudeAgent");
     const original = { ...base.sessions[0]!, id: "aaaaaaaa-1111-4111-8111-111111111111" };
     const copyId = "bbbbbbbb-2222-4222-8222-222222222222";
-    // Not a copy: a title is never evidence, only the import ledger is.
     const lookalike = {
       ...original,
       id: "cccccccc-3333-4333-8333-333333333333",
@@ -1554,7 +1546,6 @@ describe("project import routes", () => {
       "history unavailable",
     );
     const origin = [...test.origins.values()][0]!;
-    // The copy exists and is bound, but its first history page was never saved.
     test.bindings.push({
       threadId: origin.threadId,
       projectId: origin.projectId,
@@ -1717,8 +1708,6 @@ describe("continuing an imported conversation with another account", () => {
       instanceId: "claude_work",
     });
     expect(copy.sourceProviderInstanceId).toBe("claudeAgent");
-    // Bound with the options the destination's first turn launches with (app-wide
-    // Claude settings, then the account's), or that turn refuses to resume the copy.
     expect(copy.providerOptions).toEqual({
       claudeAgent: { binaryPath: "claude", enableArtifacts: false },
     });

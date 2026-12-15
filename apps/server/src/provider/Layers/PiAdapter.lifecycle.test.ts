@@ -28,7 +28,6 @@ import { deriveServerPaths, ServerConfig } from "../../config.ts";
 import { PiAdapter, type PiAdapterShape } from "../Services/PiAdapter.ts";
 import { makePiAdapterLive, makePiBuiltInExtensionFactories } from "./PiAdapter.ts";
 
-// Lifecycle tests replace the selected CLI's transport here, while retaining the real SDK.
 vi.mock("../piSdkImports.ts", async (importOriginal) => {
   const loader = await importOriginal<typeof import("../piSdkImports.ts")>();
   const importAi = loader.makePiPackageImporter(
@@ -55,8 +54,6 @@ const captured = vi.hoisted(() => ({
   stream: undefined as StreamFn | undefined,
 }));
 
-// Keep the real SDK session, agent loop, retry timers and cancellation. Replace
-// only model transport, and keep session files inside the test's isolated cwd.
 vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
   const sdk = await importOriginal<typeof import("@earendil-works/pi-coding-agent")>();
   return {
@@ -1279,8 +1276,6 @@ it.each(["request failure", "empty catalog", "ordinary-only catalog"] as const)(
     expect(modelCalls()).toBe(0);
     expect(credentials.revokeSessionToken).toHaveBeenCalledExactlyOnceWith("lease-1");
 
-    // Ordinary chats retain the existing fallback and do not acquire Computer
-    // descriptors merely because gateway registration failed or was partial.
     await withAdapter(
       async (adapter, events) => {
         await send(adapter);
@@ -1504,8 +1499,6 @@ it("keeps Computer schemas out of idle model requests and refreshes them on resu
         }
         await send(adapter);
         await waitFor(() => expect(completions(events)).toHaveLength(index + 1));
-        // This is the real SDK's model request, after tool installation and
-        // credential rotation, rather than the gateway's tools/list response.
         const modelTools = captured.modelTools.at(-1)!;
         const computerTools = modelTools.filter((tool) => tool.name.startsWith("computer_"));
         const descriptorCharacters = computerTools

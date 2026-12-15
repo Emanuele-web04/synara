@@ -13,9 +13,6 @@ async function buildThreadArchiveBytes(thread: OrchestrationThread): Promise<Buf
   return Buffer.concat(chunks);
 }
 
-// Minimal ZIP reader: walks the central directory, inflates each raw-deflate
-// entry. Enough to prove the writer emits a valid archive without depending on
-// a host `unzip` binary in CI.
 interface ZipEntry {
   readonly name: string;
   readonly data: Buffer;

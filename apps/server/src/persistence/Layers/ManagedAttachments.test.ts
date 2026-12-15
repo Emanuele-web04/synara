@@ -801,9 +801,6 @@ layer("ManagedAttachmentRepository", (it) => {
     );
   });
 
-  // The SQL guards are the authoritative enforcement of the attachment state machine.
-  // Drive every state-writing helper from every state so a guard that drifts from the
-  // declared table fails here instead of reviving a deleted blob or deleting a live one.
   it.effect("moves an attachment only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const repository = yield* ManagedAttachmentRepository;

@@ -22,7 +22,6 @@ const bootstrap = vi.hoisted(() => ({
   rotateSshCapability: vi.fn(),
 }));
 
-// `ssh -W` is replaced by a plain TCP stream to the ingress; everything above it is real.
 vi.mock("./sshTransport", async (original) => ({
   ...(await original<typeof import("./sshTransport")>()),
   sshControllerEnabled: () => true,

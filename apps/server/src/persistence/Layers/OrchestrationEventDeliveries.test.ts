@@ -494,9 +494,6 @@ layer("OrchestrationEventDeliveryRepository", (it) => {
     }),
   );
 
-  // The SQL guards are the authoritative enforcement of the delivery state machine.
-  // Drive every repository helper from every state so a guard that drifts from the
-  // declared table fails here instead of replaying or silently settling a delivery.
   it.effect("moves a delivery only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const repository = yield* OrchestrationEventDeliveryRepository;

@@ -235,7 +235,6 @@ describe("GitHubInboxService.list", () => {
     expect(inboxCalls.toSorted()).toEqual(["acme/app:open", "acme/docs:open"]);
     const pullRequest = result.items.find((item) => item.kind === "pullRequest");
     expect(pullRequest?.number).toBe(1);
-    // The worktree project named after the head branch is the natural place to open the PR.
     expect(pullRequest?.projectId).toBe(projectB.id);
     expect(pullRequest?.projectContexts?.map((context) => context.projectId).toSorted()).toEqual(
       [projectA.id, projectB.id].toSorted(),
@@ -386,8 +385,6 @@ describe("GitHubInboxService.list", () => {
         }),
     );
 
-    // Initial read: an ETag probe, then GraphQL. Within the TTL: nothing. After the TTL: one
-    // conditional probe answered 304. Past the probe-extension limit: a full read again.
     expect(probeCalls).toEqual([null, '"etag-1"', null]);
     expect(inboxCalls).toEqual(["acme/app:open", "acme/app:open"]);
     expect(results.probed.items.map((item) => item.number)).toEqual([1]);
@@ -663,7 +660,6 @@ describe("GitHubInboxService.list", () => {
           yield* refresh;
           const duringCooldown = inboxCalls.length;
           const probesDuringCooldown = probeCalls.length;
-          // An action in between still makes the next refresh read GitHub.
           yield* service.invalidateRepository("acme/app");
           yield* refresh;
           const afterMutation = inboxCalls.length;
@@ -890,7 +886,6 @@ describe("GitHubInboxService lists and involvement documents", () => {
     }
     expect(results.recovered.errors).toEqual([]);
     expect(results.recovered.items.map((item) => item.number).toSorted()).toEqual([1, 8]);
-    // No ETag is kept for a partial snapshot, so the retry probes without one and reads both.
     expect(probeCalls).toEqual([null, null]);
     expect(inboxCalls).toEqual(["acme/app:open", "acme/app:open"]);
     expect(involvementCalls).toEqual(["acme/app:open", "acme/app:open"]);

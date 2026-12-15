@@ -31,8 +31,6 @@ import {
 } from "../windowsProcessSnapshot";
 import { Effect, Encoding } from "effect";
 
-// Pass-through spies: every test runs the real snapshot captures unless it
-// replaces an implementation, which `beforeEach` restores.
 const snapshotCaptures = vi.hoisted(() => ({
   captureLinuxProcChildrenMap: vi.fn(),
   captureProcessChildrenMap: vi.fn(),
@@ -669,17 +667,13 @@ describe("TerminalManager", () => {
     if (!process) return;
 
     process.emitData("dev server listening\n");
-    // History is still drained and persisted even though nothing is broadcast.
     await waitFor(() => fs.existsSync(historyLogPath(logsDir)));
     await waitFor(() =>
       fs.readFileSync(historyLogPath(logsDir), "utf8").includes("dev server listening"),
     );
 
-    // No live output event ever reaches the WebSocket fanout for a headless session.
     expect(events.some((event) => event.type === "output")).toBe(false);
 
-    // Re-opening with streamOutput:true flips the session back to live mode (e.g. a
-    // log viewer attaching later); omitting the flag would preserve headless mode.
     await manager.open(openInput({ streamOutput: true }));
     process.emitData("after attach\n");
     await waitFor(() => events.some((event) => event.type === "output"));
@@ -698,9 +692,6 @@ describe("TerminalManager", () => {
     process.emitData("x".repeat(120_000));
     await waitFor(() => process.paused);
 
-    // Renderer disconnects while paused and reattaches (open on a running session).
-    // Without resetting the previous client's ACK accounting the PTY would stay
-    // paused forever, since the fresh renderer never ACKs output it never received.
     await manager.open(openInput());
 
     expect(process.paused).toBe(false);
@@ -1243,7 +1234,6 @@ describe("TerminalManager", () => {
   it("guards Linux idle-only closes with the ps snapshot and reads /proc only for polling", async () => {
     const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
     Object.defineProperty(process, "platform", { ...originalPlatform, value: "linux" });
-    // /proc would report an idle shell; the destructive guard must not trust it.
     snapshotCaptures.captureLinuxProcChildrenMap.mockResolvedValue(new Map());
     snapshotCaptures.captureProcessChildrenMap.mockResolvedValue(null);
     const { manager, ptyAdapter } = makeManager(5, { subprocessPollIntervalMs: 60_000 });

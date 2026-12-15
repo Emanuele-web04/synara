@@ -35,7 +35,6 @@ describe("makeOnDemandFileLogger", () => {
     );
     const loggerLayer = Logger.layer([fileLogger], { mergeWithExisting: false });
 
-    // Idle: no timer is armed at startup or across extended idle windows.
     expect(setTimeoutSpy).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(setTimeoutSpy).not.toHaveBeenCalled();

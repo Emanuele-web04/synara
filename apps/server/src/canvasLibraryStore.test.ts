@@ -53,7 +53,6 @@ async function setup() {
   directories.push(directory);
   return { directory, store: makeCanvasLibraryStore(directory) };
 }
-/** A store over a copy of the state, with a cold index, as after an app restart. */
 async function reopen(directory: string) {
   const cold = await setup();
   await cp(path.join(directory, "design-canvases"), path.join(cold.directory, "design-canvases"), {
@@ -513,7 +512,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     await pages(store, { type: "create", id: "two", title: "Two" });
     const { events, unsubscribe } = changedEvents(store);
     await pages(store, { type: "add_divider", id: "d1", beforeId: "two" });
-    // A retried add is a no-op; the ID of a page or divider cannot be reused by the other kind.
     await pages(store, { type: "add_divider", id: "d1", beforeId: null });
     await expect(pages(store, { type: "add_divider", id: "two", beforeId: null })).rejects.toThrow(
       "already used",
@@ -529,7 +527,6 @@ describe("page list: dividers, icons and the cover frame", () => {
       { id: "d1", beforePageId: "two" },
       { id: "d2", beforePageId: null },
     ]);
-    // Scoped events: each change names the work, never the whole library.
     expect(events.every((event) => event.scope === "work" && event.workId === "work")).toBe(true);
     unsubscribe();
 
@@ -585,7 +582,6 @@ describe("page list: dividers, icons and the cover frame", () => {
         operation: { type: "set_icon", id: "page-main", icon: "rocket-ship" },
       }),
     ).toThrow();
-    // A key only a newer client knows still loads; the web shows the default icon for it.
     const file = JSON.parse(await readFile(fileFor(directory, "work"), "utf8"));
     file.pages[0].icon = "future-icon";
     await writeFile(fileFor(directory, "work"), JSON.stringify(file));
@@ -612,7 +608,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     await expect(pages(store, { type: "set_color", id: "gone", color: "#000000" })).rejects.toThrow(
       "page not found",
     );
-    // Only lowercase #rrggbb or #rrggbbaa: anything else never reaches the store.
     for (const color of ["red", "#FFF", "#ABCDEF", "url(x)", "#1234567"])
       expect(() =>
         Schema.decodeUnknownSync(CanvasPageChangeInput)({
@@ -731,7 +726,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     expect(canvasPageList(read).map((item) => item.kind)).toEqual(["page"]);
     expect((await cold.store.list()).works[0]!.preview).toMatchObject({ width: 400 });
 
-    // A divider naming a page that is gone lists last instead of breaking the work.
     before.dividers = [{ id: "stale", beforePageId: "gone" }];
     await writeFile(fileFor(directory, "work"), JSON.stringify(before));
     const again = await reopen(directory);
@@ -744,7 +738,6 @@ describe("page list: dividers, icons and the cover frame", () => {
       workId: "work",
       operation: { type: "create", id: "two", title: "Two" },
     });
-    // The new page went below the stale divider, which now names it; d1 goes last.
     await again.store.changePages({
       workId: "work",
       operation: { type: "add_divider", id: "d1", beforeId: null },
@@ -1137,7 +1130,6 @@ describe("comments", () => {
       pageId: "page-main",
       frames: [snapshot],
       removeFrameIds: [],
-      // t2 is still there and "gone" has no frame on the page: neither is added again.
       comments: [...threads, { ...threads[0]!, id: "gone", frameId: "missing" }],
     });
     expect(
@@ -1624,7 +1616,6 @@ describe("single-layer updates", () => {
     expect(JSON.stringify(replayed)).toBe(JSON.stringify(edited.frame.layers));
     expect(event.delta!.style).toBe(edited.frame.style);
     expect(event.delta!.lastLayerEdit).toEqual(edited.frame.lastLayerEdit);
-    // Clients never parse HTML: the inserted section arrives as layers.
     expect(JSON.stringify(event.delta)).not.toContain("<section");
     const untouched = before.layers.nodes.find(
       (node) => node.type === "text" && node.text === "Hello",
@@ -1704,7 +1695,6 @@ describe("agent layer operations", () => {
       ...Object.values(text!.idMap),
     ]);
     const after = result.frame;
-    // The copy of the heading sits right after it; the text copy goes before the heading.
     expect(childrenOf(after, main.id)).toEqual([
       text!.newId,
       heading.id,
@@ -1759,7 +1749,6 @@ describe("agent layer operations", () => {
     expect(serializeDesignLayers(result.frame.layers, false)).toContain(
       '<section class="intro" style="padding:4px"><span>One</span></section><p>Two</p>',
     );
-    // Content the browser would re-nest is refused, naming the operation.
     const span = result.frame.layers.nodes.find(
       (node) => node.type === "element" && node.tag === "span",
     )!;
@@ -1850,7 +1839,6 @@ describe("agent layer operations", () => {
     const replayed = applyDesignLayerEdits(before.layers, delta.operations);
     expect(JSON.stringify(replayed)).toBe(JSON.stringify(result.frame.layers));
     expect(delta.lastLayerEdit.duplicates).toEqual(result.duplicates);
-    // Clients never parse HTML, and layers no operation touched keep their identity.
     expect(JSON.stringify(delta)).not.toContain("<p>");
     const untouched = before.layers.nodes.find((node) => node.id === textNode(before, "Hello").id);
     expect(replayed.nodes).toContain(untouched);

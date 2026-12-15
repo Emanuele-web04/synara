@@ -57,8 +57,6 @@ describe("computerSetupSignal", () => {
   });
 
   it("omits the app entirely when no desktop shell is responsible for this server", () => {
-    // A bare `bun run` server has no app behind it, and an absent field is what
-    // makes the card withhold the Terminal command rather than guess.
     delete process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV];
     const signal = computerSetupSignal({ error: setupError, missing: ["accessibility"] });
     expect(signal).toEqual({ missing: ["accessibility"], blocking: true });

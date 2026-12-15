@@ -5,11 +5,6 @@ import { FakeDeviceBackend } from "./FakeDeviceBackend.ts";
 
 const DEVICE = "FAKE-0001";
 
-/**
- * A manager on a virtual clock: every scheduled wait advances time by exactly
- * its duration and fires on the next macrotask, so settle deadlines are exact
- * and the suite does not sleep.
- */
 async function makeManager() {
   const backend = new FakeDeviceBackend();
   let clock = 0;
@@ -70,8 +65,6 @@ describe("DeviceManager settling", () => {
       await backend.setFocusedValue(DEVICE, "typed");
       backend.animateFor(2);
     });
-    // A field's new value is a lasting change; the transient spinner is not,
-    // and the settle waits it out before comparing.
     expect(changed.settled).toBe(true);
     expect(changed.changed).toBe(true);
     expect(JSON.stringify(changed.root)).not.toContain("Loading");
@@ -160,8 +153,6 @@ describe("DeviceManager text entry", () => {
 
     const outcome = await manager.enterText(DEVICE, "-Fi");
 
-    // "-" through an Italian hardware layout types an apostrophe; the value
-    // path puts the exact text in instead.
     expect(outcome.method).toBe("value");
     expect(backend.callsOfKind("setFocusedValue").at(-1)?.value).toBe("Wi-Fi");
     expect(backend.callsOfKind("typeText")).toEqual([]);
@@ -278,8 +269,6 @@ describe("DeviceManager observing a late transition", () => {
 
     expect(observation.settled).toBe(true);
     expect(observation.changed).toBe(false);
-    // The grace window already held still for its full length; settling again
-    // would add the start delay and another quiet window on top.
     expect(elapsed() - started).toBeLessThan(1_000 + 120);
   });
 

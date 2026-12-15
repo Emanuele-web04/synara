@@ -59,8 +59,6 @@ describe("parseHelperProbe", () => {
       JSON.stringify({ ok: true, capabilities: { framebuffer: "ok", hid: "ok" } }),
     );
 
-    // An older helper genuinely cannot provide what it never measured; claiming
-    // otherwise would surface as a mystery failure at the point of use.
     expect(probe.capabilities.find((entry) => entry.id === "accessibility")?.ok).toBe(false);
     expect(probe.ok).toBe(false);
   });

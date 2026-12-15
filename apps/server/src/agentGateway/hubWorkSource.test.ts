@@ -344,7 +344,6 @@ turnLayer("Hub source pending-message association", (it) => {
           [request.id],
         );
 
-        // A recap id that names no user message authorizes nothing, and never falls back to one.
         const forgedTurnId = yield* startRecapTurn(forged);
         const refused = yield* resolveHubWorkSource({
           snapshotQuery: snapshotQuery(messages),
@@ -493,7 +492,6 @@ it("a message that started its own turn, came before or after the turn, or is no
     startsNewTurn: false,
     createdAt: later(5),
   });
-  // Bound to the turn but not sent into it (it started a turn of its own, or says nothing).
   const boundOnly = message("bound-only", { createdAt: later(5) });
   const agent = message("agent", {
     turnId: null,

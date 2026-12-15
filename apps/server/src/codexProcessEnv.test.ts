@@ -343,7 +343,6 @@ describe("buildCodexProcessEnv", () => {
       const env = await buildCodexProcessEnv({ ...input, appendConfigToml: managedConfig });
       const overlayConfigPath = path.join(env.CODEX_HOME!, "config.toml");
       const cleanConfig = readFileSync(overlayConfigPath, "utf8");
-      // An external MCP registration can leave stdio fields in the saved HTTP block.
       writeFileSync(
         overlayConfigPath,
         cleanConfig
@@ -945,8 +944,6 @@ describe("buildCodexProcessEnv", () => {
         appendConfigToml: buildCodexMcpConfigToml("http://127.0.0.1:61240/mcp"),
       });
       const parentConfig = readFileSync(path.join(parentEnv.CODEX_HOME!, "config.toml"), "utf8");
-      // Carry the exact inherited config into a real home. Current continuation
-      // policy independently rejects using another overlay's symlinked state.
       writeFileSync(path.join(inheritedConfigHome, "config.toml"), parentConfig, "utf8");
       const childEnv = await buildCodexProcessEnv({
         env: { SYNARA_HOME: childRuntimeHome, CODEX_HOME: inheritedConfigHome },
@@ -1007,8 +1004,6 @@ describe("buildCodexProcessEnv", () => {
       expect(overlayConfig).toContain('model = "gpt-5.6-sol"');
       expect(overlayConfig).toContain("[user_table]");
       expect(overlayConfig).toContain('kept = "after the truncated block"');
-      // The stale endpoint is replaced by the session table, and the new
-      // block is still appended even though a begin marker already exists.
       expect(overlayConfig).toContain('url = "http://127.0.0.1:64449/mcp"');
       expect(overlayConfig).not.toContain("http://127.0.0.1:61240/mcp");
       expect(overlayConfig.match(/^# <<< synara managed config <<<$/gm)).toHaveLength(1);
@@ -1582,7 +1577,6 @@ describe("buildCodexProcessEnv account overlays", () => {
         expect(() => lstatSync(path.join(overlayHomePath!, entry))).toThrow();
       }
 
-      // The account's own real private files must survive re-preparation.
       writeFileSync(path.join(overlayHomePath!, "auth.json"), '{"account":"work"}', "utf8");
       writeFileSync(path.join(overlayHomePath!, "models_cache.json"), '{"models":[]}', "utf8");
       const thirdEnv = await buildCodexProcessEnv({

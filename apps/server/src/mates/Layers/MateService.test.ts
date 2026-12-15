@@ -74,18 +74,11 @@ import { MateService, type MateServiceShape } from "../Services/MateService.ts";
 import { SHIP_CARD_WAITING_NOTE } from "../taskPullRequest.ts";
 import { MateServiceLive } from "./MateService.ts";
 
-/**
- * The Alto gate as these tests see it. A Vitest worker has no desktop flavor, which the real gate
- * treats as a host that requires Alto; tests run as a free host unless they say otherwise, and
- * count the entitlement checks that reach the Account API.
- */
 const gate = vi.hoisted(() => ({
   requiresAlto: false,
   granted: true,
   checks: 0,
-  /** While set, every entitlement check waits for it, as a slow Account API would. */
   hold: null as Promise<void> | null,
-  /** Listeners for a lost grant; `revoke()` tells them all, as a sign-out would. */
   listeners: new Set<() => void>(),
   revoke() {
     for (const listener of [...this.listeners]) listener();
@@ -184,25 +177,14 @@ function makeWorld() {
       readonly release: Deferred.Deferred<void>;
     } | null;
   } = { current: null };
-  /** Turn starts fail while set, as when the engine cannot take the command. */
   const failTurnStarts = { current: false };
   const failInterrupts = { current: false };
-  /**
-   * The projection's pending turn start per thread: one slot, as in ProjectionTurns. Dispatched
-   * turn starts fill it only while `projectPendingStarts` is set; a test clears it the way a
-   * provider turn that starts running does.
-   */
   const pendingStarts = new Map<string, string>();
   const projectPendingStarts = { current: false };
   const configureCalls: Array<{
     readonly coordinatorModelSelection: ModelSelection;
     readonly options: unknown;
   }> = [];
-  /**
-   * A finished task's Git and GitHub side, all mocked (nothing reaches a real remote): its
-   * worktree as git reads it, the Git actions Synara ran, the pull request as GitHub reports it
-   * (null: GitHub cannot be read) and the pull request actions asked of it.
-   */
   const github = {
     status: {
       isRepo: true,
@@ -214,7 +196,6 @@ function makeWorld() {
       aheadCount: 2,
     },
     remotes: ["origin"] as string[],
-    /** `git status` fails in the task's worktree (it was deleted or broken). */
     statusFails: false,
     signedIn: true,
     stackedActions: [] as Array<Record<string, unknown>>,
@@ -877,8 +858,6 @@ it.effect("starts a second hand-off to one mate only after the first turn start 
     const firstMessageId = delegationMessage(first.id);
     assert.strictEqual(world.pendingStarts.get(FRONTEND.threadId), firstMessageId);
 
-    // While the first start still holds the thread's pending slot, starting the second would
-    // replace it and attribute the first turn to the second message: the second waits.
     const second = yield* Effect.forkChild(
       mates.delegate({
         caller,
@@ -1368,7 +1347,6 @@ it.effect("removing a mate fails the work handed to it back to the asker", () =>
     userTurn(world);
     const mates = yield* MateService;
     const main = yield* mainCaller(mates);
-    // QA asks before starting, so this hand-off waits for a Start that will never come.
     const toQa = yield* mates.delegate({
       caller: main,
       targetMateId: QA.projectId,
@@ -1699,7 +1677,6 @@ it.effect("stopAll suppresses already-settled-but-unreported delegations", () =>
       brief: "Part 2",
       requestId: "d2",
     });
-    // d1 settles while d2 is still open (so d1 is settledAt != null, reportedAt == null).
     putTurn(world, FRONTEND.threadId, "turn-fe", delegationMessage(d1.id), "Done.");
     yield* mates.evaluateDelegations({ threadId: FRONTEND.threadId });
     assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
@@ -1845,7 +1822,6 @@ it.effect("the settle sweep makes no Alto check while no delegation concerns it"
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
-/** Fails if `effect` has not finished within `ms` of real time (the test clock stays put). */
 const within = <A, E, R>(ms: number, effect: Effect.Effect<A, E, R>) =>
   Effect.raceFirst(
     effect,
@@ -2222,7 +2198,6 @@ it.effect("the user's reactions toggle on mate chat messages, capped per message
     );
     assert.deepStrictEqual((yield* mates.snapshot()).reactions, [{ ...key, emoji: ["🎉"] }]);
 
-    // Text, a chat that is not a mate's, and a message the chat does not have are refused.
     const notEmoji = yield* Effect.flip(mates.react({ ...key, emoji: "ok", on: true }));
     assert.strictEqual(notEmoji.code, "invalid");
     const notMate = yield* Effect.flip(
@@ -2461,7 +2436,6 @@ it.effect(
         1,
       );
 
-      // Only a request the provider raised can become a rule: never a made-up id.
       const unknown = yield* Effect.flip(
         mates.addRule({
           threadId: FRONTEND.threadId,
@@ -2783,7 +2757,6 @@ it.effect("starts a recap turn when a mate's own task ended and its wake stayed 
     });
     const mates = yield* MateService;
 
-    // Every turn's context tells the mate it still owes the user a word, and how to go on.
     const context = yield* mates.formatContextForTurn({
       threadId: FRONTEND.threadId,
       messageId: "msg-next",
@@ -2958,7 +2931,6 @@ const hubSettles = (id: string, state: HubWorkRecord["state"], minutes: number) 
     });
   });
 
-/** Messages Synara wrote in Frontend's chat itself because every recap turn stayed silent. */
 const recapFallbacks = (world: World) =>
   world.dispatched.filter(
     (command) =>
@@ -3135,7 +3107,6 @@ it.effect("a recap turn the user stopped is looked up once, not on every sweep",
     yield* mates.evaluateOwnTasks();
     const read = mateChatReads();
     assert.isAbove(read, 0);
-    // The stopped turn is settled: later sweeps and turns do not reload the mate's whole chat.
     yield* mates.evaluateOwnTasks();
     assert.notInclude(yield* frontendContext(mates), "Finished work (");
     assert.strictEqual(mateChatReads(), read);
@@ -3201,7 +3172,6 @@ it.effect("a Stop pressed in the task's own chat counts too, until its worker ru
     const hub = yield* HubWorkRepository;
     yield* mates.evaluateOwnTasks();
     assert.lengthOf(turnStarts(world, FRONTEND.threadId), 0);
-    // Saved on the task, so later sweeps and restarts need not look at the chat again.
     assert.isDefined((yield* hub.get("work-a"))?.recapSettledAt);
     world.activities.clear();
     yield* mates.evaluateOwnTasks();
@@ -3351,7 +3321,6 @@ it.effect(
         (yield* refusal("turn-wake-3")) ?? "",
         /^You already started 2 steps on your own for this request\./u,
       );
-      // A chat that is no mate's is never capped.
       assert.isNull(
         yield* mates.selfStartRefusal({
           callerThreadId: ThreadId.makeUnsafe("thread-other"),
@@ -3396,7 +3365,6 @@ const prDetail = (head: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-/** Frontend's own task `work-a` ended 5 minutes ago in a worktree on `fix-picker`, no PR yet. */
 const finishedTask = (world: World, ageMinutes = 5) =>
   Effect.gen(function* () {
     yield* seed;
@@ -3446,7 +3414,6 @@ const approveShip = Effect.gen(function* () {
   });
 });
 
-/** Asks, ships on Yes and lets the projection link its PR, as the engine would. */
 const shipAndAsk = (world: World, head = "abc123") =>
   Effect.gen(function* () {
     yield* finishedTask(world);
@@ -4211,7 +4178,6 @@ it.effect(
         "Add multiply() and its tests\n\nProject: app. Start from branch feature-x.",
       );
 
-      // QA asks before starting: its Start card decides, and nothing starts yet.
       const waiting = yield* mates.delegate({
         caller,
         targetMateId: QA.projectId,
@@ -4419,7 +4385,6 @@ it.effect("a message the user wrote into a check-in makes the turn act for the u
     assert.strictEqual(wake.humanRooted, false);
     assert.lengthOf(wake.sourceMessages, 0);
 
-    // The user writes while the wake runs: the message joins the turn instead of starting one.
     const steerAt = "2026-10-02T18:10:20.000Z";
     world.messages.get(MAIN.threadId)!.push({
       id: MessageId.makeUnsafe("msg-steer"),
@@ -4445,7 +4410,6 @@ it.effect("a message the user wrote into a check-in makes the turn act for the u
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
-/** Writes a Hub's MEMORY.md as the remember path would leave it. */
 const writeMemoryIndex = (projectId: ProjectId, content: string) =>
   Effect.gen(function* () {
     yield* (yield* ProjectAgentRepository).writeDocument({
@@ -4593,7 +4557,6 @@ it.effect("saves what the user stated once the chat is quiet, each message revie
       "Thanks!",
     ]);
     assert.strictEqual(world.memoryReviews[0]!.memoryIndex, "# Memory\n");
-    // Only the note that quotes the user is saved, through the Hub's remember path, as the chat.
     assert.strictEqual(world.remembered.length, 1);
     const [saved] = world.remembered;
     assert.deepInclude(saved!.input as object, {
@@ -4610,7 +4573,6 @@ it.effect("saves what the user stated once the chat is quiet, each message revie
     const cursor = yield* (yield* MateRepository).getMemoryCaptureCursor(MAIN.projectId);
     assert.strictEqual(cursor?.messageId, "u3");
 
-    // Reviewed messages are never sent again; two new ones are not enough yet.
     yield* mates.captureMemory();
     chat.push(userMessage("u4", "ok", 3 * 60_000), userMessage("u5", "go", 3 * 60_000));
     yield* mates.captureMemory();
@@ -4656,7 +4618,6 @@ it.effect("waits for a quiet chat and respects the Hub's capture and memory swit
           userMessage(`${fixture.name}-3`, "Never touch main.", 10 * 60_000),
         );
     }
-    // SynMate's chat had a reply a moment ago: not quiet yet.
     world.messages
       .get(MAIN.threadId)!
       .push(

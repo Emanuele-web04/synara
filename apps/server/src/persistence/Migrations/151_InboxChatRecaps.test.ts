@@ -49,7 +49,6 @@ it.effect("adds the chat-recap table without touching existing data", () =>
     assert.ok(yield* insert("r6", "thread-3", "t", "completed", "", 0).pipe(Effect.flip));
     assert.ok(yield* insert("r6", "thread-3", "t", "completed", "Done", 2).pipe(Effect.flip));
 
-    // A turn's files and duration: unknown (null) by default, never negative.
     const facts = (id: string, filesChanged: number | null, durationMs: number | null) => sql`
       INSERT INTO inbox_chat_recaps (
         recap_id, thread_id, project_id, turn_id, outcome, recap, files_changed, duration_ms,
@@ -80,7 +79,6 @@ it.effect("adds the chat-recap table without touching existing data", () =>
     `;
     assert.ok(plan.some((step) => step.detail.includes("idx_inbox_chat_recaps_created_at")));
     assert.ok(!plan.some((step) => step.detail.includes("TEMP B-TREE")));
-    // A later page seeks to its cursor instead of walking from the newest row.
     const pagePlan = yield* sql<{ readonly detail: string }>`
       EXPLAIN QUERY PLAN
       SELECT recap_id FROM inbox_chat_recaps

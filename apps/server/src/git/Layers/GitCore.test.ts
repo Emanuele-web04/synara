@@ -66,7 +66,6 @@ function readTextFile(
   });
 }
 
-/** Run a raw git command for test setup (not under test). */
 function git(
   cwd: string,
   args: ReadonlyArray<string>,
@@ -164,7 +163,6 @@ const currentBranchName = (cwd: string) =>
 
 const quoteGitShellArgument = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
-/** A textconv command requires local Git configuration; attributes alone cannot install it. */
 function configureTextconv(cwd: string) {
   return Effect.gen(function* () {
     const fixture = yield* makeTmpDir("git-textconv-test-");
@@ -188,7 +186,6 @@ process.stdout.write("converted content\\n");
     yield* git(cwd, ["add", ".gitattributes"]);
     yield* git(cwd, ["commit", "-m", "configure textconv attributes"]);
 
-    // Prove the fixture executes and hides a real change before exercising the service.
     yield* writeTextFile(path.join(cwd, "README.md"), "textconv fixture probe\n");
     expect(yield* git(cwd, ["diff", "--textconv", "--", "README.md"])).toBe("");
     expect(existsSync(markerPath)).toBe(true);
@@ -291,8 +288,6 @@ it.layer(TestLayer)("git integration", (it) => {
         const tmp = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(tmp);
         yield* git(tmp, ["config", "core.autocrlf", "false"]);
-        // `diff.noprefix` drops the prefixes git apply strips; `diff.mnemonicPrefix` swaps them;
-        // `color.diff=always` writes escape codes that git apply rejects.
         yield* git(tmp, ["config", "diff.noprefix", "true"]);
         yield* git(tmp, ["config", "diff.mnemonicPrefix", "true"]);
         yield* git(tmp, ["config", "color.diff", "always"]);
@@ -1274,8 +1269,6 @@ it.layer(TestLayer)("git integration", (it) => {
       });
     }
 
-    // Observe the checkout's own fetch. Polling statusDetails can start a second
-    // refresh and make the test pass even if checkout never requested one.
     function checkoutWithRefresh(cwd: string, branch: string, fetch?: GitCoreShape["execute"]) {
       return Effect.gen(function* () {
         const real = yield* GitCore;
@@ -1442,8 +1435,6 @@ it.layer(TestLayer)("git integration", (it) => {
           yield* git(source, ["remote", "add", "origin", remote]);
           yield* git(source, ["push", "-u", "origin", defaultBranch]);
 
-          // Keep local branch but remove tracking so `--track origin/<branch>`
-          // would attempt to create an already-existing local branch.
           yield* git(source, ["branch", "--unset-upstream"]);
 
           yield* (yield* GitCore).checkoutBranch({
@@ -1887,7 +1878,6 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* writeTextFile(path.join(tmp, "nested", "ignored.txt"), "nested private data\n");
         yield* writeTextFile(path.join(tmp, "notes.txt"), "source note\n");
 
-        // Create a real destination collision after Git checks out the worktree.
         const hook = path.join(hooks, "post-checkout");
         yield* writeTextFile(hook, "#!/bin/sh\nprintf 'hook note\\n' > notes.txt\n");
         yield* Effect.promise(() => fs.chmod(hook, 0o755));
@@ -2132,8 +2122,6 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* initRepoWithCommit(tmp);
         const core = yield* GitCore;
         const wtPath = path.join(tmp, "wt-rollback-branch");
-        // A plain file at the target path makes `git worktree add` fail after
-        // the branch has already been created.
         yield* writeTextFile(wtPath, "occupied\n");
 
         const result = yield* Effect.exit(
@@ -2183,7 +2171,6 @@ it.layer(TestLayer)("git integration", (it) => {
         const vanishedPath = path.join(tmp, "wt-vanished");
         yield* core.createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: removedPath });
         yield* core.createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: vanishedPath });
-        // Simulate a directory disappearing without `git worktree remove`.
         yield* Effect.promise(() => fs.rm(vanishedPath, { recursive: true, force: true }));
         expect(yield* git(tmp, ["worktree", "list", "--porcelain"])).toContain("wt-vanished");
 
@@ -2625,8 +2612,6 @@ it.layer(TestLayer)("git integration", (it) => {
           const core: GitCoreShape = yield* makeIsolatedGitCore((input) =>
             Effect.gen(function* () {
               if (input.operation === "GitCore.fetchPullRequestCommit.resolve") {
-                // Interleave at the real fetch->resolve boundary while the user's
-                // whole operation holds its mutation lease. Only status fetch runs.
                 yield* core.status({ cwd: source });
                 yield* Effect.promise(() =>
                   vi.waitFor(() => expect(backgroundCompleted).toBe(true), { timeout: 2000 }),
@@ -2818,7 +2803,6 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
-    // A Git that translates its messages unless it is run with the C locale.
     const localizedNotARepository: GitCoreShape["execute"] = (input) =>
       Effect.succeed({
         code: 128,
@@ -3059,7 +3043,6 @@ it.layer(TestLayer)("git integration", (it) => {
             const tmp = yield* makeTmpDir();
             yield* initRepoWithCommit(tmp);
             if (useGitFallback) yield* git(tmp, ["config", "core.bigFileThreshold", "1024"]);
-            // Git cannot diff a directory against /dev/null either.
             yield* Effect.promise(() => fs.mkdir(path.join(tmp, "not-a-file")));
             const core = yield* makeIsolatedGitCore((input) =>
               input.operation.endsWith(".untrackedFiles")
@@ -3100,8 +3083,6 @@ it.layer(TestLayer)("git integration", (it) => {
           yield* writeTextFile(path.join(tmp, "README.md"), "# test\nchanged\n");
           yield* Effect.promise(() => fs.mkdir(path.join(tmp, "docs")));
           yield* writeTextFile(path.join(tmp, "docs", "new.txt"), "a\nb\n");
-          // Unlike a file that turns into a directory after listing, Git itself
-          // lists the nested repository as one `dir/` entry.
           const untracked = yield* git(tmp, ["ls-files", "--others", "--exclude-standard"]);
           expect(untracked.split("\n")).toContain(nestedPath);
 
@@ -3142,7 +3123,6 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* writeTextFile(path.join(tmp, "no-trailing-newline.txt"), "one\ntwo");
         yield* writeTextFile(path.join(tmp, "empty.txt"), "");
         yield* fileSystem.writeFile(path.join(tmp, "binary.bin"), new Uint8Array([1, 0, 2, 10]));
-        // Git sniffs only the first 8000 bytes for NUL.
         const lateNul = new Uint8Array(9000).fill(97);
         lateNul[8500] = 0;
         lateNul[8999] = 10;
@@ -3179,7 +3159,6 @@ it.layer(TestLayer)("git integration", (it) => {
             );
         });
 
-        // Expected values are what `git diff --no-index --numstat` reports.
         const expected = new Map([
           ["binary.bin", "-\t-"],
           ["empty.txt", "0\t0"],
@@ -3308,7 +3287,6 @@ it.layer(TestLayer)("git integration", (it) => {
           if (input.operation === "GitCore.readRefPatch.untrackedPatch") {
             requestedLimit = input.maxOutputBytes;
             requestedMode = input.outputMode;
-            // Exercise the real collector's truncate path with a small fixture.
             return realCore.execute({ ...input, maxOutputBytes: 128 });
           }
           return realCore.execute(input);
@@ -3729,8 +3707,6 @@ it.layer(TestLayer)("git integration", (it) => {
           const core = yield* GitCore;
           const first = yield* core.statusDetails(source);
           expect(first.branch).toBe(initialBranch);
-          // The first status read uses local refs. Observe the background fetch's
-          // actual ref update before asserting the subsequent local status.
           const updatedOid = (yield* git(clone, ["rev-parse", "HEAD"])).trim();
           yield* Effect.promise(() =>
             vi.waitFor(
@@ -3841,8 +3817,6 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* Effect.promise(() =>
           vi.waitFor(
             async () => {
-              // Re-request status if the previous opportunistic refresh lost
-              // read admission while the Git integration suite was active.
               await Effect.runPromise(core.readActionStatus(source));
               expect(remoteChecks).toBe(1);
             },
@@ -3862,15 +3836,13 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* initRepoWithCommit(source);
         const branch = (yield* git(source, ["branch", "--show-current"])).trim();
         yield* git(source, ["remote", "add", "origin", remote]);
-        // The primary-remote fallback would pick this one, not origin.
         yield* git(source, ["remote", "add", "zeta", remote]);
         yield* git(source, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
 
         const realGitCore = yield* GitCore;
         const core = yield* makeIsolatedGitCore((input) =>
           input.operation === "GitCore.originRemoteExists"
-            ? // A probe that never answered proves nothing about the remote.
-              Effect.succeed({ code: 128, stdout: "", stderr: "fatal: cannot read config" })
+            ? Effect.succeed({ code: 128, stdout: "", stderr: "fatal: cannot read config" })
             : realGitCore.execute(input),
         );
 
@@ -3917,7 +3889,6 @@ it.layer(TestLayer)("git integration", (it) => {
           const fetch = yield* Effect.forkChild(
             core.fetchPullRequestBranch({ cwd: source, prNumber: 7, branch: "pr-7" }),
           );
-          // The origin probe is the fetch's first Git command; let it meet the busy slots.
           yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 100)));
           yield* Deferred.succeed(releaseReadSlots, undefined);
           yield* Fiber.join(fetch);
@@ -3997,8 +3968,6 @@ it.layer(TestLayer)("git integration", (it) => {
             }
           });
           yield* TestClock.adjust("30 seconds");
-          // Process teardown uses real I/O; let it settle before advancing the
-          // outer guard, which must catch a missing command deadline.
           yield* Effect.promise(async () => {
             const deadline = Date.now() + 2000;
             while (!query.pollUnsafe() && Date.now() < deadline) {
@@ -4157,7 +4126,6 @@ it.layer(TestLayer)("git integration", (it) => {
         );
         yield* Effect.promise(() => fs.chmod(path.join(tmp, ".git/hooks/pre-push"), 0o755));
         const push = yield* Effect.forkChild((yield* GitCore).pushCurrentBranch(tmp, null));
-        // Wait until Git is inside the push before advancing the command's deadline.
         yield* Effect.promise(() =>
           vi.waitFor(() => expect(existsSync(path.join(tmp, ".git/pre-push-entered"))).toBe(true)),
         );
@@ -4221,7 +4189,6 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* git(remote, ["init", "--bare"]);
 
         yield* initRepoWithCommit(source);
-        // Rebase rejects a dirty checkout before Git can report the conflicting file.
         yield* git(source, ["config", "pull.rebase", "false"]);
         const initialBranch = yield* currentBranchName(source);
         yield* git(source, ["remote", "add", "origin", remote]);

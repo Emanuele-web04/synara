@@ -4,11 +4,6 @@ import { JwtReplayCache } from "./replayCache";
 
 const NOW = 1_800_000_000;
 const EXPIRES_AT = NOW + 60;
-/**
- * Pinned to the literal rather than JWT_CLOCK_TOLERANCE_SECONDS: retention
- * must track the window the VERIFIER grants, so a test that reads the same
- * constant the cache reads would stay green if either side moved alone.
- */
 const CLOCK_TOLERANCE_SECONDS = 60;
 
 describe("JwtReplayCache", () => {
@@ -39,8 +34,6 @@ describe("JwtReplayCache", () => {
   });
 
   it("sweeps the entry once the token can no longer be accepted", () => {
-    // Pins the WINDOW rather than "never sweeps": one second past
-    // exp + tolerance the JWT is dead, so retaining its jti is pure leak.
     const cache = new JwtReplayCache();
     cache.consume("jti-1", EXPIRES_AT, NOW);
     expect(() => cache.consume("jti-1", EXPIRES_AT, EXPIRES_AT + 60 + 1)).not.toThrow();

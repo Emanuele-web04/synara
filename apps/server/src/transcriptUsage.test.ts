@@ -121,7 +121,6 @@ describe("parseCodexTranscriptLine", () => {
     const state = initialCodexTranscriptState();
     const lines = [
       codex("session_meta", { id: "c1", cwd: "/work/app" }, "2026-10-01T10:00:00.000Z"),
-      // No model yet: ignored, and it does not take the duplicate signature.
       tokenCount(100, 0, 10, "2026-10-01T10:00:01.000Z"),
       codex(
         "turn_context",

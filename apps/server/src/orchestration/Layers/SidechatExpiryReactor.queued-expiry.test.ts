@@ -91,8 +91,6 @@ it.each(["never", "24h"] as const)(
         expiredAt: new Date().toISOString(),
       });
 
-      // Hold the real SQLite connection so the engine worker waits on the
-      // command ahead of expiry. Nothing mocks receipt admission or persistence.
       const locked = Effect.runSync(Deferred.make<void>());
       heldTransaction = runtime.runPromise(
         sql.withTransaction(
@@ -125,8 +123,6 @@ it.each(["never", "24h"] as const)(
 
       expect(outcome._tag).toBe("Failure");
 
-      // A subsequent one-hour setting admits fresh expiry; the rejected old
-      // request cannot poison later commands or their durable receipts.
       await runtime.runPromise(settings.updateSettings({ sidechatExpiry: "1h" }));
       await runtime.runPromise(engine.dispatch(expire()));
       expect(

@@ -107,8 +107,6 @@ describe("computer approval lease", () => {
       const result = await Effect.runPromise(
         tool.handler({ text: "expired", include_screenshot: false }, context(threadId, "turn-1")),
       );
-      // Expired approval reads as denied, the prompt never even opened, and no
-      // input was dispatched.
       expect(result.isError).toBe(true);
       expect(publishes).toBe(0);
       expect(backend.callsFor("typeText")).toHaveLength(0);
@@ -126,9 +124,6 @@ describe("computer approval lease", () => {
   });
 
   it("a desktop interruption revokes standing consent before the next mutating call", async () => {
-    // The manager wires the backend's interruption report into the shared
-    // gate, so this runs through the real authorize path: the answer that
-    // carried the pre-lock turn does not authorize the post-lock call.
     const backend = new FakeComputerBackend();
     const manager = new ComputerManager({ backend, actionSettleMs: 0 });
     const threadId = "interruption-consent-thread";
@@ -155,10 +150,6 @@ describe("computer approval lease", () => {
       computerApprovalGate.respond(threadId, prompts[0]!, "accept");
       await first;
       expect(backend.callsFor("typeText")).toHaveLength(1);
-      // The screen locked and unlocked between calls: the host's
-      // interruption count advanced, the backend announced it, and the
-      // standing grant is gone — the same tool republishes its prompt
-      // instead of riding the pre-interruption answer.
       backend.emitDesktopInterrupted(["screen-lock"]);
       const second = Effect.runPromise(
         tool.handler({ text: "after", include_screenshot: false }, ctx),

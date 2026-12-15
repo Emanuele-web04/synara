@@ -171,9 +171,6 @@ describe("agent gateway target resolver", () => {
 
   it.effect("stores the concrete id Claude Code resolved for a discovered alias", () =>
     Effect.gen(function* () {
-      // Claude Code resolves `fable` to its newest release while Synara's static
-      // alias table can still name an older one. A thread that kept the alias
-      // ran the first turn on one model and later turns on the other.
       const claudeDiscovery = {
         listModels: () =>
           Effect.succeed({
@@ -533,12 +530,6 @@ describe("agent gateway target resolver", () => {
   );
   it.effect("accepts OMP's max thinking level via the global routing rule on a bare model", () =>
     Effect.gen(function* () {
-      // A bare descriptor (no supportedReasoningEfforts, no optionDescriptors) forces
-      // validateEffortOption's global fallback (rule.allowedValues) — the only path that
-      // consults OMP_THINKING_LEVEL_OPTIONS, the set that distinguishes omp from pi by
-      // adding "max". The sibling table test advertises per-model efforts and so never
-      // reaches this fallback; without this case, reverting the omp arm to
-      // PI_THINKING_LEVEL_OPTIONS would leave the suite green.
       const descriptor: ProviderModelDescriptor = { slug: "omp-bare", name: "omp-bare" };
       const providerDiscovery = {
         listModels: () => Effect.succeed({ source: "test", models: [descriptor] }),

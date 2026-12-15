@@ -89,9 +89,6 @@ function fileNameOf(probedPath: string): string {
 
 describe("providerMaintenance", () => {
   it("pins the npm global prefix that owns the detected binary", () => {
-    // npm's global prefix follows the node that runs it, so without --prefix a
-    // second node install (e.g. nvm) would receive the update while Synara
-    // keeps checking the copy it originally detected.
     assert.strictEqual(
       deriveNpmGlobalPrefix("/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"),
       "/opt/homebrew",
@@ -223,9 +220,6 @@ describe("providerMaintenance", () => {
         env: { PATH: "C:\\bin", PATHEXT: ".EXE;.CMD" },
       });
 
-      // An installation can be an extensionless file that nothing could spawn directly; this
-      // resolver is reporting on what is installed, not picking something to run.
-      // Candidates are joined with the host separator, so compare file names rather than paths.
       assert.deepStrictEqual(probed.map(fileNameOf), [
         "codex",
         "codex.EXE",
@@ -308,8 +302,6 @@ describe("providerMaintenance", () => {
   });
 
   it("reports an unknowable latest version for self-updating providers", () => {
-    // `cursor-agent update` exists, but no registry publishes its version, so the
-    // advisory can never reach "current" — callers must not read that as "outdated".
     const advisory = createProviderVersionAdvisory({
       provider: "cursor",
       currentVersion: "2026.07.09-c59fd9a",

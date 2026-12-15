@@ -211,8 +211,6 @@ describe("remote negotiation failures", () => {
   });
 
   it("pauses the real renderer transport at this HTTP route and resumes through a fresh authenticated stream", async () => {
-    // Load the browser runtime without pulling its DOM project into server's
-    // composite TypeScript program. The integration still uses its real public API.
     const { WsTransport } = await vi.importActual<{
       WsTransport: new (url: string) => {
         getState(): string;
@@ -321,7 +319,6 @@ describe("remote negotiation failures", () => {
   });
 });
 
-/** Uses real durable sessions and two loopback WS peers; no account or native backend is used. */
 async function withLiveRemoteBridge(
   run: (fixture: {
     readonly sessions: SessionCredentialServiceShape;
@@ -379,8 +376,6 @@ async function withLiveRemoteBridge(
     }),
   ).pipe(Layer.provide(sessionsLayer));
   try {
-    // Keep the durable session database alive for the complete callback, not
-    // merely while creating the HTTP server that will consult it later.
     const context = await Effect.runPromise(
       Layer.buildWithScope(
         Layer.mergeAll(

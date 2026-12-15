@@ -89,8 +89,6 @@ const usage = (
   ...overrides,
 });
 
-// Two Claude files (the second resumed the first and copied its response) and
-// one Codex session in a folder Synara does not know.
 const SESSION_FILES: TranscriptUsageReader = {
   scan: async () => ({
     files: [
@@ -202,8 +200,6 @@ const seed = Effect.gen(function* () {
       ('thread-cursor', 'turn-u2', 'm-u2', 'completed', '2026-09-30T09:10:00.000Z',
         '2026-09-30T09:10:00.000Z', '2026-09-30T09:15:00.000Z', '[]')
   `;
-  // Codex's counter reached 50k yesterday, so today's first delta is 30k. Codex
-  // reports per-turn cost; Cursor reports a running total and no tokens.
   yield* sql`
     INSERT INTO projection_thread_activities (
       activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
@@ -283,7 +279,6 @@ describe("UsageAnalyticsQuery", () => {
     }
     expect(costByProvider.codex).toBeCloseTo(0.25);
     expect(costByProvider.cursor).toBeCloseTo(2);
-    // Codex reported its own cost here, so its tokens are not priced again.
     expect(result.costs.every((row) => row.source === "reported")).toBe(true);
     expect(result.pricing).toEqual({ status: "unavailable", fetchedAt: null });
 
@@ -293,8 +288,6 @@ describe("UsageAnalyticsQuery", () => {
 });
 
 describe("UsageAnalyticsQuery estimates", () => {
-  // Codex reports no cost. Its session totals split each step into cached
-  // input, output and the rest, which are priced at the model's API rates.
   const seedCodexWithoutCost = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
@@ -768,7 +761,6 @@ describe("UsageAnalyticsQuery on this Mac", () => {
 
     expect(result.scope).toBe("mac");
     expect(result.sessionFileProviders).toEqual(["claudeAgent", "codex"]);
-    // Synara's own Codex rows are replaced by the session files; Cursor stays.
     expect(result.tokens.every((row) => row.origin === null)).toBe(true);
     expect(result.tokens).toEqual(
       expect.arrayContaining([
@@ -818,8 +810,6 @@ const agyTotals = (result: StatsGetUsageAnalyticsResult) => ({
 });
 
 describe("UsageAnalyticsQuery with agy's own records", () => {
-  // Two Antigravity threads report their context size. agy recorded what the first
-  // one processed; the second one's conversation is not on this machine.
   const seedAntigravity = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
@@ -1058,8 +1048,6 @@ describe("UsageAnalyticsQuery with agy's own records", () => {
         }),
       );
 
-    // conv-1 is the first chat's; the second chat's conversation is not on this Mac, so
-    // it keeps Synara's 500. The terminal session adds its tokens and its prompt.
     const read = await onThisMac([CONVERSATION, TERMINAL], ["conv-1", "conv-terminal"]);
     expect(read.sessionFileProviders).toEqual(["antigravity"]);
     expect(agyTotals(read)).toEqual({

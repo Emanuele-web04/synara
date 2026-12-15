@@ -73,7 +73,6 @@ beforeEach(() => {
     account: CHATGPT_ACCOUNT,
     rateLimits: rateLimits(),
   });
-  // Any direct HTTP call from the Codex fetcher is a regression: the CLI owns that traffic.
   vi.spyOn(outboundHttp, "request").mockRejectedValue(new Error("unexpected outbound request"));
 });
 

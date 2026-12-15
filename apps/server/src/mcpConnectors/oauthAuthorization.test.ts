@@ -1,5 +1,3 @@
-// Exercises the connector's durable sign-in through the real MCP OAuth SDK.
-// Only the vendor HTTP responses and MCP transport are substituted.
 import { describe, expect, it, vi } from "vitest";
 
 const network = vi.hoisted(() => ({ request: vi.fn(), forward: vi.fn() }));

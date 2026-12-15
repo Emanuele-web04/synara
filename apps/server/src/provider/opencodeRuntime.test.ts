@@ -1624,8 +1624,6 @@ describe("OpenCodeRuntime local server pool", () => {
           expect(Exit.isFailure(closeExit)).toBe(true);
           expect(yield* first.poolEntryState!).toBe("stop-unproven");
 
-          // It must not stay registered: a closed, half-released entry would make
-          // every later session start fail on the same unprovable tree.
           const secondScope = yield* Scope.make();
           const second = yield* runtime
             .connectToOpenCodeServer({
@@ -1697,8 +1695,6 @@ describe("OpenCodeRuntime local server pool", () => {
             })
             .pipe(Effect.provideService(Scope.Scope, firstScope));
 
-          // The server process exits on its own. The watcher cannot prove the tree
-          // stopped, so it must still drop the entry instead of keeping a dead one.
           yield* Deferred.succeed(serverExit, ChildProcessSpawner.ExitCode(0));
           yield* Effect.forEach([1, 2, 3], () => Effect.yieldNow, { discard: true });
           expect(yield* first.poolEntryState!).toBe("stop-unproven");

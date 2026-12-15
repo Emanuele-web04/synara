@@ -17,11 +17,6 @@ interface LockableControls {
   lock: () => void;
   restart: () => void;
   holdNextReadiness: () => { started: Promise<void>; release: () => void };
-  /**
-   * Run one OS interruption cycle: bump the generation AND the interruption
-   * count, with `pauses` as the reasons still active at observation time —
-   * `[]` models a lock that already released before the next reply.
-   */
   interrupt: (pauses: string[]) => void;
   resumeDesktop: () => void;
   holdClicks: () => void;
@@ -44,7 +39,6 @@ function lockableFixture(): {
     calls.push({ ...(typeof req.name === "string" ? { name: req.name } : {}) });
     const method = req.method as string | undefined;
     const state = () => ({
-      // The simulated native host is macOS regardless of the CI runner OS.
       hostPlatform: "darwin",
       desktopEpoch,
       desktopInterruptions: interruptions,
@@ -194,8 +188,6 @@ describe("computer lock/resume", () => {
       controls.holdClicks();
       const inFlight = backend.click({ x: 50, y: 50 }, "cua:10:20");
       await vi.waitFor(() => expect(calls.some((call) => call.name === "click")).toBe(true));
-      // The desktop locks and resumes while the click is in flight; a metadata
-      // read observes the new generation before the reply lands.
       controls.lock();
       await backend.checkInputReady("cua:10:20");
       controls.releaseClicks();
@@ -219,8 +211,6 @@ describe("computer lock/resume", () => {
         code: "stale_geometry",
       });
       expect(clickCount(calls)).toBe(0);
-      // Read-only observation stays available but heals nothing: the next input
-      // is still refused until a fresh observation re-grounds it.
       await expect(backend.getState({ windowId: "cua:10:20" })).resolves.toMatchObject({
         computerId: "desktop",
       });
@@ -244,12 +234,7 @@ describe("computer lock/resume", () => {
     });
     try {
       await backend.captureScreenshot({ kind: "window", windowId: "cua:10:20" });
-      // The first observed count only sets the baseline: consent cannot
-      // predate first contact, so nothing is announced.
       expect(events).toEqual([]);
-      // A lock that engaged and released entirely between two replies still
-      // advanced the count — the cycle is reported exactly once, with the
-      // pauses already empty.
       controls.interrupt([]);
       await backend.checkInputReady("cua:10:20");
       expect(events).toEqual([{ type: "desktop-interrupted", pauses: [] }]);
@@ -308,8 +293,6 @@ describe("computer lock/resume", () => {
     try {
       await backend.captureScreenshot({ kind: "window", windowId: "cua:10:20" });
       controls.interrupt(["screen-lock"]);
-      // New admissions refuse while the desktop is locked, and the refusal
-      // reply itself is what carries the interruption news.
       await expect(backend.checkInputReady("cua:10:20")).rejects.toMatchObject({
         effect: "not-dispatched",
         code: "computer_input_paused",

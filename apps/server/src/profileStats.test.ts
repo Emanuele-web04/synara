@@ -52,8 +52,6 @@ describe("ProfileStatsQuery", () => {
             ${parentThreadId}, ${creationSource}, ${sourceTurnId})
         `;
         }
-        // A subagent is judged against the parent results that follow it, so
-        // rows carry the order they would have had in a real session.
         const addActivity = (
           id: string,
           threadId: string,
@@ -91,15 +89,11 @@ describe("ProfileStatsQuery", () => {
             },
           },
         };
-        // Same-time child completion is covered even when its own sequence is larger
-        // than the parent result: sequence numbers belong to different threads.
         yield* addActivity("1", "root", "first", versioned, "2026-09-10T11:00:00Z");
         yield* addActivity("2", "root", "first", versioned, "2026-09-10T11:00:00Z");
         yield* addActivity("3", "mirrored-child", "mirrored", versioned, "2026-09-10T11:00:00Z");
         yield* addActivity("4", "root", "legacy", { modelUsage: versioned.modelUsage });
         yield* addActivity("5", "root", "unrecoverable", { modelUsage: versioned.modelUsage });
-        // An earlier private build emitted a compact shape whose input already
-        // included cache tokens. Its explicit total remains authoritative.
         yield* addActivity(
           "6",
           "root",
@@ -119,16 +113,12 @@ describe("ProfileStatsQuery", () => {
           },
           "2026-09-10T12:30:00Z",
         );
-        // A malformed nonempty breakdown must not suppress the verified
-        // main-loop fallback or make SQLite JSON functions fail.
         yield* addActivity("7", "root", "fallback", {
           tokenAccountingVersion: 1,
           mainLoopTokens: 250,
           modelUsage: { "claude-fable-5": "unusable" },
         });
         yield* addActivity("8", "independent-child", "independent", versioned);
-        // A previous parent turn with a complete breakdown must not suppress a
-        // later provider-native child whose own parent turn was interrupted.
         yield* addActivity(
           "9-parent",
           "uncovered-parent",
@@ -146,8 +136,6 @@ describe("ProfileStatsQuery", () => {
           },
           "2026-09-10T11:00:00Z",
         );
-        // Malformed historical payloads are ignored by the fallback probe
-        // instead of making the entire Profile query fail.
         yield* sql`
           INSERT INTO projection_thread_activities
             (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
@@ -156,8 +144,6 @@ describe("ProfileStatsQuery", () => {
             'error', 'turn.completed', 'interrupted', '{not-json', 10, '2026-09-10T12:00:00Z'
           )
         `;
-        // If a provider-native child is the only row with a usable breakdown,
-        // retain its verified usage even though the parent has no result row.
         yield* addActivity("9", "uncovered-child", "uncovered", {
           tokenAccountingVersion: 1,
           modelUsage: {
@@ -169,14 +155,10 @@ describe("ProfileStatsQuery", () => {
             },
           },
         });
-        // Missing source-turn provenance is not evidence that an older parent
-        // result includes this child's work. Background events can omit turnId.
         yield* addActivity("9-unknown-source", "unknown-source-child", "unknown-source-turn", {
           tokenAccountingVersion: 1,
           mainLoopTokens: 700,
         });
-        // A scalar model entry in the parent result that follows is unusable,
-        // and must not fail the SQLite query or suppress this child's fallback.
         yield* addActivity(
           "9-scalar-parent-child",
           "scalar-parent-child",
@@ -184,8 +166,6 @@ describe("ProfileStatsQuery", () => {
           { tokenAccountingVersion: 1, mainLoopTokens: 400 },
           "2026-09-10T11:59:00Z",
         );
-        // A malformed numeric field must not make a parent look usable and
-        // suppress the child's valid usage.
         yield* sql`
           INSERT INTO projection_threads
             (thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
@@ -219,8 +199,6 @@ describe("ProfileStatsQuery", () => {
             },
           },
         });
-        // Successful main-loop usage survives even though old compact model totals
-        // cannot be classified as per-turn or cumulative without process evidence.
         yield* sql`
         INSERT INTO provider_runtime_events
           (event_id, thread_id, turn_id, event_type, event_json, persisted_at)
@@ -740,8 +718,6 @@ describe("ProfileStatsQuery", () => {
         expect(missingTelemetry.unavailableProviders).toEqual(["grok"]);
         expect(missingTelemetry.lifetimeTotalTokens).toBe(1000);
 
-        // An observed zero is not a positive token total. The coverage notice must
-        // describe the missing positive totals, without claiming telemetry is absent.
         yield* sql`
           INSERT INTO projection_thread_activities (
             activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
@@ -882,8 +858,6 @@ describe("ProfileStatsQuery", () => {
             )
         `;
 
-        // Codex has more turns (2 vs 1) but Claude processed far more tokens,
-        // so core stats stay turn-ranked while token stats report Claude on top.
         yield* sql`
           INSERT INTO projection_thread_activities (
             activity_id,
@@ -956,10 +930,6 @@ describe("ProfileStatsQuery", () => {
         const sql = yield* SqlClient.SqlClient;
         const statsQuery = yield* ProfileStatsQuery;
 
-        // thread-switch is currently on Opus, but the first turn ran on Fable.
-        // Attributing by the thread's latest selection would hand every token to
-        // Opus. thread-mixed reports BOTH counters: only the cumulative rows may
-        // drive its series, or the dip recovery would double-count.
         yield* sql`
           INSERT INTO projection_threads (
             thread_id,
@@ -1065,9 +1035,6 @@ describe("ProfileStatsQuery", () => {
             )
         `;
 
-        // Claude completes with per-turn totals; provisional context rows are ignored.
-        // thread-mixed dips to context scale mid-thread and recovers: only the
-        // cumulative rows count (6000 total, not 6000 + the dip recovery).
         yield* sql`
           INSERT INTO projection_thread_activities (
             activity_id,
@@ -1298,9 +1265,6 @@ describe("ProfileStatsQuery", () => {
             )
         `;
 
-        // Codex has cumulative totals, so its usedTokens-only dip is ignored.
-        // A large legacy Claude counter sits between the two Codex turns, but
-        // Claude final usage is counted independently and cannot reset that delta.
         yield* sql`
           INSERT INTO projection_thread_activities (
             activity_id,
@@ -2258,7 +2222,6 @@ describe("ProfileStatsQuery", () => {
             ('thread-switch', 'turn-switch-3', 'message-switch-3', 'completed',
               '2026-06-13T12:20:00.000Z', '[]')
         `;
-        // Codex resumes its own running total after the OpenCode turn.
         yield* sql`
           INSERT INTO projection_thread_activities (
             activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at

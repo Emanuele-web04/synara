@@ -282,7 +282,6 @@ describe("automatic private Inbox history", () => {
         initial.stop();
         const [file] = yield* Effect.promise(() => readdir(join(f.home, "inbox-sync")));
         const cursorPath = join(f.home, "inbox-sync", file!);
-        // Upgrade an already caught-up installation's original numeric cursor.
         yield* Effect.promise(() =>
           writeFile(cursorPath, JSON.stringify(new Date(2026, 9, 10, 4).getTime())),
         );
@@ -351,8 +350,6 @@ describe("automatic private Inbox history", () => {
         vi.setSystemTime(now);
         const reporter = createAccountInboxReporter({ baseDir: f.home, sql, recapQuery });
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-        // Wait for the timer's own upload before joining it; a manual flush must
-        // not make this test pass if automatic scheduling is accidentally removed.
         yield* Effect.promise(() => vi.waitFor(() => expect(f.pushes).toHaveLength(1)));
         yield* Effect.promise(() => reporter.flushNow());
         expect(f.pushes).toHaveLength(1);

@@ -435,8 +435,7 @@ describe("ComposerPredictionServiceLive", () => {
     const started = Deferred.makeUnsafe<void>();
     const release = Deferred.makeUnsafe<void>();
     let interrupted = false;
-    // Signal after a yield, like real provider IO, so the signal never runs the
-    // waiting test fiber inline while the generation is still being set up.
+    // Signal after a yield, like real provider IO, so it never runs the waiting test fiber inline during generation setup.
     harness.generateComposerPrediction.mockReturnValue(
       Effect.yieldNow.pipe(
         Effect.andThen(Deferred.succeed(started, undefined)),

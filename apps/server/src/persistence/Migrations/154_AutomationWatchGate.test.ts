@@ -1,11 +1,4 @@
-/**
- * Verifies that the watch-gate migration only adds two nullable columns: existing automation
- * rows keep every value and read as ungated, and replaying it changes nothing.
- *
- * Every read names its columns: a prepared `SELECT *` keeps the column shape it was compiled
- * with until its next step, so a statement reused across the ALTER reports the pre-migration
- * shape on the first read after it (Node <= 24.13; fixed in Node 24.22).
- */
+/** Name columns in reads: a prepared SELECT * keeps its pre-ALTER column shape until its next step (Node <= 24.13; fixed in 24.22). */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";

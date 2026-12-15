@@ -560,9 +560,6 @@ describe("synara_move_kanban_card", () => {
   it("rejects moving a card that lives in a container project with no board", async () => {
     const { tools, started, interrupted } = makeTools({
       threads: [
-        // Caller and card share the managed-chat container: same-project
-        // membership alone must not make the thread drivable — the board never
-        // renders cards for container projects.
         makeThreadShell("thread-caller", "project-chat"),
         makeThreadShell("thread-container-card", "project-chat"),
       ],
@@ -691,7 +688,6 @@ describe("kanban write concurrency per card", () => {
     release();
     const won = jsonText(await first);
     expect(won.turnStarted).toBe(true);
-    // Exactly one turn started: the second session never dispatched.
     expect(started).toHaveLength(1);
   });
 

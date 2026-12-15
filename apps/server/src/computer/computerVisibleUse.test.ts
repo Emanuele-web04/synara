@@ -24,7 +24,6 @@ function message(overrides: Partial<OrchestrationMessage> = {}): OrchestrationMe
 
 describe("messageRequestsVisibleUse", () => {
   it("does not treat naming an app as asking to see it", () => {
-    // The incident's own task text: use Helium, never show Helium.
     expect(
       messageRequestsVisibleUse(
         "Go to newegg.com, and pick out parts to build a $3000 gaming pc for 1440p gaming and add them to cart. use only synara computer use and incognito helium browser using computer use",

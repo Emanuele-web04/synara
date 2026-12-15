@@ -1,5 +1,3 @@
-// The warm slot holds at most one prewarmed Claude runtime for a draft that has
-// typed input. These tests pin who may adopt it and every way it is torn down.
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -653,8 +651,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  // A turn that cannot adopt the prewarmed runtime must cost what a cold start
-  // costs: it closes that runtime and starts, while the exit proof runs behind it.
   const settleMicrotasks = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
   it.effect(
@@ -665,7 +661,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
         const adapter = yield* ClaudeAdapter;
         yield* prewarm(adapter, startInput(DRAFT));
 
-        // Would never resolve if the start waited: the exit proof is still pending.
         yield* adapter.startSession(startInput(DRAFT, { runtimeMode: "approval-required" }));
 
         assert.equal(harness.queries.length, 2);

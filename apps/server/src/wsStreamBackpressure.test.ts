@@ -128,8 +128,6 @@ describe("wsStreamBackpressure", () => {
             ),
           );
           yield* pull;
-          // Identity-based stage transfers share a charge. Repeated references
-          // must still have bounded queue storage while the last batch lacks an ACK.
           const excessiveProduction = yield* Deferred.await(sixthProduced).pipe(
             Effect.timeout("50 millis"),
             Effect.exit,

@@ -2508,11 +2508,6 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
         const repoDir = yield* makeTempDir("synara-git-manager-");
         yield* initRepo(repoDir);
 
-        // Create uncommitted working-tree changes so handoffThread takes the stash path.
-        // This is the path that previously failed with:
-        //   "<sha>" is not a stash reference
-        // because git rev-parse refs/stash returns a commit SHA, but `git stash pop`
-        // requires a `stash@{N}` reference.
         const workingFile = path.join(repoDir, "uncommitted.txt");
         fs.writeFileSync(workingFile, "draft change\n");
 
@@ -2540,8 +2535,6 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
 
         expect(fs.existsSync(workingFile)).toBe(false);
 
-        // The stash entry must have been dropped after a successful apply — otherwise
-        // we would leak `stash@{0}` on every handoff that carries uncommitted work.
         const stashList = yield* gitOut(repoDir, ["stash", "list"]);
         expect(stashList).toBe("");
       }),

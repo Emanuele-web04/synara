@@ -296,8 +296,6 @@ it.effect(
         (query) => /^\s*SELECT/.test(query) && query.includes("FROM provider_runtime_events"),
       );
       assert.isAbove(checkpointReads.length, 0);
-      // Checkpoint ACK has no per-row bookkeeping: validate one stored target,
-      // rather than materializing metadata for the entire settled prefix.
       const after =
         yield* sql`SELECT sequence FROM provider_runtime_events WHERE sequence = ${terminal.sequence}`;
       assert.deepEqual(
@@ -437,8 +435,6 @@ layer("ProviderRuntimeEventRepository", (it) => {
       const first = yield* repository.append(runtimeEvent("runtime-event-1", "hello"));
       const duplicate = yield* repository.append(runtimeEvent("runtime-event-1", "hello"));
       const initialReadBound = yield* repository.getHighWaterSequence;
-      // An append after a reader captures its upper bound belongs to the next
-      // window; it must not be acknowledged by that earlier empty/partial read.
       const second = yield* repository.append(runtimeEvent("runtime-event-2", " world"));
 
       assert.strictEqual(duplicate.sequence, first.sequence);
@@ -708,8 +704,6 @@ layer("ProviderRuntimeEventRepository", (it) => {
       yield* repository.pruneSettledOpenTurns;
       assert.strictEqual(yield* readOpenTurnReplayCount(orphanThreadId), 1);
 
-      // Archiving does not interrupt a turn the projection still considers
-      // running, so that replay row must survive the archive.
       yield* sql`
         INSERT INTO projection_turns (
           thread_id, turn_id, state, requested_at, checkpoint_files_json
@@ -725,8 +719,6 @@ layer("ProviderRuntimeEventRepository", (it) => {
       yield* repository.pruneSettledOpenTurns;
       assert.strictEqual(yield* readOpenTurnReplayCount(orphanThreadId), 1);
 
-      // An archived thread whose turn the projection never tracked (or has
-      // settled) has nothing left to replay.
       yield* sql`
         DELETE FROM projection_turns
         WHERE thread_id = ${orphanThreadId} AND turn_id = ${orphanTurnId}
@@ -859,7 +851,6 @@ layer("ProviderRuntimeEventRepository", (it) => {
   it.effect("preserves compacted optional details in journal order and on duplicate append", () =>
     Effect.gen(function* () {
       const repository = yield* ProviderRuntimeEventRepository;
-      // The 64 KiB compaction boundary lands on two spaces after a UTF-8 prefix.
       const compactedDetail = "é".repeat(32_767);
       const detail = compactedDetail + "  " + "x".repeat(PROVIDER_RUNTIME_EVENT_MAX_BYTES);
       const request = {
@@ -929,7 +920,6 @@ layer("ProviderRuntimeEventRepository", (it) => {
         limit: 1,
       });
 
-      // A truncated approval can still be answered; a quarantined one cannot.
       assert.strictEqual(rows.length, 1);
       const persisted = rows[0]!.event as Extract<ProviderRuntimeEvent, { type: "request.opened" }>;
       assert.strictEqual(persisted.payload.detail, "Write the generated file");
@@ -1083,8 +1073,6 @@ retentionLayer("ProviderRuntimeEventRepository retention", (it) => {
           assert.isTrue(accepted);
         });
 
-      // A long open turn: every accepted event must stay replayable, including
-      // the ones that crossed a throttled scan boundary.
       const openTurnEvents = PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED + 88;
       for (let index = 0; index < openTurnEvents; index += 1) {
         yield* acceptEvent(deltaEvent("a", index));
@@ -1141,7 +1129,6 @@ retentionLayer("ProviderRuntimeEventRepository retention", (it) => {
       }
       const sizeBeforeAck = yield* journalSize;
 
-      // The target must be a stored row the cursor can reach contiguously.
       assert.isFalse(
         yield* repository.advanceConsumerCursorThrough({
           consumerName: PROVIDER_RUNTIME_INGESTION_CONSUMER,
@@ -1166,15 +1153,9 @@ retentionLayer("ProviderRuntimeEventRepository retention", (it) => {
         yield* repository.getConsumerCursor(PROVIDER_RUNTIME_INGESTION_CONSUMER),
         last,
       );
-      // Same outcome as row-by-row acknowledgement: the settled turn released
-      // its replay backlog (the terminal forced a scan) while every event of
-      // the still-open turn stays replayable.
       const replayable = yield* replayableTurns;
       assert.strictEqual(replayable.length, openEvents);
       assert.isTrue(replayable.every((turn) => turn === "turn-retention-d"));
-      // The scan ran once, at the end of the page: the bounded diagnostic tail
-      // may already include the open turn's rows, so the journal holds between
-      // the tail and tail-plus-open-turn rows, never fewer.
       const sizeAfterAck = yield* journalSize;
       assert.isAtLeast(sizeAfterAck, PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED);
       assert.isAtMost(sizeAfterAck, PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED + openEvents);
@@ -1267,8 +1248,6 @@ it.effect("releases superseded file notifications behind a stalled checkpoint cu
     const retained = yield* sql<{ readonly eventId: string }>`
         SELECT json_extract(event_json, '$.eventId') AS "eventId" FROM provider_runtime_events
         WHERE thread_id = 'thread-runtime-journal' ORDER BY sequence`;
-    // The checkpoint cursor never moved: only the superseded notification is
-    // released; each turn's newest file row and its terminal stay replayable.
     assert.deepEqual(
       retained.map((row) => row.eventId),
       ["newest-file-before-terminal", "superseded-terminal", "file-after-terminal"],
@@ -1316,8 +1295,6 @@ it.effect("does not rescan a still-open turn's accepted rows on the next retenti
     const secondThrough = yield* appendDeltas(interval * 2, interval);
     assert.isTrue(yield* ack(secondThrough).pipe(captureSweepLowerBounds(bounds)));
 
-    // The first sweep scans from the start; the second starts just below the
-    // first sweep's diagnostic tail, above every open-turn row it already kept.
     assert.deepEqual(bounds, [0, firstThrough - interval]);
     const [retainedRow] = yield* sql<{ readonly retained: number }>`
       SELECT COUNT(*) AS retained FROM provider_runtime_events`;
@@ -1363,7 +1340,6 @@ it.effect("rescans rows a checkpoint ACK or open-turn pruning may have released"
         return last;
       });
 
-    // A turnless terminal stays protected only by the checkpoint cursor.
     const terminal = yield* repository.append({
       type: "turn.completed",
       eventId: EventId.makeUnsafe("floor-checkpoint-terminal"),
@@ -1381,8 +1357,6 @@ it.effect("rescans rows a checkpoint ACK or open-turn pruning may have released"
       sql`SELECT sequence FROM provider_runtime_events WHERE sequence = ${terminal.sequence}`;
     assert.lengthOf(yield* terminalRows(), 1);
 
-    // A small checkpoint ACK (below the prune interval) releases the terminal;
-    // the next ingestion sweep starts at the previous checkpoint cursor.
     assert.isTrue(
       yield* repository.advanceConsumerCursorThrough({
         consumerName: checkpointConsumer,

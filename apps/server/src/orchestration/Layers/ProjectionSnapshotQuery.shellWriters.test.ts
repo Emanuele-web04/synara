@@ -15,21 +15,7 @@ import {
   REQUIRED_SNAPSHOT_PROJECTORS,
 } from "./ProjectionSnapshotQuery.ts";
 
-/**
- * The shell snapshot memo is keyed on the projection cursors, three counts and the
- * `shell_snapshot_revision` counter (see `getShellSnapshot`). That is only sound
- * while every runtime write to a table the shell reads either moves a cursor in the
- * same transaction (the projection pipeline and its repositories), changes a counted
- * row set (the thread purge), bumps the counter (the triggers on import provenance
- * and the session activity pair), or runs inside repair, which invalidates the memo.
- *
- * This test derives the shell's tables from the SQL `getShellSnapshot` actually runs
- * and fails when a source file outside that set of writers issues an INSERT, UPDATE,
- * DELETE or REPLACE against one of them. A new writer has to choose: route through the
- * projectors, bump the counter, or invalidate the memo, and then join the list below
- * with its reason. Statements built from an interpolated table name are invisible to
- * a source scan; keep writes to shell tables literal.
- */
+/** The memo is keyed on cursors, counts and a revision counter; this fails when an unlisted writer writes a shell table. */
 
 interface ShellWriter {
   readonly path: string;

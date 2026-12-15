@@ -90,10 +90,6 @@ function noise(width: number, height: number, seed: number): Uint8Array {
   return pixels;
 }
 
-/**
- * A window onto a taller page, so a shift shows content that really exists
- * rather than blank filler — which is what a scroll does.
- */
 async function pageWindow(
   page: Uint8Array,
   width: number,
@@ -197,8 +193,6 @@ describe("decodePngLuma", () => {
   it("declines malformed bytes instead of throwing", async () => {
     await expect(decodePngLuma(new Uint8Array(0))).resolves.toBeUndefined();
     await expect(decodePngLuma(Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9))).resolves.toBeUndefined();
-    // A valid header whose pixel data is not deflate: inflate throws, and the
-    // measurement has to degrade rather than fail the scroll that already ran.
     const badIdat = Buffer.concat([
       PNG_SIGNATURE,
       ihdr(4, 4, 8, 0),
@@ -237,8 +231,6 @@ describe("estimateVerticalTravel", () => {
   const page = noise(width, height + 300, 20_260_822);
 
   it("recovers a downward scroll as positive travel", async () => {
-    // Positive delta_y moves content up the screen: the after capture shows what
-    // was 37 rows further down the page, so after[i] === before[i + 37].
     const before = (await pageWindow(page, width, height, 150))!;
     const after = (await pageWindow(page, width, height, 187))!;
     expect(estimateVerticalTravel(before, after)).toBe(37);
@@ -264,10 +256,6 @@ describe("estimateVerticalTravel", () => {
   });
 
   it("refuses a shifted pair whose best alignment is still a poor match", async () => {
-    // The live footer-alias case: when the true shift lies outside the search
-    // range, repetitive content can still produce a relative winner. A real
-    // alignment of lossless captures is near-exact, so a winner that differs
-    // this much from its counterpart rows is a coincidence, not a match.
     const before = (await pageWindow(page, width, height, 150))!;
     const after = {
       ...before,
@@ -374,7 +362,6 @@ describe("ScrollGearingStore", () => {
     expect(store.gearing("w1")).toBe(7);
     expect(store.gearing("w64")).toBe(7);
 
-    // Re-measuring a known window keeps its place rather than taking a new one.
     store.learn("w1", 400, 2_800);
     store.learn("w65", 400, 2_800);
     expect(store.gearing("w1")).toBe(1);

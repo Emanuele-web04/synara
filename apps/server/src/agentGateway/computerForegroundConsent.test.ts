@@ -175,8 +175,6 @@ describe("makeComputerForegroundConsent", () => {
     expect(
       await consent.requestForegroundConsent("computer_activate_window", {}, context(), signal),
     ).toBe("cancelled");
-    // Nothing was decided, so the retry must surface a fresh card rather than
-    // treating the cancelled prompt as a user decline.
     answer = "accept";
     expect(
       await consent.requestForegroundConsent("computer_activate_window", {}, context(), signal),

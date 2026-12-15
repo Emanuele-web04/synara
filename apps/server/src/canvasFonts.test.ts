@@ -170,7 +170,6 @@ it("maps Google's metadata by popularity and caches it for a week", async () => 
     italic: true,
     variable: true,
   });
-  // CSS weights stop at 100..900, so wider axes are clamped.
   expect(catalog.families).toContainEqual({
     family: "Sofia Sans Extra Condensed",
     category: "Sans Serif",
@@ -205,7 +204,6 @@ it("serves a stale catalog offline, refreshes it online, and reports none withou
   expect(staleCatalog.available).toBe(true);
   expect(staleCatalog.families).toHaveLength(5);
   await stale.catalog();
-  // A failed refresh backs off instead of retrying on every call.
   expect(disconnected.requests).toHaveLength(1);
 
   const onlyLato = JSON.stringify({ familyMetadataList: [METADATA.familyMetadataList[0]] });

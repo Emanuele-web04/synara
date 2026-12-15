@@ -24,8 +24,6 @@ it.each(["SDK failure", "connection interruption"] as const)(
       const pooled = Effect.runSync(Deferred.make<void>());
       let exitObservers = 0;
       const exitCode = Effect.gen(function* () {
-        // The startup observer subscribes first. The persistent observer only
-        // starts after the managed process has entered the pool with a held ref.
         if (++exitObservers === 2) {
           yield* Deferred.succeed(pooled, undefined);
         }
@@ -109,7 +107,6 @@ it.each(["SDK failure", "connection interruption"] as const)(
       );
       expect(teardownProcessTree).toHaveBeenCalledOnce();
     } finally {
-      // Let any interrupted SDK wait settle before restoring the mock registry.
       sdkLoading.resolve({});
       vi.doUnmock("@opencode-ai/sdk/v2");
     }

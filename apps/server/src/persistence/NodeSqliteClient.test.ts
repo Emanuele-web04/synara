@@ -126,7 +126,6 @@ layer("NodeSqliteClient", (it) => {
         .pipe(Effect.flip);
       assert.match(String(error.cause), /FOREIGN KEY constraint failed/i);
 
-      // Connection mutex and SQLite transaction state must be clean for the next tx.
       yield* sql.withTransaction(
         Effect.gen(function* () {
           yield* sql`INSERT INTO parent(id) VALUES (1)`;
@@ -146,7 +145,6 @@ layer("NodeSqliteClient", (it) => {
       const f1Started = yield* Deferred.make<void>();
       const releaseF1 = yield* Deferred.make<void>();
 
-      // Fiber 1 holds the transaction while Fiber 2 waits and gets interrupted, and Fiber 3 waits behind it.
       const f1 = yield* Effect.forkChild(
         sql.withTransaction(
           Effect.gen(function* () {

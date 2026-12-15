@@ -335,7 +335,6 @@ describe("renderer remote streams", () => {
     expect((await echo)[0].toString()).toBe("healthy renderer survives");
     expect(f.counts()).toEqual({ hostOpens: 1, hostCloses: 0, externalCloseEvents: 0 });
 
-    // An OPEN socket never overrides fresh controller verification of its owner.
     scope = { ...scope, organizationId: "changed-organization" };
     const closed = once(renderer, "close");
     await expect(port.connect({ hostId: "host" })).rejects.toThrow("Replacement dial stopped");
@@ -445,7 +444,6 @@ describe("renderer remote streams", () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(dial).toHaveBeenCalledTimes(2);
     expect(live.readyState).toBe(WebSocket.OPEN);
-    // Clearing the fence runs the renewal that was owed instead of the reconnect path.
     vi.setSystemTime(credentialExpiresAt + 4_000);
     for (let attempt = 0; attempt < 60 && f.counts().hostOpens < 2; attempt++)
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -461,7 +459,6 @@ describe("renderer remote streams", () => {
     const first = await f.registry.prepare("host", controllerProtocol);
     const renderer = await f.attach(first.remoteAttachmentId!);
     const closed = once(renderer, "close");
-    // No close frame reaches the controller, exactly as a far host dying would look.
     f.killHost();
     await closed;
     await vi.waitFor(() => expect(f.registry.status("host").state).toBe("reconnecting"));

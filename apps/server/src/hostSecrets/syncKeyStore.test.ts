@@ -61,9 +61,6 @@ describe("Host Secrets Sync-Key store", () => {
     ).resolves.toEqual({ ssh: "ada@example.com" });
     if (process.platform !== "win32") {
       expect((await fs.stat(filePath)).mode & 0o777).toBe(0o600);
-      // A 0600 file inside a group/world-writable directory is not private:
-      // any local user can unlink it and drop in a Sync Key of their choosing,
-      // which then seals every later Host Secret.
       expect((await fs.stat(path.dirname(filePath))).mode & 0o777).toBe(0o700);
     }
   });
@@ -110,9 +107,6 @@ describe("Host Secrets Sync-Key store", () => {
         userId: "user-2",
       }),
     ).resolves.toBeUndefined();
-    // The journal carries the same ownership as the key. Signing into another
-    // account must not resume the previous account's rotation, or its
-    // ciphertexts get uploaded under the wrong tenant's key.
     await expect(
       readHostSecretsPendingRotation({
         filePath,
@@ -147,9 +141,6 @@ describe("Host Secrets Sync-Key store", () => {
   });
 
   it("surfaces a read failure instead of reporting the device as unpaired", async () => {
-    // Only ENOENT means "unpaired". Any other read error reported as absence
-    // makes the caller generate a fresh Sync Key and overwrite this one,
-    // permanently orphaning every Host Secret already in the account service.
     const filePath = await makePath();
     await writeHostSecretsSyncKey({
       filePath,

@@ -20,13 +20,6 @@ async function withComputerService(
 }
 
 describe("ComputerServiceLive", () => {
-  /**
-   * The regression this pins is a backend being established by the act of
-   * starting the server. Boot decides availability
-   * from the passive probe, and seeding a thread's panel — which the web
-   * composer does for every ordinary chat — must not upgrade that to the
-   * establishing read either.
-   */
   it("boots and seeds a thread without ever asking the backend for the desktop", async () => {
     const backend = new FakeComputerBackend();
 
@@ -51,14 +44,6 @@ describe("ComputerServiceLive", () => {
     });
   });
 
-  /**
-   * Supported means the host could ever drive a desktop, not that it can right
-   * now. A backend whose boot probe fails — a helper not yet installed, a
-   * compositor briefly unreachable — must stay routed through the manager, or
-   * the frozen verdict caches "unsupported" in every WS handler and the agent
-   * gateway until the server restarts, and the backend's re-probe can never
-   * report the desktop coming up.
-   */
   it("stays supported when the boot probe merely reports the backend unavailable", async () => {
     const backend = new FakeComputerBackend();
     backend.setAvailability({
@@ -85,21 +70,12 @@ describe("ComputerServiceLive", () => {
           expect(service.availability).toMatchObject({
             kind: "backend-unavailable",
           });
-          // An operator switching the feature off is not a question for the
-          // desktop, so neither read runs at all.
           expect(backend.calls).toEqual([]);
         }).pipe(Effect.provide(makeComputerServiceLayer({ backend, supported: false }))),
       ),
     );
   });
 
-  /**
-   * On Windows there is no backend to build, and the pre-fix fallback was the
-   * fake — which answers "available" and succeeds at every action against a
-   * phantom desktop. An agent on Windows must see a refused surface, not a
-   * fabricated one, so the platform verdict has to reach the pane's blocked
-   * state untouched.
-   */
   it("reports an unsupported platform instead of a fake desktop on Windows", async () => {
     await Effect.runPromise(
       Effect.scoped(
@@ -122,12 +98,6 @@ describe("ComputerServiceLive", () => {
     );
   });
 
-  /**
-   * Off-darwin the gate is endpoint presence, not platform identity: a
-   * configured host socket means a real driver host exists to reach, so the
-   * surface routes a live backend instead of the unsupported-platform
-   * refusal. The probe — not the platform — reports whether it answers.
-   */
   it("routes a real backend on Windows when a host endpoint is configured", async () => {
     vi.stubEnv("SYNARA_CUA_HOST_SOCKET", "\\\\.\\pipe\\synara-cua-test");
     try {
@@ -136,8 +106,6 @@ describe("ComputerServiceLive", () => {
           Effect.gen(function* () {
             const service = yield* ComputerService;
             expect(service.supported).toBe(true);
-            // The endpoint is unreachable from the test host, so the probe
-            // reports the backend unavailable — never unsupported-platform.
             expect(service.availability).not.toMatchObject({
               kind: "unsupported-platform",
             });

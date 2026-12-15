@@ -827,8 +827,6 @@ describe("ProviderDiscoveryService.listModels", () => {
     }
     expect(existsSync(catalogPath)).toBe(true);
 
-    // A second service over the same stateDir is a restart: it must answer from
-    // the persisted snapshot instead of paying discovery again.
     const second = await Effect.runPromise(
       Effect.gen(function* () {
         const discovery = yield* ProviderDiscoveryService;

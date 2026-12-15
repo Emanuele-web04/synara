@@ -308,7 +308,6 @@ it.each(["codex", "claudeAgent"] as const)(
         restarted.loadProjectImportHistory({ threadId, cursor: "2" }),
       );
       expect(oldest).toMatchObject({ nextCursor: null, messages: [{ text: "oldest" }] });
-      // Reloading an earlier cached page cannot erase a later cached page.
       expect(
         await runtime.runPromise(restarted.loadProjectImportHistory({ threadId, cursor: "1" })),
       ).toEqual(older);
@@ -400,8 +399,6 @@ it.each([
         "old server interrupted",
       );
       const origin = (await runtime.runPromise(repository.find(input.threadKey)))!;
-      // The old importer committed its first 100 messages before interruption.
-      // Use the real engine so SQLite owns the receipt and projected message rows.
       for (let offset = 0; offset < persisted; offset += 100) {
         await runtime.runPromise(
           engine.dispatch({

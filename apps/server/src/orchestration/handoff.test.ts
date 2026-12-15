@@ -141,14 +141,6 @@ describe("buildPriorTranscriptBootstrapText", () => {
   });
 
   it("never lets the omission header push the newest message past the budget", () => {
-    // Adversarial tight budget: without reserving room for the "Earlier
-    // conversation summary (...) omitted..." header before selecting
-    // summary lines, the budget accountant lets summary lines fill the
-    // entire remaining allowance, then tacks the header on top -- pushing
-    // the assembled text past maxChars. The final truncateText clips from
-    // the end, which is the recent-messages section, so the newest message
-    // (the one newest-first retention exists to protect) gets clipped
-    // instead of an older summary line.
     const earlierMessages = Array.from({ length: 5 }, (_, index) =>
       message(index, index % 2 === 0 ? "user" : "assistant", `EARLY-${index} ${"e".repeat(60)}`),
     );
@@ -167,9 +159,6 @@ describe("buildPriorTranscriptBootstrapText", () => {
 
     expect(text).not.toBeNull();
     expect(text!.length).toBeLessThanOrEqual(600);
-    // The newest message must survive intact, including its trailing marker
-    // -- if the header overflow clips the tail, this substring is the first
-    // casualty.
     expect(text).toContain("NEWEST-START");
     expect(text).toContain("NEWEST-END-UNIQUE-MARKER");
     expect(text).toContain("omitted to fit the context budget");

@@ -410,7 +410,6 @@ it("gives a resumed legacy row without an ordering sequence this delta's sequenc
       );
     const [first] = await readSequence();
     expect(first?.sequence).toEqual(expect.any(Number));
-    // First writer wins: later deltas never move the ordering sequence.
     await system.delta("resume-legacy-2", " more");
     expect((await readSequence())[0]?.sequence).toBe(first?.sequence);
     await assertReaders(system, "legacy continued more");

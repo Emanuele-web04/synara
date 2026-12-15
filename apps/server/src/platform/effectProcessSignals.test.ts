@@ -82,7 +82,6 @@ describe("Effect process signal guards", () => {
         stdio: [],
         kill: vi.fn(() => true),
       });
-      // No OS signals may leave this test, even against an unpatched runtime.
       const kill = vi.spyOn(process, "kill").mockReturnValue(true);
       const spawn = vi.spyOn(nodeChildProcess, "spawn").mockImplementation(() => {
         queueMicrotask(() => fake.emit("spawn"));

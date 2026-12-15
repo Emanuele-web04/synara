@@ -70,8 +70,6 @@ layer("123_ScrubOrchestrationEventProviderOptions", (it) => {
             messageId: "message-historical-edit",
             text: "Retry safely",
             modelSelection: { instanceId: "opencode_work", model: "openai/gpt-5" },
-            // Simulates a partially scrubbed row: the password is already gone,
-            // while an environment secret still needs removal.
             providerOptions: {
               opencode: {
                 serverUrl: "https://opencode.example.test",

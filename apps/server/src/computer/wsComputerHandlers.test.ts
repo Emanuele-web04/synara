@@ -138,8 +138,6 @@ describe("computer WebSocket handlers", () => {
   it("handles every request method in the RPC group", () => {
     const { handlers } = setup();
 
-    // The stream method is wired in wsRpc where the admission guard lives.
-    // `rearmInput` no longer exists anywhere — input never latches.
     const expected = Object.values(COMPUTER_WS_METHODS).filter(
       (method) => method !== COMPUTER_WS_METHODS.subscribeEvents,
     );
@@ -156,7 +154,6 @@ describe("computer WebSocket handlers", () => {
     expect(result.action).toBe("computer_click");
     expect(result.point).toEqual({ x: 400, y: 250 });
     expect(backend.callsFor("click").map((call) => call.args)).toEqual([[{ x: 400, y: 250 }]]);
-    // A coordinate click must never pay for an accessibility tree read.
     expect(backend.callsFor("getState")).toHaveLength(0);
   });
 

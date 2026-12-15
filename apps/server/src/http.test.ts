@@ -222,8 +222,6 @@ async function withEffectServer(
               ...(route.kind === "health" && route.eventLoop
                 ? [Layer.succeed(ServerEventLoopMonitor, { getSnapshot: () => route.eventLoop! })]
                 : []),
-              // Match the live desktop route stack: it supplies filesystem services,
-              // but not the extra HttpPlatform required by HttpServerResponse.file.
               route.kind === "favicon" ? NodeServices.layer : NodeHttpServer.layerHttpServices,
             ),
           ),
@@ -276,8 +274,6 @@ describe("production Effect HTTP routes", () => {
         projection: { state: "healthy", hasFailure: false },
         eventLoop: { available: false, sampleCount: 0, lastStall: null },
       });
-      // /health is unauthenticated: failure detail (which can embed raw event
-      // payloads via pretty-printed decode causes) must never cross this route.
       expect(body.projection).not.toHaveProperty("lastFailure");
     });
   });
@@ -586,15 +582,11 @@ describe("production Effect HTTP routes", () => {
     const secretPath = path.join(parentDir, "secret.js");
     writeFileSync(secretPath, "outside root");
     writeFileSync(`${secretPath}.gz`, zlib.gzipSync("outside root"));
-    // Lexically inside the root, physically outside it — the guard must
-    // canonicalize before opening rather than trusting the prefix.
     symlinkSync(secretPath, path.join(staticDir, "assets", "leak.js"));
     symlinkSync(`${secretPath}.gz`, path.join(staticDir, "assets", "leak-sidecar.js.gz"));
     writeFileSync(path.join(staticDir, "assets", "leak-sidecar.js"), "inside root");
 
     await withEffectServer(makeConfig({ staticDir }), { kind: "static" }, async (origin) => {
-      // The escaping source is refused outright — the containment check runs
-      // before any read, so the link target's bytes never reach the response.
       const escaped = await fetch(`${origin}/assets/leak.js`);
       const escapedBody = await escaped.text();
       expect(escaped.status).toBe(500);
@@ -655,7 +647,6 @@ describe("production Effect HTTP routes", () => {
     const parentDir = makeTempDir("synara-effect-static-");
     const realDir = path.join(parentDir, "build");
     const staticDir = path.join(parentDir, "current");
-    // Dangling until the build lands: the root cannot be canonicalized yet.
     symlinkSync(realDir, staticDir);
 
     await withEffectServer(makeConfig({ staticDir }), { kind: "static" }, async (origin) => {
@@ -728,8 +719,6 @@ describe("production Effect HTTP routes", () => {
       expect(revalidated.status).toBe(304);
       await expect(revalidated.text()).resolves.toBe("");
 
-      // Validators must differ per served encoding: the gzip variant's ETag
-      // cannot satisfy an identity conditional and vice versa.
       const gzipResponse = await fetch(`${origin}/assets/app-abc123.js`, {
         headers: { "accept-encoding": "gzip" },
       });
@@ -796,12 +785,6 @@ describe("production Effect HTTP routes", () => {
       });
 
     await withEffectServer(makeConfig({ staticDir }), { kind: "static" }, async (origin) => {
-      // Dot segments are stripped by URL parsing before the path guard runs,
-      // and percent-encoded separators stay literal filename characters — both
-      // must resolve inside the root (shell fallback) or be rejected outright,
-      // never reach the sibling secret or its sidecars.
-      // Sidecar-shaped request paths 404 outright (they are never addressable),
-      // which also removes them as a traversal target.
       for (const traversal of [
         "/../secret.js",
         "/../secret.js.gz",

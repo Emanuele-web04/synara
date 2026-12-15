@@ -100,10 +100,6 @@ it.effect(
 );
 
 layer("reconcileMigrationLineage", (it) => {
-  // An imported database whose tracker high-water
-  // mark is at or beyond Synara's latest migration ID. The migrator's max-ID
-  // gate then skips every Synara migration — including the #032 self-heal —
-  // and startup crashes on the missing env_mode column.
   it.effect("re-runs skipped migrations when an imported tracker outruns Synara's latest ID", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -118,8 +114,6 @@ layer("reconcileMigrationLineage", (it) => {
         `;
       }
 
-      // The foreign lineage added some of the same columns, so the
-      // re-run must tolerate columns that already exist.
       yield* sql`ALTER TABLE projection_threads ADD COLUMN archived_at TEXT`;
 
       const beforeColumns = yield* projectionThreadsColumnNames(sql);
@@ -1144,8 +1138,6 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 69 });
 
-      // Private builds of the original Spaces branch claimed migration 70 before
-      // current main assigned that ID to AgentGatewayOperations.
       yield* SpacesMigration;
       yield* sql`
         INSERT INTO projection_spaces (
@@ -1386,9 +1378,6 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 74 });
 
-      // PR #365 previously published Spaces as migration 74. Main now owns 74–78 for
-      // External MCP, so lineage reconciliation must replay that canonical range and
-      // apply Spaces at 79 without dropping the already-created table or rows.
       yield* SpacesMigration;
       yield* sql`
         INSERT INTO projection_spaces (
@@ -1749,8 +1738,6 @@ releasedV055Layer("released v0.5.5 database", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      // Reproduce a database written by v0.5.5: canonical rows 1-53, then the
-      // pins migration recorded under the ID that release shipped it at.
       yield* runMigrations({ toMigrationInclusive: 53 });
       yield* ProjectPullRequestPinsMigration;
       yield* sql`
@@ -1765,7 +1752,6 @@ releasedV055Layer("released v0.5.5 database", (it) => {
       const createdAtBefore = yield* trackerCreatedAtById(sql);
       const executed = yield* runMigrations();
 
-      // Migration 54 is never replayed: its tracker row was renamed in place.
       assert.deepStrictEqual(
         executed.map(([id]) => id),
         migrationEntries.map(([id]) => id).filter((id) => id >= 55),
@@ -1777,14 +1763,11 @@ releasedV055Layer("released v0.5.5 database", (it) => {
         migrationEntries.map(([id, name]) => [id, name]),
       );
 
-      // Every pre-existing row survived as a row — a metadata fix-up, not a
-      // delete-and-replay. `created_at` would change if rows were re-inserted.
       const createdAtAfter = yield* trackerCreatedAtById(sql);
       for (const [id, createdAt] of createdAtBefore) {
         assert.strictEqual(createdAtAfter.get(id), createdAt, `migration ${id} row was recreated`);
       }
 
-      // The pins migration re-runs at 69 and must be a no-op over real data.
       const pins = yield* sql<{ readonly projectId: string; readonly number: number }>`
         SELECT project_id AS "projectId", pull_request_number AS "number"
         FROM project_pull_request_pins
@@ -1801,9 +1784,6 @@ divergedBeyondAliasLayer("tracker that diverges beyond a known alias", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      // A development build between v0.5.5 and v0.6.0: migration 54 matches the
-      // alias but 55 was claimed by an unrelated migration, so this is not a
-      // v0.5.5 database and must keep taking the existing replay path.
       yield* runMigrations({ toMigrationInclusive: 53 });
       yield* ProjectPullRequestPinsMigration;
       yield* sql`
@@ -1826,8 +1806,6 @@ divergedBeyondAliasLayer("tracker that diverges beyond a known alias", (it) => {
   );
 });
 
-// The fixture was extracted from the actual private builds, not migrationEntries.
-// Canonical migration implementations remain the schema owner for every private prefix.
 layer("historical account upgrades", (it) => {
   for (const lineage of historicalAccountLineages.filter((entry) =>
     entry.tail.some(([, name]) => name === "RemoteConnectionPreferences"),
@@ -1900,8 +1878,7 @@ layer("historical account upgrades", (it) => {
           );
           assert.deepStrictEqual(yield* sql`SELECT * FROM account_usage_sync`, account);
           assert.deepStrictEqual(yield* sql`SELECT * FROM remote_host_trust`, hosts);
-          // RemoteAccessControls only adds columns with defaults that keep today's behaviour.
-          // Node 24 retains SELECT * metadata prepared before ALTER; prepare the canonical shape.
+          // Node 24 retains SELECT * metadata prepared before ALTER, so select the canonical column list.
           assert.deepStrictEqual(
             yield* sql`SELECT environment_id, root_fingerprint, device_jkt, device_public_key,
               account_authority, owner_user_id, organization_id, label, generation, approved_at,

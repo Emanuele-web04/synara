@@ -21,8 +21,6 @@ describe("the boot ownership record", () => {
   });
 
   it("reads as owning nothing when the file is absent or corrupt", async () => {
-    // Shutting down a device we cannot prove is ours is worse than leaking one,
-    // so every unreadable state degrades to "own nothing".
     const { dir, file } = await store();
     expect(await makeBootOwnershipStore(file).read()).toBeNull();
 
@@ -42,8 +40,6 @@ describe("the boot ownership record", () => {
     await owned.clear();
 
     expect((await owned.read())?.udids).toEqual([]);
-    // Still valid JSON, so the next read is a clean empty rather than a parse
-    // failure that looks identical to corruption.
     expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ version: 1, udids: [] });
   });
 });
@@ -60,8 +56,6 @@ describe("deciding which boots to reclaim", () => {
   });
 
   it("leaves a live sibling server's devices alone", () => {
-    // Two Synara processes can run at once; the older record belongs to the
-    // one still running, and shutting its simulators down would be a bug.
     expect(orphanedBootUdids({ pid: 123, udids: ["A"] }, ["A"], alive)).toEqual([]);
   });
 

@@ -35,8 +35,6 @@ function projectCreateCommand(
   };
 }
 
-// Runs the normalized command's deferred `prepareWorkspaceRoot` effect (if any), mirroring
-// what the wsRpc dispatchCommand handler does after a successful `orchestrationEngine.dispatch`.
 async function runPrepareWorkspaceRoot<E>(result: DispatchCommandNormalizerResult<E>) {
   if (result.prepareWorkspaceRoot) {
     await Effect.runPromise(result.prepareWorkspaceRoot);
@@ -65,7 +63,6 @@ describe("makeDispatchCommandNormalizer", () => {
 
     await runPrepareWorkspaceRoot(result);
 
-    // Only after the caller explicitly runs the deferred effect does scaffolding happen.
     expect(preparedRoots).toEqual(["/Users/tester/Documents/Synara/2026-06-11/chat"]);
   });
 

@@ -1,13 +1,3 @@
-/**
- * The real `HelperClient` and `IosSimulatorBackend` under `DeviceManager`,
- * against a scripted stand-in for the helper process.
- *
- * Only `spawn` is replaced: the client's own JSON-RPC framing, its client-side
- * attachment cache, its frame-socket setup and its exit handling all run as
- * shipped. That matters here, because the bug lives in how those real pieces
- * interact (a cached attachment that is never re-sent), which a hand-written
- * helper fake would paper over.
- */
 import { EventEmitter } from "node:events";
 import { writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
@@ -63,7 +53,6 @@ function deviceListJson(booted: boolean): string {
   });
 }
 
-/** The simulator the helper talks to; a test bumps the boot to model a reboot. */
 interface FakeSimulator {
   bootGeneration: number;
   readonly tappedDevices: string[];
@@ -85,12 +74,6 @@ type HelperRequest = {
   readonly params?: Record<string, unknown>;
 };
 
-/**
- * Speaks the helper's stdio protocol. Its attachment is bound to the boot it
- * was made against, and `stream.start` on an attachment from an earlier boot
- * fails the way the real helper was observed to: "display has no framebuffer
- * surface yet", every time, until a fresh `attach` is sent.
- */
 class FakeHelperProcess extends EventEmitter {
   readonly stdin = new PassThrough();
   readonly stdout = new PassThrough();
@@ -221,10 +204,6 @@ class FakeHelperProcess extends EventEmitter {
   }
 }
 
-/**
- * A manager over the real backend and client, with a virtual clock for the
- * attach retry loop so the 60s display deadline costs no wall time.
- */
 function makeStack(options: { initiallyBooted?: boolean; compile?: Promise<void> } = {}) {
   const simulator: FakeSimulator = { bootGeneration: 1, tappedDevices: [] };
   const processes: FakeHelperProcess[] = [];
@@ -316,8 +295,6 @@ describe("stream start after the simulator was rebooted outside Synara", () => {
     expect(streaming(await waitForState(manager, streaming))).toBe(true);
     expect(processes[0]?.streamStarts).toEqual(["ok"]);
 
-    // Simulator.app or the agent's own shell reboots the device. Synara sees
-    // no shutdown, so the client still holds the attachment from boot 1.
     simulator.bootGeneration = 2;
     await manager.detach(THREAD);
     await manager.attach(THREAD, DEVICE);
@@ -327,8 +304,6 @@ describe("stream start after the simulator was rebooted outside Synara", () => {
     );
 
     const helper = processes.at(-1)!;
-    // A re-sent `attach` fixes this immediately on the real helper; retrying
-    // `stream.start` on the old attachment never does.
     expect(settled.lastError).toBeNull();
     expect(helper.streamStarts.at(-1)).toBe("ok");
     expect(helper.requests.filter((method) => method === "attach").length).toBeGreaterThan(1);

@@ -609,8 +609,6 @@ describe("ProfileStatsArchive", () => {
         const archive = yield* ProfileStatsArchive;
         yield* seedTwoThreadsWithActivity;
         yield* acknowledgeProviderCommandJournal(sql);
-        // Independent child threads are real work. Only provider-native mirrors
-        // are excluded from Claude result accounting.
         yield* sql`
           UPDATE projection_threads
           SET parent_thread_id = 'thread-keep', creation_source = 'synara_mcp'
@@ -1143,8 +1141,6 @@ describe("ProfileStatsArchive", () => {
         `;
         expect(retained[0]).toEqual({ threads: 1, deliveries: 1 });
 
-        // The fence's literal state sets must match the lifecycles: any delivery that can
-        // still change is recovery evidence and keeps the thread.
         for (const state of Object.keys(
           ORCHESTRATION_EVENT_DELIVERY_TRANSITIONS,
         ) as OrchestrationEventDeliveryState[]) {
@@ -1856,9 +1852,6 @@ describe("ProfileStatsArchive", () => {
               '{"threadId":"thread-retention","deletedAt":"2026-06-15T09:00:00.000Z"}', '{}'
             )
         `;
-        // The purge fence blocks while provider-intent events (thread.deleted
-        // included) are still unconsumed; a real sweep only runs after the
-        // reactor has acked them.
         yield* acknowledgeProviderCommandJournal(sql);
 
         const statsBefore = yield* statsQuery.getProfileStats({ utcOffsetMinutes: 0 });

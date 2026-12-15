@@ -184,7 +184,6 @@ describe("readClaudeUsageSamples", () => {
         model: null,
       },
     ]);
-    // The 64 KiB prompt record has no usage key, so it is never decoded or parsed.
     const transcriptParses = parse.mock.calls.filter(
       ([text]) => typeof text === "string" && text.includes("2026-08-14T"),
     );
@@ -192,8 +191,6 @@ describe("readClaudeUsageSamples", () => {
   });
 
   it("parses records that span reads of the shared read buffer", async () => {
-    // The first record ends just before the 64 KiB read boundary, so each assistant
-    // record that follows starts in one read and ends in the next.
     const filler = JSON.stringify({ type: "user", message: { content: "" } });
     const first = filler.replace('""', `"${"x".repeat(65_500 - filler.length)}"`);
     const assistant = (index: number) =>
@@ -314,7 +311,6 @@ describe("readRecentClaudeUsageSamples", () => {
       readRecentClaudeUsageSamples(root, Date.now(), controller.signal),
     ).rejects.toMatchObject({ name: "AbortError" });
 
-    // A scan that ran to the end would have cached the transcript; this one stopped.
     vi.restoreAllMocks();
     const reopen = vi.spyOn(fs, "open");
     expect(totalTokens(await readRecentClaudeUsageSamples(root))).toBe(2_000);
@@ -344,7 +340,6 @@ describe("readRecentClaudeUsageSamples", () => {
     await touchLater(file);
     expect(totalTokens(await readRecentClaudeUsageSamples(root))).toBe(7);
 
-    // A larger file whose first record keeps its length: only the new inode reveals the rewrite.
     const replacement = path.join(projectDir, "replacement.tmp");
     await fs.writeFile(replacement, line(1, 9, "m4") + line(1, 11, "m5"));
     await fs.rename(replacement, file);

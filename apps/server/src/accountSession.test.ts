@@ -388,8 +388,6 @@ describe("status", () => {
     });
   });
 
-  // An expired session is a state the UI already renders, not an error worth
-  // raising a failed RPC over.
   it("reports signed out when the refresh token can no longer be redeemed", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials(linkedHostFields));
@@ -462,7 +460,6 @@ describe("status", () => {
       const started = Promise.withResolvers<void>();
       const pending = Promise.withResolvers<Response>();
       const requests: Array<{ url: string; authorization: string | null }> = [];
-      // Observe the real client's destination and bearer; this fixture never sends a request.
       const session = sessionFor(
         baseDir,
         createAccountClient({
@@ -509,8 +506,6 @@ describe("status", () => {
     },
   );
 
-  // An unreachable account is not a signed-out one: reporting it that way
-  // would make a network blip look like being logged out.
   it("fails rather than reporting signed out when the account is unreachable", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials());
@@ -697,7 +692,6 @@ describe("status", () => {
     expect(registerDevice).toHaveBeenCalledTimes(2);
   });
 
-  // The app reads the status every ten minutes; a transient failure must not wait for that.
   it("retries a failed enrollment in the background, but not a refused one", async () => {
     vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "1");
     const enroll = async (registerDevice: () => Promise<never>) => {
@@ -735,8 +729,6 @@ describe("status", () => {
     expect(refused.calls).toHaveBeenCalledOnce();
   });
 
-  // Renewal runs every few minutes; one that fails without a terminal refusal
-  // is an outage to retry, not a sign-out.
   it.each([503, 401])("surfaces refresh errors with status %i", async (statusCode) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
@@ -763,7 +755,6 @@ describe("status", () => {
         progress.settled = true;
       });
       status.catch(() => {});
-      // Skip the renewal's backoff sleeps, letting its real file I/O finish between them.
       while (!progress.settled) {
         const until = Date.now() + 5;
         while (Date.now() < until) await new Promise((resolve) => setImmediate(resolve));
@@ -807,11 +798,6 @@ describe("OTP sign-in", () => {
   });
   const OTP_INPUT = { email: "ada@example.com", code: "654321" } as const;
 
-  /**
-   * A client whose Magic Auth grant succeeds, returning the org-less pair a
-   * real grant yields. Everything after that is the shared path SSO also
-   * takes.
-   */
   function otpClient(overrides: Partial<AccountClient> = {}): AccountClient {
     return makeClient({
       sendOtp: (request) =>
@@ -982,7 +968,6 @@ describe("OTP sign-in", () => {
       expect(await enrollment).toMatchObject({ host: null });
       expect(await hosts).toEqual({ hosts: [] });
       expect(await status).toMatchObject({ state: "signed-in" });
-      // The status read joined the sign-in's enrollment instead of linking twice.
       expect(startHostLink).toHaveBeenCalledOnce();
       expect(startHostLink.mock.invocationCallOrder[0]).toBeLessThan(
         listHosts.mock.invocationCallOrder[0]!,
@@ -1115,7 +1100,6 @@ describe("OTP sign-in", () => {
         }),
         me: async () => currentUser,
         startHostLink: async () => {
-          // The real API refuses another user's org/environment slot; local authority must still end.
           if (organizationId === ORGANIZATION.id)
             throw new AccountApiError({
               code: "environment_already_linked",
@@ -1182,9 +1166,6 @@ describe("OTP sign-in", () => {
     expect(await readHostIdentity(identityPath)).toBeUndefined();
   });
 
-  // A host registration belongs to the identity that made it. Signing in as
-  // someone else (a different workspace) must not carry the previous
-  // identity's host credentials into the new session's file.
   it("drops the host registration when the sign-in scopes to a different workspace", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, {
@@ -1251,9 +1232,6 @@ describe("OTP sign-in", () => {
     expect(await session.status()).toEqual({ state: "signed-out" });
   });
 
-  // The single-use code must not be spent into a race that can throw the
-  // result away: /instance is fetched BEFORE the grant, so its failure costs
-  // a retryable error while the code is still redeemable.
   it("does not consume the code when the instance lookup fails", async () => {
     let redeemed = false;
     const session = sessionFor(
@@ -1271,9 +1249,6 @@ describe("OTP sign-in", () => {
     expect(redeemed).toBe(false);
   });
 
-  // Once the grant succeeded and the scoped pair is on disk, an ancillary
-  // failure (the status /me here) must not lose the sign-in: the session is
-  // already persisted and status() recovers it.
   it("keeps the persisted session when the post-persist status read fails", async () => {
     const baseDir = makeBaseDir();
     let persistedMeCalls = 0;
@@ -1402,8 +1377,6 @@ describe("PKCE SSO sign-in", () => {
       me: meResponse(),
       accountAuthority: `${ACCOUNT_URL}/api/v1`,
     });
-    // The exchange went through the account client — never the provider
-    // directly — and carried the verifier matching the challenge.
     expect(exchangeInputs).toHaveLength(1);
     expect(exchangeInputs[0]?.code).toBe("authz_code_1");
     const { createHash } = await import("node:crypto");
@@ -1427,8 +1400,6 @@ describe("PKCE SSO sign-in", () => {
     const input = authorizeInputs[0];
     if (!input) throw new Error("no authorize request was made");
 
-    // The assertion attaches its handler before the callback can reject the
-    // completion, so the rejection is never momentarily unhandled.
     const completion = expect(session.completeSso({ ssoId: begun.ssoId })).rejects.toThrow(
       /did not match/,
     );
@@ -1472,9 +1443,6 @@ describe("transient sign-in recovery", () => {
 
   it("reports signed-in, not an error, when a timed-out grant actually persisted", async () => {
     const baseDir = makeBaseDir();
-    // The grant leg times out client-side — but the session was persisted
-    // anyway (as when the provider finishes after our abort and a concurrent
-    // completion stored it).
     const client = makeClient({
       authenticateOtp: async () => {
         await writeAccountCredentials(baseDir, credentials());
@@ -1508,8 +1476,6 @@ describe("transient sign-in recovery", () => {
 
     const caught = await session.authenticateOtp(OTP_INPUT).catch((error: unknown) => error);
     expect(caught).toBeInstanceOf(AccountApiError);
-    // Retryable status preserved; message says slow + code may still be
-    // valid, never the flat "unavailable".
     expect((caught as AccountApiError).status).toBe(504);
     expect((caught as AccountApiError).message).toMatch(/slowly/);
     expect((caught as AccountApiError).message).toMatch(/still/);
@@ -1582,7 +1548,6 @@ describe("account erasure", () => {
           (error: unknown) => error,
         );
 
-      // Even matching user IDs and emails cannot authorize erasure in another authority.
       expect(deleteAccount).not.toHaveBeenCalled();
       expect(error).toBeInstanceOf(WorkspaceAccessChangedError);
       expect(await readAccountFile(baseDir)).toMatchObject({

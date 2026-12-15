@@ -1,5 +1,3 @@
-// The gateway scans read SQLite. These tests pin how often a scan may run, because a
-// wake arrives for every domain event, and a streaming turn emits one per delta.
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Queue } from "effect";
 import { TestClock } from "effect/testing";

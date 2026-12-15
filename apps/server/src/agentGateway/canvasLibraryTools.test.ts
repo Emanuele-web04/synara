@@ -616,7 +616,6 @@ it("reads a compact tree by subtree and depth, with ? sizes when no window is op
   });
   expect(textOf(missing)).toContain("Layer not found: missing");
 
-  // A window that cannot measure (an older one answers with an image) still leaves ?.
   openWindow(store, () => ({ png: pngBase64(4, 4), width: 4, height: 4 }));
   expect(textOf(await invoke("synara_read_design_layers", { ...page, frameId: "card" }))).toContain(
     `div "Card" ${card.id} ?`,
@@ -946,7 +945,6 @@ it("tells agents to read the guide first, in tool text and in every linked turn"
   const context = await canvasTurnContext(directory, threadId);
   expect(context).toContain(CANVAS_GUIDE_FIRST);
   expect(context).toContain("one visual group per write");
-  // Antigravity hides most canvas tools behind its size budget; only it gets the fallback hint.
   const { CANVAS_TOOL_FALLBACK } = await import("../canvasTurnContext");
   expect(context).not.toContain(CANVAS_TOOL_FALLBACK);
   expect(await canvasTurnContext(directory, threadId, "claudeAgent")).not.toContain(
@@ -955,7 +953,6 @@ it("tells agents to read the guide first, in tool text and in every linked turn"
   expect(await canvasTurnContext(directory, threadId, "antigravity")).toContain(
     CANVAS_TOOL_FALLBACK,
   );
-  // A placeholder title asks for a real one, without repeating the title (design content).
   expect(context).not.toContain("placeholder");
   const placeholder = "The work's title is still a placeholder (Untitled…)";
   for (const [chat, title] of [
@@ -1079,7 +1076,6 @@ it("imports the guide's own markup through the agent path with nothing dropped",
       format: "html",
     }),
   ).html as string;
-  // Serialized with explicit end tags; otherwise every tag, attribute and value as written.
   expect(html.replace(/ data-synara-layer-id="[^"]*"/g, "")).toBe(
     CANVAS_MOBILE_STATUS_BAR.replace(/<(\w+)([^<>]*)\/>/g, "<$1$2></$1>"),
   );
@@ -1105,8 +1101,6 @@ it("holds the HTML and CSS rules the guide states, against the real import", asy
     );
   const nodes = async () => (await store.get("work")).pages[0]!.frames[0]!.layers.nodes;
 
-  // "Other tags keep their content under a neutral tag (...), each listed under dropped"
-  // The tags the guide names as layer tags are layer tags; the ones it says are rewritten are not.
   const named = /Layers use the common HTML tags \(([^)]*)\)/.exec(CANVAS_GUIDE)![1]!;
   for (const tag of named.replace("h1-h6", "h1 h6").split(/,?\s+/))
     expect(DESIGN_HTML_TAGS.has(tag), tag).toBe(true);
@@ -1221,12 +1215,10 @@ it("accepts inline SVG icons through the tools: insert, read, find, code and act
   const svg = frame.layers.nodes.find((node) => node.type === "element" && node.tag === "svg")!;
   const path = frame.layers.nodes.find((node) => node.type === "element" && node.tag === "path")!;
   expect(inserted.createdNodeIds[0]).toBe(svg.id);
-  // Activity names the SVG, the one layer the user sees, not its shapes.
   expect(events.activity().map((event) => [event.kind, event.layerIds?.card])).toEqual([
     ["write", [svg.id]],
   ]);
 
-  // The tree shows the SVG as one line; read by its ID, it lists its inside.
   const tree = textOf(await invoke("synara_read_design_layers", { ...page, frameId: "card" }));
   const line = tree.split("\n").find((item) => item.includes(svg.id))!;
   expect(line).toContain('svg "Star"');
@@ -1249,7 +1241,6 @@ it("accepts inline SVG icons through the tools: insert, read, find, code and act
   expect(html).toContain('fill="url(#g)"');
   expect(html).not.toContain("steal");
 
-  // Find matches the SVG, never a shape inside it on its own.
   const found = jsonOf(await invoke("synara_find_design_layers", { ...page, tag: "svg" }));
   expect(found.matches.map((match: { layerId: string }) => match.layerId)).toEqual([svg.id]);
   expect(jsonOf(await invoke("synara_find_design_layers", { ...page, tag: "path" })).total).toBe(0);
@@ -1266,7 +1257,6 @@ it("accepts inline SVG icons through the tools: insert, read, find, code and act
   expect(code).toContain(`fill="url(#${scoped})"`);
   expect(code).not.toContain("stroke-width");
 
-  // Editing a shape by its layer ID: SVG attributes are checked; the activity names the SVG.
   events.clear();
   const recolor = (fill: string, mutationId: string) =>
     invoke("synara_edit_design_layers", {
@@ -1455,7 +1445,6 @@ it("reads null in an optional field as absent, keeps meaningful nulls, and names
       ...page,
       edit: { frameId: "card", mutationId, expectedRevision: null, operations },
     });
-  // css, beforeId and expectedRevision take no null in the contract: read as left out.
   const inserted = jsonOf(
     await edit("nulls", [
       { type: "insert_html", parentId: null, beforeId: null, html: "<p>Added</p>", css: null },
@@ -1590,7 +1579,6 @@ it("leads a write's result with a notice when the chat's last screenshot got no 
   expect(owed.notice).toBe(CANVAS_VERDICT_MISSING);
   expect(owed.revision).toBeGreaterThan(1);
   expect(noticeOf(await write())).toBe(false);
-  // With a verdict, nothing to say, and the verdict is not stored anywhere in the work.
   await shoot();
   const verdict = "Verdict: spacing, type pass; fixing the hero's last line";
   expect(noticeOf(await write({ verdict }))).toBe(false);

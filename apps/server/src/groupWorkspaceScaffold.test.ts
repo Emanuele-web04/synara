@@ -122,7 +122,6 @@ describe("cleanupGroupWorkspaceRoot", () => {
     );
 
     expect(result.status).toBe("kept");
-    // The link target survives — we must never touch files reached through a symlink.
     expect(await fs.readFile(secretPath, "utf8")).toBe("do not touch");
   });
 

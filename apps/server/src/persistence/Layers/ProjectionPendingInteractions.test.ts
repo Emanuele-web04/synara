@@ -266,7 +266,6 @@ layer("ProjectionPendingInteractionRepository", (it) => {
         }),
         false,
       );
-      // A claim that never settled must not lock the interaction out forever.
       assert.strictEqual(
         yield* repository.claimResponse({
           threadId,
@@ -299,9 +298,6 @@ layer("ProjectionPendingInteractionRepository", (it) => {
     }),
   );
 
-  // The claim guard is written twice: as SQL in `claimRow` and as the shared predicate the
-  // web uses to decide whether an answer can still be sent. Drive every status and every
-  // response age through the repository and require both to agree.
   it.effect("claims exactly the rows the shared claimable predicate accepts", () =>
     Effect.gen(function* () {
       const repository = yield* ProjectionPendingInteractionRepository;

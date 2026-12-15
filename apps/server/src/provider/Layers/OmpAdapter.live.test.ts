@@ -1,8 +1,3 @@
-// Live end-to-end verification for the OMP adapter against a real `omp` binary.
-// Skipped unless SYNARA_LIVE_OMP=1 is set; CI never runs it. Run locally:
-//   SYNARA_LIVE_OMP=1 bunx vitest run src/provider/Layers/OmpAdapter.live.test.ts
-// Requires `omp` on PATH (or OMP_LIVE_BINARY) with working provider credentials.
-
 import { ThreadId, type ProviderRuntimeEvent } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as OfficialAcp from "@agentclientprotocol/sdk";
@@ -130,9 +125,6 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
         );
         expect(streamed).toBe(true);
 
-        // 3. Concurrent sendTurn is rejected while a turn is in flight.
-        // sendTurn resolves once the prompt fiber is dispatched, so a second
-        // send immediately after is the tightest in-flight race window.
         const turn2 = yield* sendTurn(
           adapter,
           threadA,
@@ -254,11 +246,6 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
   }, 120_000);
 });
 
-// Deterministic regression coverage for the settled-turn straggler fix: a
-// session/update that lands after the prompt response settles must be
-// attributed to the just-settled turn instead of dropped as an orphan. Runs an
-// in-memory ACP agent through a fake ChildProcessSpawner, so it needs no real
-// `omp` binary and is not gated on SYNARA_LIVE_OMP.
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value) + "\n");
 
 describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
@@ -318,8 +305,6 @@ describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
         })
         .onRequest(OfficialAcp.methods.agent.session.prompt, () => {
           prompts += 1;
-          // The turn's normal chunk is written before the response so the one
-          // offered after turn.completed below is the straggler under test.
           Effect.runPromise(Queue.offer(agentToClient, sessionUpdate("EARLY")));
           return { stopReason: "end_turn" };
         });
@@ -333,9 +318,7 @@ describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
                   .then((chunk) => {
                     try {
                       controller.enqueue(chunk);
-                    } catch {
-                      // Stream already closed during teardown.
-                    }
+                    } catch {}
                   })
                   .catch(() => undefined),
             });
@@ -345,10 +328,7 @@ describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
             });
             agentConnection = agentApp.connect(OfficialAcp.ndJsonStream(output, input));
             return ChildProcessSpawner.makeHandle({
-              // Must be a pid no real process can have: stopAll runs the real
-              // process-tree teardown, which captures every descendant of this
-              // pid and signals it — a small pid like 1 (launchd) makes teardown
-              // SIGTERM the whole user session, killing the vitest worker.
+              // Must be a pid no real process has: stopAll signals every descendant of it, and a small pid like 1 would SIGTERM the whole user session.
               pid: ChildProcessSpawner.ProcessId(0x7fff_fffe),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
               isRunning: Effect.succeed(true),

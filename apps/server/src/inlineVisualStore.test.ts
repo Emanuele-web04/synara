@@ -1,5 +1,3 @@
-// Owns collision and deletion regressions for thread-scoped visual documents.
-// Exercises real disk writes through inlineVisualStore.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

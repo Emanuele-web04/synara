@@ -76,13 +76,9 @@ describe("computer emergency stop", () => {
     await manager.emergencyStopInput();
     release.resolve();
     await queuedRejected;
-    // The already-admitted work is untouched; the queued admission dies at
-    // its wait rather than dispatching after the press.
     await expect(active).resolves.toBe("active-finished");
     expect(queuedWork).not.toHaveBeenCalled();
     expect(backend.callsFor("click")).toHaveLength(0);
-    // The aborted broadcast does not poison later calls: a fresh admission
-    // after the press dispatches normally.
     await expect(manager.click("esc-queued", { x: 1, y: 1 })).resolves.toBeDefined();
     expect(backend.callsFor("click")).toHaveLength(1);
     await manager.dispose();
@@ -99,9 +95,6 @@ describe("computer emergency stop", () => {
     const backend = new FailingStopBackend();
     const manager = new ComputerManager({ backend, actionSettleMs: 0 });
     await expect(manager.emergencyStopInput()).rejects.toThrow("backend wedged");
-    // Momentary by contract: a failed delivery is reported to the caller, but
-    // no latch survives it — the next admitted action tries again instead of
-    // demanding a manual re-arm.
     await expect(manager.click("esc-thread", { x: 1, y: 1 })).resolves.toBeDefined();
     expect(backend.callsFor("click")).toHaveLength(1);
     await manager.dispose();

@@ -163,7 +163,6 @@ describe("localServerMonitor", () => {
     };
     expect(isIgnoredLocalServerProcess(discordRenderer)).toBe(true);
 
-    // Filtered by the helper name alone, even without the full Chromium arg list.
     expect(
       isIgnoredLocalServerProcess({
         command: "Slack Helper (GPU)",
@@ -172,7 +171,6 @@ describe("localServerMonitor", () => {
       }),
     ).toBe(true);
 
-    // A real dev server on the same port range stays visible.
     expect(
       detectDevServerKindFromText({
         command: "node",

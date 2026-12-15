@@ -98,7 +98,6 @@ async function backupPaths(dbPath: string): Promise<Array<string>> {
 
 async function openBackupFixture(backupPath: string): Promise<DatabaseSync> {
   const inspectionPath = `${backupPath}.inspection`;
-  // macOS publishes a copied snapshot uncompressed; every other path is gzip.
   const stored = await fs.readFile(backupPath);
   await fs.writeFile(inspectionPath, backupPath.endsWith(".gz") ? gunzipSync(stored) : stored, {
     flag: "wx",
@@ -354,8 +353,6 @@ describe("migration backups", () => {
     } finally {
       failedDatabaseText.close();
     }
-    // Failing closed is what startup does *after* the bounded self-heal is
-    // spent; that terminal state is what the rest of this test asserts on.
     await exhaustResumeBudget(markerPath);
     const blockedMarkerText = await fs.readFile(markerPath, "utf8");
     const databaseStatBeforeStartup = await fs.stat(dbPath);
@@ -508,10 +505,6 @@ describe("migration backups", () => {
       ),
     ).rejects.toThrow("leave recovery artifacts");
 
-    // Age is deliberately not a factor for partials. Only the lock holder can
-    // write one, so a partial observed at startup always outlived its writer —
-    // and an age cutoff here is what let a restart loop accumulate hundreds of
-    // gigabytes of unreclaimable snapshots.
     await expect(fs.stat(stalePartial)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(fs.stat(recentPartial)).rejects.toMatchObject({ code: "ENOENT" });
 
@@ -528,10 +521,6 @@ describe("migration backups", () => {
   });
 
   it("reclaims stranded partials at startup even while failing closed on recovery", async () => {
-    // Regression: a database needing recovery fails closed before it can ever
-    // reach the backup path, so nothing reclaimed the partials each restart
-    // left behind. A crash-looping desktop shell turned that into hundreds of
-    // gigabytes of unreferenced snapshots in minutes.
     const dbPath = await makeDbPath();
     const backupDirectory = migrationBackupDirectory(dbPath);
 
@@ -569,16 +558,12 @@ describe("migration backups", () => {
     const remaining = await fs.readdir(backupDirectory);
     expect(remaining.filter((name) => name.endsWith(".partial"))).toEqual([]);
 
-    // Reclaiming must never cost the user their restore point.
     expect(await fs.readFile(markerPath, "utf8")).toContain("migration-in-progress");
     const marker = JSON.parse(await fs.readFile(markerPath, "utf8")) as { backupPath: string };
     await expect(fs.stat(marker.backupPath)).resolves.toBeDefined();
   });
 
   it("resumes an interrupted migration on the next startup without taking a second backup", async () => {
-    // Regression: 0.6.0 wrote this marker and then refused to open the database
-    // forever, with no in-app path back out. Startup must be able to finish the
-    // migration it was interrupted during.
     const dbPath = await makeDbPath();
 
     await runWithDatabase(
@@ -604,8 +589,6 @@ describe("migration backups", () => {
     );
 
     await expect(fs.stat(markerPath)).rejects.toMatchObject({ code: "ENOENT" });
-    // Re-snapshotting here would both point recovery at the broken database and
-    // copy the whole file on every restart.
     expect(await backupPaths(dbPath)).toEqual(backupsBefore);
     const provenance = JSON.parse(
       await fs.readFile(migrationBackupProvenancePath(dbPath), "utf8"),
@@ -802,7 +785,6 @@ describe("migration backups", () => {
 
     await expect(fs.stat(strandedMarkerPartial)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(fs.stat(strandedBackupPartial)).rejects.toMatchObject({ code: "ENOENT" });
-    // The marker itself is the recovery authority; the sweep must never take it.
     await expect(fs.stat(markerPath)).resolves.toBeDefined();
     await expect(fs.stat(dbPath)).resolves.toBeDefined();
   });
@@ -850,9 +832,6 @@ describe("migration backups", () => {
         yield* sql`CREATE TABLE replay_recovery_probe(value TEXT NOT NULL)`;
         yield* sql`INSERT INTO replay_recovery_probe(value) VALUES ('preserved')`;
 
-        // Reproduce the tracker state left by lineage reconciliation after the
-        // released migration-54 renumbering. The schema already contains this
-        // range, so every replayed migration must be genuinely idempotent.
         yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 54`;
         const replayed = yield* runWithPreMigrationBackup(dbPath, runMigrations());
         expect(replayed[0]?.[0]).toBe(54);
@@ -1601,10 +1580,6 @@ describe("migration backups", () => {
   });
 
   it("bounds every unreferenced artifact family without touching the live database", async () => {
-    // Regression: retention only ever matched the `pre-migration-` prefix, so
-    // `failed-migration-` bundles and legacy `pre-tracker-repair-` snapshots —
-    // both full-size copies of the database — could never be reclaimed by any
-    // code path a normal install runs.
     const dbPath = await makeDbPath();
     const dbDirectory = path.dirname(dbPath);
     const basename = path.basename(dbPath);
@@ -1614,7 +1589,6 @@ describe("migration backups", () => {
     const liveFiles = [dbPath, `${dbPath}-wal`, `${dbPath}-shm`];
     await Promise.all(liveFiles.map((filePath) => fs.writeFile(filePath, "live")));
 
-    // Ordering must come from the name, so mtime is deliberately the inverse.
     const failedBundles = [1, 2, 3, 4, 5, 6].map(
       (value) => `${basename}.failed-migration-${artifactDay(value)}T120000000Z-${randomUUID()}`,
     );
@@ -1679,8 +1653,6 @@ describe("migration backups", () => {
         ...failedBundles
           .slice(-FAILED_MIGRATION_BUNDLE_RETENTION)
           .flatMap((name) => [name, `${name}-wal`, `${name}-shm`]),
-        // Unrankable names are retained, never guessed at. Sidecars with no
-        // bundle to restore are reclaimed and never occupy a retention slot.
         undatedBundle,
         `${undatedBundle}-wal`,
       ].toSorted(),
@@ -1704,9 +1676,6 @@ describe("migration backups", () => {
   });
 
   it("bounds failed-migration bundles on the normal startup path", async () => {
-    // The explicit restore command was the only caller that ever pruned these,
-    // and most installs never run it — so a 1.2 GB copy of the database sat
-    // beside it indefinitely.
     const dbPath = await makeDbPath();
     const basename = path.basename(dbPath);
 

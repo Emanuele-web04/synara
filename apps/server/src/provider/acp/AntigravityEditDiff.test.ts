@@ -244,7 +244,6 @@ describe("withAntigravityEditDiff", () => {
       Target: "line 300\n",
       Replacement: "line 300 changed\n",
     };
-    // The texts arrived cut to a prefix, and the snippet is not on disk any more.
     const truncated = editDiff(
       editCall({
         status: "completed",
@@ -361,7 +360,6 @@ describe("readAntigravityEditedFile", () => {
   });
 
   afterAll(() => {
-    // Only the directories mkdtemp created above, never a fallback path.
     for (const created of [dir, outside]) {
       if (created?.startsWith(prefix)) rmSync(created, { recursive: true, force: true });
     }

@@ -129,8 +129,6 @@ describe("ComputerProgressGuard", () => {
     const guard = new ComputerProgressGuard();
     const enter = action("press-key:enter");
     guard.record(enter, uncertain);
-    // Observation handlers call neither record nor recordVerifiedProgress.
-    // Checking a call is read-only, so a fresh screenshot cannot reset history.
     expect(guard.check(action("observation:screenshot-2"))).toBeUndefined();
     guard.record(action("click"), { effect: "not-dispatched" });
     guard.record(action("click"), refusal);

@@ -78,9 +78,6 @@ describe("computer preview task eviction", () => {
       await withComputerTask({ threadId: "evict-live", turnId: "turn-live" }, () =>
         backend.getState({ windowId: "cua:10:20", includeTree: true }),
       );
-      // A live task re-dispatches often: flood the table with other tasks
-      // while it keeps working. Recency refresh must keep it young; only
-      // tasks that stopped dispatching may be evicted.
       for (let i = 0; i < 600; i++) {
         await withComputerTask({ threadId: `flood-${i}`, turnId: `turn-${i}` }, () =>
           backend.getState({ windowId: "cua:10:20", includeTree: true }),

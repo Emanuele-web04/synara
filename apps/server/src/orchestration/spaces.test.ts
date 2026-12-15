@@ -360,8 +360,6 @@ describe("Spaces", () => {
       ),
     ).rejects.toThrow(/chats container/i);
 
-    // Keep the legacy discriminator stable: ordinary projects may legitimately own these
-    // roots, so the old Home row cannot be allowed to shed its canonical title.
     await expect(
       Effect.runPromise(
         decideOrchestrationCommand({
@@ -477,9 +475,6 @@ describe("Spaces", () => {
       icon: "bag",
       createdAt,
     }));
-    // A legacy row may already have been renamed before the invariant existed. Its root
-    // remains the user's home directory, so restoring the canonical title would make it
-    // the Home container again without changing spaceId.
     ({ readModel } = await dispatch(readModel, {
       type: "project.create",
       commandId: CommandId.makeUnsafe("cmd-create-renamed-legacy-home"),
@@ -560,7 +555,6 @@ describe("Spaces", () => {
       [settledProjectId, spaceId],
     ]);
 
-    // A batch where nothing needs to move is rejected rather than emitting no events.
     await expect(
       Effect.runPromise(
         decideOrchestrationCommand({
@@ -600,7 +594,6 @@ describe("Spaces", () => {
     }));
     expect(readModel.projects.find((p) => p.id === "project-filed")?.spaceId).toBe(spaceId);
 
-    // Creation never fails on an unusable target: a dangling space degrades to Void…
     ({ readModel } = await dispatch(readModel, {
       type: "project.create",
       commandId: CommandId.makeUnsafe("cmd-create-dangling"),

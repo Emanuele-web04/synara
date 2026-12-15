@@ -367,10 +367,6 @@ const cachedReadyCodexStatus = {
   message: "Codex CLI is installed and authenticated.",
 } satisfies ServerProviderStatus;
 
-/**
- * Create a temporary CODEX_HOME scoped to the current Effect test.
- * Cleanup is registered in the test scope rather than via Vitest hooks.
- */
 function withTempCodexHome(configContent?: string) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -382,8 +378,6 @@ function withTempCodexHome(configContent?: string) {
 
     yield* Effect.acquireRelease(
       Effect.sync(() => {
-        // Override the runtime and source homes so ambient state cannot skew
-        // the resolved CODEX_HOME during this test.
         const overrides: Record<string, string> = {
           CODEX_HOME: tmpDir,
           SYNARA_HOME: runtimeDir,
@@ -515,7 +509,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         prependPathEntry({ Path: "C:\\Windows", HOME: "home" }, "C:\\npm", "win32"),
         { Path: "C:\\npm;C:\\Windows", HOME: "home" },
       );
-      // An already duplicated environment collapses to the key Node would keep.
       assert.deepStrictEqual(
         prependPathEntry({ Path: "C:\\Windows", PATH: "C:\\short" }, "C:\\npm", "win32"),
         { PATH: "C:\\npm;C:\\short;C:\\Windows" },
@@ -1110,8 +1103,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
           Layer.provideMerge(
             ServerSettingsService.layerTest({
               ...allProvidersDisabledSettings,
-              // This race test only exercises refresh serialization. Keep it hermetic so
-              // provider-maintenance advisory lookups cannot consume the test deadline.
               enableProviderUpdateChecks: false,
               providers: {
                 ...allProvidersDisabledSettings.providers,
@@ -1578,10 +1569,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
       );
     });
   });
-
-  // These tests control CODEX_HOME to ensure the custom-provider detection
-  // in checkCodexProviderStatus does not interfere with the auth-probe
-  // path being tested.
 
   describe("checkCodexProviderStatus", () => {
     it.effect("uses configured codex binary for version and auth probes", () =>
@@ -2964,7 +2951,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
 
     it.effect("keeps the first Pi CLI probe bounded when it never finishes", () =>
       Effect.gen(function* () {
-        // A timeout stays advisory even without Pi credentials: a slow CLI must not flip Pi off.
         const root = mkdtempSync(join(OS.tmpdir(), "synara-pi-health-"));
         const binary = writePiInstallFixture(root, "timeout");
         const started = yield* Deferred.make<void>();
@@ -3559,8 +3545,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
     it.effect("returns ready with auth guidance when no Devin API key is set", () =>
       Effect.gen(function* () {
         yield* scopedEnv({ WINDSURF_API_KEY: undefined, DEVIN_API_KEY: undefined });
-        // Stub the credential read so a real `devin auth login` on the host
-        // cannot leak an "authenticated" result into this test.
         const status = yield* makeCheckDevinProviderStatus(undefined, async () => undefined);
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.available, true);

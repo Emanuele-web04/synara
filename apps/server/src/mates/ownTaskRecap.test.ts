@@ -503,7 +503,6 @@ describe("ownRecapMessageId", () => {
         nowSeconds: 400,
       })[0],
     ).toMatchObject({ declined: true, attempt: 2, fallbackDue: false });
-    // A recap turn interrupted by anything else (a crash, a restart) still counts as a try.
     expect(evaluate({ turns: [turn(), recap], nowSeconds: 400 })[0]).toMatchObject({
       declined: false,
       attempt: 1,

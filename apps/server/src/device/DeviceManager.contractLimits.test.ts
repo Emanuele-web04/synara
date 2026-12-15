@@ -1,12 +1,3 @@
-/**
- * What the server publishes must fit the contract it publishes against.
- *
- * `ThreadDeviceState` and `DeviceAvailability` are encoded by the RPC layer on
- * every `device.attach`/`getThreadState` response and every `device.event`
- * push. A value past a contract limit fails that encode, so the pane gets an
- * RPC failure instead of the state (and the error) it was supposed to show.
- * These tests encode what the server produces with the real contract schemas.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -26,11 +17,6 @@ const DEVICE = "AAAA-1111";
 const encodeThreadState = Schema.encodeUnknownSync(ThreadDeviceState);
 const encodeAvailability = Schema.encodeUnknownSync(DeviceAvailability);
 
-/**
- * The contract violation an encode reports, or null when the value fits.
- * The schema error quotes the whole offending value, so only the verdict and
- * the path are kept.
- */
 function contractViolation(encode: (value: unknown) => unknown, value: unknown): string | null {
   try {
     encode(value);
@@ -59,10 +45,6 @@ const DEVICE_LIST_JSON = JSON.stringify({
   },
 });
 
-/**
- * What a failed helper compile writes to stderr against an Xcode whose private
- * headers moved: one diagnostic per use site, easily several KB.
- */
 const LONG_COMPILE_STDERR = Array.from(
   { length: 40 },
   (_, index) =>
@@ -125,8 +107,6 @@ describe("error messages longer than the contract allows", () => {
 
 describe("more simulators than the contract allows", () => {
   it("publishes a thread state the contract can encode on a machine with many simulators", async () => {
-    // Three runtimes with the stock device types already exceed 64 simulators,
-    // and the thread snapshot lists shut-down devices too.
     const seeds: FakeDeviceSeed[] = Array.from({ length: 70 }, (_, index) => ({
       udid: `FAKE-${String(index).padStart(4, "0")}`,
       name: `iPhone ${index}`,

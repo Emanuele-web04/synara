@@ -180,8 +180,6 @@ describe("HubOutputReactor", () => {
       scope = await Effect.runPromise(Scope.make("sequential"));
       await Effect.runPromise(reactor.start.pipe(Scope.provide(scope)));
 
-      // This file appears after the command reactor's awaited preparation but before
-      // the provider acknowledges turn.started. A turn.started-time scan would miss it.
       if (
         preparation === "prepared" ||
         preparation === "cancelled" ||

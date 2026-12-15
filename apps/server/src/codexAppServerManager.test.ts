@@ -283,8 +283,6 @@ function createSyntheticCodexAppServer(options?: {
   };
 }
 
-// Synthetic managers stub process-env construction, so a pinned generation is
-// accepted without the overlay files a real launch would verify.
 const SYNTHETIC_CONTINUATION_GENERATION = "00000000-0000-4000-8000-000000000001";
 
 it("reads recent and older Codex summaries through bounded JSONL frames without full-history reads", async () => {
@@ -1375,8 +1373,6 @@ describe("Codex app-server teardown", () => {
     await Promise.resolve();
     expect(revokeSessionToken).toHaveBeenCalledOnce();
     expect(teardownProcessTree).toHaveBeenCalledTimes(1);
-    // Unroutable immediately: follow-ups must fall through to thread/resume
-    // instead of writing into the dying process's stdin.
     expect(manager.hasSession(threadId)).toBe(false);
     expect(exitProven).toBe(false);
 
@@ -1627,11 +1623,9 @@ describe("codex CLI version gate", () => {
       ]);
       expect(probeCount()).toBe(1);
 
-      // A later start/resume reuses the cached verdict instead of spawning again.
       await assertSupportedCodexCliVersion({ binaryPath, cwd: dir, homePath });
       expect(probeCount()).toBe(1);
 
-      // The per-call working-directory precondition is never served from the cache.
       await expect(
         assertSupportedCodexCliVersion({
           binaryPath,
@@ -1700,17 +1694,12 @@ describe("codex CLI version gate", () => {
   });
 
   it("re-probes when a PATH-resolved codex is replaced behind the same bare name", async () => {
-    // The production default is the bare name `codex`, so the fingerprint is only useful if it
-    // survives PATH resolution. It is taken from the same env object handed to the spawn a few
-    // lines later, which is what keeps it pointed at the binary actually being probed even when
-    // that env carries a login-shell PATH the process itself never had.
     const f = makeVersionGateFixture(
       "synara-codex-version-path-",
       "9.9.9",
       process.platform === "win32" ? "codex.cmd" : "codex",
     );
     const { dir, homePath, writeBinary, assertSupportedCodexCliVersion } = f;
-    // Prepended, so this copy wins over any real codex on the machine.
     vi.stubEnv("PATH", `${dir}${path.delimiter}${process.env.PATH ?? ""}`);
     try {
       await assertSupportedCodexCliVersion({ binaryPath: "codex", cwd: dir, homePath });
@@ -1734,7 +1723,6 @@ describe("codex CLI version gate", () => {
       await expect(
         assertSupportedCodexCliVersion({ binaryPath, cwd: dir, homePath }),
       ).rejects.toThrow(/too old for Synara/);
-      // Failures are re-probed so installing or upgrading Codex takes effect at once.
       expect(probeCount()).toBe(2);
     } finally {
       f.cleanup();
@@ -2047,8 +2035,6 @@ describe("buildCodexProcessEnv", () => {
 
       const overlayHome = path.join(runtimeHome, "codex-home-overlay");
       mkdirSync(overlayHome, { recursive: true });
-      // Links left behind by releases that mirrored SQLite state per file,
-      // including a WAL sidecar whose source Codex has since checkpointed away.
       const legacyLinks = ["state_5.sqlite", "thread_history_1.sqlite-wal"];
       for (const entry of legacyLinks) {
         symlinkSync(path.join(tempDir, entry), path.join(overlayHome, entry), "file");
@@ -6298,10 +6284,6 @@ describe("collab child conversation routing", () => {
   });
 
   it("forwards child plan notifications so the active plan card can advance", () => {
-    // Plan events (`turn/plan/updated`, `item/plan/delta`) are intentionally NOT
-    // suppressed for child conversations. Suppressing them freezes the plan UI at
-    // its initial all-pending snapshot and prevents the card from ticking off steps
-    // as work progresses.
     const { manager, context, emitEvent } = createCollabNotificationHarness();
 
     handleServerNotificationForTest(manager, context, {
@@ -6411,7 +6393,6 @@ describe("handleServerNotification error normalization", () => {
       vi.useFakeTimers();
       try {
         const { manager, context, updateSession, emitEvent } = createCollabNotificationHarness();
-        // Exercise the real lifecycle mutations; only native event delivery is observed.
         updateSession.mockRestore();
         handleServerNotificationForTest(manager, context, {
           method: "codex/event/task_complete",
@@ -6462,7 +6443,6 @@ describe("handleServerNotification error normalization", () => {
       try {
         const { manager, context, updateSession } = createCollabNotificationHarness();
         updateSession.mockRestore();
-        // Codex can extend one native review across multiple turn IDs.
         context.reviewTurnIds.add("turn_parent");
         handleServerNotificationForTest(manager, context, {
           method: "turn/started",
@@ -6977,8 +6957,6 @@ describe("CodexAppServerManager process teardown", () => {
     const concurrentStop = manager.stopSession(threadId);
 
     expect(teardownProcessTree).toHaveBeenCalledTimes(1);
-    // Closed publishes eagerly: the session must become unroutable the moment
-    // stop begins, with teardown proof continuing behind the returned promise.
     expect(closedEvents).toEqual(["session/closed"]);
     expect(manager.hasSession(threadId)).toBe(false);
     expect(manager.listSessions()).toHaveLength(0);

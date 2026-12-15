@@ -3,9 +3,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { makeStatusUpstreamRefreshCacheTimeToLive } from "./GitCore.ts";
 
-// The backoff map is keyed by the full status cache key, so every key needs
-// all four fields; same-named remotes in different repositories must not
-// share backoff state.
 function cacheKey(
   overrides: Partial<{
     cwd: string;
@@ -74,8 +71,6 @@ describe("status-upstream-refresh cache TTL (#515)", () => {
     }
     expect(Duration.toMillis(policy.timeToLive(failed, repoAKey))).toBe(300_000);
 
-    // Repo B's origin is a different cache key: it starts from zero instead of
-    // inheriting repo A's poisoned backoff.
     expect(Duration.toMillis(policy.timeToLive(failed, repoBKey))).toBe(30_000);
 
     expect(Duration.toMillis(policy.timeToLive(Exit.succeed("refreshed"), repoAKey))).toBe(15_000);

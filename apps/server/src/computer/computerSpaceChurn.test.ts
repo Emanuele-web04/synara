@@ -70,8 +70,6 @@ function spaceFixture(): {
       };
     return { ok: true, result: { structuredContent: {} } };
   };
-  // Captures may begin with permission/window reads, without a separate probe.
-  // Identify the macOS native host on every reply, just like the real transport.
   const request = vi.fn(async (_endpoint: string, req: Record<string, unknown>) => ({
     ...respond(req),
     hostPlatform: "darwin",
@@ -100,7 +98,6 @@ describe("computer Space churn", () => {
     try {
       await backend.captureScreenshot({ kind: "window", windowId: "cua:10:20" });
       moveOffSpace();
-      // A single refusal naming the pause — never a dispatch, never a retry.
       const refused = await withDesktopDeliveryMode("foreground", () =>
         backend.drag({ x: 50, y: 50 }, { x: 100, y: 60 }, 500, "cua:10:20"),
       ).catch((error) => error);

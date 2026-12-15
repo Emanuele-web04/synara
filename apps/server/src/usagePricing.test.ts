@@ -208,7 +208,6 @@ describe("makeUsagePricingSource", () => {
     await source.load();
     expect(downloads).toBe(1);
 
-    // A new server reads the saved prices instead of downloading again.
     const restarted = makeUsagePricingSource({ stateDir: dir, fetchDocument, now: () => now });
     expect((await restarted.load()).status).toBe("cached");
     expect(downloads).toBe(1);

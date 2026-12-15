@@ -253,9 +253,6 @@ describe.runIf(process.platform === "darwin")("cloneWorktreeDependencies", () =>
     ).toEqual([]);
   });
 
-  // The link scan splits each tree into subtrees for parallel walks; a link must
-  // be found at the top level, inside an expanded store, and deep below it.
-  // These use the real clonefile: fs.cp rewrites relative links as absolute.
   it.each([
     ["at the top level", "absolute-entry.js"],
     ["inside an expanded store directory", ".bun/absolute-entry.js"],

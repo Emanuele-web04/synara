@@ -1,5 +1,3 @@
-// Projection→frozen snapshot→existing product sender→real SQLite D1 boundary proof.
-// All rows and fetches are synthetic/in-process; no provider or external network runs.
 import { mkdtempSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -547,7 +545,6 @@ describe("product-consent host usage", () => {
         .spyOn(AtomicWrite, "writeFileStringAtomically")
         .mockImplementation((input) =>
           Effect.gen(function* () {
-            // Hold the actual atomic writer after the producer's final consent read.
             markWrite();
             yield* Effect.promise(() => held);
             return yield* realWrite(input);

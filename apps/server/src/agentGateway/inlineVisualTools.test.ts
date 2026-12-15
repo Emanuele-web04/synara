@@ -333,8 +333,6 @@ describe("synara_show_visual", () => {
         failAppend.current = false;
         const shown = yield* call({ title: "Kept", html: html("kept") });
         const { visualId } = JSON.parse(text(shown)) as { visualId: string };
-        // An identical retry reuses the id; its failure must not delete the
-        // page the first, successful call already shows.
         failAppend.current = true;
         const retry = yield* call({ title: "Kept", html: html("kept") });
         assert.isTrue(retry.isError);

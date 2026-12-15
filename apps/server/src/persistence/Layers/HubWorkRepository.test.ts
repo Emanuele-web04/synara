@@ -139,7 +139,6 @@ layer("Hub work durable admission", (it) => {
           replay.items.map((item) => item.id),
           [record.id],
         );
-        // A frozen task is never forked by a retry that carries a different plan.
         const changed = yield* Effect.exit(
           submitWork(repository, [{ ...record, fingerprint: "changed" }]),
         );

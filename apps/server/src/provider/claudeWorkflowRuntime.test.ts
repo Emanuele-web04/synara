@@ -17,11 +17,6 @@ import {
   type ClaudeWorkflowAgentAccum,
 } from "./claudeWorkflowRuntime.ts";
 
-// Line shapes mirror a real run's transcript directory
-// (~/.claude/projects/<session>/subagents/workflows/wf_*/): journal.jsonl
-// records {type, key, agentId}; agent-<id>.jsonl is the session-jsonl shape
-// whose assistant lines carry message.model/usage and tool_use blocks plus a
-// top-level `effort` field (sibling of `message`).
 const JOURNAL_STARTED = JSON.stringify({
   type: "started",
   key: "v2:e6b51252c782edf079b5f85ce071ce87afc52b300b3ae35c607f3b0569d47868",
@@ -257,7 +252,6 @@ describe("collectClaudeWorkflowRuntime", () => {
         expect(agent.transcriptSkipped).toBe(true);
         expect(agent.promptPreview).toBeUndefined();
 
-        // A vanished directory degrades to "no change" rather than failing.
         rmSync(dir, { recursive: true, force: true });
         expect(yield* collectClaudeWorkflowRuntime(fileSystem, dir, state)).toBe(false);
       }),

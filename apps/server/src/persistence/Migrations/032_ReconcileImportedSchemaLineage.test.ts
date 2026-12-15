@@ -23,20 +23,12 @@ const projectionProjectsColumnNames = (sql: SqlClient.SqlClient) =>
   `.pipe(Effect.map((rows) => rows.map((row) => row.name)));
 
 layer("032_ReconcileImportedSchemaLineage", (it) => {
-  // Simulates a legacy ~/.synara import where the imported `effect_sql_migrations`
-  // tracker has IDs 17-31 recorded under unrelated Synara names. The 17-31
-  // body never ran, so the columns those migrations would have added are
-  // missing. Without #032, the server crashes on the first SELECT that
-  // references env_mode.
   it.effect("heals an imported Synara DB whose tracker skipped 17-31", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
       yield* runMigrations({ toMigrationInclusive: 16 });
 
-      // Mark IDs 17-31 applied under Synara's old names so the migrator
-      // skips Synara's renumbered 17-23. Names are illustrative; only the
-      // IDs matter to the migrator's "run anything past max(id)" gate.
       const importedMigrationNames: ReadonlyArray<readonly [number, string]> = [
         [17, "ProjectionThreadsArchivedAt"],
         [18, "ProjectionThreadsArchivedAtIndex"],
@@ -61,8 +53,6 @@ layer("032_ReconcileImportedSchemaLineage", (it) => {
         `;
       }
 
-      // Seed a thread row with the Synara-era column set so the data-rewrite
-      // branches in #032 have something to operate on.
       yield* sql`
         INSERT INTO projection_threads (
           thread_id,
@@ -181,21 +171,17 @@ layer("032_ReconcileImportedSchemaLineage", (it) => {
       const afterMessagesColumns = yield* projectionThreadMessagesColumnNames(sql);
       const afterProjectsColumns = yield* projectionProjectsColumnNames(sql);
 
-      // #017 + #018 columns
       assert.include(afterThreadsColumns, "handoff_json");
       assert.include(afterMessagesColumns, "source");
       assert.include(afterMessagesColumns, "skills_json");
       assert.include(afterMessagesColumns, "mentions_json");
 
-      // #019 + the columns from #020-#023
       assert.include(afterThreadsColumns, "env_mode");
       assert.include(afterThreadsColumns, "fork_source_thread_id");
       assert.include(afterThreadsColumns, "associated_worktree_path");
       assert.include(afterThreadsColumns, "associated_worktree_branch");
       assert.include(afterThreadsColumns, "associated_worktree_ref");
 
-      // #024-#031 columns can be skipped by the same max-ID gate and must be
-      // healed before read-model queries touch them on startup.
       assert.include(afterThreadsColumns, "archived_at");
       assert.include(afterThreadsColumns, "parent_thread_id");
       assert.include(afterThreadsColumns, "subagent_agent_id");

@@ -107,10 +107,6 @@ function staleStartingShellSnapshot(): OrchestrationShellSnapshot {
   };
 }
 
-/**
- * Directory fake for reconciliation: it serves per-thread binding reads and
- * fails the test if a tick lists every binding row instead.
- */
 function pointReadBindings(
   bindings: () => ReadonlyArray<{ readonly threadId: ThreadId } & Record<string, unknown>>,
 ) {
@@ -144,8 +140,6 @@ function makePagingLayer(input: {
     drainProviderCommands: Effect.void,
   } satisfies OrchestrationReactorShape;
   const query = fakeProjectionSnapshotQuery({
-    // Keep the old API functional in the Before control: it repeatedly sees
-    // healthy owners instead of failing because the new method is absent.
     listStaleInFlightThreadIds: () => Effect.succeed(input.firstPageIds),
     listStaleInFlightThreadPage: input.page,
     getThreadShellsByIds: (threadIds, options) =>
@@ -559,9 +553,6 @@ describe("ProviderRuntimeReconcilerLive", () => {
       yield* reconciler.reconcileNow;
     }).pipe(Effect.provide(layer), Effect.runPromise);
 
-    // Session repair dispatches first so a partial failure still unsticks the
-    // thread, and `updatedAt` is the dispatch time rather than the terminal
-    // session's original timestamp (which would freeze the staleness clock).
     expect(commands.map((command) => command.type)).toEqual([
       "thread.session.set",
       "thread.activity.append",

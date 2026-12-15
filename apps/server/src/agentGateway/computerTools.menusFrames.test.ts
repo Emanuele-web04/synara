@@ -58,8 +58,6 @@ async function setup(
   const manager = new ComputerManager({ backend, actionSettleMs: 0 });
   const tools = makeAgentGatewayComputerTools({
     manager,
-    // These tests exercise menu execution; the never-raise gate has explicit
-    // refusal coverage in computerTools.test.ts.
     resolveForegroundAuthorization: async () => ({ userRequestedVisibleUse: true }),
     ...(authorizeAction ? { authorizeAction } : {}),
   });
@@ -77,7 +75,6 @@ async function setup(
   return { backend, manager, tools, byName, call };
 }
 
-/** A backend that never implemented the optional app/frame/menu methods. */
 function withoutGapFour(backend: FakeComputerBackend): FakeComputerBackend {
   return new Proxy(backend, {
     get: (target, property, receiver) =>
@@ -137,8 +134,6 @@ describe("computer_list_apps", () => {
         launchPath: "/System/Applications/TextEdit.app",
         windowCount: 1,
       }),
-      // Installed-but-not-running rows survive: "is X installed?" is the tool's
-      // other half, and the driver reports those with pid 0.
       expect.objectContaining({ pid: 0, name: "Chess", running: false, active: false }),
     ]);
     expect(approval).not.toHaveBeenCalled();
@@ -448,7 +443,6 @@ describe("computer_get_cursor_position", () => {
       y: 240,
     });
     expect(approval).not.toHaveBeenCalled();
-    // A read takes no lease: the desktop control path was never entered.
     expect(backend.callsFor("getCursorPosition")).toHaveLength(1);
   });
 
@@ -510,9 +504,6 @@ describe("tool-name registry", () => {
       "computer_set_window_minimized",
       "computer_set_app_visibility",
     ]) {
-      // A served tool that the registry does not own dies two ways: the
-      // denial card cannot route it and the provider permission path treats
-      // it as foreign.
       expect(byName.has(name), `gateway serves ${name}`).toBe(true);
       expect(SYNARA_COMPUTER_TOOL_NAMES).toContain(name);
       expect(canonicalSynaraComputerToolName(`synara_${name}`)).toBe(name);

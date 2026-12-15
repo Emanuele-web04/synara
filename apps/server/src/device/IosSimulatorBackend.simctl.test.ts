@@ -1,9 +1,3 @@
-/**
- * The simctl invocations behind the E2E-oriented backend operations: launch
- * options, environment configuration, and keyboard-layout detection. A stubbed
- * process runner records each command so the exact arguments are asserted
- * without an Xcode.
- */
 import { describe, expect, it } from "vitest";
 
 import type { ProcessRunResult } from "../processRunner.ts";

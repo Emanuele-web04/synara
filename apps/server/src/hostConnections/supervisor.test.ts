@@ -135,7 +135,6 @@ it("waits for trust repair, then recovers from a transient failure even between 
   try {
     await vi.advanceTimersByTimeAsync(59_000);
     expect(connect).toHaveBeenCalledTimes(1);
-    // Trust failures stay parked between slow retries instead of forever.
     await vi.advanceTimersByTimeAsync(1_000);
     expect(connect).toHaveBeenCalledTimes(2);
     desired = false;

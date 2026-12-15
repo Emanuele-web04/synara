@@ -145,7 +145,6 @@ describe("remote pairing through the durable auth control plane", () => {
         );
         const accepted = yield* trust.authorize(scope, peer.deviceJkt);
         expect(accepted?.generation).toBe(1);
-        // A response lost after commit cannot enroll a second key or increment generation.
         expect(yield* control.remotePairing.approve(scope, invite.inviteId, peer.deviceJkt)).toBe(
           true,
         );

@@ -114,8 +114,6 @@ let completionEvaluationGate: {
   readonly started: () => void;
   readonly wait: Promise<void>;
 } | null = null;
-// When set, the orchestration dispatch mock fails on the matching command type so we
-// can exercise the failed-run / advance-after-dispatch paths.
 let failDispatchType: OrchestrationCommand["type"] | null = null;
 let dispatchHook:
   | ((command: OrchestrationCommand) => Effect.Effect<void, OrchestrationCommandInternalError>)
@@ -654,9 +652,6 @@ const testLayer = AutomationServiceLive.pipe(
 );
 type TestServices = Layer.Success<typeof testLayer>;
 
-// Each test builds its own database, settings and service. One layer shared by the whole
-// file let automations, runs and settings left by one test change the next one's result,
-// so the file failed whenever Vitest ran the tests in a different order.
 const layer = (
   name: string,
   body: (it: Pick<Vitest.MethodsNonLive<TestServices>, "effect">) => void,
@@ -939,7 +934,6 @@ layer("AutomationService", (it) => {
           modelSelection: { provider: "claudeAgent", model: "claude-sonnet-5" },
         });
         assert.strictEqual(unstarted.targetThreadId, ownedThreadId);
-        // The actual session wins over a stale stored automation/model selection.
         threadShell = Option.some({
           ...makeThreadShell({ id: ownedThreadId, modelSelection: unstarted.modelSelection }),
           session: {
@@ -1535,9 +1529,6 @@ layer("AutomationService", (it) => {
         1,
       );
 
-      // The observed bug falsely interrupted the manual projection before the
-      // scheduler checked eligibility. This admits dispatch despite a live turn;
-      // the reactor must still queue it (covered by the process integration).
       threadShell = Option.some(
         makeThreadShell({
           id: dedicatedThreadId,
@@ -1552,7 +1543,6 @@ layer("AutomationService", (it) => {
       const second = retried.find((entry) => entry.run.id === deferred.run.id)!;
       assert.exists(second, "The deferred dedicated automation must be dispatched.");
 
-      // The second run continues the claimed thread instead of opening a new one.
       assert.strictEqual(second.run.threadId, dedicatedThreadId);
       assert.strictEqual(second.run.threadCreateCommandId, null);
       assert.strictEqual(
@@ -1685,8 +1675,6 @@ layer("AutomationService", (it) => {
       assert.strictEqual(updated.providerOptions, undefined);
       assert.ok(!JSON.stringify(updated).includes("must-not-persist"));
 
-      // Simulate a historical row written before definition sanitization. Public
-      // reads and run-time publication must still keep it out of API payloads.
       const repository = yield* AutomationRepository;
       yield* repository.saveDefinition({
         definition: {
@@ -2044,8 +2032,6 @@ layer("AutomationService", (it) => {
       const targetThreadId = ThreadId.makeUnsafe("local-heartbeat-ack-thread");
       threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
 
-      // A heartbeat reuses its target thread, but that thread can itself be on the local
-      // checkout, so `worktreeMode: "local"` must still require the acknowledgement.
       const error = yield* service
         .create({
           ...createInput("local"),
@@ -2219,7 +2205,6 @@ layer("AutomationService", (it) => {
       );
       assert.deepStrictEqual(stored?.watchGateState?.value, { status: "503", body: "abc" });
       assert.strictEqual(stored?.watchGateState?.wakesOnDay, 1);
-      // Archived, so later scheduler passes in this shared database never see it.
       yield* service.delete({ id: automationId });
     }),
   );
@@ -2443,7 +2428,6 @@ layer("AutomationService", (it) => {
       const deferred = (yield* tick("2026-06-16T10:10:00.000Z"))[0]?.run;
       assert.isNotNull(deferred?.deferredUntil ?? null);
 
-      // Still busy past the 10-minute window: the change waits instead of being dropped.
       status = "502";
       yield* tick("2026-06-16T10:25:00.000Z");
       const after = Option.getOrUndefined(yield* repository.getRunById({ id: deferred!.id }));
@@ -2911,8 +2895,6 @@ layer("AutomationService", (it) => {
         "waiting-for-approval",
       );
 
-      // An unrelated newer turn becomes the thread's latest and approvals clear. The run
-      // no longer owns the latest turn, so it must NOT be resumed back to running.
       threadShell = Option.some(
         makeThreadShell({
           id: targetThreadId,
@@ -2947,8 +2929,6 @@ layer("AutomationService", (it) => {
       const { run } = yield* service.runNow({ automationId: created.id });
       assert.isNotNull(run.messageId);
 
-      // The run's own turn started but never settled — the provider session was
-      // taken over by a manual user turn before this turn reached a terminal state.
       yield* projectionTurns.upsertByTurnId({
         threadId: targetThreadId,
         turnId: automationTurnId,
@@ -3010,8 +2990,6 @@ layer("AutomationService", (it) => {
       const { run } = yield* service.runNow({ automationId: created.id });
       assert.isNotNull(run.messageId);
 
-      // The run's turn is queued behind an older, still-running user turn. The
-      // older turn owning the thread is normal queueing, not supersession.
       yield* projectionTurns.upsertByTurnId({
         threadId: targetThreadId,
         turnId: automationTurnId,
@@ -3065,8 +3043,6 @@ layer("AutomationService", (it) => {
       const first = yield* service.runNow({ automationId: created.id });
       assert.strictEqual(first.run.status, "running");
 
-      // With a run still active, a manual Run now queues one deferred check-in;
-      // further Run now clicks (e.g. repeated project saves) must reuse it.
       const second = yield* service.runNow({ automationId: created.id });
       assert.strictEqual(second.run.status, "pending");
       assert.isNotNull(second.run.deferredUntil);
@@ -3798,7 +3774,6 @@ layer("AutomationService", (it) => {
 
       assert.strictEqual(updated.mode, "standalone");
       assert.deepStrictEqual(updated.completionPolicy, aiCompletionPolicy("the PR is merged"));
-      // An untouched policy must not bump the version, or in-flight runs go stale for nothing.
       assert.strictEqual(updated.completionPolicyVersion, created.completionPolicyVersion);
     }),
   );
@@ -3855,8 +3830,6 @@ layer("AutomationService", (it) => {
       });
       const updatedDefinition = listed.definitions.find((entry) => entry.id === created.id);
       const updatedRun = listed.runs.find((entry) => entry.id === run.id);
-      // The hung check times out without retrying, the failure is visible, and the
-      // heartbeat stays enabled rather than being silently stopped.
       assert.strictEqual(updatedDefinition?.enabled, true);
       assert.strictEqual(updatedRun?.result?.completionEvaluation?.stopMatched, false);
       assert.include((updatedRun?.result?.summary ?? "").toLowerCase(), "timed out");
@@ -3904,8 +3877,6 @@ layer("AutomationService", (it) => {
         id: created.id,
         completionPolicy: { type: "none" },
       });
-      // When the 30s timeout fires it must record the stale-check result, not a live
-      // "timed out" warning for a policy the user already removed.
       yield* TestClock.adjust(Duration.seconds(31));
 
       const listed = yield* waitForAutomationList({
@@ -6037,8 +6008,6 @@ layer("AutomationService", (it) => {
           assistantMessageId: null,
         }) as unknown as OrchestrationThreadShell["latestTurn"];
 
-      // The latest turn completed inside the cooldown window, but it belongs to this
-      // automation's own finished run, so the next run must dispatch immediately.
       threadShell = Option.some(
         makeThreadShell({
           id: targetThreadId,
@@ -6746,9 +6715,6 @@ layer("AutomationService", (it) => {
           now: scheduledFor,
         });
 
-        // Simulate a prior process that created the scheduled run, then crashed before it
-        // advanced the schedule or counted the iteration. Recovery marked the orphaned run
-        // interrupted; nextRunAt and iterationCount were never updated.
         const crashed = yield* repository.createRun({
           id: AutomationRunId.makeUnsafe("run-crashed"),
           automationId,

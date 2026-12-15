@@ -21,7 +21,6 @@ function node(partial: Partial<DeviceUiNode> & { readonly role: string }): Devic
   };
 }
 
-/** The real Settings > Developer screen, measured on an iPhone 17 Pro. */
 const DARK_APPEARANCE = node({
   role: "CheckBox",
   subrole: "Switch",
@@ -56,7 +55,6 @@ describe("resolving a label to an element", () => {
   });
 
   it("prefers an exact label over a longer one that merely contains it", () => {
-    // "Developer" must not be ambiguous just because "Developer Mode" exists.
     const screen = node({
       role: "Application",
       children: [
@@ -139,8 +137,6 @@ describe("reading a tap request", () => {
   it("refuses shapes that are neither, and says which to use", () => {
     expect(() => readTapRequest({})).toThrow(/an element \(identifier or label.* or both x and y/);
     expect(() => readTapRequest({ x: 10 })).toThrow(/both x and y/);
-    // Both forms at once is ambiguous: silently preferring one would make the
-    // other's presence a lie about what got tapped.
     expect(() => readTapRequest({ label: "A", x: 1, y: 2 })).toThrow(/not both/);
   });
 });
@@ -176,8 +172,6 @@ describe("planning a scroll step", () => {
   });
 
   it("treats a row under the status bar as needing a scroll, not as visible", () => {
-    // On screen by coordinates, untappable in practice: the band exists so a
-    // target does not end up beneath the status bar or home indicator.
     const underStatusBar = node({ role: "Button", frame: { x: 0, y: 10, width: 402, height: 30 } });
     expect(planScrollStep(underStatusBar, screen)).not.toBeNull();
   });

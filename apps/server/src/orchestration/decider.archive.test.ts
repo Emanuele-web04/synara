@@ -195,7 +195,6 @@ describe("decider thread archive cascade", () => {
             parentThreadId: PARENT_THREAD_ID,
             archivedAt: NOW,
           }),
-          // Never archived alongside the parent, so restore leaves it untouched.
           makeThread({ id: GRANDCHILD_THREAD_ID, parentThreadId: CHILD_THREAD_ID }),
         ]),
       }),
@@ -268,7 +267,6 @@ describe("decider thread archive cascade", () => {
           makeCreatedThread("created-pinned", { isPinned: true }),
           makeCreatedThread("created-snoozed", { snoozedUntil: "2026-07-26T09:00:00.000Z" }),
           makeCreatedThread("created-running", { latestTurn: makeLatestTurn("running") }),
-          // Never ran a turn: a Kanban draft waiting on the board.
           makeCreatedThread("created-kanban-draft", { latestTurn: null }),
           makeCreatedThread("created-approval", { hasPendingApprovals: true }),
           makeCreatedThread("created-cache-review", {

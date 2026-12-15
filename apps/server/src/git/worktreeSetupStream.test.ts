@@ -47,8 +47,6 @@ describe("makeDetachedWorktreeSetupStream", () => {
         { kind: "phase_started", progressId: "progress-1", phase: "copy-changes" },
         { kind: "completed", progressId: "progress-1", result },
       ]);
-      // The stream ended without waiting for the refresh, which began only after
-      // the creation finished and is still blocked.
       yield* Deferred.await(refreshStarted);
       expect(log).toEqual(["create:done", "refresh:start"]);
       expect(yield* Deferred.isDone(refreshFinished)).toBe(false);

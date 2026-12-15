@@ -661,7 +661,6 @@ describe("Antigravity ACP adapter", () => {
             })
             .pipe(Effect.forkChild);
           const request = yield* Deferred.await(opened);
-          // Keep the event subscriber paused so request.resolved cannot publish until Stop starts.
           filling = true;
           for (let index = 0; index <= PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY; index++) {
             fake.emit(assistantText("pending output"));
@@ -1111,7 +1110,6 @@ describe("Antigravity ACP adapter", () => {
     const commands: unknown[] = [];
     const spawner = ChildProcessSpawner.make((command) => {
       commands.push(command);
-      // Stop at the real spawn boundary: this test verifies argv without launching agy.
       return Effect.fail(
         PlatformError.badArgument({
           module: "ChildProcess",
@@ -1619,7 +1617,6 @@ describe("Antigravity ACP adapter", () => {
       );
       expect(JSON.stringify(data).length).toBeLessThan(4_000);
     } finally {
-      // Only the directory mkdtemp created above, never a fallback path.
       if (dir.startsWith(join(tmpdir(), "synara-agy-edit-"))) {
         rmSync(dir, { recursive: true, force: true });
       }

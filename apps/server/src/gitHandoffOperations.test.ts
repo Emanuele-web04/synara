@@ -84,9 +84,6 @@ layer("Git handoff operation recovery", (it) => {
       }),
   );
 
-  // The SQL guards are the authoritative enforcement of the handoff state machine. Drive
-  // every helper from every phase so a guard that drifts from the declared table fails here
-  // instead of rerunning Git or replaying a stale result.
   it.effect("moves a handoff only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
