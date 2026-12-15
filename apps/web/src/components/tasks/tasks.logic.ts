@@ -393,7 +393,8 @@ const SECTION_LABEL_KEYS: Record<TaskSectionKey, string> = {
 
 const SECTION_ORDER: readonly TaskSectionKey[] = ["needs", "running", "todo"];
 
-function compareOpenRows(left: TaskRowModel, right: TaskRowModel): number {
+/** Open to-dos' order within a group: priority, then the soonest due day, then oldest first. */
+export function compareOpenRows(left: TaskRowModel, right: TaskRowModel): number {
   const byPriority = PRIORITY_RANK[right.todo.priority] - PRIORITY_RANK[left.todo.priority];
   if (byPriority !== 0) return byPriority;
   const leftDue = left.todo.dueDate;
@@ -485,6 +486,12 @@ export function resolveDuePreset(preset: DuePreset, now: Date): TodoDueDate {
   return toLocalDueDate(addDays(now, daysUntilMonday));
 }
 
+/** Whole local days from today to the due day: 0 today, 1 tomorrow, -1 yesterday. */
+export function dueDayDiff(dueDate: TodoDueDate, now: Date): number {
+  const today = parseLocalDueDate(toLocalDueDate(now));
+  return Math.round((parseLocalDueDate(dueDate).getTime() - today.getTime()) / 86_400_000);
+}
+
 export function formatDueLabel(
   dueDate: TodoDueDate,
   now: Date,
@@ -493,7 +500,7 @@ export function formatDueLabel(
 ): { label: string; overdue: boolean; isToday: boolean } {
   const today = parseLocalDueDate(toLocalDueDate(now));
   const due = parseLocalDueDate(dueDate);
-  const dayDiff = Math.round((due.getTime() - today.getTime()) / 86_400_000);
+  const dayDiff = dueDayDiff(dueDate, now);
   if (dayDiff === 0) return { label: translate("workspace:today"), overdue: false, isToday: true };
   if (dayDiff === 1)
     return { label: translate("workspace:tomorrow"), overdue: false, isToday: false };

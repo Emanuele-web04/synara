@@ -92,12 +92,14 @@ export function getSubmitShortcutKeyShortcuts(): string {
   return isMacNavigatorPlatform() ? "Meta+Enter" : "Control+Enter";
 }
 
+/** The same chord as people read it: ⌘↵, or Ctrl ↵. */
+export function getSubmitShortcutLabel(): string {
+  return isMacNavigatorPlatform() ? "⌘↵" : "Ctrl ↵";
+}
+
 function SubmitShortcutKbd({ className }: { className?: string }) {
   return (
-    <ShortcutKbd
-      shortcutLabel={isMacNavigatorPlatform() ? "⌘↵" : "Ctrl ↵"}
-      {...(className ? { className } : {})}
-    />
+    <ShortcutKbd shortcutLabel={getSubmitShortcutLabel()} {...(className ? { className } : {})} />
   );
 }
 

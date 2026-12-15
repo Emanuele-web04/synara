@@ -5,7 +5,7 @@
 // Layer: Tasks UI component
 // Exports: useTaskSelection, TaskCardSurface, TaskSelection
 
-import type { TodoDueDate, TodoId } from "@synara/contracts";
+import type { TodoCreateInput, TodoId } from "@synara/contracts";
 import { useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -43,7 +43,8 @@ export function useTaskSelection(
     addTask: (
       title: string,
       { open, onError }: { open: boolean; onError: () => void },
-      defaults: { dueDate?: TodoDueDate } = {},
+      /** What the new to-do starts with, e.g. the list's filters or today's date. */
+      defaults: Partial<Pick<TodoCreateInput, "dueDate" | "projectId" | "priority">> = {},
     ) => {
       const id = newTodoId();
       createTodo(
