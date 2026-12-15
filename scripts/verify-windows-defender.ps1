@@ -154,9 +154,15 @@ try {
     if (@($preferences.ExclusionPath + $preferences.ExclusionExtension + $preferences.ExclusionProcess | Where-Object { $_ }).Count -gt 0) {
         throw 'Defender exclusions remain on the qualification runner.'
     }
-    $platform = Get-ChildItem "$env:ProgramData/Microsoft/Windows Defender/Platform" -Directory |
-        Sort-Object Name -Descending | Select-Object -First 1
-    $scanner = if ($platform) { Join-Path $platform.FullName 'MpCmdRun.exe' } else { "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" }
+    # Defender updates can leave Temp and incomplete version directories alongside the installed scanner.
+    $scanner = Get-ChildItem "$env:ProgramData/Microsoft/Windows Defender/Platform" -Directory |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+(-\d+)?$' } |
+        Sort-Object { [version]($_.Name.Split('-')[0]) } -Descending |
+        ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+    if (-not $scanner) { $scanner = "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" }
+    if (-not (Test-Path -LiteralPath $scanner -PathType Leaf)) { throw 'Defender scanner not found.' }
     $connection = @(& $scanner -ValidateMapsConnection 2>&1)
     $connectionExit = $LASTEXITCODE
     $connection | Tee-Object "$evidence/maps-connection.txt" | Write-Host

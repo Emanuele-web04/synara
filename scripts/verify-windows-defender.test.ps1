@@ -4,12 +4,13 @@ $ErrorActionPreference = 'Stop'
 $GuardPath = (Resolve-Path -LiteralPath $GuardPath).Path
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ('synara-defender-test-' + [guid]::NewGuid())
 $originalEnvironment = @{}
-foreach ($name in @('GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT', 'ProgramData')) {
+foreach ($name in @('GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT', 'ProgramData', 'ProgramFiles')) {
     $originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $failures = @()
 $cases = @(
-    @{ name = 'cloud-enabled clean scan'; fault = ''; error = $null; scans = 1 },
+    @{ name = 'no installed scanner blocks qualification'; fault = 'no-scanner'; error = 'Defender scanner not found'; scans = 0 },
+    @{ name = 'cloud-enabled clean scan ignores Temp and incomplete platforms'; fault = ''; error = $null; scans = 1 },
     @{ name = 'transient default update failure recovers'; fault = 'update-transient'; error = $null; scans = 1; updateSource = 'default'; updateFailures = 2 },
     @{ name = 'exhausted default updates recover through direct MMPC'; fault = 'update-fallback'; error = $null; scans = 1; updateSource = 'default'; updateFailures = 3; expectedMmpcCalls = 1 },
     @{ name = 'direct fallback recovers while status RPC is unavailable'; fault = 'update-rpc-transition'; error = $null; scans = 1; updateSource = 'default'; updateFailures = 3; expectedMmpcCalls = 1 },
@@ -39,7 +40,10 @@ try {
     $env:GITHUB_ACTIONS = 'true'
     $env:RUNNER_ENVIRONMENT = 'github-hosted'
     $env:ProgramData = $root
-    New-Item -ItemType Directory -Path "$root/Microsoft/Windows Defender/Platform/test" -Force | Out-Null
+    $env:ProgramFiles = $root
+    $platformRoot = "$root/Microsoft/Windows Defender/Platform"
+    $installed = New-Item -ItemType Directory -Path "$platformRoot/4.18.26110.10-0" -Force
+    New-Item -ItemType Directory -Path "$platformRoot/Temp", "$platformRoot/4.18.26111.1-0" | Out-Null
     $mockScanner = "$root/MpCmdRun.ps1"
     @'
 param([switch]$ValidateMapsConnection, [switch]$CheckExclusion, [switch]$Scan, [int]$ScanType, [string]$Path, [string]$File)
@@ -148,7 +152,7 @@ throw 'Unexpected scanner command.'
                     }
                 }
                 function Join-Path($Path, $ChildPath) {
-                    if ($ChildPath -eq 'MpCmdRun.exe') { return $mockScanner }
+                    if ($ChildPath -eq 'MpCmdRun.exe' -and $Path -eq $installed.FullName -and $state.fault -ne 'no-scanner') { return $mockScanner }
                     Microsoft.PowerShell.Management\Join-Path @PSBoundParameters
                 }
                 if ($case.fault -eq 'update-error-evidence') {
