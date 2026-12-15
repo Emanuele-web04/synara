@@ -1,5 +1,5 @@
 // FILE: useDesktopNotchIsland.ts
-// Purpose: The notch island toggle (macOS, Synara Beta) and where it may appear.
+// Purpose: The notch island toggle (macOS) and where it may appear.
 // Layer: Web hook over the desktop bridge
 // Depends on: desktopBridge.notchIsland (absent in plain browsers and older desktop builds),
 //             the account's billing status for Synara Alto.

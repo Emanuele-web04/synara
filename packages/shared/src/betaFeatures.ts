@@ -68,9 +68,9 @@ export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
 export const MATES_BETA_FEATURE = "mates";
 
 /**
- * Notch island (Beta only, macOS): agent status at the MacBook notch (or a
+ * Notch island (all builds, macOS): agent status at the MacBook notch (or a
  * top-center pill on other displays), drawn by the AppSnap helper's
- * `--island` mode. Desktop main is the gate.
+ * `--island` mode. Desktop main is the gate; the island itself needs Synara Alto.
  */
 export const NOTCH_ISLAND_BETA_FEATURE = "notch-island";
 
@@ -101,7 +101,7 @@ export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
  */
 export const QUICK_CHAT_BETA_FEATURE = "quick-chat";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [NOTCH_ISLAND_BETA_FEATURE];
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
 
 /**
  * Whether a listed pre-release feature is on for this host. Only the Stable

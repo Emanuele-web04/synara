@@ -1,5 +1,5 @@
 // FILE: notchIsland.ts
-// Purpose: Notch island (macOS, Beta) — the persisted on/off preference, the
+// Purpose: Notch island (macOS) — the persisted on/off preference, the
 //          host for the AppSnap helper's long-running `--island` mode, and the
 //          controller that keeps the helper running exactly while the island
 //          is supported and on.
@@ -41,7 +41,7 @@ export interface PersistedNotchIslandPreference {
   readonly enabled: boolean;
 }
 
-/** On by default: the island only exists where the Beta gate already allows it. */
+/** On by default; Settings → Notifications turns it off. */
 const DEFAULT_PREFERENCE: PersistedNotchIslandPreference = { version: 1, enabled: true };
 
 export function parseNotchIslandPreference(value: unknown): PersistedNotchIslandPreference | null {
@@ -431,9 +431,9 @@ export interface NotchIslandController {
 }
 
 /**
- * `supported` is the authoritative gate (macOS and the Beta feature list).
- * When it is false the preference file is never read or written and the
- * helper never starts, so a Stable build leaves Beta's saved choice inert.
+ * `supported` is the authoritative gate (macOS and the feature list). When it
+ * is false the preference file is never read or written and the helper never
+ * starts.
  */
 export function createNotchIslandController(input: {
   readonly supported: boolean;

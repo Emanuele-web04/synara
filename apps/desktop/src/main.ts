@@ -6644,10 +6644,10 @@ function getKeepAwakeController(): KeepAwakeController {
 let notchIslandController: NotchIslandController | undefined;
 const notchIslandSnapshotSenders = new WeakSet<Electron.WebContents>();
 
-/** Created on first use after `app` is ready; only macOS Beta builds ever start the helper. */
 /** The notch island's mini chat window, while one is open. */
 let miniChatWindow: BrowserWindow | null = null;
 
+/** Created on first use after `app` is ready; only macOS ever starts the helper. */
 function getNotchIslandController(): NotchIslandController {
   notchIslandController ??= createNotchIslandController({
     supported:

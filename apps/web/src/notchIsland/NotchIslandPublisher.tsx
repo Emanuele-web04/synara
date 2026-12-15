@@ -1,7 +1,7 @@
 // FILE: NotchIslandPublisher.tsx
 // Purpose: Keep the desktop notch island in step with the chats the Inbox shows.
 // Layer: Global runtime component (renders nothing)
-// Depends on: desktopBridge.notchIsland (macOS Synara Beta only), the Inbox grouping,
+// Depends on: desktopBridge.notchIsland (macOS only), the Inbox grouping,
 //             Synara Alto access (desktop main keeps the island off without it).
 
 import type { DesktopNotchIslandSnapshot } from "@synara/contracts";
