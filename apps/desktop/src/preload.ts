@@ -28,14 +28,13 @@ const IPC = DESKTOP_IPC_CHANNELS;
 const contextMenuIconWireSender = createContextMenuIconWireSender();
 const notificationIconWireSender = createNotificationIconWireSender();
 const MAX_BROWSER_PREVIEW_CACHE_ENTRIES = 16;
-const browserPreviewCache = new Map<string, { readonly hash: string; readonly url: string }>();
+type PreviewFrame = { readonly hash: string; readonly url: string };
+const browserPreviewCache = new Map<string, { frame: PreviewFrame | undefined }>();
 
 function clearBrowserPreviewCacheForTab(key: string): void {
   const existing = browserPreviewCache.get(key);
-  if (existing) {
-    URL.revokeObjectURL(existing.url);
-    browserPreviewCache.delete(key);
-  }
+  if (existing?.frame) URL.revokeObjectURL(existing.frame.url);
+  browserPreviewCache.delete(key);
 }
 
 function clearBrowserPreviewCacheForThread(threadId: string): void {
@@ -49,22 +48,23 @@ function clearBrowserPreviewCacheForThread(threadId: string): void {
 
 function clearAllBrowserPreviewCache(): void {
   for (const entry of browserPreviewCache.values()) {
-    URL.revokeObjectURL(entry.url);
+    if (entry.frame) URL.revokeObjectURL(entry.frame.url);
   }
   browserPreviewCache.clear();
 }
 
-function setBrowserPreviewCacheEntry(
-  key: string,
-  entry: { readonly hash: string; readonly url: string },
-): void {
-  clearBrowserPreviewCacheForTab(key);
+function beginBrowserPreviewCapture(key: string) {
+  // Reserve a slot even for the first capture. A close, eviction or newer
+  // request invalidates this exact slot while the IPC reply is in flight.
+  const entry = { frame: browserPreviewCache.get(key)?.frame };
+  browserPreviewCache.delete(key);
   while (browserPreviewCache.size >= MAX_BROWSER_PREVIEW_CACHE_ENTRIES) {
     const oldestKey = browserPreviewCache.keys().next();
     if (oldestKey.done) break;
     clearBrowserPreviewCacheForTab(oldestKey.value);
   }
   browserPreviewCache.set(key, entry);
+  return entry;
 }
 
 ipcRenderer.on(IPC.browser.state, (_event, rawState: unknown) => {
@@ -107,11 +107,13 @@ async function captureBrowserPreviewViaIpc(input: {
   readonly tabId: string;
 }): Promise<string | null> {
   const key = `${input.threadId}:${input.tabId}`;
-  const cached = browserPreviewCache.get(key);
+  const entry = beginBrowserPreviewCapture(key);
+  const cached = entry.frame;
   const result = (await ipcRenderer.invoke(IPC.browser.capturePreview, {
     ...input,
     ...(cached ? { lastHash: cached.hash } : {}),
   })) as BrowserPreviewWireResult | string | null;
+  if (browserPreviewCache.get(key) !== entry) return null;
   if (result === null) {
     clearBrowserPreviewCacheForTab(key);
     return null;
@@ -120,17 +122,12 @@ async function captureBrowserPreviewViaIpc(input: {
     return result;
   }
   if (result.kind === "unchanged") {
-    if (cached) {
-      // Refresh LRU position without revoking the active object URL.
-      browserPreviewCache.delete(key);
-      browserPreviewCache.set(key, cached);
-      return cached.url;
-    }
-    return null;
+    return cached?.url ?? null;
   }
   const bytes = new Uint8Array(result.jpeg);
   const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
-  setBrowserPreviewCacheEntry(key, { hash: result.hash, url });
+  if (cached) URL.revokeObjectURL(cached.url);
+  entry.frame = { hash: result.hash, url };
   return url;
 }
 // Live computerPreview.onFrame listeners in this renderer.
