@@ -848,6 +848,53 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it("reuses the live runtime for a guarded steer despite a different runtime mode", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const expectedActiveTurnId = asTurnId("turn-original");
+    harness.setRuntimeSessionTurnState({
+      threadId,
+      status: "running",
+      activeTurnId: expectedActiveTurnId,
+      runtimeMode: "approval-required",
+    });
+    await setHarnessSession(harness, {
+      commandId: "cmd-guarded-steer-mode-session",
+      status: "running",
+      activeTurnId: expectedActiveTurnId,
+      at: now,
+    });
+    harness.startSession.mockClear();
+    harness.stopSession.mockClear();
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("cmd-guarded-steer-mode"),
+        threadId,
+        message: {
+          messageId: asMessageId("message-guarded-steer-mode"),
+          role: "user",
+          text: "Keep going",
+          attachments: [],
+        },
+        dispatchMode: "steer",
+        expectedActiveTurnId,
+        runtimeMode: "full-access",
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdAt: now,
+      }),
+    );
+    await harness.drain();
+    expect(harness.steerTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId }),
+      expect.objectContaining({ expectedTurnId: expectedActiveTurnId }),
+    );
+    expect(harness.startSession).not.toHaveBeenCalled();
+    expect(harness.stopSession).not.toHaveBeenCalled();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
   it("never interrupts the live turn for an ordinary queue follow-up", async () => {
     // Declared policy (agentGateway/followUpDispatchPolicy.ts): queue runs
     // after the live turn; only steer may interrupt. A steer on the same

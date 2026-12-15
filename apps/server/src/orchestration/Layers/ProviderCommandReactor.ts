@@ -4145,6 +4145,22 @@ const make = Effect.gen(function* () {
         : undefined);
     // An Antigravity steer owns the existing process and model until the active turn settles.
     const antigravitySteer = input.antigravitySteeringSession;
+    const guardedSteerSession =
+      input.expectedActiveTurnId !== undefined
+        ? yield* resolveLiveProviderSession(input.threadId)
+        : undefined;
+    if (
+      input.expectedActiveTurnId !== undefined &&
+      (guardedSteerSession?.status !== "running" ||
+        guardedSteerSession.activeTurnId !== input.expectedActiveTurnId)
+    ) {
+      return yield* new ProviderAdapterValidationError({
+        provider: selectedProvider,
+        operation: "turn/steer.stale",
+        issue: STEER_TARGET_TURN_NOT_RUNNING,
+      });
+    }
+    const existingSteerSession = guardedSteerSession ?? antigravitySteer;
     const {
       activeSessionBeforeEnsure,
       activeSession,
@@ -4153,10 +4169,10 @@ const make = Effect.gen(function* () {
       nativeSessionRestarted,
       computerControlRestartDeferred,
       forkComputerControl,
-    } = antigravitySteer
+    } = existingSteerSession
       ? {
-          activeSessionBeforeEnsure: antigravitySteer,
-          activeSession: antigravitySteer,
+          activeSessionBeforeEnsure: existingSteerSession,
+          activeSession: existingSteerSession,
           nativeResumeSucceeded: false,
           nativeResumeFailed: false,
           nativeSessionRestarted: false,
@@ -4277,7 +4293,7 @@ const make = Effect.gen(function* () {
         return;
       }
     }
-    if (sessionModelSelection !== undefined) {
+    if (sessionModelSelection !== undefined && guardedSteerSession === undefined) {
       threadSessionModelSelections.set(input.threadId, sessionModelSelection);
     }
     if (input.dispatchMode !== "steer" && computerControlRestartDeferred !== true) {
@@ -4636,7 +4652,9 @@ const make = Effect.gen(function* () {
       ...(normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {}),
       ...(turnSkills !== undefined ? { skills: turnSkills } : {}),
       ...(providerMentions !== undefined ? { mentions: providerMentions } : {}),
-      ...(modelForTurn !== undefined && !antigravitySteer ? { modelSelection: modelForTurn } : {}),
+      ...(modelForTurn !== undefined && !existingSteerSession
+        ? { modelSelection: modelForTurn }
+        : {}),
       ...(input.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),
     };
     // Baseline capture may time out, but provider execution must never bypass
@@ -6859,7 +6877,10 @@ const make = Effect.gen(function* () {
           ...(nextQueuedTurn.assistantDeliveryMode !== undefined
             ? { assistantDeliveryMode: nextQueuedTurn.assistantDeliveryMode }
             : {}),
-          dispatchMode: promotion.dispatchMode,
+          // The exact interrupt already targeted the original live turn.
+          // Its follow-up never steers or interrupts a replacement turn.
+          dispatchMode:
+            nextQueuedTurn.expectedActiveTurnId !== undefined ? "queue" : promotion.dispatchMode,
           ...(nextQueuedTurn.dispatchOrigin !== undefined
             ? { dispatchOrigin: nextQueuedTurn.dispatchOrigin }
             : {}),

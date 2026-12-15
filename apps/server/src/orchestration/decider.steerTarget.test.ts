@@ -7,6 +7,7 @@ import {
   TurnId,
   type OrchestrationReadModel,
   type OrchestrationThread,
+  type ProviderReviewTarget,
 } from "@synara/contracts";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
@@ -63,6 +64,7 @@ function decide(input: {
   dispatchMode: "queue" | "steer";
   expectedActiveTurnId?: TurnId;
   liveTurnId?: TurnId | null;
+  reviewTarget?: ProviderReviewTarget;
 }) {
   const readModel: OrchestrationReadModel = {
     snapshotSequence: 1,
@@ -87,6 +89,7 @@ function decide(input: {
         attachments: [],
       },
       dispatchMode: input.dispatchMode,
+      ...(input.reviewTarget ? { reviewTarget: input.reviewTarget } : {}),
       runtimeMode: "full-access",
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(input.expectedActiveTurnId ? { expectedActiveTurnId: input.expectedActiveTurnId } : {}),
@@ -143,6 +146,20 @@ describe("steer target turn", () => {
       expect(error).toMatchObject({ detail: STEER_TARGET_TURN_NOT_RUNNING });
     },
   );
+
+  it("rejects a native review on a guarded steer before recording the message", async () => {
+    const error = await Effect.runPromise(
+      Effect.flip(
+        decide({
+          activeTurnId: RUNNING_TURN,
+          dispatchMode: "steer",
+          expectedActiveTurnId: RUNNING_TURN,
+          reviewTarget: { type: "uncommittedChanges" },
+        }),
+      ),
+    );
+    expect(error).toMatchObject({ commandType: "thread.turn.start" });
+  });
 
   it("starts a new turn for a steer that names no turn, as before", async () => {
     expect(await eventTypes({ activeTurnId: null, dispatchMode: "steer" })).toContain(

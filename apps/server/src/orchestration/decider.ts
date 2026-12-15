@@ -2572,6 +2572,12 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         });
       }
       if (dispatchMode === "steer" && command.expectedActiveTurnId !== undefined) {
+        if (command.reviewTarget !== undefined) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: "A review cannot steer an existing turn.",
+          });
+        }
         const projectedTurnId = isThreadRunning ? targetThread.session?.activeTurnId : undefined;
         // The serialized projection can lag the provider's terminal event.
         const liveTurnId =

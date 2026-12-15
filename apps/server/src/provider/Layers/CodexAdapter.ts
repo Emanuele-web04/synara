@@ -54,7 +54,7 @@ import { CodexAdapter, type CodexAdapterShape } from "../Services/CodexAdapter.t
 import { PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY } from "../Services/ProviderAdapter.ts";
 import {
   CodexAppServerManager,
-  CodexStaleSteerError,
+  CodexSteerRejectedError,
   CodexSessionAuthInvalidatedError,
   parseCodexUserInputQuestions,
   readResumeCursorThreadId,
@@ -2452,7 +2452,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
         return yield* Effect.tryPromise({
           try: () => manager.steerTurn(managerInput, options?.expectedTurnId),
           catch: (cause) =>
-            cause instanceof CodexStaleSteerError
+            cause instanceof CodexSteerRejectedError && options?.expectedTurnId !== undefined
               ? new ProviderAdapterValidationError({
                   provider: PROVIDER,
                   operation: "turn/steer.stale",
