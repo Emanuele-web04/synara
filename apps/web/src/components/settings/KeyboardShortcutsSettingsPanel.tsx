@@ -12,6 +12,7 @@ import type {
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { IconButton } from "~/components/ui/icon-button";
 import { SearchInput } from "~/components/ui/search-input";
@@ -255,7 +256,20 @@ function ShortcutRow({
       )}
     >
       <div className="min-w-0 flex-1 basis-48">
-        <div className={cn(SETTINGS_CARD_ROW_TITLE_CLASS_NAME, "leading-snug")}>{row.label}</div>
+        <div
+          className={cn(
+            SETTINGS_CARD_ROW_TITLE_CLASS_NAME,
+            "inline-flex items-center gap-2 leading-snug",
+          )}
+        >
+          {row.label}
+          {/* Quick chat ships in Stable while still in beta. */}
+          {row.commands.includes("quickChat.toggle") ? (
+            <Badge variant="secondary" size="sm">
+              {t("workspace:beta")}
+            </Badge>
+          ) : null}
+        </div>
         <div className={cn(SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME, "text-ui-sm leading-snug")}>
           {row.description}
         </div>
