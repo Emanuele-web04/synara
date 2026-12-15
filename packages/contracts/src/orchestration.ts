@@ -1733,7 +1733,19 @@ const ThreadRuntimeModeSetCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+export const ThreadInteractionModeSetReason = Schema.Literal("plan-approved");
+export type ThreadInteractionModeSetReason = typeof ThreadInteractionModeSetReason.Type;
+
 const ThreadInteractionModeSetCommand = Schema.Struct({
+  type: Schema.Literal("thread.interaction-mode.set"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  interactionMode: ProviderInteractionMode,
+  reason: Schema.optional(ThreadInteractionModeSetReason),
+  createdAt: IsoDateTime,
+});
+
+const ClientThreadInteractionModeSetCommand = Schema.Struct({
   type: Schema.Literal("thread.interaction-mode.set"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -2083,7 +2095,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadPinnedMessageDoneSetCommand,
   ThreadPinnedMessageLabelSetCommand,
   ThreadRuntimeModeSetCommand,
-  ThreadInteractionModeSetCommand,
+  ClientThreadInteractionModeSetCommand,
   ClientThreadTurnStartCommand,
   ClientThreadTurnResumeCommand,
   ThreadClaudeCacheRespondCommand,
@@ -2643,6 +2655,7 @@ export const ThreadInteractionModeSetPayload = Schema.Struct({
   interactionMode: ProviderInteractionMode.pipe(
     Schema.withDecodingDefault(() => DEFAULT_PROVIDER_INTERACTION_MODE),
   ),
+  reason: Schema.optional(ThreadInteractionModeSetReason),
   updatedAt: IsoDateTime,
 });
 

@@ -19,6 +19,7 @@ export const THREAD_DETAIL_EVENT_TYPES = [
   "thread.conversation-rolled-back",
   "thread.session-set",
   "thread.meta-updated",
+  "thread.interaction-mode-set",
   "thread.pinned-message-added",
   "thread.pinned-message-removed",
   "thread.pinned-message-done-set",

@@ -2387,6 +2387,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           threadId: command.threadId,
           previousInteractionMode: thread.interactionMode,
           interactionMode: command.interactionMode,
+          ...(command.reason !== undefined ? { reason: command.reason } : {}),
           updatedAt: occurredAt,
         },
       };

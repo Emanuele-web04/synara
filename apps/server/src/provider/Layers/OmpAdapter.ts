@@ -115,6 +115,7 @@ import {
   applyOmpAcpInteractionMode,
   applyOmpAcpModelSelection,
   buildOmpProcessEnv,
+  isOmpAcpPlanApproval,
   makeOmpAcpRuntime,
   ompAccountCacheScope,
   parseOmpCliModelList,
@@ -172,9 +173,10 @@ const OMP_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
 const OMP_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
 const OMP_PLAN_MODE_PROMPT_PREFIX = [
   "Synara OMP plan mode is active.",
-  "Do not implement or mutate files in this turn.",
-  "Do not ask follow-up questions or wait for confirmation; if scope is ambiguous, choose a reasonable default and state the assumption in the plan.",
+  "Do not implement or mutate files unless the plan approval prompt of this turn returns an approval; a chat message is not an approval.",
+  "Do not ask follow-up questions; if scope is ambiguous, choose a reasonable default and state the assumption in the plan.",
   "When ready, create the final implementation plan.",
+  "After the approval prompt returns an approval, plan mode has ended: implement the plan at once, without another message from the user.",
 ].join("\n");
 
 function ompAcpTimeoutError(method: string): ProviderAdapterRequestError {
@@ -825,6 +827,7 @@ export function makeOmpAdapter(
                 }
                 const requestId = ApprovalRequestId.makeUnsafe(crypto.randomUUID());
                 const runtimeRequestId = RuntimeRequestId.makeUnsafe(requestId);
+                const requestTurnId = ctx?.activeTurnId;
                 const answers = yield* Deferred.make<ProviderUserInputAnswers>();
                 pendingUserInputs.set(requestId, { answers });
                 yield* offerRuntimeEvent(input.lifecycleGeneration, {
@@ -832,7 +835,7 @@ export function makeOmpAdapter(
                   ...(yield* makeEventStamp()),
                   provider: PROVIDER,
                   threadId: input.threadId,
-                  turnId: ctx?.activeTurnId,
+                  turnId: requestTurnId,
                   requestId: runtimeRequestId,
                   payload: { questions },
                   raw: {
@@ -843,6 +846,16 @@ export function makeOmpAdapter(
                 });
                 const resolved = yield* Deferred.await(answers);
                 pendingUserInputs.delete(requestId);
+                const response = elicitationResponseFromAnswers(params, resolved);
+                const planApproved =
+                  ctx !== undefined &&
+                  requestTurnId !== undefined &&
+                  ctx.activeTurnId === requestTurnId &&
+                  ctx.activeInteractionMode === "plan" &&
+                  isOmpAcpPlanApproval(params, questions, response);
+                if (planApproved) {
+                  ctx.activeInteractionMode = "default";
+                }
                 yield* offerRuntimeEvent(input.lifecycleGeneration, {
                   type: "user-input.resolved",
                   ...(yield* makeEventStamp()),
@@ -850,9 +863,12 @@ export function makeOmpAdapter(
                   threadId: input.threadId,
                   turnId: ctx?.activeTurnId,
                   requestId: runtimeRequestId,
-                  payload: { answers: resolved },
+                  payload: {
+                    answers: resolved,
+                    ...(planApproved ? { planApproved: true } : {}),
+                  },
                 });
-                return elicitationResponseFromAnswers(params, resolved);
+                return response;
               }),
             );
             const startedOption = yield* acp

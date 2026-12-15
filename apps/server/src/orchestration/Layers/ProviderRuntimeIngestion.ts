@@ -3447,6 +3447,21 @@ const make = Effect.gen(function* () {
             createdAt: now,
           });
         }
+        if (
+          event.payload.planApproved === true &&
+          thread.interactionMode === "plan" &&
+          activeTurnId !== null &&
+          rawEventTurnId === activeTurnId
+        ) {
+          yield* orchestrationEngine.dispatch({
+            type: "thread.interaction-mode.set",
+            commandId: providerCommandId(event, "thread-interaction-mode-set", thread.id),
+            threadId: thread.id,
+            interactionMode: "default",
+            reason: "plan-approved",
+            createdAt: now,
+          });
+        }
       }
 
       const toolOutputKey = event.itemId

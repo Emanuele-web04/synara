@@ -519,6 +519,25 @@ it.effect("strips client-sent dispatchOrigin from thread.turn.start commands", (
   }),
 );
 
+it.effect(
+  "accepts a thread.interaction-mode.set reason from the server and strips it for clients",
+  () =>
+    Effect.gen(function* () {
+      const input = {
+        type: "thread.interaction-mode.set",
+        commandId: "cmd-interaction-mode-reason",
+        threadId: "thread-1",
+        interactionMode: "default",
+        reason: "plan-approved",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+      assert.deepStrictEqual(yield* decodeOrchestrationCommand(input), input);
+      const clientCommand = yield* decodeClientOrchestrationCommand(input);
+      assert.strictEqual(clientCommand.type, "thread.interaction-mode.set");
+      assert.strictEqual("reason" in clientCommand, false);
+    }),
+);
+
 it.effect("rejects oversized thread notes payloads", () =>
   Effect.gen(function* () {
     const failed = yield* decodeThreadMetaUpdatedPayload({

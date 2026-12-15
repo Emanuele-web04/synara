@@ -389,6 +389,7 @@ export interface ComposerDraftStoreState {
     threadId: ThreadId,
     interactionMode: ProviderInteractionMode | null | undefined,
   ) => void;
+  leavePlanInteractionMode: (threadId: ThreadId) => void;
   setComputerControlMode: (
     threadId: ThreadId,
     mode: ComposerComputerControlMode,
