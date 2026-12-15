@@ -1167,6 +1167,12 @@ body {
   font-family: var(--font-chat-code-family);
 }
 
+/* The quick chat window paints only its card; the rest of the window stays see-through. */
+:root[data-quick-chat="true"],
+:root[data-quick-chat="true"] body {
+  background: transparent;
+}
+
 html,
 body,
 #root {
@@ -3584,6 +3590,16 @@ diffs-container {
   padding: 0.25rem;
   border: 1px solid var(--composer-tray-border);
   background: var(--composer-tray-tone);
+}
+
+/* Notch island mini chat: a small window, so the row under the composer (access, model)
+   sits tighter against the tray's bottom edge than in the app's full-size chat. */
+[data-mini-chat] [data-chat-composer-status-row] {
+  min-height: 1.5rem;
+  padding-top: 0;
+  padding-bottom: 0;
+  /* Its ghost controls are taller than their glyphs; pull the row into that slack. */
+  margin-block: -0.25rem;
 }
 
 /* Electron: leading inset for sidebar toggle + route nav past the window controls at the

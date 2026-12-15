@@ -409,6 +409,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:alertOnceTheAgentAndAllOfItsBackground",
   },
   {
+    target: "setting-notch-island",
+    section: "notifications",
+    title: "settings:notchIsland",
+    description: "settings:notchIslandAltoDescription",
+  },
+  {
     target: "setting-enable-appsnap",
     section: "appsnap",
     title: "settings:enableAppSnap",

@@ -1181,5 +1181,7 @@
   "delegatedThreadStatus_stopped": "Stopped",
   "delegatedThreadStatus_done": "Done",
   "replyingTo": "Replying to {{name}}",
-  "cancelReply": "Cancel reply"
+  "cancelReply": "Cancel reply",
+  "miniChatDockInNotch": "Dock in notch",
+  "miniChatOpenInApp": "Open in {{app}}"
 }

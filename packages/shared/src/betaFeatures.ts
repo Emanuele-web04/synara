@@ -68,6 +68,13 @@ export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
 export const MATES_BETA_FEATURE = "mates";
 
 /**
+ * Notch island (Beta only, macOS): agent status at the MacBook notch (or a
+ * top-center pill on other displays), drawn by the AppSnap helper's
+ * `--island` mode. Desktop main is the gate.
+ */
+export const NOTCH_ISLAND_BETA_FEATURE = "notch-island";
+
+/**
  * Canvas (Stable and Beta): the design canvas destination, its chat cards and side pane, the
  * `canvas.*` RPCs, the `synara_*canvas*` agent tools and the per-turn canvas context. Not a
  * flavor gate: the server unlocks it per signed-in account with Synara Pro (see
@@ -85,7 +92,16 @@ export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
  */
 export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+/**
+ * Quick chat (Stable and pre-release, macOS): the floating prompt window the
+ * `quickChat.toggle` global shortcut opens from any app, and the mini chat window it
+ * turns into. Not listed below and tied to no plan. The desktop main process is the
+ * gate: it is the only place a global shortcut can be registered or either window
+ * created (see `@synara/shared/quickChat`).
+ */
+export const QUICK_CHAT_BETA_FEATURE = "quick-chat";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [NOTCH_ISLAND_BETA_FEATURE];
 
 /**
  * Whether a listed pre-release feature is on for this host. Only the Stable

@@ -6,6 +6,7 @@ import type {
   DesktopBridge,
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
+  DesktopNotchIslandChatCommand,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
 } from "@synara/contracts";
@@ -365,6 +366,23 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     setRemoteAccessAllowed: (allowed) =>
       ipcRenderer.invoke(IPC.keepAwake.setRemoteAccessAllowed, allowed),
   },
+  notchIsland: {
+    getState: () => ipcRenderer.invoke(IPC.notchIsland.getState),
+    setEnabled: (enabled) => ipcRenderer.invoke(IPC.notchIsland.setEnabled, enabled),
+    setEntitled: (entitled) => ipcRenderer.invoke(IPC.notchIsland.setEntitled, entitled),
+    publishSnapshot: (snapshot) => ipcRenderer.send(IPC.notchIsland.publishSnapshot, snapshot),
+    publishChat: (chat) => ipcRenderer.send(IPC.notchIsland.publishChat, chat),
+    onChatCommand: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, command: unknown) => {
+        if (typeof command !== "object" || command === null) return;
+        listener(command as DesktopNotchIslandChatCommand);
+      };
+      ipcRenderer.on(IPC.notchIsland.chatCommand, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.notchIsland.chatCommand, wrappedListener);
+      };
+    },
+  },
   computerPreview: {
     onFrame: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
@@ -422,6 +440,31 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   setMenuShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.setMenuShortcuts, shortcuts),
   setAttentionBadgeCount: (count) => ipcRenderer.send(IPC.setAttentionBadgeCount, count),
+  miniChat: {
+    onOpen: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, threadId: unknown) => {
+        if (typeof threadId === "string" && threadId.length > 0) listener(threadId);
+      };
+      ipcRenderer.on(IPC.miniChat.open, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.miniChat.open, wrappedListener);
+      };
+    },
+    dockChat: (threadId) => ipcRenderer.send(IPC.miniChat.dockChat, threadId),
+    openThreadInApp: (threadId) => ipcRenderer.send(IPC.miniChat.openThreadInApp, threadId),
+  },
+  quickChat: {
+    setShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.quickChat.setShortcuts, shortcuts),
+    hide: () => ipcRenderer.invoke(IPC.quickChat.hide),
+    openThread: (threadId) => ipcRenderer.invoke(IPC.quickChat.openThread, threadId),
+    onShown: (listener) => {
+      const wrappedListener = () => listener();
+      ipcRenderer.on(IPC.quickChat.shown, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.quickChat.shown, wrappedListener);
+      };
+    },
+  },
   onQuitConfirmationRequest: (listener) =>
     subscribeQuitConfirmation(IPC.quitConfirmationRequest, listener),
   replyQuitConfirmation: (response) => {
