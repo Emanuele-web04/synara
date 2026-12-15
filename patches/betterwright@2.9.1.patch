@@ -124,8 +124,7 @@ diff --git a/types/common.d.ts b/types/common.d.ts
 index 5a8df2d..8196c97 100644
 --- a/types/common.d.ts
 +++ b/types/common.d.ts
-@@ -65,6 +65,8 @@ export interface SuccessfulRunResult<T = unknown> extends ResultEnvelopeBase {
- 
+@@ -66,5 +66,7 @@ export interface SuccessfulRunResult<T = unknown> extends ResultEnvelopeBase {
  export interface FailedRunResult extends ResultEnvelopeBase {
    ok: false;
 +  /** Trusted worker receipt: the snippet settled without requiring worker restart. */
