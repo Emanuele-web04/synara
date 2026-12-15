@@ -2620,6 +2620,19 @@ async function openHandoffMenu() {
   await expect.element(page.getByText("Continue in a new thread")).toBeVisible();
 }
 
+// An empty server thread first mounts a transcript composer while its detail
+// loads. The empty landing mounts a different editor. Retain the actual pane
+// editors only after that switch so these tests measure the close operation.
+async function waitForSplitComposers(panes: number, emptyLandings: number) {
+  await vi.waitFor(() => {
+    expect(document.querySelectorAll('[contenteditable="true"]')).toHaveLength(panes);
+    expect(document.querySelectorAll('[data-testid="empty-landing-heading"]')).toHaveLength(
+      emptyLandings,
+    );
+  });
+  await waitForLayout();
+}
+
 // Passing a DOM node to userEvent generates a selector that can include the
 // enclosing pane's transient "Loading" text. Resolve the scoped editor among
 // the mounted composers instead, without assuming a particular split order.
@@ -3951,10 +3964,7 @@ describe("ChatView transcript geometry (full app)", () => {
           params: { threadId: THREAD_ID },
           search: () => ({ splitViewId }),
         });
-        await vi.waitFor(() =>
-          expect(document.querySelectorAll('[contenteditable="true"]')).toHaveLength(2),
-        );
-        await waitForLayout();
+        await waitForSplitComposers(2, 1);
         const split = useSplitViewStore.getState().splitViewsById[splitViewId]!;
         const editorForThread = (threadId: ThreadId) => {
           const scope = splitViewPaneScopeId(
@@ -4027,10 +4037,7 @@ describe("ChatView transcript geometry (full app)", () => {
         params: { threadId: THREAD_ID },
         search: () => ({ splitViewId }),
       });
-      await vi.waitFor(() =>
-        expect(document.querySelectorAll('[contenteditable="true"]').length).toBe(2),
-      );
-      await waitForLayout();
+      await waitForSplitComposers(2, 1);
       const split = useSplitViewStore.getState().splitViewsById[splitViewId]!;
       if (
         split.root.kind !== "split" ||
@@ -4110,10 +4117,7 @@ describe("ChatView transcript geometry (full app)", () => {
           params: { threadId: THREAD_ID },
           search: () => ({ splitViewId }),
         });
-        await vi.waitFor(() =>
-          expect(document.querySelectorAll('[contenteditable="true"]')).toHaveLength(3),
-        );
-        await waitForLayout();
+        await waitForSplitComposers(3, 2);
         const readySplit = useSplitViewStore.getState().splitViewsById[splitViewId]!;
         const editorForThread = (threadId: ThreadId) => {
           const scope = splitViewPaneScopeId(
@@ -4207,10 +4211,7 @@ describe("ChatView transcript geometry (full app)", () => {
           params: { threadId: THREAD_ID },
           search: () => ({ splitViewId }),
         });
-        await vi.waitFor(() =>
-          expect(document.querySelectorAll('[contenteditable="true"]')).toHaveLength(panes),
-        );
-        await waitForLayout();
+        await waitForSplitComposers(panes, panes === 3 ? 2 : 0);
         const readySplit = useSplitViewStore.getState().splitViewsById[splitViewId]!;
         const targetThreadId = closing === "source" ? thirdId : THREAD_ID;
         const editorForThread = (threadId: ThreadId) => {
