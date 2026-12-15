@@ -1114,7 +1114,7 @@
   "artifactUpdate": "Update public page",
   "artifactRevoke": "Revoke link",
   "artifactComment": "Comment on an element",
-  "artifactPick": "Select an element to comment on",
+  "artifactPick": "Select one or more elements to comment on",
   "artifactCommentHint": "What would you like to change?",
   "artifactCommentLimit": "Remove a comment from the composer before adding another.",
   "artifactAdd": "Add to chat",
