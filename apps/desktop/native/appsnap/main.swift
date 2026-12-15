@@ -54,6 +54,8 @@ do {
         }
 
         withExtendedLifetime((coordinator, gestureSource, requestListener, parentProcessMonitor)) {
+            // Capture feedback owns AppKit windows. Pump WindowServer events
+            // for the lifetime of the watcher, including between captures.
             NSApplication.shared.run()
         }
     case .shield:
@@ -92,6 +94,8 @@ do {
         let parentProcessMonitor = ParentProcessMonitor()
         parentProcessMonitor.start(onParentExit: tap.stop)
 
+        // The host sends SIGTERM for ordinary preview retirement. Keep the
+        // event loop alive until ScreenCaptureKit finishes stopping the stream.
         signal(SIGTERM, SIG_IGN)
         let terminationSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         terminationSource.setEventHandler { tap.stop() }
@@ -112,6 +116,8 @@ do {
         }
         monitor.start()
 
+        // The parent arms the monitor only while a driver generation is live;
+        // EOF disarms as a fail-safe.
         let commandListener = EscapeCommandListener(emitter: emitter) { armed in
             monitor.setArmed(armed)
         }
@@ -167,6 +173,7 @@ do {
             return (coach, parentProcessMonitor)
         }
 
+        // The parent closes the guide by writing a `close` line to stdin.
         FileHandle.standardInput.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {

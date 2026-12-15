@@ -22,6 +22,7 @@ export interface SourceInspection {
   literals: LocalizationDiagnostic[];
 }
 
+// These are product/protocol identifiers, not untranslated application copy.
 export const PROTECTED_TOKENS = [
   "Synara",
   "Codex",
@@ -169,6 +170,7 @@ function protectedTokens(value: string): string[] {
     ...PROTECTED_TOKENS.filter(
       (token) =>
         (words.has(token) || (token === "worktree" && words.has("worktrees"))) &&
+        // This setting names the editor caret; it does not refer to the Cursor provider.
         !(token === "Cursor" && value === "Cursor colors"),
     ),
     ...[...value.matchAll(/`([^`\n]+)`/g)].map((match) => match[0]),
@@ -176,6 +178,7 @@ function protectedTokens(value: string): string[] {
   ];
 }
 
+/** Catalog parity is exact; the English catalog owns message identities, not UI source text. */
 export function validateCatalogs(
   catalogs: Catalogs,
   locales: readonly string[],
@@ -403,6 +406,8 @@ function isKnownUiMetadataValue(node: ts.Node): boolean {
   return false;
 }
 
+// These helpers return display copy. Adjacent serialization/parsing helpers still
+// own user content and protocol strings, so do not scan every string in the file.
 const UI_PRESENTATION_HELPERS: Readonly<Record<string, readonly string[]>> = {
   "apps/web/src/lib/composerPastedText.ts": ["formatPastedTextCountLabel", "pastedTextTitle"],
   "apps/web/src/components/chat/ComposerSlashStatusDialog.tsx": [
@@ -456,6 +461,7 @@ function isKnownUiPresentationValue(node: ts.Node, file: string): boolean {
         parent.expression.text === "renderListSectionHeader"
       )
         return parent.arguments[0] === child;
+      // The first argument is clipboard data; only the second is a displayed title.
       return (
         file === "apps/web/src/components/settings/ExternalMcpSettingsPanel.tsx" &&
         ts.isIdentifier(parent.expression) &&
@@ -579,6 +585,8 @@ export function inspectUiSource(
       // Project colors export legacy English aliases beside a complete key dictionary.
       if (ancestor.name.text === "PROJECT_COLOR_LABELS")
         translatedKey = dictionaries.get("PROJECT_COLOR_LABEL_KEYS")?.get(name);
+      // Device actions retain source labels for metadata consumers; require their keyed
+      // dictionary AND an actual translator call using that dictionary in this module.
       if (
         ancestor.name.text === "DEVICE_RAIL_GROUPS" &&
         name === "label" &&

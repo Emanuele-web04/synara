@@ -1,3 +1,4 @@
+-- Unlinked receipts are kept only for delivery deduplication.
 CREATE TABLE reliability_receipts (
   receipt_id TEXT PRIMARY KEY NOT NULL,
   received_day TEXT NOT NULL,
@@ -28,6 +29,7 @@ BEGIN
   ON CONFLICT (day, channel, app_version, platform, code) DO UPDATE SET count = count + 1;
 END;
 
+-- A receipt acknowledges one exact record, even when a batch contains retries.
 CREATE TRIGGER reliability_reject_conflicting_receipt BEFORE INSERT ON reliability_receipts
 WHEN EXISTS (
   SELECT 1

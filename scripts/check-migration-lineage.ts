@@ -86,6 +86,11 @@ export function parseMigrationLineage(source: string): MigrationLineageEntry[] {
   return entries;
 }
 
+/**
+ * The (id, name) pairs the runtime reconciler can repair without replaying a
+ * schema. Absent block means no aliases are declared, which is the normal state
+ * — only a parsed-but-empty block would be suspicious, and that reads the same.
+ */
 export function parseMigrationLineageAllowances(source: string): MigrationLineageAllowance[] {
   const block = aliasesBlockPattern.exec(source);
   if (block === null || block[1] === undefined) {
@@ -97,6 +102,11 @@ export function parseMigrationLineageAllowances(source: string): MigrationLineag
   }));
 }
 
+/**
+ * Structural problems that make the lineage unusable regardless of history:
+ * the Effect migrator rejects duplicate IDs outright, and out-of-order entries
+ * mean the file no longer reads as an append-only log.
+ */
 export function findLineageStructureViolations(
   entries: readonly MigrationLineageEntry[],
 ): string[] {
@@ -261,6 +271,8 @@ function main(): void {
   for (const tag of tags) {
     const released = git(["show", `${tag}:${migrationsFile}`]);
     if (released.status !== 0) {
+      // Predates the file, or history is too shallow to read it. Either way this
+      // tag carries no lineage claim we can verify.
       skipped.push(tag);
       continue;
     }

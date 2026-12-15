@@ -54,6 +54,8 @@ describe("formatShortDate", () => {
 
 const WHOLE = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
+// Day keys arrive as the user's local calendar day ("2026-04-03"); the label
+// must name that same day whether the viewer sits west or east of UTC.
 describe.each(["America/Los_Angeles", "Pacific/Kiritimati"])(
   "formatShortDate in %s",
   (timeZone) => {

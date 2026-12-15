@@ -7,6 +7,7 @@ import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents }
 import type { BetaDiagnostics } from "./betaDiagnostics";
 import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
 
+/** Only the Remote main-window frame can report bounded exception fields. */
 export function attachBetaRendererDiagnostics(
   webContents: WebContents,
   diagnostics: BetaDiagnostics,

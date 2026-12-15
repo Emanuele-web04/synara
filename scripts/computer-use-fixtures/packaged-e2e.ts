@@ -1,3 +1,5 @@
+/** Small packaged-app acceptance path. Each measured task owns a fresh thread;
+ * state in two controlled AppKit processes supplies the independent oracle. */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
@@ -139,6 +141,7 @@ async function main() {
   } else {
     await unusedPort(port, "127.0.0.1");
     await unusedPort(port, "::1");
+    // Fail if anything exists; never reset or clone the user's live database.
     await mkdir(home, { mode: 0o700 });
     await mkdir(profile, { mode: 0o700 });
     await writeFile(markerPath, JSON.stringify({ bundle, cdpPort: port }), {
@@ -532,6 +535,8 @@ async function main() {
         measurementFailure = "diagnostics-collection-failed";
         if (!stop) measurementsValid = false;
       }
+      // An intentional interruption is not a completed-task benchmark. Keep
+      // its diagnostic verdict intact without folding it into completed runs.
       if (!stop && !measurement?.valid) measurementsValid = false;
       const report = {
         index,

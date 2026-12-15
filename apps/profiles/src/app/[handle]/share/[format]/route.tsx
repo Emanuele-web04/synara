@@ -77,6 +77,7 @@ function Avatar({
   accent,
 }: {
   profile: PublicProfile;
+  /** A drawable data URL from drawableAvatar, or null for the initial. */
   avatar: string | null;
   edge: number;
   accent: string;

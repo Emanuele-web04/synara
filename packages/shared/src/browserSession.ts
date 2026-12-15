@@ -42,6 +42,8 @@ export function normalizeBrowserPageZoomFactor(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 1;
 }
 
+// Dedicated auth hosts are safe popup signals. Multi-purpose hosts such as github.com need
+// path checks below so ordinary _blank links still open as tabs.
 const OAUTH_HOST_PATTERNS: readonly RegExp[] = [
   /(^|\.)accounts\.google\.com$/i,
   /(^|\.)accounts\.youtube\.com$/i,
@@ -87,7 +89,9 @@ export function normalizeBrowserUrlInput(input: string | undefined): string {
     if (withScheme.protocol === "file:") {
       return withScheme.toString();
     }
-  } catch {}
+  } catch {
+    // Fall through to browser-style heuristics below.
+  }
 
   if (trimmed.includes(" ")) {
     return `${BROWSER_SEARCH_URL_PREFIX}${encodeURIComponent(trimmed)}`;
@@ -187,12 +191,18 @@ function isLikelyOAuthUrl(url: string): boolean {
   }
 }
 
+// Decides whether a `window.open` request should become a managed popup window (OAuth and
+// other interactive sign-in handshakes that rely on `window.opener`/`postMessage`) or a plain
+// in-app tab. Reserved targets without features fall through to the tab path so normal
+// target="_blank" links keep opening as tabs.
 export function classifyBrowserWindowOpen(intent: BrowserWindowOpenIntent): BrowserWindowOpenKind {
   if (intent.url.trim().toLowerCase() === BROWSER_BLANK_URL) {
     // OAuth SDKs often open a blank staging window, then assign the provider URL after
     // `window.open` returns. It must stay a real popup so the opener handshake survives.
     return "popup";
   }
+  // Electron reports plain scripted `window.open()` calls as `new-window`; keep disposition
+  // as context rather than a popup signal so ordinary links still become in-app tabs.
   if (intent.features.trim().length > 0) {
     return "popup";
   }
@@ -270,6 +280,8 @@ export function buildChromeClientHints(
   };
 }
 
+// Builds a Chrome-style `Accept-Language` header (e.g. "en-US,en;q=0.9") from the user's
+// preferred languages so embedded pages see a consistent, non-Electron locale signal.
 export function buildAcceptLanguageHeader(languages: readonly string[]): string | null {
   const normalized = languages
     .map((language) => language.trim())

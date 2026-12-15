@@ -3,6 +3,9 @@ import { Schema } from "effect";
 import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
 
 export const COMPUTER_WS_METHODS = {
+  // Thread-independent backend status for surfaces outside any conversation,
+  // such as the settings screen. Everything else on this surface either acts on
+  // the desktop or answers for one thread.
   getStatus: "computer.getStatus",
   getAuditHistory: "computer.getAuditHistory",
   // Installs or compiles whatever this desktop is missing, on the user's
@@ -41,6 +44,10 @@ export const COMPUTER_WS_CHANNELS = {
   event: "computer.event",
 } as const;
 
+/**
+ * Caps a window or computer identifier, which a compositor-side enumerator
+ * copies off the desktop and must clamp to this.
+ */
 export const COMPUTER_ID_MAX_LENGTH = 128;
 /**
  * Exported because it bounds `ComputerActionResult.value`, and the clipboard
@@ -72,6 +79,11 @@ export const COMPUTER_DELIVERY_PATH_MAX_LENGTH = 64;
  */
 export const COMPUTER_WINDOW_LIST_MAX_LENGTH = 512;
 export const COMPUTER_APP_LIST_MAX_LENGTH = 1_024;
+/**
+ * A sane ceiling on one window's `occludedBy` entries, far below the list
+ * maximum: stacking metadata is an N² hint in the worst case, and no caller
+ * needs hundreds of occluders. Exported for the same reason as above.
+ */
 export const COMPUTER_OCCLUDERS_MAX_LENGTH = 32;
 /**
  * Caps `ComputerProvisionResult.summary`. Exported because the sentence is
@@ -140,6 +152,11 @@ export const COMPUTER_KWIN_BACKEND = "kwin";
  */
 export const COMPUTER_NESTED_KWIN_BACKEND = "nested-kwin";
 
+/**
+ * The backend name reported by the Hyprland plugin backend: the KWin plugin's
+ * twin, driving the human's real desktop on a Hyprland session with the same
+ * dedicated agent seat, ghost cursor, and release hotkey.
+ */
 export const COMPUTER_HYPRLAND_BACKEND = "hyprland";
 
 /**
@@ -262,6 +279,7 @@ export const ComputerAvailability = Schema.Union([
     missing: Schema.Array(ComputerPermission).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
     message: TrimmedNonEmptyString.check(Schema.isMaxLength(COMPUTER_MESSAGE_MAX_LENGTH)),
     buildSignature: ComputerBuildSignature,
+    /** The actual desktop app responsible for these grants, when known. */
     bundleId: ComputerSetupRequiredPayload.fields.bundleId,
   }),
   Schema.Struct({
@@ -271,6 +289,12 @@ export const ComputerAvailability = Schema.Union([
 ]);
 export type ComputerAvailability = typeof ComputerAvailability.Type;
 
+/**
+ * What the backend's supervision loop is doing right now, as opposed to what a
+ * boot-time availability probe once found. `reconnecting` means the display
+ * server dropped out and a retry is pending, which is the state a panel must be
+ * able to tell apart from both a healthy desktop and a permanently dead one.
+ */
 export const ComputerHealthStatus = Schema.Literals(["connected", "reconnecting", "unavailable"]);
 export type ComputerHealthStatus = typeof ComputerHealthStatus.Type;
 
@@ -282,6 +306,11 @@ export type ComputerHealthFailure = typeof ComputerHealthFailure.Type;
 
 export const ComputerHealth = Schema.Struct({
   status: ComputerHealthStatus,
+  /**
+   * Failures since the last successful connect, back to `0` as soon as one
+   * succeeds, so a non-zero count always describes the outage in progress
+   * rather than the session's whole history.
+   */
   consecutiveFailures: NonNegativeInt,
   /**
    * Connections re-established since the process started. Unlike the
@@ -289,7 +318,17 @@ export const ComputerHealth = Schema.Struct({
    * recovering is still a desktop that keeps dying.
    */
   reconnects: NonNegativeInt,
+  /**
+   * Newest supervision failure, kept after recovery so a reconnect that already
+   * healed can still be explained. Absent until the backend has failed once,
+   * which is what "nothing has gone wrong yet" looks like.
+   */
   lastFailure: Schema.optional(ComputerHealthFailure),
+  /**
+   * Whether the connected backend can capture pixels. A backend can be
+   * connected and driveable while its capture path is missing, which is the
+   * difference between a blank pane and a broken one.
+   */
   captureAvailable: Schema.Boolean,
   /**
    * The connected backend can drive the desktop, but not without the human
@@ -319,7 +358,9 @@ export type ComputerHealth = typeof ComputerHealth.Type;
 export const ComputerCapabilities = Schema.Struct({
   /** Windows can be enumerated at all. `false` means listing refuses, never `[]`. */
   windows: Schema.Boolean,
+  /** Enumerated windows carry `bounds`. False on display servers with no client-visible geometry. */
   windowBounds: Schema.Boolean,
+  /** `stackingIndex` and `occludedBy` are reported, so occlusion is knowable. */
   stacking: Schema.Boolean,
   capture: Schema.Boolean,
   input: Schema.Boolean,
@@ -332,7 +373,14 @@ export const ComputerCapabilities = Schema.Struct({
    * exactly as the human left it.
    */
   focus: Schema.Boolean,
+  /**
+   * A window can be brought in front of the ones covering it. This is the only
+   * ability in this set whose whole effect is on what the person sitting at the
+   * machine sees, which is why `computer_activate_window` — the one tool that
+   * uses it — is gated on this flag alone rather than on `focus`.
+   */
   raise: Schema.Boolean,
+  /** A second pointer the agent drives, drawn without moving the human's cursor. */
   ghostCursor: Schema.Boolean,
   /**
    * The driven desktop is the display the human is already looking at, so every
@@ -386,6 +434,7 @@ export const ComputerWindow = Schema.Struct({
    */
   bounds: Schema.optional(ComputerRect),
   focused: Schema.Boolean,
+  /** Actual app keyboard window when proven by the native backend; absent means unknown. */
   keyboardFocused: Schema.optional(Schema.Boolean),
   /**
    * Whether the compositor reports this window as activated to its client.
@@ -414,6 +463,10 @@ export const ComputerWindow = Schema.Struct({
    * window. Optional because a backend need not expose a stacking order.
    */
   stackingIndex: Schema.optional(NonNegativeInt),
+  /**
+   * Ids of the windows above this one that overlap its bounds, so a caller can
+   * tell that a coordinate click would land on a different window.
+   */
   occludedBy: Schema.optional(
     Schema.Array(ComputerWindowId).check(Schema.isMaxLength(COMPUTER_WINDOW_LIST_MAX_LENGTH)),
   ),
@@ -426,6 +479,7 @@ export type ComputerUiFrame = typeof ComputerUiFrame.Type;
 export const ComputerUiPoint = ComputerPoint;
 export type ComputerUiPoint = typeof ComputerUiPoint.Type;
 
+/** Deepest accessibility path a backend may address, matching the helper's cap. */
 const COMPUTER_NODE_PATH_MAX_DEPTH = 64;
 
 export interface ComputerUiNode {
@@ -437,6 +491,12 @@ export interface ComputerUiNode {
   readonly activationPoint: ComputerUiPoint | null;
   readonly onScreen: boolean;
   readonly windowId: ComputerWindowId | null;
+  /**
+   * Child-index path from the owning window's accessibility root, present when
+   * the perception source can re-resolve a node without holding a live handle.
+   * A semantic write addresses `windowId` + `nodePath` on a fresh read, so the
+   * pair stays valid across helper restarts while the tree is unchanged.
+   */
   readonly nodePath?: readonly number[] | undefined;
   readonly accessibilityRoot?: "window" | "menu-bar" | "menu-bar-extra" | undefined;
   readonly editable?: boolean | undefined;
@@ -475,8 +535,10 @@ export const ComputerScreenshot = Schema.Struct({
   height: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32_768 })),
   sizeBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 * 1024 * 1024 })),
   bytesBase64: TrimmedNonEmptyString.check(Schema.isMaxLength(88 * 1024 * 1024)),
+  /** Exact window captured, when the image is scoped to one native window. */
   windowId: Schema.optional(ComputerWindowId),
   region: Schema.optional(ComputerRect),
+  /** Screenshot pixels per desktop pixel, so `desktop = region.origin + pixel / scale`. */
   scale: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
   capturedAt: IsoDateTime,
 });
@@ -555,8 +617,24 @@ export const ThreadComputerState = Schema.Struct({
   /** The legacy host-wide preview cannot attribute frames while tasks own distinct apps. */
   sharedPreviewUnavailable: Schema.optional(Schema.Boolean),
   availability: ComputerAvailability,
+  /**
+   * Live backend health, republished whenever the supervision loop changes it.
+   * Required rather than optional: an absent health field would be
+   * indistinguishable from a healthy one, and every producer of this state has
+   * a backend to read it from.
+   */
   health: ComputerHealth,
+  /**
+   * What this backend can do. Required for the same reason `health` is: an
+   * absent capability set is indistinguishable from a fully capable backend,
+   * and every producer of this state has a backend to ask.
+   */
   capabilities: ComputerCapabilities,
+  /**
+   * True only while a physical-Escape interrupt is draining. The server
+   * clears it on its own; there is no re-arm path. Optional for
+   * compatibility with older servers; absent reads as not interrupted.
+   */
   inputStopped: Schema.optional(Schema.Boolean),
   lastError: Schema.NullOr(Schema.String.check(Schema.isMaxLength(COMPUTER_MESSAGE_MAX_LENGTH))),
 });
@@ -565,7 +643,14 @@ export type ThreadComputerState = typeof ThreadComputerState.Type;
 export const ComputerGetStatusInput = Schema.Struct({});
 export type ComputerGetStatusInput = typeof ComputerGetStatusInput.Type;
 
+/**
+ * `ThreadComputerState` without the thread: the settings screen asks how this
+ * server's desktop backend is doing, and there is no conversation to attribute
+ * the answer to. Availability is corrected by live health the same way a thread
+ * snapshot's is.
+ */
 export const ComputerStatusResult = Schema.Struct({
+  /** Optional for compatibility with older servers and thread-state probes. */
   provisionable: Schema.optional(Schema.Boolean),
   computerId: ComputerId,
   availability: ComputerAvailability,
@@ -578,6 +663,11 @@ export type ComputerStatusResult = typeof ComputerStatusResult.Type;
 export const ComputerProvisionInput = Schema.Struct({});
 export type ComputerProvisionInput = typeof ComputerProvisionInput.Type;
 
+/**
+ * The refreshed status travels with the summary so the panel repaints from one
+ * round trip: provisioning is the one action whose whole point is that the
+ * card it was pressed from is now wrong.
+ */
 export const ComputerProvisionResult = Schema.Struct({
   summary: TrimmedNonEmptyString.check(Schema.isMaxLength(COMPUTER_PROVISION_SUMMARY_MAX_LENGTH)),
   status: ComputerStatusResult,
@@ -594,6 +684,11 @@ export const ComputerListWindowsResult = Schema.Struct({
 });
 export type ComputerListWindowsResult = typeof ComputerListWindowsResult.Type;
 
+/**
+ * A desktop application as the driver reports it: live processes and
+ * installed-but-not-running `.app` bundles in the same list, which is what
+ * makes it answer both "is X running?" and "is X installed?".
+ */
 export const ComputerApp = Schema.Struct({
   pid: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   name: Schema.String.check(Schema.isMaxLength(COMPUTER_LABEL_MAX_LENGTH)),
@@ -605,10 +700,13 @@ export const ComputerApp = Schema.Struct({
    * proof an app is signed when missing.
    */
   teamId: Schema.optional(Schema.String.check(Schema.isMaxLength(128))),
+  /** A live process owns this app; false rows are installed-only launch targets. */
   running: Schema.Boolean,
   active: Schema.Boolean,
   launchPath: Schema.optional(Schema.String.check(Schema.isMaxLength(4_096))),
+  /** Windows the driver attributes to this app right now, when it reports them. */
   windowCount: Schema.optional(NonNegativeInt),
+  /** Bundle mtime the driver last observed, when readable. */
   lastUsed: Schema.optional(IsoDateTime),
 });
 export type ComputerApp = typeof ComputerApp.Type;
@@ -630,12 +728,22 @@ export type ComputerListAppsResult = typeof ComputerListAppsResult.Type;
 export const ComputerVerifyStateResult = Schema.Struct({
   status: Schema.Literals(["satisfied", "unsatisfied", "unknown"]),
   stable: Schema.Boolean,
+  /** Samples the driver observed before answering. */
   samples: NonNegativeInt,
   elapsedMs: NonNegativeInt,
+  /**
+   * Per-predicate outcome rows (`index`, `status`, `unknown_reason`,
+   * `observed_json`), passed through from the driver — the evidence that
+   * settled, or failed to settle, each expectation.
+   */
   predicates: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(8)),
 });
 export type ComputerVerifyStateResult = typeof ComputerVerifyStateResult.Type;
 
+/**
+ * A magnified window-region capture. The driver returns JPEG (not the PNG a
+ * `ComputerScreenshot` carries), which is why this is its own shape.
+ */
 export const ComputerZoomResult = Schema.Struct({
   mimeType: Schema.Literal("image/jpeg"),
   width: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32_768 })),
@@ -696,7 +804,9 @@ export const ComputerAccessibilityTreeResult = Schema.Struct({
   windows: Schema.Array(ComputerAccessibilityTreeWindow).check(
     Schema.isMaxLength(COMPUTER_WINDOW_LIST_MAX_LENGTH),
   ),
+  /** The window the snapshot was scoped to its owning app by, when one was. */
   windowId: Schema.optional(ComputerWindowId),
+  /** The driver reported more rows than the row caps above carry. */
   truncated: Schema.Boolean,
   availability: ComputerAvailability,
 });
@@ -713,7 +823,9 @@ export const ComputerCursorPosition = Schema.Struct({
   y: Schema.Finite,
   capturedAt: IsoDateTime,
   availability: ComputerAvailability,
+  /** The window the read was scoped by, when one was given and still exists. */
   windowId: Schema.optional(ComputerWindowId),
+  /** Whether the point lies inside the scoped window's bounds, when known. */
   insideWindow: Schema.optional(Schema.Boolean),
 });
 export type ComputerCursorPosition = typeof ComputerCursorPosition.Type;
@@ -722,6 +834,12 @@ export const ComputerGetStateInput = Schema.Struct({
   includeScreenshot: Schema.optional(Schema.Boolean),
   includeText: Schema.optional(Schema.Boolean),
   windowId: Schema.optional(ComputerWindowId),
+  /**
+   * Restrict the elements digest to controls whose label contains this text,
+   * case-insensitively. The scoping lever for a busy desktop: without it the
+   * digest is capped at a fixed length and whatever the caller was looking for
+   * may simply not have fitted.
+   */
   labelContains: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(COMPUTER_LABEL_MAX_LENGTH)),
   ),
@@ -770,6 +888,10 @@ export const ComputerLaunchAppResult = Schema.Struct({
   windowReason: Schema.optional(
     Schema.Literals(["no_window", "ambiguous", "off_space", "hidden", "input_unavailable"]),
   ),
+  /**
+   * The executable the requested name resolved to. Reported back so a caller
+   * that passed a flatpak app id or a .desktop id learns what actually ran.
+   */
   resolvedCommand: Schema.optional(Schema.String.check(Schema.isMaxLength(4_096))),
   window: Schema.NullOr(ComputerWindow),
 });
@@ -784,6 +906,7 @@ export type ComputerLaunchAppResult = typeof ComputerLaunchAppResult.Type;
 export const ComputerInputModifier = Schema.Literals(["ctrl", "alt", "shift", "meta"]);
 export type ComputerInputModifier = typeof ComputerInputModifier.Type;
 
+/** One of each at most, so the bound is the vocabulary's own size. */
 export const COMPUTER_MODIFIERS_MAX_ITEMS = 4;
 
 /**
@@ -813,6 +936,12 @@ const ComputerTargetFields = {
    * different element.
    */
   ref: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /**
+   * Occurrence index among controls sharing the resolved identity, in
+   * accessibility-tree order — what makes a ref-targeted duplicate unique.
+   * Derived from `ref` during argument resolution; a caller that sets it
+   * directly asks for the Nth exact label match.
+   */
   refOrdinal: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 } as const;
 
@@ -839,6 +968,11 @@ export type ComputerRightClickInput = typeof ComputerRightClickInput.Type;
 export const ComputerMoveCursorInput = ComputerTarget;
 export type ComputerMoveCursorInput = typeof ComputerMoveCursorInput.Type;
 
+/**
+ * Bring one window forward. The only computer call whose whole purpose is to
+ * change what the human sees on their own screen, which is why it is a tool of
+ * its own rather than a flag on the pointer tools.
+ */
 export const ComputerActivateWindowInput = Schema.Struct({ windowId: ComputerWindowId });
 export type ComputerActivateWindowInput = typeof ComputerActivateWindowInput.Type;
 
@@ -902,6 +1036,14 @@ export const ComputerPerformActionInput = Schema.Struct({
 });
 export type ComputerPerformActionInput = typeof ComputerPerformActionInput.Type;
 
+/**
+ * `computer_select_text`: an exact character range on a semantic text target.
+ * `start` is the zero-based offset into the element's value and `length` the
+ * number of characters to select — `0` collapses the selection to a caret at
+ * `start`. Both are bounded by `COMPUTER_SELECT_TEXT_RANGE_MAX`, never
+ * clamped: a range that runs past the element's end is the native layer's to
+ * refuse, not this schema's to rewrite.
+ */
 export const ComputerSelectTextInput = Schema.Struct({
   ...ComputerTargetFields,
   start: Schema.Int.check(
@@ -914,8 +1056,18 @@ export const ComputerSelectTextInput = Schema.Struct({
 export type ComputerSelectTextInput = typeof ComputerSelectTextInput.Type;
 
 const COMPUTER_INPUT_COORDINATE_MAX = 32_767;
+/**
+ * Per-event scroll ceiling. A wheel notch is tens of pixels; anything past this
+ * is a runaway accumulator rather than a gesture, and forwarding it would spin
+ * the desktop through thousands of lines.
+ */
 export const COMPUTER_INPUT_SCROLL_LIMIT = 4_096;
 
+/**
+ * Desktop logical pixels, the same space as window bounds. Integers only: the
+ * pane resolves a pointer to exactly one desktop pixel, and a fractional
+ * coordinate would round differently on each hop.
+ */
 const ComputerInputCoordinate = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: COMPUTER_INPUT_COORDINATE_MAX }),
 );
@@ -924,12 +1076,14 @@ const ComputerInputDelta = Schema.Finite.check(
   Schema.isBetween({ minimum: -COMPUTER_INPUT_SCROLL_LIMIT, maximum: COMPUTER_INPUT_SCROLL_LIMIT }),
 );
 
+/** Only the buttons the seat can synthesize as a complete press/release pair. */
 export const ComputerInputButton = Schema.Literals(["left", "right"]);
 export type ComputerInputButton = typeof ComputerInputButton.Type;
 
 export const ComputerInputClickInput = Schema.Struct({
   x: ComputerInputCoordinate,
   y: ComputerInputCoordinate,
+  /** Defaults to the left button. */
   button: Schema.optional(ComputerInputButton),
   /**
    * `2` issues the backend's double click, whose two presses are spaced closely
@@ -954,6 +1108,11 @@ export const ComputerInputKeyInput = Schema.Struct({
 });
 export type ComputerInputKeyInput = typeof ComputerInputKeyInput.Type;
 
+/**
+ * What a backend could establish about an input it delivered. Named here rather
+ * than inlined so the server's backend contract and the agent-facing tool
+ * guidance both spell the three cases exactly once.
+ */
 export const ComputerDeliveryVerification = Schema.Literals([
   "confirmed",
   "unconfirmed",
@@ -965,9 +1124,18 @@ export const ComputerActionResult = Schema.Struct({
   computerId: ComputerId,
   action: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   point: Schema.optional(ComputerPoint),
+  /** Where the pointer actually landed when the display server clamped the request. */
   clampedTo: Schema.optional(ComputerPoint),
   windowId: Schema.optional(ComputerWindowId),
   value: Schema.optional(Schema.String.check(Schema.isMaxLength(COMPUTER_TEXT_MAX_LENGTH))),
+  /**
+   * Scroll telemetry: what was asked, what was injected after gearing
+   * correction, and what the window content measurably did. `traveledY` is in
+   * logical pixels with the same sign convention as `deltaY` (positive = toward
+   * the end of the content); absent when the travel could not be measured.
+   * `gearing` is the learned travel-per-requested-pixel for this window — 1
+   * means pixel-true.
+   */
   scroll: Schema.optional(
     Schema.Struct({
       requested: Schema.Struct({ deltaX: Schema.Finite, deltaY: Schema.Finite }),
@@ -1034,6 +1202,10 @@ export const ComputerActionEvent = Schema.Struct({
   action: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   ok: Schema.Boolean,
   message: Schema.optional(Schema.String.check(Schema.isMaxLength(COMPUTER_MESSAGE_MAX_LENGTH))),
+  /**
+   * The thread whose agent turn drove the action. Absent for desktop input the
+   * user sent from a computer pane, which belongs to no thread.
+   */
   threadId: Schema.optional(ThreadId),
 });
 export type ComputerActionEvent = typeof ComputerActionEvent.Type;

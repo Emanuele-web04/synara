@@ -53,6 +53,11 @@ export interface RunningChatsQuitGuard {
   readonly hasAllowedQuit: () => boolean;
   readonly hasPendingAsk: () => boolean;
   readonly cancelPending: () => void;
+  /**
+   * Resolve the pending ask as allowed WITHOUT latching `allowed` — a dead
+   * renderer proved the ask can never be answered, not that the user said
+   * yes, so a later quit must still get to ask.
+   */
   readonly allowPending: () => void;
   /**
    * A repeated quit confirms the question the page is showing, so the same
@@ -73,6 +78,7 @@ export interface RunningChatsQuitGuard {
     readonly isRendererAvailable: () => boolean;
     readonly onReady?: () => void;
     readonly timeoutMs?: number;
+    /** Tells the page that a question it may still be showing is no longer open. */
     readonly withdraw?: (requestId: string) => void;
   }) => Promise<boolean>;
 }
@@ -83,8 +89,11 @@ interface PendingQuitConfirmation {
   readonly onReady: (() => void) | undefined;
   readonly timeoutMs: number;
   waitingForDecision: boolean;
+  /** How to ask the page to answer a repeat that arrived before it acked, once it does. */
   notifyRepeat: ((requestId: string) => void) | null;
+  /** Force-quits when the page does not answer the phase it is in. */
   deadline: ReturnType<typeof setTimeout> | null;
+  /** The page proved it is stopping chats, so the quit can no longer be withdrawn. */
   committed: boolean;
   readonly resolve: (allow: boolean) => void;
 }
@@ -147,6 +156,8 @@ export function makeRunningChatsQuitGuard(
     hasAllowedQuit: () => allowed,
     hasPendingAsk: () => pending !== null,
     cancelPending(): void {
+      // A committed question is already being honoured: the chats are stopping
+      // and the record is written, so the later decision quits the app.
       if (pending?.committed) {
         return;
       }
@@ -179,6 +190,9 @@ export function makeRunningChatsQuitGuard(
       // The page acked and is about to stop chats, so an ack deadline that has
       // not fired yet must not quit out from under it.
       pending.committed = true;
+      // Nothing else can end a committed ask if its decision is lost — a reload
+      // during the page's bounded resume write leaves no question on screen —
+      // so the deadline moves to the phase it is in now.
       armDeadline(pending);
       return true;
     },
@@ -188,6 +202,8 @@ export function makeRunningChatsQuitGuard(
         return;
       }
       if (response.phase === "decision") {
+        // A committed ask already stopped chats and wrote the resume record, so
+        // the app can no longer stay: ignore a denial and let the deadline quit.
         if (pending.committed && !response.allow) {
           return;
         }

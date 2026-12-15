@@ -23,6 +23,7 @@ function createGitHubHeaders() {
   return headers;
 }
 
+// Fetches every releases page so the stored figure remains a true all-time total.
 async function fetchAllReleases() {
   const releases = [];
 
@@ -49,6 +50,8 @@ async function fetchAllReleases() {
   return releases;
 }
 
+// Mirrors the website resolver's `/releases/latest` source, with the releases
+// list as a rate-limit fallback so the maintenance job can still refresh.
 async function fetchLatestRelease(releases) {
   const response = await fetch(latestReleaseApiUrl, {
     headers: createGitHubHeaders(),

@@ -48,6 +48,13 @@ const key = (source: { threadId: string; turnId: string }) =>
 const sourceIdentity = ({ hostId, threadId, turnId }: LiveActivitySource) =>
   JSON.stringify([hostId, threadId, turnId]);
 const swiftEpoch = 978307200;
+/**
+ * How old a membership or billing read made before the row transaction may be
+ * when it is used to decide the send, counted from that read's own answer. The
+ * reads normally precede it by milliseconds; one that aged past this (a slow
+ * sibling read, a transaction that waited for a pooled connection) is made
+ * again inside, so removal still stops a push as promptly as it did.
+ */
 const PROVIDER_READ_MAX_AGE_MS = 2_000;
 
 /** Durable, coalescing outbox: each activity owns the newest desired snapshot.
@@ -115,6 +122,7 @@ export function createLiveActivityService(options: {
       );
       if (hosts.rowCount !== hostIds.length) fail("Activity computers must belong to this account");
       const boundRequest = {
+        // Copy only the public registration; delivery tombstones are server-owned.
         activityId: request.activityId,
         deviceJkt: request.deviceJkt,
         revision: request.revision,
@@ -130,6 +138,7 @@ export function createLiveActivityService(options: {
         hostGenerations: Object.fromEntries(
           hosts.rows.map((host) => [host.id, host.key_generation]),
         ),
+        // Server-owned metadata: a new exact-turn watch needs its own first-report window.
         sourcesRegisteredAt: Object.fromEntries(
           request.sources.map((source) => [sourceIdentity(source), Date.now()]),
         ),
@@ -255,6 +264,8 @@ export function createLiveActivityService(options: {
     );
   }
 
+  // Logout/forget need one bounded revocation request, independent of how many
+  // exact turns the phone watched before suspension.
   async function removeNotifications(owner: Owner, request: RemoveTurnNotifications) {
     await pool.query(
       `UPDATE live_activities a SET ended=true,request=jsonb_set(request-'preview','{token}','""')
@@ -274,6 +285,8 @@ export function createLiveActivityService(options: {
   }
 
   async function watches(host: HostRecord) {
+    // One checkout and one snapshot. Keep the two limits independent: a
+    // notification may contribute both an ordinary turn and a preview.
     type Turn = Pick<LiveActivitySource, "threadId" | "turnId">;
     type PreviewRow = {
       id: string;
@@ -385,6 +398,8 @@ export function createLiveActivityService(options: {
         : undefined,
     ]);
     await transaction(async (db) => {
+      // The host watch needs the recipient proof. Delivery only needs its
+      // key, and only Live Activities use the per-source grace timestamps.
       const activity = (
         await db.query<DeliveryRow>(
           `SELECT delivery_kind, user_id, org_id, session_id, device_id,
@@ -398,11 +413,16 @@ export function createLiveActivityService(options: {
         )
       ).rows[0];
       if (!activity) return;
+      // Reads made for another owner do not apply, and a read is not fresh
+      // enough to send on once it has aged: each one from its own answer, up
+      // to the moment it is used, so neither a slow sibling read nor a wait
+      // for a connection is overlooked. Ask again in both cases, as before.
       const sameOwner = activity.user_id === due.user_id && activity.org_id === due.org_id;
       const usable = (read: { readonly at: number }) =>
         sameOwner && performance.now() - read.at <= PROVIDER_READ_MAX_AGE_MS;
       const isMember = async () => {
         if (!usable(membership)) return options.isMember(activity.user_id, activity.org_id);
+        // A membership lookup failure still fails this attempt, after the device check.
         if (!membership.ok) throw membership.error;
         return membership.value;
       };
@@ -450,6 +470,8 @@ export function createLiveActivityService(options: {
       }
       const now = Math.floor(Date.now() / 1000);
       const expired = activity.expires_at.getTime() <= Date.now();
+      // Billing pauses delivery without revoking a device or extending its watch.
+      // Ownership and key-generation checks above still retire revoked access.
       if (options.isRemoteAccessAllowed) {
         let allowed = false;
         try {
@@ -673,6 +695,11 @@ export function createLiveActivityService(options: {
     });
     return flushing;
   }
+  /**
+   * Retention, a day past expiry or the last host report. Not part of the
+   * 5 s push sweep: these rows are long dead, so the 30 s maintenance sweep
+   * removes them without two extra statements every few seconds.
+   */
   async function prune(): Promise<void> {
     await pool.query("DELETE FROM live_activities WHERE expires_at<now()-interval '1 day'");
     await pool.query("DELETE FROM live_activity_hosts WHERE updated_at<now()-interval '1 day'");

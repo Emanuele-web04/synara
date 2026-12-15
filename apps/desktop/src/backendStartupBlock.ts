@@ -48,6 +48,8 @@ export type BackendStartupBlock =
 export class BackendStartupBlockDetector {
   private output = "";
   private block: BackendStartupBlock | null = null;
+  // Set once the backend reports readiness: startup blocks can no longer occur,
+  // so later output skips decoding and scanning for the rest of the session.
   private frozen: { readonly result: BackendStartupBlock | null } | null = null;
   private readonly decoders = {
     stdout: new StringDecoder("utf8"),
@@ -65,6 +67,10 @@ export class BackendStartupBlockDetector {
     this.append(this.decoders[source].end());
   }
 
+  /**
+   * Stops classifying output once startup has finished. The classification seen
+   * so far is kept for `read()`; the retained output window is released.
+   */
   freeze(): void {
     if (this.frozen) return;
     this.frozen = { result: this.read() };

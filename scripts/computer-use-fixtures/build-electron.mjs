@@ -1,3 +1,4 @@
+// Produces an isolated ad-hoc signed fixture, never the user's installed app.
 import { cp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -51,6 +52,7 @@ await writeFile(
     2,
   ),
 );
+// This AppKit binary is only the test target. All input comes from Cua.
 const swiftCompiler = execFileSync("/usr/bin/xcrun", ["--find", "swiftc"], {
   encoding: "utf8",
 }).trim();
@@ -70,6 +72,8 @@ execFileSync(
   ],
   { stdio: "inherit" },
 );
+// The focus-theft sampler ships inside the bundle so it shares the fixture's
+// TCC grants (Accessibility for keyWin/focused, screen recording for titles).
 execFileSync(
   "/usr/bin/clang",
   [

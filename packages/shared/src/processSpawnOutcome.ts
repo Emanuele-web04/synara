@@ -1,3 +1,5 @@
+// Records positive evidence that an owned Node child never spawned.
+
 import type { ChildProcess } from "node:child_process";
 import { errorMonitor, type EventEmitter } from "node:events";
 

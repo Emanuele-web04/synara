@@ -203,6 +203,9 @@ describe("API signing", () => {
         maxAgeSeconds: 60,
       }),
     ).rejects.toThrow();
+    // Issuer is deliberately not a caller option (see the ApiSigningService
+    // doc comment): even a call site that passes B's issuer explicitly must
+    // not make verify() trust it over A's own pinned issuer.
     await expect(
       a.verify(token, {
         typ: "synara-grant+jwt",
@@ -214,6 +217,9 @@ describe("API signing", () => {
   });
 
   it("stops honoring a proof the moment it expires, despite clock tolerance", async () => {
+    // jose accepts until exp + clockTolerance (60s here). On a 60s host proof
+    // that doubles the replay window, and combined with forward-stamped iat
+    // it reaches ~3x. Expiry must be absolute for these short-lived proofs.
     const keys = await generateKeyPair("EdDSA", { extractable: true });
     const jwk = await exportJWK(keys.publicKey);
     const publicKeyJwk = { kty: "OKP", crv: "Ed25519", x: jwk.x as string } as const;
@@ -246,6 +252,8 @@ describe("API signing", () => {
     await expect(
       verifyJwtWithEmbeddedJwk(await sign(now - 90, now - 30), options),
     ).rejects.toThrow();
+    // Forward-stamped 1s past the 60s clock tolerance: an attacker who
+    // obtains one proof must not be able to hold it for a future window.
     await expect(
       verifyJwtWithEmbeddedJwk(await sign(now + 61, now + 121), options),
     ).rejects.toThrow(/iat is too far in the future/);

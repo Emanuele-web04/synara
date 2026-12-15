@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 it("completes HTTP requests when the socket rejects QoS marking", () => {
+  // An isolated process exercises Node's actual fetch and the desktop's
+  // dispatcher bootstrap, without changing Vitest's networking or globals.
   const result = spawnSync(
     process.execPath,
     [

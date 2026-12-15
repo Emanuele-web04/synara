@@ -56,6 +56,8 @@ export function clientIp(c: Context, trustedProxyHops: number): string {
   return resolveClientIp(
     {
       forwardedFor: c.req.header("x-forwarded-for"),
+      // Reaches into the Node socket, which a synthetic `app.request()` context
+      // does not have — a missing address must degrade, not throw.
       remoteAddress: () => {
         try {
           return getConnInfo(c).remote.address;
@@ -68,6 +70,12 @@ export function clientIp(c: Context, trustedProxyHops: number): string {
   );
 }
 
+/**
+ * The trusted-proxy hop count from the environment. `TRUSTED_PROXY_HOPS`
+ * accepts a small non-negative integer; anything else (including absence)
+ * yields the safe no-proxy default of {@link DEFAULT_TRUSTED_PROXY_HOPS} —
+ * a deployment behind a proxy must set the variable explicitly.
+ */
 export function resolveTrustedProxyHops(value: string | undefined): number {
   if (value === undefined || value.trim().length === 0) return DEFAULT_TRUSTED_PROXY_HOPS;
   const parsed = Number.parseInt(value, 10);

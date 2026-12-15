@@ -18,11 +18,14 @@ export const LEGACY_TYPESCRIPT_WORKSPACES = [
 export function patchWorkspaceTypeScript(root: string): void {
   const targets = new Map<string, { cli: string; cwd: string }>();
   for (const workspace of LEGACY_TYPESCRIPT_WORKSPACES) {
+    // Resolve as the workspace would: hoisted installs can place dependencies
+    // at the root, while isolated installs keep workspace links.
     const require = createRequire(join(root, workspace, "package.json"));
     let compiler: string;
     try {
       compiler = require.resolve("typescript/package.json");
     } catch (error) {
+      // Filtered installs intentionally omit some workspace dependencies.
       if (error instanceof Error && "code" in error && error.code === "MODULE_NOT_FOUND") continue;
       throw error;
     }

@@ -32,6 +32,7 @@ describe("buildInlineVisualDocument", () => {
     );
     expect(policyAt).toBeGreaterThan(-1);
     expect(agentAt).toBeGreaterThan(policyAt);
+    // A second doctype after the policy would be a parse error at best.
     expect(document.match(/<!doctype/gi)).toHaveLength(1);
   });
 
@@ -89,6 +90,7 @@ describe("buildHtmlFilePreviewDocument", () => {
     expect(policyAt).toBeGreaterThan(-1);
     expect(fileAt).toBeGreaterThan(policyAt);
     expect(document.match(/<!doctype/gi)).toHaveLength(1);
+    // Standalone file previews preserve the document's own styling without chat theme CSS.
     expect(document).not.toContain("synara-visual-theme");
   });
 });

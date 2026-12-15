@@ -2,6 +2,8 @@ import { defineConfig, mergeConfig } from "vitest/config";
 
 import baseConfig from "../../vitest.config";
 
+// Product e2e: one real product stack per spec file. Files run serially
+// because each boots its own database container, host and web server.
 export default mergeConfig(
   baseConfig,
   defineConfig({

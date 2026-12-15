@@ -4,6 +4,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ComputerShield } from "./computerShield";
 
+/**
+ * The fake helper mirrors the real `--shield` protocol: it logs every stdin
+ * command, answers `engage`/`release` with the NDJSON events the real helper
+ * emits, and exits on `quit` or stdin EOF. `mode` variations cover the
+ * refusal, silent-wedge, and crash shapes.
+ */
 async function fixture(options: { mode?: "ok" | "refuse" | "silent" | "die" } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "synara-shield-test-"));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
@@ -46,6 +52,8 @@ process.stdin.on("end", () => process.exit(0));
   await chmod(binary, 0o755);
   const shield = new ComputerShield({
     helperPath: binary,
+    // Real child-process startup competes with the full workspace suite. Keep
+    // the short deadline only for the test that deliberately wedges the helper.
     ...(options.mode === "silent" ? { engageTimeoutMs: 400 } : {}),
     onError: () => undefined,
   });

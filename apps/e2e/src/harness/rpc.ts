@@ -7,6 +7,7 @@ import {
 } from "@synara/contracts";
 import { controllerProtocol } from "../../../server/src/hostConnections/dialer";
 
+/** Ordinary wire RPC, including real peer negotiation. No app state is injected. */
 export async function workspaceRpc(origin: string, prefix = "", token?: string) {
   const url = new URL(`${prefix}/ws/negotiate`, origin);
   url.search = new URLSearchParams({
@@ -58,6 +59,7 @@ export async function workspaceRpc(origin: string, prefix = "", token?: string) 
   });
   let id = 0;
   return {
+    // Send through the real socket while deliberately discarding the reply.
     sendWithoutReply(tag: string, payload: unknown) {
       return new Promise<void>((resolve, reject) =>
         socket.send(

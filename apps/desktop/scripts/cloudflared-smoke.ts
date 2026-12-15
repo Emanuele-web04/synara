@@ -22,6 +22,8 @@ async function smoke() {
     const version = spawnProcessSync(binary, ["--version"], { encoding: "utf8", timeout: 10_000 });
     assert.equal(version.status, 0);
     assert.ok(version.stdout.includes(CLOUDFLARED_VERSION));
+    // This local Access listener does not contact an edge until a client connects.
+    // No client connects, no credentials are supplied and no tunnel is provisioned.
     const child = spawnProcess(
       binary,
       ["access", "tcp", "--hostname", "unused.invalid", "--url", "127.0.0.1:0"],

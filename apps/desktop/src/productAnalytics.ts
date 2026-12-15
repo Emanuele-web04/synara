@@ -1,3 +1,5 @@
+// Installation-only product sender; legacy account linkage is scrubbed before replay.
+// Consent owns the queue, identity, and cancellation of active requests.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -193,6 +195,7 @@ export class ProductAnalytics {
     this.timer.unref?.();
   }
 
+  /** One app.active per UTC day while the app runs, so long sessions count every day. */
   private trackActiveDay(): void {
     if (!this.enabled) return;
     this.queueCohortStage();
@@ -206,6 +209,7 @@ export class ProductAnalytics {
     return { enabled: this.enabled };
   }
 
+  /** Follows the user's choice, so companion diagnostics share one switch. */
   onChange(listener: (enabled: boolean) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -333,6 +337,7 @@ export class ProductAnalytics {
     if (this.disposed || !this.enabled || this.flushing || this.retryTimer || !this.installId)
       return;
     this.pruneExpired();
+    // Existing activity events keep progressing even if a host-specific payload is rejected.
     const batch: QueuedEvent[] = [];
     for (const event of this.queue) {
       if (event.cohortStage && !this.cohortSupported) continue;
@@ -345,6 +350,7 @@ export class ProductAnalytics {
     }
     const anonymousEvents = batch[0] !== undefined && !("installId" in batch[0]);
     const hostWindow = batch.length === 0 ? this.hostUsage.peek(this.installId) : null;
+    // A capability probe holds unsupported cohorts; host windows use their own receipt.
     if (batch.length === 0 && !hostWindow && (this.queue.length === 0 || this.cohortSupported)) {
       this.syncFlushTimer();
       return;
@@ -403,6 +409,7 @@ export class ProductAnalytics {
         }
       }
       if (epoch !== this.epoch || !this.enabled) return;
+      // Save completion before removing the durable envelope; a crash can only replay its UUID.
       if (this.cohort) {
         const completed = new Set(this.cohort.completed);
         for (const event of batch)
@@ -507,6 +514,7 @@ export class ProductAnalytics {
       allowed.add("inputTokens");
       allowed.add("outputTokens");
       allowed.add("cachedInputTokens");
+      // Only a turn that ended badly has a failure category; the status needs one.
       if (outcome === "failed" || outcome === "cancelled") allowed.add("failure");
       if (fields.failure !== undefined) allowed.add("httpStatus");
     }
@@ -752,6 +760,7 @@ export class ProductAnalytics {
       .slice(0, 10);
     const today = new Date(now).toISOString().slice(0, 10);
     this.queue = this.queue.filter((event) => {
+      // The receiver accepts the entire oldest UTC day in its retry window.
       if (!("installId" in event)) return event.ts >= oldestAnonymousDay && event.ts <= today;
       const time = Date.parse(event.ts);
       return Number.isFinite(time) && time >= cutoff && time <= now + 5 * 60_000;

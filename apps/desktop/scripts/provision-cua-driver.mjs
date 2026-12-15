@@ -1,3 +1,5 @@
+// Build the exact upstream commit plus the native patch required by the host.
+// The upstream binary archive is baseline provenance, never a patched artifact.
 import { timeBuildStage, startBuildStage } from "../../../scripts/lib/build-timing.ts";
 import { mkdir, readFile, writeFile, chmod, mkdtemp, rm, copyFile, cp } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -47,6 +49,7 @@ const upstreamAsset = {
 const architectures = arch === "universal" ? ["arm64", "x64"] : [arch];
 const artifact = option("--artifact-dir") ?? process.env.SYNARA_CUA_ARTIFACT_DIR;
 const signIdentity = option("--sign-identity") ?? process.env.SYNARA_CUA_SIGN_IDENTITY;
+/** Stable signing identifier so macOS TCC remembers the driver across rebuilds. */
 const CUA_DRIVER_SIGN_IDENTIFIER = "com.emanueledipietro.synara.cua.driver";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const patchPath = fileURLToPath(
@@ -83,6 +86,8 @@ if (platform === "linux") {
     artifact,
   });
 }
+// Check the compiler before fetching ~190 MB of upstream source: a missing or
+// mismatched toolchain is the common failure and needs no network to detect.
 if (!(option("--artifact-dir") ?? process.env.SYNARA_CUA_ARTIFACT_DIR) && platform !== "win32") {
   let found;
   try {
@@ -154,6 +159,9 @@ try {
       );
     }
   } else if (platform === "win32") {
+    // Windows: stage the upstream release binary for the pinned
+    // version. The authoritative checksum comes from the release's own
+    // checksums.txt, verified before anything reaches the destination.
     const releaseBase = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${release.version}`;
     const checksums = await (await fetch(`${releaseBase}/checksums.txt`)).text();
     const expected = new Map(
@@ -171,6 +179,8 @@ try {
     );
     if (digest(downloaded) !== wantSha) throw new Error(`Upstream ${assetName} checksum mismatch.`);
     await writeFile(archivePath, downloaded);
+    // bsdtar (macOS, Windows) reads zip and tar.gz; GNU tar does not read
+    // zip, so fall back to unzip for the Windows asset on Linux hosts.
     try {
       run("tar", ["-xf", archivePath, "-C", staged]);
     } catch {
@@ -207,6 +217,7 @@ try {
     const commit = output("git", ["-C", source, "rev-parse", `${release.source}^{commit}`]);
     if (commit !== release.source) throw new Error("Cua source commit mismatch.");
     const archive = join(temporary, "source.tar");
+    // Ignore local checkout edits; only the pinned commit enters the build.
     run("git", ["-C", source, "archive", `--output=${archive}`, release.source, "libs/cua-driver"]);
     const build = join(temporary, "build");
     await mkdir(build);
@@ -293,6 +304,8 @@ try {
     };
   }
   if (platform === "darwin") {
+    // Validate a foreign architecture without requiring Rosetta. The GUI also
+    // verifies version, native revision, embedded mode and PID before dispatch.
     const present = output("lipo", ["-archs", binary]).split(/\s+/);
     if (architectures.some((value) => !present.includes(value === "x64" ? "x86_64" : "arm64")))
       throw new Error("Cua Mach-O is missing a requested architecture.");
@@ -304,6 +317,9 @@ try {
   }
   await mkdir(destination, { recursive: true });
   if (platform === "win32" || (platform === "linux" && provenance.patched === false)) {
+    // The upstream archive is a bundle — driver plus its sidecars (cursor
+    // theme, SDK, node runtime, UIA/Wayland helpers). Stage them all — from
+    // the verified artifact dir when one was supplied, else the download.
     await cp(artifact ? resolve(artifact) : join(temporary, "upstream"), destination, {
       recursive: true,
     });
@@ -328,6 +344,9 @@ try {
       if (path === "cua-cursor-theme" || path.endsWith(".sh")) await chmod(stagedPath, 0o755);
     }
   } else {
+    // Stage via a content write, not copyFile: macOS clonefile carries the
+    // protected com.apple.provenance xattr, and Gatekeeper kills the staged
+    // binary (SIGKILL at exec) when that marker survives onto a new path.
     await writeFile(join(destination, "cua-driver"), await readFile(binary));
     await chmod(join(destination, "cua-driver"), 0o755);
     // Re-stamp the signature. Default is a plain adhoc signature (the linker's
@@ -342,6 +361,10 @@ try {
       signArgs.push("--sign", "-");
     }
     run("codesign", [...signArgs, join(destination, "cua-driver")]);
+    // Signing rewrites the executable bytes, so record the digest of the
+    // final staged file. The reuse path verifies binarySha256 against exactly
+    // these bytes; recording the pre-sign digest forced every consumer to
+    // patch provenance.json and re-sign by hand.
     if (signIdentity) provenance.signedIdentity = signIdentity;
     provenance.binarySha256 = digest(await readFile(join(destination, "cua-driver")));
   }

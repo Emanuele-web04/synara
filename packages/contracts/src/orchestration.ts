@@ -107,6 +107,12 @@ export const ProviderKind = Schema.Literals([
 ]);
 export type ProviderKind = typeof ProviderKind.Type;
 
+/**
+ * Providers that no longer exist as `ProviderKind` members but may survive in
+ * persisted data. Renamed providers map to their successor; removed providers
+ * map to the runtime that hosted their sessions. Add an entry here whenever a
+ * provider is renamed or removed so persisted payloads keep decoding.
+ */
 export const LEGACY_PROVIDER_MIGRATIONS: Readonly<Record<string, ProviderKind>> = {
   gemini: "antigravity",
   kilo: "opencode",
@@ -121,6 +127,7 @@ export const PersistedProviderKind = Schema.String.pipe(
   Schema.decodeTo(
     ProviderKind,
     SchemaTransformation.transform({
+      // ProviderKind still validates the result, so unknown strings fail decode.
       decode: (provider) => (LEGACY_PROVIDER_MIGRATIONS[provider] ?? provider) as ProviderKind,
       encode: (provider: ProviderKind) => provider as string,
     }),
@@ -494,12 +501,14 @@ const SidechatLifecycleTimestamp = Schema.optional(Schema.NullOr(IsoDateTime)).p
  */
 export const ThreadSidechatContext = Schema.Struct({
   kind: Schema.Literal("github-item"),
+  // Same literals as `GitHubInboxItemKind`; importing it here would create a module cycle.
   itemKind: Schema.Literals(["pullRequest", "issue"]),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   url: TrimmedNonEmptyString,
 });
 export type ThreadSidechatContext = typeof ThreadSidechatContext.Type;
+// Absent on every event and projection written before standalone sidechats existed.
 const SidechatContextField = Schema.optional(Schema.NullOr(ThreadSidechatContext)).pipe(
   Schema.withDecodingDefault(() => null),
 );
@@ -513,6 +522,7 @@ export const ProviderRequestKind = Schema.Literals([
 export type ProviderRequestKind = typeof ProviderRequestKind.Type;
 export const AssistantDeliveryMode = Schema.Literals(["buffered", "streaming"]);
 export type AssistantDeliveryMode = typeof AssistantDeliveryMode.Type;
+// Queue is the default "send message" behavior; steer is an urgent redirect.
 export const TurnDispatchMode = Schema.Literals(["queue", "steer"]);
 export type TurnDispatchMode = typeof TurnDispatchMode.Type;
 export const DEFAULT_TURN_DISPATCH_MODE: TurnDispatchMode = "queue";
@@ -521,6 +531,9 @@ export const DEFAULT_TURN_DISPATCH_MODE: TurnDispatchMode = "queue";
 // Absent is treated as "user"; only server-dispatched turns carry the flag.
 export const MessageDispatchOrigin = Schema.Literals(["user", "automation", "agent"]);
 export type MessageDispatchOrigin = typeof MessageDispatchOrigin.Type;
+// "automation_run" marks only the per-run throwaway threads standalone automations
+// create. Dedicated automations' own threads stay unmarked: they are persistent
+// conversations the user keeps, not run artifacts.
 export const ThreadCreationSource = Schema.Literals([
   "synara_mcp",
   "external_mcp",
@@ -567,8 +580,13 @@ export type OrchestrationMessageSource = typeof OrchestrationMessageSource.Type;
 export const PROVIDER_SEND_TURN_MAX_INPUT_CHARS = 120_000;
 export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 20;
 export const PROVIDER_SEND_TURN_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+// Raw local images may exceed the provider-safe payload limit when they can be
+// normalized on-device before upload (for example Retina PNG screenshots).
 export const PROVIDER_SEND_TURN_MAX_IMAGE_IMPORT_BYTES = 32 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_MAX_FILE_BYTES = 25 * 1024 * 1024;
+// A downscaled copy of a sent image that clients show in the transcript instead
+// of downloading the original. It is optional: hosts serve the original when no
+// thumbnail was stored.
 export const ATTACHMENT_THUMBNAIL_MAX_BYTES = 256 * 1024;
 export const MAX_PINNED_PROJECTS = 3;
 const CHAT_ATTACHMENT_ID_MAX_CHARS = 128;
@@ -582,6 +600,7 @@ export const THREAD_GOAL_MAX_CHARS = PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
 export const THREAD_GOAL_INLINE_MAX_CHARS = 1_000;
 export const PINNED_MESSAGES_MAX_COUNT = 100;
 export const PINNED_MESSAGE_LABEL_MAX_CHARS = 60;
+// Correlation id is command id by design in this model.
 export const CorrelationId = CommandId;
 export type CorrelationId = typeof CorrelationId.Type;
 
@@ -676,6 +695,7 @@ export type ProjectScript = typeof ProjectScript.Type;
 export const SPACE_NAME_MAX_LENGTH = 32;
 export const SPACES_MAX_COUNT = 50;
 export const RESERVED_VOID_SPACE_ID = "void";
+/** Per-command cap for bulk assignment; clients chunk larger selections. */
 export const SPACE_PROJECTS_ASSIGN_MAX_COUNT = 200;
 export const SPACE_ICON_NAMES = [
   "bag",
@@ -727,6 +747,10 @@ export type OrchestrationSpaceShell = typeof OrchestrationSpaceShell.Type;
 
 export const PROJECT_ADDITIONAL_FOLDERS_MAX_COUNT = 16;
 
+/**
+ * Extra source folders a project spans besides its primary `workspaceRoot`, in display
+ * order. Absolute, canonical paths. Empty for an ordinary single-folder project.
+ */
 export const ProjectAdditionalFolders = Schema.Array(TrimmedNonEmptyString).check(
   Schema.isMaxLength(PROJECT_ADDITIONAL_FOLDERS_MAX_COUNT),
 );
@@ -778,6 +802,10 @@ export const OrchestrationMessageTextSegment = Schema.Struct({
 });
 export type OrchestrationMessageTextSegment = typeof OrchestrationMessageTextSegment.Type;
 
+// One contiguous run of assistant text deltas between row-making provider
+// events (tool calls, warnings, ...). The web timeline interleaves these
+// segments with tool rows so streamed reasoning renders in execution order
+// instead of one block above every tool call.
 export const OrchestrationMessage = Schema.Struct({
   id: MessageId,
   role: OrchestrationMessageRole,
@@ -848,7 +876,12 @@ export const OrchestrationSession = Schema.Struct({
   runtimeMode: RuntimeMode.pipe(Schema.withDecodingDefault(() => DEFAULT_RUNTIME_MODE)),
   activeTurnId: Schema.NullOr(TurnId),
   lastError: Schema.NullOr(TrimmedNonEmptyString),
+  /** Last provider-runtime activity of any kind observed on the thread
+   * (streamed output, tool lifecycle, messages, requests). Maintained by
+   * runtime ingestion, not by session lifecycle events. */
   lastActivityAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Last activity that produced real work (agent output, tool lifecycle,
+   * turn boundaries) — a steer/nudge echo does not advance it. */
   lastProgressAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   updatedAt: IsoDateTime,
 });
@@ -872,6 +905,7 @@ export const OrchestrationCheckpointSummary = Schema.Struct({
   status: OrchestrationCheckpointStatus,
   files: Schema.Array(OrchestrationCheckpointFile),
   assistantMessageId: Schema.NullOr(MessageId),
+  /** When the provider started the turn; lets clients report its real duration. */
   startedAt: Schema.optional(IsoDateTime),
   completedAt: IsoDateTime,
 });
@@ -885,6 +919,11 @@ export const OrchestrationThreadActivityTone = Schema.Literals([
 ]);
 export type OrchestrationThreadActivityTone = typeof OrchestrationThreadActivityTone.Type;
 
+// Activity payloads arrive via JSON.parse (SQLite payload_json and WebSocket JSON
+// RPC frames), where nested JSON validity is already guaranteed by the parser.
+// Validating the top-level value in O(1) instead of recursively walking every
+// nested node via Schema.Json avoids ~15–20 ms of redundant traversal per large
+// thread snapshot while keeping the exact Schema.Json type and wire codec.
 const ActivityPayloadJson: Schema.Codec<Schema.Json, Schema.Json> = Schema.declare(
   (input): input is Schema.Json =>
     input === null ||
@@ -906,6 +945,7 @@ export const OrchestrationThreadActivity = Schema.Struct({
   summary: TrimmedNonEmptyString,
   payload: ActivityPayloadJson,
   turnId: Schema.NullOr(TurnId),
+  /** Provider runtime sequence, or the orchestration event sequence when `sequenceSource` says so. */
   sequence: Schema.optional(NonNegativeInt),
   /**
    * "orchestration" when the activity was created by the server and `sequence`
@@ -931,6 +971,9 @@ export const OrchestrationLatestTurn = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  // The user message that requested this turn. A turn can terminate before it
+  // produces any assistant message (provider/model failure), so this is the only
+  // durable link from that message to the turn it started.
   pendingMessageId: Schema.optional(Schema.NullOr(MessageId)),
   assistantMessageId: Schema.NullOr(MessageId),
   sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
@@ -944,6 +987,8 @@ export const OrchestrationThreadPullRequest = Schema.Struct({
   baseBranch: TrimmedNonEmptyString,
   headBranch: TrimmedNonEmptyString,
   state: Schema.Literals(["open", "closed", "merged"]),
+  // Optional so `last_known_pr_json` rows persisted before these fields existed still
+  // decode. Literals stay inline: importing git.ts here would create an import cycle.
   isDraft: Schema.optional(Schema.Boolean),
   mergeability: Schema.optional(Schema.Literals(["mergeable", "conflicting", "unknown"])),
   additions: Schema.optional(Schema.NullOr(NonNegativeInt)),
@@ -1016,6 +1061,8 @@ export const ThreadGoalContinuationTrigger = Schema.Literals([
   "interaction-mode-updated",
   "turn-completed",
   "startup-recovery",
+  // `thread.turn.resume`: continue an interrupted or failed turn (Resume,
+  // Continue task, quit resume) without adding a chat message. No goal needed.
   "manual-resume",
 ]);
 export type ThreadGoalContinuationTrigger = typeof ThreadGoalContinuationTrigger.Type;
@@ -1225,6 +1272,7 @@ export const OrchestrationThread = Schema.Struct({
 });
 export type OrchestrationThread = typeof OrchestrationThread.Type;
 
+/** Upper bound, in UTF-16 code units and including the trailing "…", of `latestReplyPreview`. */
 export const THREAD_LATEST_REPLY_PREVIEW_MAX_LENGTH = 240;
 
 export const OrchestrationThreadShell = Schema.Struct({
@@ -1355,6 +1403,11 @@ export const SpaceDeleteCommand = Schema.Struct({
   spaceId: SpaceId,
 });
 
+/**
+ * Bulk assignment into one target space, applied atomically in a single transaction.
+ * Moving projects out to Void stays per-project via `project.meta.update` — the only
+ * bulk surface in the app files projects *into* a space.
+ */
 export const SpaceProjectsAssignCommand = Schema.Struct({
   type: Schema.Literal("space.projects.assign"),
   commandId: CommandId,
@@ -1372,13 +1425,23 @@ export const ProjectCreateCommand = Schema.Struct({
   kind: Schema.optional(ProjectKind).pipe(Schema.withDecodingDefault(() => "project")),
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
+  /** Importing into an existing folder must preserve even an empty project shell. */
   preserveExistingProject: Schema.optional(Schema.Boolean),
   createWorkspaceRootIfMissing: Schema.optional(Schema.Boolean).pipe(
     Schema.withDecodingDefault(() => false),
   ),
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   isPinned: Schema.optional(Schema.Boolean).pipe(Schema.withDecodingDefault(() => false)),
+  /**
+   * Space the project is born into (usually the client's active space). Best-effort:
+   * an unusable target (deleted space, non-ordinary kind) degrades to Void rather
+   * than failing creation.
+   */
   spaceId: Schema.optional(Schema.NullOr(SpaceId)),
+  /**
+   * Extra source folders for a multi-folder project; `workspaceRoot` stays the primary
+   * folder. Only ordinary projects accept them, and each one must already exist.
+   */
   additionalFolders: Schema.optional(ProjectAdditionalFolders),
   createdAt: IsoDateTime,
 });
@@ -1397,6 +1460,10 @@ const ProjectMetaUpdateCommand = Schema.Struct({
   scripts: Schema.optional(Schema.Array(ProjectScript)),
   isPinned: Schema.optional(Schema.Boolean),
   spaceId: Schema.optional(Schema.NullOr(SpaceId)),
+  /**
+   * Replaces the extra source folders of an ordinary project; `[]` makes it single-folder
+   * again. Each folder must already exist; the primary stays `workspaceRoot`.
+   */
   additionalFolders: Schema.optional(ProjectAdditionalFolders),
 });
 
@@ -1452,6 +1519,7 @@ const ThreadCreateCommand = Schema.Struct({
   lastKnownPr: Schema.optional(Schema.NullOr(OrchestrationThreadPullRequest)).pipe(
     Schema.withDecodingDefault(() => null),
   ),
+  /** Makes the thread a standalone sidechat (no source thread). */
   sidechatContext: Schema.optional(ThreadSidechatContext),
   createdAt: IsoDateTime,
 });
@@ -1479,6 +1547,7 @@ const ThreadHandoffCreateCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+// Only the checked handoff receiver may create a thread with foreign provenance.
 const ThreadRemoteHandoffCreateCommand = Schema.Struct({
   ...ThreadHandoffCreateCommand.fields,
   type: Schema.Literal("thread.remote-handoff.create"),
@@ -1494,6 +1563,7 @@ const ThreadForkCreateCommand = Schema.Struct({
   ...ThreadCreationFields,
   sidechatSourceThreadId: SidechatSourceThreadId,
   throughMessageId: Schema.optional(MessageId),
+  /** Side chats can copy the complete stored transcript without uploading it over RPC. */
   importedMessages: Schema.Union([
     Schema.Array(ThreadHandoffImportedMessage),
     Schema.Literal("source-thread"),
@@ -1526,8 +1596,10 @@ const ThreadMetaUpdateCommand = Schema.Struct({
   commandId: CommandId,
   threadId: ThreadId,
   title: Schema.optional(TrimmedNonEmptyString),
+  /** Apply the title only while no newer durable title event exists. */
   expectedTitleSequence: Schema.optional(NonNegativeInt),
   modelSelection: Schema.optional(ModelSelection),
+  /** A handoff may restore its source only while this target still owns the selection. */
   expectedModelSelection: Schema.optional(ModelSelection),
   envMode: Schema.optional(ThreadEnvironmentMode),
   branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -1538,6 +1610,7 @@ const ThreadMetaUpdateCommand = Schema.Struct({
   associatedWorktreeRef: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createBranchFlowCompleted: Schema.optional(Schema.Boolean),
   isPinned: Schema.optional(Schema.Boolean),
+  // Desired settled state; the decider stamps the authoritative settledAt timestamp.
   isSettled: Schema.optional(Schema.Boolean),
   snoozedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   expectedSnoozedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -1551,20 +1624,26 @@ const ThreadMetaUpdateCommand = Schema.Struct({
   notes: Schema.optional(ThreadNotes),
   goal: Schema.optional(ThreadGoal),
   goalStartBehavior: Schema.optional(ThreadGoalStartBehavior),
+  // Desired paused state; the decider stamps the authoritative goal timestamps.
   goalPaused: Schema.optional(Schema.Boolean),
   goalAchieved: Schema.optional(Schema.Boolean),
   providerHandoff: Schema.optional(Schema.Boolean),
+  // With `providerHandoff`: the user agreed to stop the source runtime's
+  // background tasks. Without it, live background tasks refuse the handoff.
   providerHandoffStopsBackgroundTasks: Schema.optional(Schema.Boolean),
 });
 
+/** Adds (or refreshes) an explicit PR link. Linking an already-linked PR is a no-op. */
 const ThreadPullRequestLinkCommand = Schema.Struct({
   type: Schema.Literal("thread.pull-request.link"),
   commandId: CommandId,
   threadId: ThreadId,
   pullRequest: OrchestrationThreadPullRequest,
+  /** Provenance only; clients that omit it link as `user`. */
   source: Schema.optional(OrchestrationThreadPullRequestExplicitLinkSource),
 });
 
+/** Removes a PR link and keeps a tombstone; the PR itself is not closed. */
 const ThreadPullRequestUnlinkCommand = Schema.Struct({
   type: Schema.Literal("thread.pull-request.unlink"),
   commandId: CommandId,
@@ -1640,6 +1719,7 @@ const TurnResumePrompt = TrimmedNonEmptyString.check(
 );
 
 const ThreadResumePreconditionSchema = Schema.Struct({
+  /** Turn in flight when the chat was recorded; null while the provider was still connecting. */
   recordedTurnId: Schema.NullOr(TurnId),
   recordedAt: IsoDateTime,
 });
@@ -1789,6 +1869,7 @@ const ThreadTurnInterruptCommand = Schema.Struct({
   commandId: CommandId,
   threadId: ThreadId,
   turnId: Schema.optional(TurnId),
+  // Explicit intent provenance. Historical/automatic requests may omit it.
   requestedBy: Schema.optional(TurnInterruptRequestedBy),
   createdAt: IsoDateTime,
 });
@@ -1990,6 +2071,7 @@ const ThreadSessionSetCommand = Schema.Struct({
   commandId: CommandId,
   threadId: ThreadId,
   session: OrchestrationSession,
+  // Server-only identity of a starting resume that has no visible user message.
   pendingResumeMessageId: Schema.optional(MessageId),
   expectedSessionStatus: Schema.optional(OrchestrationSessionStatus),
   expectedSessionUpdatedAt: Schema.optional(IsoDateTime),
@@ -2020,10 +2102,14 @@ const ThreadMessageAssistantDeltaCommand = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
   delta: Schema.String,
+  // Internal late-finalization snapshots; the decider requires an already settled assistant row.
   attachments: Schema.optional(
     Schema.Array(ChatImageAttachment).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
   ),
   turnId: Schema.optional(TurnId),
+  // Present only when this delta starts a NEW text segment: a row-making
+  // provider event (tool call, warning, ...) intervened since the previous
+  // assistant delta. Positions the segment in the merged timeline.
   segmentStartedAt: Schema.optional(IsoDateTime),
   segmentSequence: Schema.optional(NonNegativeInt),
   createdAt: IsoDateTime,
@@ -2401,6 +2487,7 @@ export const ThreadCreatedPayload = Schema.Struct({
   lastKnownPr: Schema.optional(Schema.NullOr(OrchestrationThreadPullRequest)).pipe(
     Schema.withDecodingDefault(() => null),
   ),
+  /** Absent on events written before PR links; replay derives them from `lastKnownPr`. */
   pullRequests: Schema.optional(Schema.Array(OrchestrationThreadPullRequestLink)),
   handoff: Schema.NullOr(ThreadHandoff).pipe(Schema.withDecodingDefault(() => null)),
   createdAt: IsoDateTime,
@@ -2466,6 +2553,11 @@ export const ThreadMetaUpdatedPayload = Schema.Struct({
   subagentRole: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   handoff: Schema.optional(Schema.NullOr(ThreadHandoff)),
   lastKnownPr: Schema.optional(Schema.NullOr(OrchestrationThreadPullRequest)),
+  /**
+   * The thread's full PR link list after this event. Written together with the derived
+   * `lastKnownPr`; events written before links carry only `lastKnownPr`, which replay
+   * interprets as the old single-slot replacement.
+   */
   pullRequests: Schema.optional(Schema.Array(OrchestrationThreadPullRequestLink)),
   pinnedMessages: Schema.optional(ThreadPinnedMessages),
   notes: Schema.optional(ThreadNotes),
@@ -2525,6 +2617,9 @@ export const ThreadMessageSentPayload = Schema.Struct({
   messageId: MessageId,
   role: OrchestrationMessageRole,
   text: Schema.String,
+  // Mirrors ThreadMessageAssistantDeltaCommand.segmentStartedAt: set on the
+  // first delta of a new text segment (after a row-making event). The message
+  // projection persists segment boundaries into the message's textSegments.
   segmentStartedAt: Schema.optional(IsoDateTime),
   segmentSequence: Schema.optional(NonNegativeInt),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
@@ -2644,6 +2739,7 @@ export const ThreadCheckpointRevertRequestedPayload = Schema.Struct({
 
 export const ThreadRevertedPayload = Schema.Struct({
   threadId: ThreadId,
+  // Absent on checkpoints restored before removed turns were recorded.
   removedTurnIds: Schema.optional(Schema.Array(TurnId)),
   turnCount: NonNegativeInt,
 });
@@ -2708,6 +2804,7 @@ export const ThreadTurnDiffCompletedPayload = Schema.Struct({
   assistantMessageId: Schema.NullOr(MessageId),
   completedAt: IsoDateTime,
   providerTurnSucceeded: Schema.optional(Schema.Literal(true)),
+  /** Canonical capture driven by a failed provider turn rather than a file diff error. */
   providerTurnFailed: Schema.optional(Schema.Literal(true)),
   preserveLatestTurn: Schema.optional(Schema.Boolean),
 });
@@ -3168,6 +3265,11 @@ export const OrchestrationReconcileProviderDeliveryResult = Schema.Struct({
 export type OrchestrationReconcileProviderDeliveryResult =
   typeof OrchestrationReconcileProviderDeliveryResult.Type;
 
+/**
+ * Desktop quit with "Resume chats automatically": the server durably records the
+ * listed threads (plus their current turn) and interrupts them in one step, so
+ * the renderer can reply to the quit request only after the record exists.
+ */
 export const QUIT_RESUME_MAX_THREADS = 256;
 export const QUIT_RESUME_MAX_PROMPT_CHARS = TURN_RESUME_MAX_PROMPT_CHARS;
 
@@ -3183,6 +3285,7 @@ export const OrchestrationPrepareQuitResumeInput = Schema.Struct({
 export type OrchestrationPrepareQuitResumeInput = typeof OrchestrationPrepareQuitResumeInput.Type;
 
 export const OrchestrationPrepareQuitResumeResult = Schema.Struct({
+  /** Threads durably recorded for resume (unknown or deleted threads are dropped). */
   recordedThreadIds: Schema.Array(ThreadId),
   recordedAt: IsoDateTime,
 });
@@ -3193,6 +3296,8 @@ export const OrchestrationSubscribeShellInput = Schema.Struct({
   // and the gap fits the server's replay limit, the stream replays only the gap
   // instead of re-downloading the full workspace shell snapshot.
   afterSequence: Schema.optional(NonNegativeInt),
+  // Delivers a cursor-resume gap as one `replay` item (including when empty so
+  // the client can immediately mark its cached shell live).
   batchReplay: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
@@ -3211,6 +3316,8 @@ export const OrchestrationSubscribeThreadInput = Schema.Struct({
   // instead of one `event` item per event. Opt-in so older clients, which do
   // not know the `replay` item, keep per-event replay.
   batchReplay: Schema.optional(Schema.Boolean),
+  // Opt-in for large cold thread opens: emits a fast tail `preview` item ahead
+  // of the full `snapshot` so mobile clients paint the latest messages quickly.
   progressiveSnapshot: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeThreadInput = typeof OrchestrationSubscribeThreadInput.Type;
@@ -3227,10 +3334,12 @@ export const OrchestrationGetThreadDetailSnapshotResult = Schema.NullOr(
 export type OrchestrationGetThreadDetailSnapshotResult =
   typeof OrchestrationGetThreadDetailSnapshotResult.Type;
 
+// Exported so server and web enforce the same bounds the schema validates.
 export const ORCHESTRATION_SEARCH_THREADS_MIN_QUERY_LENGTH = 2;
 export const ORCHESTRATION_SEARCH_THREADS_MAX_LIMIT = 50;
 export const ORCHESTRATION_SEARCH_THREADS_MAX_EXCERPT_LENGTH = 320;
 
+/** Message-content search over persisted history, independent of what a client has hydrated. */
 export const OrchestrationSearchThreadsInput = Schema.Struct({
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).check(
     Schema.isMinLength(ORCHESTRATION_SEARCH_THREADS_MIN_QUERY_LENGTH),

@@ -1,3 +1,7 @@
+// Curated Synara release notes powering the public /changelog page.
+// Note: To add a release, prepend a new entry. `date` is rendered verbatim,
+// so keep the format consistent (e.g. "Jun 4").
+
 import {
   archivedFeature,
   archivedRelease,

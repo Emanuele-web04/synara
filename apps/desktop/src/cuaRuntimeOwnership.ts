@@ -35,6 +35,7 @@ export function cuaHostProcessIsAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
+    // EPERM and other probe errors are not proof that the owner died.
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }

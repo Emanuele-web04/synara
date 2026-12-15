@@ -6,6 +6,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { BaseSequencer, createVitest, type TestSpecification } from "vitest/node";
 
 const serverRoot = fileURLToPath(new URL("../apps/server/", import.meta.url));
+// Opening the CI config rebuilds its dependency bundle. Never replace the
+// cache of a server suite running concurrently in this checkout.
 const cacheDir = mkdtempSync(join(tmpdir(), "server-ci-shards-"));
 afterAll(() => rmSync(cacheDir, { recursive: true, force: true }));
 const count = 3;

@@ -76,6 +76,7 @@ export async function verifyBoundedJwt(
     clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS,
     ...(options.now === undefined ? {} : { currentDate: new Date(options.now * 1000) }),
   };
+  // jose overloads jwtVerify on key vs getKey; the union needs one cast.
   const verified = await jwtVerify(
     token,
     key as Parameters<typeof jwtVerify>[1],

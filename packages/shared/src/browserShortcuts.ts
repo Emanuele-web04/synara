@@ -39,6 +39,8 @@ export function isKeyboardShortcutsHelpChord(
     return false;
   }
 
+  // Some Windows layouts translate Ctrl+- to "/" while retaining the physical
+  // minus code. Outside Windows, "/" stays authoritative for remapped layouts.
   if (
     chord.key === "-" ||
     (platform.isWindows && (chord.code === "Minus" || chord.code === "NumpadSubtract"))

@@ -13,6 +13,7 @@ export function installerDownloadCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+// Marketing needs a total without retaining GitHub's unrelated release/profile fields.
 export function countInstallerDownloads(releases: unknown): number {
   if (!Array.isArray(releases)) throw new Error("Invalid GitHub releases");
   let total = 0;

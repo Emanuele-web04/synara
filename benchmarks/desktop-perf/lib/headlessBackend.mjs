@@ -1,3 +1,6 @@
+// Starts only the backend of a source build (the Electron-as-Node runtime and bundle the
+// desktop app spawns) in web mode on an isolated data home. It serves the production web
+// bundle, so a headless browser can drive the real client without a desktop window.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 
@@ -48,7 +51,9 @@ export async function bootHeadlessBackend(build, home, { extraArgs = [], extraEn
           break;
         }
       }
-    } catch {}
+    } catch {
+      // Not listening yet.
+    }
     await sleep(50);
   }
   const stop = async () => {

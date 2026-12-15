@@ -10,6 +10,7 @@ import { Schema } from "effect";
 // The latter masks legitimate long operation names and can change the log format.
 export const sanitizeFeedbackLogEntry = Schema.decodeUnknownSync(FeedbackLogEntry);
 
+/** Accepts only fixed updater failure categories at queue and ingest boundaries. */
 export function sanitizeDesktopUpdateFailureReason(
   reason: unknown,
 ): DesktopUpdateFailureReason | undefined {
@@ -20,6 +21,7 @@ export function sanitizeDesktopUpdateFailureReason(
 export function classifyDesktopUpdateFailure(message: unknown): DesktopUpdateFailureReason {
   if (typeof message !== "string") return "unknown";
   const text = message.slice(0, 1024);
+  // Recognize only the downloader's fixed transport reasons and bounded counters.
   const stalledReason =
     /^Update download stalled and could not resume \((idle-timeout|http-[45]\d{2}|request-error: net::ERR_[A-Z_]{1,64}|response-error|response-aborted|premature-end|request-abort); \d{1,20}\/(?:\d{1,20}|\?) bytes after \d{1,9} attempts\)\.$/.exec(
       text,
@@ -211,6 +213,7 @@ export function sanitizeDiagnosticCrash(input: {
   return { processType, reason: "unknown" };
 }
 
+/** Stable grouping hash of technical metadata only; this is not a security identifier. */
 export function diagnosticErrorFingerprint(input: {
   readonly source: "main" | "renderer";
   readonly message: string;
@@ -247,6 +250,7 @@ export function diagnosticPayloadKind(event: string): string | undefined {
 
 export interface DiagnosticsRedactionOptions {
   readonly homeDir?: string | undefined;
+  /** Hard cap on the returned string length, applied after redaction. */
   readonly maxLength: number;
 }
 
@@ -288,16 +292,25 @@ const SENSITIVE_VALUE = new RegExp(
 const RULES: ReadonlyArray<Replacement> = [
   { pattern: /\bssh:\/\/git@[^\s'"]+/g, replace: "<git-url>" },
   { pattern: /\bgit@[A-Za-z0-9.-]+:[^\s'"]+/g, replace: "<git-url>" },
+  // /Users/<name>, /home/<name>, C:\Users\<name>. The Windows form allows
+  // spaces in the username and stops at the next backslash.
   {
     pattern: /\/Users\/[^/\s:'"]+|\/home\/[^/\s:'"]+|[A-Za-z]:\\Users\\[^\\:'"]+/g,
     replace: "<user>",
   },
+  // URLs of any scheme: credentials in userinfo become <redacted>@ and the
+  // query string and fragment are dropped. Network URLs keep only scheme +
+  // host, since their paths carry org, repo, and ticket names; local schemes
+  // (file://, synara://, ...) keep the path so stack frames stay readable.
+  // Runs before the email rule so userinfo is not mistaken for an address.
   {
     pattern:
       /\b([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/?#@]*@)?([^\s/?#]+)(\/[^\s?#]*)?(?:\?[^\s#]*)?(?:#[^\s]*)?/gi,
     replace: (_match, scheme, userinfo, host, path) => {
       const keepPath = typeof scheme === "string" && LOCAL_URL_SCHEME.test(scheme);
       const tail = typeof path === "string" && path !== "/" ? (keepPath ? path : "/…") : "";
+      // Keep loopback origins recognizable across renderer/main redaction
+      // passes so fingerprinting can still normalize their changing ports.
       const safeHost =
         typeof scheme === "string" && /^(?:https?|wss?)$/i.test(scheme) && typeof host === "string"
           ? host.replace(/^(?:127\.0\.0\.1|\[::1\])(?=:\d{1,5}$|$)/, "localhost")
@@ -326,6 +339,8 @@ const RULES: ReadonlyArray<Replacement> = [
     pattern: /\b(Set-Cookie|Cookie)\s*:\s*[^\r\n]*/gi,
     replace: (_match, header) => `${header}: ${REDACTED}`,
   },
+  // Match only sensitive assignments and flags, before replacing Bearer tokens.
+  // This keeps quotes and neighboring fields intact in pasted JSON.
   {
     pattern: new RegExp(
       `(${SENSITIVE_FLAG.source}|${SENSITIVE_ASSIGNMENT.source})(${SENSITIVE_VALUE.source})`,
@@ -345,6 +360,7 @@ const RULES: ReadonlyArray<Replacement> = [
     ),
     replace: "Authorization: [redacted]",
   },
+  // A folded field can put the authentication scheme itself after the colon.
   {
     pattern:
       /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*\r?\n[\t\p{Zs}]+(?:Basic|Bearer|Digest|Negotiate)\b[^\r\n]*(?:\r?\n[\t\p{Zs}]+[^\r\n]*)*/giu,
@@ -383,6 +399,9 @@ const RULES: ReadonlyArray<Replacement> = [
     replace: REDACTED,
   },
   { pattern: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, replace: "<ip>" },
+  // IPv6 addresses. HH:MM:SS timestamps are kept so
+  // log excerpts stay readable. Word boundaries prevent matching suffixes of
+  // net::ERR_* codes or Node stack locations such as writable:570:12.
   {
     pattern:
       /(?<![\w:])(?:(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}|[0-9a-fA-F:]*::[0-9a-fA-F:]*)(?![\w:])/g,

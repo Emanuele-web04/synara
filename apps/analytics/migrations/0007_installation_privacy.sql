@@ -1,9 +1,14 @@
+-- Deploy the receiver that omits account_hash first; it works with both schemas.
+-- Remove legacy cross-install account linkage while preserving other product data.
 UPDATE product_events SET account_hash = NULL WHERE account_hash IS NOT NULL;
 DROP INDEX IF EXISTS idx_product_events_account_ts;
 ALTER TABLE product_events DROP COLUMN account_hash;
 
+-- Raw usage samples expire independently of the general diagnostic records.
 CREATE INDEX IF NOT EXISTS idx_usage_turns_received ON usage_turns (received_at);
 
+-- Frozen finite-vocabulary snapshot for unshipped migration0007, generated from
+-- contracts productAnalytics/model and shared usageAnalytics. Preserve all counters.
 UPDATE product_events SET command = CASE WHEN command IN ('shortcut:sidebar.toggle', 'shortcut:sidebar.search', 'shortcut:sidebar.activity', 'shortcut:sidebar.addProject', 'shortcut:sidebar.importThread', 'shortcut:space.previous', 'shortcut:space.next', 'shortcut:space.jump', 'shortcut:terminal.toggle', 'shortcut:terminal.split', 'shortcut:terminal.splitRight', 'shortcut:terminal.splitLeft', 'shortcut:terminal.splitDown', 'shortcut:terminal.splitUp', 'shortcut:terminal.new', 'shortcut:terminal.close', 'shortcut:terminal.workspace.newFullWidth', 'shortcut:terminal.workspace.closeActive', 'shortcut:terminal.workspace.terminal', 'shortcut:terminal.workspace.chat', 'shortcut:browser.toggle', 'shortcut:device.toggle', 'shortcut:diff.toggle', 'shortcut:diff.change.next', 'shortcut:diff.change.previous', 'shortcut:composer.focus.toggle', 'shortcut:chat.find', 'shortcut:modelPicker.toggle', 'shortcut:model.next', 'shortcut:model.previous', 'shortcut:model.effort.next', 'shortcut:traitsPicker.toggle', 'shortcut:settings.usage', 'shortcut:chat.new', 'shortcut:chat.newLatestProject', 'shortcut:chat.newChat', 'shortcut:chat.newLocal', 'shortcut:chat.newTerminal', 'shortcut:chat.newClaude', 'shortcut:chat.newCodex', 'shortcut:chat.newCursor', 'shortcut:chat.split', 'shortcut:sidechat.toggle', 'shortcut:view.recent.next', 'shortcut:view.recent.previous', 'shortcut:thread.jump', 'shortcut:thread.copyId', 'shortcut:thread.archive', 'shortcut:thread.snooze', 'shortcut:thread.markUnread', 'shortcut:chat.visible.next', 'shortcut:chat.visible.previous', 'shortcut:chat.attention.next', 'shortcut:threadTab.next', 'shortcut:threadTab.previous', 'shortcut:threadTab.close', 'shortcut:editor.openFavorite', 'shortcut:editor.file.save', 'shortcut:editor.commands', 'shortcut:editor.rename', 'shortcut:editor.goToDefinition', 'shortcut:editor.findReferences', 'shortcut:editor.goToSymbol', 'shortcut:editor.goToLine', 'shortcut:editor.problems', 'shortcut:editor.quickFix', 'shortcut:editor.debug.start', 'shortcut:editor.debug.stop', 'shortcut:editor.debug.toggleBreakpoint', 'shortcut:editor.debug.stepOver', 'shortcut:editor.debug.stepInto', 'shortcut:editor.debug.stepOut', 'shortcut:git.commitAndPush', 'shortcut:search.files', 'shortcut:search.content', 'shortcut:custom', 'slash:clear', 'slash:compact', 'slash:model', 'slash:plan', 'slash:debug', 'slash:default', 'slash:review', 'slash:fork', 'slash:side', 'slash:status', 'slash:subagents', 'slash:computer-use', 'slash:fast', 'slash:export', 'slash:goal', 'slash:rename', 'slash:feedback', 'slash:automation', 'slash:custom') THEN command
   WHEN command LIKE 'shortcut:%' THEN 'shortcut:custom' ELSE 'slash:custom' END
 WHERE command IS NOT NULL;
@@ -24,6 +29,7 @@ UPDATE usage_turns SET
   runtime_mode = CASE WHEN runtime_mode IN ('approval-required', 'auto', 'full-access') THEN runtime_mode ELSE 'other' END,
   origin = CASE WHEN origin IN ('user', 'automation', 'agent') THEN origin ELSE 'other' END;
 
+-- The (event_id, provider) key requires merging unknown providers before deletion.
 INSERT INTO usage_providers (
   event_id, install_id, day, app_version, platform, provider, threads, turns, turns_failed, received_at
 )

@@ -8,6 +8,7 @@ export function StatTile({
 }: {
   label: string;
   value: string | null;
+  /** Optional muted context under the label, e.g. "42.2m per active day". */
   detail?: string;
 }) {
   return (
@@ -37,6 +38,10 @@ export function StatTileGrid({
   fitContainer = false,
 }: {
   tiles: readonly { label: string; value: string | null; detail?: string }[];
+  /**
+   * Pick the column count from the grid's own width instead of the window's, for
+   * grids in columns narrower than the window (settings). Off by default.
+   */
   fitContainer?: boolean;
 }) {
   const grid = (
@@ -82,8 +87,11 @@ export function ModelUsageRow({
   icon: ReactNode;
   model: string;
   percent: number;
+  /** Optional muted context after the model name, e.g. "Codex · xhigh". */
   detail?: string;
+  /** Right-hand stat label; defaults to "{percent}%" (public page passes "17bn · 42%"). */
   stat?: string;
+  /** Bar color; defaults to the owner's accent (`--info`). */
   barColor?: string;
 }) {
   return (

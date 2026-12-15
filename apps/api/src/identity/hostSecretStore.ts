@@ -1,3 +1,8 @@
+// Storage for end-to-end encrypted Host Secrets and the pairing
+// wraps that deliver the Sync Key (ADR 0004, spec slice E §3). Everything
+// here moves opaque bytes: the only field this module interprets is
+// `version`, and only to compare it.
+
 import {
   HOST_SECRET_HISTORY_LIMIT,
   type StoredHostSecret,
@@ -9,6 +14,13 @@ import type * as schema from "../db/schema";
 import { hostSecretVersions, hostSecrets, syncKeyWraps } from "../db/schema";
 import type { HostSecretStore } from "./interfaces";
 
+/**
+ * How long an undelivered pairing wrap stays fetchable. Pairing is a
+ * hands-on flow — both devices are in front of the user, comparing a
+ * verification code — so anything not collected within the hour is an
+ * abandoned attempt, not a slow one. Short enough that a wrap uploaded to the
+ * wrong device (a mistyped pairing) stops being addressable quickly.
+ */
 export const SYNC_KEY_WRAP_TTL_MS = 60 * 60 * 1000;
 
 type HostSecretRow = typeof hostSecrets.$inferSelect;
@@ -78,6 +90,11 @@ export function createHostSecretStore(db: NodePgDatabase<typeof schema>): HostSe
           .limit(1)
           .for("update");
 
+        // An existing row owned by someone else is reported as a conflict at
+        // its stored version rather than as a distinct error: the route has
+        // already established that the caller owns the HOST, so this can only
+        // mean ownership transferred between the check and the write, and the
+        // caller's cure is the same as any other stale write — re-read.
         const currentVersion = current?.version ?? HOST_SECRET_ABSENT_VERSION;
         if (
           currentVersion !== input.expectedVersion ||
@@ -155,6 +172,10 @@ export function createHostSecretStore(db: NodePgDatabase<typeof schema>): HostSe
           })
           .returning();
         if (!row) {
+          // `setWhere` refused: a concurrent first write landed between the
+          // SELECT and here. Re-read to report the version that actually
+          // won — answering `expectedVersion` would hand the client back the
+          // stale value it just failed with and spin it in a retry loop.
           const [winner] = await tx
             .select({ version: hostSecrets.version })
             .from(hostSecrets)
@@ -191,6 +212,10 @@ export function createHostSecretStore(db: NodePgDatabase<typeof schema>): HostSe
 
     async putWrap(input) {
       const expiresAt = new Date(Date.now() + SYNC_KEY_WRAP_TTL_MS);
+      // Opportunistic expiry sweep on the write path, matching how link
+      // challenges are cleaned: pairing uploads are rare, so this is the
+      // cheapest place to keep abandoned wraps from accumulating without
+      // adding a scheduler nobody would notice had stopped.
       await db.delete(syncKeyWraps).where(lt(syncKeyWraps.expiresAt, new Date()));
       // Replace rather than queue: a device has at most one wrap waiting, so
       // a retried pairing always delivers the newest attempt and a stalled

@@ -108,6 +108,7 @@ describe("designCanvasSvg", () => {
         designSvgAttributeProblem(tag, name, value),
         `${tag} ${name}="${value}"`,
       ).not.toBeNull();
+    // The layer's ID attribute is never accepted from content, on SVG or HTML.
     expect(isDesignAttributeAllowed("svg", "data-synara-layer-id", "x")).toBe(false);
   });
 

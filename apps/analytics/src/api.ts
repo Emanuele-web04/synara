@@ -18,6 +18,8 @@ export const EMPTY_FILTERS: Filters = {
   q: "",
 };
 
+/** A copy of `filters` with only the listed fields kept — a view sends just
+    the params its own filter bar exposes. `days` always goes along. */
 export function pickFilters(f: Filters, fields: readonly (keyof Filters)[]): Filters {
   const out: Filters = { ...EMPTY_FILTERS, days: f.days };
   for (const key of fields) {
@@ -106,6 +108,7 @@ export interface OverviewData {
   previous: {
     activeInstalls: number | null;
     crashFreePct: number | null;
+    /** Null when a version filter is set — no meaningful previous window. */
     newIssues: number | null;
     updateFailures: number | null;
   };
@@ -174,6 +177,7 @@ export interface UsageTurnBreakdown {
 }
 
 export interface UsageData {
+  /** Finished turns by model, effort and mode; absent from older deployments. */
   turnBreakdown?: UsageTurnBreakdown[];
   activeInstalls: number;
   installsByDay: { day: string; n: number }[];

@@ -14,6 +14,7 @@ export function threadIdFromThreadMentionPath(path: string): string | null {
   return threadId.length > 0 ? threadId : null;
 }
 
+// Mate references identify a destination, without importing its transcript.
 const MATE_MENTION_PATH_PREFIX = "mate://";
 
 export function mateMentionPathForMateId(mateId: string): string {

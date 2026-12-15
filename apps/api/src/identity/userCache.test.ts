@@ -34,6 +34,10 @@ function makeDeps(start = 1_000_000) {
   };
 }
 
+/**
+ * A provider stand-in whose every lookup stays pending until the test settles
+ * it, so overlapping reads can be staged deterministically.
+ */
 function deferredLookup(user: IdentityUser) {
   const calls: Array<{ resolve(): void; reject(error: Error): void }> = [];
   const deps: UserCacheDeps = {
@@ -128,6 +132,8 @@ describe("user cache", () => {
     );
     expect(deleted).toBeInstanceOf(IdentityProviderError);
     expect(deleted).toMatchObject({ status: 404 });
+    // Evicted: a plain read inside the TTL goes back to the provider instead of
+    // describing the deleted user.
     await expect(getCachedUser(provider.deps, "user_1")).rejects.toMatchObject({ status: 404 });
     expect(provider.lookups.filter((id) => id === "user_1")).toHaveLength(3);
   });
@@ -319,6 +325,8 @@ describe("user cache", () => {
     for (let pass = 0; pass < 10; pass += 1) await getCachedUser(provider.deps, "user_0");
     expect(userCacheSize()).toBe(40);
 
+    // Past the stale window nothing can use them; each lookup reclaims a few
+    // and only the user still being read remains.
     provider.clock.now += 1;
     for (let pass = 0; pass < 10; pass += 1) await getCachedUser(provider.deps, "user_0");
     expect(userCacheSize()).toBe(1);

@@ -1,3 +1,10 @@
+// Maps a build's boot set from the chunk report of build-variant.mjs --report:
+// the entry chunk's static closure (what must load and evaluate before
+// DOMContentLoaded) and, given network samples of measure.mjs, the chunks the app
+// actually fetched during boot, with their modules grouped by package or folder.
+//
+//   node benchmarks/web-boot/bootset.mjs <chunks.json> [--samples <network.json> --variant V2]
+//     [--modules] [--top 25]
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 

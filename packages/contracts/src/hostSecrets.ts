@@ -1,3 +1,8 @@
+// The wire contract for E2E-encrypted Host Secrets sync (ADR 0004,
+// spec slice E §3). Every field crossing this boundary is either an opaque
+// byte string the account service stores verbatim or an integer it does
+// arithmetic on — deliberately nothing it could interpret.
+
 import { Schema } from "effect";
 
 import { Es256PublicKeyJwk } from "./hostAuth";
@@ -14,10 +19,27 @@ import { IsoDateTime, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from 
  */
 export const HOST_SECRET_CIPHERTEXT_MAX_LENGTH = 16 * 1024;
 
+/**
+ * Base64url of a 12-byte AES-GCM IV is exactly 16 characters unpadded. Fixed
+ * rather than bounded: a nonce of any other width did not come from
+ * `sealHostSecret`, and accepting one would store a blob no client can open.
+ */
 export const HOST_SECRET_IV_LENGTH = 16;
 
+/**
+ * How many superseded versions of one host's secrets are retained. Exists to
+ * recover from a bad write (a client that sealed garbage, a half-migrated
+ * config), which is noticed within a session or not at all — five is several
+ * rounds of edit-and-undo and still a hard bound on the history a single host
+ * can accumulate.
+ */
 export const HOST_SECRET_HISTORY_LIMIT = 5;
 
+/**
+ * Ceiling on the wrapped Sync Key blob. AES-KW over a 32-byte key is 40
+ * bytes (~56 base64url characters); the bound is generous for a future
+ * wrapping primitive without becoming a place to park arbitrary data.
+ */
 export const SYNC_KEY_WRAP_MAX_LENGTH = 1024;
 
 const Base64Url = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/));
@@ -149,6 +171,7 @@ export const SyncKeyPairingRequest = Schema.Struct({
 });
 export type SyncKeyPairingRequest = typeof SyncKeyPairingRequest.Type;
 
+/** Six unambiguous characters shown independently on both pairing devices. */
 export const SyncKeyPairingVerificationCode = Schema.String.check(
   Schema.isPattern(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/),
 );

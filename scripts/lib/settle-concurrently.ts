@@ -1,5 +1,11 @@
 import { Effect, Result } from "effect";
 
+/**
+ * Runs two stages that share no inputs or outputs at the same time. Both always
+ * settle before a failure is reported, so neither keeps a subprocess writing
+ * into the stage after the build has failed. The first argument's failure wins;
+ * a second simultaneous failure is logged rather than lost.
+ */
 export function settleConcurrently<A, E1, R1, B, E2, R2>(
   first: Effect.Effect<A, E1, R1>,
   second: Effect.Effect<B, E2, R2>,

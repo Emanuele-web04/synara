@@ -596,6 +596,7 @@ describe("Cloudflare account API container configuration", () => {
       await first.fetch(new Request("https://api.example/"));
       state.process.running = false;
       state.start.mockRejectedValue(new Error("synthetic-private-startup-detail"));
+      // The real SDK returns a raw 500 if its automatic restart fails inside fetch.
       state.forward.mockImplementation(
         async () =>
           new Response("Failed to start container: synthetic-private-startup-detail", {

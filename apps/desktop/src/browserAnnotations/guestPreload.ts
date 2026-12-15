@@ -34,6 +34,7 @@ import {
 import "../browserWebMcp/guestBridge";
 
 const HOST_ATTRIBUTE = "data-synara-browser-annotations";
+/** Mutation storms are coalesced into at most one marker re-resolve per window. */
 const MARKER_REVALIDATE_DELAY_MS = 400;
 const VIEWPORT_GAP = 12;
 const ANCHOR_GAP = 18;
@@ -41,7 +42,9 @@ const INSPECTOR_GAP = 8;
 const NOTICE_GAP = 8;
 const COMMENT_MIN_HEIGHT = 22;
 const COMMENT_MAX_HEIGHT = 112;
+/** Keep live styles accurate without turning the inspector into a per-frame style read. */
 const INSPECTION_REFRESH_INTERVAL_MS = 100;
+/** Long enough to read a one-line notice, short enough not to sit in the way. */
 const NOTICE_DURATION_MS = 4_000;
 const UNANCHORABLE_NOTICE = "This element can't be pinned. Try one next to it.";
 const INVISIBLE_TARGET_NOTICE = "This element has no visible box. Try one next to it.";
@@ -49,7 +52,9 @@ const STALE_TARGET_NOTICE = "This element changed. Pick it again — your commen
 /** ASCII unit separator: never present in the tag/role parts it joins. */
 const FINGERPRINT_SEPARATOR = String.fromCharCode(31);
 const documentToken = createGuestIdentifier(globalThis.crypto);
+/** Last URL the host was told about, so state-only history entries stay quiet. */
 let lastDocumentHref = globalThis.location.href;
+/** Private marker identity intentionally ignores only URL fragments. */
 let lastDocumentIdentityUrl = browserAnnotationDocumentIdentityUrl(globalThis.location.href);
 
 interface ResolvedMarker {
@@ -76,6 +81,7 @@ let notice: HTMLElement | null = null;
 let activeSession: { sessionId: string } | null = null;
 let hoveredElement: Element | null = null;
 let selectedElement: Element | null = null;
+/** Pointer offset inside the selected element, so the composer follows it. */
 let selectionAnchor: { x: number; y: number } | null = null;
 let inspectedElement: Element | null = null;
 let inspectedCard: InspectorCard | null = null;
@@ -204,6 +210,10 @@ function uniqueSelector(element: Element): string | null {
     );
     const index = siblings.indexOf(current) + 1;
     segments.unshift(`${tag}:nth-of-type(${Math.max(1, index)})`);
+    // Anchoring at the nearest uniquely identified ancestor keeps deeply nested
+    // targets inside the selector budget. Walking all the way to <html> instead
+    // overflows it in framework trees, and an overflowing selector turns a save
+    // into a silent cancel that discards the comment.
     const anchor = uniqueIdSelector(parent);
     if (anchor) {
       const anchored = [anchor, ...segments].join(" > ");
@@ -421,6 +431,9 @@ function scheduleFrame(): void {
 function runFrame(): void {
   frameHandle = null;
   renderOverlay();
+  // While the picker is live the overlay tracks the page continuously. One
+  // bounded geometry pass per frame is far cheaper than reacting to every page
+  // mutation, and it keeps the outline glued to animated or virtualised layout.
   if (activeSession && !document.hidden) scheduleFrame();
 }
 
@@ -484,6 +497,7 @@ function inspectorCardsMatch(left: InspectorCard | null, right: InspectorCard): 
   );
 }
 
+/** Refreshes live styles at a bounded rate while per-frame work stays geometry-only. */
 function refreshInspection(element: Element | null, rect: DOMRect | null): void {
   if (!element || !rect || !outline) {
     inspectedElement = element;
@@ -508,6 +522,8 @@ function refreshInspection(element: Element | null, rect: DOMRect | null): void 
   });
   if (!inspectorCardsMatch(inspectedCard, nextCard)) paintInspectorRows(nextCard);
   inspectedCard = nextCard;
+  // Mirroring the element's own corners makes the outline read as the element
+  // rather than as a box drawn around it.
   const borderRadius = formatCssBorderRadius([
     style.borderTopLeftRadius,
     style.borderTopRightRadius,
@@ -523,6 +539,12 @@ function boundsOf(element: Element | null): DOMRect | null {
   return bounds.width > 0 && bounds.height > 0 ? bounds : null;
 }
 
+/**
+ * Writes a floating card's viewport offset, clamped so the whole card stays
+ * visible. Every overlay card goes through here, which is also what keeps the
+ * render pass free of measurements: the caller supplies the size it already
+ * read during the frame's single measurement phase.
+ */
 function placeCard(card: HTMLElement, size: DOMRect, left: number, top: number): void {
   card.style.transform = `translate3d(${Math.round(
     clamp(left, VIEWPORT_GAP, globalThis.innerWidth - size.width - VIEWPORT_GAP),
@@ -584,6 +606,7 @@ function hideNotice(): void {
   }
 }
 
+/** Explains a refused selection or a failed save without stealing focus. */
 function showNotice(message: string): void {
   noticeText = message;
   noticeAnchor = { x: pointer.x, y: pointer.y };
@@ -684,6 +707,11 @@ function paintMarkers(measured: readonly (DOMRect | null)[]): void {
   }
 }
 
+/**
+ * One frame of overlay work, ordered read-then-write. Interleaving the two
+ * makes the browser recompute layout once per card; keeping every measurement
+ * ahead of every transform costs a single layout for the whole frame.
+ */
 function renderOverlay(): void {
   if (!outline || !popover || !badgeLayer || !inspector || !cursorBubble) return;
   if (host && !host.isConnected && document.documentElement) {
@@ -700,9 +728,13 @@ function renderOverlay(): void {
   }
   if (markersNeedResolve) resolveMarkers();
 
+  // Page measurements first: nothing written below has touched the page yet.
   const focus = activeSession ? (selectedElement ?? hoveredElement) : null;
   const bounds = boundsOf(focus);
   if (selectedElement && !bounds) {
+    // A selected node can collapse without disconnecting. Do not leave focus in
+    // a hidden composer or let Enter publish an invisible target; release the
+    // selection while preserving any comment the user already typed.
     releaseSelectionWithNotice(INVISIBLE_TARGET_NOTICE);
   }
   const measuredMarkers = measureMarkers();
@@ -724,6 +756,8 @@ function renderOverlay(): void {
     if (inspectorSize.textContent !== size) inspectorSize.textContent = size;
   }
 
+  // Card measurements. Unchanged inspection content writes nothing above, so in
+  // the steady state these reads reuse the layout the page measurements forced.
   const composerCard = showsComposer ? popover.getBoundingClientRect() : null;
   const inspectorCard = showsInspector ? inspector.getBoundingClientRect() : null;
   const noticeCard = notice && noticeText !== null ? notice.getBoundingClientRect() : null;
@@ -743,6 +777,8 @@ function setPageCursorHidden(hidden: boolean): void {
     if (hidden) {
       if (!pageCursorSheet) {
         pageCursorSheet = new CSSStyleSheet();
+        // A constructed sheet keeps the native cursor hidden behind the
+        // annotation bubble without mutating the page or tripping its CSP.
         pageCursorSheet.replaceSync("*,*::before,*::after{cursor:none!important}");
       }
       if (!document.adoptedStyleSheets.includes(pageCursorSheet)) {
@@ -772,6 +808,8 @@ function clearSelection(options: { readonly keepComment?: boolean } = {}): void 
   selectedElement = null;
   selectionAnchor = null;
   hoveredElement = null;
+  // Re-acquire whatever sits under the resting pointer instead of waiting for
+  // the next move event.
   pointerNeedsHitTest = true;
   if (textarea && options.keepComment !== true) {
     textarea.value = "";
@@ -804,7 +842,16 @@ function selectTarget(target: Element, point: { x: number; y: number } | null): 
     x: point ? clamp(point.x - bounds.left, 0, bounds.width) : bounds.width / 2,
     y: point ? clamp(point.y - bounds.top, 0, bounds.height) : bounds.height / 2,
   };
+  // Whatever is already in the box carries over, whether the user is re-aiming
+  // at a different element or recovering from a save that failed on a stale
+  // target. Losing typed text to a stray click is the bug this picker had; the
+  // paths that genuinely end a selection clear the box themselves.
+  // Open and focus synchronously so the first keystroke after selection cannot
+  // land in the page while waiting for the next animation frame.
   renderOverlay();
+  // The textarea must be visible before scrollHeight can represent a carried
+  // multi-line comment. Repaint once after sizing so the composer is positioned
+  // using its final height.
   autoSizeComment();
   renderOverlay();
   textarea?.focus({ preventScroll: true });
@@ -848,6 +895,10 @@ function submitAnnotation(): void {
   }
   const annotation = describeElement(target, textarea?.value ?? "");
   if (!annotation) {
+    // The target stopped being addressable between selection and save. Ending
+    // the session here would throw away the comment the user just wrote and
+    // report it to the host as a deliberate cancel, so release the selection
+    // only, keep the text, and say what happened.
     releaseSelectionWithNotice(STALE_TARGET_NOTICE);
     renderOverlay();
     return;
@@ -930,6 +981,9 @@ function installInteractionListeners(): void {
         }
         return;
       }
+      // Keyboard and assistive-technology activation can produce a trusted
+      // click without a pointerdown. Keep that path selectable while ignoring
+      // synthetic page-script clicks.
       if (!selectedElement && event.isTrusted && event.target instanceof Element) {
         selectTarget(event.target, null);
       }
@@ -947,6 +1001,8 @@ function installInteractionListeners(): void {
       // never let them cancel the session or publish the user's comment.
       if (!event.isTrusted) return;
       suppressedKeyups.add(keyboardEventIdentity(event));
+      // During IME composition Enter confirms the candidate and Escape abandons
+      // it; neither is a picker command.
       if (event.isComposing) return;
       if (event.key === "Escape") {
         if (overlayTarget) event.preventDefault();
@@ -979,6 +1035,10 @@ function installInteractionListeners(): void {
     true,
   );
 
+  // Prevent the selected page from observing any later phase of the trusted
+  // pointer/mouse/touch gesture. Overlay controls keep their native defaults
+  // (focus, text selection, and scrolling) while their composed events remain
+  // private to the closed shadow root.
   for (const eventType of [
     "pointerup",
     "pointercancel",
@@ -1029,6 +1089,9 @@ function installInteractionListeners(): void {
     );
   }
 
+  // Register the keyboard/input boundary before page scripts run. Overlay
+  // controls keep native editing defaults; page targets are cancelled, and
+  // wheel propagation is hidden while native scrolling remains available.
   for (const eventType of [
     "keypress",
     "beforeinput",
@@ -1052,6 +1115,8 @@ function installInteractionListeners(): void {
           event,
           eventType !== "wheel" && !isOverlayTarget(event.target),
         );
+        // Composed events are retargeted to the host by the closed shadow root,
+        // so the focused control identifies the comment field.
         if (overlayTarget && eventType === "input" && shadow?.activeElement === textarea) {
           autoSizeComment();
           scheduleFrame();

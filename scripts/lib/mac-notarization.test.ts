@@ -25,6 +25,7 @@ function fixture() {
   const payload = join(root, "payload.dmg");
   writeFileSync(payload, "signed bytes");
   const log = join(root, "calls");
+  // Exercise the real subprocess boundary; no Apple credentials or service.
   writeFileSync(
     join(root, "xcrun"),
     `#!${process.execPath}

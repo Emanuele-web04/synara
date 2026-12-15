@@ -22,6 +22,7 @@ export function toAccountHost(row: HostRow): AccountHost {
   };
 }
 
+/** Drizzle wraps PostgreSQL errors, so inspect the complete cause chain. */
 export function isUniqueViolation(error: unknown): boolean {
   for (
     let current = error;

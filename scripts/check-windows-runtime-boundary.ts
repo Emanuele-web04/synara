@@ -4,6 +4,7 @@ import path from "node:path";
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 
+/** Application process code that must reach the window decision through processRuntime. */
 const scopedRoots = [
   "apps/server/src/provider",
   "apps/server/src/git",
@@ -214,6 +215,8 @@ for (const file of windowPolicyFiles) {
   });
 }
 
+// Patched dependencies are how third-party process code reaches the runtime.
+// Only lines that survive into the installed package count; `-` lines are gone.
 const patchDir = path.join(repoRoot, "patches");
 const patchNames = fs.existsSync(patchDir)
   ? fs

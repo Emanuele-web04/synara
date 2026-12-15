@@ -43,7 +43,9 @@ export interface ProcessLaunchInput {
   readonly platform?: NodeJS.Platform;
   readonly cwd?: string;
   readonly env?: NodeJS.ProcessEnv;
+  /** Fail before spawn when the native executable or the working directory is missing. */
   readonly requireExecutable?: boolean;
+  /** Apply CPU priority before exec on POSIX, including Windows launches through WSL. */
   readonly lowerPriority?: boolean;
 }
 
@@ -51,6 +53,7 @@ export interface ProcessLaunchPlan extends WindowsSafeProcessCommand {
   readonly requestedCommand: string;
   readonly resolvedCommand: string;
   readonly executionBackend: ProcessExecutionBackend;
+  /** A POSIX launcher will attempt priority adjustment before agent exec. */
   readonly priorityBeforeExec?: boolean;
 }
 
@@ -153,6 +156,7 @@ function priorityExecArgs(
 
 function inheritedAgentPriority(): number {
   try {
+    // Do not raise an agent when the server already inherited a lower priority.
     return Math.max(5, os.getPriority());
   } catch (cause) {
     console.warn("Failed to read inherited agent process priority; using nice +5", cause);

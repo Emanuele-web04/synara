@@ -21,7 +21,9 @@ function isErrnoExceptionWithCode(cause: unknown): cause is {
 const closeServer = (server: Net.Server) => {
   try {
     server.close();
-  } catch {}
+  } catch {
+    // Ignore close failures during cleanup.
+  }
 };
 
 const tryReservePort = (port: number): Effect.Effect<number, NetError> =>
@@ -60,6 +62,7 @@ const tryReservePort = (port: number): Effect.Effect<number, NetError> =>
 
 type PortReservation = (port: number) => Effect.Effect<number, NetError>;
 
+/** Prefer the requested port and ask the OS for an ephemeral fallback on bind failure. */
 export function resolveAvailablePort(
   preferred: number,
   reservePort: PortReservation = tryReservePort,
@@ -68,6 +71,9 @@ export function resolveAvailablePort(
 }
 
 export interface NetServiceShape {
+  /**
+   * Returns true when a TCP server can bind to {host, port}.
+   */
   readonly canListenOnHost: (port: number, host: string) => Effect.Effect<boolean>;
 
   readonly isPortAvailableOnLoopback: (port: number) => Effect.Effect<boolean>;

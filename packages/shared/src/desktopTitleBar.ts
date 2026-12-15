@@ -1,3 +1,7 @@
+/**
+ * Custom (frameless) title bars are supported on Windows and Linux. macOS keeps
+ * native traffic lights via `titleBarStyle: "hiddenInset"` and is not toggled.
+ */
 export function supportsCustomTitleBar(platform: string): boolean {
   return platform === "win32" || platform === "linux";
 }

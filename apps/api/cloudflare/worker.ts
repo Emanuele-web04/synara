@@ -77,6 +77,7 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
   override defaultPort = 8788;
   override sleepAfter = "30m";
   override enableInternet = true;
+  // Observe restarts without logging the runtime environment or its credentials.
   override onStart() {
     // A (re)started process may describe itself differently; never serve its predecessor's answer.
     this.instanceGeneration += 1;
@@ -100,6 +101,7 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
     POLAR_REMOTE_ACCESS_ENFORCED: this.env.POLAR_REMOTE_ACCESS_ENFORCED ?? "false",
     POLAR_PROFILE_ACCESS_ENFORCED: this.env.POLAR_PROFILE_ACCESS_ENFORCED ?? "false",
     ...Object.fromEntries(
+      // Empty configured values must reach the API's strict parser, not become defaults.
       [...POLAR_BINDINGS, ...ARTIFACT_R2_BINDINGS].flatMap((key) =>
         this.env[key] !== undefined ? [[key, this.env[key]]] : [],
       ),
@@ -150,6 +152,12 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
   private runtimeConfiguration: Promise<void> | undefined;
   private retryReadiness: Promise<void> | undefined;
   private fingerprint: string | undefined;
+  /**
+   * `GET /api/v1/instance` is a pure function of the running process's
+   * configuration, and released desktops poll it every 15 s. Keep the last 200
+   * body the running process returned, tied to its configuration fingerprint,
+   * so those polls stop waking the container. `onStart` drops it.
+   */
   private instanceCache:
     | { fingerprint: string; body: ArrayBuffer; contentType: string }
     | undefined;
@@ -199,6 +207,7 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
             clearTimeout(timeout);
           }
         }
+        // The existing SDK bounds startup and port readiness; persist only a ready process.
         await this.startAndWaitForPorts();
         await this.ctx.storage.put(RUNTIME_CONFIG_KEY, fingerprint);
       })().catch((error) => {
@@ -210,6 +219,8 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
   }
 
   private checkRetryReadiness(): Promise<void> {
+    // The old instance can still be marked running while its port is being replaced.
+    // Concurrent retries share the check, which has its own deadline.
     this.retryReadiness ??= this.startAndWaitForPorts({
       cancellationOptions: {
         abort: AbortSignal.timeout(CONTAINER_RETRY_READINESS_TIMEOUT_MS),
@@ -234,9 +245,11 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
         await this.checkRetryReadiness();
         request.signal.throwIfAborted();
       } else if (!this.ctx.container?.running) {
+        // A matching stored config does not prove a process survived sleep or a crash.
         try {
           await this.startAndWaitForPorts();
         } catch (error) {
+          // Do not reuse a historical readiness claim after a failed restart.
           this.runtimeConfiguration = undefined;
           await this.ctx.storage.delete(RUNTIME_CONFIG_KEY);
           throw error;
@@ -277,6 +290,7 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
       return response;
     }
     const body = await response.arrayBuffer();
+    // A restart while this request was in flight makes its answer stale.
     if (generation === this.instanceGeneration && this.ctx.container?.running) {
       this.instanceCache = { fingerprint, body: body.slice(0), contentType };
     }
@@ -331,6 +345,7 @@ async function forwardToContainer(
 ) {
   let response: Response;
   try {
+    // Keep the process-local rate limits shared and create a fresh stub after a failure.
     response = await namespace.getByName("account-api").fetch(new Request(request, { headers }));
   } catch (error) {
     if (typeof error === "object" && error !== null) {
@@ -340,6 +355,7 @@ async function forwardToContainer(
     return "durable_object_error";
   }
 
+  // The SDK can return raw errors. Preserve application JSON, streams and upgrades.
   if (!isPlainText(response)) return response;
   switch (response.status) {
     case 429:

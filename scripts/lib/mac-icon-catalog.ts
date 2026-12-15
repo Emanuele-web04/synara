@@ -55,6 +55,8 @@ export function macIconActoolArguments(
   ];
 }
 
+// Relative POSIX path -> SHA-256 of every file in the Icon Composer source.
+// Links and special files are refused: their bytes are not part of the tree.
 export function hashIconSourceTree(repoRoot: string, source: string): Record<string, string> {
   const files: Record<string, string> = {};
   const visit = (relative: string) => {
@@ -101,6 +103,9 @@ export interface MacIconCatalogProvenance {
   readonly macos: string;
 }
 
+// A cached directory is accepted only when it holds exactly the catalog and its
+// provenance for this key, the catalog bytes match, and the producer recorded
+// the pinned Xcode. Anything else fails closed instead of compiling around it.
 export function verifyMacIconCatalogDirectory(
   directory: string,
   expected: { readonly key: string; readonly source: string },

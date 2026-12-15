@@ -77,6 +77,9 @@ describe("LengthPrefixedRecordParser", () => {
   });
 
   it("throws on a record past the limit rather than trying to resynchronize", () => {
+    // The length that would find the next record is read from the same bytes
+    // that are already wrong, so there is nothing to skip forward to: the
+    // caller has to drop the connection.
     const parser = new LengthPrefixedRecordParser(16);
     const oversized = Buffer.alloc(4);
     oversized.writeUInt32LE(64, 0);

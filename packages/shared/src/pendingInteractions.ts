@@ -1,9 +1,28 @@
+// Shared policy for claiming responses and recognizing invalidated approval/user-input callbacks.
+//
+// A projected interaction row moves through these statuses. ProjectionPipeline decides
+// every move and also checks lifecycle generation and stale-callback evidence, which a
+// status table cannot express:
+//
+// requested ─> pending ─claim─> responding ─resolved─> confirmed
+// └─respond.failed─> retryable | uncertain | confirmed (stale)
+// retryable | uncertain | stale responding ─claim─> responding
+// retryable ─requested again (same generation)─> pending
+// any status ─requested by a new lifecycle generation─> pending
+// any status ─resolved, or proven-stale callback with no response in flight─> confirmed
+//
+// Three status sets are read across the app, each with a distinct meaning:
+// awaiting response  pending | retryable              an open question; counted and shown
+// claimable          + uncertain, + stale responding  a response may (re)claim the row
+// unsettled          everything except confirmed      must be settled when its runtime dies
+
 import type {
   OrchestrationPendingInteraction,
   OrchestrationThreadActivity,
 } from "@synara/contracts";
 import { isStalePendingRequestFailureDetail, pendingRequestInstanceKey } from "./threadSummary";
 
+/** Index explicit callback invalidations without mixing runtime and orchestration sequences. */
 export function createStalePendingInteractionMatcher(
   activities: ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "payload" | "createdAt">>,
 ): (

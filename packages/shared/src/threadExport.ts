@@ -1,3 +1,7 @@
+// Single source of truth for when a thread transcript may be exported.
+// Exports must not capture in-flight output: a partial assistant
+// response would be serialized as if it were a completed message.
+
 export interface ThreadExportSnapshot {
   readonly latestTurn: { readonly state: string } | null;
   readonly messages: ReadonlyArray<{ readonly streaming: boolean }>;

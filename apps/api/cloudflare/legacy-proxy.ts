@@ -1,5 +1,7 @@
 import { isIP } from "node:net";
 
+// Keep the old Durable Object class available without routing traffic to it.
+// Its retained state and image remain usable for an explicit recovery.
 export { AccountApi } from "./worker";
 
 function unavailable() {

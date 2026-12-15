@@ -188,6 +188,7 @@ describe("packaged desktop startup verification", () => {
       verifyPackagedRuntimeDependencies(runtime, env, 5_000),
     ).rejects.toThrow(/Packaged Cloudflare connector is missing/);
 
+    // A real executable with the wrong identity must fail before the local listener starts.
     const connectorDirectory = join(root, "cloudflared");
     mkdirSync(connectorDirectory);
     copyFileSync(

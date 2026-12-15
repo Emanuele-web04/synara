@@ -1,3 +1,5 @@
+// Resolves a build name to a built checkout under the bench root and creates the
+// two data-home templates. Nothing here writes inside the repository being measured.
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
@@ -97,6 +99,8 @@ export function prepareBuild(ref, name = buildName(ref), { log = console.log } =
   log("[prepare] bun run build:desktop");
   run("bun", ["run", "build:desktop"], { cwd: dir, env });
   if (process.platform === "darwin") {
+    // `bun run start` builds these two native helpers before launching; do the same so
+    // the measured app has the same window material and AppSnap helper as a real launch.
     log("[prepare] building macOS helpers");
     run(
       "bun",
@@ -134,6 +138,11 @@ export function templateInfo(kind) {
   return { ...paths, ...JSON.parse(readFileSync(paths.meta, "utf8")) };
 }
 
+/**
+ * Every launch, including the ones that create the templates, runs from this one path.
+ * The app keys some first-run state by the data home's absolute path, so a template
+ * restored to a different path would show announcements again.
+ */
 export const ACTIVE_ROOT = join(HOMES_DIR, "active");
 const activeHome = (template) => ({
   root: ACTIVE_ROOT,
@@ -142,6 +151,7 @@ const activeHome = (template) => ({
   template,
 });
 
+/** Restores a template into the active path for one sample; the template itself is never launched. */
 export function freshHomeFromTemplate(kind) {
   const template = templateInfo(kind);
   assertIsolatedHome(ACTIVE_ROOT);
@@ -158,6 +168,7 @@ export function removeHome(home = { root: ACTIVE_ROOT }) {
   rmSync(home.root, { recursive: true, force: true });
 }
 
+/** Deletes Chromium's on-disk caches from an Electron profile; settings and storage stay. */
 export function clearChromiumCaches(profile) {
   assertIsolatedHome(profile);
   const removed = [];
@@ -206,6 +217,10 @@ function ensureWorkspaces(count) {
   }
 }
 
+/**
+ * A fixed, non-maximized window for every launch: the same pixel count on any display,
+ * and the Mac stays usable around it while a run is in progress.
+ */
 export const BENCH_WINDOW = { x: 40, y: 60, width: 1440, height: 900 };
 function writeWindowState(home) {
   mkdirSync(join(home, "userdata"), { recursive: true });
@@ -244,6 +259,10 @@ async function launchOnce(build, home, profile, drive) {
   return outcome;
 }
 
+/**
+ * Writes threads into `home` with the server code of `build`. `mode: "append-realistic"`
+ * only adds the long threads of seed-realistic-threads.ts to an already seeded home.
+ */
 export function seed(build, home, shape, { mode } = {}) {
   const benchDir = join(build.dir, "apps/server/.bench");
   mkdirSync(benchDir, { recursive: true });
@@ -264,6 +283,11 @@ export function seed(build, home, shape, { mode } = {}) {
   return JSON.parse(output.split("\n").at(-1));
 }
 
+/**
+ * Builds both templates with one build so every measured build starts from the same data:
+ *   empty  - onboarding finished, no projects, no threads, last route is a draft chat;
+ *   seeded - 12 projects, 300 threads, ~14,000 messages, last route is a 38-message thread.
+ */
 export async function createTemplates(build, { log = console.log, shape } = {}) {
   ensureWorkspaces(12);
   rmSync(templatesDir(), { recursive: true, force: true });
@@ -276,6 +300,8 @@ export async function createTemplates(build, { log = console.log, shape } = {}) 
     cpSync(active.profile, paths.profile, { recursive: true });
     return paths;
   };
+  // Announcements can appear one per launch; relaunch until a launch shows none, so no
+  // dialog holds focus during a measured start.
   const settle = async (name, drive) => {
     let last;
     for (let launch = 1; launch <= 8; launch += 1) {
@@ -313,6 +339,7 @@ export async function createTemplates(build, { log = console.log, shape } = {}) 
     await openThreadFromSidebar(session, LAST_ROUTE_THREAD);
     await sleep(4000);
   });
+  // Further launches confirm the app restores that thread on its own with no dialog open.
   const restored = await settle("seeded", (session) => session.evaluate("location.href"));
   if (!String(restored.result).includes(LAST_ROUTE_THREAD)) {
     throw new Error(`Seeded template does not restore the last thread: ${restored.result}`);

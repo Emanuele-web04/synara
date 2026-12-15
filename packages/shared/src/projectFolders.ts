@@ -65,6 +65,7 @@ export function findProjectFolderProblem(
   return null;
 }
 
+/** Shortest distinct trailing path for each folder: `api`, or `server/api` when two are named `api`. */
 export function deriveProjectFolderLabels(paths: ReadonlyArray<string>): ReadonlyArray<string> {
   const segments = paths.map((path) => path.replace(/\\/g, "/").split("/").filter(Boolean));
   const labels = segments.map((parts, index) => parts.at(-1) ?? paths[index]!);
@@ -84,6 +85,11 @@ export function deriveProjectFolderLabels(paths: ReadonlyArray<string>): Readonl
   return labels;
 }
 
+/**
+ * Ambient context for a multi-folder project, prefixed to the provider input like the
+ * project packet. Null for a single-folder project. `primaryFolder` is where the chat
+ * runs: the project's primary folder, or its worktree for a worktree chat.
+ */
 export function buildProjectFoldersPreamble(input: {
   readonly primaryFolder: string;
   readonly additionalFolders: ReadonlyArray<string>;

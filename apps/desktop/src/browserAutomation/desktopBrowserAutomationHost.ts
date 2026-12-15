@@ -69,6 +69,7 @@ export interface BrowserAutomationToolRequest {
   readonly threadId: ThreadId;
   readonly name: BrowserToolName;
   readonly arguments: unknown;
+  /** Authenticated server-resolved root, intentionally outside public tool arguments. */
   readonly workspaceRoot?: string;
   readonly signal?: AbortSignal;
 }
@@ -438,6 +439,8 @@ export class DesktopBrowserAutomationHost {
     };
     const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey : null;
     const intentionArguments = { ...input };
+    // Deadlines are transport/runtime metadata, not part of the browser
+    // intention. Retries consume a smaller remaining budget by design.
     delete intentionArguments.timeoutMs;
     const fingerprint = stableJsonStringify({
       name: request.name,
@@ -564,6 +567,9 @@ export class DesktopBrowserAutomationHost {
     }
     while (this.idempotency.size > MAX_IDEMPOTENCY_ENTRIES) {
       const settled = [...this.idempotency].find(([, entry]) => entry.settled);
+      // In-flight operations are operation identity, not a disposable cache.
+      // Allow a temporary overshoot until one settles rather than admitting a
+      // duplicate browser action under pressure.
       if (!settled) break;
       this.evictIdempotencyEntry(settled[0], settled[1], now);
     }
@@ -626,6 +632,10 @@ export class DesktopBrowserAutomationHost {
       threadId: request.threadId,
       tabId: null,
     };
+    // Session identities are random, backend-authenticated capabilities. Keep
+    // their provider/thread binding immutable for the desktop process lifetime:
+    // evicting a binding would let an old session id be rebound after enough
+    // unrelated sessions, violating the routing boundary.
     this.affinities.set(request.sessionId, affinity);
     return affinity;
   }
@@ -1058,6 +1068,9 @@ export class DesktopBrowserAutomationHost {
         signal,
       );
     } finally {
+      // Releasing the correlation commits a reserved target=_blank tab. Keep
+      // the source guest alive until dialog handling has drained and restored
+      // every CDP shim used by this input action.
       windowOpen?.dispose();
     }
   }
@@ -1215,6 +1228,9 @@ export class DesktopBrowserAutomationHost {
     // not as BrowserHostUnavailable, which agents read as "no in-app browser".
     if (!show && !hiddenTabId) browserHostError({ code: "BrowserHiddenOpenWithoutTab" });
     throwIfAborted(signal);
+    // A hidden open may only use the tab proven visible below, under both the
+    // per-tab lock and the human-control guard. Preparing browser state here
+    // would reopen, select, or create a renderer before that proof succeeds.
     const prepared = show
       ? await this.withVisibilityLock(affinity.threadId, signal, abortError, async () => {
           markActionStarted();
@@ -1239,6 +1255,9 @@ export class DesktopBrowserAutomationHost {
           async () => {
             throwIfAborted(signal);
             if (!show) {
+              // Keep the potentially slow diagnostics preflight outside the
+              // visibility lease. The state is revalidated under that lease
+              // immediately before any hidden mutation below.
               await this.resolveAutomationRuntime(affinity, selected, signal, false);
             }
             const executeOpen = async (): Promise<BrowserOpenOutput> => {
@@ -1258,6 +1277,9 @@ export class DesktopBrowserAutomationHost {
                   });
                 }
               } else if (!url) {
+                // prepareAutomationTab runs before the per-tab lease is known.
+                // Reassert its selection now that the thread visibility lease
+                // protects this open from every other provider session.
                 this.browserManager.selectAutomationTab({
                   threadId: affinity.threadId,
                   tabId: selected,

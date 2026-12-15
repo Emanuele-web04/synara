@@ -59,6 +59,7 @@ describe.skipIf(!TEST_DATABASE_URL)("A → B → C slice checkpoint", () => {
       }),
     ).rejects.toMatchObject({ status: 409, code: "environment_already_linked" });
 
+    // Reproduce a pre-fix file: B's valid session still carries A's host authority.
     await writeAccountCredentials(fixture.baseDir, {
       ...stored,
       userId: member.userId,

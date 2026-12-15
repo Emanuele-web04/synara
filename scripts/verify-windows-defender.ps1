@@ -11,6 +11,7 @@ $started = Get-Date
 $evidence = New-Item -ItemType Directory -Path $EvidenceDirectory -Force
 $installers = @(Get-ChildItem -LiteralPath $AssetsDirectory -Filter '*.exe' -File)
 if ($installers.Count -eq 0) { throw 'No Windows installers found for Defender qualification.' }
+# Capture identity before enabling protection: a removed candidate must fail.
 $expected = @($installers | ForEach-Object {
     @{ path = $_.FullName; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
 })
@@ -47,6 +48,8 @@ function Wait-DefenderReady {
     $wait = [Diagnostics.Stopwatch]::StartNew()
     $readinessBudget.Start()
     try {
+        # Keep each wait bounded and share a total budget across update retries.
+        # A final immediate healthy-state check remains valid without more sleep.
         for ($poll = 0; $poll -lt 24 -and ($poll -eq 0 -or ($wait.Elapsed.TotalSeconds -lt 120 -and $readinessBudget.Elapsed.TotalSeconds -lt 240)); $poll++) {
             try {
                 $service = Get-Service -Name WinDefend
@@ -80,6 +83,8 @@ function Update-DefenderSignatures([string]$UpdateSource, [switch]$AllowFallback
                 throw
             }
             Write-Warning "Defender $source signature update failed on attempt $attempt; retrying in 5 seconds."
+            # Keep the first direct fallback immediate, but repair a stopped
+            # service/engine before retrying an unsuccessful MMPC update.
             if ($UpdateSource -eq 'MMPC') { Wait-DefenderReady }
             Start-Sleep -Seconds 5
         }
@@ -111,6 +116,8 @@ try {
         if ($needsDirectUpdate) { Save-DefenderState 'default-update' }
     }
     if ($needsDirectUpdate) {
+        # Failed default updates must reach MMPC before any state/readiness RPC:
+        # the same platform transition can make those reads unavailable.
         Write-Output 'Configured update source failed or returned stale definitions; retrying MMPC.'
         Update-DefenderSignatures -UpdateSource MMPC | Out-Null
         Wait-DefenderReady
@@ -182,6 +189,8 @@ try {
         $output = @(& $scanner -Scan -ScanType 3 -File $sample.path 2>&1)
         $exitCode = $LASTEXITCODE
         $output | Tee-Object "$evidence/$name-scan.txt" | Write-Host
+        # Exit zero can also mean a threat was found and remediated. Require the
+        # explicit clean result and the complete unchanged artifact as well.
         $hash = (Get-FileHash -LiteralPath $sample.path -Algorithm SHA256).Hash
         $results += @{ name = $name; exitCode = $exitCode; sha256 = $hash }
         if ($exitCode -ne 0 -or ($output -join "`n") -notmatch 'found no threats\.' -or $hash -ne $sample.sha256) {

@@ -374,7 +374,13 @@ describe("shouldGiveUp", () => {
   });
 });
 
+// End-to-end integration: a real loopback HTTP server, the real Electron-style
+// request shape (node's http ClientRequest/IncomingMessage match it structurally),
+// and the real installResumableUpdateDownloader wiring. These prove the behaviour
+// the pure helpers can only imply: the downloader actually resumes from a byte
+// offset after a mid-stream drop and verifies the published checksum.
 describe("installResumableUpdateDownloader (integration)", () => {
+  // Deterministic 256 KiB payload so resume offsets are reproducible.
   const payload = Buffer.alloc(256 * 1024);
   for (let i = 0; i < payload.length; i += 1) {
     payload[i] = i % 251;
@@ -462,6 +468,8 @@ describe("installResumableUpdateDownloader (integration)", () => {
         res.end(slice);
         return;
       }
+      // First connection: deliver a clean prefix, then sever the socket so the
+      // client must resume from wherever it got to (the core stall scenario).
       fullRequests += 1;
       res.writeHead(200, {
         "Content-Type": "application/octet-stream",

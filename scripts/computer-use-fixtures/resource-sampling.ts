@@ -1,3 +1,4 @@
+/** Resource-only process snapshots: comm is an executable name, never argv. */
 export interface ResourceProcess {
   readonly pid: number;
   readonly parentPid: number;
@@ -75,6 +76,11 @@ export interface OwnedResourceSnapshot {
   readonly processes: ResourceProcess[];
 }
 
+/**
+ * Retain observed descendants after reparenting, but never follow a reused PID
+ * as the original process. Newly spawned children must have a currently owned
+ * parent in this snapshot. Missing ancestors cannot prove unseen descendants.
+ */
 export function makeResourceTracker(root: ResourceProcess) {
   let owned = new Map<number, string>([[root.pid, root.startedAt]]);
   return (rows: readonly ResourceProcess[]): OwnedResourceSnapshot => {
@@ -104,6 +110,8 @@ export function makeResourceTracker(root: ResourceProcess) {
       if (selected.has(row.pid)) continue;
       selected.set(row.pid, row);
       for (const child of children.get(row.pid) ?? []) {
+        // A replacement of the explicitly selected root is never in scope,
+        // even if the process table now happens to link it under an old child.
         if (child.pid !== root.pid || rootState === "running") pending.push(child);
       }
     }

@@ -149,6 +149,7 @@ async function fetchAssets(): Promise<SourceAsset[]> {
   throw new Error("GitHub snapshot exceeds pagination bounds");
 }
 
+// Deltas require continuous comparable asset identities; uncertain scope coverage stays null.
 function scopeCounts(
   current: SourceAsset[],
   previous: AssetHead[],
@@ -189,6 +190,7 @@ function scopeCounts(
   return scopes;
 }
 
+// All pages validate before one transactional D1 batch claims the new snapshot and head.
 export async function captureInstallerDownloads(db: D1Database): Promise<void> {
   const startedAt = new Date().toISOString();
   const assets = await fetchAssets();
@@ -221,6 +223,7 @@ export async function captureInstallerDownloads(db: D1Database): Promise<void> {
         .bind(observedAt, row.channel, row.platform, row.total, row.downloads),
     ),
     db.prepare("DELETE FROM installer_download_assets"),
+    // One bounded JSON parameter avoids D1's per-statement bind limit on large release catalogs.
     db
       .prepare(
         `INSERT INTO installer_download_assets (asset_id, channel, platform, downloads)

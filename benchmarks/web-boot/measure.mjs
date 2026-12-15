@@ -1,3 +1,19 @@
+// Cold-boot measurement of production web builds. Per sample: restore the seeded home,
+// start the variant's own server on it, open the app in a fresh browser context (empty
+// HTTP cache) of one warm headless Chromium, wait, read the counters, stop the server.
+// Variants alternate in rotating order. No provider sessions are started.
+//
+//   node benchmarks/web-boot/measure.mjs --data <dir> --out <file.json> \
+//     --variant main=<main checkout> --variant V1=<checkout>@<dist> ... \
+//     [--mode paint|network] [--rounds 12] [--cpu 1] [--network none|slow] \
+//     [--port 3931] [--home seeded|empty] [--settle-ms <ms>]
+//
+// paint:   FCP, LCP candidates, DOMContentLoaded, load, long tasks (TBT = sum of the part
+//          of each long task over 50 ms, over the whole settle window), splash removal,
+//          resources started before FCP.
+// network: the same page fields plus HTTP request counts and bytes from CDP Network,
+//          the WebSocket RPC tags the page sent during boot, and every resource's
+//          URL, start, end and size from Resource Timing.
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import {
@@ -157,6 +173,7 @@ async function sample(variant) {
         for (const tag of payload.matchAll(/"tag":"([^"]+)"/g)) {
           net.rpcOut[tag[1]] = (net.rpcOut[tag[1]] ?? 0) + 1;
         }
+        // Proves no boot command starts a provider turn.
         if (payload.includes("orchestration.dispatchCommand")) {
           for (const type of payload.matchAll(/"type":"([^"]+)"/g)) {
             net.dispatchTypes[type[1]] = (net.dispatchTypes[type[1]] ?? 0) + 1;

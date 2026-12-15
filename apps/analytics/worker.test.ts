@@ -467,6 +467,7 @@ describe("usage + install events", () => {
       payload: { kind: "lifecycle", osVersion: "macOS 15.3.1 beta", locale: "EN-US" },
     });
     expect(bad).toMatchObject({ osVersion: "", locale: "" });
+    // Windows-style three-part versions drop to nothing rather than truncate.
     const win = normalizeEvent({
       ...baseEvent,
       payload: { kind: "lifecycle", osVersion: "10.0.22621" },
@@ -482,6 +483,7 @@ describe("usage + install events", () => {
         payload: { kind: "beta", outcome: "fresh" },
       }),
     ).toMatchObject({ event: "beta.installed", flavor: "remote", outcome: "fresh" });
+    // Remote never imports, so the former Beta import outcomes are rejected.
     for (const outcome of ["imported", "import-failed", undefined]) {
       expect(
         normalizeEvent({
@@ -668,6 +670,8 @@ describe("dashboard API", () => {
     const icon = await worker.fetch(new Request("http://x/beta.png"), env);
     expect(icon.status).toBe(200);
     expect(icon.headers.get("content-type")).toBe("image/png");
+    // Everything else still goes through the gate: /index.html redirects to
+    // login, extensioned non-allowlisted paths don't serve the shell either.
     const index = await worker.fetch(new Request("http://x/index.html"), env);
     expect(index.status).toBe(302);
     const other = await worker.fetch(new Request("http://x/secret.png"), env);
@@ -936,6 +940,8 @@ describe("parseApiFilters", () => {
   });
 
   it("keeps rolling and bucketed windows distinct across midnight", () => {
+    // 30 minutes after UTC midnight: a 7d range is 7 calendar buckets ending
+    // today, while stats and deltas roll back exactly 7x24h and 14x24h.
     const now = Date.parse("2026-09-24T00:30:00.000Z");
     const f = parseApiFilters(new URL("http://x/api/overview?days=7"), now);
     expect(f.since).toBe("2026-09-17T00:30:00.000Z");
@@ -946,6 +952,8 @@ describe("parseApiFilters", () => {
     expect(days).toHaveLength(7);
     expect(days[0]).toBe("2026-09-18");
     expect(days[days.length - 1]).toBe("2026-09-24");
+    // An event at 23:59 yesterday lands in the rolling window AND yesterday's
+    // bucket — the two windows disagree only at the edges.
     expect(Date.parse("2026-09-17T00:29:00.000Z")).toBeLessThan(Date.parse(f.since));
   });
 });
@@ -995,6 +1003,7 @@ describe("issue key + status endpoint validation", () => {
     expect((await get(encodeURIComponent("err:abcdef12"))).status).toBe(404);
     expect((await get(encodeURIComponent("crash:renderer:oom"))).status).toBe(404);
     expect((await get(encodeURIComponent("update:download"))).status).toBe(404);
+    // Backend exit reasons keep validated numeric codes, never arbitrary text.
     expect((await get(encodeURIComponent("crash:backend:code=1"))).status).toBe(404);
     expect((await get(encodeURIComponent("../x"))).status).toBe(400);
     expect((await get(encodeURIComponent("err:bad\x1fkey"))).status).toBe(400);

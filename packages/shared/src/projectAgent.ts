@@ -77,6 +77,7 @@ export function memoryThreadIdFromDocumentPath(logicalPath: string): string | nu
   return logicalPath.slice(MEMORY_THREAD_DOCUMENT_PREFIX.length, -3);
 }
 
+// User-owned quick notes live under memory/notes/ and are not thread-scoped.
 export function isMemoryNoteDocumentPath(logicalPath: string): boolean {
   return (
     logicalPath.startsWith(MEMORY_NOTES_DOCUMENT_PREFIX) &&

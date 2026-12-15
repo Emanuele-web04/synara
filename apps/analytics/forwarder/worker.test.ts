@@ -1,3 +1,5 @@
+// Verify legacy forwarding preserves request data and keeps the configured destination origin.
+// All outbound fetches use fixtures; dashboard redirects must not fetch at all.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import forwarder from "./worker";

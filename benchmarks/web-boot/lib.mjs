@@ -24,6 +24,7 @@ export function parseVariant(spec) {
   return variant;
 }
 
+// Round r starts at variant r mod n, so every variant takes every position equally often.
 export function rotation(variants, round) {
   const start = round % variants.length;
   return [...variants.slice(start), ...variants.slice(0, start)];
@@ -33,15 +34,23 @@ export function assertPortFree(port) {
   let out = "";
   try {
     out = execFileSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN"], { encoding: "utf8" });
-  } catch {}
+  } catch {
+    // lsof exits 1 when nothing listens.
+  }
   if (out.trim()) throw new Error(`port ${port} is in use:\n${out}`);
 }
 
 export const NETWORK_PROFILES = {
   none: null,
+  // R6 remote-host case: 40 ms round trip, 20 Mbit/s down, 10 Mbit/s up.
   slow: { offline: false, latency: 40, downloadThroughput: 20e6 / 8, uploadThroughput: 10e6 / 8 },
 };
 
+// Data directory layout (seed.mjs creates it): template/ is the seeded SYNARA_HOME,
+// workspaces/ the project folders it points at. Each sample restores template/ into
+// home-active/ and starts the variant's own server on it. fake-home/ is HOME for the
+// server, with provider config and secure-store roots inside it, so no provider can
+// find the operator's credentials (no usage fetches, no model calls).
 export async function startServer({ variant, data, port, homeKind = "seeded" }) {
   const home = path.join(data, "home-active");
   const fakeHome = path.join(data, "fake-home");
@@ -65,6 +74,7 @@ export async function startServer({ variant, data, port, homeKind = "seeded" }) 
   };
   delete env.SYNARA_AUTH_TOKEN;
   const startedAt = performance.now();
+  // Own process group, so stop() also ends anything the server spawned (provider probes).
   const child = spawn("bun", [path.join(variant.repo, "apps/server/src/index.ts")], {
     cwd: path.join(data, "workspaces"),
     env,
@@ -93,6 +103,7 @@ export async function startServer({ variant, data, port, homeKind = "seeded" }) 
         });
       });
     }
+    // Children that outlive the server would keep writing into the data home.
     for (let i = 0; i < 20 && signalGroup(0); i += 1) await sleep(100);
     signalGroup("SIGKILL");
     await sleep(300);
@@ -105,7 +116,9 @@ export async function startServer({ variant, data, port, homeKind = "seeded" }) 
         await res.arrayBuffer();
         readyMs = performance.now() - startedAt;
       }
-    } catch {}
+    } catch {
+      // not listening yet
+    }
     if (readyMs === null) await sleep(10);
   }
   if (readyMs === null) {

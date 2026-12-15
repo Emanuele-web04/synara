@@ -84,6 +84,8 @@ export const PROVIDER_AUTHENTICATION = {
     instructions:
       "Choose your Devin or Windsurf login and follow the browser or enterprise sign-in prompts.",
   },
+  // The server falls back to the interactive start screen when `agy --help` does not list
+  // `login`, which Antigravity added in 1.5.17.
   antigravity: {
     flow: "interactive",
     args: ["login"],

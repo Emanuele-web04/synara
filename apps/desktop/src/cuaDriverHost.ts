@@ -53,6 +53,7 @@ interface TaskRequest {
 // Keep the marker through ordinary model turns, with a native expiry backstop
 // if task-end cleanup cannot reach the overlay. This wait does not repaint.
 export const CUA_CURSOR_IDLE_HIDE_MS = 60_000;
+/** A raw ENOENT names a path, not a remedy; source builds stage the driver themselves. */
 const CUA_DRIVER_MISSING_MESSAGE =
   "Cua Driver is not bundled. Run the provisioning script (`node apps/desktop/scripts/provision-cua-driver.mjs`, needs the pinned Rust toolchain) in this checkout, then relaunch Synara.";
 
@@ -76,12 +77,18 @@ interface Generation {
   retired: boolean;
   cancellationReady: boolean;
   inputInFlight: boolean;
+  /** Exact task owning input that has not yet acknowledged its release. */
   inputTask: CuaComputerTask | undefined;
   browserInputInFlight: boolean;
   /** Stays set once any action tool was dispatched to this generation, so a
    * driver that wedges before ever receiving input stays distinguishable
    * from one that may still hold OS input it never confirmed releasing. */
   inputEverDispatched: boolean;
+  /**
+   * The session half of startup, opened lazily on the first call that needs
+   * it. A generation the warm path spawned may be handshake-validated with no
+   * session yet; assigning this promise is what makes session setup once-only.
+   */
   sessionOpening?: Promise<void>;
   /**
    * The transport-owner id every browser call rides under. It belongs to one
@@ -102,6 +109,11 @@ interface Generation {
    * refs do not survive session end) but stays a usable capability namespace.
    */
   endedBrowserSessions: Set<string>;
+  /**
+   * Labels dispatched under this generation's control session. Kept so a
+   * control-connection reconnect can mark them all ended — the driver's EOF
+   * reaper has already torn down everything the old transport owned.
+   */
   liveBrowserSessions: Set<string>;
   /**
    * Per-task desktop session labels the driver reported ended (idle expiry
@@ -173,6 +185,12 @@ function agentSessionLabel(task: CuaComputerTask): string {
   return `${AGENT_SESSION_LABEL_PREFIX}${label}·${threadId}`;
 }
 
+/**
+ * The agent cursor overlay's colors, pushed to the driver session as
+ * `set_agent_cursor_style`. Every field is optional: an omitted channel keeps
+ * the driver's stock treatment for it, and a style with no usable color at
+ * all means the stock monochrome cursor — no call is made.
+ */
 export interface CuaCursorStyle {
   readonly fill?: string;
   readonly rim?: string;
@@ -254,6 +272,12 @@ const LOGGABLE_CUA_CODES = new Set([
  */
 export const ESCAPE_INPUT_COOLDOWN_MS = 1_500;
 
+/**
+ * Match names for a launch_app prime: the agent names an app ("Calculator")
+ * or a bundle id ("com.apple.Calculator") while the daemon reports process
+ * names ("Calculator"). Compare lowercased, with the bundle tail as a second
+ * candidate so both spellings resolve without a bundle registry.
+ */
 function launchAppMatchNames(input: unknown): string[] {
   if (!input || typeof input !== "object") return [];
   const args = input as Record<string, unknown>;
@@ -275,6 +299,8 @@ function launchAppMatchNames(input: unknown): string[] {
  * A recycled pid reads as alive and is left alone — safe direction.
  */
 export function sweepOrphanedCuaDrivers(): void {
+  // ps/env scanning exists on every unix the standalone host can run on;
+  // Windows orphan reaping is a different mechanism entirely.
   if (process.platform === "win32") return;
   let listing: string;
   try {
@@ -285,6 +311,12 @@ export function sweepOrphanedCuaDrivers(): void {
   reapOrphanedCuaDrivers(listing);
 }
 
+/**
+ * The same sweep without blocking the event loop on the full process listing, which
+ * takes tens of milliseconds on a busy Mac. Safe to run after a new host has started:
+ * a daemon whose host is alive and a runtime directory younger than the stale age are
+ * both left alone.
+ */
 export function sweepOrphanedCuaDriversInBackground(): Promise<void> {
   if (process.platform === "win32") return Promise.resolve();
   return new Promise((resolve) => {
@@ -308,6 +340,10 @@ function reapOrphanedCuaDrivers(listing: string): void {
     const pid = Number(line.trim().split(/\s+/)[0]);
     if (!pid || pid === process.pid) continue;
     const socketDir = line.match(/--socket\s+(\S+)\//)?.[1];
+    // The dir of every still-running daemon is protected whether or not its
+    // env can be read: a transient ps failure or a daemon without the host
+    // marker is skipped below but stays alive, and reaping its socket dir
+    // would sever every new connection to it.
     if (socketDir) liveSocketDirs.add(socketDir);
     let env: string;
     try {
@@ -339,6 +375,12 @@ const DRIVER_SESSION_DEATH_CODES = new Set([
   "session_not_found",
 ]);
 
+/**
+ * The native driver ended this session (restart, timeout, or eviction) while
+ * the host still held it: every later call with the same id fails the same
+ * way, and no model-side retry can heal it. The driver confirms nothing was
+ * dispatched, so retiring the generation and starting fresh once is replay-safe.
+ */
 function isDriverSessionDeath(reply: CuaReply): boolean {
   if (!reply.ok) {
     // A transport rejection carries the same verdict in `error`: retired only
@@ -417,6 +459,12 @@ export class CuaDriverHost {
    * a lock/resume cycle netted back to "not paused" between two replies.
    */
   private desktopInterruptionCount = 0;
+  /**
+   * The `synara_native_revision` the live driver reported at handshake —
+   * `undefined` until the first spawn answers, `0` when the driver is an
+   * unpatched upstream build. Rides every reply so the backend can shape
+   * advertised capabilities to the driver actually running.
+   */
   private observedNativeRevision: number | undefined;
   private operations: Promise<void> = Promise.resolve();
   private stopping: Promise<void> = Promise.resolve();
@@ -440,9 +488,15 @@ export class CuaDriverHost {
       setup: () => Promise<void>;
       checkPermissions?: (options?: { readonly force: boolean }) => Promise<HostPermissions>;
       releaseHeldInput?: () => Promise<void>;
+      /** Bound on each post-handshake startup call; defaults to 5s. */
       startupTimeoutMs?: number;
       normalizeOverview?: (result: CuaToolResult) => CuaToolResult;
       frameTap?: ComputerFrameTapHost;
+      /**
+       * Mirrors whether a live driver generation could dispatch input — the
+       * window during which the physical Escape monitor must be listening.
+       * The desktop wires this to the helper's `arm`/`disarm` commands.
+       */
       onInputMonitorArmedChange?: (armed: boolean) => void;
       /** macOS listener health; omitted on hosts without this listener. */
       inputMonitorState?: () => ComputerInputMonitorState;
@@ -462,6 +516,12 @@ export class CuaDriverHost {
        * driver runs with the safety set upstream ships.
        */
       nativeRevision?: number | null;
+      /**
+       * Where the host socket listens. Defaults to a unix socket in the
+       * private session directory — on Windows, a `\\.\pipe\` name, which
+       * Node maps to a named pipe. The standalone host passes an explicit
+       * endpoint so the server can be configured to reach it.
+       */
       hostEndpoint?: string;
       /**
        * Pids belonging to this application (main, helpers, renderers).
@@ -470,6 +530,11 @@ export class CuaDriverHost {
        * app that hosts it. Defaults to this process alone.
        */
       ownPids?: () => ReadonlySet<number>;
+      /**
+       * The agent cursor's colors, read at each session open. `undefined`
+       * (or a style with no usable `#rrggbb` channel) keeps the driver's
+       * stock monochrome cursor: no `set_agent_cursor_style` call is made.
+       */
       cursorStyle?: () => CuaCursorStyle | null | undefined;
     },
   ) {}
@@ -485,6 +550,8 @@ export class CuaDriverHost {
     this.directory = mkdtempSync(join(tmpdir(), "synara-cua-"));
     chmodSync(this.directory, 0o700);
     markCuaRuntimeDirectorySync(this.directory);
+    // Named pipes are already private to the creating user on Windows; the
+    // 0o600 owner check is a unix-socket protection, applied where it exists.
     const endpoint =
       this.options.hostEndpoint ??
       (process.platform === "win32"
@@ -639,6 +706,14 @@ export class CuaDriverHost {
         const scope = await this.stopTaskInput(task);
         return { ok: true, result: { stop_scope: scope } };
       }
+      // The backend's generic input-stop verb — turn Stop, control revoke,
+      // the relayed physical-Escape notice, shutdown — all send it. While the
+      // host is serving it means interrupt input, not retire the driver: the
+      // generation, its sessions, and its browser bindings all survive, so
+      // the next action dispatches without a cold restart. Full retirement
+      // still belongs to the lifecycle callers — suspend(), dispose(),
+      // setup() — and to a stop arriving after the host already left the
+      // serving state.
       if (this.closed || this.suspended) await this.stop();
       else await this.interruptInput();
       return { ok: true };
@@ -680,6 +755,8 @@ export class CuaDriverHost {
           generation.didExit ||
           !generation.controlSocket ||
           generation.controlSocket.destroyed ||
+          // Nothing was ever dispatched under this label — no session exists
+          // to end and none needs reviving later.
           (!generation.liveBrowserSessions.has(label) &&
             !generation.endedBrowserSessions.has(label))
         )
@@ -695,6 +772,9 @@ export class CuaDriverHost {
             },
             { timeoutMs: 5_000 },
           );
+          // Even a failed end marks the label ended for revival: the
+          // transport EOF will finish whatever the explicit call could not,
+          // and reviving an already-gone session is a no-op either way.
           generation.liveBrowserSessions.delete(label);
           generation.endedBrowserSessions.add(label);
         } catch {
@@ -758,6 +838,9 @@ export class CuaDriverHost {
         taskStopped()
       ) {
         const monitor = this.options.inputMonitorState?.();
+        // Listener failure fences input just like Stop. Preserve its useful
+        // diagnosis only when no other cancellation occurred while activating.
+        // The request still ends here without entering the operation queue.
         if (
           !connection.destroyed &&
           !this.closed &&
@@ -826,6 +909,9 @@ export class CuaDriverHost {
       const refusal = linuxCuaAdmissionRefusal(name, request.args, request.deliveryMode);
       if (refusal) return refusal;
     }
+    // Browser calls mint session-scoped capabilities. Without task attribution
+    // there is no lifecycle label to scope them under, so they are refused at
+    // admission rather than dropped into an anonymous namespace.
     if (CUA_BROWSER_TOOLS.has(name) && !task)
       throw new Error("Computer browser calls require task attribution.");
     if (CUA_BROWSER_TOOLS.has(name)) {
@@ -954,6 +1040,8 @@ export class CuaDriverHost {
             `permission state changed accessibility ${this.permissions.accessibility} -> ${permissions.accessibility}, ` +
               `screen_recording ${this.permissions.screenRecording} -> ${permissions.screenRecording}; requiring fresh desktop observation`,
           );
+          // Already inside the operation queue: stop() would wait for itself.
+          // Retire directly, preserving its native cleanup acknowledgement.
           if (this.generation) await this.retire(this.generation);
         }
         this.permissions = permissions;
@@ -990,6 +1078,9 @@ export class CuaDriverHost {
       }
       const browserRecoverySetup = this.isIsolatedBrowserSetup(name, request.args);
       const browserRecoveryObserved = this.hasBrowserRecoveryObservation(request.args, task);
+      // Launching names an app, not anything on screen, so a stale view cannot
+      // misdirect it. Gating it left a task that starts by opening an app
+      // stuck after every lock or sleep: the app had no window to observe.
       if (
         (this.desktopObservationRequired &&
           ((CUA_ACTION_TOOLS.has(name) && name !== "launch_app") ||
@@ -1024,6 +1115,8 @@ export class CuaDriverHost {
         task,
         request.deliveryMode === "foreground",
       );
+      // Frame tap updates carry no frames through this queue: they only point
+      // the dedicated helper channel at the task's window target.
       if (
         task &&
         !this.endedFrameTasks.has(cuaComputerTaskKey(task)) &&
@@ -1185,6 +1278,10 @@ export class CuaDriverHost {
     const isBrowser = CUA_BROWSER_TOOLS.has(name);
     const mutation = isBrowser ? CUA_BROWSER_MUTATION_TOOLS.has(name) : CUA_ACTION_TOOLS.has(name);
     const label = isBrowser && task ? browserSessionLabel(task.threadId) : undefined;
+    // Desktop calls get a per-task cursor session: the overlay keys cursors —
+    // and the badge each one carries — by session label, so each attributed
+    // thread animates under its own color and name instead of the shared
+    // generation session. Minted lazily on dispatch; no extra round trip.
     const agentLabel = !isBrowser && task ? agentSessionLabel(task) : undefined;
     // Per-call cancellation. The input interrupt aborts mutating calls
     // through this signal; a caller's connection closing mid-flight aborts
@@ -1203,12 +1300,18 @@ export class CuaDriverHost {
       const alreadyInterrupted = callCancel.signal.aborted;
       callCancel.abort();
       if (mutation && dispatched && !alreadyInterrupted) {
+        // Closing a socket does not stop a native input loop. Fence queued
+        // work immediately and keep subsequent admission behind the real
+        // native drain, just as an explicit Stop does.
         void this.interruptInput().catch((error: unknown) =>
           log(`disconnected input cleanup failed: ${String(error)}`),
         );
       }
     };
     connection.once("close", abort);
+    // Set only by the deliberate pre-dispatch guard below: a call cancelled
+    // before anything reached the driver has no grounds to retire the
+    // generation — whatever prompted the cancel has its own teardown path.
     let cancelledBeforeDispatch = false;
     try {
       let reply: CuaReply | undefined;
@@ -1244,8 +1347,14 @@ export class CuaDriverHost {
         }
         let browserSessionId: string | undefined;
         if (isBrowser && label) {
+          // The transport owner must be a live proxy session for the driver's
+          // boundary to inject download approval; re-begin if the control
+          // connection died (its EOF already reaped every owned session).
           await this.ensureControlSession(generation);
           if (generation.endedBrowserSessions.has(label)) {
+            // Revival is the documented re-entry path for an ended id. It is
+            // attempted once here; a session that still reports dead after it
+            // returns the death reply verbatim rather than another retry.
             const revived = await cuaRequest<CuaReply>(
               generation.socket,
               {
@@ -1261,6 +1370,9 @@ export class CuaDriverHost {
           }
           browserSessionId = generation.controlSession;
         } else if (agentLabel && generation.endedTaskSessions.has(agentLabel)) {
+          // The same documented revival path browser labels ride, minus the
+          // transport envelope: a desktop task session owns itself, so the
+          // plain call form of start_session is what revives it.
           const revived = await cuaRequest<CuaReply>(
             generation.socket,
             {
@@ -1272,6 +1384,9 @@ export class CuaDriverHost {
           );
           if (revived.ok && !revived.result?.isError) {
             generation.endedTaskSessions.delete(agentLabel);
+            // A revived cursor is re-created from the driver's launch
+            // template, so any style remembered from the previous life of
+            // this label is stale: re-apply before the first action paints.
             generation.appliedSessionCursorStyles.delete(agentLabel);
           }
         }
@@ -1285,6 +1400,8 @@ export class CuaDriverHost {
           // session can still own retained accessibility refs across turns.
           cursorEnabled = await this.setTaskCursorEnabled(generation, agentLabel, true);
         }
+        // Session setup can await I/O. Stop must win even if it arrived after
+        // the initial dispatch guard and before the native request is sent.
         if (admittedEpoch !== this.epoch || connection.destroyed || callCancel.signal.aborted) {
           cancelledBeforeDispatch = !dispatched;
           throw new Error("Cancelled before dispatch.");
@@ -1390,10 +1507,19 @@ export class CuaDriverHost {
         }
         if (isDriverSessionDeath(attemptReply)) {
           if (isBrowser && label) {
+            // A browser session can die without the generation dying — the
+            // lifecycle registry expires idle ids and transport EOF reaps
+            // owned sessions. Mark it ended so the next attempt (and any
+            // later call) revives before dispatching.
             generation.liveBrowserSessions.delete(label);
             generation.endedBrowserSessions.add(label);
             if (attempt === 0) continue;
           } else if (agentLabel) {
+            // A task cursor session expires independently of the shared
+            // generation session the same way browser labels do: reviving the
+            // label in place keeps every other thread's cursor — and the
+            // driver itself — alive, where the shared-session path correctly
+            // retires the generation it can no longer trust.
             generation.endedTaskSessions.add(agentLabel);
             while (generation.endedTaskSessions.size > 256)
               generation.endedTaskSessions.delete(
@@ -1506,6 +1632,8 @@ export class CuaDriverHost {
         while (generation.taskCursors.size > 256) {
           const oldest = generation.taskCursors.keys().next().value!;
           if (!(await this.endCursorSession(generation, oldest))) {
+            // Native idle expiry bounds a failed cosmetic cleanup. Preserve
+            // retries under normal load without unbounded per-label metadata.
             generation.taskCursors.delete(oldest);
           }
         }
@@ -1513,6 +1641,12 @@ export class CuaDriverHost {
       return reply;
     } catch (error) {
       let detail = String(error);
+      // A call that was cancelled — by the interrupt's abort or before
+      // anything was dispatched — proves nothing about the generation's
+      // health: nothing it observed indicts the driver. Retiring here would
+      // kill the process, its sessions, and its browser bindings on a
+      // host-side verdict alone. Clipboard preparation alone can retain its
+      // cleanup receipt after a confirmed drain; other dispatch failures retire.
       if (generation && !cancelledBeforeDispatch && !callCancel.signal.aborted) {
         try {
           if (
@@ -1520,6 +1654,9 @@ export class CuaDriverHost {
             generation.cancellationReady &&
             this.options.nativeRevision !== null
           ) {
+            // Preparation may have succeeded despite a lost reply. Fence
+            // buffered requests and prove native work drained before retaining
+            // this generation for the caller's restore-only cleanup receipt.
             try {
               await this.interruptNativeInput(generation);
             } catch (cleanupError) {
@@ -1600,6 +1737,9 @@ export class CuaDriverHost {
           },
           { timeoutMs: 5_000, mutation: true },
         );
+        // A transport loss or native error can leave the snapshot available.
+        // Consume the host receipt only after native confirms a terminal
+        // restore decision, including skipping a newer human clipboard copy.
         if (
           reply.ok &&
           !reply.result?.isError &&
@@ -1667,6 +1807,8 @@ export class CuaDriverHost {
   private async endCursorSession(generation: Generation, label: string): Promise<boolean> {
     const cursor = generation.taskCursors.get(label);
     const hidden = await this.setTaskCursorEnabled(generation, label, false);
+    // A lost reply can mean either visible or hidden. Keep its cleanup handle
+    // until acknowledged, and re-enable explicitly if a later action reuses it.
     if (hidden) generation.taskCursors.delete(label);
     else if (cursor) cursor.enabled = false;
     log(
@@ -1795,6 +1937,16 @@ export class CuaDriverHost {
     });
   }
 
+  /**
+   * Open (or reopen) this generation's persistent control connection: the one
+   * socket that sends `session_begin` and then stays open. The driver ties
+   * two things to its lifetime — the active-proxy flag that lets
+   * browser_download carry the host approval bit, and the EOF reaper that
+   * tears down every lifecycle session the transport owns — so the id is
+   * reused on reconnect rather than minted fresh: re-beginning the same id
+   * re-arms it, and the just-reaped labels sit in `endedBrowserSessions`
+   * waiting for revival.
+   */
   private async ensureControlSession(generation: Generation): Promise<void> {
     if (generation.controlSocket && !generation.controlSocket.destroyed) return;
     // The dead connection's EOF already reaped its owned sessions on the
@@ -1843,8 +1995,15 @@ export class CuaDriverHost {
       if (generation.controlSocket === socket) generation.controlSocket = undefined;
       throw error;
     }
+    // Late EOF after a successful begin still means the sessions are gone —
+    // keep the dead socket referenced only until the next check notices it.
   }
 
+  /**
+   * Spawn plus the validated handshake — the warmable half of startup. The
+   * returned generation has no session yet: `openSession` runs that half on
+   * the first call that needs it.
+   */
   private ensureSpawned(): Promise<Generation> {
     if (this.starting) return this.starting;
     const start = async () => {
@@ -1856,6 +2015,7 @@ export class CuaDriverHost {
       try {
         await access(this.options.binaryPath);
       } catch {
+        // Same wording as the probe: a raw ENOENT names a path, not a remedy.
         throw new Error(CUA_DRIVER_MISSING_MESSAGE);
       }
       const endpoint =
@@ -1890,7 +2050,14 @@ export class CuaDriverHost {
             // the self-update check is an upstream network call plus a stderr
             // banner on every spawn.
             CUA_DRIVER_RS_UPDATE_CHECK: "0",
+            // Owned by the GUI host, not supplied through public tool arguments.
+            // The native driver applies this only after foreground input cleanup.
             SYNARA_CUA_FOREGROUND_OBSERVATION_MS: "100",
+            // The detector watches for windows/foreground changes the action
+            // spawned — typically within ~200ms — not for the target's own
+            // content. 350ms keeps the wildcard focus-steal suppressor armed
+            // past the typical case while saving ~650ms per background action
+            // over the default one-second window.
             SYNARA_CUA_BACKGROUND_OBSERVATION_MS: "350",
             CUA_DRIVER_PARENT_LIVENESS_STDIN: "1",
             CUA_DRIVER_EMBEDDED_HOST_PID: String(process.pid),
@@ -2050,6 +2217,8 @@ export class CuaDriverHost {
         throw new Error("Cua session initialization failed.");
       if (generation.retired || generation.didExit)
         throw new Error("Cua Driver stopped during startup.");
+      // Configure once per native generation, not before each input. The
+      // cursor remains visible without making travel distance delay the action.
       const motion = await cuaRequest<CuaReply>(
         generation.socket,
         {
@@ -2137,9 +2306,17 @@ export class CuaDriverHost {
     this.browserRecoveryObservations.clear();
     if (this.nativeInputCleanupPending === generation) this.nativeInputCleanupPending = undefined;
     this.updateInputMonitorArmed();
+    // Browser teardown rides the control connection's lifetime: closing it
+    // now lets the driver's EOF reaper end every session this transport owns
+    // while the daemon is still alive to run its cleanup hooks, instead of
+    // racing termination.
     generation.controlSocket?.destroy();
     generation.controlSocket = undefined;
     this.retiring = this.retiring.then(async () => {
+      // Captured up front: the flag clears on confirmed cleanup, and a driver
+      // exit event can land after the dead socket already broke the request —
+      // either ordering leaves the OS believing a synthetic button or modifier
+      // is held, and a user click landing under it feels dead system-wide.
       const inputUncertain = generation.inputInFlight;
       const releaseHeldInput = async () => {
         if (!inputUncertain || generation.browserInputInFlight || !this.options.releaseHeldInput)
@@ -2154,6 +2331,11 @@ export class CuaDriverHost {
         }
       };
       if (generation.didExit && generation.inputInFlight) {
+        // A confirmed release makes the desktop provably clean again — the
+        // generation clears and the next request spawns a replacement. Without
+        // a confirmed release the held state is unprovable: keep the dead
+        // generation referenced so every later request fails closed instead
+        // of a replacement compounding the uncertainty.
         if (await releaseHeldInput()) {
           if (this.generation === generation) this.generation = undefined;
           await rm(generation.socket, { force: true });
@@ -2180,8 +2362,14 @@ export class CuaDriverHost {
           cleanupConfirmed = false;
         }
         if (!cleanupConfirmed) {
+          // A dead socket can outrun the exit event: the process may already
+          // be gone, in which case this is the crash path, not a live driver
+          // withholding its acknowledgement. Give the exit a short grace.
           if (!generation.didExit) await Promise.race([generation.exited, delay(500)]);
           if (generation.didExit) {
+            // No input in flight means nothing is uncertain — the dead
+            // generation clears outright. With input in flight, only a
+            // confirmed release clears it.
             const cleared = !generation.inputInFlight || (await releaseHeldInput());
             if (cleared) {
               if (this.generation === generation) this.generation = undefined;
@@ -2343,6 +2531,8 @@ export class CuaDriverHost {
     for (const cancel of this.pendingPermissionChecks.keys()) cancel();
     const admitted = this.operations;
     const frameTapStopped = this.options.frameTap?.stop();
+    // Any shield still up belongs to an excursion this stop interrupts: drop
+    // it (and its helper) in parallel with the driver retire, same discipline.
     const shieldStopped = this.options.shield?.stop();
     // Same discipline as `stopping` below: the stop caller sees the failure
     // through the returned promise, never through an unhandled rejection.
@@ -2367,6 +2557,9 @@ export class CuaDriverHost {
     return stopping;
   }
 
+  /** Interrupt native input without retiring browser/session identity. Socket
+   * abort gives callers a prompt uncertain result; only the native gate's
+   * acknowledged drain authorizes later input. */
   private interruptInput(): Promise<void> {
     this.epoch += 1;
     this.desktopEpoch += 1;
@@ -2399,6 +2592,8 @@ export class CuaDriverHost {
 
   private async interruptNativeInput(generation: Generation): Promise<void> {
     if (generation.retired || generation.didExit) return;
+    // The upstream Linux driver has no macOS native input gate. Preserve its
+    // existing transport stop; this branch makes no native cleanup claim.
     if (this.options.nativeRevision === null && !generation.browserInputControl) return;
     this.nativeInputCleanupPending = generation;
     let confirmed = false;
@@ -2442,6 +2637,18 @@ export class CuaDriverHost {
     if (this.nativeInputCleanupPending === generation) this.nativeInputCleanupPending = undefined;
   }
 
+  /**
+   * Physical Escape interrupt — momentary and self-healing. The press arms
+   * the {@link ESCAPE_INPUT_COOLDOWN_MS} cooldown and runs
+   * {@link interruptInput}: queued work is cancelled, in-flight mutating
+   * calls receive an uncertain result, and native input drains with its own
+   * matching releases. The driver and browser bindings survive. A fresh model
+   * observation is required before resuming, with no extra approval dialog.
+   *
+   * Returns whether the press engaged the interrupt. With no live or
+   * spawning driver generation, Escape is an ordinary key: the desktop
+   * ignores the event instead of interrupting a host nothing was driving.
+   */
   emergencyStopInput(): boolean {
     if (this.closed) return false;
     if (this.generation === undefined && this.starting === undefined) return false;
@@ -2513,6 +2720,8 @@ export class CuaDriverHost {
       [...this.inFlightInputInterrupts].some((input) => !input.signal.aborted);
     this.inputInterruptCooldownUntil = Date.now() + ESCAPE_INPUT_COOLDOWN_MS;
     if (alreadyPaused && !affectedInputInFlight) {
+      // Repeated typing keeps observations stale without sending one native
+      // cancellation RPC per key. No new mutation can enter this paused gate.
       this.epoch += 1;
       this.desktopEpoch += 1;
       return true;
@@ -2541,6 +2750,10 @@ export class CuaDriverHost {
     );
   }
 
+  /**
+   * The helper only reports Escape while a live generation could dispatch
+   * input: armed on spawn, disarmed on retire, kill, or close.
+   */
   private updateInputMonitorArmed(): void {
     const armed =
       !this.closed &&
@@ -2560,6 +2773,7 @@ export class CuaDriverHost {
     return this.options.ownPids?.() ?? CuaDriverHost.defaultOwnPids;
   }
 
+  /** User Stop revokes the turn without changing OS grants. */
   async stopTaskByUser(task: CuaComputerTask): Promise<void> {
     await this.stopTaskInput(task);
   }
@@ -2802,6 +3016,8 @@ export class CuaDriverHost {
     );
   }
 
+  /** The native call args carry the agent's window target; task attribution
+   * alone does not say which window the tap should stream. */
   private frameTapTarget(task: CuaComputerTask, input: unknown): CuaPreviewTarget | undefined {
     if (!input || typeof input !== "object") return undefined;
     const args = input as Record<string, unknown>;
@@ -2892,6 +3108,8 @@ export class CuaDriverHost {
     });
   }
 
+  /** Backend shutdown must reject later requests as well as cancel admitted
+   * work. Ordinary turn Stop remains reusable without a backend restart. */
   suspend(): Promise<void> {
     this.suspended = true;
     return this.stop();
@@ -2974,6 +3192,12 @@ export class CuaDriverHost {
     };
   }
 
+  /**
+   * The cooldown refusal a mutating call gets inside the physical-Escape
+   * interrupt window. Same dialect as a desktop pause — the backend reads
+   * `effect: "refused"` as `not-dispatched`. The deadline bounds the quiet
+   * period; a separate fresh-observation gate prevents blind continuation.
+   */
   private inputMonitorUnavailableReply(monitor = this.options.inputMonitorState?.()): CuaReply {
     const message =
       process.platform === "linux"

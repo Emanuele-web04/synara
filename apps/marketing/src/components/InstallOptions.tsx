@@ -15,6 +15,9 @@ const OS_LABEL: Record<Exclude<OS, "unknown">, string> = {
   linux: "Linux",
 };
 
+// Detection is a one-time, client-only browser read, so we expose it through
+// useSyncExternalStore (like DownloadButton) instead of a setState-in-effect.
+// Results are memoized at module scope so the WebGL probe runs at most once.
 const subscribe = () => () => {};
 
 let cachedOS: OS | undefined;
@@ -41,6 +44,8 @@ export default function InstallOptions({
 
   const [archOverride, setArchOverride] = useState<CpuArch | null>(null);
   const arch = archOverride ?? detectedArch;
+  // Browsers do not expose the Linux CPU reliably, so the card starts on the
+  // Intel build and lets ARM users switch explicitly.
   const [linuxArch, setLinuxArch] = useState<CpuArch>("x64");
 
   const macHref = arch === "arm64" ? downloads.mac.arm64 : downloads.mac.x64;
@@ -164,6 +169,7 @@ function PlatformCard({
       </h2>
       <p className="mt-1 text-[12px] text-[var(--text-tertiary)]">{subtitle}</p>
 
+      {/* Pinned to the bottom so every card's Download button lines up. */}
       <div className="mt-auto w-full pt-6">
         {children ? <div className="mb-3 flex justify-center">{children}</div> : null}
         <a

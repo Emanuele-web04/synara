@@ -14,6 +14,8 @@ const pattern = application.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const samples = [];
 const startedAt = Date.now();
 let seen = false;
+// Foreground cancellation adds native generations; cover the complete bounded
+// suite instead of truncating it after the first thirty seconds.
 for (let attempt = 0; attempt < 240; attempt += 1) {
   let pids;
   try {

@@ -253,6 +253,7 @@ export async function startRealHost(input: {
     if (!credentials?.hostId || !credentials.hostOwnerUserId || !credentials.organizationId)
       throw new Error("Missing linked owner");
     const environmentId = EnvironmentId.makeUnsafe(await resolveEnvironmentId(input.baseDir));
+    // Explicit owner provisioning in this fixture, never automatic trust enrollment.
     const tlsIdentity = await initializeRemoteTlsIdentity(
       remoteTlsIdentityPath(started.config.secretsDir),
       environmentId,
@@ -274,6 +275,10 @@ export async function startRealHost(input: {
       remoteSessions,
       connectorExecutable: async () => input.connectorExecutable,
     });
+    // The compact E2E host intentionally mounts only the echo RPC group. Drive
+    // the production owner-guarded handlers directly so session visibility
+    // exercises the same authorization boundary without pulling the complete
+    // application RPC graph (and all of its unrelated services) into this host.
     const sessionHandlers = makeHostsRpcHandlers({
       remoteAccess: async () => {
         throw new Error("Pairing management is not mounted by the compact echo harness");

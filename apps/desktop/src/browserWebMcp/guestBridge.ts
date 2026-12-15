@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer } from "electron";
 
 import { BROWSER_IPC_CHANNELS } from "../ipcChannels";
 
+/**
+ * Install the page-facing WebMCP compatibility API and Synara's private bridge
+ * in the main world before application scripts run. This function is
+ * serialized by Electron, so every helper intentionally lives inside it.
+ */
 export function installWebMcpBridgeInMainWorld(hostAllowsCompatibility = false): void {
   type JsonObject = Record<string, unknown>;
   type PageTool = {

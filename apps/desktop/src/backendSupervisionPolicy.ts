@@ -1,3 +1,4 @@
+/** First backoff step; doubles per consecutive failed start. */
 export const BACKEND_RESTART_BASE_DELAY_MS = 500;
 export const BACKEND_RESTART_MAX_DELAY_MS = 10_000;
 
@@ -24,6 +25,7 @@ export function backendRestartDelayMs(attempt: number): number {
 }
 
 export type BackendCrashResponse =
+  /** Shutting down, or a restart is already armed: the caller does nothing. */
   | { readonly kind: "ignore" }
   /**
    * A migration-recovery marker appeared (usually written mid-session by the very
@@ -35,6 +37,7 @@ export type BackendCrashResponse =
 
 export interface BackendStartFailureInput {
   readonly quitting: boolean;
+  /** A restart timer is already armed for an earlier failure in this cycle. */
   readonly restartPending: boolean;
   /** The server-owned migration-recovery marker exists right now. */
   readonly migrationRecoveryMarkerPresent: boolean;
@@ -67,11 +70,13 @@ export class BackendSupervisionPolicy {
     return this.migrationRecoveryPrompted;
   }
 
+  /** Clears the backoff and the breaker for a deliberate (non-crash) backend start. */
   reset(): void {
     this.failures = 0;
     this.givenUp = false;
   }
 
+  /** The backend actually reached readiness, so the previous failures are history. */
   recordReadiness(): void {
     this.reset();
   }
@@ -106,7 +111,10 @@ export class BackendSupervisionPolicy {
   }
 }
 
+/** Keeps the tail of a backend session's output so a give-up can quote the real error. */
 export class BackendOutputTailDetector {
+  // Rolling window of decoded chunks, joined only when a crash reads it, so a
+  // long-lived backend does not rebuild an 8 KB string for every chunk.
   private chunks: string[] = [];
   private head = 0;
   private length = 0;

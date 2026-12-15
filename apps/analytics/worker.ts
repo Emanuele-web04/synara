@@ -1,3 +1,21 @@
+// Cloudflare Worker ingest + dashboard API for Synara desktop diagnostics
+// (Synara Remote today; retired Synara Beta history stays readable).
+//
+// Endpoints:
+// POST /v1/events   — NDJSON Remote diagnostics events -> D1 `events` table
+// (retired Beta-flavor events are acknowledged and dropped)
+// POST /v1/reliability-events — anonymous reliability receipts -> D1 daily totals
+// POST /v1/crash    — permanently retired; body is never consumed
+// POST /api/login   — password login -> signed session cookie
+// GET  /api/*       — dashboard reads (session cookie required)
+// GET  /healthz     — liveness
+// GET  /*           — dashboard SPA (session required; /login is public)
+//
+// The worker is deliberately allowlist-shaped: unknown event names, unexpected
+// field types, and oversized payloads are dropped rather than stored. Every flavor
+// keeps fixed technical metadata only, including old clients and historical reads.
+// Deploy: `cd apps/analytics && wrangler deploy`
+
 import {
   decodeAnonymousProductRecord,
   isInstallationEnvelope,
@@ -48,10 +66,12 @@ import { captureInstallerDownloads, loadInstallerDownloads } from "./installerDo
 
 export interface Env {
   DB: D1Database;
+  /** Existing objects are used only by the explicit bounded cleanup job. */
   CRASH_DUMPS?: R2Bucket;
   /** Operator opt-in after receiver retirement; never enabled by deploying this source alone. */
   PURGE_LEGACY_DIAGNOSTICS?: string;
   ASSETS: Fetcher;
+  /** Per-IP rate limit for ingest endpoints (120 req / 60 s). */
   INGEST_RATE_LIMITER?: RateLimit;
   LOGIN_RATE_LIMITER?: RateLimit;
   FORWARDER_SECRET?: string;
@@ -227,6 +247,7 @@ function parseProductFilters(url: URL, now = Date.now()): ProductFilters | null 
   };
 }
 
+/** Product events intentionally have a separate, closed schema and table. */
 export function normalizeProductEvent(
   raw: unknown,
   now = Date.now(),
@@ -310,6 +331,7 @@ export function normalizeProductEvent(
   };
 }
 
+// Only day/scope aggregates survive raw retention; maturity includes the seven-day upload grace.
 async function loadProductCohorts(env: Env, filters: ProductFilters, now = Date.now()) {
   const today = new Date(now).toISOString().slice(0, 10);
   const through = new Date(Date.parse(today) - DAY_MS).toISOString().slice(0, 10);
@@ -359,6 +381,7 @@ const KNOWN_EVENTS = new Set([
   "update.installed",
   "update.error",
   "usage.daily",
+  // Historical name: Synara Remote sends it once on first launch, always with outcome "fresh".
   "beta.installed",
 ]);
 /** Retired Synara Beta leave-flow event: never ingested, kept readable in stored history. */
@@ -367,12 +390,15 @@ const LEGACY_BETA_EVENTS = new Set(["beta.left"]);
 const MAX_NDJSON_BYTES = 256 * 1024;
 const MAX_EVENTS_PER_POST = 400;
 const LOGIN_BODY_MAX_BYTES = 4 * 1024;
+// Client timestamps this far ahead are clock skew, not data.
 const MAX_EVENT_FUTURE_MS = 24 * 60 * 60 * 1000;
 const MAX_EVENT_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|remote|canary)\.[0-9]+)?$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SESSION_COOKIE = "synara_beta_dash";
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+// General diagnostics and minidumps retain their existing policy; raw usage
+// samples expire separately. The widest dashboard range is capped here.
 const MAX_RANGE_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OS_VERSION_PATTERN = /^\d{1,4}(\.\d{1,4})?$/;
@@ -459,6 +485,7 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
   }
   const crash = kind === "crash" ? sanitizeDiagnosticCrash(payload) : null;
   const processType = crash?.processType ?? "";
+  // Update reasons use the existing column, but accept only fixed failure categories.
   const reason =
     kind === "update" || raw.event.startsWith("update.")
       ? raw.event === "update.error" && kind === "update" && outcome === "error"
@@ -496,6 +523,7 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
       })
     : "";
 
+  // lifecycle (app.start): OS major.minor and UI language only.
   const osVersion =
     kind === "lifecycle" &&
     typeof payload.osVersion === "string" &&
@@ -547,6 +575,8 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
   };
 }
 
+// INSERT OR IGNORE + the unique index on client_id make retried flushes
+// idempotent: the same client event id is stored at most once.
 const INSERT_EVENT_SQL = `INSERT OR IGNORE INTO events (
   client_id, ts, received_at, install_id, app_version, platform, arch, event,
   kind, outcome, process_type, reason, error_context, target_version,
@@ -846,9 +876,13 @@ const STATUS_BODY_MAX_BYTES = 1024;
 
 interface ApiFilters {
   days: number;
+  /** ISO cutoff for `ts >= since` — rolling `days`x24h before `now`. */
   since: string;
+  /** Equal-length rolling window before `since` for "previous" deltas. */
   prevSince: string;
+  /** ISO cutoff for day-bucketed queries — UTC midnight of today-days+1. */
   bucketSince: string;
+  /** Single request instant so every bucket lands consistently. */
   now: number;
   version: string | null;
   platform: string | null;
@@ -858,6 +892,10 @@ interface ApiFilters {
   q: string | null;
   clause: string;
   binds: string[];
+  /**
+   * Version + platform only — used for install-level metrics (active installs,
+   * crash-free %) where kind/source/q would distort the denominator.
+   */
   scopeClause: string;
   scopeBinds: string[];
   eventScopeClause: string;
@@ -875,6 +913,9 @@ export function parseApiFilters(url: URL, now = Date.now()): ApiFilters {
   const days = Number.isFinite(daysParam)
     ? Math.min(MAX_RANGE_DAYS, Math.max(1, Math.floor(daysParam)))
     : 7;
+  // Stats and deltas use a rolling window [now - days*24h, now) so "24h" and
+  // "last 7 days" stay honest at any hour. Charts and sparklines bucket on
+  // calendar days instead: exactly `days` UTC days ending today.
   const since = new Date(now - days * DAY_MS).toISOString();
   const prevSince = new Date(now - 2 * days * DAY_MS).toISOString();
   const todayUtc = Date.parse(new Date(now).toISOString().slice(0, 10));
@@ -920,6 +961,7 @@ export function parseApiFilters(url: URL, now = Date.now()): ApiFilters {
   else if (kind === "crash") {
     parts.push("event IN ('app.renderer-crash','app.child-process-crash')");
   } else if (kind === "update") parts.push("event = 'update.error'");
+  // source only applies to error events; crashes and update rows keep no source.
   if (source) {
     parts.push("(event <> 'app.error' OR source = ?)");
     binds.push(source);
@@ -1094,6 +1136,8 @@ async function loadReleases(env: Env, f: ApiFilters): Promise<ReleaseRowData[]> 
         updateFailures: number;
         crashInstalls: number;
       }>(),
+    // Issues whose first-ever event ran this version. DISTINCT guards
+    // against two events tying on MIN(ts).
     prepareDiagnosticRead(
       env,
       `SELECT e.app_version AS version, COUNT(DISTINCT e.issue_key) AS n FROM diagnostic_events e
@@ -1143,6 +1187,12 @@ function placeholders(count: number): string {
   return Array.from({ length: count }, () => "?").join(",");
 }
 
+/**
+ * Loads issue aggregates for `key` (or all issues with in-range events when
+ * null). D1 caps bound parameters at 100 per query, so no IN lists of keys —
+ * each facet query is `issue_key = ?` or `issue_key IS NOT NULL`.
+ * Enrichment is one grouped query per facet — no per-issue round trips.
+ */
 async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<IssueRow[]> {
   const keyWhere = key === null ? "issue_key IS NOT NULL" : "issue_key = ?";
   const keyBinds = key === null ? [] : [key];
@@ -1188,6 +1238,8 @@ async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<
     )
       .bind(...keyBinds, f.since, ...f.binds)
       .all<{ key: string; message: string | null }>(),
+    // strftime normalizes client timestamps ("YYYY-MM-DD HH:MM:SS" or ISO) so
+    // the regressed comparison works regardless of the stored format.
     prepareDiagnosticRead(
       env,
       `SELECT s.issue_key AS key, s.status,
@@ -1354,6 +1406,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   if (url.pathname === "/api/overview" && request.method === "GET") {
     const dayAgo = new Date(Date.now() - DAY_MS).toISOString();
     const [active24h, activeRange, crashInstalls, updateFailures, series] = await Promise.all([
+      // Install metrics use scopeClause only: kind/source/q would distort the
+      // install denominator and make crash-free meaningless.
       prepareDiagnosticRead(
         env,
         `SELECT COUNT(DISTINCT install_id) AS n FROM diagnostic_events WHERE ts >= ?${f.scopeClause}`,
@@ -1405,6 +1459,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     }
 
     const active = activeRange?.n ?? 0;
+    // "All" has no meaningful previous window — deltas stay null there. The
+    // equal-length rolling window [prevSince, since) feeds the others.
     const hasPrevious = f.days < 365;
     const [activePrev, crashInstallsPrev, updatePrev, newIssuesPrev, lastEvent] = await Promise.all(
       [
@@ -1478,6 +1534,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           hasPrevious && prevActive > 0
             ? Math.round(((prevActive - (crashInstallsPrev?.n ?? 0)) / prevActive) * 1000) / 10
             : null,
+        // "First seen in this version" has no meaningful previous window, so
+        // a version filter suppresses the delta entirely.
         newIssues: hasPrevious && f.version === null ? (newIssuesPrev?.n ?? 0) : null,
         updateFailures: hasPrevious ? (updatePrev?.n ?? 0) : null,
       },
@@ -1643,6 +1701,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         dayCounts[dayIndex(row.day, f.bucketSince, dayCount)] += row.n;
       }
 
+      // Historical text is sanitized on read while operators prepare the storage scrub.
       const technical =
         detailRow && key.startsWith("err:")
           ? sanitizeDiagnosticError({
@@ -2057,6 +2116,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             .bind(...previousBinds)
             .all<{ provider: string; turns: number }>()
         : Promise.resolve(null),
+      // Rolling windows ending now, independent of the selected range. An
+      // installation is active on any event; engaged when it sent a chat request.
       env.DB.prepare(
         `SELECT
            COUNT(DISTINCT CASE WHEN ts >= ? THEN install_id END) AS day,
@@ -2366,6 +2427,7 @@ export async function purgeLegacyDiagnosticContent(
   };
 }
 
+/** Delete one bounded prefix page, then its index rows; retries also find orphan objects. */
 export async function purgeLegacyDiagnosticDumps(
   env: Env,
 ): Promise<{ objectsDeleted: number; rowsDeleted: number }> {
@@ -2383,12 +2445,15 @@ export async function purgeLegacyDiagnosticDumps(
     return { objectsDeleted: keys.length, rowsDeleted: result.meta?.changes ?? 0 };
   }
   if (page.truncated) return { objectsDeleted: 0, rowsDeleted: 0 };
+  // An empty prefix proves remaining index rows point to absent objects; clear a bounded batch.
   const result = await env.DB.prepare(
     "DELETE FROM crash_dumps WHERE id IN (SELECT id FROM crash_dumps ORDER BY id LIMIT 100)",
   ).run();
   return { objectsDeleted: 0, rowsDeleted: result.meta?.changes ?? 0 };
 }
 
+// The SPA is same-origin only: self-hosted scripts/styles, canvas charts, no
+// framing. style-src needs 'unsafe-inline' for ECharts' inline styles.
 const SPA_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
   "font-src 'self'; img-src 'self' data:; connect-src 'self'; " +
@@ -2524,6 +2589,7 @@ export default {
       const cohortEvents = normalized.filter((event) => event.cohortStage !== null);
       let cohortAcknowledged: string[] = [];
       if (cohortEvents.length > 0) {
+        // A persisted logical stage remains acknowledged if lost local state changes only its timestamp.
         const persisted = await env.DB.prepare(`SELECT event_id AS id, install_id AS installId,
           channel, surface, event, outcome, cohort_day AS cohortDay, cohort_stage AS cohortStage
           FROM product_events WHERE event_id IN (${cohortEvents.map(() => "?").join(",")})`)
@@ -2609,6 +2675,7 @@ export default {
       return Response.json({ accepted: written, received: lines.length });
     }
 
+    // Reject before body parsing, auth/rate-limit services or any storage access.
     if (/^\/v1\/crash(?:\/|$)/.test(url.pathname))
       return new Response("raw crash uploads retired", { status: 410 });
 
@@ -2620,6 +2687,9 @@ export default {
       return new Response(response.body, { status: response.status, headers });
     }
 
+    // Dashboard SPA. Hashed static assets and the two public root files
+    // (app icon, favicon) skip the session gate; pages require a session
+    // except /login, which the SPA renders from its own session probe.
     if (
       url.pathname.startsWith("/assets/") ||
       ((request.method === "GET" || request.method === "HEAD") &&
@@ -2643,6 +2713,7 @@ export default {
     try {
       await captureInstallerDownloads(env.DB);
     } catch {
+      // A source outage, rate limit or stale writer preserves every last-good counter.
       console.warn("Installer download snapshot unavailable; preserving the last observation");
     }
     if (env.PURGE_LEGACY_DIAGNOSTICS === "true") {

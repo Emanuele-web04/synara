@@ -10,6 +10,7 @@ const CustomModels = Schema.Array(Schema.String.check(Schema.isMaxLength(256))).
 );
 export const DEFAULT_CODEX_ACCOUNT_ID = "default";
 
+// How long an idle side chat stays usable before the server expires it.
 export const SidechatExpiry = Schema.Literals(["1h", "24h", "never"]);
 export type SidechatExpiry = typeof SidechatExpiry.Type;
 export const THREAD_TITLE_MAX_WORDS_OPTIONS = [3, 4, 5, 6, 7, 8] as const;
@@ -63,6 +64,8 @@ export const ClaudeServerProviderSettings = Schema.Struct({
   launchArgs: Schema.String.check(Schema.isMaxLength(4096)).pipe(
     Schema.withDecodingDefault(() => ""),
   ),
+  // Claude Code keeps Artifact publishing (and `/design`, `/slides`) off for
+  // Agent SDK sessions unless the host opts in.
   enableArtifacts: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
   // On by default: resuming a large session after a long pause re-caches the
   // whole history in one request, which can take several percent of a usage
@@ -156,11 +159,18 @@ export const KeepAwakeMode = Schema.Literals(["always", "agent", "off"]);
 export type KeepAwakeMode = typeof KeepAwakeMode.Type;
 export const DEFAULT_KEEP_AWAKE_MODE: KeepAwakeMode = "off";
 
+// What a new chat's composer starts from on every client of this server. Clients
+// write it when the user changes a new chat's model, effort, speed or access mode,
+// and follow other clients' changes live through settings updates.
 export const NewThreadDefaults = Schema.Struct({
+  // The last selection used on each provider instance, so switching provider
+  // restores that provider's own model and options.
   modelSelectionByProvider: Schema.Record(ProviderInstanceId, ModelSelection).pipe(
     Schema.withDecodingDefault(() => ({})),
   ),
+  // The provider instance a new chat starts on; null until one is chosen.
   activeProvider: Schema.NullOr(ProviderInstanceId).pipe(Schema.withDecodingDefault(() => null)),
+  // Null until chosen; new chats then start in DEFAULT_RUNTIME_MODE.
   runtimeMode: Schema.NullOr(RuntimeMode).pipe(Schema.withDecodingDefault(() => null)),
 });
 export type NewThreadDefaults = typeof NewThreadDefaults.Type;
@@ -176,7 +186,11 @@ export const ServerSettings = Schema.Struct({
   lowerProviderProcessPriority: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   defaultThreadEnvMode: ThreadEnvironmentMode.pipe(Schema.withDecodingDefault(() => "local")),
   addProjectBaseDirectory: StringSetting.pipe(Schema.withDecodingDefault(() => "")),
+  // The GitHub inbox reads one repository per project (the preferred remote). When true it also
+  // reads the project's other GitHub remotes, such as the upstream of a fork.
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
+  // Inbox chat recaps (Beta): a short AI recap of each chat when its turn ends, written with the
+  // text-generation model above. Inert where the feature is off (Stable).
   inboxChatRecapsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   sidechatExpiry: SidechatExpiry.pipe(Schema.withDecodingDefault(() => "1h")),
   threadTitleMaxWords: ThreadTitleMaxWords.pipe(
@@ -210,12 +224,16 @@ export const ServerSettings = Schema.Struct({
   providerInstances: ProviderInstanceConfigMap.pipe(Schema.withDecodingDefault(() => ({}))),
   skills: SkillsServerSettings.pipe(Schema.withDecodingDefault(() => ({}))),
   newThreadDefaults: NewThreadDefaults.pipe(Schema.withDecodingDefault(() => ({}))),
+  // When the first-run welcome tour was completed or skipped. Server-backed so a
+  // browser-storage reset does not replay setup on an already configured install.
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
 
+// Public settings are structurally separate so the RPC contract can remain an
+// explicitly redacted boundary if server-only settings gain more fields later.
 export const ServerSettingsView = ServerSettings;
 export type ServerSettingsView = typeof ServerSettingsView.Type;
 

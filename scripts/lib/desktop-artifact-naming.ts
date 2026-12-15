@@ -1,6 +1,11 @@
 export type DesktopArtifactPlatform = "linux" | "mac" | "win";
 export type DesktopArtifactArch = "arm64" | "x64" | "universal";
 
+/**
+ * Architecture label electron-builder embeds in a payload file name. The
+ * AppImage target uses the native x86_64 alias for Intel while every other
+ * target keeps the matrix spelling.
+ */
 export function payloadArchLabel(
   platform: DesktopArtifactPlatform,
   arch: DesktopArtifactArch,

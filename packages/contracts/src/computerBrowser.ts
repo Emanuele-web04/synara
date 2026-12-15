@@ -64,14 +64,32 @@ export const ComputerBrowserRefusal = Schema.Struct({
 });
 export type ComputerBrowserRefusal = typeof ComputerBrowserRefusal.Type;
 
+/**
+ * What a `status:"refused"` call looks like inside `structuredContent`. The
+ * driver keeps `isError` unset for deliberate refusals — the refusal IS the
+ * result — so gateways must branch on `structuredContent.status`, not on
+ * protocol error plumbing.
+ */
 export const ComputerBrowserRefusedContent = Schema.Struct({
   status: Schema.Literal("refused"),
   refusal: ComputerBrowserRefusal,
 });
 export type ComputerBrowserRefusedContent = typeof ComputerBrowserRefusedContent.Type;
 
+/**
+ * `structuredContent.status` values the pinned driver emits across the
+ * browser family. `completed` marks terminal successes whose payload shape is
+ * per-tool; tools may also emit other success markers, so treat the set as
+ * open — the only status a consumer may assume is `refused`.
+ */
 export const ComputerBrowserResultStatus = Schema.String;
 
+/**
+ * The driver returns browser state (`get_browser_state`) as structured
+ * content containing at least a minted `target_id` and a `tabs` inventory.
+ * Everything beyond that is engine-version data: this schema declares the
+ * fields Synara itself reads and leaves the rest opaque.
+ */
 export const ComputerBrowserTabInfo = Schema.Struct({
   tab_id: Schema.String,
 });

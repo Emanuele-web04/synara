@@ -17,6 +17,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas";
 
+/** Protected-header `typ` values. Consumers must exact-match them. */
 export const HOST_LINK_JWT_TYP = "synara-host-link+jwt" as const;
 export const HOST_PROOF_JWT_TYP = "synara-host-proof+jwt" as const;
 export const DEVICE_REGISTER_JWT_TYP = "synara-device-register+jwt" as const;
@@ -24,6 +25,10 @@ export const GRANT_JWT_TYP = "synara-grant+jwt" as const;
 export const MINT_REQUEST_JWT_TYP = "synara-mint-request+jwt" as const;
 export const SESSION_CREDENTIAL_JWT_TYP = "synara-session-credential+jwt" as const;
 export const DPOP_JWT_TYP = "dpop+jwt" as const;
+
+// Claim KEY names are not exported as constants: the Schema.Struct claim
+// definitions below are the single source of the wire shape — a drifted key
+// fails schema decode on the consumer side, which is the real guarantee.
 
 export const HOST_LINK_MAX_AGE_SECONDS = 5 * 60;
 export const HOST_PROOF_MAX_AGE_SECONDS = 60;
@@ -299,6 +304,7 @@ export const HostAuthorizationSnapshot = Schema.Struct({
   ownerUserId: TrimmedNonEmptyString,
   orgId: TrimmedNonEmptyString,
   ownerInOrg: Schema.Boolean,
+  /** Commercial policy from the authenticated account service; absent on older APIs. */
   remoteBillingEnforced: Schema.optional(Schema.Boolean),
   /**
    * Device thumbprints revoked recently enough that a live session could

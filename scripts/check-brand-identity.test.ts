@@ -70,6 +70,7 @@ describe("brand identity guard", () => {
         ),
       ).toHaveLength(1);
 
+      // Missing owned files must still fail rather than silently weakening the guard.
       rmSync(join(cwd, path));
       expect(() => readTrackedFiles(cwd)).toThrow();
     } finally {

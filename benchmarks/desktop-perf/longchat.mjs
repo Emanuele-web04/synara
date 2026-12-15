@@ -1,4 +1,35 @@
 #!/usr/bin/env node
+// Long-chat suite, headless: opening, switching back to and scrolling long threads.
+//
+// Real backend in web mode + the build's production web bundle in headless Chromium
+// (Playwright from the build). Runs with the screen locked and needs no window in front,
+// so it fits CI and remote sessions. Input goes through the DevTools protocol.
+//
+// Valid: main-thread times (script, style, layout), long tasks, open latency, snapshot
+// size and arrival, retained heap, CPU profiles. Not valid: frame times — headless
+// Chromium rasterizes in software, so use run.mjs (suite "longchat") for frames on a GPU.
+//
+//   node benchmarks/desktop-perf/longchat.mjs --prepare-base --build main
+//   node benchmarks/desktop-perf/longchat.mjs --build main [--build branch] [--runs 6]
+//        [--label x] [--only small-38,agent-heavy] [--profile] [--capture] [--press-ms 80]
+//        [--no-desktop-local]
+//
+// --prepare-base  copies the seeded template and appends the realistic long threads
+//                 (seed-realistic-threads.ts) with that build, then migrates it once
+// --build         one or two builds; with two, samples alternate A B B A ...
+// --profile       adds a CPU profile per measurement (build with SYNARA_WEB_SOURCEMAP=hidden
+//                 to resolve frames to source)
+// --capture       writes each cold snapshot frame to <results>/frames/frame-<name>.json,
+//                 the input of apps/web/perf/longChatDerivations.perf.test.ts
+// --runs          samples per build (default 6: open timings are bimodal, 3 hide that)
+// --no-desktop-local  measure as a plain browser. By default the page sets the declared
+//                 local-backend switch (LOCAL_BACKEND_UNCOMPRESSED_STORAGE_KEY in
+//                 apps/web/src/wsTransport.ts) before it loads, so a build that supports
+//                 it connects like the desktop app to its own backend (feature socket
+//                 without permessage-deflate). Builds without it ignore the key.
+// --press-ms      time between pointerdown and pointerup on a sidebar row (default 80, a
+//                 typical mouse click). Open timings start at pointerdown, so they include
+//                 the press; work started on pointerdown overlaps it. 0 = instant click.
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -58,6 +89,9 @@ if (!existsSync(BASE_HOME)) {
   process.exit(1);
 }
 
+// --- in-page probes ------------------------------------------------------------------
+// From the pointerdown on a sidebar row: first new message row, bottom reached, layout
+// settled (no scroll/height change for 700 ms) and long tasks in that window.
 const OPEN_PROBE = (scrollerSelector, rowSelector) =>
   new Promise((resolve) => {
     const previous = new Set(
@@ -68,7 +102,9 @@ const OPEN_PROBE = (scrollerSelector, rowSelector) =>
     try {
       observer = new PerformanceObserver((list) => longTasks.push(...list.getEntries()));
       observer.observe({ type: "longtask" });
-    } catch {}
+    } catch {
+      // No long task timing in this browser.
+    }
     window.addEventListener(
       "pointerdown",
       (event) => {
@@ -143,7 +179,9 @@ const SCROLL_START = () => {
       state.longTasks.push(...list.getEntries().map((entry) => entry.duration)),
     );
     state.observer.observe({ type: "longtask" });
-  } catch {}
+  } catch {
+    // No long task timing in this browser.
+  }
   return true;
 };
 const SCROLL_STOP = () => {
@@ -152,6 +190,7 @@ const SCROLL_STOP = () => {
   return { longTasks: state.longTasks };
 };
 
+// Per frame: how much of the transcript viewport no mounted row covers (interior only).
 const BLANK_START = (scrollerSelector) => {
   const state = (window.__longchatBlank = { samples: [], running: true });
   const tick = (now) => {
@@ -223,6 +262,8 @@ async function centerOf(page, selector, timeoutMs = 20_000) {
 }
 
 async function dismissDialogs(page) {
+  // First-run dialogs and the feature tour stack one after another in a fresh browser
+  // profile; keep closing until a sidebar row is the topmost element at its own centre.
   const labels = [
     "Skip intro",
     "Not now",
@@ -462,6 +503,8 @@ async function oneSample(build, sampleIndex, options) {
       summarizeProfile: options.summarizeProfile,
       pressMs: options.pressMs,
     });
+    // Warm-up: load the chat route's lazy chunks (markdown, highlighting) once, so the
+    // first measured thread does not pay one-time code loading.
     await driver.openThread(WARMUP_THREAD);
     await sleep(1200);
     await driver.openThread(PARK_THREAD);
@@ -541,6 +584,7 @@ const outFile = join(
   RESULTS_DIR,
   `longchat-${new Date().toISOString().replace(/[:.]/g, "-")}-${label}.json`,
 );
+// Alternate builds (A B B A ...) so drift over the session spreads over both.
 for (let index = 0; index < runs; index += 1) {
   const order = index % 2 === 0 ? builds : builds.toReversed();
   for (const build of order) {

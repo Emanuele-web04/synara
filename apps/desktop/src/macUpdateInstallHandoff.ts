@@ -1,3 +1,6 @@
+// Owns native macOS staging and relaunch for one explicit install attempt.
+// electron-updater still owns the verified ZIP proxy; recovery removes our callback.
+
 type NativeMacUpdater = {
   once(event: "update-downloaded", listener: () => void): unknown;
   removeListener(event: "update-downloaded", listener: () => void): unknown;

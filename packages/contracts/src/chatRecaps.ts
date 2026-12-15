@@ -1,3 +1,8 @@
+// Wire contracts for Inbox chat recaps (Beta): the short AI recap the server writes when
+// a chat's turn ends, shown as a message in the Inbox chat, the `inbox.recaps.*` RPCs
+// that list and mark them read, and their event stream.
+// Notes: One recap per finished turn: a chat that finishes again sends another message.
+
 import { Schema } from "effect";
 
 import {
@@ -28,10 +33,14 @@ export const ChatRecap = Schema.Struct({
   turnId: TurnId,
   outcome: ChatRecapOutcome,
   recap: TrimmedNonEmptyString.check(Schema.isMaxLength(CHAT_RECAP_MAX_LENGTH)),
+  /** The chat waited on the user when the turn ended (approval, question, plan to approve). */
   needsYou: Schema.Boolean,
+  /** How many files the turn's diff touched; null when unknown (no diff, not a repository). */
   filesChanged: Schema.NullOr(NonNegativeInt).pipe(Schema.withDecodingDefault(() => null)),
+  /** How long the turn ran; null when unknown. */
   durationMs: Schema.NullOr(NonNegativeInt).pipe(Schema.withDecodingDefault(() => null)),
   createdAt: IsoDateTime,
+  /** Null until the user reads it. */
   readAt: Schema.NullOr(IsoDateTime),
 });
 export type ChatRecap = typeof ChatRecap.Type;

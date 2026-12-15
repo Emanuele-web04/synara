@@ -201,6 +201,10 @@ describe("signDpopProof", () => {
   });
 
   it("omits ath when no credential exists yet (the mint handshake)", async () => {
+    // The mint handshake is the one request that OBTAINS a credential, so
+    // there is nothing to hash. The base schema tolerates that; the
+    // credential-bearing schema does not, which is what forces verifiers of
+    // authenticated requests to demand the binding.
     const proof = await signDpopProof({
       key,
       publicJwk,
@@ -270,6 +274,8 @@ describe("signMintRequest", () => {
     });
     const claims = Schema.decodeUnknownSync(MintRequestClaims)(decodeJwt(request));
     expect(claims.exp - claims.iat).toBe(MINT_REQUEST_MAX_AGE_SECONDS);
+    // The fixed `nowSeconds` above is in the past, so pin the verifier's clock
+    // to the same instant rather than asserting against wall time.
     await expect(
       jwtVerify(request, await importJWK(publicJwk as JWK, "ES256"), {
         algorithms: ["ES256"],

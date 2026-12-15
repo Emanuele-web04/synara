@@ -23,6 +23,8 @@ export function approvalSessionGrantWidensSessionPolicy(
     case "permissions":
     case "tool":
       return false;
+    // Approvals recorded before request kinds existed were command or file
+    // prompts.
     case undefined:
       return true;
   }

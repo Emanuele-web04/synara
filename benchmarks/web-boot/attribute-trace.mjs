@@ -1,3 +1,11 @@
+// Attributes renderer main-thread time of a profile.mjs trace: long tasks (RunTask >= 50 ms)
+// and the whole boot window, split into JS self time per chunk (and per source module when
+// the build has source maps, e.g. SYNARA_WEB_SOURCEMAP=hidden), module compile, GC, style,
+// layout and paint.
+//
+//   node benchmarks/web-boot/attribute-trace.mjs <trace.json> [...] [--dist <dist>] [--top 12]
+//
+// Several traces of one variant are summed and divided by their count (mean per boot).
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";

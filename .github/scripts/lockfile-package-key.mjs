@@ -1,3 +1,7 @@
+// Fingerprint the bun.lock resolutions of named packages for runtime caches.
+// Electron's download depends only on its own entries, so a release bump that
+// rewrites workspace versions keeps the key.
+
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 

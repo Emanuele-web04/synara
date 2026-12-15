@@ -561,6 +561,7 @@ export class WsRpcError extends Schema.TaggedErrorClass<WsRpcError>()("WsRpcErro
   code: Schema.optional(Schema.String),
   retryable: Schema.optional(Schema.Boolean),
   retryAfterMs: Schema.optional(Schema.Number),
+  /** Present only for the capped Sync-Key verification flow. */
   remainingAttempts: Schema.optional(Schema.Number),
 }) {}
 
@@ -1400,6 +1401,8 @@ export const WsPullRequestsActionRpc = Rpc.make(WS_METHODS.pullRequestsAction, {
   error: PullRequestsRpcError,
 });
 
+// Comments reuse the action acknowledgment shape: the mutation is confirmed independently of
+// the follow-up detail refetch that surfaces the new comment.
 export const WsPullRequestsCommentRpc = Rpc.make(WS_METHODS.pullRequestsComment, {
   payload: PullRequestCommentInput,
   success: PullRequestActionResult,
@@ -1448,6 +1451,8 @@ export const WsGitCreateWorktreeRpc = Rpc.make(WS_METHODS.gitCreateWorktree, {
   error: WsRpcError,
 });
 
+// Streams setup phases (branch → worktree → copy-changes) so the UI can show
+// real progress; the terminal `completed` event carries the created worktree.
 export const WsGitCreateDetachedWorktreeRpc = Rpc.make(WS_METHODS.gitCreateDetachedWorktree, {
   payload: GitCreateDetachedWorktreeInput,
   success: GitWorktreeSetupProgressEvent,
@@ -2283,6 +2288,7 @@ export const WsCanvasGetRpc = Rpc.make(WS_METHODS.canvasGet, {
   success: CanvasWork,
   error: WsRpcError,
 });
+/** One asset's bytes; works carry only asset metadata. */
 export const WsCanvasGetAssetRpc = Rpc.make(WS_METHODS.canvasGetAsset, {
   payload: CanvasAssetInput,
   success: CanvasAssetData,
@@ -2644,6 +2650,7 @@ const WsRemoteThreadHandoffWorkspaceRpc = Rpc.make(WS_METHODS.remoteThreadHandof
   error: WsRpcError,
 });
 
+// Keep declaration emission bounded by referencing each RPC instead of expanding every schema.
 export type WsFeatureRpc =
   | typeof WsAgentGatewayCallRpc
   | typeof WsRemoteThreadHandoffRpc
@@ -2884,6 +2891,7 @@ export type WsFeatureRpc =
   | typeof WsSecretRequestAnswerRpc
   | typeof WsSubscribeTodoEventsRpc;
 
+// Partition construction while the explicit union bounds the exported declaration.
 const wsOrchestrationRpcGroup = RpcGroup.make(
   WsAgentGatewayCallRpc,
   WsRemoteThreadHandoffRpc,
@@ -3131,6 +3139,8 @@ const wsApplicationRpcGroup = RpcGroup.make(
 export const WsFeatureRpcGroup: RpcGroup.RpcGroup<WsFeatureRpc> =
   wsOrchestrationRpcGroup.merge(wsApplicationRpcGroup);
 
+// Project-agent RPCs live in a satellite group: folding them into
+// WsFeatureRpcGroup pushes its inferred type past the declaration emit limit.
 export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsProjectAgentGetOverviewRpc,
   WsProjectAgentListSummariesRpc,

@@ -159,6 +159,8 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
     const host = f.hosts[0]!;
     const preview = { key: "B" + "a".repeat(86), proof: "header.payload.signature" };
     await f.live.registerNotification(f.owner, { ...f.notification, preview });
+    // Seed above the admission cap. All rows watch the same source, and
+    // ties in created_at must be returned in notification ID order.
     const ids = Array.from({ length: 64 }, () => randomUUID());
     await pool.query(
       `INSERT INTO live_activities
@@ -313,6 +315,7 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
     await ageActivitySources(request.activityId, 120);
     const source = { ...request.sources[0]!, turnId: randomUUID() };
     const registeredAt = Date.now();
+    // Even a caller that supplies this extra field cannot choose the server's clock.
     const identity = JSON.stringify([source.hostId, source.threadId, source.turnId]);
     const next = {
       ...request,
@@ -757,6 +760,7 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
       await f.publish(0, 1, "running");
       await f.live.flush();
       expect(f.notifications).toHaveLength(0);
+      // A report about another exact turn never completes this watch.
       await f.live.publish(f.hosts[0]!, {
         sequence: 2,
         turns: [

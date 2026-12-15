@@ -9,6 +9,8 @@ import { type ChangelogEntry } from "@/data/changelog";
 import { GITHUB_RELEASES_URL } from "@/lib/seo";
 import { getSortedReleases, toAnchor, toVersionSlug } from "@/lib/changelog";
 
+// Render `backtick` spans as inline code chips; everything else is plain text.
+// The changelog data only uses backticks (no links/bold), so this stays tiny.
 function renderInline(text: string): ReactNode {
   return text.split(/(`[^`]+`)/g).map((part, i) => {
     if (part.length > 1 && part.startsWith("`") && part.endsWith("`")) {

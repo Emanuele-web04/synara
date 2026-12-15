@@ -20,6 +20,8 @@ export const metadata = pageMetadata({
   path: "/install",
 });
 
+// Refresh download links within 5 minutes so newly published releases and their
+// R2 mirror URLs become available promptly while keeping the route static-cached.
 export const revalidate = 300;
 
 export default async function InstallPage() {

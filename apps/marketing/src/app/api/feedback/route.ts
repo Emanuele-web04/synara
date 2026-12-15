@@ -78,6 +78,7 @@ function jsonResponse(body: unknown, status: number, origin: string | null): Res
   });
 }
 
+// Web Request.text() buffers the entire body before the route can check its size.
 async function readFeedbackBody(body: ReadableStream<Uint8Array> | null): Promise<string | null> {
   if (!body) return "";
 

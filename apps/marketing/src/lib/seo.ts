@@ -1,3 +1,8 @@
+// Single source of truth for crawlable metadata, canonical URLs,
+// JSON-LD builders, crawler allow-lists, and page metadata helpers.
+// Note: Page-level `openGraph` replaces the layout's shallow-merged field, so
+// `pageMetadata` re-adds the global image anywhere a route customizes SEO.
+
 import type { Metadata } from "next";
 import { FAQ_ITEMS } from "@/data/faqs";
 import { type ChangelogEntry } from "@/data/changelog";
@@ -79,6 +84,10 @@ export function jsonLdScript(value: unknown) {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
+/**
+ * schema.org structured data (Organization + WebSite + SoftwareApplication).
+ * Rendered once in the root layout so it applies to every route.
+ */
 export const SITE_JSONLD = {
   "@context": "https://schema.org",
   "@graph": [
@@ -226,6 +235,10 @@ export function releaseJsonLd(entry: ChangelogEntry) {
   };
 }
 
+/**
+ * Sponsorship tiers as an OfferCatalog hanging off the sponsor page, so the
+ * prices are machine-readable rather than trapped in the layout.
+ */
 export function sponsorJsonLd(
   tiers: ReadonlyArray<{ label: string; amount: number; tagline: string }>,
 ) {

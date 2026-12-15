@@ -1,3 +1,12 @@
+// Opt-in request instrumentation for the account API. Off unless
+// SYNARA_API_PERF=1. Records, per route pattern: request count, latency
+// (p50/p95/max), database round trips and time, pool wait, outbound calls and
+// time by provider, and bytes in/out. Adds a Server-Timing header and logs one
+// aggregate line per window.
+// Privacy: only route patterns (`/hosts/:id/authorization`), status classes,
+// provider labels and numbers are kept. Never a URL, id, header, body, SQL
+// text or parameter.
+
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { MiddlewareHandler } from "hono";
 import type pg from "pg";
@@ -30,6 +39,7 @@ function providerLabel(input: unknown): string {
   }
   for (const [suffix, label] of PROVIDER_BY_HOST_SUFFIX)
     if (host === suffix || host.endsWith(`.${suffix}`)) return label;
+  // A configured identity-provider double or object store has no fixed host.
   return host === "localhost" || host === "127.0.0.1" ? "local" : "other";
 }
 
@@ -55,6 +65,11 @@ function newScope(): Scope {
   };
 }
 
+/**
+ * The response body size. `c.json()` responses carry no `content-length`, so a
+ * JSON body without one is measured from a copy; that is opt-in work, done
+ * after the duration is taken. Streams and other types count as 0.
+ */
 async function responseBytes(response: Response | undefined): Promise<number> {
   if (!response) return 0;
   const declared = response.headers.get("content-length");
@@ -119,11 +134,13 @@ export type PerfRow = {
   p95Ms: number;
   maxMs: number;
   dbRoundTripsPerCall: number;
+  /** Total PostgreSQL response bytes in the window, or null without a socket counter. */
   dbResponseBytes: number | null;
   dbMsPerCall: number;
   poolWaitMsPerCall: number;
   externalCallsPerCall: number;
   externalMsPerCall: number;
+  /** Outbound requests per minute by provider, attributed to this caller. */
   externalPerMinute: Record<string, number>;
   bytesIn: number;
   bytesOut: number;

@@ -17,6 +17,8 @@ import { scrollToAnchor } from "@/lib/scrollToAnchor";
 export function DocsSmoothScroll() {
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
+      // Anything but a plain left-click keeps native behavior: a modifier click
+      // opens the link in a new tab, where scrolling this page would be wrong.
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 
@@ -35,6 +37,7 @@ export function DocsSmoothScroll() {
         id = raw;
       }
 
+      // Unknown id — leave the event alone so the browser's own jump still runs.
       scrollToAnchor(id, event);
     };
 

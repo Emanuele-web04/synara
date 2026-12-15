@@ -16,6 +16,7 @@ export const MICROPHONE_USAGE_DESCRIPTION =
   "Synara needs microphone access so you can record voice notes and transcribe them into the chat composer, and, if you turn it on, to move the chat message trail with your voice.";
 export const AUDIO_CAPTURE_USAGE_DESCRIPTION =
   "Synara reads how loud your Mac's audio is to animate the chat message trail. The audio itself is never recorded.";
+// Bundle metadata uses the product version; electron-updater compares Darwin releases.
 export const MAC_MINIMUM_SYSTEM_VERSION = "13.0";
 export const MAC_MINIMUM_DARWIN_VERSION = "22.0.0";
 export const MAC_ENTITLEMENTS_PATH = "apps/desktop/resources/entitlements.mac.plist";
@@ -32,6 +33,8 @@ export const MAC_WINDOW_MATERIAL_ADDON_BUNDLE_PATH =
   "Contents/Frameworks/synara-window-material.node";
 export const MAC_DEVICE_HELPER_STAGE_PATH = "apps/server/dist/device-helper";
 export const MAC_DEVICE_HELPER_RESOURCE_PATH = "Resources/device-helper";
+// electron-builder NSIS `guid` for Stable. The uninstall registry key is the raw
+// GUID (no braces — see app-builder-lib NsisTarget / multiUser.nsh).
 export const WINDOWS_INSTALLER_GUID = "368107a8-afe6-5db5-ab3b-d4f331684868";
 // Remote must install alongside Stable without owning its uninstaller. The
 // retired Synara Beta registered a8e63b48-d4f3-4db5-9e12-368107afe65d, which
@@ -80,6 +83,7 @@ export interface CreateDesktopPlatformBuildConfigInput {
   readonly platform: "linux" | "mac" | "win";
   readonly target: string;
   readonly signed?: boolean;
+  /** Seal isolated local bundles without selecting a release certificate. */
   readonly adHocSign?: boolean;
   readonly windowsAzureSignOptions?: Record<string, string>;
   readonly flavor?: SynaraPackagedDesktopFlavor | undefined;
@@ -142,6 +146,8 @@ export function createDesktopPlatformBuildConfig(
       // Keep the app's launch metadata consistent with its complete payload.
       minimumSystemVersion: MAC_MINIMUM_SYSTEM_VERSION,
       hardenedRuntime: input.signed === true,
+      // The mandatory afterSign hook splits Apple upload/wait timings and
+      // staples the app before electron-builder creates either container.
       notarize: false,
       // Use electron-builder's per-file signing pass, including the inherited
       // entitlements. Leaving only Electron's linker signature does not bind
@@ -158,6 +164,8 @@ export function createDesktopPlatformBuildConfig(
         "Contents/Resources/cua-driver/cua-driver",
         "Contents/Resources/cloudflared/cloudflared",
       ],
+      // The universal build stages the same pre-lipo'd helper and addon in both app trees.
+      // @electron/universal needs this pattern to preserve those existing fat binaries.
       x64ArchFiles:
         "Contents/{Helpers/synara-appsnap-helper,Frameworks/synara-window-material.node,Resources/cua-driver/cua-driver,Resources/cloudflared/cloudflared}",
       extendInfo: {
@@ -186,6 +194,7 @@ export function createDesktopPlatformBuildConfig(
         window: { width: 642, height: 406 },
         iconSize: 128,
         contents: [
+          // Omit path so electron-builder uses the packaged app and its actual filename.
           { x: 172, y: 135, type: "file" },
           { x: 514, y: 241, type: "link", path: "/Applications" },
         ],
@@ -231,6 +240,9 @@ export function createDesktopPlatformBuildConfig(
     const linuxName = synaraDesktopIdentity(input.flavor ?? "production").userDataDirectoryName;
     return {
       ...nativePackaging,
+      // The driver is spawned by path; an executable inside app.asar cannot
+      // serve that path. Keep the staged copy outside the archive and omit
+      // both source and runtime-resource copies from the application bundle.
       files: [
         ...files,
         "!apps/desktop/resources/cua-driver/**",
@@ -256,6 +268,8 @@ export function createDesktopPlatformBuildConfig(
 
   return {
     ...nativePackaging,
+    // Keep the Windows product registration stable while the public app ID changes.
+    // This lets NSIS updates replace the existing installation and own its uninstaller.
     nsis: {
       guid: input.flavor === "remote" ? REMOTE_WINDOWS_INSTALLER_GUID : WINDOWS_INSTALLER_GUID,
     },

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copy all diagnostics data (D1 schema + rows, every R2 object) out of the
+# account in CLOUDFLARE_ACCOUNT_ID into ./export. Read-only on Cloudflare.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID to the account being exported}"

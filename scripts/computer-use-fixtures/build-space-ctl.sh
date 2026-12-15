@@ -1,4 +1,5 @@
 #!/bin/sh
+# Build the space-ctl helper used for managed-Space isolation probes.
 set -eu
 cd "$(dirname "$0")/../.."
 mkdir -p /private/tmp/synara-cua-implementation

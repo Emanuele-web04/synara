@@ -104,6 +104,7 @@ export async function buildSshRuntime(options: {
         cli,
         env,
       );
+      // npm ships node-pty's prebuilt Mac spawn-helper without its executable bit.
       const helper = join(
         cli,
         "node_modules",
@@ -193,6 +194,7 @@ if (import.meta.main) {
     version: values.version,
     arch,
     platform,
+    // The runner's Node comes from package.json via setup-node, so releases track its patches.
     nodeVersion: process.versions.node,
     outDir: values.out!,
   });

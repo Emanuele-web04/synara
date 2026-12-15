@@ -7,6 +7,8 @@ import { VaultKeyProtection, type VaultKeyStore } from "./vaultKeyProtection";
 
 const homes: string[] = [];
 const password = "synthetic-master-test-password";
+// Keep the production KDF parameters under test without tying the suite to the
+// default five-second budget on a contended workspace runner.
 const VAULT_TEST_TIMEOUT_MS = 30_000;
 afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });

@@ -56,6 +56,8 @@ describe("createDesktopPlatformBuildConfig", () => {
   });
 
   it("aligns each Linux flavor's executable, desktop entry class and Electron desktopName", () => {
+    // GNOME on Wayland matches a window's app_id (desktopName without `.desktop`) to the
+    // desktop entry's file name or StartupWMClass; a mismatch draws a generic icon.
     const expected = {
       production: "synara",
       canary: "synara-canary",
@@ -146,6 +148,8 @@ describe("createDesktopPlatformBuildConfig", () => {
     assert.equal(dmg.writeUpdateInfo, false);
     assert.equal(mac.entitlements, MAC_ENTITLEMENTS_PATH);
     assert.equal(mac.entitlementsInherit, MAC_INHERITED_ENTITLEMENTS_PATH);
+    // Only Chromium's `.pak` data files skip their own signature; the
+    // framework's signature still seals them. No code may ever match.
     assert.deepStrictEqual(mac.signIgnore, ["\\.pak$"]);
     const skipsOwnSignature = (file: string) =>
       (mac.signIgnore as string[]).some((pattern) => new RegExp(pattern).test(file));

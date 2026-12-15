@@ -13,19 +13,20 @@
 #include <stdarg.h>
 #include <unistd.h>
 
-static const NSEventType kAppKitDefinedType = 13;
-static const NSEventType kProcessNotificationType = 21;
-static const NSEventModifierFlags kActivationModifierFlags = 0xC0000;
-static const short kAppKitDeactivateSubtype = 2;
-static const short kAppKitActivateSubtype = 1;
-static const short kCpsTakenSubtype = 0x4000;
-static const short kCpsChangedSubtype = 0xF102;
-static const short kCpsNewFrontSubtype = 0x0002;
-static const uint32_t kFocusRecordLength = 248;
-static const uint32_t kFocusRecordWindowOffset = 0x3C;
-static const uint32_t kFocusRecordMarker = 0xF8;
-static const uint32_t kFocusRecordKind = 0x0D;
-static const uint32_t kFocusRecordActive = 0x01;
+// These private event values are the canary's exact candidate phases.
+static const NSEventType kAppKitDefinedType = 13; // AppKit-defined event.
+static const NSEventType kProcessNotificationType = 21; // CPS process notification.
+static const NSEventModifierFlags kActivationModifierFlags = 0xC0000; // Activation flags.
+static const short kAppKitDeactivateSubtype = 2; // Application deactivated.
+static const short kAppKitActivateSubtype = 1; // Application activated.
+static const short kCpsTakenSubtype = 0x4000; // kCPSNotifyKeyFocusTaken.
+static const short kCpsChangedSubtype = 0xF102; // kCPSNotifyKeyFocusChanged.
+static const short kCpsNewFrontSubtype = 0x0002; // kCPSNotifyNewFront.
+static const uint32_t kFocusRecordLength = 248; // Window-manager record size.
+static const uint32_t kFocusRecordWindowOffset = 0x3C; // Little-endian window id.
+static const uint32_t kFocusRecordMarker = 0xF8; // Focus record marker.
+static const uint32_t kFocusRecordKind = 0x0D; // Focus record kind.
+static const uint32_t kFocusRecordActive = 0x01; // Active flag.
 
 typedef void (*SLPSGetFrontProcessFn)(ProcessSerialNumber *psn);
 typedef void (*SLPSSetFrontProcessWithOptionsFn)(

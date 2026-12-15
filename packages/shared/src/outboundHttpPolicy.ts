@@ -21,6 +21,8 @@ const blockedAddresses = new Net.BlockList();
 const ipv4MappedAddresses = new Net.BlockList();
 ipv4MappedAddresses.addSubnet("0.0.0.0", 0, "ipv4");
 
+// RFC 2544 benchmarking. Fake-ip DNS modes (Clash/Mihomo, Surge) answer lookups
+// with addresses from this range; the issuing proxy intercepts the connection.
 const benchmarkAddresses = new Net.BlockList();
 benchmarkAddresses.addSubnet("198.18.0.0", 15, "ipv4");
 

@@ -82,6 +82,9 @@ export function syncShellEnvironment(
 
   if (platform !== "darwin" && platform !== "linux") return { pathHydrated: false };
 
+  // Cached by default. The probe is the single most expensive thing on the desktop's
+  // pre-`whenReady()` path, and its answer only changes when the shell, the user, or one
+  // of its startup files does — so it is read from disk instead of recomputed per launch.
   const readEnvironment =
     options.readEnvironment ?? createCachedLoginShellEnvironmentReader({ env, platform });
   const shellEnvironment: Partial<Record<string, string>> = {};

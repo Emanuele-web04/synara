@@ -337,6 +337,7 @@ export const ThreadTokenUsageSnapshot = Schema.Struct({
     Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)).check(Schema.isLessThanOrEqualTo(100)),
   ),
   totalProcessedTokens: Schema.optional(NonNegativeInt),
+  // Claude v1 counts API responses once; unversioned Claude totals are unreliable.
   tokenAccountingVersion: Schema.optional(Schema.Literal(1)),
   maxTokens: Schema.optional(PositiveInt),
   inputTokens: Schema.optional(NonNegativeInt),
@@ -394,18 +395,22 @@ export type TurnStartedPayload = typeof TurnStartedPayload.Type;
 const TurnCompletedPayload = Schema.Struct({
   usageLimit: Schema.optional(ProviderUsageLimit),
   state: RuntimeTurnState,
+  // Present only for an explicitly requested native compaction operation.
   contextCompacted: Schema.optional(Schema.Boolean),
   stopReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
   usage: Schema.optional(Schema.Unknown),
   modelUsage: Schema.optional(UnknownRecordSchema),
   tokenAccountingVersion: Schema.optional(Schema.Literal(1)),
+  // Claude SDK result versus a synthetic UI completion without a result.
   claudeResultObserved: Schema.optional(Schema.Boolean),
+  // Per-turn main-loop usage, including observed usage when no result arrives.
   mainLoopTokens: Schema.optional(NonNegativeInt),
   mainLoopCacheReadTokens: Schema.optional(NonNegativeInt),
   totalCostUsd: Schema.optional(Schema.Number),
   cumulativeCostUsd: Schema.optional(Schema.Number),
   errorMessage: Schema.optional(TrimmedNonEmptyStringSchema),
   errorCode: Schema.optional(TrimmedNonEmptyStringSchema),
+  // HTTP status of the provider request that failed the turn, when the provider reports it.
   httpStatus: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }))),
 });
 export type TurnCompletedPayload = typeof TurnCompletedPayload.Type;
@@ -447,6 +452,11 @@ export const ItemLifecyclePayload = Schema.Struct({
   itemType: CanonicalItemType,
   status: Schema.optional(RuntimeItemStatus),
   title: Schema.optional(TrimmedNonEmptyStringSchema),
+  // Free-form body (e.g. raw tool output), which legitimately carries leading
+  // and/or trailing whitespace. Keep it unconstrained so item events from
+  // provider adapters (pi, opencode, codex, ...) always pass the durable
+  // journal's encode step; a TrimmedNonEmptyString here rejects ordinary
+  // tool output and forces the event into quarantine.
   detail: Schema.optional(Schema.String),
   data: Schema.optional(Schema.Unknown),
 });
@@ -473,6 +483,11 @@ const RequestOpenedPayload = Schema.Struct({
   requestType: CanonicalRequestType,
   detail: Schema.optional(TrimmedNonEmptyStringSchema),
   args: Schema.optional(Schema.Unknown),
+  /**
+   * The provider tool call this approval gates, when the protocol names one.
+   * Lets the transcript tie a declined approval to its tool row. Absent on
+   * events recorded before it existed.
+   */
   toolCallId: Schema.optional(TrimmedNonEmptyStringSchema),
 });
 export type RequestOpenedPayload = typeof RequestOpenedPayload.Type;
@@ -486,6 +501,7 @@ const RequestResolvedPayload = Schema.Struct({
 export type RequestResolvedPayload = typeof RequestResolvedPayload.Type;
 
 const UserInputQuestionOption = Schema.Struct({
+  // Some provider protocols identify choices independently of their display labels.
   value: Schema.optional(Schema.String),
   label: TrimmedNonEmptyStringSchema,
   description: TrimmedNonEmptyStringSchema,
@@ -524,9 +540,13 @@ export type WorkflowPhase = typeof WorkflowPhase.Type;
 const WorkflowAgentSnapshot = Schema.Struct({
   label: TrimmedNonEmptyStringSchema,
   phaseIndex: Schema.optional(Schema.Int),
+  // Authoritative phase name from the progress file; phaseIndex is 1-based in
+  // recent CLI output files, so prefer the title when both are present.
   phaseTitle: Schema.optional(TrimmedNonEmptyStringSchema),
   agentId: Schema.optional(TrimmedNonEmptyStringSchema),
   model: Schema.optional(TrimmedNonEmptyStringSchema),
+  // Backfilled from the live runtime snapshots at settle when the progress
+  // file itself carries no effort.
   effort: Schema.optional(TrimmedNonEmptyStringSchema),
   state: Schema.optional(TrimmedNonEmptyStringSchema),
   tokens: Schema.optional(Schema.Int),
@@ -537,6 +557,9 @@ const WorkflowAgentSnapshot = Schema.Struct({
 });
 export type WorkflowAgentSnapshot = typeof WorkflowAgentSnapshot.Type;
 
+// Live per-agent snapshot polled from a running workflow's transcript directory
+// (journal.jsonl + agent-<id>.jsonl). The label is a best-effort join against
+// the workflow's progress descriptions and may be absent.
 const WorkflowAgentRuntimeSnapshot = Schema.Struct({
   agentId: TrimmedNonEmptyStringSchema,
   label: Schema.optional(TrimmedNonEmptyStringSchema),
@@ -552,6 +575,8 @@ const WorkflowAgentRuntimeSnapshot = Schema.Struct({
 });
 export type WorkflowAgentRuntimeSnapshot = typeof WorkflowAgentRuntimeSnapshot.Type;
 
+// Per-agent() opts scanned statically from a workflow script (string literals
+// only): planned phase/model/effort for an agent label before it runs live.
 const WorkflowAgentPlan = Schema.Struct({
   phase: Schema.optional(TrimmedNonEmptyStringSchema),
   model: Schema.optional(TrimmedNonEmptyStringSchema),
@@ -567,8 +592,12 @@ const TaskStartedPayload = Schema.Struct({
   subagentType: Schema.optional(TrimmedNonEmptyStringSchema),
   workflowName: Schema.optional(TrimmedNonEmptyStringSchema),
   workflowTaskId: Schema.optional(RuntimeTaskId),
+  // Parsed statically from the workflow script (task_started.prompt or the
+  // Workflow tool input); absent when the meta literal is not parseable.
   workflowPhases: Schema.optional(Schema.Array(WorkflowPhase)),
   workflowAgentPhases: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  // agent() label -> planned {phase, model, effort} opts scanned from the script
+  // text. Superset of workflowAgentPhases (kept for already-persisted events).
   workflowAgentPlans: Schema.optional(Schema.Record(Schema.String, WorkflowAgentPlan)),
   toolUseId: Schema.optional(TrimmedNonEmptyStringSchema),
 });
@@ -581,7 +610,12 @@ const TaskProgressPayload = Schema.Struct({
   usage: Schema.optional(Schema.Unknown),
   lastToolName: Schema.optional(TrimmedNonEmptyStringSchema),
   workflowTaskId: Schema.optional(RuntimeTaskId),
+  // Live per-agent snapshots for workflow tasks, polled from the run's
+  // transcript directory while the workflow is running.
   workflowAgents: Schema.optional(Schema.Array(WorkflowAgentRuntimeSnapshot)),
+  // Set when the task is a provider-native subagent: the spawning tool call id
+  // (the child thread's provider thread id) and the subagent's own title, so
+  // progress is attributed to that subagent instead of the parent's reasoning.
   toolUseId: Schema.optional(TrimmedNonEmptyStringSchema),
   subagentTitle: Schema.optional(TrimmedNonEmptyStringSchema),
 });
@@ -595,6 +629,7 @@ const TaskUpdatedPayload = Schema.Struct({
     Schema.Literals(["pending", "running", "completed", "failed", "killed", "paused"]),
   ),
   error: Schema.optional(TrimmedNonEmptyStringSchema),
+  // Set when the SDK moves a blocking Task call between foreground and background.
   isBackgrounded: Schema.optional(Schema.Boolean),
   toolUseId: Schema.optional(TrimmedNonEmptyStringSchema),
   workflowTaskId: Schema.optional(RuntimeTaskId),
@@ -611,12 +646,23 @@ const TaskCompletedPayload = Schema.Struct({
   usage: Schema.optional(Schema.Unknown),
   workflowTaskId: Schema.optional(RuntimeTaskId),
   workflowAgents: Schema.optional(Schema.Array(WorkflowAgentSnapshot)),
+  // Spawning tool call id when the task is a provider-native subagent.
   toolUseId: Schema.optional(TrimmedNonEmptyStringSchema),
+  // A provider terminal update can correct an adapter's earlier local stop
+  // result when the task's completion notification arrived later.
   reconcilesStop: Schema.optional(Schema.Boolean),
+  // A local stop persisted without a provider terminal update. Resume replay
+  // may reconcile this task after a process restart.
   awaitingProviderConfirmation: Schema.optional(Schema.Boolean),
 });
 export type TaskCompletedPayload = typeof TaskCompletedPayload.Type;
 
+// A user message was injected into running work without interrupting it.
+// `target` says where it landed, which decides whether the message needs its own
+// transcript marker: a `"subagent"` steer is delivered on the child thread where
+// nothing else shows it, while a `"turn"` steer is already rendered as the sent
+// user message on the thread it steers. Absent means `"subagent"` (the only
+// producer before turn steering existed).
 const TurnSteeredPayload = Schema.Struct({
   message: TrimmedNonEmptyStringSchema,
   target: Schema.optional(Schema.Literals(["turn", "subagent"])),
@@ -759,6 +805,8 @@ const RuntimeErrorPayload = Schema.Struct({
 });
 export type RuntimeErrorPayload = typeof RuntimeErrorPayload.Type;
 
+// Forward-compatible diagnostic for provider events without an explicit mapping.
+// The adapter bounds and redacts `data`; `detail` is a safe readable one-liner.
 const EventUnmappedPayload = Schema.Struct({
   nativeType: TrimmedNonEmptyStringSchema,
   detail: Schema.optional(TrimmedNonEmptyStringSchema),

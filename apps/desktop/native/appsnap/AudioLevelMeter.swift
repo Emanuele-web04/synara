@@ -3,15 +3,23 @@ import CoreAudio
 import Darwin
 import Foundation
 
+/// How often the parent hears the current level. ~30 Hz is enough for the
+/// message trail's per-frame smoothing and keeps the NDJSON stream tiny.
 private let levelEmitInterval: DispatchTimeInterval = .milliseconds(33)
+/// Below these the sound counts as silence; dB-mapped levels start here. The
+/// microphone's floor sits higher so room noise does not move the trail.
 private let systemSilenceFloorDecibels: Float = -60
 private let microphoneSilenceFloorDecibels: Float = -50
 
+/// Where the `--audio-level` helper listens.
 enum AudioLevelSource: String {
+    /// Everything the Mac plays (videos, meetings), via a Core Audio process tap.
     case system
+    /// The default input device.
     case microphone
 }
 
+/// Running energy of one source's samples since the last report.
 final class AudioLevelAccumulator {
     private let silenceFloorDecibels: Float
     private let lock = NSLock()
@@ -34,6 +42,7 @@ final class AudioLevelAccumulator {
         lock.unlock()
     }
 
+    /// RMS since the last call mapped onto 0...1 (dB scale), then reset.
     func drainLevel() -> Float {
         lock.lock()
         let squares = sumOfSquares
@@ -114,6 +123,7 @@ final class AudioLevelMeter {
         }
         emitter.emit([
             "type": "audio-level",
+            // Decimal keeps the wire value short ("0.42", not "0.41999999999999998").
             "level": NSDecimalNumber(value: Int((level * 1000).rounded())).dividing(by: 1000),
         ])
     }
@@ -192,6 +202,7 @@ final class SystemAudioLevelTap {
         let accumulator = accumulator
         try check(
             AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateDeviceID, queue) { _, input, _, _, _ in
+                // Taps deliver 32-bit float PCM.
                 for buffer in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)) {
                     guard let data = buffer.mData else { continue }
                     let count = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
@@ -301,6 +312,7 @@ final class MicrophoneLevelReader {
         let accumulator = accumulator
         var procID: AudioDeviceIOProcID?
         var status = AudioDeviceCreateIOProcIDWithBlock(&procID, device, queue) { _, input, _, _, _ in
+            // HAL IO procs deliver 32-bit float PCM.
             for buffer in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)) {
                 guard let data = buffer.mData else { continue }
                 let count = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
@@ -330,6 +342,8 @@ final class MicrophoneLevelReader {
     }
 }
 
+/// Every device that can record, for the microphone picker. Only names and
+/// identifiers are read; no device is opened.
 func listAudioInputDevices() -> [[String: Any]] {
     let defaultInput: AudioDeviceID? = readAudioProperty(
         AudioObjectID(kAudioObjectSystemObject),

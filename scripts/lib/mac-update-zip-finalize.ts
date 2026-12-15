@@ -34,7 +34,9 @@ export interface FinalizeMacUpdateZipOptions {
   readonly stageDistDir: string;
   readonly signed: boolean;
   readonly verbose?: boolean;
+  /** Scripted-update flavors have no updater feed; artifact checks still run. */
   readonly requireUpdateManifest?: boolean;
+  /** Also require a sealed app with this code and Info.plist identity. */
   readonly expectedBundleIdentifier?: string;
 }
 

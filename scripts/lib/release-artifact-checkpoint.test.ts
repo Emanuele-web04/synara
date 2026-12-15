@@ -23,6 +23,8 @@ function checkpoint(
   roots.push(assetsDirectory);
   const version = flavor === "production" ? "1.2.3" : `1.2.3-${flavor}.1`;
   const arch = archOverride ?? (flavor === "remote" && platform === "mac" ? "arm64" : "x64");
+  // Electron Builder's AppImage target emits x86_64 for Intel while provenance
+  // records the matrix spelling; other targets keep the matrix spelling.
   const nativeFileArch = platform === "linux" && arch === "x64" ? "x86_64" : arch;
   const productName = { production: "Synara", remote: "Synara-Remote" }[flavor];
   const stem = `${productName}-${version}-${nativeFileArch}`;

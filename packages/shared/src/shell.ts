@@ -30,6 +30,11 @@ function trimNonEmpty(value: string | null | undefined): string | undefined {
 export const SHELL_ENVIRONMENT_HYDRATED_ENV_NAME = "SYNARA_PATH_HYDRATED";
 export const SHELL_ENVIRONMENT_HYDRATED_ENV_VALUE = "1";
 
+/**
+ * A populated PATH proves nothing on its own — every process inherits one, including
+ * the truncated `/usr/bin:/bin` a GUI launch starts with. Only an explicit marker from
+ * a process that actually ran the probe may suppress it.
+ */
 export function isShellEnvironmentHydrated(env: NodeJS.ProcessEnv): boolean {
   return (
     env[SHELL_ENVIRONMENT_HYDRATED_ENV_NAME] === SHELL_ENVIRONMENT_HYDRATED_ENV_VALUE &&
@@ -37,6 +42,11 @@ export function isShellEnvironmentHydrated(env: NodeJS.ProcessEnv): boolean {
   );
 }
 
+/**
+ * Stamps (or clears) the hydration marker on an environment handed to a child process.
+ * Always written explicitly: an inherited marker from an unrelated parent must never
+ * suppress a probe this process did not actually perform.
+ */
 export function applyShellEnvironmentHydrationMarker(
   env: NodeJS.ProcessEnv,
   hydrated: boolean,
@@ -161,6 +171,8 @@ function buildEnvironmentCaptureCommand(names: ReadonlyArray<string>, nushell: b
       }
 
       if (nushell) {
+        // External printenv applies Nu's ENV_CONVERSIONS (notably its list-valued
+        // PATH). complete tolerates an unset variable without POSIX `||` syntax.
         return [
           `print '${envCaptureStart(name)}'`,
           `do { ^printenv ${name} } | complete | get stdout | print --no-newline`,
@@ -247,6 +259,9 @@ export function mergeWindowsScopes(
 ): Partial<Record<string, string>> {
   const merged: Partial<Record<string, string>> = {};
 
+  // Windows environment variable names are case-insensitive, so a Machine `Foo` and
+  // a User `FOO` are the same variable. Track the stored key per lowercased name so a
+  // later (User) scope overrides the earlier (Machine) value instead of leaving both.
   const keyByLowerName = new Map<string, string>();
   const assignNonPath = (source: Partial<Record<string, string>>): void => {
     for (const [name, value] of Object.entries(source)) {

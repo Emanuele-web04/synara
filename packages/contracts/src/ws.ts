@@ -666,7 +666,12 @@ export const WS_CHANNELS = {
 const tagRequestBody = <const Tag extends string, const Fields extends Schema.Struct.Fields>(
   tag: Tag,
   schema: Schema.Struct<Fields>,
-) => schema.mapFields(Struct.assign({ _tag: Schema.tag(tag) }), { unsafePreserveChecks: true });
+) =>
+  schema.mapFields(
+    Struct.assign({ _tag: Schema.tag(tag) }),
+    // PreserveChecks is safe here. No existing schema should have checks depending on the tag
+    { unsafePreserveChecks: true },
+  );
 
 const WebSocketRequestBody = Schema.Union([
   tagRequestBody(

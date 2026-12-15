@@ -85,6 +85,7 @@ async function checkCookieImportMetadata(contents: WebContents) {
   }
 }
 
+// Exercise Synara's actual call boundary, which tears down each CDP worker.
 async function checkRunRequestLifetime(contents: WebContents, url: string) {
   const run = (code: string, signal = new AbortController().signal, timeoutMs = 10_000) =>
     runBetterwright({ home: join(home, "request-worker"), contents, code, signal, timeoutMs });
@@ -121,6 +122,7 @@ async function checkRunRequestLifetime(contents: WebContents, url: string) {
   assert.equal(contents.getTitle(), "Navigation survived");
   await contents.loadURL(url);
 
+  // An unacknowledged renderer operation still requires forced cancellation.
   const controller = new AbortController();
   const cancelling = run(
     "await page.evaluate(() => new Promise(resolve => { window.releaseCancelled = resolve; })); await page.evaluate(() => { window.lateMutation = true; });",
@@ -228,6 +230,7 @@ async function smoke() {
   session.on("will-download", (event) => event.preventDefault());
   const networkGuard = getBetterwrightNetworkGuard(session);
   networkGuard.policy.blockHosts.push(`127.0.0.1:${blockedPort}`);
+  // Seed a direct connection before leasing; acquisition must drain it.
   assert.equal(await (await session.fetch(`${blockedUrl}/warmup`)).text(), "blocked fixture");
   blockedRequests = 0;
   await networkGuard.initialize();
@@ -316,6 +319,8 @@ async function smoke() {
     const siblingRun = siblingBrowser.run("return await page.title()", { automaticUI: false });
     await siblingQueued.promise;
     assert.equal(siblingConnected, false, "Concurrent tab bypassed the session queue");
+    // A closed transport causes the actual client to replace its worker. The
+    // new worker supplies a new SOCKS proxy; the session keeps its own guard.
     await leases[0]!.close();
     const rotated = await browser.run(
       `await page.goto(${JSON.stringify(allowedUrl)}); return await page.title()`,
@@ -345,6 +350,8 @@ async function smoke() {
     assert.equal(await session.resolveProxy(allowedUrl), guardedProxy);
     await checkRunRequestLifetime(contents, allowedUrl);
 
+    // Install the real upstream capture sensor into a live Electron isolated
+    // world, then verify its script, scoped binding, and disposal.
     const ready = Promise.withResolvers<void>();
     const errors: unknown[] = [];
     const capture = new BrowserVaultCapture({

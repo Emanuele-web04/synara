@@ -16,6 +16,7 @@ import type { BrowserWindow } from "electron";
 export function resolveDesktopWindowTranslucency(input: {
   readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;
+  /** Hyprland's `decoration:blur:enabled`, or null when it could not be read. */
   readonly readHyprlandBlurEnabled: () => boolean | null;
 }): DesktopWindowTranslucency | null {
   if (input.platform === "darwin") return "native";
@@ -26,6 +27,8 @@ export function resolveDesktopWindowTranslucency(input: {
       .split(":")
       .some((desktop) => desktop.trim().toLowerCase() === "hyprland");
   if (!hyprland) return null;
+  // A window may only go see-through on proof that the compositor blurs it: guessing from
+  // Hyprland's default would show the sharp desktop behind the app when the read failed.
   return input.readHyprlandBlurEnabled() === true ? "compositor" : null;
 }
 
@@ -63,6 +66,11 @@ export function parseDesktopWindowMaterial(raw: unknown): DesktopWindowMaterial 
   };
 }
 
+/**
+ * Returns an applier that reports whether the adjustable blur took effect. The addon is
+ * loaded on first translucent use; when it is missing or the private call is refused, the
+ * window keeps plain vibrancy, which still reads as frosted glass.
+ */
 export function createWindowMaterialApplier(loadAddon: () => WindowMaterialAddon | null) {
   let addon: WindowMaterialAddon | null | undefined;
   return (window: MaterialWindow, input: DesktopWindowMaterial): boolean => {

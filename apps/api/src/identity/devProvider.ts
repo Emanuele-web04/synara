@@ -24,9 +24,16 @@ export async function createDevIdentityProvider(): Promise<{
     onMagicAuth(email, code) {
       console.log(`[dev-identity] OTP for ${email}: ${code}`);
     },
+    // The PKCE authorize page self-approves as the dev user: the browser hits
+    // the fake's authorize endpoint and is 302'd straight back to the app's
+    // loopback listener with a code — the offline stand-in for the human
+    // finishing the hosted provider page.
     autoApproveAuthorizeAs: "dev-user@example.com",
   });
 
+  // The provider adapter pointed at the in-process double: same verification,
+  // same grants, same classification — proving the seam seals with a second
+  // deployment shape rather than forking the logic.
   const { verifier, grants } = createWorkosIdentityProvider({
     identityProvider: "workos",
     // The db and server wiring never read these three through the provider;

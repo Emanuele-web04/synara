@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 
 import { launchBrowser } from "./browser";
 
+// Exercise the actual hash router. Only the dashboard API is simulated.
 it("keeps a failed status change scoped to its original issue", async () => {
   await using resources = new AsyncDisposableStack();
   const dist = await mkdtemp(path.join(tmpdir(), "synara-analytics-"));

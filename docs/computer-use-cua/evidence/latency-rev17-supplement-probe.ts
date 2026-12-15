@@ -186,6 +186,7 @@ async function main() {
       max_depth: 25,
     };
     const shotArgs = { ...treeArgs, include_screenshot: true, max_dimension: 1536 };
+    // seed modest text so the tree is non-trivial
     const st = await call(warm.endpoint, "get_window_state", treeArgs);
     const ta = (st.reply.result?.structuredContent?.elements ?? []).find(
       (e: any) => e.role === "AXTextArea",

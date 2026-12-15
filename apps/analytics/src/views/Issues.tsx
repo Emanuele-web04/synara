@@ -46,12 +46,16 @@ export function Issues({
 }) {
   const [status, setStatus] = useState("open");
   const [sort, setSort] = useState("users");
+  // Fetch the full filtered list once; the status tabs and their counts are
+  // computed locally so every count shares one query.
+  // Only the params this view's filter bar exposes go on the request.
   const reqFilters = useMemo(() => pickFilters(filters, REQ_FIELDS), [filters]);
   const { data, error, busy, retry } = useApiData(
     () => api.issues(filters, "all", sort),
     [JSON.stringify(filters), sort],
     onAuthError,
   );
+  // The headline claim needs the latest release version to count overlap.
   const { data: releaseData } = useApiData(
     () => api.releases(reqFilters),
     [JSON.stringify(reqFilters)],

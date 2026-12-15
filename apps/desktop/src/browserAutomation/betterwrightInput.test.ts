@@ -26,6 +26,7 @@ describe("Betterwright input provenance", () => {
     ).toEqual([
       { kind: "key", key: "arrowleft", alt: false, control: false, meta: false, shift: false },
     ]);
+    // The space key must match Electron's KeyboardEvent.key value (" ").
     for (const space of [" ", "Space", "Spacebar"]) {
       expect(
         betterwrightExpectedInputs("Input.dispatchKeyEvent", {

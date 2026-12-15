@@ -36,6 +36,10 @@ export type PublicProfile = {
   handle: string;
   displayName: string;
   avatarColor: string;
+  /**
+   * The owner's light/dark theme accents, or null when not published.
+   * Optional so the page keeps rendering against a pre-accent API.
+   */
   themeAccent?: { light: string; dark: string } | null;
   accentColor?: string | null;
   /**
@@ -44,6 +48,11 @@ export type PublicProfile = {
    * re-validates each with @synara/shared/socialLinks before linking it.
    */
   socialLinks?: Partial<Record<"x" | "linkedin" | "github" | "threads" | "youtube", string>> | null;
+  /**
+   * The resolved avatar image URL (uploaded object or cached sso picture),
+   * or null when the owner chose the initials placeholder. Optional so the
+   * page keeps rendering against a pre-avatar API.
+   */
   avatarUrl?: string | null;
   createdAt: string;
   lifetimeTokens: number;
@@ -51,6 +60,11 @@ export type PublicProfile = {
   lifetimeTurns: number;
   models: PublicProfileModelUsage[];
   heatmap: PublicProfileHeatmapDay[];
+  /**
+   * Today in the owner's stored UTC offset, YYYY-MM-DD — the heatmap window's
+   * anchor. Optional so the page keeps rendering against a pre-localToday
+   * API; absent, the grid falls back to the server's UTC today.
+   */
   localToday?: string;
   peakDay: { day: string; tokens: number } | null;
   hours: { hour: number; prompts: number }[];
@@ -58,6 +72,7 @@ export type PublicProfile = {
   longestStreakDays: number;
 };
 
+/** An IPv4/IPv6-shaped string, bounded — the value came off a request header. */
 function looksLikeIp(value: string): boolean {
   return value.length <= 45 && /^[0-9A-Fa-f:.]+$/.test(value);
 }
@@ -73,6 +88,7 @@ function looksLikeIp(value: string): boolean {
 async function viewerIp(): Promise<string | null> {
   let incoming: Awaited<ReturnType<typeof headers>>;
   try {
+    // Throws outside a request scope (e.g. build-time prerender): no viewer.
     incoming = await headers();
   } catch {
     return null;
@@ -83,6 +99,12 @@ async function viewerIp(): Promise<string | null> {
   return candidate && looksLikeIp(candidate) ? candidate : null;
 }
 
+/**
+ * The profile behind a handle, or null for "not published" — a 404 covers
+ * both an unknown handle and a private profile, indistinguishable by design.
+ * Any other failure throws, so an API outage renders as an error page rather
+ * than a convincing-looking "no such profile".
+ */
 export async function fetchPublicProfile(handle: string): Promise<PublicProfile | null> {
   const ip = await viewerIp();
   const headers = {

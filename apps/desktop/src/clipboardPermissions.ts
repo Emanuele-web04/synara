@@ -6,6 +6,7 @@ import {
   SYNARA_REMOTE_DESKTOP_SCHEME,
 } from "@synara/shared/desktopIdentity";
 
+/** Copy buttons share the OS clipboard; background reads remain denied. */
 export function isClipboardWritePermission(
   requester: Pick<WebContents, "isDestroyed" | "getURL"> | null,
   permission: string,
@@ -38,6 +39,7 @@ export function isClipboardWritePermission(
     return [requestingOrigin, details.requestingUrl, details.embeddingOrigin].every((origin) => {
       if (!origin) return true;
       const source = new URL(origin);
+      // Custom desktop schemes have an opaque URL.origin; compare their real authority.
       return trustedScheme
         ? source.protocol === page.protocol &&
             source.host === page.host &&

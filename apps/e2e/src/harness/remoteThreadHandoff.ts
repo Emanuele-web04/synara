@@ -1,3 +1,5 @@
+// Runs the cross-computer handoff through two built runtimes and a real paired stream.
+// The provider fixture records only a context check and the directory it actually received.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -33,6 +35,8 @@ const git = (cwd: string, ...args: string[]) =>
   ]);
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
+// Related checkouts deliberately diverge after a shared commit. The seeded
+// workspace spans multiple chunks and exercises separate index/worktree state.
 async function seedRepositories(controllerDir: string, hostDir: string) {
   const source = path.join(controllerDir, "handoff-repository");
   const destination = path.join(hostDir, "handoff-repository");
@@ -212,6 +216,7 @@ export async function verifyRemoteThreadHandoff(input: {
   try {
     await expect.poll(copies, { timeout: 35_000 }).toHaveLength(1);
   } catch (error) {
+    // Surface a protocol refusal that the intentionally discarded reply hid.
     await requestLocalThreadHandoff(input.controllerDir, request);
     throw error;
   }

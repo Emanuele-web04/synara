@@ -5,6 +5,11 @@ type Nodes = ReadonlyMap<string, DesignLayer>;
 type ElementLayer = Extract<DesignLayer, { type: "element" }>;
 export type DesignTextStylePatch = Readonly<Record<string, string | null>>;
 
+/**
+ * Elements that hold text even when empty; an empty `div` is a box, not a text layer. Only tags
+ * a layer can have (`DESIGN_HTML_TAGS`): the importer stores `abbr`, `cite`, `q`, `time` and
+ * other phrasing tags as `span`, and `legend` as `div`.
+ */
 export const DESIGN_TEXT_TAGS: ReadonlySet<string> = new Set(
   "a b blockquote button caption code dd dt em figcaption h1 h2 h3 h4 h5 h6 i label li mark p pre small span strong sub sup td th".split(
     " ",
@@ -12,8 +17,13 @@ export const DESIGN_TEXT_TAGS: ReadonlySet<string> = new Set(
 );
 /** Elements that never hold editable text, whatever their children. */
 const NOT_TEXT_TAGS = new Set(["img", "input", "br", "hr", "select", "textarea", "svg"]);
+/** Text blocks whose content the HTML parser keeps as text only: no styled ranges inside. */
 const PLAIN_ONLY_TAGS = new Set(["option", "optgroup"]);
 
+/**
+ * What a styled range may declare: font, size, weight, colour, letter spacing, line height,
+ * case, decoration and text stroke, and no backgrounds; anything else belongs to the block.
+ */
 export const DESIGN_TEXT_RANGE_PROPERTIES: ReadonlySet<string> = new Set([
   "color",
   "font",
@@ -53,6 +63,7 @@ export const DESIGN_TEXT_DECORATION_PROPERTIES: ReadonlySet<string> = new Set([
 export const isDesignTextRangeProperty = (property: string) =>
   DESIGN_TEXT_RANGE_PROPERTIES.has(designStyleKey(property));
 
+/** Whether an inline style declares only what a styled range may carry. */
 export function isDesignTextRangeStyle(style: string | undefined): boolean {
   for (const property of declaredStyles(style ?? "").keys())
     if (!DESIGN_TEXT_RANGE_PROPERTIES.has(property)) return false;
@@ -67,6 +78,11 @@ const textOf = (nodes: Nodes, node: ElementLayer) =>
     })
     .join("");
 
+/**
+ * A styled range: a `span` with no attribute but its style, only range declarations, and only
+ * text inside. Any other span (a class, a layer name, padding, a nested element) is a layer of
+ * its own, as before.
+ */
 export function isDesignTextRangeSpan(nodes: Nodes, id: string): boolean {
   const node = nodes.get(id);
   return (
@@ -113,6 +129,7 @@ export function designTextBlockKind(nodes: Nodes, id: string): "plain" | "rich" 
 export const isDesignTextBlock = (nodes: Nodes, id: string) =>
   designTextBlockKind(nodes, id) !== null;
 
+/** Whether styled ranges may be written into this text block (the parser keeps them). */
 export function canHoldDesignTextRanges(nodes: Nodes, id: string): boolean {
   const node = nodes.get(id);
   if (node?.type !== "element" || PLAIN_ONLY_TAGS.has(node.tag)) return false;
@@ -120,6 +137,7 @@ export function canHoldDesignTextRanges(nodes: Nodes, id: string): boolean {
   return !/\b(?:flex|grid)\b/i.test(display);
 }
 
+/** The range spans of a rich text block, in order (none for any other layer). */
 export function designTextRangeSpans(nodes: Nodes, id: string): string[] {
   const node = nodes.get(id);
   if (node?.type !== "element" || designTextBlockKind(nodes, id) !== "rich") return [];
@@ -128,7 +146,9 @@ export function designTextRangeSpans(nodes: Nodes, id: string): string[] {
 
 export type DesignTextRun = {
   text: string;
+  /** Range declarations; empty for text with the block's own style. */
   style: string;
+  /** The span layer these characters came from, so an edit can keep its ID. */
   source?: string;
 };
 
@@ -151,6 +171,7 @@ export const designTextBlockText = (nodes: Nodes, id: string) =>
 const serialize = (declarations: ReadonlyMap<string, string>) =>
   [...declarations].map(([property, value]) => `${property}:${value}`).join(";");
 
+/** Whether two inline styles declare the same values, in any order. */
 export function sameDesignTextStyle(a: string, b: string): boolean {
   if (a === b) return true;
   const left = declaredStyles(a);
@@ -160,6 +181,10 @@ export function sameDesignTextStyle(a: string, b: string): boolean {
   return true;
 }
 
+/**
+ * `style` with `patch` applied: null removes a declaration, and a declaration that is set moves
+ * last, so it wins over a shorthand declared before it.
+ */
 export function patchDesignTextStyle(style: string, patch: DesignTextStylePatch): string {
   const declarations = declaredStyles(style);
   for (const [property, value] of Object.entries(patch)) {
@@ -207,6 +232,10 @@ export function normalizeDesignTextRuns(runs: readonly DesignTextRun[]): DesignT
   return result;
 }
 
+/**
+ * Applies `patch` to the characters `[start, end)`: runs are split at both ends and every piece
+ * keeps the span it came from. Properties a range may not declare are ignored.
+ */
 export function styleDesignTextRange(
   runs: readonly DesignTextRun[],
   start: number,
@@ -240,6 +269,10 @@ export function styleDesignTextRange(
 export const styleDesignTextRuns = (runs: readonly DesignTextRun[], patch: DesignTextStylePatch) =>
   styleDesignTextRange(runs, 0, Number.MAX_SAFE_INTEGER, patch);
 
+/**
+ * A range over all of a block's text is the block's own style (else the span would read as a
+ * layer of its own): it comes back as `style` for the block, with the text unstyled.
+ */
 export function hoistDesignTextRuns(runs: readonly DesignTextRun[]): {
   runs: DesignTextRun[];
   style: ReadonlyMap<string, string> | null;
@@ -250,6 +283,7 @@ export function hoistDesignTextRuns(runs: readonly DesignTextRun[]): {
   return { runs: [{ text: only.text, style: "" }], style: declaredStyles(only.style) };
 }
 
+/** Adds `declarations` to every run that does not declare them itself (moving them off the block). */
 export function pushDownDesignTextStyle(
   runs: readonly DesignTextRun[],
   declarations: ReadonlyMap<string, string>,

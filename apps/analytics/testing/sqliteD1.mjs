@@ -1,3 +1,4 @@
+// Real in-memory SQLite behind the D1 statement/batch interface for boundary tests.
 import { DatabaseSync } from "node:sqlite";
 
 class SQLiteD1Statement {

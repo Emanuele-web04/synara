@@ -5,6 +5,11 @@ import { IdentityProviderError, type EnvironmentScopeResolution } from "../ident
 import { clearUserCache } from "../identity/userCache";
 import { createV1Routes } from "./v1";
 
+/**
+ * The fresh path of the organization gate, without a database: `DELETE /me`
+ * resolves the session with `freshMembership: true` and answers 400 for a
+ * missing body before it touches anything else.
+ */
 function setup() {
   const userId = `user_${crypto.randomUUID()}`;
   const orgId = `org_${crypto.randomUUID()}`;

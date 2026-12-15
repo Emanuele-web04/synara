@@ -1,3 +1,4 @@
+// Owned target only for background-input-regression.mjs. Input is supplied by the external native driver.
 const { app, BrowserWindow } = require("electron");
 const readline = require("node:readline");
 const path = require("node:path");
@@ -70,6 +71,7 @@ app
             emit({ id: message.id, pid: process.pid, states });
           }
           if (message.command === "reset") {
+            // Reset only fixture DOM as an independent test precondition.
             for (const [label, window] of windows)
               await window.webContents.executeJavaScript(
                 `fixture={submits:0,enters:0,changes:0,clicks:0};document.querySelector('#query').value='initial-${label}';window.scrollTo(0,0);document.querySelector('#nested').scrollTop=0;document.querySelector('#query').focus();`,
@@ -77,6 +79,8 @@ app
             emit({ id: message.id, reset: true });
           }
           if (message.command === "controlled-focus-a") {
+            // Explicit --owned-sentinel setup only. Measurement begins after
+            // that separate owned app becomes frontmost; passive runs skip it.
             windows.get("A").focus();
             await windows
               .get("A")

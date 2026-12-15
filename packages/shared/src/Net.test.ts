@@ -9,7 +9,9 @@ const closeServer = (server: Net.Server) =>
   Effect.sync(() => {
     try {
       server.close();
-    } catch {}
+    } catch {
+      // Ignore cleanup failures in tests.
+    }
   });
 
 const getPort = (server: Net.Server): number => {

@@ -27,6 +27,8 @@ export const releasePlatforms = [
   {
     id: "linux-arm64",
     label: "Linux arm64",
+    // node-pty and the patched Cua driver compile natively, so an arm64
+    // package needs an arm64 host; GitHub hosts that runner for public repos.
     runner: "ubuntu-24.04-arm",
     platform: "linux",
     target: "AppImage",

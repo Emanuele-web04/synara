@@ -26,6 +26,7 @@ export function resolveSynaraHomeDirectory(
     readonly configuredHome?: string | undefined;
     readonly env?: NodeJS.ProcessEnv;
     readonly homeDirectory?: string;
+    /** Flavor-specific default (`.synara-canary`), used only when nothing is configured. */
     readonly directoryName?: string;
   } = {},
 ): string {

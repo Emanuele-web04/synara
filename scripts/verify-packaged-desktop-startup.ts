@@ -278,6 +278,8 @@ export async function verifyPackagedRuntimeDependencies(
   await verifyPackagedCloudflared(runtime, isolatedEnvironment, timeoutMs);
 }
 
+// The fresh app has no account, so its ordinary startup does not exercise the connector.
+// Use the final payload's helper with no credentials or clients, then prove tree teardown.
 async function verifyPackagedCloudflared(
   runtime: PackagedRuntime,
   isolatedEnvironment: NodeJS.ProcessEnv,
@@ -377,6 +379,7 @@ export function createPackagedDesktopSmokeEnvironment(
     ELECTRON_ENABLE_LOGGING: "1",
   };
   delete env.SYNARA_AUTH_TOKEN;
+  // Qualify the installer's account default, not the release operator's override.
   delete env.SYNARA_ACCOUNT_URL;
   delete env.ELECTRON_RUN_AS_NODE;
   for (const path of [
@@ -399,6 +402,8 @@ export function createPackagedDesktopSmokeEnvironment(
       options.executableName === "synara-remote" ? options.executableName : "synara",
     );
     mkdirSync(userDataPath, { recursive: true });
+    // Prevent the packaged app's update-only icon repair from registering this
+    // temporary bundle in the runner's normal Launch Services database.
     const launchVersionPath = join(userDataPath, "last-launch-version.json");
     writeFileSync(launchVersionPath, `${JSON.stringify({ version: options.version }, null, 2)}\n`);
   }

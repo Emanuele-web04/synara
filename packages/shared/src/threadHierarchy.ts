@@ -20,6 +20,11 @@ export function isAgentCreatedChildThread(thread: HierarchyThread): boolean {
   );
 }
 
+// Collects every thread reachable from `rootThreadId` through `parentThreadId`
+// links, breadth-first, excluding the root itself. Subagent threads are only
+// reachable through their parent thread, so lifecycle changes on a parent
+// (archive, restore, delete) apply to this whole subtree. Visited tracking keeps
+// corrupted self- or cyclic linkage from hanging the caller.
 export function collectSubagentDescendants<T extends HierarchyThread>(
   threads: readonly T[],
   rootThreadId: T["id"],
@@ -36,6 +41,10 @@ function link<T>(index: Map<string, T[]>, key: string, thread: T): void {
   }
 }
 
+// Like `collectSubagentDescendants`, but also walks agent-created children
+// (`sourceThreadId`) when `followAgentCreatedChild(child, creator)` accepts
+// them. A rejected child keeps its whole subtree out, since that subtree is
+// reached only through it. Subagent links are always followed.
 export function collectThreadFamilyDescendants<T extends HierarchyThread>(
   threads: readonly T[],
   rootThreadId: T["id"],
@@ -149,6 +158,11 @@ export function collectArchivedWithThread<T extends ArchiveCascadeThread>(
   ).filter((thread) => thread.deletedAt == null && thread.archivedAt == null);
 }
 
+/**
+ * An archive cascade stamps every thread with one instant, so an agent-created
+ * child that shares its creator's archive instant went into the archive with it.
+ * One archived on its own carries a different instant.
+ */
 export function wasArchivedWithCreator(
   child: Pick<ArchiveCascadeThread, "archivedAt">,
   creator: Pick<ArchiveCascadeThread, "archivedAt">,
@@ -160,6 +174,12 @@ export function wasArchivedWithCreator(
   );
 }
 
+/**
+ * Threads a `thread.unarchive` of `rootThreadId` restores along with it, nearest
+ * first: its archived subagent subtree and the agent-created children that went
+ * into the archive with their creator. Children archived on their own stay
+ * archived.
+ */
 export function collectRestoredWithThread<T extends ArchiveCascadeThread>(
   threads: readonly T[],
   rootThreadId: T["id"],

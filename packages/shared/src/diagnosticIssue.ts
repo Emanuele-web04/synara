@@ -14,6 +14,8 @@ export function diagnosticIssueReason(error: unknown): DesktopDiagnosticIssue["r
       return "invalid-response";
     if (/output.*(?:limit|exceed)|maxBuffer|buffer.*exceed/i.test(message)) return "output-limit";
     if (/timed?\s*out|timeout/i.test(message)) return "timeout";
-  } catch {}
+  } catch {
+    /* Error getters may be hostile. */
+  }
   return "unknown";
 }

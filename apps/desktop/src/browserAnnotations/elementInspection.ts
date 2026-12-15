@@ -66,6 +66,10 @@ function splitCssComponents(value: string): readonly string[] {
   return components;
 }
 
+/**
+ * Renders a computed color as the short hex form designers recognise, keeping
+ * alpha as an explicit percentage so translucent surfaces stay readable.
+ */
 export function formatCssColor(value: string): string | null {
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
@@ -88,6 +92,10 @@ export function formatCssColor(value: string): string | null {
   return opacity >= 1 ? hex : `${hex} ${Math.round(opacity * 100)}%`;
 }
 
+/**
+ * Collapses four computed edge lengths into CSS shorthand, or `null` when the
+ * box contributes nothing worth showing.
+ */
 export function formatCssBox(values: readonly [string, string, string, string]): string | null {
   const shorthand = collapseCssSides(values);
   return shorthand === "0" ? null : shorthand;
@@ -139,6 +147,10 @@ export function formatElementSize(width: number, height: number): string {
   return `${Math.round(width)}×${Math.round(height)}`;
 }
 
+/**
+ * Builds the hover readout: identity and size in the header, then only the
+ * properties that actually carry information for the hovered element.
+ */
 export function inspectorCardFor(input: {
   readonly tagName: string;
   readonly width: number;

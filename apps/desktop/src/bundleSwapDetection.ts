@@ -15,6 +15,10 @@ export function bundleSignatureFromStats(stats: BundleStatLike): BundleSignature
   return { size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
 }
 
+/**
+ * Only packaged builds read through an archive; dev runs load plain files that
+ * tolerate on-disk edits, so the watcher is pointless (and noisy) there.
+ */
 export function isWatchableBundlePath(appPath: string): boolean {
   return appPath.endsWith(".asar");
 }

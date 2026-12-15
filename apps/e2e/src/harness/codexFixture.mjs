@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Deterministic protocol peer. Only the CLI process is substituted: orchestration,
+// persistence, approvals, provider adapter and network routes are the real app.
 import fs from "node:fs";
 import readline from "node:readline";
 import path from "node:path";
@@ -109,6 +111,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
             });
             results.push({ status: response.status, body: await response.json() });
           }
+          // Only tool results are recorded. The thread-scoped bearer never leaves memory.
           fs.writeFileSync(path.join(root, "mcp-fixture-results.json"), JSON.stringify(results));
           if (plan.completeTurn) {
             notify("item/completed", {

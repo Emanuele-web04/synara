@@ -26,6 +26,7 @@ export const UsageLimitRecovery = Schema.Struct({
 export type UsageLimitRecovery = typeof UsageLimitRecovery.Type;
 
 export const UsageLimitRecoverySource = Schema.Struct({
+  // Executing provider intent, retained before the native turn id exists.
   admissionSequence: Schema.optional(NonNegativeInt),
   turnId: TurnId,
   bindingKey: TrimmedNonEmptyString,
@@ -36,6 +37,7 @@ export type UsageLimitRecoverySource = typeof UsageLimitRecoverySource.Type;
 export const UsageLimitRecoveryFields = {
   usageLimitRecoverySource: Schema.optional(Schema.NullOr(UsageLimitRecoverySource)),
   usageLimitRecovery: Schema.optional(Schema.NullOr(UsageLimitRecovery)),
+  // A Stop before terminal failure must prevent that same turn arming later.
   usageLimitRecoveryCancelledTurnId: Schema.optional(Schema.NullOr(TurnId)),
   usageLimitRecoveryCancelledAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   usageLimitRecoveryLastResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),

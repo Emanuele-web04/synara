@@ -10,6 +10,10 @@ export function formatProviderDeliveryBlockDetail(blockerDetail: string): string
   return `${PROVIDER_DELIVERY_BLOCK_DETAIL_PREFIX} ${blockerDetail}`;
 }
 
+/**
+ * True when a thread-level error detail was produced by the delivery quarantine,
+ * meaning the thread can be recovered by reconciling its blocking deliveries.
+ */
 export function isProviderDeliveryBlockDetail(detail: string | null | undefined): boolean {
   if (typeof detail !== "string") return false;
   const normalized = detail.trimStart();

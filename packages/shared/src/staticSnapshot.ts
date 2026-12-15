@@ -3,6 +3,12 @@ import path from "node:path";
 
 const ASAR_SUFFIX = ".asar";
 
+/**
+ * Returns the path of the containing `.asar` archive when `candidatePath` points
+ * inside one (`…/app.asar/apps/server/dist/client` → `…/app.asar`), or the path
+ * itself when it IS an archive. Null for plain-directory paths, which need no
+ * snapshot: real files are already immune to archive swaps.
+ */
 export function findAsarArchivePath(candidatePath: string): string | null {
   const segments = candidatePath.split(/[/\\]/);
   const archiveIndex = segments.findIndex((segment) => segment.endsWith(ASAR_SUFFIX));
@@ -18,6 +24,7 @@ export function snapshotDirectoryName(signature: string): string {
 }
 
 export interface StaticSnapshotInput {
+  /** Directory whose contents must survive archive swaps (may live inside an asar). */
   readonly sourceDir: string;
   readonly cacheRoot: string;
   /** Identity of the source archive; a new signature forces a fresh snapshot. */
@@ -31,6 +38,9 @@ export interface StaticSnapshotResult {
 }
 
 function copyDirectoryRecursive(sourceDir: string, targetDir: string): void {
+  // Manual walk instead of fs.cpSync: reads go through Electron's asar-patched
+  // fs, which supports readdir/readFile/stat inside archives but not the copyFile
+  // fast path cpSync prefers.
   fs.mkdirSync(targetDir, { recursive: true });
   for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
     const sourcePath = path.join(sourceDir, entry.name);
@@ -54,7 +64,10 @@ function pruneStaleSnapshots(cacheRoot: string, keepName: string): void {
     if (entry.name === keepName) continue;
     try {
       fs.rmSync(path.join(cacheRoot, entry.name), { recursive: true, force: true });
-    } catch {}
+    } catch {
+      // A stale snapshot held open elsewhere is disk waste, not a correctness
+      // problem; the next launch retries the prune.
+    }
   }
 }
 

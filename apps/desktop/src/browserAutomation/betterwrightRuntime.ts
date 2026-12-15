@@ -18,6 +18,7 @@ export interface BetterwrightRunOptions {
   readonly expectAgentInput?: BrowserAutomationVisibleRuntime["expectAgentInput"];
 }
 
+/** The caller must hold Synara's tab, human-control and download-denial leases. */
 export async function runBetterwright<T>(options: BetterwrightRunOptions): Promise<T> {
   options.signal.throwIfAborted();
   const throttled = options.contents.getBackgroundThrottling();
@@ -48,6 +49,8 @@ async function runConnectedBetterwright<T>(options: BetterwrightRunOptions): Pro
   let browser: BetterWright | undefined;
   let stopping: Promise<void> | undefined;
   const stop = (cancel: boolean): Promise<void> => {
+    // Revoke synchronously before requesting worker shutdown. Neither completion
+    // nor cancellation releases the host's tab lock until both have drained.
     stopping ??= Promise.allSettled([hostTarget.revokeAll(cancel), browser?.close()]).then(
       (results) => {
         const failure = results.find((result) => result.status === "rejected");

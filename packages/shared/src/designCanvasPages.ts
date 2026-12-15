@@ -4,6 +4,11 @@ export type CanvasPageListItem<P extends { readonly id: string }> =
   | { readonly kind: "page"; readonly id: string; readonly page: P }
   | { readonly kind: "divider"; readonly id: string };
 
+/**
+ * The page list in display order: the pages in their order, each divider right above the page
+ * it names (dividers naming one page keep their order). A divider naming no page, or no
+ * existing page, goes after the last page.
+ */
 export function canvasPageList<P extends { readonly id: string }>(work: {
   readonly pages: readonly P[];
   readonly dividers?: readonly CanvasPageDivider[] | undefined;
@@ -45,6 +50,10 @@ export function canvasPageListParts<P extends { readonly id: string }>(
   return { pages, dividers };
 }
 
+/**
+ * The list with `id` moved right before `beforeId` (null: last). Moving an item before itself
+ * changes nothing. Throws when either ID is not in the list.
+ */
 export function moveCanvasPageListItem<P extends { readonly id: string }>(
   items: readonly CanvasPageListItem<P>[],
   id: string,

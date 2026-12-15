@@ -67,6 +67,10 @@ export const navigateBrowserHistory = async (
   const tracker = await getBrowserNavigationTracker(runtime, signal);
   const mark = tracker.mark();
   if (direction === "reload") {
+    // Electron acknowledges CDP Page.reload on an embedded <webview> without
+    // reliably initiating a navigation. Drive the exact adopted guest through
+    // WebContents instead; the shared CDP tracker below remains the source of
+    // truth for commit/load/network-idle confirmation and redirect metadata.
     if ("ignoreCache" in input && input.ignoreCache) runtime.webContents.reloadIgnoringCache();
     else runtime.webContents.reload();
   } else {

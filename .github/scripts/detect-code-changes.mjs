@@ -20,6 +20,7 @@ export function isDocsPath(path) {
   );
 }
 
+/** True unless every changed path is code-free. An empty list proves nothing. */
 export function hasCodeChanges(paths) {
   return paths.length === 0 || paths.some((path) => !isDocsPath(path));
 }
@@ -34,11 +35,14 @@ export function changedPaths({ eventName, event, cwd }) {
   const [commit, parent, second, extra] = git("log", "-1", "--format=%H %P", "HEAD")
     .trim()
     .split(" ");
+  // A stale merge, missing history or multi-commit push proves nothing.
   if (parent !== base) return null;
   if (pr) {
     if (!second || second !== event.pull_request.head.sha || extra) return null;
   } else if (commit !== event.after) return null;
 
+  // Deletion and addition expose both sides of a rename. NUL separates paths
+  // even when a filename contains a newline. A Git error runs the full suite.
   return git(
     "diff",
     "--no-renames",

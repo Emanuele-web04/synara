@@ -1,3 +1,4 @@
+// Owns a quiet helper process whose stdin is a kernel-backed parent lifetime lease.
 import type { ChildProcess } from "node:child_process";
 import { prepareProcess } from "./platformProcess";
 import { resolveWindowsTaskkillExecutable } from "./platformEnvironment";
@@ -160,6 +161,7 @@ export function spawnParentBoundProcess(
   child.stdin?.on("error", () => child.stdin?.destroy());
   let acknowledgement = "";
   child.stdout?.on("data", (chunk: Buffer) => {
+    // Only the static guardian writes this pipe; native output is ignored.
     if (acknowledgement.length < 16) acknowledgement += chunk.toString();
   });
   let failedToSpawn = false;

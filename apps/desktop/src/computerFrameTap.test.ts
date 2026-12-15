@@ -55,6 +55,7 @@ async function startAttachedTap() {
   result.tap.update(target);
   result.tap.setSubscribed(true);
   await vi.waitFor(() => expect(result.spawn).toHaveBeenCalledTimes(1));
+  // Feed exact socket chunks through the real handler, independent of OS coalescing.
   const connect = () => {
     const socket = new EventEmitter() as Socket;
     socket.destroy = vi.fn(() => {
@@ -150,6 +151,7 @@ describe("ComputerFrameTap", () => {
     const { tap, spawn, children, onError } = createTap();
 
     tap.update(target);
+    // Give the reconcile loop a chance to run; nothing consumes frames yet.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(spawn).not.toHaveBeenCalled();
 

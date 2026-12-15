@@ -8,6 +8,9 @@ import { chromium, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { workspaceRpc } from "./harness/rpc";
 
+// Opt-in against an isolated dev server whose Codex provider is harness/codexFixture.mjs.
+// Canvas content is created only through the real provider-authenticated MCP route; the
+// browser drives the real UI. Nothing in the app is mocked.
 const origin = process.env.SYNARA_E2E_DESIGN_ORIGIN;
 
 type Step = { name: string; arguments: Record<string, unknown>; expectedError?: string };
@@ -27,6 +30,10 @@ type WorkspaceRpc = Awaited<ReturnType<typeof workspaceRpc>>;
 const json = (result: McpResult) => JSON.parse(result.body.result.content[0]!.text!);
 const mutationId = () => `m_${randomUUID().replaceAll("-", "")}`;
 
+/**
+ * A project and a chat whose fixture agent runs real turns: each `turn` makes the given MCP
+ * tool calls, in order, through the provider-authenticated gateway, then settles the turn.
+ */
 async function startAgentThread(rpc: WorkspaceRpc, home: string) {
   const projectId = randomUUID();
   const workspaceRoot = path.join(home, `project-${projectId.slice(0, 8)}`);
@@ -60,6 +67,7 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
       .filter((line) => line.includes('"kind":"completed"')).length;
   const completedBefore = await completedTurns();
   let turns = 0;
+  /** One real agent turn whose fixture provider calls the given MCP tools in order. */
   const turn = async (steps: Step[]): Promise<McpResult[]> => {
     const file = path.join(home, "mcp-fixture-results.json");
     await fs.rm(file, { force: true });
@@ -131,6 +139,7 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
   return { threadId, turn };
 }
 
+/** A headless Chromium on the isolated web app, with first-run announcements dismissed. */
 async function launchCanvasBrowser(home: string) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
@@ -225,6 +234,7 @@ it.skipIf(!origin)(
       await card.getByRole("button", { name: "Open", exact: true }).click();
       await frameHost(page_, "landing").waitFor({ timeout: 90_000 });
       await frameHost(page_, "hostile").waitFor();
+      // Frames render natively in shadow roots; the layer model is the DOM.
       await expect
         .poll(() =>
           frameHost(page_, "landing").evaluate(
@@ -397,6 +407,8 @@ it.skipIf(!origin)(
       await page_.keyboard.down(mod);
       await page_.mouse.click(points.from.x, points.from.y);
       await page_.keyboard.up(mod);
+      // A second press within 500 ms and 5 px is a double-click, which would start
+      // editing the paragraph's text instead of dragging it.
       await page_.waitForTimeout(600);
       await page_.mouse.move(points.from.x, points.from.y);
       await page_.mouse.down();
@@ -406,6 +418,8 @@ it.skipIf(!origin)(
       await viewport.focus();
       await page_.keyboard.press(process.platform === "darwin" ? "Meta+Z" : "Control+Z");
       await expect.poll(sectionOrder).toEqual(["h1", "p", "span"]);
+      // The server holds the undo before this window has drawn it: wait for the DOM too, or
+      // the heading's position below would still be the paragraph's.
       await expect
         .poll(() =>
           frameHost(page_, "landing").evaluate((host) =>
@@ -434,6 +448,7 @@ it.skipIf(!origin)(
       await page_.keyboard.press(process.platform === "darwin" ? "Meta+Z" : "Control+Z");
       await expect.poll(headingCount).toBe(1);
 
+      // 7. Frame drag moves and persists; cursor-anchored zoom keeps the point under the cursor.
       const before = (await frameHost(page_, "landing").boundingBox())!;
       const label = page_.locator('[data-canvas-frame-label="landing"]');
       const labelBox = (await label.boundingBox())!;
@@ -525,6 +540,7 @@ it.skipIf(!origin)(
         )
         .toBe("Revised by the agent");
 
+      // 9b. Restore from the turn's chat card puts that frame back as it was before the turn.
       await page_
         .locator(`[data-canvas-turn-card="${workId}"]`)
         .last()
@@ -546,6 +562,8 @@ it.skipIf(!origin)(
         )
         .toBe("Made by an agent");
 
+      // 10. Recovery after reopening: frames and positions come back, and the page's stored
+      // camera is untouched (panning and zooming stay in this client's own camera).
       const camera = (await readWork(workId)).pages[0]!.viewport;
       await page_.reload();
       await frameHost(page_, "landing").waitFor({ timeout: 30_000 });
@@ -667,6 +685,8 @@ it.skipIf(!origin)(
       expect(rendered.elements).toHaveLength(8);
       expect(rendered.texts).toBe(4);
 
+      // 3. One agent turn: read the tree, find the button, a batch with an unknown layer
+      // (the whole batch is refused and the error names the operation), the restyle alone without a revision, the tree again and a screenshot of it.
       workReads = 0;
       const restyle = {
         "background-color": "#174039",
@@ -729,6 +749,8 @@ it.skipIf(!origin)(
         Buffer.from(image!.data!, "base64"),
       );
 
+      // 4. The stored model: every layer kept its ID, order, parent and content; only the
+      // button's style changed.
       const after = await readFrame();
       expect(after.revision).toBe(3);
       expect(after.layers.roots).toEqual(before.layers.roots);
@@ -750,6 +772,8 @@ it.skipIf(!origin)(
         expect(style).toContain("color:#ffffff");
       }
 
+      // 5. The open window patched the button in place: every node it rendered before the
+      // turn is the same DOM object after it, and the event that told it carried the delta.
       await expect
         .poll(() =>
           frameHost(window_, "card").evaluate(

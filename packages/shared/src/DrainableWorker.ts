@@ -1,3 +1,12 @@
+/**
+ * DrainableWorker - Bounded FIFO and keyed work admission with staged shutdown.
+ *
+ * The capacity covers both the item currently being processed and queued items.
+ * `enqueue` applies backpressure, while `tryEnqueue` rejects overload immediately.
+ * Scope closure quiesces admission, drains accepted work, and only then stops the queue.
+ *
+ * @module DrainableWorker
+ */
 import { Cause, Data, Deferred, Effect, Exit, Fiber, Queue, Ref, Scope } from "effect";
 
 export const DEFAULT_DRAINABLE_WORKER_CAPACITY = 256;
@@ -23,12 +32,19 @@ export interface DrainableWorkerStatus {
 }
 
 export interface DrainableWorker<A> {
+  /**
+   * Admit work, waiting for bounded capacity when the worker is full.
+   * Returns false when shutdown has already quiesced admission.
+   */
   readonly enqueue: (item: A) => Effect.Effect<boolean>;
 
+  /** Admit work immediately or fail with an explicit overload/lifecycle reason. */
   readonly tryEnqueue: (item: A) => Effect.Effect<void, DrainableWorkerAdmissionError>;
 
+  /** Stop accepting new work without interrupting already accepted items. */
   readonly quiesce: Effect.Effect<void>;
 
+  /** Resolve when the current accepted-work generation is settled. */
   readonly drain: Effect.Effect<void>;
 
   readonly stop: Effect.Effect<void>;
@@ -52,6 +68,7 @@ export interface KeyedDrainableWorkerOptions<A> extends DrainableWorkerOptions {
   readonly key: (item: A) => string;
   readonly concurrency: number;
   readonly priority?: (item: A) => number;
+  /** Continue a successful bounded quantum with its existing admission reservation. */
   readonly shouldContinue?: (item: A) => boolean;
 }
 
@@ -251,6 +268,8 @@ function makeWorker<A, R>(
       ),
     );
 
+    // Registered after the worker fiber so scope finalization drains before
+    // forkScoped interrupts the consumer.
     yield* Effect.addFinalizer(() => stop);
 
     return {
@@ -387,6 +406,8 @@ export const makeKeyedDrainableWorker = <A, E, R>(
                       Effect.sync(() => {
                         selected.lane.active = false;
                         if (continuation !== undefined) {
+                          // Keep logical FIFO within this key, but reconsider it
+                          // after older ready peers without reserving another slot.
                           selected.lane.entries.unshift({
                             item: selected.entry.item,
                             priority: continuation.priority,

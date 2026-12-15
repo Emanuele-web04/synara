@@ -27,6 +27,10 @@ export interface TurnResumeMessage {
   readonly startsNewTurn?: boolean | undefined;
 }
 
+/**
+ * Callers still own the live guards: nothing in flight, no pending approval or
+ * question, no queued follow-up, no delivery quarantine.
+ */
 export function resolveTurnResumeTarget(thread: {
   readonly messages: ReadonlyArray<TurnResumeMessage>;
   readonly latestTurn: Pick<OrchestrationLatestTurn, "turnId" | "state"> | null;
@@ -37,6 +41,8 @@ export function resolveTurnResumeTarget(thread: {
   }
   for (let index = thread.messages.length - 1; index >= 0; index -= 1) {
     const message = thread.messages[index];
+    // Anything answered after the newest request means it was delivered, even
+    // on rows that predate turn request links.
     if (!message || message.role === "assistant") break;
     // Steers ride an existing turn and never start one of their own.
     if (message.role !== "user" || message.startsNewTurn === false) continue;

@@ -28,6 +28,7 @@ export function Releases({
   onFilterChange: (patch: Partial<Filters>) => void;
   onAuthError: () => void;
 }) {
+  // Only the params this view's filter bar exposes go on the request.
   const reqFilters = useMemo(() => pickFilters(filters, REQ_FIELDS), [filters]);
   const { data, error, busy, retry } = useApiData(
     () => api.releases(reqFilters),

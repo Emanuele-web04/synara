@@ -396,6 +396,8 @@ describe("redactDiagnosticText", () => {
 
   it("redacts a 64 KiB adversarial string in bounded time", () => {
     const input = `password: hunter2 ${"a".repeat(64 * 1024)}`;
+    // Warm the regex JIT first: a cold first call on a slow CI runner measures
+    // compilation, not the linear-vs-quadratic behavior this test guards.
     redact(input);
     const started = performance.now();
     const out = redact(input);

@@ -1,3 +1,8 @@
+// MDX <Steps>/<Step> for docs pages — compact numbered rail where the
+// badge, connector line, and first heading share one baseline.
+// Fine-grained prose spacing inside a step lives in globals.css
+// (.docs-step rules) because unlayered site CSS beats utilities.
+
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 

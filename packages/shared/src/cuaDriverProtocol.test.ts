@@ -49,9 +49,14 @@ const REGISTERED_MACOS_TOOLS = [
   "invoke_menu",
   "set_window_frame",
   "kill_app",
+  // Rev 17 hidden-workspace lifecycle; verified live against hidden and
+  // minimized windows. Reachability is decided by the allowlists.
   "set_app_visibility",
   "set_window_minimized",
+  // Rev 18 read-only AX observer settle; allowlisted for backend-internal
+  // post-action observation and the explicit computer_wait settle path.
   "wait_for_settle",
+  // Surfaced through `click` arguments rather than dispatched by name.
   "double_click",
   "right_click",
   "check_permissions",
@@ -63,6 +68,7 @@ const REGISTERED_MACOS_TOOLS = [
   "get_session",
   "list_sessions",
   "get_session_state",
+  // Host-internal cursor ownership; posture is set at spawn and bootstrap.
   "set_agent_cursor_enabled",
   "set_agent_cursor_motion",
   "set_agent_cursor_theme",
@@ -95,6 +101,8 @@ const AGENT_UNREACHABLE_TOOLS = REGISTERED_MACOS_TOOLS.filter(
 
 describe("cuaDriverProtocol tool boundary", () => {
   it("allowlists exactly the audited tool set", () => {
+    // The two sets together are the complete server→host vocabulary — both
+    // directions pinned so an allowlist edit is a deliberate audit event.
     expect([...CUA_READ_TOOLS].sort()).toEqual(
       [
         "check_input_ready",
@@ -207,6 +215,8 @@ describe("cuaDriverProtocol tool boundary", () => {
   });
 
   it("admits only names the macOS driver actually registers", () => {
+    // A typo'd allowlist entry would pass both sets above while naming
+    // nothing the driver has — keep the allowlist inside the real registry.
     const registered = new Set<string>(REGISTERED_MACOS_TOOLS);
     for (const name of [...CUA_READ_TOOLS, ...CUA_ACTION_TOOLS, ...CUA_BROWSER_TOOLS]) {
       expect(registered.has(name), name).toBe(true);
@@ -215,6 +225,9 @@ describe("cuaDriverProtocol tool boundary", () => {
 });
 
 describe("cuaCleanupAcknowledged", () => {
+  // The retirement gate is deliberately strict: every field must read exactly
+  // as the protocol documents before a generation may be killed or replaced —
+  // anything less leaves held OS input unprovable and closes admission instead.
   const PID = 4242;
   const complete = {
     pid: PID,
@@ -313,6 +326,8 @@ describe("parseCuaShieldArgs", () => {
       shieldId: "shield-1",
     });
     expect(parseCuaShieldArgs({ action: "release_all" })).toEqual({ action: "release_all" });
+    // release_all stays minimal: it must work even for a caller that cannot
+    // name the shields it is dropping.
     expect(parseCuaShieldArgs({ action: "release_all", shield_id: 42 })).toEqual({
       action: "release_all",
     });

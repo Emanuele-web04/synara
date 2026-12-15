@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 
+/** The manager only leases guests attached to Synara's trusted owning renderer. */
 export async function withRendererGuestFocus<T>(
   contents: WebContents,
   operation: () => Promise<T>,
@@ -33,6 +34,8 @@ export async function withRendererGuestFocus<T>(
       throw new Error("Browser focus unavailable.");
     return await operation();
   } finally {
-    if (!host.isDestroyed()) await host.executeJavaScript(`globalThis[${key}]?.()`).catch(() => {});
+    if (!host.isDestroyed())
+      // Cleanup must never mask the operation's own error or lease diagnostics.
+      await host.executeJavaScript(`globalThis[${key}]?.()`).catch(() => {});
   }
 }

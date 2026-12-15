@@ -50,6 +50,7 @@ export function isBackendReadinessAborted(error: unknown): error is BackendReadi
   return error instanceof BackendReadinessAbortedError;
 }
 
+// Poll the desktop backend until it accepts an HTTP request or the overall deadline expires.
 export async function waitForHttpReady(
   baseUrl: string,
   options?: WaitForHttpReadyOptions,
@@ -92,6 +93,7 @@ export async function waitForHttpReady(
       if (signal?.aborted) {
         throw new BackendReadinessAbortedError();
       }
+      // Retry until the backend becomes reachable or the deadline expires.
     } finally {
       clearTimeout(requestTimeout);
       signal?.removeEventListener("abort", abortRequest);

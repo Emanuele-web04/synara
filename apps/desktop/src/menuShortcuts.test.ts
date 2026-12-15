@@ -379,6 +379,10 @@ describe("resolveReportedMenuAccelerators", () => {
   });
 
   it("gives the Toggle Sidebar item no native accelerator for the save chord", () => {
+    // The renderer reports null for a conditional command, which is what the shipped
+    // sidebar bindings are (Mod+B and Mod+S, both focus-guarded). If Cmd+S were ever
+    // registered here it would run from the View menu before the editor's own save
+    // handler saw the key, so a focused editor would lose its save.
     const reported = resolveReportedMenuAccelerators(
       { "terminal.new": null, "sidebar.toggle": null, "browser.toggle": null },
       "darwin",

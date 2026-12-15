@@ -1,3 +1,10 @@
+/**
+ * Thread-wide outstanding background tasks, folded from a thread's activity log.
+ *
+ * Shared by the server (authoritative `pendingBackgroundTaskCount` on thread
+ * shells) and the web client so both apply exactly the same rules.
+ */
+
 export interface BackgroundTaskActivity {
   readonly kind: string;
   readonly payload: unknown;
@@ -24,6 +31,15 @@ export function isBackgroundTaskActivity(activity: BackgroundTaskActivity): bool
   );
 }
 
+/**
+ * Background tasks still running anywhere in the thread, folded over
+ * `activities` in the order given (callers sort by sequence first).
+ *
+ * Not scoped to the latest turn: once a finished subagent wakes the agent into
+ * a new turn, the subagents launched by the earlier turn are still outstanding.
+ * Claude announces backgrounded work with a "Moved to background" notice, so
+ * both that notice and an `isBackgrounded` patch count.
+ */
 export function foldOutstandingBackgroundTaskIds(
   activities: Iterable<BackgroundTaskActivity>,
 ): string[] {
@@ -62,6 +78,11 @@ export function foldOutstandingBackgroundTaskIds(
   return [...outstanding];
 }
 
+/**
+ * Session statuses that can still finish background work. A stopped or failed
+ * session cannot, so its tasks stop counting. A thread without a session has
+ * no live work either.
+ */
 export function canSessionFinishBackgroundTasks(status: string | null | undefined): boolean {
   return status !== null && status !== undefined && status !== "stopped" && status !== "error";
 }

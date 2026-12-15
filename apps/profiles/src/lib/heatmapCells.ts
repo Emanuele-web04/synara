@@ -1,9 +1,15 @@
+// Builds the profile-ui `HeatmapCell` grid from the API's sparse day buckets.
+// Pure date/rank math (no I/O) so the page can stay fully SSR.
+
 import type { HeatmapCell } from "@synara/profile-ui/heatmap";
 import type { PublicProfileHeatmapDay } from "./publicProfile";
 
 const DAY_MS = 86_400_000;
 // Number of non-empty intensity levels (1–4); level 0 is reserved for empty days.
 const HEATMAP_LEVELS = 4;
+// Trailing window: the SAME ~9-month span the in-app dashboard uses
+// (HEATMAP_WINDOW_DAYS in apps/server/src/profileStats.ts) — the public page
+// must show the identical grid the owner sees in the app.
 const WINDOW_DAYS = 274;
 
 /**

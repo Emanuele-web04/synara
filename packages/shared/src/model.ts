@@ -40,6 +40,7 @@ const MODEL_SLUG_SET_BY_PROVIDER: Record<ProviderKind, ReadonlySet<ModelSlug>> =
   droid: new Set(MODEL_OPTIONS_BY_PROVIDER.droid.map((option) => option.slug)),
   opencode: new Set(MODEL_OPTIONS_BY_PROVIDER.opencode.map((option) => option.slug)),
   pi: new Set<ModelSlug>(),
+  // Devin's built-in list is intentionally empty; its CLI supplies the live catalog.
   devin: new Set<ModelSlug>(),
   omp: new Set<ModelSlug>(),
 };
@@ -47,6 +48,11 @@ const MODEL_SLUG_SET_BY_PROVIDER: Record<ProviderKind, ReadonlySet<ModelSlug>> =
 export interface SelectableModelOption {
   slug: string;
   name: string;
+  /**
+   * Provider names that resolve to this option, as the provider's model discovery
+   * reported them (Claude Code lists `fable` with `resolvedModel: claude-fable-5-2`).
+   * They win over the static alias table, which lags behind new releases.
+   */
   aliases?: ReadonlyArray<string> | undefined;
 }
 
@@ -103,6 +109,8 @@ export function formatModelDisplayName(model: string | null | undefined): string
   return MODEL_NAME_BY_SLUG.get(normalized.toLowerCase()) ?? humanizeModelSlug(normalized);
 }
 
+// Bare Claude family names. Claude Code resolves each to its current release
+// (`resolvedModel` in model discovery), which can be newer than the alias table.
 const CLAUDE_FLOATING_MODEL_ALIASES: ReadonlySet<string> = new Set([
   "fable",
   "opus",
@@ -114,6 +122,12 @@ export function isClaudeFloatingModelAlias(model: string | null | undefined): bo
   return typeof model === "string" && CLAUDE_FLOATING_MODEL_ALIASES.has(model.trim().toLowerCase());
 }
 
+/**
+ * Normalizes the model of a stored selection (thread, project, draft). A bare
+ * Claude alias stays an alias: clients resolve it against Claude model discovery
+ * (see resolveSelectableModel), so it keeps naming the model Claude Code runs
+ * after a release the static alias table does not know yet.
+ */
 export function normalizeStoredModelSlug(
   model: string | null | undefined,
   provider: ProviderKind,
@@ -124,6 +138,11 @@ export function normalizeStoredModelSlug(
   return normalizeModelSlug(model, provider);
 }
 
+/**
+ * The slug to name a stored selection by outside the composer, which resolves a
+ * bare Claude alias against discovery. Elsewhere the alias reads as the release
+ * the alias table names, as it did when the store normalized it.
+ */
 export function storedModelDisplaySlug(model: string, provider: ProviderKind): string {
   return provider === "claudeAgent" && isClaudeFloatingModelAlias(model)
     ? (normalizeModelSlug(model, provider) ?? model)
@@ -268,6 +287,7 @@ export function hasAutoCompactWindowOption(caps: ModelCapabilities, value: strin
   return caps.autoCompactWindowOptions?.some((option) => option.value === value) ?? false;
 }
 
+// Claude model ids may carry a context-window qualifier, e.g. `claude-fable-5-1[1m]`.
 const CLAUDE_CONTEXT_WINDOW_SUFFIX_PATTERN = /\[([^\]]+)\]$/u;
 
 export function getClaudeContextWindowSuffix(model: string | null | undefined): string | null {
@@ -479,6 +499,7 @@ export function getProviderOptionDescriptors(input: {
     legacyCapabilityDescriptors(input.provider, input.caps);
   return descriptors.map((descriptor) => {
     let resolvedDescriptor = descriptor;
+    // Remove the synthetic default also from catalogs cached by the old Claude adapter.
     if (
       input.provider === "claudeAgent" &&
       descriptor.type === "select" &&
@@ -578,6 +599,11 @@ const NEWEST_CLAUDE_CATALOG_MODEL_BY_FAMILY = (() => {
   return newest;
 })();
 
+/**
+ * Returns the newest catalog model of `slug`'s Claude family when `slug` is a
+ * newer release the catalog does not list yet (e.g. `claude-opus-6` → the
+ * newest catalog Opus). Catalog, older, and unrecognized ids return `null`.
+ */
 export function resolveNewestKnownClaudeFamilyModel(
   model: string | null | undefined,
 ): ModelSlug | null {
@@ -721,6 +747,10 @@ export function resolveSelectableModel(
     return resolved.slug;
   }
 
+  // Scoped providers (omp/pi/opencode) surface catalog slugs as
+  // `<upstream-provider>/<model>`, while saved selections and custom entries
+  // can hold the bare model id. Resolve a bare slug to a uniquely matching
+  // scoped option; ambiguity across upstream providers resolves to nothing.
   if (
     (provider === "omp" || provider === "pi" || provider === "opencode") &&
     !normalized.includes("/")
@@ -809,6 +839,8 @@ export function normalizeClaudeModelOptions(
   return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
 }
 
+// Windows above 200k need the extended-context id on models whose base window
+// is 200k (Opus/Sonnet 4.6); on native 1M models the `[1m]` tag is a no-op.
 const CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS: ReadonlySet<string> = new Set(["400k", "1m"]);
 
 export function resolveApiModelId(modelSelection: ModelSelection): string {
@@ -826,6 +858,11 @@ export function resolveApiModelId(modelSelection: ModelSelection): string {
   return modelSelection.model;
 }
 
+/**
+ * Map a requested Claude Code effort to the API effort passed at session spawn.
+ * `ultrathink` is prompt-injected (no API effort); `ultracode` runs as xhigh plus
+ * the `ultracode` session setting.
+ */
 export function getEffectiveClaudeCodeEffort(
   effort: ClaudeCodeEffort | null | undefined,
 ): ClaudeApiEffort | null {
@@ -840,6 +877,8 @@ interface ClaudeSpawnProfile {
   readonly autoCompactWindow: string | undefined;
 }
 
+// Claude's live flag settings do not refresh the runtime auto-compaction window.
+// Keep this profile aligned with the adapter's normalized spawn settings.
 function claudeSpawnProfile(selection: Extract<ModelSelection, { provider: "claudeAgent" }>) {
   // Max is spawn-fixed even for models first discovered by a newer CLI.
   // The adapter/CLI validates support; the static catalog must not hide a restart.
@@ -852,6 +891,7 @@ function claudeSpawnProfile(selection: Extract<ModelSelection, { provider: "clau
   } satisfies ClaudeSpawnProfile;
 }
 
+/** Restart only for spawn-fixed settings; resume preserves identity, not guaranteed cache hits. */
 export function claudeSelectionRequiresRestart(
   previous: ModelSelection | undefined,
   next: ModelSelection,
@@ -860,11 +900,16 @@ export function claudeSelectionRequiresRestart(
     return false;
   }
   if (previous === undefined) {
+    // First observation in this process: the live session was started from the
+    // same selection source, so treat it as unchanged rather than replaying.
     return false;
   }
   if (previous.provider !== "claudeAgent") {
     return true;
   }
+  // Normalize against each model before deciding a model-only switch is live:
+  // a persisted `max` request may become spawn-fixed (or stop being so) as the
+  // selected model's capabilities change.
   const prev = claudeSpawnProfile(previous);
   const desired = claudeSpawnProfile(next);
   return (
@@ -879,6 +924,8 @@ export function normalizeCursorModelOptions(
 ): CursorModelOptions | undefined {
   const defaultReasoningEffort = getDefaultEffort(capabilities);
   const rawEffort = trimOrNull(modelOptions?.reasoningEffort);
+  // Cursor's fast variants use a different implicit default (Grok fast → low).
+  // Always send the UI-selected effort, including the composer default.
   const reasoningEffort =
     rawEffort && hasEffortLevel(capabilities, rawEffort)
       ? rawEffort

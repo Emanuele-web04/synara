@@ -1,3 +1,4 @@
+// Same-run release outputs only: no dependencies or native compilation products.
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,6 +57,8 @@ export function portableBuildManifest(
       ) {
         throw new Error(`Portable build contains a native binary: ${relative}`);
       }
+      // GitHub zip artifacts lose modes. Transfer the tree as tar, and assert
+      // executable scripts explicitly on Unix (Windows has no POSIX mode).
       files[relative] = { sha256: sha256(bytes), executable: relative.endsWith(".sh") };
       if (process.platform !== "win32" && relative.endsWith(".sh") && !(stat.mode & 0o111))
         throw new Error(`Portable script is not executable: ${relative}`);

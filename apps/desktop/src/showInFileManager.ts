@@ -1,6 +1,11 @@
 import type { Shell } from "electron";
 import { isMacAppBundlePath } from "@synara/shared/filesystemPlatform";
 
+/**
+ * Folders open in the file manager and files are revealed inside their folder.
+ * `openPath` launches a macOS `.app` directory instead of showing it, so app
+ * bundles are revealed like files.
+ */
 export async function showInFileManager(
   resolvedPath: string,
   isDirectory: boolean,

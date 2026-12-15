@@ -7,6 +7,7 @@ import { createApnsSender, type NotificationDelivery } from "./apns";
 const wire = vi.hoisted(() => ({ connect: vi.fn() }));
 vi.mock("node:http2", () => ({ connect: wire.connect }));
 
+// Capture the actual signed HTTP/2 request; Apple status alone is the fixture.
 function captureAppleRequests(status: number, reason: string) {
   const requests: { origin: string; headers: Record<string, string>; payload: string }[] = [];
   wire.connect.mockImplementation((origin: string) => {

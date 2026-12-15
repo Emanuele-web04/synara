@@ -1,3 +1,9 @@
+// Chunking variants measured in RESULTS.md. Each value replaces
+// `build.rolldownOptions.output.codeSplitting` of apps/web/vite.config.ts at build time
+// (build-variant.mjs); `undefined` removes the block. Copies, not imports, so a variant
+// stays reproducible after the real config changes. apps/web/vite.config.ts implements
+// V8 through apps/web/scripts/boot-chunk-groups.ts (byte-identical build output).
+
 import path from "node:path";
 
 const WEB_SRC = path.resolve(import.meta.dirname, "../../apps/web/src");
@@ -69,8 +75,12 @@ const V1 = {
   ],
 };
 
+// Every module of the entry's static closure (rolldown's built-in `$initial` tag) goes to
+// this group first, so no later group can capture one through its dependencies and make
+// the entry import that group.
 const initialGroup = { name: "boot", tags: ["$initial"], priority: 100 };
 
+// V3: vendor groups only, for the packages a cold boot fetches, behind the initial guard.
 const V3 = {
   groups: [
     initialGroup,
@@ -88,6 +98,9 @@ const V3 = {
   ],
 };
 
+// Static import closure of each boot root, minus the roots before it. A cold boot loads
+// all of them in this order: bootstrap.ts imports main.tsx, every route renders inside
+// the _chat layout, and usePreloadRouteChunks warms the thread route.
 const BOOT_ROOTS = [
   ["boot-main", path.join(WEB_SRC, "main.tsx")],
   ["boot-chat", `${path.join(WEB_SRC, "routes/_chat.tsx")}?tsr-split=component`],
@@ -106,6 +119,7 @@ function bootClosureGroups({
   const ownerOf = (id, ctx) => {
     if (owner === null) {
       owner = new Map();
+      // The entry's own closure belongs to the initial group.
       const queue = [[null, path.join(WEB_SRC, "bootstrap.ts")], ...roots];
       for (const [name, root] of queue) {
         const stack = [root];
@@ -142,10 +156,18 @@ function bootClosureGroups({
   }));
 }
 
+// V4: entry-aware groups. The initial closure is one chunk; each later boot root's new
+// modules are one chunk; everything else keeps rolldown's automatic chunking.
 const V4 = { groups: [initialGroup, ...bootClosureGroups()] };
 
+// V5: V4 with a size cap on the boot-root groups (not the initial group: capping it splits
+// the entry closure into many small chunks).
 const V5 = { groups: [initialGroup, ...bootClosureGroups({ maxSize: 1_000_000 })] };
 
+// V4b: V4 with the initial closure in three chunks (npm packages, packages/*, apps/web)
+// instead of one, so it downloads and compiles in parallel. Three groups, dependencies
+// first: one group with a name function puts the entry module in "boot", and the entry's
+// dependencies follow it there (includeDependenciesRecursively) before any other name.
 const V4b = {
   groups: [
     { name: "boot-vendor", tags: ["$initial"], test: /node_modules[\\/]/, priority: 102 },
@@ -155,6 +177,8 @@ const V4b = {
   ],
 };
 
+// V7: V4b with every boot step split into its npm part and its app part, so no single
+// script's main-thread compile finalization and instantiation is one 2 MB task.
 const V7 = {
   groups: [...V4b.groups.slice(0, 3), ...bootClosureGroups({ splitVendor: true })],
 };
@@ -219,6 +243,8 @@ function bootBandGroups({ roots = BOOT_ROOTS, priority = 99, bandBytes = 1_000_0
       let bytes = 0;
       const sizes = [];
       for (const component of components) {
+        // Source length, capped: a huge module is mostly tree-shaken data (icon sets), and
+        // counting it whole would give it a near-empty band of its own.
         const size = component.reduce(
           (sum, id) => sum + Math.min(ctx.getModuleInfo(id)?.code?.length ?? 0, 150_000),
           0,
@@ -240,6 +266,7 @@ function bootBandGroups({ roots = BOOT_ROOTS, priority = 99, bandBytes = 1_000_0
     console.info(`[web-boot] ${report.join("; ")}`);
   };
   const groups = [];
+  // Enough groups for the largest step; unused names capture nothing.
   for (const [step] of roots) {
     for (let band = 0; band < 40; band += 1) {
       groups.push({
@@ -255,6 +282,9 @@ function bootBandGroups({ roots = BOOT_ROOTS, priority = 99, bandBytes = 1_000_0
 }
 const V8 = { groups: [...V4b.groups.slice(0, 3), ...bootBandGroups()] };
 
+// V6: V4 plus a modulepreload of the boot-main chunk in index.html, so it downloads and
+// compiles while the entry evaluates and connects, instead of after. Modulepreload does
+// not evaluate: DOMContentLoaded still waits only for the entry's own closure.
 const V6 = { groups: [initialGroup, ...bootClosureGroups()] };
 function preloadChunks(names) {
   return {

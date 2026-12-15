@@ -131,6 +131,7 @@ function verifyCanonicalIdentity(): void {
 }
 
 async function verifyReleaseWorkflowSafety(): Promise<void> {
+  // Bun is the pinned release toolchain and already required by this smoke.
   const parseYaml = (source: string): unknown =>
     JSON.parse(
       execFileSync(
@@ -175,6 +176,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   const release = parseYaml(workflow) as Workflow;
   const platform = parseYaml(platformWorkflow) as Workflow;
   const jobs = release.jobs;
+  // Evaluates a real workflow expression. GitHub output names such as
+  // cache-hit become bracket access, since JavaScript would subtract.
   const evaluate = (expression: unknown, context: Record<string, unknown>): boolean => {
     if (expression === undefined) throw new Error("Missing conditional admission.");
     const source = String(expression)
@@ -294,6 +297,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     )
       throw new Error(`Incorrect Defender evidence upload after ${outcome} scan.`);
 
+  // The publisher takes each leg's artifact, which exists only after its smoke.
   const publishSteps = jobs.release?.steps ?? [];
   const publishIndex = (name: string) => publishSteps.findIndex((step) => step.name === name);
   const desktopDownload = publishSteps[publishIndex("Download qualified desktop artifacts")];
@@ -317,6 +321,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       "Publication must consume the artifact each packaging leg smoked and uploaded.",
     );
 
+  // Resumed packaging and the startup smoke import shared runtime code, so
+  // frozen, script-free dependencies must be present before either verifier.
   const verificationIndex = indexOfStep((step) =>
     /node scripts\/verify-(?:release-artifact-checkpoint|packaged-desktop-startup)\.ts/.test(
       step.run ?? "",
@@ -340,6 +346,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       "Source verification requires unconditional pinned Bun and frozen, script-free dependencies.",
     );
 
+  // A retry restores only a verified checkpoint from this run; a fresh attempt
+  // builds. Restore, build, provenance and qualification keep their order.
   const lookup = stepById("checkpoint_lookup");
   if (
     evaluate(lookup.if, { github: { run_attempt: 1 } }) ||
@@ -370,6 +378,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     !(buildIndex < provenanceIndex && provenanceIndex < defenderIndex)
   )
     throw new Error("Restore, build, provenance and qualification order is unsafe.");
+  // A restored checkpoint skips the entire build, except the macOS SSH runtime
+  // and the portable import it reads; a miss keeps the full path.
   const sshInputSteps = new Set(["portable_build", "ssh_runtime"]);
   for (const os of ["mac", "win", "linux"])
     for (const step of nativeSteps.slice(verifyIndex + 1, provenanceIndex + 1)) {
@@ -435,6 +445,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
             "Checkpoint upload must not run on success, cancellation or changed bytes.",
           );
     }
+  // Run the actual GitHub lookup script against an API boundary fixture; the
+  // response includes unrelated and expired artifacts to catch a broad lookup.
   const executeLookup = new Function(
     "github",
     "context",
@@ -489,6 +501,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       throw new Error(`Incorrect checkpoint lookup result for ${scenario}.`);
   }
 
+  // Packaging legs need only preflight: they install and provision while the
+  // icon catalog and portable JavaScript are produced, then wait in-job.
   for (const [name, scopeOutput] of [
     ["build_mac", "package_mac"],
     ["build", "package_non_mac"],
@@ -530,6 +544,10 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   if (JSON.stringify(sshJobTargets) !== JSON.stringify(["darwin-x64", "linux-arm64", "linux-x64"]))
     throw new Error("Every SSH runtime outside the arm64 macOS leg needs a build_ssh_runtime leg.");
 
+  // Without `needs` on their producers, packaging waits for this attempt's
+  // artifacts itself and imports exactly the ID each wait resolved. The
+  // deadline outlasts its producers one after the other; the step and the job
+  // outlast the deadline.
   const checkpointGuard = "steps.restore_checkpoint.outcome != 'success'";
   const verifyArtifactWait = (artifact: string, id: string, guard: string, producers: string[]) => {
     const waits = nativeSteps.filter((step) =>
@@ -569,6 +587,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     !(portableRestoreIndex < buildIndex)
   )
     throw new Error("Packaging must import the portable-build artifact ID its wait resolved.");
+  // The icon catalog has two producers: the Linux restore on an exact hit, the
+  // xcode-27 compile after a miss.
   const macGuard = `inputs.platform == 'mac' && ${checkpointGuard}`;
   const iconWaitIndex = verifyArtifactWait("mac-icon-catalog", "mac_icon", macGuard, [
     "restore_mac_icon",
@@ -613,6 +633,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   )
     throw new Error("Portable restore must import the resolved artifact ID through verification.");
 
+  // Cua needs only Node, so it provisions beside the workspace install unless
+  // a checkpoint was found, and joins before the prepare phase reads it.
   const cua = stepById("cua");
   const prepare = stepById("prepare_stage");
   const prepareIndex = nativeSteps.indexOf(prepare);
@@ -659,6 +681,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       )
         throw new Error(`Incorrect Swift helper restore for ${os} / ${artifact_id}.`);
 
+  // The prepare phase overlaps the input waits, so it reads no signing input,
+  // and packaging continues from it after both imports.
   const prepareJoinIndex = nativeSteps.indexOf(joinsOf("prepare_stage")[0]!);
   if (
     prepare.background !== true ||
@@ -688,6 +712,9 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       )
         throw new Error(`Incorrect prepare-phase admission for ${os} / ${outcome}.`);
 
+  // The macOS SSH runtimes are built during notarization in the matching
+  // packaging legs, without signing inputs, joined after provenance so a failed
+  // runtime still leaves a verified checkpoint, and uploaded before the leg ends.
   const sshRuntime = stepById("ssh_runtime");
   const sshUpload = stepById("ssh_runtime_upload");
   const sshJoinIndex = nativeSteps.indexOf(joinsOf("ssh_runtime")[0]!);
@@ -833,6 +860,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     withoutMac.build_mac_icon = { result: "skipped", outputs: {} };
     if (allows(withoutMac)) throw new Error(`${name} publishes a scope without the icon catalog.`);
   }
+  // Finalization bumps versions on main only after a published final release.
   for (const publish_release of ["true", "false"])
     for (const is_prerelease of ["true", "false"])
       for (const SYNARA_FINALIZE_RELEASE of ["1", ""])
@@ -846,6 +874,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
             SYNARA_FINALIZE_RELEASE === "1")
         )
           throw new Error("Release finalization must follow publication of a final release only.");
+  // The server tarball waits for the portable build, not the test gates.
   const serverNeeds = jobs.build_server_tarball?.needs ?? [];
   if (
     !serverNeeds.includes("preflight") ||
@@ -895,6 +924,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       )
         throw new Error("macOS 26 must compile the icon catalog exactly on an exact-key miss.");
 
+  // Flavor, provenance and signing gates the steps above do not execute.
   const iconCommands = workflow.match(/node scripts\/mac-icon-catalog\.ts \w+ [^\n]*/g) ?? [];
   if (
     iconCommands.length === 0 ||
@@ -1081,6 +1111,8 @@ function verifyDesktopStageLockAuthority(): void {
     "Expected signed Windows packages to carry the independently configured certificate subject DN.",
   );
 
+  // Release CI runs the prepare phase while the portable build, the icon
+  // catalog and the signing step are still ahead, so it must read none of them.
   const prepareStart = buildScript.indexOf("const prepareDesktopStage = ");
   const prepareEnd = buildScript.indexOf("const buildDesktopArtifact = ");
   if (prepareStart < 0 || prepareEnd <= prepareStart)

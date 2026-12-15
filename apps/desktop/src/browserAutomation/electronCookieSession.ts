@@ -1,6 +1,11 @@
 import { session as electronSession, WebContentsView, type WebContents } from "electron";
 import type { CookieSessionBackend } from "./browserSessionRestore";
 
+/**
+ * Close the hidden view this long after its last cookie read/restore.
+ * A short grace coalesces nearby imports without keeping a renderer process
+ * alive between profile checkpoints.
+ */
 export const COOKIE_SESSION_VIEW_IDLE_CLOSE_MS = 5_000;
 
 type CookieViewContents = Pick<WebContents, "loadURL" | "isDestroyed" | "close"> & {
@@ -9,6 +14,7 @@ type CookieViewContents = Pick<WebContents, "loadURL" | "isDestroyed" | "close">
 
 type CookieChangeListener = (event: Electron.Event, cookie: Electron.Cookie) => void;
 
+/** The Electron surface this backend needs; injectable so tests can fake it. */
 export interface CookieSessionElectronSurface {
   createView(partition: string): { readonly webContents: CookieViewContents };
   cookies(partition: string): {
@@ -97,6 +103,8 @@ export function createCookieSessionBackend(
 
   return {
     read() {
+      // Electron's browser-scoped Storage domain resolves the default profile,
+      // not this view's partition. Use the target-scoped Network commands.
       return withView(async (view) => {
         const result = await view.debugger.sendCommand("Network.getAllCookies");
         return result.cookies;
@@ -108,6 +116,7 @@ export function createCookieSessionBackend(
       });
     },
     onChange(listener) {
+      // The partition's cookie store reports changes without any view alive.
       const onChange: CookieChangeListener = (_event, cookie) => {
         if (cookie.session) listener();
       };
@@ -117,6 +126,8 @@ export function createCookieSessionBackend(
     dispose() {
       if (disposed) return;
       disposed = true;
+      // The partition session outlives this backend; a stale listener would
+      // fire the restore path against a closed backend.
       const cookies = surface.cookies(partition);
       for (const listener of changedListeners) cookies.removeListener("changed", listener);
       changedListeners.clear();

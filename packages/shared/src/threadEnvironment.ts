@@ -31,6 +31,7 @@ export function isPendingThreadWorktree(input: {
   return resolveThreadWorkspaceState(input) === "worktree-pending";
 }
 
+// Runtime-facing operations should only target a materialized worktree path.
 export function resolveThreadWorkspaceCwd(input: {
   projectCwd?: string | null | undefined;
   envMode?: ThreadEnvironmentMode | null | undefined;
@@ -54,6 +55,7 @@ export function resolveThreadWorkspaceCwd(input: {
   return input.workingDirectory ?? input.projectCwd ?? null;
 }
 
+// Branch discovery can still use the project root before a worktree exists.
 export function resolveThreadBranchSourceCwd(input: {
   projectCwd?: string | null | undefined;
   worktreePath?: string | null | undefined;

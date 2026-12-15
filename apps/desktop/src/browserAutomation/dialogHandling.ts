@@ -209,6 +209,9 @@ const ensureDialogMonitor = async (
     if (tracksDestruction) webContents.once("destroyed", dispose);
     try {
       await sendCdpCommand(runtime, "Page.enable", {}, signal);
+      // A human may have opened a dialog before the first automation command.
+      // Keep this command direct so it can bypass the blocked page command,
+      // but drain it before releasing the tab lock if cancellation races it.
       await drainOnAbort(
         webContents.debugger
           .sendCommand("Page.handleJavaScriptDialog", { accept: false })
@@ -247,6 +250,8 @@ const evaluateDialogCleanup = async <Result>(
 ): Promise<Result | undefined> => {
   try {
     const response = await evaluateInContext<Result>(runtime, expression, {
+      // CDP enforces this deadline inside Chromium. Awaiting that same command
+      // keeps cleanup non-cancellable and leaves no detached promise behind.
       timeoutMs: DIALOG_CLEANUP_TIMEOUT_MS,
     });
     return response.value;

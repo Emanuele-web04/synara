@@ -116,6 +116,7 @@ describe("prepareProcess", () => {
           lowerPriority: true,
         },
       );
+      // Execute the guest-side argv locally; Windows/WSL host launch remains platform-specific.
       const guestArgs =
         backend === "wsl"
           ? plan.args.slice(plan.args.indexOf("--exec") + 1)
@@ -335,6 +336,8 @@ describe("prepareProcess", () => {
     ).toThrow(ExecutableNotFoundError);
   });
 
+  // Spawning into a missing cwd emits ENOENT, which the Claude Agent SDK reports
+  // as "native binary not found" even though the executable resolved.
   it.each(["win32", "linux"] as const)(
     "names a missing or non-directory working directory before spawn on %s",
     (platform) => {

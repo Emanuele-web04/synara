@@ -58,6 +58,8 @@ function createDmgStage(productName: string, version: string, arch: string, upda
     }),
   );
   const artifactStem = `${productName.replaceAll(" ", "-")}-${version}-${arch}`;
+  // Container generation/signing is owned by electron-builder; this fixture
+  // exercises the finalizer's real ditto archive and downstream manifest reader.
   writeFileSync(join(dist, `${artifactStem}.dmg`), "DMG fixture\n");
   return { root, stage, dist, appName, artifactStem };
 }
@@ -145,6 +147,7 @@ releaseDate: '2026-10-25T00:00:00.000Z'
       const manifest = parseMacUpdateManifest(readFileSync(manifestPath, "utf8"), manifestPath);
       expect(manifest.extras.minimumSystemVersion).toBe("22.0.0");
 
+      // Exercise the installed updater's real compatibility gate: it compares Darwin releases.
       const require = createRequire(new URL("../apps/desktop/package.json", import.meta.url));
       const { AppUpdater } = require("electron-updater/out/AppUpdater.js") as {
         AppUpdater: {
@@ -212,6 +215,8 @@ releaseDate: '2026-10-25T00:00:00.000Z'
     const bin = join(fixture.root, "bin");
     const marker = join(fixture.root, "event-loop-ran");
     mkdirSync(bin);
+    // The real ditto runs only after this process's timer fires. A blocking
+    // subprocess call would starve that timer until the bounded wait fails.
     writeFileSync(
       join(bin, "ditto"),
       `#!/bin/sh

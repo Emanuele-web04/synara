@@ -1,6 +1,11 @@
 import CoreGraphics
 import Foundation
 
+/// Reads request lines from the parent process on stdin. `trigger` fires the
+/// capture gesture (used when Electron owns shortcut detection via its global
+/// accelerator registration, so the helper needs no keyboard event tap).
+/// `list-windows` and `capture-window` serve the composer window picker and
+/// work in every watch mode.
 final class ExternalTriggerListener {
     private let emitter: NDJSONEmitter
     private let emitsReady: Bool
@@ -28,6 +33,7 @@ final class ExternalTriggerListener {
             let data = handle.availableData
             guard let self else { return }
             if data.isEmpty {
+                // EOF: the parent closed stdin; ParentProcessMonitor owns exit.
                 FileHandle.standardInput.readabilityHandler = nil
                 return
             }
@@ -97,6 +103,8 @@ final class ExternalTriggerListener {
                 onCaptureWindow(requestId, CGWindowID(windowID))
             }
         default:
+            // A well-formed `list-windows <id>` line always matches the case
+            // above, so unknown lines carry no requestId to correlate with.
             emitInvalidRequest(message: "Unknown AppSnap helper request.")
         }
     }

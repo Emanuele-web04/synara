@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 
+/** JSON size limit for a component spec; specs carry data, not markup, so they stay small. */
 export const INLINE_VISUAL_MAX_SPEC_BYTES = 64 * 1024;
 export const INLINE_VISUAL_MAX_BLOCKS = 16;
 
@@ -32,6 +33,7 @@ const StatsBlock = Schema.Struct({
       detail: OptionalText(80),
       trend: Schema.optional(Schema.Literals(["up", "down", "flat"])),
       tone: Schema.optional(InlineVisualTone),
+      /** The headline figure, drawn large above the others; at most one per block. */
       lead: Schema.optional(Schema.Boolean),
     }),
     1,
@@ -42,11 +44,13 @@ const StatsBlock = Schema.Struct({
 const BarChartBlock = Schema.Struct({
   type: Schema.Literal("bar-chart"),
   title: OptionalText(120),
+  /** Shown after each value, such as "ms" or "%". */
   unit: OptionalText(12),
   items: List(
     Schema.Struct({
       label: Text(60),
       value: Schema.Finite,
+      /** The earlier value ("before") of a before/after comparison, drawn as a faint bar behind. */
       baseline: Schema.optional(Schema.Finite),
       highlight: Schema.optional(Schema.Boolean),
       detail: OptionalText(80),
@@ -54,7 +58,9 @@ const BarChartBlock = Schema.Struct({
     1,
     40,
   ),
+  /** Bars keep the given order unless this is "value", which sorts them largest first. */
   sort: Schema.optional(Schema.Literals(["none", "value"])),
+  /** Legend names for baselines and values, such as "Before" and "After". */
   baselineLabel: OptionalText(24),
   valueLabel: OptionalText(24),
   better: Schema.optional(Schema.Literals(["lower", "higher"])),
@@ -64,6 +70,7 @@ const LineChartBlock = Schema.Struct({
   type: Schema.Literal("line-chart"),
   title: OptionalText(120),
   unit: OptionalText(12),
+  /** X-axis labels; every series has one value (or null for a gap) per label. */
   labels: List(Text(24), 2, 200),
   series: List(
     Schema.Struct({
@@ -85,6 +92,7 @@ const TableBlock = Schema.Struct({
   columns: List(
     Schema.Struct({
       label: Text(60),
+      /** Numbers right-align and use tabular figures; percent appends "%". */
       format: Schema.optional(Schema.Literals(["text", "number", "percent"])),
       tones: Schema.optional(Schema.Record(Schema.String, InlineVisualTone)),
     }),
@@ -124,6 +132,7 @@ const CompareBlock = Schema.Struct({
     Schema.Struct({
       title: Text(60),
       subtitle: OptionalText(80),
+      /** The recommended option; at most one should set it. */
       highlight: Schema.optional(Schema.Boolean),
       points: List(
         Schema.Struct({
@@ -179,6 +188,7 @@ const ChoicesBlock = Schema.Struct({
     Schema.Struct({
       label: Text(80),
       description: OptionalText(160),
+      /** What is sent as the reader's next message; defaults to the label. */
       message: OptionalText(1_000),
     }),
     1,
@@ -200,6 +210,7 @@ export const InlineVisualLeafBlock = Schema.Union([
 ]);
 export type InlineVisualLeafBlock = typeof InlineVisualLeafBlock.Type;
 
+/** Tabs hold leaf blocks only, so specs stay one level deep. */
 const TabsBlock = Schema.Struct({
   type: Schema.Literal("tabs"),
   tabs: List(
@@ -236,6 +247,10 @@ export const INLINE_VISUAL_BLOCK_TYPES = [
   "tabs",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;
 
+/**
+ * Blocks that read as part of the reply on their own. A spec made only of these is
+ * drawn bare; any other block frames the visual in a titled panel.
+ */
 export const INLINE_VISUAL_UNFRAMED_BLOCK_TYPES = [
   "markdown",
   "callout",

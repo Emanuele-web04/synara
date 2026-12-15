@@ -78,6 +78,7 @@ function readNonEmptyString(value: unknown): string | null {
 const VOICE_DISCOVERY_FORCE_KILL_MS = 1_000;
 const VOICE_DISCOVERY_EXIT_DEADLINE_MS = 2_000;
 
+/** The part of a spawned discovery child that teardown needs. */
 export interface VoiceDiscoveryChild {
   readonly pid?: number | undefined;
   readonly exitCode: number | null;
@@ -133,6 +134,8 @@ async function resolveDesktopVoiceAuth(
     let settled = false;
     let stdoutBuffer = "";
     let stopping: Promise<void> | null = null;
+    // The handshake result waits for the child's exit, so a stopped voice
+    // message leaves no app-server process behind.
     const stopDiscovery = (): Promise<void> => (stopping ??= stopVoiceDiscoveryChild(child));
     const rejectOnce = (error: Error) => {
       if (settled) {

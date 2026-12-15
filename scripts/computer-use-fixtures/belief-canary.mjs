@@ -112,6 +112,10 @@ function checkBundle() {
   return 0;
 }
 
+// The canary must launch without becoming frontmost or switching the
+// operator's Space: -g suppresses activation, -n forces a new instance, -W
+// makes `open` wait for the run to exit. One flag list feeds both the
+// printed operator command and the real spawn so they can never diverge.
 const CANARY_OPEN_FLAGS = ["-g", "-n", "-W"];
 
 export function canaryOpenArgs(app, envAssignment) {
@@ -177,6 +181,7 @@ function cli() {
   process.exit(2);
 }
 
+// Importing this module for its launch-argument helpers must never launch.
 const invokedAsScript =
   process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedAsScript) cli();

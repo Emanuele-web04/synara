@@ -67,6 +67,7 @@ export const SavedInboxRecapPayload = Schema.Struct({
 
 export const SaveInboxRecapRequest = Schema.Struct({
   sourceHostId: Schema.String.check(Schema.isUUID(undefined)),
+  /** The working day in the source timezone (Inbox starts its day at 04:00). */
   day: Schema.String.check(
     Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
     Schema.makeFilter(

@@ -156,6 +156,7 @@ export class BetterwrightCdpTarget {
       if (!this.disposed) this.emit({ ...response, result });
     } catch {
       this.diagnostic?.(message.method, "denied");
+      // CDP errors can echo expressions, headers and secrets. Keep the transport error fixed.
       this.emit({
         ...response,
         error: { code: -32000, message: "Browser command unavailable for this target lease." },
@@ -262,6 +263,8 @@ export class BetterwrightCdpTarget {
       throw new Error("Command outside target scope.");
     }
     if (method === "DOM.setFileInputFiles") {
+      // Only private staged files authorized by the host may cross this lease.
+      // An empty list clears a file input without granting filesystem access.
       if (
         !Array.isArray(params.files) ||
         params.files.length > 512 ||
@@ -291,6 +294,9 @@ export class BetterwrightCdpTarget {
         typeof params.y === "number" &&
         Number.isFinite(params.y)
       ) {
+        // Chromium can leave a hidden view's CDP hover acknowledgement pending.
+        // Dispatch directly without borrowing keyboard focus for every pointer
+        // step. Clicks, drags, keys and renderer guests retain their focus lease.
         const zoom = this.contents.getZoomFactor();
         const modifiers = typeof params.modifiers === "number" ? params.modifiers : 0;
         this.contents.sendInputEvent({
@@ -369,6 +375,8 @@ export class BetterwrightCdpTarget {
                 {},
                 this.backendSessionId,
               ),
+              // An idle renderer applies termination to its next script. Consume
+              // that interrupt before releasing the lease, not in the next run.
               this.contents.debugger.sendCommand(
                 "Runtime.evaluate",
                 { expression: "void 0", silent: true },

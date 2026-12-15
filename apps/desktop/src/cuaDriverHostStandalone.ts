@@ -52,6 +52,8 @@ async function main(): Promise<void> {
   }
   await access(binaryPath).catch(() => usage(`driver not found or not readable: ${binaryPath}`));
 
+  // The capability is the authority boundary on this socket — it must never
+  // travel through argv, which every process on the machine can read.
   const capabilityFile = option("--capability-file");
   let capability = process.env.SYNARA_CUA_HOST_CAPABILITY?.trim() ?? "";
   let capabilitySource = "environment";

@@ -33,6 +33,7 @@ export function resolveBackendMaxOldSpaceMb(input: {
   return Math.min(MAX_BACKEND_OLD_SPACE_MB, Math.max(MIN_BACKEND_OLD_SPACE_MB, targetMb));
 }
 
+// Keeps desktop backend heap room proportional to the host without changing inherited env.
 export function withBackendHeapLimitArg(
   nodeOptions: string | undefined,
   maxOldSpaceMb: number,

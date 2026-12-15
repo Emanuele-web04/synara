@@ -1,3 +1,5 @@
+// Historical notes published verbatim on both surfaces. Each surface owns
+// its release list, ordering and any platform-specific copy.
 export interface ChangelogFeature {
   readonly id: string;
   readonly title: string;

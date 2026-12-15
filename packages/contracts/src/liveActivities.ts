@@ -99,6 +99,8 @@ export const LiveActivityHostSnapshot = Schema.Struct({
 });
 export type LiveActivityHostSnapshot = typeof LiveActivityHostSnapshot.Type;
 
+// Ordinary alert tokens are distinct from ActivityKit tokens. A subscription
+// owns one exact turn and survives phone suspension until delivery or expiry.
 export const RegisterTurnNotification = Schema.Struct({
   notificationId: PushWatchId,
   deviceJkt: DeviceJkt,

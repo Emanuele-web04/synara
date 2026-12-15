@@ -14,6 +14,8 @@ describe("device helper cache key", () => {
   });
 
   it("changes when the toolchain changes", () => {
+    // The whole point of the key: a helper built against one Xcode must never
+    // be reused after an upgrade, because it links private frameworks.
     const first = deviceHelperCacheKey(XCODEBUILD_OUTPUT);
     expect(deviceHelperCacheKey("Xcode 26.3\nBuild version 17D10")).not.toBe(first);
     expect(deviceHelperCacheKey("Xcode 26.2\nBuild version 17C60")).not.toBe(first);
@@ -32,6 +34,9 @@ describe("device helper cache key", () => {
   });
 
   it("changes when the helper's own sources change", () => {
+    // Without this the cache never invalidates on a helper fix: the toolchain
+    // is identical, so every existing user keeps running the binary they
+    // already built and the fix silently never reaches them.
     const before = deviceHelperSourceRevision([{ name: "HIDBridge.m", contents: "volume = 0x2;" }]);
     const after = deviceHelperSourceRevision([{ name: "HIDBridge.m", contents: "volume = 0xe9;" }]);
     expect(after).not.toBe(before);

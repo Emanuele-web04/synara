@@ -44,6 +44,7 @@ const timestamp = (value: unknown): value is string =>
   Number.isFinite(Date.parse(value)) &&
   new Date(value).toISOString() === value;
 
+/** Reconstruct at every file/network boundary; unknown dimensions become finite other. */
 export function normalizeHostUsageWindow(raw: unknown, now = Date.now()): HostUsageWindow | null {
   if (
     !isRecord(raw) ||
@@ -114,6 +115,7 @@ export function normalizeHostUsageWindow(raw: unknown, now = Date.now()): HostUs
       row.origin,
       row.outcome,
     ].join("|");
+    // Independently deployed catalogs can collapse several newer models into other.
     const existing = groups.get(key);
     if (!existing) groups.set(key, { row, limited: new Set() });
     else {

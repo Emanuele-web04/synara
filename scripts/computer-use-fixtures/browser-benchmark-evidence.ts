@@ -180,6 +180,8 @@ export function parseNeweggPageEvidence(value: unknown): NeweggPageEvidence | nu
   return result.product || result.cart ? result : null;
 }
 
+/** Category coverage requires retailer taxonomy observed on the exact SKU's
+ * product page. Matching words in a cart title are not sufficient evidence. */
 export function observedNeweggCategory(product: NeweggProduct): NeweggCategory | null {
   const categories: [NeweggCategory, RegExp][] = [
     [

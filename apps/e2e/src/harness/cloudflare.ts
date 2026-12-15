@@ -9,6 +9,7 @@ import type { CloudflareClient } from "../../../api/src/remote/cloudflare";
 import { createTunnelCoordinator } from "../../../api/src/remote/tunnels";
 import { bindEphemeralHttpServer } from "./network";
 
+/** Public TLS termination + opaque byte forwarding, with the production connector lifecycle. */
 export async function createCloudflareFixture(baseDir: string) {
   const dir = path.join(baseDir, "edge-fixture");
   await fs.mkdir(dir, { mode: 0o700 });

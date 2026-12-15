@@ -1,3 +1,9 @@
+// The identity adapter seam. Synara's domain — the routes and
+// everything downstream — depends on these interfaces and their classified
+// failure vocabulary only, never on a concrete identity provider. Provider
+// SDK-isms, error spellings, and wire shapes stop at the sibling
+// implementation modules; nothing provider-specific may appear here.
+
 import type {
   AccountDevice,
   AccountErrorCode,
@@ -49,6 +55,12 @@ export type OrganizationRef = {
  * downstream branches on it alone.
  */
 export type AuthFailureReason =
+  /**
+   * The provider refuses to authenticate until the email is verified. There
+   * is no in-app challenge flow: the route answers a terse dead-end telling
+   * the user to sign in with an emailed code, which itself verifies the
+   * address.
+   */
   | "email_verification_required"
   | "sso_required"
   /** The grant refused the emailed code itself; retyping it can help. */
@@ -138,15 +150,38 @@ export class RefreshRejectedError extends Error {
  */
 export type OtpChallenge = {
   email: string;
+  /** When the emailed code stops working, ISO-8601. */
   expiresAt: string;
 };
 
+/**
+ * What `/instance` publishes about this deployment's identity wiring. The
+ * client id and provider origin are deprecated-but-present: every provider
+ * call is proxied now, so Synara's own clients ignore them, but clients from
+ * before the proxy cutover still poll the provider directly with them. The
+ * field names are wire contract and must stay stable; `authMode` may grow
+ * into a literal union as more provider families ship, but existing values
+ * must keep meaning what they mean today.
+ */
 export type InstanceAuthInfo = Omit<InstanceInfo, "version">;
 
+/**
+ * Verifies who a caller is and performs the authentication grants — the seam
+ * between Synara's account routes and whichever identity provider backs them.
+ * Every leg of every flow goes through here: the identity vendor is invisible
+ * on the client wire, which is what makes a self-hosted or generic-OIDC
+ * implementation a drop-in rather than a client change.
+ */
 export type AccountIdentityVerifier = {
+  /**
+   * Invalid/expired tokens reject; verification-service faults use IdentityProviderError.
+   * Tokens issued more than `ACCESS_TOKEN_MAX_AGE_SECONDS` ago (or with no
+   * `iat`) reject too: the session-revocation fence relies on that bound.
+   */
   verifyAccessToken(token: string): Promise<VerifiedAccessToken>;
   getUser(userId: string): Promise<IdentityUser>;
   revokeSession(sessionId: string): Promise<void>;
+  /** Idempotent provider erasure. Optional for self-hosted identity adapters without deletion. */
   deleteUser?(userId: string): Promise<void>;
   /**
    * Builds the provider's authorization-code + PKCE authorize URL for the
@@ -209,6 +244,13 @@ export type AccountIdentityVerifier = {
     code: string;
     context?: AuthRequestContext;
   }): Promise<AuthTokens>;
+  /**
+   * What `/instance` publishes about this deployment's identity wiring.
+   * Every provider call is proxied through this service now; the client id
+   * and provider origin in here are deprecated-but-present solely for
+   * clients built before the proxy cutover, which still poll the provider
+   * directly with them.
+   */
   describeInstanceAuth(): InstanceAuthInfo;
 };
 
@@ -256,9 +298,14 @@ export type EnvironmentGrantIssuer = {
    */
   resolveEnvironmentScope(
     session: VerifiedAccessToken,
+    /** Needed only to name a first workspace; a function is called only then. */
     email: string | (() => Promise<string>),
     options?: { freshMembership?: boolean },
   ): Promise<EnvironmentScopeResolution>;
+  /**
+   * Renames an organization and invalidates whatever the implementation
+   * caches about it. Callers must have checked membership first.
+   */
   renameOrganization(orgId: string, name: string): Promise<OrganizationRef>;
   /**
    * How many members `orgId` has, up to `atLeast` — the caller only ever
@@ -327,6 +374,10 @@ export type HostKeyRegistry = {
   ): Promise<AccountHost>;
   unlink(hostId: string): Promise<AccountHost>;
   unlinkWithProof(authorization: string | undefined | null, hostId: string): Promise<AccountHost>;
+  /**
+   * Maintenance: retires a bounded batch of old Remote 1.0.6 host identities
+   * that have a recent replacement or a long-idle managed tunnel.
+   */
   retireStaleHosts(): Promise<{ superseded: number; abandoned: number }>;
 };
 
@@ -386,7 +437,18 @@ export type HostSecretStore = {
     expectedVersion: number;
     envelope: HostSecretEnvelope;
   }): Promise<HostSecretWriteResult>;
+  /**
+   * Retained superseded versions, newest first, bounded by the trim on write.
+   * The recovery path for a bad write (spec §3): no route serves this yet —
+   * restoring a clobbered config is an operator action today — but it is the
+   * only reader of the history the write path is already paying to maintain.
+   */
   history(hostId: string, ownerUserId: string): Promise<StoredHostSecret[]>;
+  /**
+   * Publishes a wrapped Sync Key addressed to one of the owner's devices,
+   * replacing any wrap already waiting for it. Callers must have verified the
+   * recipient device belongs to `ownerUserId`.
+   */
   putWrap(input: {
     recipientDeviceId: string;
     ownerUserId: string;
@@ -404,6 +466,11 @@ export type HostSecretStore = {
   ): Promise<{ wrap: SyncKeyWrap; createdAt: string } | null>;
 };
 
+/**
+ * The adapters, built together by the factory so wiring stays in one
+ * place. `close` releases whatever the provider holds open (the dev provider
+ * runs an in-process endpoint); for the hosted provider it is a no-op.
+ */
 export type IdentityAdapters = {
   verifier: AccountIdentityVerifier;
   grants: EnvironmentGrantIssuer;

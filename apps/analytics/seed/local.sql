@@ -1,3 +1,5 @@
+-- Synthetic fixture data for local dashboard development only. Nothing here
+-- comes from a real install.
 INSERT INTO events (client_id, ts, received_at, install_id, app_version, platform, arch, event, kind, outcome, process_type, reason, error_context, target_version, duration_ms, source, fingerprint, message, stack, log_tail) VALUES
   ('00000000-0000-4000-8000-00000000002f', '2026-09-03T21:03:03.742Z', '2026-09-03T21:03:03.742Z', '00000000-0000-4000-8000-000000000002', '0.9.3-beta.2', 'win32', 'x64', 'app.exit', 'lifecycle', 'ok', '', '', '', '', NULL, '', '', NULL, NULL, NULL),
   ('00000000-0000-4000-8000-00000000002e', '2026-09-03T23:54:05.732Z', '2026-09-03T23:54:05.732Z', '00000000-0000-4000-8000-000000000002', '0.9.3-beta.2', 'win32', 'x64', 'app.start', 'lifecycle', 'ok', '', '', '', '', NULL, '', '', NULL, NULL, NULL),
@@ -434,6 +436,7 @@ INSERT INTO events (client_id, ts, received_at, install_id, app_version, platfor
   ('00000000-0000-4000-8000-000000000163', '2026-09-23T13:21:09.722Z', '2026-09-23T13:21:09.722Z', '00000000-0000-4000-8000-000000000001', '0.9.3-beta.1', 'darwin', 'arm64', 'update.check', 'update', 'ok', '', '', '', '', NULL, '', '', NULL, NULL, NULL),
   ('00000000-0000-4000-8000-00000000015e', '2026-09-23T14:10:40.760Z', '2026-09-23T14:10:40.760Z', '00000000-0000-4000-8000-00000000001c', '0.9.4-beta.1', 'darwin', 'arm64', 'update.error', 'update', 'error', '', '', 'check', '0.9.4-beta.1', NULL, '', '', 'feed returned 502', NULL, NULL);
 
+-- Crash dump index rows pinned to two crash occurrences (no R2 objects locally).
 INSERT INTO crash_dumps (r2_key, install_id, app_version, ts, received_at, size)
          VALUES ('dumps/2026-09-23/demo/demo-0.dmp', '00000000-0000-4000-8000-000000000016', '0.9.3-beta.2',
                  '2026-09-15T01:13:27.852Z', '2026-09-15T01:13:27.852Z', 2048);
@@ -441,6 +444,8 @@ INSERT INTO crash_dumps (r2_key, install_id, app_version, ts, received_at, size)
          VALUES ('dumps/2026-09-23/demo/demo-1.dmp', '00000000-0000-4000-8000-000000000006', '0.9.3-beta.2',
                  '2026-09-19T03:37:26.611Z', '2026-09-19T03:37:26.611Z', 2560);
 
+-- Synthetic usage telemetry: app.start with os_version/locale, ~14 days of
+-- usage.daily snapshots with provider rows, plus beta.installed/beta.left.
 INSERT INTO events (client_id, ts, received_at, install_id, app_version, platform, arch, event, kind, outcome, process_type, reason, error_context, target_version, duration_ms, source, fingerprint, message, stack, log_tail, os_version, locale, projects, active_threads) VALUES
   ('00000000-0000-4000-8000-000000000301', '2026-09-10T00:00:00.000Z', '2026-09-10T00:00:00.000Z', '00000000-0000-4000-8000-000000000000', '0.9.3-beta.3', 'darwin', 'arm64', 'app.start', 'lifecycle', 'ok', '', '', '', '', NULL, '', '', NULL, NULL, NULL, '26.0', 'en', NULL, NULL),
   ('00000000-0000-4000-8000-000000000302', '2026-09-10T00:00:00.000Z', '2026-09-10T00:00:00.000Z', '00000000-0000-4000-8000-000000000001', '0.9.4-beta.1', 'win32', 'x64', 'app.start', 'lifecycle', 'ok', '', '', '', '', NULL, '', '', NULL, NULL, NULL, '11.0', 'en', NULL, NULL),

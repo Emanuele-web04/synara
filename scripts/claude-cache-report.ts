@@ -181,6 +181,7 @@ export async function analyzeClaudeCache(lines: Iterable<string> | AsyncIterable
       };
       requests.set(key, request);
     }
+    // Mirrored blocks can reveal child ownership after the first appearance.
     if (scope === "subagent" || request.scope === "unknown") {
       request.scope = scope;
       request.stream = stream.id;

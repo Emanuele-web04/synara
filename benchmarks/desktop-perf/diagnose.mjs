@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Diagnostic launches that explain where time and memory go. These are leads for a plan,
+// not benchmark results: one or a few launches each, printed as JSON.
+//   node benchmarks/desktop-perf/diagnose.mjs --build main --only timeline,quit,gpu-memory,backend-memory,compile-cache
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,6 +121,7 @@ if (only.includes("timeline")) {
   await quitDesktop(app);
 }
 
+// What the app does between SIGTERM and exit when it quits right after starting.
 if (only.includes("quit")) {
   await waitForQuietMac();
   const { app, session, lines } = await launch();
@@ -210,6 +214,8 @@ if (only.includes("gpu-memory")) {
   await quitDesktop(app);
 }
 
+// Compositor layers of the idle window (size, memory, why each is a layer) and which
+// layers repaint while nothing is happening.
 if (only.includes("layers")) {
   await waitForQuietMac();
   const { app, session } = await launch();
@@ -307,6 +313,9 @@ if (only.includes("backend-memory")) {
   await quitDesktop(app);
 }
 
+// Node's on-disk compile cache for the main process and the backend: alternating
+// relaunches with NODE_COMPILE_CACHE and with the cache disabled. The cache is filled by a first launch
+// that is not counted.
 if (only.includes("compile-cache")) {
   const cacheDir = join(BENCH_ROOT, "homes", "compile-cache");
   rmSync(cacheDir, { recursive: true, force: true });

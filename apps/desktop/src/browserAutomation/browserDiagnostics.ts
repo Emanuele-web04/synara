@@ -13,7 +13,14 @@ import { sendCdpCommand, throwIfAborted } from "./cdpRuntime";
 
 const MAX_CAPTURED_ENTRIES = 1_000;
 const MAX_TRACKED_REQUESTS = 2_048;
+// Reserve room under the 512 KiB wire contract for the host to append bounded
+// dialog events without turning a successful diagnostics read into an invalid
+// response.
 const MAX_LOG_OUTPUT_BYTES = 320 * 1_024;
+// Browser tools have a published 30 second deadline. Once a tab has gone this
+// long without an automation acquisition, stop console/log capture so idle warm
+// tabs no longer stream every console call to the main process. The next
+// acquisition re-enables capture; V8 replays console messages logged meanwhile.
 export const BROWSER_DIAGNOSTICS_IDLE_QUIESCE_MS = 60_000;
 
 interface TrackedRequest {
@@ -32,7 +39,9 @@ interface DiagnosticsState {
   initialized: Promise<void>;
   readonly onMessage: (_event: unknown, method: string, params: unknown) => void;
   readonly dispose: () => void;
+  /** Re-enables capture after quiescing; a no-op while capture is active. */
   readonly activate: (signal?: AbortSignal) => Promise<void>;
+  /** Disables console/log capture until the next activation. Idempotent. */
   readonly quiesce: () => Promise<void>;
   readonly armIdleQuiesce: () => void;
 }
@@ -337,6 +346,8 @@ export class BrowserDiagnosticsStore {
       });
     const disableCapture = async (): Promise<void> => {
       if (disposed || active || runtime.webContents.isDestroyed()) return;
+      // Network has no replay buffer. Keep its listener and in-flight metadata
+      // live while the console domains sleep, including across the idle timer.
       const send = (method: string): Promise<void> =>
         runtime.webContents.isDestroyed() || !debuggerSession.isAttached()
           ? Promise.resolve()
@@ -344,6 +355,11 @@ export class BrowserDiagnosticsStore {
               () => undefined,
               () => undefined,
             );
+      // Captured entries stay readable. Dropping the page-side buffers keeps
+      // the next Runtime.enable/Log.enable from replaying them as duplicates,
+      // while messages logged after this point are replayed on re-enable.
+      // Network stays enabled: the navigation tracker shares this debugger
+      // session and depends on the domain for in-flight request tracking.
       await send("Runtime.disable");
       await send("Log.disable");
       await send("Runtime.discardConsoleEntries");
@@ -370,6 +386,7 @@ export class BrowserDiagnosticsStore {
           listen();
           await enableDomains(activateSignal);
         })().catch((error: unknown) => {
+          // Keep the captured history; the next acquisition retries enabling.
           active = false;
           quiescing = disableCapture();
           throw error;
@@ -409,6 +426,10 @@ export class BrowserDiagnosticsStore {
     armIdleQuiesce();
   }
 
+  /**
+   * Stops console/log capture for a tab no longer driven by automation. Already
+   * captured entries remain readable; the next `observe` re-enables capture.
+   */
   quiesce(runtime: BrowserAutomationVisibleRuntime): Promise<void> {
     return this.stateByWebContents.get(runtime.webContents)?.quiesce() ?? Promise.resolve();
   }

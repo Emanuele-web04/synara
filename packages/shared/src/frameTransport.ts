@@ -178,6 +178,13 @@ interface Subscriber<TStreamId extends string> {
   flushing?: boolean;
 }
 
+/**
+ * Bounded, keyframe-aware fan-out for any encoded frame stream.
+ *
+ * The transport retains only the latest codec-config and keyframe for late
+ * subscribers. Slow subscribers drop their backlog and wait for a clean
+ * keyframe rather than receiving undecodable delta frames.
+ */
 export class FrameTransport<TStreamId extends string, TFrame> {
   private readonly subscribers = new Map<string, Subscriber<TStreamId>>();
   private readonly subscribersByStream = new Map<string, Set<Subscriber<TStreamId>>>();
@@ -351,6 +358,9 @@ export class FrameTransport<TStreamId extends string, TFrame> {
       return;
     }
 
+    // The count cap alone let a backlog of huge keyframes grow unbounded
+    // (eight frames x whatever a frame weighs), so the queue is bounded in
+    // bytes too: whichever ceiling trips first drops the backlog.
     if (
       subscriber.queue.length >= this.queueLimit ||
       subscriber.queuedBytes + encoded.byteLength > this.socketBudgetBytes
@@ -476,6 +486,9 @@ export const makeFrameSink = (options: {
     isOpen: () => !failed && options.isOpen(),
     onWritable: (listener) => {
       listeners.add(listener);
+      // Queued frames are flushed when the socket drains, not only when a send
+      // settles: with a slow client the settle happens long before the bytes
+      // leave, and nothing else would wake the queue up.
       stopDrain ??= options.byteStream?.onDrain(notify) ?? null;
       return () => {
         listeners.delete(listener);

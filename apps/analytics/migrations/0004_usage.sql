@@ -1,8 +1,12 @@
+-- Anonymous Beta usage: app.start carries OS version and language; usage.daily
+-- carries project/thread counts plus per-provider rows; beta.installed and
+-- beta.left reuse events.outcome.
 ALTER TABLE events ADD COLUMN os_version TEXT NOT NULL DEFAULT '';
 ALTER TABLE events ADD COLUMN locale TEXT NOT NULL DEFAULT '';
 ALTER TABLE events ADD COLUMN projects INTEGER;
 ALTER TABLE events ADD COLUMN active_threads INTEGER;
 
+-- One row per provider per usage.daily event, swept with events by received_at.
 CREATE TABLE IF NOT EXISTS usage_providers (
   event_id INTEGER NOT NULL,
   install_id TEXT NOT NULL,

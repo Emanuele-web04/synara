@@ -6,6 +6,7 @@ const PROVIDER_SLUG_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const ENVIRONMENT_VARIABLE_NAME_MAX_CHARS = 128;
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+// Preserve the opaque runtime type while declaring its JSON transport shape.
 const JsonUnknown: Schema.Codec<unknown, unknown> = Schema.Json.pipe(
   Schema.decodeTo(
     Schema.Unknown,
@@ -54,6 +55,7 @@ export type ProviderInstanceEnvironmentVariable = typeof ProviderInstanceEnviron
 export const ProviderInstanceEnvironment = Schema.Array(ProviderInstanceEnvironmentVariable);
 export type ProviderInstanceEnvironment = typeof ProviderInstanceEnvironment.Type;
 
+// Opaque driver-specific config. Drivers decode this at the runtime boundary.
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),

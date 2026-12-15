@@ -25,6 +25,7 @@ export function mergeAsyncUserInput(
   return previous.response ? previous : incoming;
 }
 
+// Only use on deliberate history removal, before applying transcript size caps.
 export function clearRemovedAsyncUserInputResponses<
   T extends { readonly asyncUserInput?: AsyncUserInput | undefined },
 >(messages: ReadonlyArray<T>, retainedMessageIds: ReadonlySet<string>, sequence: number): T[] {

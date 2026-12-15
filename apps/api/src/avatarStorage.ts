@@ -1,3 +1,10 @@
+// The object-storage seam behind profile avatar uploads. Routes
+// depend on the small AvatarStorage interface only; the concrete
+// implementation is a minimal AWS SigV4 client for any S3-compatible store
+// (Cloudflare R2, MinIO, AWS S3, …) — deliberately not the AWS SDK, which
+// would add a dependency tree three orders of magnitude larger than the two
+// requests this service makes.
+
 import { createHash, createHmac } from "node:crypto";
 import type { AvatarStorageConfig } from "./config";
 
@@ -7,6 +14,7 @@ import type { AvatarStorageConfig } from "./config";
  */
 export interface AvatarStorage {
   put(key: string, body: Uint8Array, contentType: string): Promise<void>;
+  /** Deletes an object. Throws on failure; callers decide whether that matters. */
   delete(key: string): Promise<void>;
   publicUrl(key: string): string;
 }
@@ -20,6 +28,11 @@ const SIGV4_SERVICE = "s3";
  */
 export const AVATAR_STORAGE_TIMEOUT_MS = 30_000;
 
+/**
+ * Uploaded avatars are immutable by construction — the key contains the
+ * content hash, so a changed avatar is a new key — which is what makes a
+ * year-long immutable cache lifetime safe.
+ */
 const AVATAR_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 function sha256Hex(data: Uint8Array | string): string {
@@ -59,6 +72,7 @@ export function createSignedS3Request(config: S3SigningConfig, fetchFn: S3Fetch)
     key: string,
     { body, headers: extraHeaders, ...options }: S3RequestOptions,
   ): Promise<Response> => {
+    // Keep path separators literal in the canonical path as required by S3.
     const canonicalPath = `/${config.bucket}/${key
       .split("/")
       .map((segment) => encodeURIComponent(segment))
@@ -125,6 +139,8 @@ export function createSignedS3Request(config: S3SigningConfig, fetchFn: S3Fetch)
 export function createAvatarStorage(
   config: AvatarStorageConfig,
   fetchFn: typeof fetch = fetch,
+  // Overridable the same way the identity provider's request timeout is —
+  // production always takes the default; tests shrink it.
   timeoutMs: number = AVATAR_STORAGE_TIMEOUT_MS,
 ): AvatarStorage {
   const signedRequest = createSignedS3Request(config, fetchFn);
@@ -143,6 +159,8 @@ export function createAvatarStorage(
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
+      // Surface the abort as the same error shape a failed status throws, so
+      // callers keep one storage-failure path; the cause carries the detail.
       if (error instanceof DOMException && error.name === "TimeoutError") {
         throw new Error(`avatar storage ${method} ${key} timed out after ${timeoutMs}ms`, {
           cause: error,

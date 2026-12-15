@@ -13,6 +13,7 @@ export const BENCH_ROOT = resolve(
   process.env.SYNARA_PERF_BENCH_ROOT ?? join(homedir(), "synara-perf-bench"),
 );
 
+/** Refuses any data home that is not inside the bench root. */
 export function assertIsolatedHome(home) {
   const resolved = resolve(home);
   const forbidden = [
@@ -198,6 +199,7 @@ export function launchDesktop({ buildDir, home, profile, debugPort, extraEnv = {
   };
 }
 
+/** Attaches to the main window's page target (the app shell, not a guest webview). */
 export async function attachMainPage(app, { timeoutMs = 60_000 } = {}) {
   const target = await waitFor(
     async () => {
@@ -221,6 +223,7 @@ export async function attachMainPage(app, { timeoutMs = 60_000 } = {}) {
   return { session, target };
 }
 
+/** Normal quit (SIGTERM is the app's own quit path), then waits for the whole tree to leave. */
 export async function quitDesktop(app, { timeoutMs = 30_000, requestQuit } = {}) {
   const before = processTree(app.pid).map((row) => row.pid);
   let startedAt = Date.now();
@@ -278,6 +281,7 @@ export function isFrontmost(app) {
   return Number.isFinite(pid) && pid > 0 ? pid === app.pid : null;
 }
 
+/** Seconds since the last keyboard or mouse input from the person at the Mac. */
 export function secondsSinceUserInput() {
   const output =
     spawnSync("ioreg", ["-c", "IOHIDSystem", "-d", "4"], { encoding: "utf8" }).stdout ?? "";
@@ -285,6 +289,11 @@ export function secondsSinceUserInput() {
   return match ? Number(match[1]) / 1e9 : null;
 }
 
+/**
+ * Waits until nobody has touched the Mac for `quietSeconds`, so a sample does not start
+ * under someone's hands. Gives up after `maxWaitSeconds` and lets the sample's own
+ * frontmost check decide whether it is valid.
+ */
 export async function waitForQuietMac({
   quietSeconds = 45,
   maxWaitSeconds = 1800,
@@ -305,6 +314,7 @@ export async function waitForQuietMac({
   return { waitedSeconds: maxWaitSeconds, quiet: false };
 }
 
+/** Whether the macOS session is locked (login window in front, nothing of the app visible). */
 export function screenLocked() {
   const output =
     spawnSync("ioreg", ["-n", "Root", "-d", "1", "-a"], {
@@ -314,6 +324,12 @@ export function screenLocked() {
   return /<key>CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(output);
 }
 
+/**
+ * A sample needs the app window in front and on screen. With `--allow-locked-screen`
+ * (BENCH_ALLOW_LOCKED_SCREEN=1) a locked screen is accepted and stamped on the sample:
+ * process-level readings (backend CPU, wake-ups, memory, process counts, log timings)
+ * stay meaningful, anything that depends on drawing frames does not.
+ */
 export function frontmostProblem(app, when) {
   if (isFrontmost(app) !== false) return null;
   if (screenLocked()) {

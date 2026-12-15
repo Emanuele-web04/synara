@@ -44,6 +44,10 @@ function loadJose(): Promise<JoseModule> {
   return josePromise;
 }
 
+/**
+ * WebCrypto generation parameters. Exported so a platform keystore that mints
+ * the key itself (Secure Enclave, TPM) can be checked against the same curve.
+ */
 export const DEVICE_KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" } as const;
 export const DEVICE_KEY_JWS_ALGORITHM = "ES256" as const;
 
@@ -75,6 +79,11 @@ function publicKeyOf(key: CryptoKey | CryptoKeyPair): CryptoKey {
  * *is* the device's identity.
  */
 export interface GenerateDeviceKeyOptions {
+  /**
+   * Private-key extractability is opt-in. A file-backed platform keystore may
+   * export once into its owner-only durable format, then re-import the runtime
+   * handle as non-extractable; browser callers keep the secure default.
+   */
   readonly extractable?: boolean;
 }
 
@@ -123,6 +132,12 @@ function jwsAlgorithmFor(jwk: DevicePublicKeyJwk): string {
   return jwk.kty === "EC" ? DEVICE_KEY_JWS_ALGORITHM : "EdDSA";
 }
 
+/**
+ * UUIDv4 for the `jti` claim. `crypto.randomUUID` is absent in insecure
+ * browser contexts; `getRandomValues` is guaranteed wherever `subtle` is, so
+ * the fallback costs nothing and removes a whole class of "works everywhere
+ * except this one embed" bug.
+ */
 function newJti(): string {
   if (typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID();
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));

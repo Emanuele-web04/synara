@@ -47,6 +47,7 @@ export async function syncRegularFile(
   }
 }
 
+/** POSIX inode identity is stable; Windows callers rely on guarded path checks. */
 export function sameFileIdentity(
   left: Pick<Stats, "dev" | "ino">,
   right: Pick<Stats, "dev" | "ino">,

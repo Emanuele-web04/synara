@@ -44,6 +44,7 @@ guard AXIsProcessTrusted() else { fail("macOS Accessibility permission is requir
 guard app.isActive else { fail("benchmark app is not frontmost") }
 switch args[2] {
 case "close":
+    // Command-W closes a chat tab. Exercise the window's actual close button.
     let window = attribute(AXUIElementCreateApplication(pid), kAXMainWindowAttribute)
     let close = attribute(window, kAXCloseButtonAttribute)
     let start = now()

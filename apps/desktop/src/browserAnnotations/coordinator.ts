@@ -142,6 +142,8 @@ export class BrowserAnnotationCoordinator {
       this.finishSession(existing, "replaced", true);
     }
 
+    // Starting the picker is an explicit human takeover. This interrupts any
+    // in-flight agent command before the guest becomes interactive.
     this.options.markHumanControl(input.threadId);
     const session: ActiveSession = {
       sessionId: Crypto.randomUUID(),

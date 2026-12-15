@@ -541,6 +541,7 @@ productAnalytics.onChange((enabled) => {
   if (enabled) betaDiagnostics?.resumeSharing();
   else betaDiagnostics?.discardQueue();
 });
+// Raw process dumps can contain work content; no flavor starts an upload-capable reporter.
 
 const trackBetaDiagnostics = (
   event: BetaDiagnosticsEventName,
@@ -549,6 +550,8 @@ const trackBetaDiagnostics = (
   betaDiagnostics?.track(event, payload);
 };
 
+// Handle launcher pipe failures at their source. The file log remains available
+// after stdout/stderr closes; unrelated stream/process errors still propagate.
 process.stdout.on("error", handleDesktopStdioError);
 process.stderr.on("error", handleDesktopStdioError);
 
@@ -590,6 +593,8 @@ const UPDATE_INSTALL_MARKER_FILE_NAME = "pending-update-install.json";
 const BACKEND_FORCE_KILL_DELAY_MS = 8_000;
 const BACKEND_SHUTDOWN_TIMEOUT_MS = 10_000;
 const DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS = 5_000;
+// Provider finalizers stop every owned runtime concurrently, but POSIX leaves
+// extra headroom for the rest of the Effect scope to close cleanly.
 const POSIX_BACKEND_TERMINATE_DELAY_MS = 15_000;
 const POSIX_BACKEND_FORCE_KILL_DELAY_MS = 18_000;
 const POSIX_BACKEND_SHUTDOWN_TIMEOUT_MS = 20_000;
@@ -597,6 +602,8 @@ const BACKEND_MAX_OLD_SPACE_ENV_KEYS = ["SYNARA_BACKEND_MAX_OLD_SPACE_MB"] as co
 const DESKTOP_UPDATE_ALLOW_PRERELEASE = desktopFlavor === "remote";
 const BROWSER_PERF_SAMPLE_INTERVAL_MS = 5_000;
 const DESKTOP_MENU_ZOOM_FACTOR_STEP = 1.1;
+// User keybindings mirrored onto View menu items. Every window reports the same
+// server-owned keybindings, so the latest report wins.
 let desktopMenuAccelerators: DesktopMenuAccelerators = DEFAULT_DESKTOP_MENU_ACCELERATORS;
 const DESKTOP_MENU_MIN_ZOOM_FACTOR = 0.25;
 const DESKTOP_MENU_MAX_ZOOM_FACTOR = 5;
@@ -614,6 +621,10 @@ let mainWindow: BrowserWindow | null = null;
 let cancelPendingMainWindowHide: (() => void) | null = null;
 let customTitleBarActive = false;
 let roundedCornersActive = true;
+/**
+ * The desktop's window button layout (GNOME on Linux), read once per app run. Later
+ * changes to the GNOME setting apply after a relaunch.
+ */
 let windowButtonLayoutRead: Promise<DesktopWindowButtonLayout | null> | null = null;
 let backendProcess: ChildProcess.ChildProcess | null = null;
 let backendPort = 0;
@@ -903,6 +914,8 @@ function isSaveFileInput(input: unknown): input is {
   });
 }
 
+// Lazily installs the maintained Undici dispatcher before any desktop fetch runs,
+// keeping ~45 ms of Undici module loading off the pre-window/pre-backend boot path.
 let desktopHttpRuntimePromise: Promise<void> | null = null;
 function ensureDesktopHttpRuntime(): Promise<void> {
   desktopHttpRuntimePromise ??= import("./httpRuntime").then(() => undefined);
@@ -928,12 +941,16 @@ function loadElectronUpdater(): Promise<ElectronUpdaterModule> {
 let autoUpdaterConfigurationPromise: Promise<void> | null = null;
 function ensureAutoUpdaterConfigured(): Promise<void> {
   autoUpdaterConfigurationPromise ??= configureAutoUpdater().catch((error: unknown) => {
+    // A failure before the updater was wired (reading app-update.yml, loading
+    // electron-updater) registered nothing, so the next caller retries instead of
+    // every update request failing until restart.
     if (!updaterConfigured) autoUpdaterConfigurationPromise = null;
     throw error;
   });
   return autoUpdaterConfigurationPromise;
 }
 
+// Reserve an ephemeral loopback port directly via node:net without spinning up an Effect runtime.
 function reserveLoopbackPort(host = "127.0.0.1"): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     const probe = Net.createServer();
@@ -1075,6 +1092,8 @@ async function reserveBackendEndpoint(reason: string): Promise<void> {
   backendHttpUrl = `http://127.0.0.1:${backendPort}`;
   backendWsUrl = `ws://127.0.0.1:${backendPort}/?token=${encodeURIComponent(backendAuthToken)}`;
   process.env.SYNARA_DESKTOP_WS_URL = backendWsUrl;
+  // Push endpoint updates to any open renderer so preload can serve `getWsUrl()`
+  // from its cached value without blocking the renderer main thread via sendSync.
   if (app.isReady()) {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {
@@ -1095,6 +1114,10 @@ async function waitForBackendWindowReady(baseUrl: string): Promise<"listening" |
         // serve renderer boot assets and let the backend IPC readiness signal win first.
         initialDelayMs: 250,
         intervalMs: 25,
+        // The child supervisor, not elapsed wall time, owns the terminal
+        // condition. Large projection catch-up can legitimately outlive a
+        // minute; this observer is cancelled when that child exits or the app
+        // shuts down.
         timeoutMs: null,
         isReady: isBackendStartupReadyResponse,
       }),
@@ -1229,6 +1252,8 @@ function getDestructiveMenuIcon(): Electron.NativeImage | undefined {
 }
 const CONTEXT_MENU_ICON_DATA_URL_PREFIX = "data:image/png;base64,";
 const CONTEXT_MENU_ICON_MAX_DATA_URL_LENGTH = 64_000;
+// NSMenu sizes to its widest title and Electron has no minimum width; trailing em
+// spaces add a little breathing room on the right of macOS context menus.
 const MAC_CONTEXT_MENU_LABEL_TRAILING_PADDING = "\u2003\u2003";
 
 function createContextMenuIcon(dataUrl: unknown): Electron.NativeImage | undefined {
@@ -1327,6 +1352,8 @@ function replayDeferredDesktopQuitAfterUpdaterSettles(): boolean {
       writeDesktopLogHeader(`${intent.reason} replaying deferred quit after updater settled`);
       requestGracefulAppQuit(intent.reason);
     },
+    // Preflight callers only need to replay a pending quit. Full install
+    // recovery separately decides whether the stopped backend must be resumed.
     resumeApp: () => undefined,
   });
   return outcome !== "resumed-app";
@@ -1514,6 +1541,8 @@ function parseAppUpdateYml(): Record<string, string> | null {
       ? Path.join(process.resourcesPath, "app-update.yml")
       : Path.join(app.getAppPath(), "dev-app-update.yml");
     const raw = FS.readFileSync(ymlPath, "utf-8");
+    // The YAML is simple key-value pairs — avoid pulling in a YAML parser by
+    // doing a line-based parse (fields: provider, owner, repo, releaseType, …).
     const entries: Record<string, string> = {};
     for (const line of raw.split("\n")) {
       const match = line.match(/^(\w+):\s*(.+)$/);
@@ -1649,6 +1678,8 @@ async function handleDesktopMigrationRecovery(): Promise<DesktopMigrationRecover
   const paths = desktopMigrationRecoveryPaths();
   desktopStartupBlockedForDatabaseRestore = true;
   const outcome = await recoverDesktopMigrationIfRequired({
+    // The gate opens only once the backend has spent its resume budget, while
+    // the post-restore verification checks the marker file itself.
     requiresRecovery: () => requiresDesktopMigrationRecovery(paths),
     markerRemains: () => hasPendingDesktopMigrationRecovery(paths),
     choose: async ({ previousFailure }) => {
@@ -1776,6 +1807,7 @@ function resolveDesktopStaticDir(): string | null {
 
 interface ServedStaticRoot {
   readonly dir: string;
+  /** True when serving a real-disk snapshot instead of reading through the asar. */
   readonly snapshotted: boolean;
 }
 
@@ -1824,6 +1856,7 @@ function computeServedStaticRoot(): ServedStaticRoot | null {
   }
   const archivePath = findAsarArchivePath(sourceDir);
   if (!archivePath) {
+    // Plain-directory client (dev, unpacked build): real files already survive swaps.
     return { dir: sourceDir, snapshotted: false };
   }
   const startupArchiveSignature =
@@ -2048,6 +2081,8 @@ function adjustWindowZoomFromMenu(multiplier: number): void {
   adjustWebContentsZoom(webContents, multiplier);
 }
 
+// A configured app-update.yml (or the mock-updates flag) is the prerequisite for any
+// auto-update activity; centralized so the menu and the enable check stay in lockstep.
 function hasConfiguredUpdateFeed(): boolean {
   return readAppUpdateYml() !== null || Boolean(process.env.SYNARA_DESKTOP_MOCK_UPDATES);
 }
@@ -2438,6 +2473,9 @@ function initializeDesktopAppSnap(): void {
       if (sendAppSnapEvent(window, (webContents) => sendAppSnapCaptured(webContents, capture))) {
         return;
       }
+      // The renderer is still loading: replay the event once the main frame is
+      // ready. The renderer dedupes by capture id, and the capture also stays
+      // in the pending queue as a fallback for the next mount.
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
         window.webContents.once("did-finish-load", () => {
           sendAppSnapEvent(window, (webContents) => sendAppSnapCaptured(webContents, capture));
@@ -2483,6 +2521,8 @@ function clearUnreadNotificationBadge(): void {
   syncUnreadNotificationBadge();
 }
 
+// Reuse the existing desktop window when the app is launched again so users
+// don't end up with multiple packaged instances racing the same local state.
 function focusMainWindow(options: { stealAppFocus?: boolean } = {}): void {
   if (isQuitting || isMacUpdateShuttingDown()) return;
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -2524,6 +2564,8 @@ function showDesktopNotification(input: {
     return false;
   }
 
+  // macOS always draws the app icon itself; a sender's picture becomes the notification's
+  // image attachment there, and replaces the app icon on Windows and Linux.
   const senderIcon = input.iconDataUrl ? nativeImage.createFromDataURL(input.iconDataUrl) : null;
   const icon = senderIcon && !senderIcon.isEmpty() ? senderIcon : resolveNotificationIconPath();
   const notification = new Notification({
@@ -2602,6 +2644,8 @@ function configureAboutPanel(): void {
   });
 }
 
+// Older macOS needs pre-rounded artwork as a runtime Dock override. macOS 26+
+// renders the Icon Composer asset for the Dark choice.
 function usesLegacyMacDockIcon(): boolean {
   if (process.platform !== "darwin") return false;
   const darwinMajor = Number.parseInt(OS.release().split(".")[0] ?? "", 10);
@@ -2649,6 +2693,8 @@ function windowsShortcutSearchDirectories(): string[] {
 }
 
 function syncWindowsTaskbarShortcuts(shellIconPath: string): string[] {
+  // Always point shortcuts at the materialized ICO. Reverting to process.execPath
+  // leaves Explorer serving the previous custom icon from its AUMID cache.
   const shortcutIconPath = shellIconPath;
   const shortcutPaths = collectWindowsShortcutPaths({
     directories: windowsShortcutSearchDirectories(),
@@ -2757,6 +2803,7 @@ let windowsShellStampResolve: (() => void) | null = null;
 let desktopAppIconApplyTail: Promise<void> = Promise.resolve();
 
 async function syncMacAppBundleIcon(image: Electron.NativeImage | null): Promise<void> {
+  // Do not customize the shared Electron executable used by development runs.
   if (!app.isPackaged) return;
   const bundlePath = resolveMacAppBundlePath(process.execPath, process.platform);
   if (!bundlePath) return;
@@ -2840,6 +2887,8 @@ function syncLinuxIconThemeArtwork(image: Electron.NativeImage): void {
   }
 }
 
+// A directly launched AppImage has no installed desktop entry, so GNOME shows a generic icon
+// for its window. Runs before the first window so the startup icon sync finds the entry.
 function syncLinuxAppImageIntegration(): void {
   if (process.platform !== "linux" || !app.isPackaged) return;
   try {
@@ -2973,6 +3022,8 @@ async function applyDesktopAppIconUnlocked(
         );
       }
     }
+    // User-initiated changes stamp immediately so Explorer can finish before
+    // the next click. Startup still defers so window creation is not blocked.
     await queueWindowsShellAppUserModelStamp(
       {
         appId: APP_USER_MODEL_ID,
@@ -2990,6 +3041,7 @@ async function applyDesktopAppIconUnlocked(
     return;
   }
   window?.setIcon(image);
+  // X11 keeps the window icon; the icon theme covers docks and launchers on every session.
   syncLinuxIconThemeArtwork(image);
 }
 
@@ -3020,6 +3072,7 @@ function readLaunchVersionRecordContents(): string | null {
   try {
     return FS.readFileSync(resolveLaunchVersionRecordPath(app.getPath("userData")), "utf8");
   } catch {
+    // No prior record (fresh profile) or an unreadable file.
     return null;
   }
 }
@@ -3027,6 +3080,9 @@ function readLaunchVersionRecordContents(): string | null {
 function persistLastLaunchVersion(version: string): void {
   const recordPath = resolveLaunchVersionRecordPath(app.getPath("userData"));
   try {
+    // The userData directory is not guaranteed to exist this early on a clean
+    // first launch, so ensure it before writing or the record silently fails to
+    // persist and the refresh re-runs on every launch.
     FS.mkdirSync(Path.dirname(recordPath), { recursive: true });
     FS.writeFileSync(recordPath, serializeLaunchVersionRecord(version));
   } catch (error) {
@@ -3052,6 +3108,9 @@ function refreshMacIconCacheOnVersionChange(): void {
     return;
   }
 
+  // Record the new version before refreshing so a failed re-registration is not
+  // retried on every launch; the icon then heals on the next version bump
+  // instead of spawning lsregister each time.
   persistLastLaunchVersion(currentVersion);
 
   const bundlePath = resolveMacAppBundlePath(process.execPath, process.platform);
@@ -3082,6 +3141,9 @@ function refreshMacIconCacheOnVersionChange(): void {
   });
 }
 
+// How often the bundle-swap watcher stats app.asar. A stat is cheap; the cost of
+// missing a swap is every subsequent asar read returning bytes from the wrong
+// file (invisible icons, corrupted lazy-loaded route chunks), so poll briskly.
 const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
 const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
 
@@ -3164,6 +3226,8 @@ function startBundleSwapWatcher(): void {
     writeDesktopLogHeader(
       `bundle swap detected path=${bundlePath} size=${baseline.size}->${current?.size ?? "unknown"}`,
     );
+    // Re-arm on the new identity so declining the restart still catches the
+    // next replacement instead of re-prompting for the same one.
     baseline = current;
     bundleSwapPromptOpen = true;
     void dialog
@@ -3222,6 +3286,9 @@ function clearUpdatePollTimer(): void {
   }
 }
 
+// Starts the periodic background update check. Used by configureAutoUpdater and
+// by the install watchdog recovery so polling resumes after a silent install
+// failure instead of staying off until the next app restart.
 function scheduleUpdatePoll(): void {
   if (updatePollTimer || automaticUpdateActivitySuppressed) {
     return;
@@ -3401,6 +3468,8 @@ function processInstallMarkerOnStartup(): void {
   void logMacUpdateDiagnostics("startup install verification failure");
 }
 
+// electron-updater can leave a same-version ZIP in `pending` after a restart or
+// a failed install attempt. Clearing it prevents stale "ready" states.
 async function clearPendingUpdateCache(reason: string): Promise<void> {
   const pendingDir = getPendingUpdateCacheDir();
   if (!pendingDir || updateDownloadInFlight) {
@@ -3416,6 +3485,8 @@ async function clearPendingUpdateCache(reason: string): Promise<void> {
   }
 }
 
+// Terminal updater events can arrive before downloadUpdate() settles; defer cache deletion
+// until the updater has released its in-flight download bookkeeping.
 function clearPendingUpdateCacheWhenSafe(reason: string): void {
   pendingUpdateCacheClearQueue.request(reason, updateDownloadInFlight, (safeReason) => {
     void clearPendingUpdateCache(safeReason);
@@ -3499,6 +3570,7 @@ function consumeStalledDownloadCancellationSuppression(): void {
   }
 }
 
+// Bounds a silent updater download while allowing slow downloads that keep making progress.
 function armUpdateDownloadStallTimer(reason: string): void {
   clearUpdateDownloadStallTimer();
   updateDownloadStallTimer = setTimeout(() => {
@@ -3576,6 +3648,7 @@ function handleDesktopAppForegrounded(): void {
  * check-timeout path can settle a stuck check without stranding a later one.
  */
 function beginActiveUpdateCheck(): () => void {
+  // Assigned by the executor, which runs before the constructor returns.
   let settle!: () => void;
   const check = new Promise<void>((resolve) => {
     settle = resolve;
@@ -3682,6 +3755,8 @@ async function downloadAvailableUpdate(): Promise<{
   downloadedUpdateArtifact = null;
   downloadedUpdateIdentityTask = null;
   setUpdateState(reduceDesktopUpdateStateOnDownloadStart(updateState));
+  // Keep existing cancellation suppressions across immediate retries; the old
+  // updater cancellation can arrive after a new download has already started.
   const updaterModule = loadedElectronUpdater;
   lastUpdateDownloadProgressSample = null;
   const cancellationToken = new updaterModule.CancellationToken();
@@ -3752,6 +3827,8 @@ async function downloadAvailableUpdate(): Promise<{
   }
 }
 
+// Starts the automatic prepare step after a successful update check; install
+// stays user-controlled so active agent work is not interrupted by a restart.
 function prepareAvailableUpdateInBackground(reason: string): void {
   if (updateDownloadInFlight || updateState.status !== "available") {
     return;
@@ -3790,18 +3867,32 @@ function canInstallUpdateFromRecovery(): boolean {
   return updaterConfigured && updateState.status !== "up-to-date";
 }
 
+/**
+ * Drives check → download → install for an install whose database is wedged.
+ *
+ * This is the only recovery option that needs nothing from the user afterwards,
+ * so it runs the whole updater sequence rather than stopping at "an update is
+ * available". Resolves to a message to show in the next prompt when the update
+ * could not be installed, or to null once the install handoff has started.
+ */
 async function installLatestUpdateForMigrationRecovery(): Promise<string | null> {
   if (!updaterConfigured) {
     return resolveAutoUpdateDisabledReason() ?? "Automatic updates are not available.";
   }
 
   if (updateState.status !== "downloaded") {
+    // The automatic startup check is armed before this prompt appears, so one
+    // may already be running. Joining it is what gets a real answer: starting a
+    // second check here would return without doing anything and leave the
+    // status at "checking", which reads as a download failure below.
     const inFlightCheck = activeUpdateCheck;
     if (inFlightCheck === null) {
       await checkForUpdates(UPDATE_CHECK_REASON_MIGRATION_RECOVERY);
     } else {
       await inFlightCheck;
     }
+    // A successful check starts the download itself; await that one rather
+    // than starting a competing transfer.
     const preparation = activeUpdatePreparation;
     if (preparation !== null) {
       await preparation;
@@ -3831,6 +3922,12 @@ async function installLatestUpdateForMigrationRecovery(): Promise<string | null>
   return updateState.message ?? "The downloaded update could not be installed.";
 }
 
+/**
+ * Waits out the install watchdog window, which is the earliest a failed handoff
+ * can be known: nothing else clears `isUpdaterQuitAndInstallInFlight`, so there
+ * is nothing to poll for. A successful handoff exits the process well before
+ * this resolves.
+ */
 async function waitForMigrationRecoveryInstallHandoff(): Promise<void> {
   if (!isUpdaterQuitAndInstallInFlight) return;
   await new Promise<void>((resolve) => {
@@ -3930,6 +4027,8 @@ async function runDownloadedUpdateInstall(
     }
     activeUpdateInstallHandoff = handoffExpectation;
     if (macUpdateInstallHandoff !== null) {
+      // Squirrel can apply a staged update on exit, so validate and record the
+      // exact artifact before giving it to the native updater.
       await macUpdateInstallHandoff.prepare(AUTO_UPDATE_INSTALL_WATCHDOG_MS);
       updateInstallPreparation.requireActive(preparationAttempt);
       if (prepareBeforeShutdown) {
@@ -3975,6 +4074,7 @@ async function installDownloadedUpdate(source: UpdateInstallSource = "desktop"):
     setUpdateState({ message: blockedReason, errorContext: "install", canRetry: false });
     return { accepted: false, completed: false };
   }
+  // A recheck can replace electron-updater's selected payload before its transfer starts.
   if (
     isQuitting ||
     !updaterConfigured ||
@@ -3996,6 +4096,9 @@ async function installDownloadedUpdate(source: UpdateInstallSource = "desktop"):
   } finally {
     if (!isUpdaterQuitAndInstallInFlight && isUpdaterInstallPreparing) {
       clearUpdaterInstallInFlightAfterError();
+      // Validation can reject a stale or changed artifact before the backend is
+      // stopped and before the main install try/catch starts. A quit deferred
+      // during that asynchronous validation still has to be replayed.
       replayDeferredDesktopQuitAfterUpdaterSettles();
     }
     updateInstallPreparation.release(preparationAttempt);
@@ -4013,6 +4116,7 @@ async function recordDownloadedUpdateIdentity(info: UpdateDownloadedEvent): Prom
     updateDownloadCancellationToken === cancellationToken &&
     updateState.status === "downloading" &&
     updateState.availableVersion === info.version;
+  // Ignore late events without touching the newer transfer's watchdog, artifact, or cache.
   if (!ownsDownload()) return;
   clearUpdateDownloadStallTimer();
   if (!isAcceptableUpdateVersion(info.version)) {
@@ -4091,6 +4195,8 @@ async function configureAutoUpdater(): Promise<void> {
   autoUpdater.autoDownload = false;
   updaterConfigured = true;
   autoUpdater.autoInstallOnAppQuit = false;
+  // The dedicated channel keeps the permanent compatibility release on the
+  // default feed while Synara versions advance independently.
   autoUpdater.channel = desktopUpdateChannel(desktopFlavor);
   autoUpdater.allowPrerelease = DESKTOP_UPDATE_ALLOW_PRERELEASE;
   autoUpdater.allowDowngrade = false;
@@ -4273,6 +4379,7 @@ function backendCompileCacheDir(): string {
   return resolveBackendCompileCacheDir(STATE_DIR, app.getVersion());
 }
 
+// Builds process-local Node args so provider/tool children do not inherit Synara's heap guard.
 function backendNodeArgs(): string[] {
   const configuredMaxOldSpaceMb =
     BACKEND_MAX_OLD_SPACE_ENV_KEYS.map((key) => process.env[key]).find(
@@ -4296,6 +4403,8 @@ const audioLevelSubscribers = new Map<
 >();
 let linuxEscapeKillSwitchMonitor: LinuxEscapeKillSwitchMonitor | undefined;
 let computerFrameTap: ComputerFrameTap | undefined;
+// Main-window renderers whose preview currently wants tap frames, keyed by
+// webContents id. The native capture helper runs only while this is non-empty.
 const computerPreviewSubscribers = new Map<number, () => void>();
 
 function syncComputerFrameTapDemand(): void {
@@ -4330,6 +4439,8 @@ async function attachCuaHost(
   host: CuaDriverHost,
   options?: { readonly deferLifecycle?: boolean },
 ): Promise<void> {
+  // powerMonitor is unusable before the app is ready, so an early start leaves the
+  // lifecycle to bootstrap (attachDeferredCuaHostLifecycle) once Electron is ready.
   const disposeLifecycle = options?.deferLifecycle ? undefined : registerCuaHostLifecycle(host);
   try {
     cuaHostEndpoint = await host.listen();
@@ -4399,6 +4510,8 @@ async function startCuaHost(options?: { readonly deferLifecycle?: boolean }): Pr
     // Computer use must never bind the app hosting it: the integrated
     // browser's webviews live in this app's own renderer pids.
     ownPids: () => new Set([process.pid, ...app.getAppMetrics().map((m) => m.pid)]),
+    // Stock by default: a missing preference file reads as null and the host
+    // sends no style call at all.
     cursorStyle: () => readAgentCursorPreference(AGENT_CURSOR_PREFERENCE_PATH),
     checkPermissions: async (options) => {
       // The AppSnap manager owns the shared native permission helper; lazily
@@ -4499,6 +4612,8 @@ function backendEnv(): NodeJS.ProcessEnv {
       : "";
   const userAccountUrl = process.env.SYNARA_ACCOUNT_URL?.trim();
   const accountUrl = userAccountUrl || stableAccountUrl || desktopIdentity.defaultAccountUrl;
+  // The built-in issuer belongs to the built-in address only: an operator who
+  // points the app elsewhere supplies that service's issuer themselves.
   const accountIssuer = userAccountUrl
     ? process.env.SYNARA_ACCOUNT_ISSUER?.trim()
     : stableAccountUrl
@@ -4510,6 +4625,8 @@ function backendEnv(): NodeJS.ProcessEnv {
       browserHostPipeServer ? SYNARA_BROWSER_HOST_PIPE_PATH : null,
       browserHostPipeServer ? DESKTOP_BROWSER_HOST_CAPABILITY_FD : null,
     ),
+    // Point the backend's HTTP static route at the same swap-immune snapshot the
+    // synara:// protocol serves, so both surfaces survive app.asar being replaced.
     ...(servedStaticRoot?.snapshotted ? { SYNARA_STATIC_DIR: servedStaticRoot.dir } : {}),
     ...(app.isPackaged
       ? { [DEVICE_HELPER_SOURCE_DIR_ENV]: Path.join(process.resourcesPath, "device-helper") }
@@ -4528,6 +4645,7 @@ function backendEnv(): NodeJS.ProcessEnv {
     SYNARA_HOME: BASE_DIR,
     SYNARA_AUTH_TOKEN: backendAuthToken,
     SYNARA_DESKTOP_SHUTDOWN_TOKEN: DESKTOP_BACKEND_SHUTDOWN_TOKEN,
+    // Packaged launches supply their account authority without shell setup.
     ...(accountUrl ? { SYNARA_ACCOUNT_URL: accountUrl } : {}),
     // Always set: an inherited issuer must never alias an address it was not given for.
     SYNARA_ACCOUNT_ISSUER: (accountUrl && accountIssuer) || "",
@@ -4596,10 +4714,14 @@ function scheduleBackendRestart(reason: string): void {
   }
 }
 
+// Runs the same recovery flow bootstrap uses, but for a marker that appeared while
+// the app was already running. Shown once per app run — the policy owns that latch.
 async function runMidSessionMigrationRecovery(reason: string): Promise<void> {
   const outcome = await handleDesktopMigrationRecovery();
   if (outcome !== "continue") return;
 
+  // The marker vanished between the crash check and the recovery run (another
+  // process cleared it), so fall back to the normal supervised restart.
   await restartBackendAfterCrash(reason);
 }
 
@@ -4650,6 +4772,7 @@ function presentBackendStartupGiveUp(reason: string): void {
       }
 
       if (result.response === 0) {
+        // A user-driven retry is a fresh lifecycle start, not another crash cycle.
         backendLifecycleDialogInFlight = null;
         await restartBackendAfterCrash("manual retry after backend startup failure", "lifecycle");
         return;
@@ -4814,6 +4937,8 @@ function handleBackendStartupBlock(block: BackendStartupBlock): void {
   const showBlockDialog = (options: MessageBoxOptions) =>
     showDiagnosticStartupDialog(options, diagnosticId, betaDiagnostics);
   const task = (async () => {
+    // The early backend can report a block before Electron is ready. Dialogs need
+    // a ready app, and a blocked launch needs the menu and updater to recover.
     await app.whenReady();
     startDesktopShellSetup();
     if (block.kind === "migration-schema-too-new") {
@@ -5035,12 +5160,19 @@ async function restartBackendAfterCrash(
   }
 
   if (trigger === "lifecycle") {
+    // Reset before reserving the port so a user-driven retry gets a full restart
+    // budget even when the retry itself fails before the process is spawned.
     backendSupervision.reset();
   }
 
   cancelBackendReadinessWait();
+  // The aborted observer settles on a later microtask. Clear its identity now
+  // so the replacement child always gets a fresh readiness observation even
+  // when the renderer window survived the crash.
   backendInitialWindowOpenInFlight = null;
   try {
+    // Existing renderer transports pin this endpoint. Keep it across restarts
+    // so they reconnect without reloading the window or losing drafts.
     if (backendPort === 0) await reserveBackendEndpoint("backend restart");
   } catch (error) {
     scheduleBackendRestart(
@@ -5053,6 +5185,11 @@ async function restartBackendAfterCrash(
   ensureInitialBackendWindowOpen(backendHttpUrl);
 }
 
+/**
+ * "lifecycle" covers every deliberate start — bootstrap, a failed update install
+ * handing the backend back, or a user-driven retry — and clears the crash backoff
+ * and circuit breaker. Only the supervised crash path keeps the failure count.
+ */
 type BackendStartTrigger = "lifecycle" | "crash-restart";
 
 /**
@@ -5093,9 +5230,13 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
 
   const child = ChildProcess.spawn(process.execPath, [...backendNodeArgs(), backendEntry], {
     cwd: resolveBackendCwd(),
+    // In Electron main, process.execPath points to the Electron binary.
+    // Run the child in Node mode so this backend process does not become a GUI app instance.
     env: {
       ...backendEnv(),
       ...backendCompileCacheEnv(process.env, backendCompileCacheDir()),
+      // A file read stuck behind a macOS privacy prompt holds a libuv worker. More
+      // workers keep DNS and crypto, and so remote authorization, moving meanwhile.
       UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || "16",
       ELECTRON_RUN_AS_NODE: "1",
       SYNARA_SERVER_ENTRY: backendEntry,
@@ -5128,6 +5269,8 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
   const outputTailDetector = new BackendOutputTailDetector();
   backendListeningDetector = listeningDetector;
   backendProcess = child;
+  // Receive the backend's command-ready signal over Node IPC immediately so the
+  // window does not wait on the next /health poll tick.
   child.on("message", (message: unknown) => {
     if (
       backendProcess === child &&
@@ -5183,6 +5326,9 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
   // absent. A successful spawn alone must never reset crash supervision.
   const startupHealthMonitor = monitorBackendStartupHealth({
     waitUntilReady: async (signal) => {
+      // Wait for either the backend IPC signal or a short fallback delay, then
+      // verify `/health` over built-in `node:http` without pulling Undici onto
+      // the main thread during renderer startup.
       await Promise.race([
         listeningDetector.promise.catch(() => undefined),
         new Promise<void>((resolve) => {
@@ -5213,6 +5359,8 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
     onReady: () => {
       backendReachedReadiness = true;
       backendSupervision.recordReadiness();
+      // Startup blocks are classified only before readiness; stop scanning
+      // every later output chunk for the rest of this backend's life.
       startupBlockDetector.freeze();
       maybeTrackInstalled();
     },
@@ -5235,6 +5383,7 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
 
   child.on("exit", (code, signal) => {
     startupHealthMonitor.abort();
+    // Output can drain after a failed stop has restored the app's running state.
     const expectedExit = isQuitting;
     if (backendListeningDetector === listeningDetector) {
       listeningDetector.fail(
@@ -5336,6 +5485,8 @@ async function disposeBrowserHostPipeServerForShutdown(reason: string): Promise<
   audioLevelSubscribers.clear();
   linuxEscapeKillSwitchMonitor?.dispose();
   linuxEscapeKillSwitchMonitor = undefined;
+  // After the backend shutdown stage, revoke browser
+  // clients immediately while the independent driver releases its helpers.
   const driver = cuaDriverHost;
   cuaDriverHost = undefined;
   computerFrameTap = undefined;
@@ -5358,6 +5509,7 @@ async function disposeBrowserHostPipeServerForShutdown(reason: string): Promise<
 function hideDesktopWindow(window: BrowserWindow): void {
   if (process.platform === "darwin") {
     window.setOpacity(0);
+    // A reopen during the fade can cancel the hide without emitting "show".
     const restore = () => {
       window.removeListener("show", restore);
       if (cancelPendingMainWindowHide === restore) cancelPendingMainWindowHide = null;
@@ -5379,6 +5531,7 @@ function hideDesktopWindowForImmediateQuit(): void {
       window.setSkipTaskbar(true);
     }
     if (window.isFullScreen()) {
+      // The close path waits for the Space to leave; a quitting process does not need to.
       try {
         window.setFullScreen(false);
       } catch (error: unknown) {
@@ -5394,6 +5547,7 @@ function hideDesktopWindowForImmediateQuit(): void {
   }
 }
 
+// Keeps Electron alive long enough for backend finalizers to reap provider child processes.
 async function shutdownDesktopRuntime(reason: string): Promise<void> {
   if (desktopShutdownPromise) {
     return desktopShutdownPromise;
@@ -5440,6 +5594,8 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
       productAnalytics.dispose();
       desktopShutdownComplete = true;
       writeDesktopLogHeader(`${reason} shutdown complete`);
+      // Release the persistent log descriptors. close() is idempotent and a
+      // late write (e.g. a quit-path log line) simply reopens the file.
       backendLogSink?.close();
       desktopLogSink?.close();
     },
@@ -5465,6 +5621,7 @@ function isMainRendererAvailable(): boolean {
   );
 }
 
+/** Only the main window's own top frame may drive quit IPC. */
 function isMainRendererIpc(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   return (
     event.sender === mainWindow?.webContents &&
@@ -5517,6 +5674,8 @@ async function confirmRunningChatsThenQuit(reason: string): Promise<void> {
 
   const window = mainWindow;
   if (!isMainRendererAvailable()) {
+    // There is no page to ask, and the app does not fall back to a native
+    // alert: a quit nobody can see is not worth delaying.
     writeDesktopLogHeader(`${reason} quitting without the quit question (no renderer)`);
     requestGracefulAppQuit(reason);
     return;
@@ -5545,6 +5704,10 @@ async function confirmRunningChatsThenQuit(reason: string): Promise<void> {
   requestGracefulAppQuit(reason);
 }
 
+/**
+ * Answer an open quit question as confirmed. Its force-quit deadline also covers
+ * a page that froze after showing the question.
+ */
 function repeatPendingQuitQuestion(): void {
   runningChatsQuitGuard.repeatQuit((requestId) => {
     if (isMainRendererAvailable() && mainWindow) {
@@ -5596,6 +5759,8 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
 
   ipcMain.removeAllListeners(IPC.wsUrl);
   ipcMain.on(IPC.wsUrl, (event: IpcMainEvent) => {
+    // The backend port is reserved at runtime, so preload asks main for the
+    // live URL instead of trusting build-time or inherited renderer env.
     event.returnValue =
       normalizeDesktopWsUrl(backendWsUrl) ?? resolveDesktopWsUrlFromEnv(process.env);
   });
@@ -5684,6 +5849,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     if (desktopShellSetupStarted) configureApplicationMenu();
   });
 
+  // Beta: SynMate's mates that need the user join the Dock badge. Stable ignores the report.
   ipcMain.removeAllListeners(IPC.setAttentionBadgeCount);
   ipcMain.on(IPC.setAttentionBadgeCount, (event: IpcMainEvent, rawCount: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
@@ -5722,6 +5888,8 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     async (icon: SelectableDesktopAppIcon) => {
       const shouldPersist = shouldUpdateDesktopAppIcon(readDesktopAppIcon(), icon);
       if (shouldPersist) persistDesktopAppIcon(icon);
+      // Renderer hydration mirrors this native preference. Explicit clicks on
+      // macOS/Windows can retry a failed shell update even if the choice is saved.
       if (!shouldPersist && process.platform !== "win32" && process.platform !== "darwin") return;
       await applyDesktopAppIcon(icon, mainWindow, { flushShellIconCache: true });
     },
@@ -5940,6 +6108,9 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
 
   ipcMain.removeHandler(IPC.computerSetCursorStyle);
   ipcMain.handle(IPC.computerSetCursorStyle, async (_event, rawStyle: unknown) => {
+    // The renderer's mirrored value is the authority for this preference: the
+    // normalized style is persisted first, so even a failed live push leaves
+    // the next generation correct. Stock removes the stored override.
     const style = normalizeAgentCursorStylePreference(rawStyle);
     writeAgentCursorPreference(AGENT_CURSOR_PREFERENCE_PATH, style);
     if (cuaDriverHost) {
@@ -6042,6 +6213,8 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
 
   ipcMain.removeHandler(IPC.updateGetState);
   ipcMain.handle(IPC.updateGetState, async () => {
+    // The state is readable even when updater setup failed; it then reports the
+    // failure-free initial state, and a later check retries the setup.
     await ensureAutoUpdaterConfigured().catch((error: unknown) => {
       console.warn(`[desktop-updater] Updater setup failed: ${formatErrorMessage(error)}`);
     });
@@ -6218,6 +6391,9 @@ function getWindowMaterialOptions(): BrowserWindowConstructorOptions {
   };
 }
 
+// macOS keeps native traffic lights inset into the renderer's top chrome. Windows and
+// Linux can use a frameless shell with renderer-owned minimize/maximize/close controls
+// (see Settings → Appearance → Use custom title bar). `frame` is fixed at construction.
 function getTitleBarOptions(): BrowserWindowConstructorOptions {
   if (process.platform === "darwin") {
     return {
@@ -6238,6 +6414,7 @@ function getTitleBarOptions(): BrowserWindowConstructorOptions {
   });
   customTitleBarActive = "frame" in frameOptions && frameOptions.frame === false;
   roundedCornersActive = roundedCorners;
+  // Start the read with the window so the layout is ready by the renderer's first ask.
   if (customTitleBarActive) void readWindowButtonLayoutOnce();
   return frameOptions;
 }
@@ -6252,6 +6429,7 @@ function readWindowButtonLayoutOnce(): Promise<DesktopWindowButtonLayout | null>
 
 let keepAwakeController: KeepAwakeController | undefined;
 
+/** Created on first use after `app` is ready, which `powerMonitor` requires. */
 function getKeepAwakeController(): KeepAwakeController {
   keepAwakeController ??= createKeepAwakeController({
     monitor: powerMonitor,
@@ -6292,6 +6470,7 @@ function createWindow(): BrowserWindow {
         minimumHeight: 620,
       })
     : { width: 1100, height: 780 };
+  // One line per window so a support log shows whether glass was expected on this session.
   writeDesktopLogHeader(`window translucency=${desktopWindowTranslucency ?? "opaque"}`);
   // Pass static startup config via `additionalArguments` so `preload.ts` avoids
   // synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
@@ -6420,6 +6599,9 @@ function createWindow(): BrowserWindow {
       updaterWindowToRestore = window;
       return;
     }
+    // Preserve the original first-launch behavior, then respect the state saved
+    // by subsequent closes. Normal bounds are restored before maximizing so the
+    // native restore control returns to the user's last windowed size.
     if (!savedWindowState || savedWindowState.isMaximized) {
       window.maximize();
     }
@@ -6435,6 +6617,7 @@ function createWindow(): BrowserWindow {
   window.on("enter-full-screen", () => emitDesktopWindowState(window));
   window.on("leave-full-screen", () => emitDesktopWindowState(window));
   if (hyprlandWindowControls) {
+    // Hyprland sends no maximize events, but every maximize toggle resizes the window.
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     window.on("resize", () => {
       clearTimeout(resizeTimer);
@@ -6455,6 +6638,9 @@ function createWindow(): BrowserWindow {
       console.warn(`[desktop] Failed to persist window state: ${formatErrorMessage(error)}`);
     }
 
+    // On macOS closing hides: the app, its renderer and its running chats stay
+    // active, and the Dock icon brings the window back. Closing the window is
+    // not a quit, so an open quit question stops waiting for an answer.
     if (
       shouldHideMainWindowOnClose({
         platform: process.platform,
@@ -6534,12 +6720,18 @@ function attachRendererCrashRecovery(window: BrowserWindow): void {
     const description = `reason=${details.reason} exitCode=${details.exitCode}`;
     writeDesktopLogHeader(`renderer process gone ${description}`);
     safeConsoleError(`[desktop] renderer process gone (${description})`);
+    // A renderer that dies while hosting the quit-confirmation ask can never
+    // answer it — declining would abandon a requested quit and (worse) show
+    // the recovery prompt below, leaving a dead-UI app alive forever. Allow
+    // the pending ask and count it as quitting for the crash policy.
     const quitAskPending = runningChatsQuitGuard.hasPendingAsk();
     runningChatsQuitGuard.allowPending();
     if (!isQuitting && ["crashed", "oom", "abnormal-exit"].includes(details.reason)) {
       productAnalytics.track({ event: "app.crash", outcome: "failed" });
       productAnalytics.trackReliability({ code: "app.renderer_crashed" });
     }
+    // A pending quit ask has not started shutdown: an unexpected crash while
+    // that ask is open still belongs in diagnostics, even though recovery quits.
     if (!isQuitting && details.reason !== "clean-exit")
       trackBetaDiagnostics("app.renderer-crash", {
         kind: "crash",
@@ -6635,6 +6827,7 @@ function presentRendererCrashRecovery(
       }
 
       if (result.response === 0) {
+        // A user-driven reload is a fresh start, not a continuation of the streak.
         rendererCrashPolicy.reset();
         if (!window.isDestroyed()) {
           window.webContents.reload();
@@ -6775,6 +6968,8 @@ async function runBrowserSessionOperation(
 
 let deferredStartupWorkStarted = false;
 
+// ready-to-show follows the renderer's first paint. Let the existing show
+// handler run first, then install shortcuts without guessing how long paint takes.
 function scheduleDeferredDesktopStartupWork(): void {
   if (deferredStartupWorkStarted || isQuitting) return;
   const window = mainWindow;
@@ -6782,6 +6977,7 @@ function scheduleDeferredDesktopStartupWork(): void {
     setImmediate(startDeferredDesktopStartupWork);
     return;
   }
+  // Keep the menu and updater available even if the first renderer stalls.
   const fallback = setTimeout(startDeferredDesktopStartupWork, 1500);
   fallback.unref();
   window.once("ready-to-show", () => {
@@ -6804,6 +7000,7 @@ function startDeferredDesktopStartupWork(): void {
   });
   void pruneBackendCompileCaches(backendCompileCacheDir());
   if (process.platform === "darwin" || process.platform === "linux") {
+    // Reaps drivers left by a host that died. It feeds nothing on the startup path.
     void sweepOrphanedCuaDriversInBackground();
   }
 }
@@ -6837,6 +7034,7 @@ function startDesktopShellSetup(): void {
   refreshMacIconCacheOnVersionChange();
   startBundleSwapWatcher();
 
+  // Install the maintained Undici dispatcher before starting services that may fetch.
   void ensureDesktopHttpRuntime()
     .then(() => {
       if (isQuitting) return;
@@ -6926,6 +7124,8 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   const earlyBackendStart = earlyBackendPreparedPromise;
 
   if (earlyBackendStart === null) {
+    // The gate starts the menu and updater before any recovery dialog. On a
+    // clean launch Linux can defer this work just like macOS and Windows.
     if (!(await requireCurrentDesktopMigrationBundle())) {
       return;
     }
@@ -6947,6 +7147,10 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
     browserOsKeyStore,
   );
   app.once("will-quit", () => browserSessionRestore?.dispose());
+  // Saved cookies feed neither the backend nor the app-shell window, so they restore
+  // asynchronously while the backend and shell start. Both browser tools and renderer
+  // browser-open/navigation IPC handlers wait on browserToolsReady below so no page in
+  // the browser partition loads before the network guard and cookies are ready.
   const browserSessionRestored = runBrowserSessionOperation(
     browserSessionRestore,
     "initialize",
@@ -6979,6 +7183,8 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   }
 
   if (isQuitting || desktopStartupBlockedForDatabaseRestore) return;
+  // Start the child as soon as its endpoints are ready so it can load modules
+  // while main registers IPC. No renderer is opened until registration finishes.
   if (!backendProcess) {
     startBackend();
     writeDesktopLogHeader("bootstrap backend start requested");
@@ -6999,6 +7205,8 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   writeDesktopLogHeader("bootstrap ipc handlers registered");
 
   desktopWindowIpcReady = true;
+  // Vite and the packaged protocol both serve the shell independently of
+  // the backend. The renderer awaits IPC.backendReady before connecting.
   ensureInitialBackendWindowOpen(backendHttpUrl);
   scheduleDeferredDesktopStartupWork();
 }
@@ -7010,6 +7218,7 @@ app.on("before-quit", (event) => {
   }
 
   if (isUpdaterQuitAndInstallInFlight) {
+    // Electron's updater owns this quit; canceling it would turn install into a plain app quit.
     try {
       if (
         !activeUpdateInstallHandoff ||
@@ -7038,6 +7247,9 @@ app.on("before-quit", (event) => {
       recoverDesktopAfterUpdaterInstallFailure();
       return;
     }
+    // Keep any deferred plain-quit intent until the process actually exits.
+    // before-quit is not proof of a successful updater handoff: the watchdog
+    // can still discover that quitAndInstall left this process alive.
     if (deferredDesktopQuitIntent.observeUpdaterQuitAttempt()) {
       writeDesktopLogHeader("deferred quit preserved through updater quit-and-install attempt");
     }
@@ -7051,6 +7263,8 @@ app.on("before-quit", (event) => {
     return;
   }
 
+  // Quit asked again while its question is open confirms it, so a second ⌘Q
+  // quits through the same interrupt and resume path as the Quit button.
   if (runningChatsQuitGuard.hasPendingAsk()) {
     event.preventDefault();
     repeatPendingQuitQuestion();
@@ -7068,6 +7282,9 @@ if (hasSingleInstanceLock) {
   app
     .whenReady()
     .then(async () => {
+      // Install the session-owned proxy before anything can create or navigate browser
+      // pages. Bootstrap starts the backend and app-shell window immediately while
+      // browser-partition IPCs and tools wait on this promise; a failure is awaited below.
       const browserNetworkGuardReady = getBetterwrightNetworkGuard(
         session.fromPartition(BROWSER_SESSION_PARTITION),
       ).initialize();
@@ -7103,6 +7320,7 @@ if (hasSingleInstanceLock) {
 
       if (betaDiagnostics) {
         app.on("child-process-gone", (_event, details) => {
+          // GPU/utility process crashes; details.reason is a fixed Electron enum.
           if (isQuitting || details.reason === "clean-exit") return;
           trackBetaDiagnostics("app.child-process-crash", {
             kind: "crash",

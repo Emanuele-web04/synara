@@ -9,6 +9,8 @@ type ProjectAwarePullRequestEntry = Pick<
   readonly projectContexts?: ReadonlyArray<PullRequestProjectContext> | undefined;
 };
 
+/** Remote identity for a pull request. A PR belongs to a GitHub repository, not to each local
+ * project or worktree that happens to have that repository checked out. */
 export function pullRequestListRepositoryIdentity(
   entry: Pick<PullRequestListEntry, "repository" | "number">,
 ): string {
@@ -78,6 +80,8 @@ function preferredProjectContext(
     : undefined;
   if (explicitlyPreferred) return explicitlyPreferred;
 
+  // A worktree project named after the PR branch is the natural place to open it. Issues have no
+  // head branch and fall back to the first project in title order.
   const normalizedHeadBranch = entry.headBranch?.trim().toLowerCase();
   return (
     (normalizedHeadBranch
@@ -125,6 +129,7 @@ export function coalescePullRequestListEntries<T extends CoalescibleListEntry>(
   });
 }
 
+/** Update one project-owned pin inside an aggregate row without changing its selected context. */
 export function updatePullRequestListEntryProjectPin<T extends ProjectAwarePullRequestEntry>(
   entry: T,
   projectId: ProjectId,

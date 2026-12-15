@@ -17,7 +17,9 @@ import { stopNativeHelper } from "./stopNativeHelper";
  */
 
 export interface ComputerShieldEngagement {
+  /** Caller-minted id — survives a lost engage reply as the cleanup handle. */
   readonly shieldId: string;
+  /** Screen rect to cover, top-left-origin points (CGWindowList space). */
   readonly frame: {
     readonly x: number;
     readonly y: number;
@@ -26,6 +28,7 @@ export interface ComputerShieldEngagement {
   };
   readonly windowId: number;
   readonly pid: number;
+  /** Painted on the shield; already sanitized by the protocol parser. */
   readonly label?: string;
 }
 
@@ -37,6 +40,7 @@ export interface ComputerShieldHost {
    * to an unmasked excursion.
    */
   engage(request: ComputerShieldEngagement, task?: CuaComputerTask): Promise<void>;
+  /** Idempotent; resolves after the command is written. */
   release(shieldId: string): Promise<void>;
   releaseAll(): Promise<number>;
   endTask(task: CuaComputerTask): Promise<void>;
@@ -109,6 +113,8 @@ export class ComputerShield implements ComputerShieldHost {
         timer,
       });
     });
+    // The pending entry exists before the write so a helper that answers
+    // within the same tick still finds it.
     if (!this.write(helper, line)) {
       const pending = this.pending.get(request.shieldId);
       if (pending) {
@@ -120,6 +126,9 @@ export class ComputerShield implements ComputerShieldHost {
     try {
       await confirmation;
     } catch (error) {
+      // The task may have ended mid-engage: nothing to clean — a confirmed
+      // shield would already be live, an unconfirmed one is the helper's
+      // TTL/EOF problem.
       if (taskKey !== undefined && this.endedTasks.has(taskKey)) {
         await this.release(request.shieldId).catch(() => undefined);
       }
@@ -159,6 +168,8 @@ export class ComputerShield implements ComputerShieldHost {
       if (task.turnId !== undefined && shield.taskKey !== cuaComputerTaskKey(task)) continue;
       releases.push(this.release(shieldId));
     }
+    // A shield still mid-engage when its task ends is released on
+    // confirmation by the endedTasks check in engage() above.
     await Promise.all(releases);
   }
 

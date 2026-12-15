@@ -8,6 +8,8 @@ type ViewerBucket = {
   get(key: string): Promise<Pick<R2ObjectBody, "size" | "arrayBuffer"> | null>;
 };
 
+// No account credentials or caller-selected destination cross this boundary.
+// A public request can only read an eligible snapshot by its random UUID.
 type ViewerEnv = {
   ACCOUNT: Pick<Fetcher, "fetch">;
   ARTIFACTS?: ViewerBucket;
@@ -33,6 +35,7 @@ async function readObjectHtml(bucket: ViewerBucket, key: string, head: boolean) 
     );
     return (await verifyArtifactHtml(key, html)) ? html : null;
   } catch {
+    // When the account still supplies a Postgres copy, let it cover an R2 failure.
     return null;
   }
 }

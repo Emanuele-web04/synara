@@ -23,6 +23,8 @@ async function collectPartitions(config: string) {
 
 const CHAT_SLICES = { "chat-follow": 2, "chat-projects": 3, "chat-workflows": 3 } as const;
 
+// Resolve the same configuration as each GitHub browser process: one project
+// with one slice. Other projects resolved with that slice are not run by CI.
 async function collectChatSlices() {
   const slices: (Awaited<ReturnType<typeof collectPartitions>>[number] & { slice: string })[] = [];
   try {
@@ -117,6 +119,8 @@ describe("browser CI partitions", () => {
             selected.map(({ project }) => project),
             name,
           ).toEqual([`${lane} (chromium)`]);
+          // Exactly one process of the owning project runs the case: a case in
+          // no slice would be missing from a green gate, a case in two is wasted.
           const sliceOwners = ciOwners.filter(({ pattern }) => pattern?.test(name));
           expect(
             sliceOwners.map(({ project }) => project),

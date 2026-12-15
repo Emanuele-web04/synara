@@ -29,11 +29,13 @@ export interface InboxSlot extends InboxTimeRange {
 
 export interface InboxDayRange extends InboxTimeRange {
   readonly slots: readonly InboxSlot[];
+  /** Each hour of the day from its start (23 or 25 of them on a daylight-saving night). */
   readonly hours: readonly InboxTimeRange[];
 }
 
 export interface InboxDay extends InboxDayRange {
   readonly currentSlotId: InboxSlotId;
+  /** The previous working day, for "this time yesterday" comparisons. */
   readonly previousDay: InboxDayRange;
 }
 
@@ -55,6 +57,7 @@ function dayRange(dayStartMs: number): InboxDayRange {
       toMs: next ? at(next.hour) : endMs,
     };
   });
+  // Real hours, not wall-clock ones: the repeated hour of a fall-back night is its own bar.
   const hours: InboxTimeRange[] = [];
   for (let fromMs = dayStartMs; fromMs < endMs; fromMs += HOUR_MS) {
     hours.push({ fromMs, toMs: Math.min(fromMs + HOUR_MS, endMs) });
@@ -62,6 +65,11 @@ function dayRange(dayStartMs: number): InboxDayRange {
   return { fromMs: dayStartMs, toMs: endMs, slots, hours };
 }
 
+/**
+ * The working day `nowMs` belongs to (4am to 4am, like the Activity view's Recent
+ * section) split into morning, afternoon, and evening. Boundaries come from local
+ * wall-clock hours, so a daylight-saving change only shortens or stretches a slot.
+ */
 export function resolveInboxDay(nowMs: number): InboxDay {
   const today = dayRange(resolveActivityDayStartMs(nowMs));
   const previousDayStart = new Date(today.fromMs);

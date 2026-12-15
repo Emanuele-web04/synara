@@ -10,6 +10,14 @@ const KNOWN_BUTTONS: ReadonlySet<string> = new Set<DesktopWindowButton>([
   "close",
 ]);
 
+/**
+ * Parse a GNOME `button-layout` value (`left-buttons:right-buttons`, each side comma
+ * separated), as printed by `gsettings get` (wrapped in single quotes) or bare.
+ *
+ * Tokens Synara does not draw (`appmenu`, `menu`, `icon`, `spacer`, ...) are skipped,
+ * and a button listed twice keeps its first position. Returns `null` for anything that
+ * is not exactly one `left:right` pair, so callers keep their default layout.
+ */
 export function parseGnomeButtonLayout(raw: unknown): DesktopWindowButtonLayout | null {
   if (typeof raw !== "string") return null;
   let value = raw.trim();
@@ -37,6 +45,7 @@ export function parseGnomeButtonLayout(raw: unknown): DesktopWindowButtonLayout 
   return { left, right };
 }
 
+/** GNOME (including Ubuntu's `ubuntu:GNOME` and Pop's `pop:GNOME`) owns `button-layout`. */
 export function isGnomeDesktop(env: NodeJS.ProcessEnv): boolean {
   const desktops = env.XDG_CURRENT_DESKTOP;
   if (!desktops) return false;

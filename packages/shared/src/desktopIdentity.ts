@@ -5,6 +5,7 @@ export const SYNARA_DESKTOP_UPDATE_CHANNEL = "synara";
 export const SYNARA_PRODUCTION_BUNDLE_ID = "com.emanueledipietro.synara";
 export const SYNARA_DEVELOPMENT_BUNDLE_ID = `${SYNARA_PRODUCTION_BUNDLE_ID}.dev`;
 export const SYNARA_CANARY_BUNDLE_ID = `${SYNARA_PRODUCTION_BUNDLE_ID}.canary`;
+/** Display/setup identity of the GUI host; this value does not confer native authority. */
 export const SYNARA_DESKTOP_BUNDLE_ID_ENV = "SYNARA_DESKTOP_BUNDLE_ID";
 export const SYNARA_CANARY_DESKTOP_SCHEME = "synara-canary";
 export const SYNARA_CANARY_DESKTOP_ORIGIN = `${SYNARA_CANARY_DESKTOP_SCHEME}://app`;
@@ -47,6 +48,7 @@ export interface SynaraDesktopIdentity {
   readonly entryUrl: string;
   readonly userDataDirectoryName: string;
   readonly defaultHomeDirectoryName: string;
+  /** Hosted account service for this flavor, unless the operator explicitly overrides it. */
   readonly defaultAccountUrl?: string;
   readonly usesScriptedUpdates: boolean;
 }
@@ -78,6 +80,7 @@ export function resolveSynaraDesktopFlavor(input: {
   return input.isDevelopment ? "development" : "production";
 }
 
+/** Packaged identity is fixed when the artifact is staged, before it is signed. */
 export function resolveSynaraDesktopRuntimeFlavor(input: {
   readonly isPackaged: boolean;
   readonly isDevelopment: boolean;

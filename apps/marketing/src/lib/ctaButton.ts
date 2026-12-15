@@ -1,3 +1,12 @@
+// The site's pill call-to-action styling in one place — the filled
+// primary pill and the bordered secondary pill used by the hero,
+// sponsor, privacy, and changelog CTAs.
+// Note: A class helper rather than a wrapper component on purpose. These CTAs
+// are variously a <Link>, an <a target="_blank">, and a <button>, so the
+// call site keeps ownership of the element, href, rel, and aria bits
+// instead of everything routing through a prop passthrough layer.
+// Mirrors the cva convention already used by components/ui/button.tsx.
+
 import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@/lib/utils";
@@ -13,6 +22,7 @@ const ctaButton = cva(
           "border border-[var(--divide)] text-[var(--text-primary)] transition-colors hover:bg-[var(--mock-row)]",
       },
       width: {
+        /** Natural content width — the default for inline CTAs. */
         auto: "",
         fit: "w-fit",
         responsive: "w-full justify-center sm:w-auto",

@@ -10,6 +10,8 @@ import { GatewayToolError, type ToolContext } from "../../../server/src/agentGat
 import type { McpToolCallResult } from "../../../server/src/agentGateway/protocol";
 import { startFocusProbe } from "./focusProbe";
 
+/** Real handlers, frame ownership, manager and native host. The caller is a
+ * controlled provider context, not a paid model turn. Foreground is denied. */
 export async function runGatewayFixture(
   backend: CuaComputerBackend,
   directory: string,
@@ -96,6 +98,8 @@ export async function runGatewayFixture(
     if (block?.type === "image")
       await writeFile(join(directory, name), Buffer.from(block.data, "base64"));
   };
+  // Declared outside the try so a mid-section failure still finishes the
+  // sampler instead of orphaning it and losing the focus evidence.
   let focusProbe: Awaited<ReturnType<typeof startFocusProbe>> = null;
   try {
     await first.loadURL(
@@ -105,6 +109,8 @@ export async function runGatewayFixture(
       `data:text/html,${encodeURIComponent(`<title>${title} B</title><h1>Owned sibling</h1>`)}`,
     );
     sibling.showInactive();
+    // show:true defers ordering under `open -g` and marks the window key
+    // in-process; showInactive() does neither.
     first.showInactive();
     await pause(300);
     const windows = await backend.listWindows();
@@ -117,6 +123,10 @@ export async function runGatewayFixture(
     const target = owned("A")[0]!;
     const other = owned("B")[0]!;
     approveCapture(target.id);
+    // Meter the whole tool-call section: no background click or type may move
+    // the user's frontmost app, key window, or active Space. Baseline is the
+    // settled state here — the sentinel is gone by this point, so whatever is
+    // stably frontmost is the human's context.
     focusProbe = focusProbePath
       ? await startFocusProbe({
           binaryPath: focusProbePath,
@@ -257,6 +267,8 @@ export async function runGatewayFixture(
         : { skipped: "focus-probe binary not present" },
     };
   } catch (error) {
+    // A failed section still drains the sampler so the report keeps whatever
+    // focus evidence exists up to the failure.
     const probeSession = focusProbe;
     focusProbe = null;
     const probeResult = probeSession ? await probeSession.finish().catch(() => null) : null;

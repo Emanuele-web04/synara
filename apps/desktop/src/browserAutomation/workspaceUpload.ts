@@ -216,6 +216,9 @@ const initializeStagingBase = async (userDataRoot: string): Promise<string> => {
   await mkdir(privateRuntimeRoot, { recursive: true, mode: 0o700 });
   await verifyPrivateDirectory(privateRuntimeRoot);
 
+  // A prior process may have crashed while Chromium still held staged paths.
+  // The application is single-instance per userData root, so replacing this
+  // private subtree once per process deterministically removes those leftovers.
   const stagingBase = join(privateRuntimeRoot, STAGING_DIRECTORY_NAME);
   await rm(stagingBase, { recursive: true, force: true });
   await mkdir(stagingBase, { mode: 0o700 });
@@ -325,6 +328,8 @@ const removeRetainedDirectory = (
       }
       return true;
     } catch {
+      // Leave both the entry and its accounting in place so a later lifecycle
+      // cleanup can retry without ever freeing quota for files still on disk.
       return false;
     }
   })();
@@ -465,6 +470,9 @@ const copyVerifiedFile = async (
       uploadError("BrowserUploadFileUnsupported");
     }
 
+    // The descriptor, not the mutable workspace path, is the source of every
+    // byte passed to Chromium. Rechecking the live path catches parent or final
+    // component swaps that happened while the descriptor was being opened.
     const livePath = await realpath(file.path);
     const liveStatus = await stat(livePath);
     if (livePath !== file.path || !hasSameFileIdentity(openedStatus, liveStatus)) {

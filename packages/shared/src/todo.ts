@@ -18,6 +18,7 @@ export function applyTodoPatch(todo: Todo, patch: TodoUpdateInput, updatedAt: st
     ...(patch.threadId !== undefined && patch.threadId !== todo.threadId
       ? { linkedAt: patch.threadId === null ? null : updatedAt }
       : {}),
+    // A new link without its own base turn has none: the old one described another chat.
     ...(patch.delegationBaseTurnId !== undefined
       ? { delegationBaseTurnId: patch.delegationBaseTurnId }
       : patch.threadId !== undefined && patch.threadId !== todo.threadId

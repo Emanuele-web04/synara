@@ -1,6 +1,8 @@
 export type OS = "mac" | "windows" | "linux" | "unknown";
 export type MacArch = "arm64" | "x64";
 
+// Derives the OS from the user-agent/platform strings. Kept pure so it can run on
+// the server (for an initial guess) and the client (for the real detection).
 export function detectOS(userAgent: string, platform: string): OS {
   const fingerprint = `${userAgent} ${platform}`.toLowerCase();
 

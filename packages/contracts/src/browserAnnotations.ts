@@ -15,6 +15,7 @@ export const BROWSER_ANNOTATION_MAX_MARKERS = 32;
 
 export interface BrowserAnnotationDocument {
   token: string;
+  /** Stable one-way identity of the exact live URL, computed by the trusted main process. */
   key: string;
   url: string;
 }
@@ -25,6 +26,7 @@ export interface BrowserAnnotationSource {
 }
 
 export interface BrowserAnnotation {
+  /** Proposed by the guest and validated by the main process before publication. */
   id: string;
   source: BrowserAnnotationSource;
   selector: string;
@@ -79,6 +81,7 @@ export interface BrowserAnnotationCancelInput {
 export interface BrowserAnnotationSyncMarkersInput {
   threadId: ThreadId;
   tabId: string;
+  /** Monotonic renderer-owned full-projection version. Stale projections are ignored. */
   version: number;
   markers: readonly BrowserAnnotationMarker[];
 }

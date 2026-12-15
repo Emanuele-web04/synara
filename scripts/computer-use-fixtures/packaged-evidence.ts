@@ -5,6 +5,8 @@ import {
 } from "../../apps/desktop/src/cuaFixtures/focusProbe.ts";
 import type { ComputerStatusResult, ComputerWindow } from "@synara/contracts";
 
+/** A fresh host deliberately leaves its physical-input listener idle. The
+ * passive probe must be available; real task/oracle checks prove execution. */
 export function assertPassiveComputerReady(
   status: Pick<ComputerStatusResult, "availability" | "health">,
 ): void {
@@ -22,6 +24,7 @@ export interface FixtureState {
   text: string;
 }
 
+/** Resolve, never synthesize, the public opaque ID for this exact native target. */
 export function resolveFixtureComputerWindow(
   windows: readonly ComputerWindow[],
   fixture: FixtureState,
@@ -47,6 +50,7 @@ export interface FixtureReportVerdict {
   measurement: { valid: boolean } | null;
 }
 
+/** Missing trials cannot satisfy universal checks over an empty result list. */
 export function assessFixtureReportCoverage(
   reports: readonly FixtureReportVerdict[],
   expectedCompletedRuns: number,
@@ -110,6 +114,8 @@ export function fixtureUnchanged(before: FixtureState, after: FixtureState): boo
   );
 }
 
+/** Receipt clocks include IPC and runner scheduling; terminal observation also
+ * includes owner RPC polling. These are upper bounds, not OS input timestamps. */
 export function fixtureReceiptTiming(input: {
   dispatchStartedMs: number;
   beforeClicks: number;
@@ -140,6 +146,8 @@ export function fixtureReceiptTiming(input: {
   };
 }
 
+/** Required fields and cadence are gates, not warnings. No activity span is
+ * excluded and a brief focus change still fails. Titles/text stay in memory. */
 export function assessContinuousFocus(
   result: FocusProbeRunResult,
   expected: FocusProbeExpect,
@@ -166,6 +174,8 @@ export function assessContinuousFocus(
     issues.push("focus-required-field-unobserved");
   const maxGap = (times: number[]) =>
     Math.max(...[...times, end].map((time, index) => time - (times[index - 1] ?? start)));
+  // At 50 Hz these allow bounded scheduler variation. The top-window read is
+  // deliberately every fifth tick; all other focus fields are read each tick.
   const sampleGapMs = maxGap(samples.map((sample) => sample.t));
   const topWindowGapMs = maxGap(
     samples.filter((sample) => sample.topWin !== null).map((sample) => sample.t),
@@ -194,6 +204,8 @@ export function assessContinuousFocus(
       changedFields,
       sampleCount,
     })),
+    // Continuous evidence contains numerical ownership only, never the user's
+    // window titles or focused text if they take over during a benchmark.
     samples: samples.map(({ t, pid, keyWin, topWin, space, focusedPid }) => ({
       t,
       pid,

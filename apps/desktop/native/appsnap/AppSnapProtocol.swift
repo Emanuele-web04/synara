@@ -22,11 +22,19 @@ enum AppSnapMode {
         ownerPID: pid_t?,
         socketPath: String
     )
+    /// Long-running listener that reports physical Escape keypresses while the
+    /// parent marks computer control armed. Emits `escape`,
+    /// `escape-monitor-state`, `error`, and `ready`.
     case escapeMonitor
     /// Masked-activation shield host: reads engage/release commands on stdin
     /// and owns the Synara-side overlay panels for their lease's lifetime.
     case shield
+    /// Long-running reader of how loud the Mac's audio output and/or the
+    /// microphone are. Emits `ready`, `audio-level`, and `error`; the parent
+    /// stops it by terminating it. `inputDeviceUID` picks the microphone;
+    /// `nil` follows the Mac's default input.
     case audioLevel(sources: Set<AudioLevelSource>, inputDeviceUID: String?)
+    /// One-shot list of the Mac's audio input devices (`audio-inputs`).
     case listAudioInputs
 }
 
@@ -62,6 +70,7 @@ struct AppSnapOptions {
             return arguments[index]
         }
 
+        // Watch-only flags are invalid in every non-watch mode.
         func rejectWatchArguments(_ message: String) throws {
             guard outputDirectory == nil, excludedBundleIdentifier == nil, !externalTrigger else {
                 throw AppSnapFailure(

@@ -60,6 +60,7 @@ export const encodeDeviceFrame = (frame: DeviceFrame): Uint8Array => {
   }
 };
 
+/** Parses a binary device-frame message without copying its payload. */
 export const decodeDeviceFrame = (bytes: Uint8Array): DeviceFrameDecodeResult => {
   const result = decodeFrameEnvelope(DEVICE_FRAME_CODEC, bytes);
   if (!result.ok) {

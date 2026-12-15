@@ -53,6 +53,7 @@ export const MATE_TEMPLATES: readonly MateTemplate[] = [
   },
 ];
 
+/** The coding crew created in one click: the ones that do not exist yet. */
 export const MATE_CREW = ["Frontend", "Backend", "QA"] as const;
 
 const PALETTE_SHAPES: readonly Exclude<MateMascotShape, "synara">[] = [
@@ -67,6 +68,7 @@ const PALETTE_SHAPES: readonly Exclude<MateMascotShape, "synara">[] = [
   "pill",
 ];
 
+/** The n-th mascot of the palette, cycling shapes and colors independently. */
 export function mascotForIndex(index: number): MateMascot {
   const safe = Math.max(0, Math.floor(index));
   return {
@@ -92,14 +94,17 @@ export const MATE_SCAN_SKIPPED_FOLDERS: ReadonlySet<string> = new Set([
 export interface MateProjectScanInput {
   readonly projectId: ProjectId;
   readonly projectName: string;
+  /** Names of the project's top-level folders (no hidden folders, no build output). */
   readonly topFolders: readonly string[];
   readonly appsFolders: readonly string[];
   readonly hasGitHubWorkflows: boolean;
+  /** Names of the mates that exist, to avoid duplicates. */
   readonly takenNames: readonly string[];
 }
 
 export interface MateProjectScan {
   readonly drafts: readonly MateDraft[];
+  /** The folders the drafts are about; empty when the draft covers the whole project. */
   readonly found: readonly string[];
   readonly message: string;
 }
@@ -122,6 +127,12 @@ function freeName(name: string, projectName: string, taken: readonly string[]): 
   return used(longer) ? name : longer;
 }
 
+/**
+ * What a project's folders suggest as mates (ported from HoloBot `engine/core/src/mates/suggest.rs`).
+ * Deterministic: no model call. Frontend, Backend and Mobile from folder names at the top level
+ * or under `apps/`, CI from `.github/workflows`; at most three. A project with none of these gets
+ * one mate named after it, for the whole project.
+ */
 export function suggestMateDrafts(input: MateProjectScanInput): MateProjectScan {
   const groups: Array<{ name: string; folders: string[] }> = [
     { name: "Frontend", folders: [] },
@@ -219,6 +230,7 @@ function compileGlob(glob: string): RegExp {
   return compiled;
 }
 
+/** True when `path` (repository-relative, `/`-separated) is inside any of `globs`. */
 export function mateScopePathMatches(path: string, globs: readonly string[]): boolean {
   if (globs.length === 0) return true;
   const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -233,6 +245,7 @@ export function mateScopePathMatches(path: string, globs: readonly string[]): bo
   });
 }
 
+/** The changed files a task touched outside its mate's path scope (empty scope: none). */
 export function filesOutsideMateScope(
   files: readonly string[],
   globs: readonly string[],

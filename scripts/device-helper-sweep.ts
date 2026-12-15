@@ -54,7 +54,10 @@ function discoverToolchains(): Toolchain[] {
       const developerDir = join(match[1]!, "Contents/Developer");
       if (existsSync(developerDir)) developerDirs.add(developerDir);
     }
-  } catch {}
+  } catch {
+    // No xcodes CLI, or it failed: the /Applications scan already covers the
+    // standard layout, so this is not worth reporting as an error.
+  }
 
   return [...developerDirs].sort().map((developerDir) => ({
     developerDir,
@@ -82,6 +85,8 @@ function runSmoke(toolchain: Toolchain, probeOnly: boolean): SweepResult {
     cwd: repoRoot,
     encoding: "utf8",
     env: { ...process.env, DEVELOPER_DIR: toolchain.developerDir },
+    // Inherited so a long full run shows progress instead of going silent; the
+    // per-toolchain verdict comes from the exit status rather than the output.
     stdio: ["ignore", "inherit", "inherit"],
     timeout: probeOnly ? 10 * 60_000 : 30 * 60_000,
   });

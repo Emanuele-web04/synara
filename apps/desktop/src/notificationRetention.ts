@@ -1,3 +1,4 @@
+/** Hard ceiling on retained notifications; Windows keeps 20 per app in the notification center. */
 export const MAX_RETAINED_DESKTOP_NOTIFICATIONS = 50;
 
 type NotificationCloseDetails = { readonly reason?: string } | undefined;

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Load ./export (from scripts/export.sh) into the NEW account. The D1 database
+# named in wrangler.toml must be freshly created and empty: the export carries
+# the schema and the applied-migrations table, so do not run migrations first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID to the new account}"

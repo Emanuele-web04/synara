@@ -33,12 +33,15 @@ export const KIND_LABELS: Record<string, string> = {
   update: "Update failure",
 };
 
+/** Short kind word for narrow Type columns ("Update failure" clips). */
 const KIND_SHORT: Record<string, string> = {
   error: "Error",
   crash: "Crash",
   update: "Update",
 };
 
+/** Activity meta word keyed on the event name (the stored `kind` is "beta"
+    for lifecycle rows, which means nothing to a reader). */
 export function activityKindWord(event: string, kind: string): string {
   const words: Record<string, string> = {
     "app.error": "Error",
@@ -76,6 +79,8 @@ export function platformLabel(p: string): string {
   return p === "darwin" ? "macOS" : p === "win32" ? "Windows" : p === "linux" ? "Linux" : p;
 }
 
+/** Shared data fetcher: resolves to data, an error string, or null while
+    loading. Auth errors are handed to the caller's handler, not rendered. */
 export function useApiData<T>(fetcher: () => Promise<T>, deps: unknown[], onAuthError: () => void) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +115,7 @@ export function useApiData<T>(fetcher: () => Promise<T>, deps: unknown[], onAuth
     error,
     busy,
     retry: () => {
+      // Keep the stale data on screen — it dims while the refetch runs.
       setError(null);
       setTick((n) => n + 1);
     },
@@ -145,6 +151,7 @@ export function filtersAreDefault(f: Filters): boolean {
   return f.days === EMPTY_FILTERS.days && !f.version && !f.platform && !f.flavor && !f.kind && !f.q;
 }
 
+/** "Sep 17" — the year is appended only when the range crosses a boundary. */
 export function dayLabel(day: string, showYear = false): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
     month: "short",
@@ -174,6 +181,8 @@ export function FilterBar({
   right?: ReactNode;
 }) {
   const { versions, platforms, flavors } = useFilterOptions(onAuthError);
+  // Controlled search: commits 300ms after the last keystroke via replaceState,
+  // and resyncs when Back/Forward or a link changes filters.q.
   const [searchValue, setSearchValue] = useState(filters.q);
   useEffect(() => setSearchValue(filters.q), [filters.q]);
   const [commitSearch] = useState(() =>
@@ -333,6 +342,8 @@ export function Stat({
   );
 }
 
+/** Delta phrasing: "Up 12% from the previous 30 days", "None in the
+    previous 30 days". `worse` when movement runs against upIsGood. */
 export function deltaDetail(
   current: number,
   previous: number | null,
@@ -369,6 +380,7 @@ export function deltaDetail(
   return { delta: `${dir} ${amount}`, suffix, worse };
 }
 
+/** Renders a deltaDetail result: only the Up/Down/None phrase carries color. */
 export function DeltaText({ d }: { d: { delta: string; suffix: string; worse: boolean } }) {
   return (
     <>
@@ -377,6 +389,8 @@ export function DeltaText({ d }: { d: { delta: string; suffix: string; worse: bo
   );
 }
 
+/** 80x24 sparkline, 1.25px currentColor stroke, no fill; dot for one point.
+    `scaleMax` shares one scale across a column of rows. */
 export function Sparkline({
   values,
   width = 80,
@@ -428,6 +442,7 @@ export function Sparkline({
   );
 }
 
+/** Quiet skeleton blocks matching the page's geometry; no shimmer. */
 export function Loading({ variant = "page" }: { variant?: "page" | "list" }) {
   if (variant === "list") {
     return (
@@ -498,6 +513,8 @@ export function CodeBlock({ text }: { text: string }) {
   );
 }
 
+/** Same thresholds as worker.ts releaseHealth — the releases endpoint does
+    not carry a health field, so rows compute it client-side. */
 export function healthFor(
   crashFreePct: number | null,
   installs: number,
@@ -528,6 +545,7 @@ export function StatusWord({ issue }: { issue: Issue }) {
   return word ? <span className="status-word">{word}</span> : null;
 }
 
+/** Horizontal scroller with a right-edge fade while more content exists. */
 export function TableWrap({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [fading, setFading] = useState(false);
@@ -567,6 +585,7 @@ export function IssueTable({
   showStatus?: boolean;
   caption: string;
 }) {
+  // One sparkline scale per column: the column max, not a per-row max.
   const trendMax = Math.max(1, ...issues.flatMap((issue) => issue.trend));
   return (
     <TableWrap>
@@ -608,6 +627,8 @@ export function IssueTable({
           {issues.map((issue) => (
             <tr key={issue.key} className="clickable">
               <td className="issue-title-cell">
+                {/* Stretched link: covers the whole row so keyboard focus and
+                    clicks both reach the issue detail. */}
                 <a
                   className="issue-title-link"
                   href={routeHash({ view: "issue", key: issue.key }, filters)}

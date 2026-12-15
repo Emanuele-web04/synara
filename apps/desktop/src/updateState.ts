@@ -1,3 +1,4 @@
+// Owns updater admission and progress policy; package lanes must never replace one another.
 import type { DesktopUpdateState } from "@synara/contracts";
 import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 
@@ -112,6 +113,8 @@ export function isUpdateVersionNewer(currentVersion: string, candidateVersion: s
   if (candidate.minor !== current.minor) return candidate.minor > current.minor;
   if (candidate.patch !== current.patch) return candidate.patch > current.patch;
 
+  // Both prereleases of the same core: compare semver identifiers so a
+  // prerelease train can advance within one base version (remote.2 > remote.1).
   if (current.prerelease !== null && candidate.prerelease !== null) {
     const candidateParts = candidate.prerelease.split(".");
     const currentParts = current.prerelease.split(".");

@@ -1,3 +1,8 @@
+// Per-connection unary RPC classes and their concurrency budgets.
+// Why: The server admits at most this many unary requests per class and
+// connection and rejects the rest; the web transport queues against the same
+// budgets so it never sends a request the server would reject.
+
 import { ORCHESTRATION_WS_METHODS, WS_METHODS, WsRpcError } from "@synara/contracts";
 
 export type WsRequestClass = "control" | "standard" | "expensive-read";

@@ -67,6 +67,10 @@ export function invalidMigrationStartupRecoveryChoices(input: {
   return choices;
 }
 
+/**
+ * Which recovery action failed, so the prompt can say what actually went wrong
+ * instead of blaming the restore for an update that could not be installed.
+ */
 export interface DesktopMigrationRecoveryFailure {
   readonly attempt: "restore" | "update";
   readonly message: string;
@@ -89,6 +93,12 @@ export async function recoverDesktopMigrationIfRequired(input: {
     readonly previousFailure: DesktopMigrationRecoveryFailure | null;
   }) => Promise<DesktopMigrationRecoveryDecision>;
   readonly restore: () => Promise<unknown>;
+  /**
+   * Repairs the install rather than the database: when a newer build already
+   * carries the fix, updating in place is the only option here that needs
+   * nothing from the user afterwards. Resolves to a failure message to show in
+   * the next prompt, or to null once the updater owns the quit.
+   */
   readonly installUpdate: () => Promise<string | null>;
   /**
    * Escape hatch for a database this build cannot repair. The blocked user has
@@ -263,6 +273,8 @@ export async function restoreDesktopMigrationBackup(input: {
     },
   );
 
+  // Exit zero is not sufficient: the server-owned command must have cleared
+  // the durable marker before desktop startup is allowed to continue.
   const restoreVerified = input.verifyRestore
     ? input.verifyRestore()
     : !hasPendingDesktopMigrationRecovery(input.paths);

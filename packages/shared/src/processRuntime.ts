@@ -28,6 +28,7 @@ export { didProcessFailToSpawn } from "./processSpawnOutcome.ts";
 type ProcessPlanningOptions = Pick<ProcessLaunchInput, "platform" | "requireExecutable">;
 
 type ProcessGroupOptions = {
+  /** Own a POSIX process group while keeping Windows launches attached for tree control. */
   readonly ownProcessGroup?: boolean;
   readonly lowerPriority?: boolean;
 };
@@ -99,6 +100,7 @@ function runtimeOptions<T extends ProcessPlanningOptions & ProcessGroupOptions>(
   return nodeOptions;
 }
 
+/** Spawn a process without exposing platform-specific Node flags to callers. */
 export function spawnProcess(
   command: string,
   args: ReadonlyArray<string>,
@@ -118,6 +120,7 @@ export function spawnProcess(
   return spawnPlannedProcess(plan, options);
 }
 
+/** Spawn an already planned command. Used by infrastructure that logs the plan first. */
 export function spawnPlannedProcess(
   plan: ProcessLaunchPlan,
   options?: RuntimeSpawnOptions & { readonly stdio?: PipeStdio },
@@ -152,6 +155,7 @@ export function spawnPlannedProcess(
   return trackProcessSpawn(child);
 }
 
+/** Synchronous counterpart used by bounded discovery and compatibility probes. */
 export function spawnProcessSync(
   command: string,
   args: ReadonlyArray<string>,
@@ -176,6 +180,10 @@ export function spawnProcessSync(
   }) as SpawnSyncReturns<string> | SpawnSyncReturns<Buffer>;
 }
 
+/**
+ * Runs an explicitly configured shell snippet while keeping host shell and
+ * window policy inside the shared process boundary.
+ */
 export function execShellCommandSync(
   command: string,
   options: RuntimeExecShellSyncOptions,
@@ -213,7 +221,9 @@ function signalWindowsProcessTree(rootPid: number): void {
       { encoding: "utf8" },
       () => undefined,
     );
-  } catch {}
+  } catch {
+    // A tree that is already gone needs no second signal.
+  }
 }
 
 /**
@@ -235,6 +245,7 @@ export function signalOwnedChildProcess(
   child.kill(signal);
 }
 
+/** Callback-compatible execFile for SDK hooks that require that interface. */
 export function execProcessFile(
   command: string,
   args: ReadonlyArray<string>,

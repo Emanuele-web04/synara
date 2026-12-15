@@ -9,6 +9,7 @@ import {
   type BrowserVaultSnapshot,
 } from "@synara/contracts";
 import type { CredentialVault } from "betterwright";
+// Narrow vault subpath avoids evaluating the full betterwright runtime during desktop startup.
 import { createLocalCredentialVault, type LocalCredentialVault } from "betterwright/vault";
 import { Schema } from "effect";
 import { VaultKeyProtection, type VaultKeyStore } from "./vaultKeyProtection";
@@ -28,6 +29,7 @@ interface PageOrigin {
   isDestroyed(): boolean;
 }
 
+/** Owner metadata stays in desktop IPC; only the scoped adapter reaches a worker. */
 export class BrowserVault {
   private readonly vault: LocalCredentialVault;
   private readonly ready: Promise<void>;

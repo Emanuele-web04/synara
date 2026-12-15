@@ -1,3 +1,5 @@
+// Anonymous daily host counters reuse usage_turns; short-lived receipts admit updates once.
+// New rows contain a fixed placeholder instead of installation/account/device identifiers.
 import { PROVIDER_DISPLAY_NAMES, type ProviderKind } from "@synara/contracts";
 import { HOST_USAGE_RETENTION_DAYS, type HostUsageWindow } from "@synara/contracts/hostUsage";
 import { HOST_USAGE_DAY_MS } from "@synara/shared/hostUsage";
@@ -6,6 +8,7 @@ import { USAGE_TURN_CATEGORIES_SQL } from "./usagePrivacySql";
 export async function storeHostUsage(db: D1Database, window: HostUsageWindow, receivedAt: string) {
   const attemptId = crypto.randomUUID(),
     day = window.windowStart.slice(0, 10);
+  // Aggregates retain only the bucket boundary; precise arrival stays on short-lived receipts.
   const aggregateAt = window.windowEnd;
   const statements = [
     db

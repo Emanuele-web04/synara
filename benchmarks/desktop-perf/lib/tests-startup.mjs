@@ -1,3 +1,4 @@
+// Startup: spawn of the Electron process -> first paint, sidebar, transcript, typing.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { LAST_ROUTE_THREAD } from "./builds.mjs";
@@ -94,6 +95,7 @@ async function measureReady(session, startedAt, expectTranscript, timeoutMs, mar
       await typeCharacter(session, sentinel[1]);
       continue;
     }
+    // A restored draft might already contain the sentinel. Verify the actual insertion.
     const text = state.composerText;
     const inserted =
       before !== undefined &&

@@ -81,6 +81,9 @@ export function resolveCanaryRef(input: ParsedCanaryArgs, trackedRef: string | n
 }
 
 export function canaryCloneArgs(originUrl: string, source: string): ReadonlyArray<string> {
+  // The cleanliness guard runs immediately after cloning. A --no-checkout clone
+  // reports every tracked file as deleted, so it is indistinguishable from a
+  // user-modified managed checkout at that point.
   return ["clone", "--", originUrl, source];
 }
 
@@ -175,6 +178,12 @@ function escapeExtendedRegex(value: string): string {
   return value.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&");
 }
 
+/**
+ * On macOS the launcher opens the app through LaunchServices, which parents it
+ * to launchd in its own process group, so signalling the launcher's group leaves
+ * Canary and its backend running. This matches the app's main process by its
+ * executable and entry point inside the managed checkout.
+ */
 export function canaryAppCommandPattern(source: string): string {
   const desktop = Path.join(source, "apps/desktop");
   const runtime = escapeExtendedRegex(Path.join(desktop, ".electron-runtime"));
@@ -259,6 +268,12 @@ const CURL_HTTPS_ARGS = [
   "--tlsv1.2",
 ] as const;
 
+/**
+ * A Rust toolchain owned by Canary, beside its managed source. Canary builds
+ * the Computer driver from source, so it brings its own pinned compiler rather
+ * than asking for one: nothing is added to the shell profile or to a Rust the
+ * user already has, and deleting this directory removes it entirely.
+ */
 function canaryRustEnvironment(paths: CanaryPaths): NodeJS.ProcessEnv {
   const rustDirectory = Path.join(Path.dirname(paths.source), "rust");
   const cargoHome = Path.join(rustDirectory, "cargo");
@@ -279,6 +294,8 @@ function ensureCanaryRustToolchain(rustVersion: string, env: NodeJS.ProcessEnv):
   const cargoBin = Path.join(String(env.CARGO_HOME), "bin");
   if (!FS.existsSync(Path.join(cargoBin, "rustup"))) {
     const target = process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
+    // rustup-init is a multicall binary that dispatches on its own file name,
+    // so it must keep that exact name; isolate it in a private directory.
     const installerDirectory = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-canary-rustup-"));
     const installer = Path.join(installerDirectory, "rustup-init");
     try {
@@ -311,6 +328,12 @@ function ensureCanaryRustToolchain(rustVersion: string, env: NodeJS.ProcessEnv):
   run("rustup", ["default", rustVersion], OS.tmpdir(), env);
 }
 
+/**
+ * The Computer driver is a gitignored build artifact, so a fresh checkout has
+ * none and Computer use fails at its first action. Stage the pinned driver when
+ * it is missing or predates the pinned release, compiling it with Canary's own
+ * toolchain. A failure leaves a working Canary, only without Computer use.
+ */
 function provisionComputerDriver(paths: CanaryPaths): void {
   if (process.platform !== "darwin") return;
   const driverDirectory = Path.join(paths.source, "apps/desktop/resources/cua-driver");

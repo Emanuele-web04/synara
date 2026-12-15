@@ -1,3 +1,6 @@
+// Reduces assistant Markdown to one line of readable plain text and caps it, so
+// notification bodies and thread list previews never show Markdown syntax.
+
 const PROTECTED_CODE_START = "";
 const PROTECTED_CODE_END = "";
 
@@ -64,6 +67,8 @@ function protectMarkdownFencedBlocks(text: string, protect: (content: string) =>
     const info = openingMatch[4] ?? "";
     const fenceCharacter = fence[0];
 
+    // Backticks are not valid inside a backtick fence's info string. Treat
+    // such a line as prose so same-line multi-backtick code remains inline.
     if (fenceCharacter === "`" && info.includes("`")) {
       continue;
     }
@@ -341,10 +346,20 @@ function stripMarkdownLinks(text: string, referenceLabels: ReadonlySet<string>):
   return result;
 }
 
+/**
+ * Rich assistant output as one line of readable text: code and escapes stay literal while their
+ * markup goes, links keep their label, images drop out, list items become " · " separators, and
+ * every run of whitespace (newlines included) collapses to one space. Returns "" when nothing
+ * readable is left.
+ */
 export function markdownToPlainText(markdown: string): string {
   return plainTextResolvingReferences(markdown, null);
 }
 
+/**
+ * markdownToPlainText, with reference links and images resolved against `referenceLabels` (the
+ * labels a whole message defines) when they are given, else against `markdown`'s own definitions.
+ */
 function plainTextResolvingReferences(
   markdown: string,
   referenceLabels: ReadonlySet<string> | null,
@@ -375,6 +390,8 @@ function plainTextResolvingReferences(
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+// Grapheme boundaries are found only in this many code units before the cut, which covers
+// any real cluster (long emoji ZWJ sequences included) without segmenting the whole text.
 const GRAPHEME_CUT_WINDOW = 64;
 
 /**
@@ -387,6 +404,7 @@ export function truncatePlainText(text: string, maxLength: number): string {
   }
   const budget = maxLength - 1;
   const windowStart = Math.max(0, budget - GRAPHEME_CUT_WINDOW);
+  // One code point past the budget decides whether a boundary falls exactly on it.
   const window = text.slice(windowStart, budget + 2);
   let end = windowStart;
   for (const { index } of graphemeSegmenter.segment(window)) {
@@ -400,10 +418,19 @@ export function truncatePlainText(text: string, maxLength: number): string {
 }
 
 const FENCE_LINE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+// Lines that carry no prose of their own: thematic breaks, setext underlines, table rows,
+// reference definitions and HTML comments.
 const NON_PROSE_LINE =
   /^[ \t]{0,3}(?:(?:[-*_][ \t]*){3,}|=+[ \t]*|\|.*|\[[^\]]+\]:[ \t]*\S.*|<!--.*)$/;
 
+/**
+ * The first line of prose in `markdown` as plain text: code blocks, rules and tables are
+ * skipped, and a list item loses its bullet. Reference links and images resolve against the
+ * whole message's definitions, so a line holding only an image is skipped too. Empty when the
+ * message has no prose line.
+ */
 export function markdownFirstLine(markdown: string): string {
+  // Definitions inside code are not definitions, so they are read with the code protected.
   const referenceLabels = collectMarkdownReferenceLabels(
     protectMarkdownCode(markdown).protectedText,
   );
@@ -427,6 +454,11 @@ export function markdownFirstLine(markdown: string): string {
 
 const SENTENCE_END = /[.!?。！？](?=\s)/g;
 
+/**
+ * Caps `text` at `maxLength` where it reads well: after the last whole sentence that keeps at
+ * least half the room, else at the last word boundary past 60% of it (ending in "…"), else at
+ * a grapheme boundary.
+ */
 export function truncatePlainTextAtWord(text: string, maxLength: number): string {
   if (text.length <= maxLength) {
     return text;

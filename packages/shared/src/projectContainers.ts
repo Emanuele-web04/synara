@@ -10,6 +10,7 @@ export interface ProjectContainerWorkspacePaths {
   readonly chatWorkspaceRoot?: string | null | undefined;
 }
 
+/** The chat container root falls back to the home directory when no dedicated root is set. */
 export function resolveChatContainerWorkspaceRoot(
   paths: ProjectContainerWorkspacePaths,
 ): string | null {

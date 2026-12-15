@@ -89,6 +89,7 @@ async function boot({ profileDir, extraEnv = {}, settleSeconds = 0 }) {
   }
   await sleep(300);
   if (settleSeconds > 0) {
+    // Memory of the backend alone, with no window connected to it.
     await sleep(settleSeconds * 1000);
     marks.footprintMbNoClient =
       Math.round((footprintMb([child.pid]).get(child.pid) ?? 0) * 10) / 10;

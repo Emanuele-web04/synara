@@ -53,6 +53,7 @@ if (command === "key") {
   try {
     const compiled = join(work, "compiled");
     mkdirSync(compiled);
+    // The .icon folder must be named Synara to match CFBundleIconName.
     execFileSync(
       "xcrun",
       macIconActoolArguments(

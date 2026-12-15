@@ -30,6 +30,7 @@ export class PackagedAppInstallationError extends Error {
   }
 }
 
+/** Both paths must be canonical: another copy's registration cannot prove this app's identity. */
 export function assertPackagedAppInstallation(bundle: string, registeredBundle: string | null) {
   const temporaryRoots = ["/private/tmp", "/tmp", "/private/var/folders", "/var/folders"];
   if (temporaryRoots.some((root) => bundle === root || bundle.startsWith(`${root}/`)))
@@ -65,6 +66,8 @@ export async function artifactIdentity(bundle: string) {
   ).trim();
   if (bundleId !== SYNARA_CUA_BUNDLE_ID)
     throw new Error("The runner requires an explicitly isolated Synara Cua application bundle.");
+  // Registration exit status alone does not prove TCC can find the application.
+  // This read-only check happens before either runner launches or creates a home.
   const registeredBundle = await registeredApplicationPath(bundleId);
   assertPackagedAppInstallation(bundle, registeredBundle);
   const driver = join(bundle, "Contents/Resources/cua-driver");

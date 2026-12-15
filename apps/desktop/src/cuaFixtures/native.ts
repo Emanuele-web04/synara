@@ -20,6 +20,8 @@ interface FixtureState {
   text: string;
 }
 
+/** The child reports its own controls. Native input is admitted only after
+ * its PID, exact title and WindowServer id agree with that independent state. */
 export async function runNativeFixture(
   backend: CuaComputerBackend,
   directory: string,

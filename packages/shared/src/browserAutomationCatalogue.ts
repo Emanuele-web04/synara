@@ -401,6 +401,7 @@ export function compactToolInputSchema(value: unknown): unknown {
     .filter(([key]) => !TOOL_INPUT_DOCUMENTATION_KEYS.has(key))
     .map(([key, child]) => [
       key,
+      // Keys under `properties` are parameter names, not schema keywords.
       ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"].includes(
         key,
       ) && isJsonObject(child)

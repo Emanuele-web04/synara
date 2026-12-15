@@ -1,3 +1,4 @@
+// Resume a retained packaging stage without rebuilding or re-signing the app.
 import { finalizeSignedMacDmg } from "./lib/mac-dmg-finalize.ts";
 import { finalizeMacUpdateZip } from "./lib/mac-update-zip-finalize.ts";
 const stageDistDir = process.argv[2];

@@ -1,3 +1,5 @@
+// The Actions cache is only a transport. The key binds the build environment;
+// provisioning still checks every executable and Linux sidecar on import.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, appendFileSync } from "node:fs";
@@ -44,6 +46,8 @@ export function collectCuaFileFingerprints(root, platform = process.platform) {
 }
 
 export function collectCuaCacheInputs(root, env = process.env) {
+  // Compiler paths/wrappers may change bytes at an unchanged path. The release
+  // cache supports the selected runner toolchain, not arbitrary wrappers.
   for (const key of Object.keys(env)) {
     if (
       /^(RUSTC($|_)|RUSTDOC$|CC($|_)|CXX($|_)|AR($|_)|CARGO_BUILD_(RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER)$|CARGO_TARGET_.*_LINKER$)/.test(

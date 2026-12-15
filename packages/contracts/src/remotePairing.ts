@@ -62,6 +62,7 @@ export const SshHostAlias = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
 );
 
+/** A config alias, hostname or explicit OpenSSH user@host destination (no options or URI). */
 export const SshHostTarget = Schema.Union([
   SshHostAlias,
   Schema.String.check(
@@ -78,6 +79,7 @@ export const SshHostEntry = Schema.Struct({
 });
 export type SshHostEntry = typeof SshHostEntry.Type;
 
+/** Why an SSH host is not ready for setup. Each reason maps to one fix the user can apply. */
 export const SshProbeProblem = Schema.Literals([
   "host-key-unknown",
   "host-key-changed",
@@ -133,6 +135,7 @@ export const RemoteAccessRequest = Schema.Union([
     deviceJkt: boundedTrimmedNonEmptyString(128),
   }),
   Schema.Struct({ operation: Schema.Literal("cancel-invitation"), inviteId: Schema.String }),
+  /** Owner switch: off refuses new and existing remote sessions without forgetting devices. */
   Schema.Struct({ operation: Schema.Literal("set-allow-connections"), enabled: Schema.Boolean }),
   Schema.Struct({
     operation: Schema.Literal("revoke-device"),
@@ -161,6 +164,7 @@ export const RemoteAccessResult = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("ssh-runtime-progress"),
+    /** Absent when no copy is running for this host. */
     phase: Schema.optional(Schema.Literals(["download", "copy"])),
     doneBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     totalBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -169,11 +173,14 @@ export const RemoteAccessResult = Schema.Union([
     kind: Schema.Literal("ssh-probe"),
     /** Set when the host cannot be set up yet. */
     problem: Schema.optional(SshProbeProblem),
+    /** Requirements missing on the host, for `missing-tools`. */
     missing: Schema.optional(Schema.Array(boundedTrimmedNonEmptyString(64))),
     system: Schema.optional(boundedTrimmedNonEmptyString(64)),
     arch: Schema.optional(boundedTrimmedNonEmptyString(64)),
     osName: Schema.optional(boundedTrimmedNonEmptyString(128)),
+    /** `getconf GNU_LIBC_VERSION`, e.g. "glibc 2.36". Absent on musl hosts. */
     libc: Schema.optional(boundedTrimmedNonEmptyString(64)),
+    /** Whether this desktop's runtime version is already copied to the SSH user's home. */
     installed: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
@@ -192,6 +199,7 @@ export const RemoteAccessResult = Schema.Union([
     label: Schema.String,
     rootFingerprint: Schema.String,
     expiresAt: IsoDateTime,
+    /** Key that actually redeemed the code, even if another window changed device identity. */
     deviceJkt: Schema.optional(boundedTrimmedNonEmptyString(128)),
   }),
   Schema.Struct({
@@ -216,6 +224,7 @@ export const RemoteAccessResult = Schema.Union([
     rootFingerprint: Schema.optional(Schema.String),
     rootExpiresAt: Schema.NullOr(IsoDateTime),
     rootNeedsRepair: Schema.Boolean,
+    /** Absent on hosts that predate the owner switch. */
     allowConnections: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({

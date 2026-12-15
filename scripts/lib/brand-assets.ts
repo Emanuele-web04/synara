@@ -7,6 +7,7 @@ export const BRAND_ASSET_PATHS = {
   // ships the dark artwork here; the light source is kept in Synara-Light.icon.
   productionMacIconComposer: "assets/prod/Synara.icon",
   productionMacLegacyIconPng: "assets/prod/black-macos-legacy-1024.png",
+  // Dark ICNS bundle icon: what Finder, Notification Center and macOS before 26 show.
   productionMacBundleLegacyIconPng: "assets/prod/dark-macos-legacy-1024.png",
   productionLinuxIconPng: "assets/prod/black-universal-1024.png",
   productionWindowsIconIco: "assets/prod/synara-black-windows.ico",

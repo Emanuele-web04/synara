@@ -93,6 +93,10 @@ describe("ComputerAvailability permission-required", () => {
 
 describe("ComputerSetupRequiredPayload", () => {
   it("accepts a payload with no signature, and refuses an unknown one", () => {
+    // Backends with no permission model report none, and the card simply says
+    // nothing about stale grants — but "notarized" is a value nothing produces,
+    // and reading it as ad-hoc would put a Terminal command in front of a
+    // release user.
     const decodes = (input: unknown): boolean => {
       try {
         Schema.decodeUnknownSync(ComputerSetupRequiredPayload as never)(input);

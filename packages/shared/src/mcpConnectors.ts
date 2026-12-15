@@ -257,6 +257,7 @@ export function normalizeMcpConnectorUrl(raw: string): McpConnectorUrlResult {
   return { ok: true, url: parsed.href };
 }
 
+/** A readable default name for a custom server: its host without `mcp.`/`api.`/`www.`. */
 export function defaultMcpConnectorName(url: string): string {
   const host = new URL(url).hostname.replace(/^(?:mcp|api|www)\./u, "");
   return host.slice(0, MCP_CONNECTOR_MAX_NAME_LENGTH);
@@ -278,6 +279,7 @@ export function mcpConnectorSlug(name: string): string {
   return slug.slice(0, MAX_SLUG_LENGTH).replace(/_+$/u, "");
 }
 
+/** The MCP server name providers see, e.g. `supabase_connector`. */
 export function mcpConnectorServerName(slug: string): string {
   return `${slug}${MCP_CONNECTOR_SERVER_NAME_SUFFIX}`;
 }
@@ -292,12 +294,18 @@ export function isMcpConnectorMentionPath(path: string): boolean {
   return path.startsWith(MCP_CONNECTOR_MENTION_PATH_PREFIX);
 }
 
+/** The provider-facing server name, or null for anything that is not a valid one. */
 export function serverNameFromMcpConnectorMentionPath(path: string): string | null {
   if (!isMcpConnectorMentionPath(path)) return null;
   const serverName = path.slice(MCP_CONNECTOR_MENTION_PATH_PREFIX.length);
   return /^[a-z][a-z0-9_]*$/u.test(serverName) ? serverName : null;
 }
 
+/**
+ * Providers whose sessions receive connector servers. ACP agents (including
+ * Antigravity's `agy acp`) negotiate HTTP or use Synara's stdio proxy; Pi and
+ * Devin receive none.
+ */
 export const MCP_CONNECTOR_PROVIDER_IDS = [
   "claudeAgent",
   "codex",

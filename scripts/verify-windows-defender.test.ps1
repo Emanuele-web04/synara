@@ -1,5 +1,7 @@
 param([string]$GuardPath = "$PSScriptRoot/verify-windows-defender.ps1")
 
+# Contract tests only: Defender commands and native scans are mocked. This never
+# changes host protection and does not qualify an installer against real Defender.
 $ErrorActionPreference = 'Stop'
 $GuardPath = (Resolve-Path -LiteralPath $GuardPath).Path
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ('synara-defender-test-' + [guid]::NewGuid())
@@ -147,11 +149,14 @@ throw 'Unexpected scanner command.'
                         'first-sight-disabled' { $state.preferences.DisableBlockAtFirstSeen = $true }
                     }
                 }
+                # Substitute only the native scanner boundary; run the real guard
+                # and its file hashing, evidence writes, and qualification checks.
                 function Join-Path($Path, $ChildPath) {
                     if ($ChildPath -eq 'MpCmdRun.exe') { return $mockScanner }
                     Microsoft.PowerShell.Management\Join-Path @PSBoundParameters
                 }
                 if ($case.fault -eq 'update-error-evidence') {
+                    # A real filesystem failure, not a mocked diagnostic command.
                     New-Item -ItemType Directory -Path "$evidence/update-default-attempt-1-error.txt" -Force | Out-Null
                 }
                 $caught = $null

@@ -30,6 +30,11 @@ const throwingProbe: TransportProbe = (candidate) => {
   return Promise.reject(new Error("dns"));
 };
 
+/**
+ * A virtual clock: probes resolve at declared millisecond marks and timers fire
+ * at theirs, so preference-vs-latency behavior is exact and the suite never
+ * waits on a real timer.
+ */
 function createClock() {
   interface Task {
     readonly at: number;
@@ -67,6 +72,10 @@ function createClock() {
   return { at, schedule, run, elapsed: () => now };
 }
 
+/**
+ * Builds a probe from a per-kind script and records what actually ran, which is
+ * how "did the race short-circuit" is asserted without inspecting internals.
+ */
 function scriptedProbe(
   clock: ReturnType<typeof createClock>,
   script: Partial<Record<TransportCandidate["kind"], { after: number; reachable: boolean }>>,
@@ -159,6 +168,7 @@ describe("raceTransports short-circuiting", () => {
     expect(result.outcome === "reachable" && result.candidate.kind).toBe("loopback");
     expect(clock.elapsed()).toBe(50);
     expect(clock.elapsed()).toBeLessThan(DEFAULT_RACE_DEADLINE_MS);
+    // The losers are cancelled rather than left holding sockets.
     expect(aborted).toContain("lan");
     expect(aborted).toContain("relay");
     expect(result.attempts.map((attempt) => attempt.status)).toEqual([
@@ -202,6 +212,8 @@ describe("raceTransports short-circuiting", () => {
 describe("raceTransports timeouts", () => {
   it("isolates one hanging candidate behind the per-probe timeout", async () => {
     const clock = createClock();
+    // Loopback hangs (no script entry). The relay must still win, at the probe
+    // timeout rather than the race deadline.
     const { probe, aborted } = scriptedProbe(clock, {
       relay: { after: 100, reachable: true },
     });

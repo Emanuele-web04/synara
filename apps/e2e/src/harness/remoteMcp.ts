@@ -5,6 +5,7 @@ import path from "node:path";
 import { expect } from "vitest";
 import { workspaceRpc } from "./rpc";
 
+/** A real provider-scoped MCP request crosses a real paired channel into the other built server. */
 export async function verifyRemoteMcp(input: {
   controller: { origin: string; baseDir: string };
   host: { origin: string; baseDir: string };

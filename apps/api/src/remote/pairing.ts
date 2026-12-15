@@ -64,6 +64,7 @@ export function createPairingRendezvous(db: NodePgDatabase<typeof schema>, apiIs
               current.ownerOrgId !== host.ownerOrgId
             )
               throw invalid("host_identity_changed");
+            // Explicit renewal cancels the previous rendezvous. Local owner approval remains required.
             await tx
               .update(codes)
               .set({ cancelledAt: new Date(), bundle: null })
@@ -120,6 +121,7 @@ export function createPairingRendezvous(db: NodePgDatabase<typeof schema>, apiIs
       deviceJkt: string,
       proof: string,
     ) {
+      // Device -> host -> invitation lock order matches grants/revocation and prevents double redemption.
       return db.transaction(async (tx) => {
         const [device] = await tx
           .select()

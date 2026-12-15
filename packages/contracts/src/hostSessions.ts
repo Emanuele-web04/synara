@@ -14,6 +14,7 @@ export const HostSessionTransport = Schema.Literals([
 ]);
 export type HostSessionTransport = typeof HostSessionTransport.Type;
 
+/** A safe projection of a live session: no socket or close handle crosses RPC. */
 export const HostSession = Schema.Struct({
   id: TrimmedNonEmptyString,
   userId: TrimmedNonEmptyString,

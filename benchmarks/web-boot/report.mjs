@@ -1,3 +1,8 @@
+// One Markdown table per measurement run, in the order of the targets in RESULTS.md:
+// median (min–max) per variant, with sample counts.
+//
+//   node benchmarks/web-boot/report.mjs --paint1 <json> --paint4 <json> --net <json> \
+//     [--slow <json>] [--dist name=<dist> ...]
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";

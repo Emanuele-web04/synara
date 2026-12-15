@@ -48,6 +48,8 @@ const CAPTURE_WINDOW_TIMEOUT_MS = 20_000;
 const PERMISSION_COMMAND_TIMEOUT_MS = 10_000;
 const GUIDE_GRANT_WATCH_MAX_MS = 10 * 60 * 1000;
 const MAX_MACOS_WINDOW_ID = 0xffff_ffff;
+// Late helper answers to timed-out or interrupted picker requests are dropped
+// instead of being consumed as unsolicited hotkey captures.
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 type AppSnapHelperProcess = ChildProcess.ChildProcessByStdio<Writable | null, Readable, Readable>;
@@ -90,6 +92,7 @@ export type AppSnapHelperMessage =
       kind: "keyboard" | "pointer";
       pid?: number;
       windowId?: number;
+      /** Bounded origin metadata only; no keycode, text, coordinates or flags. */
       eventType?: number;
       sourcePid?: number;
       sourceStateId?: number;
@@ -497,6 +500,8 @@ const APP_SNAP_PERMISSION_KIND_GUIDE_PANES: Record<
   screenRecording: "screen-recording",
 };
 
+// Setup sessions walk panes in this order; the queue build sorts and dedupes
+// into it so callers can pass kinds in any order without respawning a pane.
 const APP_SNAP_PERMISSION_SETUP_ORDER: readonly DesktopAppSnapPermissionKind[] = [
   "accessibility",
   "inputMonitoring",
@@ -712,6 +717,11 @@ export class DesktopAppSnapManager {
     }
   }
 
+  /**
+   * Adopts any well-formed shortcut, even one the availability probe rejects:
+   * a persisted chord that another app grabbed since last launch must surface
+   * as an error state from reconciliation, not silently keep the old chord.
+   */
   async setShortcut(shortcut: unknown): Promise<DesktopAppSnapShortcutUpdateResult> {
     const availability = this.checkShortcut(shortcut);
     if (
@@ -871,6 +881,11 @@ export class DesktopAppSnapManager {
     this.#spawnPermissionGuide(pane);
   }
 
+  /**
+   * Ends a setup session. A successful drain closes the System Settings the
+   * session opened; every other ending (dismissal, timeout, renderer takeover,
+   * spawn failure) leaves Settings alone.
+   */
   #finishGuideSession(success: boolean): void {
     this.#guideSessionGeneration += 1;
     const shouldCloseSettings = success && this.#guideSessionOpenedSettings;
@@ -929,6 +944,8 @@ export class DesktopAppSnapManager {
       child.once("exit", () => {
         this.#stopGuideGrantWatch(child);
       });
+      // An exiting helper can still have a final structured setup error in
+      // stdout. Drain it before disposing the reader or advancing the guide.
       child.once("close", () => {
         if (this.#guideProcess !== child) return;
         this.#guideProcess = null;
@@ -937,12 +954,15 @@ export class DesktopAppSnapManager {
         this.#guideOutputLines?.close();
         this.#guideOutputLines = null;
         const finalState = this.#lastGuideState;
+        // Crash or external kill: report closed so the renderer guide stays honest.
         if (finalState !== "closed" && finalState !== "granted") {
           this.#lastGuideState = "closed";
           this.#options.onPermissionGuideState("closed");
         }
         if (this.#guidePaneQueue.length === 0) return;
         if (finalState !== "granted") {
+          // A dismissed (or crashed) coach ends the setup session rather than
+          // respawning panes the user just waved away.
           this.#finishGuideSession(false);
           return;
         }
@@ -1228,6 +1248,7 @@ export class DesktopAppSnapManager {
     }
   }
 
+  /** Explicit read-only request. Independent of shortcut enablement and Input Monitoring. */
   async captureCurrentApp(requestId: string): Promise<DesktopAppSnapCapture> {
     if (this.#disposed || this.#platform !== "macos") throw new Error("AppSnap is unavailable.");
     if (this.#requestedCapture) throw new Error("An AppSnap request is already in progress.");
@@ -1334,6 +1355,8 @@ export class DesktopAppSnapManager {
       } finally {
         if (!processState.child || processState.exited) await cleanup();
         else {
+          // Do not free the lane or delete files while a helper still owns them.
+          // Even a failed bounded shutdown can recover on its eventual exit.
           const recover = () => {
             processState.child?.removeListener("exit", recover);
             processState.child?.removeListener("close", recover);
@@ -1399,6 +1422,9 @@ export class DesktopAppSnapManager {
         .catch(() => undefined);
     }
 
+    // A picker capture belongs to the renderer request that initiated it. If
+    // the desktop process crashed before consuming the helper output, there is
+    // no safe target thread to recover it into on the next launch.
     for (const entry of entries) {
       if (!ORPHANED_PICKER_IMAGE_PATTERN.test(entry)) continue;
       await FS.promises
@@ -1447,6 +1473,8 @@ export class DesktopAppSnapManager {
       }
     }
 
+    // The helper writes its PNG before Electron can durably create the
+    // pending pair. Recover that original after a crash in the narrow gap.
     for (const entry of entries) {
       const captureId = HELPER_CAPTURE_IMAGE_PATTERN.exec(entry)?.[1];
       if (!captureId) continue;
@@ -1819,6 +1847,9 @@ export class DesktopAppSnapManager {
     for (const kind of APP_SNAP_PERMISSION_SETUP_ORDER) {
       if (message[kind] === "denied") this.#permissionCheckCache.delete(kind);
     }
+    // Fields absent from the payload were not part of this request; leaving
+    // them untouched keeps an accessibility-aware check from erasing the
+    // AppSnap set and vice versa.
     if (message.accessibility !== undefined) {
       this.#accessibilityPermission = message.accessibility;
     }
@@ -2047,6 +2078,8 @@ export class DesktopAppSnapManager {
         return;
       }
       if (this.#timedOutCaptureRequestIds.has(message.id)) {
+        // The request already failed with a timeout, so the caller was told.
+        // Drop the late file instead of consuming it as a hotkey capture.
         this.#captureReadQueue = this.#captureReadQueue
           .then(() => this.#dropLateRequestCapture(message))
           .catch(() => undefined);
@@ -2122,6 +2155,8 @@ export class DesktopAppSnapManager {
         }),
       );
     }
+    // Benign overlap errors surface as a toast without yanking Synara to the
+    // foreground while the user is still working in the captured app.
     this.#emitCaptureError(
       message.code,
       message.message,
@@ -2163,6 +2198,9 @@ export class DesktopAppSnapManager {
     const { capture, capturePath } = await this.#readCaptureFromHelperMessage(message);
     await this.#ensurePendingCapturesLoaded();
     const pendingRecord = await this.#persistPendingCapture(capture);
+    // Only delete the helper's temporary file once the pending copy durably
+    // owns the capture; deleting it earlier would destroy the only on-disk
+    // copy when persistence fails transiently.
     await FS.promises.unlink(capturePath).catch(() => undefined);
     await this.#recordPendingCapture(pendingRecord);
     this.#options.onCaptured(capture);

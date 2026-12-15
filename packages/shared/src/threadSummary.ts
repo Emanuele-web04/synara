@@ -67,6 +67,9 @@ function isActivityOrderStable(activities: ReadonlyArray<OrderableActivity>): bo
   return true;
 }
 
+// Store activity arrays are immutable and appended in order, so the common case is already
+// sorted; a linear pre-check plus a per-array cache avoids re-copying and re-sorting the full
+// list on every summary recomputation (this runs per store flush while a thread streams).
 function orderedActivities<TActivity extends OrderableActivity>(
   activities: ReadonlyArray<TActivity>,
 ): ReadonlyArray<TActivity> {

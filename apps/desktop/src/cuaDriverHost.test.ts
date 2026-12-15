@@ -23,6 +23,8 @@ let restoreCooldownClock: (() => void) | undefined;
 function elapseInputCooldown(): void {
   cooldownClockOffsetMs += ESCAPE_INPUT_COOLDOWN_MS + 50;
   if (!restoreCooldownClock) {
+    // Advance host admission time while child processes, sockets and their
+    // cleanup/observation barriers continue to use real timers.
     const clock = vi
       .spyOn(Date, "now")
       .mockImplementation(() => realDateNow() + cooldownClockOffsetMs);
@@ -70,6 +72,9 @@ async function fixture(
     crash?: boolean;
     sessionDeathOnce?: boolean;
     sessionDeathTransport?: boolean;
+    // Opt-in: logs `session:`/`open_session:` lines for the label each call
+    // rides. Off by default so full-event-list assertions in older tests are
+    // not polluted by the added instrumentation.
     logSessions?: boolean;
     browserRefusal?: boolean;
     browserHang?: boolean;
@@ -122,6 +127,9 @@ async function fixture(
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const log = join(directory, "events.jsonl");
   const binary = join(directory, "driver");
+  // The teardown flag appears only after the test body: from then on the fake
+  // driver skips its modeled acknowledgement and exit delays, so cleanup takes
+  // the same path without paying ~180 ms of sleeps per test.
   options = {
     ...options,
     deathFlag: join(directory, "session-died"),
@@ -280,6 +288,8 @@ process.stdin.resume(); process.stdin.on('end',retire);
     } catch (error) {
       if (!options.cleanup && !options.crash && !options.browserCleanupUnconfirmed) throw error;
     }
+    // These are fake executables created by this test, with no OS input API.
+    // A deliberately invalid cleanup acknowledgement must leave them alive.
     for (const event of await events().catch(() => [])) {
       if (event.event === "start") {
         try {
@@ -293,6 +303,11 @@ process.stdin.resume(); process.stdin.on('end',retire);
   const endpoint = await host.listen();
   return { host, endpoint, events };
 }
+/** Wait for a real driver event; a missed barrier must fail the test. */
+/**
+ * Physical input while the agent drives the real cursor and keyboard: the one
+ * collision that still interrupts, and so the way into native takeover.
+ */
 async function foregroundCollision(
   f: Awaited<ReturnType<typeof fixture>>,
   task: { threadId: string; turnId: string },
@@ -567,6 +582,8 @@ describe("Cua macOS host retirement", () => {
     });
     await cuaRequest(f.endpoint, { method: "call", name: "check_permissions" });
     await cuaRequest(f.endpoint, { method: "call", name: "get_screen_size" });
+    // A dispatched action makes this generation's input state unprovable, so
+    // the failed cleanup must keep the driver alive and admission closed.
     await cuaRequest(f.endpoint, {
       method: "call",
       name: "press_key",
@@ -614,6 +631,8 @@ describe("Cua macOS host retirement", () => {
   });
 
   it("lets a task open an app after unlock, before it has anything to observe", async () => {
+    // "Open Calculator" after sleep: the app has no window yet, so requiring a
+    // fresh look first would leave the task nothing it could observe.
     const f = await fixture();
     await f.host.pauseDesktop("screen-lock");
     const launch = () =>
@@ -656,6 +675,8 @@ describe("Cua macOS host retirement", () => {
       desktopInterruptions: 2,
       result: { structuredContent: { code: "computer_input_paused" } },
     });
+    // The reasons net back to empty on resume while the count keeps the
+    // proof that the interruption cycle ran.
     f.host.resumeDesktop("screen-lock");
     await expect(probe()).resolves.toMatchObject({
       desktopPauses: ["system-sleep"],
@@ -669,6 +690,10 @@ describe("Cua macOS host retirement", () => {
   });
 
   it("retires a driver-ended session and retries once with a fresh one", async () => {
+    // The driver can end a session the host still holds (restart, timeout).
+    // Without a heal, every later call fails the same way and no model-side
+    // retry can recover. The driver confirms nothing dispatched, so one
+    // retire-plus-retry is replay-safe.
     const f = await fixture(capability, { sessionDeathOnce: true });
     const reply = await cuaRequest<CuaReply>(f.endpoint, {
       method: "call",
@@ -683,6 +708,8 @@ describe("Cua macOS host retirement", () => {
   });
 
   it("retires a transport-reported session death and retries once fresh", async () => {
+    // The live driver surfaced session death as an ok:false reply rather than
+    // an isError result: undetected, every later call died on the same id.
     const f = await fixture(capability, { sessionDeathTransport: true });
     const reply = await cuaRequest<CuaReply>(f.endpoint, {
       method: "call",
@@ -792,6 +819,10 @@ describe("Cua macOS host retirement", () => {
   });
 
   it("ignores a permission probe that reverts on the confirming re-read", async () => {
+    // The AppSnap helper can read TCC mid-transition and report a grant that
+    // the next probe reverts. Arming the gate on that phantom read deadlocked
+    // production: every action runs check_permissions first via refresh(), so
+    // the helper re-armed the gate after each observation cleared it.
     let probes = 0;
     const f = await fixture(capability, {
       checkPermissions: async () => {
@@ -855,6 +886,8 @@ describe("Cua macOS host retirement", () => {
       if ((await f.events().catch(() => [])).some((event) => event.event === "observe")) break;
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
+    // stopInput (turn Stop/revokeControl) used to bump only the input epoch:
+    // the in-flight image still returned while its gate clear was skipped.
     await cuaRequest(f.endpoint, { method: "stop" });
     await expect(interrupted).resolves.toMatchObject({
       result: {
@@ -949,6 +982,8 @@ describe("Cua macOS host retirement", () => {
       releaseHeldInput: released,
     });
     await cuaRequest(f.endpoint, { method: "call", name: "check_permissions" });
+    // The fake driver exits on dispatch, so the call's retire runs the
+    // OS-level release before the request reports its failure.
     await expect(
       cuaRequest(
         f.endpoint,
@@ -957,6 +992,9 @@ describe("Cua macOS host retirement", () => {
       ),
     ).resolves.toMatchObject({ ok: false });
     expect(releaseCalls).toBe(1);
+    // A confirmed release makes the desktop provably clean: the dead
+    // generation clears, so the next request spawns a replacement instead of
+    // poisoning admission for the host's lifetime.
     await expect(
       cuaRequest(f.endpoint, { method: "call", name: "check_permissions" }),
     ).resolves.toMatchObject({ ok: true });
@@ -974,6 +1012,8 @@ describe("Cua macOS host retirement", () => {
         { timeoutMs: 1_000, mutation: true },
       ),
     ).resolves.toMatchObject({ ok: false });
+    // Without a confirmed release the held state is unprovable — no
+    // replacement generation may spawn over it, now or later.
     await expect(
       cuaRequest(f.endpoint, { method: "call", name: "check_permissions" }),
     ).resolves.toMatchObject({ ok: false, effect: "not-dispatched" });
@@ -986,6 +1026,9 @@ describe("Cua macOS host retirement", () => {
       dropCancel: true,
       startupTimeoutMs: 150,
     });
+    // The wedged startup call is bounded by the startup timeout; its
+    // retirement cannot confirm cleanup (the socket drops mid-request), but
+    // no action ever reached this generation so nothing can be held.
     await expect(
       cuaRequest(f.endpoint, {
         method: "call",
@@ -993,6 +1036,8 @@ describe("Cua macOS host retirement", () => {
         args: { key: "enter" },
       }),
     ).resolves.toMatchObject({ ok: false, effect: "not-dispatched" });
+    // Terminating the provably input-free generation clears it, so the next
+    // request spawns a fresh driver instead of failing closed forever.
     await expect(
       cuaRequest(f.endpoint, { method: "call", name: "check_permissions" }),
     ).resolves.toMatchObject({ ok: true });
@@ -1067,6 +1112,8 @@ describe("Cua macOS host retirement", () => {
         method: "call",
         name: "check_permissions",
       });
+      // An input-dispatched generation can hold OS state the acknowledgement
+      // cannot account for, so the driver stays alive and unreplaced.
       await cuaRequest(f.endpoint, {
         method: "call",
         name: "press_key",
@@ -1140,6 +1187,10 @@ describe("Cua macOS host retirement", () => {
       unpatched: true,
       nativeRevision: null,
     });
+    // The upstream spawn omits the Synara cursor flags (the fake would exit
+    // on them), the handshake accepts the absent revision field, and replies
+    // report the observed driver as unpatched — the backend's cue to narrow
+    // advertised capabilities.
     await expect(
       cuaRequest(f.endpoint, {
         method: "call",
@@ -1166,6 +1217,8 @@ describe("Cua macOS host retirement", () => {
   });
   it("admits wait_for_settle as a read through the allowlist", async () => {
     const f = await fixture();
+    // The fixture driver answers any listed name {}; the allowlist is what a
+    // refused name would have failed inside the host before ever spawning.
     await expect(
       cuaRequest(f.endpoint, {
         method: "call",
@@ -1196,6 +1249,8 @@ describe("agent cursor style", () => {
       cursorStyle: () => ({ fill: "#101010", rim: "#F0F0F0", shadow: "#000000" }),
     });
     await expect(pressKey(f.endpoint)).resolves.toMatchObject({ ok: true });
+    // A second action reuses the same generation and session: the style is
+    // setup, not per-action traffic.
     await expect(pressKey(f.endpoint)).resolves.toMatchObject({ ok: true });
 
     const events = await f.events();
@@ -1221,6 +1276,8 @@ describe("agent cursor style", () => {
   });
 
   it("makes no style call for the stock default", async () => {
+    // No cursorStyle option at all is the packaged default: the driver keeps
+    // its stock monochrome cursor and hears nothing from the host.
     const f = await fixture();
     await expect(pressKey(f.endpoint)).resolves.toMatchObject({ ok: true });
     const events = await f.events();
@@ -1267,12 +1324,16 @@ describe("agent cursor style", () => {
 
     const payloads = stylePayloads(await f.events());
     expect(payloads).toHaveLength(2);
+    // A stock change carries the session and no colors, so the driver's
+    // omitted-channel stock treatment is what repaints the cursor.
     expect(Object.keys(payloads[1]!).toSorted()).toEqual(["session"]);
   });
 
   it("never spawns a driver just to apply a settings change", async () => {
     const f = await fixture(capability, { cursorStyle: () => ({ fill: "#101010" }) });
     await f.host.setCursorStyle({ fill: "#101010" });
+    // No generation was ever spawned or warmed by the settings change; the
+    // next real call opens its session with the preference from the getter.
     await expect(f.events()).rejects.toMatchObject({ code: "ENOENT" });
     await expect(pressKey(f.endpoint)).resolves.toMatchObject({ ok: true });
     expect(stylePayloads(await f.events())).toHaveLength(1);
@@ -1291,6 +1352,8 @@ describe("agent cursor style", () => {
     for (let i = 0; i < 2; i++) await expect(press()).resolves.toMatchObject({ ok: true });
 
     const payloads = stylePayloads(await f.events());
+    // Two calls: the shared session at open, then the task cursor session the
+    // action actually paints under. The second action reuses both.
     expect(payloads).toHaveLength(2);
     expect(payloads[1]!.session).toBe("agent·thread");
     expect(payloads[1]!.fill).toBe("#101010");
@@ -1993,8 +2056,12 @@ describe("driver warm-up on first touch", () => {
     });
     const warmed = await waitForEvent(f, "start");
     expect(warmed.filter((event) => event.event === "start")).toHaveLength(1);
+    // Warm stops at the validated handshake on purpose: session setup — the
+    // fixture's motion event — never reaches the driver before real work.
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect((await f.events()).some((event) => event.event === "motion-100-0")).toBe(false);
+    // The first real call reuses the warmed generation: no second spawn, and
+    // the once-per-generation cursor setup runs exactly once now.
     await expect(
       cuaRequest(f.endpoint, {
         method: "call",
@@ -2034,14 +2101,19 @@ describe("driver warm-up on first touch", () => {
     });
     await cuaRequest(f.endpoint, { method: "call", name: "check_permissions" });
     await waitForEvent(f, "start");
+    // Later first-touch requests do not spawn again — warm is once-only even
+    // while it is still in flight.
     await cuaRequest(f.endpoint, { method: "probe" });
     await cuaRequest(f.endpoint, { method: "call", name: "check_permissions" });
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await f.events()).filter((event) => event.event === "start")).toHaveLength(1);
+    // A stop retires the warmed generation; the next probe must not conjure a
+    // replacement — warm ran its once.
     await f.host.stop();
     await cuaRequest(f.endpoint, { method: "probe" });
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await f.events()).filter((event) => event.event === "start")).toHaveLength(1);
+    // Real work still starts a driver on demand, paying the cold start then.
     await expect(
       cuaRequest(f.endpoint, { method: "call", name: "press_key" }),
     ).resolves.toMatchObject({ ok: true });
@@ -2068,12 +2140,17 @@ describe("driver warm-up on first touch", () => {
     });
     const events = await waitForEvent(f, "start");
     const pid = events.find((event) => event.event === "start")!.pid;
+    // This deliberately incompatible fixture exits before installing its
+    // graceful-exit logger. Verify process death instead of waiting for a
+    // log event that can never be emitted on this startup-failure path.
     await vi.waitFor(() => expect(cuaHostProcessIsAlive(pid)).toBe(false));
     await vi.waitFor(() =>
       expect(
         info.mock.calls.some((call) => String(call[0]).includes("driver warm-up failed")),
       ).toBe(true),
     );
+    // The warm failure retired its generation cleanly; the real call spawns
+    // again and fails on the same handshake, not on anything warm poisoned.
     await expect(
       cuaRequest(f.endpoint, {
         method: "call",
@@ -2261,6 +2338,7 @@ describe("per-agent cursor identity", () => {
     ).resolves.toMatchObject({ ok: true });
     await expect(press(f.endpoint)).resolves.toMatchObject({ ok: true });
     const names = (await f.events()).map((row) => row.event);
+    // Each thread's actions ride — and badge — its own session cursor.
     expect(names).toContain("session:agent·Research run·t-1:press_key");
     expect(names).toContain("session:agent·Docs pass·t-2:press_key");
     expect(
@@ -2272,6 +2350,9 @@ describe("per-agent cursor identity", () => {
   });
 
   it("keeps cursors distinct when two threads share one display label", async () => {
+    // The badge text is the session string itself, so the label alone cannot
+    // key the cursor — two agents named "Research run" must still get their
+    // own cursors and badge tints via the embedded thread id.
     const f = await fixture(capability, { logSessions: true });
     await expect(
       press(f.endpoint, { threadId: "t-1", label: "Research run" }),
@@ -2319,6 +2400,9 @@ describe("per-agent cursor identity", () => {
   });
 
   it("revives an ended task session in place instead of retiring the generation", async () => {
+    // A task-scoped label can die on driver idle expiry while the generation
+    // stays healthy: the heal is a start_session revival on the same label,
+    // not a new driver process the way a shared-session death forces.
     const f = await fixture(capability, {
       sessionDeathOnce: true,
       logSessions: true,
@@ -2353,6 +2437,7 @@ describe("browser surface", () => {
         event.startsWith("browser:browser_navigate:synara-browser-thread:synara-transport-"),
       ),
     ).toBe(true);
+    // A caller-supplied session can never override the minted label.
     const forged = await cuaRequest<CuaReply>(f.endpoint, {
       method: "call",
       name: "browser_click",
@@ -2458,6 +2543,8 @@ describe("physical Escape interrupt", () => {
 
   it("ignores the press when nothing is driving, so Escape stays an ordinary key", async () => {
     const f = await fixture();
+    // No live or spawning generation and no held latch: the host reports the
+    // press did not engage, and mutating admission still works afterwards.
     expect(f.host.emergencyStopInput()).toBe(false);
     await expect(pressKey(f.endpoint)).resolves.toMatchObject({ ok: true });
   });
@@ -2471,6 +2558,8 @@ describe("physical Escape interrupt", () => {
     });
     await expect(pressKey(f.endpoint)).resolves.toMatchObject({ ok: true });
 
+    // The fake driver holds a type_text reply for 10s — the wedged-provider
+    // shape the interrupt exists for. The press must not wait on it.
     const hung = cuaRequest(
       f.endpoint,
       { method: "call", name: "type_text", args: { text: "fixture" } },
@@ -2478,6 +2567,8 @@ describe("physical Escape interrupt", () => {
     );
     await waitForEvent(f, "dispatch");
     expect(f.host.emergencyStopInput()).toBe(true);
+    // A socket abort returns promptly, while the separate native interrupt
+    // drains the old operation and releases its own held input.
     await expect(hung).resolves.toMatchObject({ ok: false });
     await waitForEvent(f, "interrupt-ack");
     expect(releaseCalls).toBe(0);
@@ -2489,6 +2580,8 @@ describe("physical Escape interrupt", () => {
     expect(mid.some((event) => event.event === "retiring")).toBe(false);
     expect(mid.filter((event) => event.event === "start")).toHaveLength(1);
 
+    // Inside the cooldown a mutating call is refused with the paused
+    // dialect, while reads keep dispatching on the same generation.
     await expect(pressKey(f.endpoint)).resolves.toMatchObject({
       ok: true,
       result: {
@@ -2500,6 +2593,8 @@ describe("physical Escape interrupt", () => {
       cuaRequest(f.endpoint, { method: "call", name: "list_windows" }),
     ).resolves.toMatchObject({ ok: true });
 
+    // Time alone cannot make the model's old target state fresh. A preview
+    // or target-readiness probe cannot clear the model-observation gate.
     elapseInputCooldown();
     await expect(pressKey(f.endpoint)).resolves.toMatchObject({
       result: { structuredContent: { code: "computer_input_paused" } },
@@ -2560,6 +2655,11 @@ describe("physical Escape interrupt", () => {
         await release.promise;
       },
     });
+    // The fake driver exits on dispatch. The call's own retirement stays
+    // pending on the release gate (or the interrupt's abort lands first —
+    // either way the crashed generation is still the host's live reference
+    // when Escape lands) — and the request's reply is legitimately blocked
+    // on that cleanup, which is why it is not awaited yet.
     const crashing = cuaRequest(
       f.endpoint,
       { method: "call", name: "type_text", args: { text: "fixture" } },
@@ -2569,7 +2669,11 @@ describe("physical Escape interrupt", () => {
     expect(f.host.emergencyStopInput()).toBe(true);
     release.resolve();
     await expect(crashing).resolves.toMatchObject({ ok: false });
+    // stop() joins the pending retirement chain, so its return proves the
+    // generation cleared rather than merely having had time to.
     await f.host.stop();
+    // The replacement generation still needs a fresh model observation;
+    // successful crash cleanup does not validate the interrupted model state.
     elapseInputCooldown();
     await cuaRequest(f.endpoint, {
       method: "call",
@@ -2591,6 +2695,9 @@ describe("physical Escape interrupt", () => {
         { timeoutMs: 1_000, mutation: true },
       ),
     ).resolves.toMatchObject({ ok: false });
+    // The driver died mid-input and nothing confirmed the OS-level release:
+    // the generation stays referenced, and the interrupt cannot reopen what
+    // the unprovable held-input state is closing.
     expect(f.host.emergencyStopInput()).toBe(true);
     await expect(
       cuaRequest(f.endpoint, { method: "call", name: "check_permissions" }),
@@ -3044,6 +3151,7 @@ describe("physical Escape interrupt", () => {
     expect((await act()).result?.structuredContent?.code).toBe("computer_input_paused");
     expect((await f.events()).filter((e) => e.event === "key")).toHaveLength(1);
     await read(true);
+    // The fixture fails again, but exactly one new explicitly observed action ran.
     expect((await act()).result).toEqual(result);
     expect((await f.events()).filter((e) => e.event === "key")).toHaveLength(2);
   });
@@ -3116,6 +3224,8 @@ describe("physical Escape interrupt", () => {
       await observe(browser, false);
       await observe({ ...browser, fixture_wrong_target: true });
       await observe({ ...browser, tab_id: "other-tab" });
+      // Rebinding the same native window mints new tab IDs. Seeing that new
+      // tab must not unlock input through the still-valid old capability.
       await observe({ ...window, fixture_target_id: "target-rebound" });
       await observe({ target_id: "target-rebound", tab_id: "new-tab", snapshot_format });
       await cuaRequest(f.endpoint, {
@@ -3416,6 +3526,8 @@ describe("verified Linux browser input capability", () => {
       },
     });
     host = f.host;
+    // Reproduce the real startup order: passive discovery has already warmed
+    // the driver, so a failed listener activation invalidates its input epoch.
     await cuaRequest(f.endpoint, {
       method: "call",
       name: "get_browser_state",

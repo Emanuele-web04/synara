@@ -14,7 +14,12 @@ import { BrowserAutomationHostError } from "./browserAutomation/hostErrors";
 import type { DesktopBrowserManager } from "./browserManager";
 
 const FRAME_HEADER_BYTES = 4;
+// 8 MiB PNG sidecars expand to about 10.7 MiB in base64; 12 MiB keeps the
+// contract maximum plus bounded structured content inside one correlated frame.
 const MAX_MESSAGE_BYTES = 12 * 1024 * 1024;
+// The gateway accepts JSON-RPC batches of up to 50 messages and currently
+// opens one short-lived pipe connection per browser call. Keep enough room for
+// a full batch plus control traffic while retaining a finite local bound.
 const MAX_CLIENTS = 64;
 const MAX_IN_FLIGHT_REQUESTS = 16;
 const MAX_QUEUED_OUTPUT_BYTES = 1024 * 1024;
@@ -25,6 +30,7 @@ const PIPE_NAME_PREFIX = "synara-browser-host";
 export const SYNARA_BROWSER_HOST_PIPE_ENV = "SYNARA_BROWSER_HOST_PIPE_PATH";
 export const SYNARA_BROWSER_HOST_CAPABILITY_ENV = "SYNARA_BROWSER_HOST_CAPABILITY";
 export const SYNARA_BROWSER_HOST_CAPABILITY_FD_ENV = "SYNARA_BROWSER_HOST_CAPABILITY_FD";
+/** @deprecated Read/written only while old backend builds are still supported. */
 export const SYNARA_BROWSER_USE_PIPE_ENV = "SYNARA_BROWSER_USE_PIPE_PATH";
 
 type RpcId = string | number;
@@ -154,6 +160,11 @@ function encodeFrame(message: unknown): Buffer {
   return Buffer.concat([header, payload]);
 }
 
+/**
+ * Bytes needed before the first pending frame can be decoded: the header
+ * alone while it is still incomplete, then header + payload. `null` when the
+ * header already announces an oversized frame, mirroring `decodeFrames`.
+ */
 function expectedFrameLength(chunks: ReadonlyArray<Buffer>): number | null {
   const header = Buffer.alloc(FRAME_HEADER_BYTES);
   let copied = 0;
@@ -535,4 +546,5 @@ export class BrowserHostPipeServer {
   }
 }
 
+/** @deprecated Compatibility alias for callers using the former browser-use name. */
 export { BrowserHostPipeServer as BrowserUsePipeServer };

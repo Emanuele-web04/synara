@@ -38,6 +38,9 @@ final class EscapeKillSwitchMonitor {
     private var runLoopSource: CFRunLoopSource?
     private var retryTimer: Timer?
     private var lastInstallErrorCode: String?
+    /// Whether the parent process marked computer control live. Nothing is
+    /// emitted while disarmed — an Escape on a desktop no agent can drive is
+    /// an ordinary key, not a stop request.
     private(set) var armed = false
 
     init(emitter: NDJSONEmitter, onEscape: @escaping () -> Void) {
@@ -52,6 +55,8 @@ final class EscapeKillSwitchMonitor {
         }
     }
 
+    /// Parent-driven arm/disarm. Idle computer use owns no event tap or polling
+    /// timer. The emit gate also rejects a callback racing the disarm.
     func setArmed(_ armed: Bool) {
         guard armed != self.armed else {
             return
@@ -123,6 +128,9 @@ final class EscapeKillSwitchMonitor {
         )
     }
 
+    /// Keyboard input belongs to the frontmost application; pointer takeover
+    /// belongs to the first visible application window at the click/scroll.
+    /// Ignore overlay layers and omit unknown attribution rather than guessing.
     private func physicalTarget(event: CGEvent, keyboard: Bool) -> (pid: pid_t?, windowID: CGWindowID?) {
         if keyboard {
             return (NSWorkspace.shared.frontmostApplication?.processIdentifier, nil)

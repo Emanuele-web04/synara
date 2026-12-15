@@ -336,6 +336,9 @@ export async function createE2eFixture(databaseUrl: string): Promise<E2eFixture>
       await account.provisionRemoteTunnel(proof, hostId, 12345);
     },
     async linkHostWithDeviceCode() {
+      // The headless flow must prove it needs no pre-existing app session.
+      // The owner token remains only in this fixture so the separate approval
+      // request can stand in for the user acting from another signed-in device.
       await fs.rm(accountCredentialsPath(baseDir), { force: true });
       let resolveUserCode!: (code: string) => void;
       const userCode = new Promise<string>((resolve) => {

@@ -58,6 +58,10 @@ async function waitForPostgres(url: string, timeoutMs = 60_000): Promise<void> {
   throw new Error(`Postgres did not become ready: ${String(lastError)}`);
 }
 
+/**
+ * A fresh database for the run. Uses E2E_DATABASE_URL when supplied (CI with a
+ * service container); otherwise starts a disposable postgres container.
+ */
 export async function startDisposableDatabase(): Promise<DisposableDatabase> {
   const external = process.env.E2E_DATABASE_URL?.trim();
   if (external) {
@@ -116,6 +120,8 @@ export async function startDisposableDatabase(): Promise<DisposableDatabase> {
       { cause: error },
     );
   }
+  // Let Docker allocate and bind the loopback port atomically. An independent
+  // socket reservation leaves a race between releasing it and starting Docker.
   const { stdout } = await execFileAsync("docker", ["port", name, "5432/tcp"], {
     timeout: 10_000,
   });
@@ -195,6 +201,8 @@ function observeProductProcess(child: ChildProcess, label: string, logPath: stri
   child.on("error", (error) => {
     spawnError = error;
   });
+  // Observe close at spawn time so stopping an already-exited child does not
+  // wait for an event that has already fired (including spawn failures).
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   return {
     async assertRunning() {
@@ -370,6 +378,11 @@ export type ProductStack = {
 
 export type ProviderLogEntry = Record<string, unknown> & { kind: string };
 
+/**
+ * Boots the whole product once per spec file: disposable database, account API
+ * (fake WorkOS only), one host workspace with the fake provider binary, and the
+ * web client. Test bodies only ever talk to the browser.
+ */
 export async function startProductStack(): Promise<ProductStack> {
   await using resources = new AsyncDisposableStack();
   const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), "synara-product-e2e-"));

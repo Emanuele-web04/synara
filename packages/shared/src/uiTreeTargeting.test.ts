@@ -143,6 +143,8 @@ describe("resolving a label", () => {
   });
 
   it("promotes an exact match by exactKey even when matchKey is looser", () => {
+    // The desktop family's shape: substring is case-insensitive, exactness is
+    // not, so a differently-cased query stays ambiguous.
     const pool = [node({ label: "Save" }), node({ label: "Save As" })];
     const strictExact = { exactKey: (label: string) => label };
     expect(resolve(pool, { label: "Save" }, strictExact).node.label).toBe("Save");
@@ -164,6 +166,8 @@ describe("on-screen handling", () => {
   });
 
   it("leaves an ambiguity ambiguous when the family does not prefer visible ones", () => {
+    // Without the narrowing a repeated label stays a refusal, which is what a
+    // family whose refusal is meant to name every match wants.
     const pool = [node({ label: "Row", onScreen: true }), node({ label: "Row", onScreen: false })];
     expect(() => resolve(pool, { label: "Row" }, { preferOnScreen: false })).toThrow(Ambiguous);
   });

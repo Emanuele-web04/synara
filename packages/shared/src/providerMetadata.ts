@@ -142,6 +142,8 @@ export const PROVIDER_DESCRIPTOR_BY_KIND = Object.fromEntries(
   PROVIDER_DESCRIPTORS.map((descriptor) => [descriptor.kind, descriptor]),
 ) as Record<ProviderKind, (typeof PROVIDER_DESCRIPTORS)[number]>;
 
+// Accepts plain strings so projection-sourced provider names can be checked
+// without casts; unknown providers are simply not steerable.
 export const providerSupportsNativeTurnSteering = (kind: string, negotiated?: boolean): boolean =>
   kind === "antigravity"
     ? negotiated === true

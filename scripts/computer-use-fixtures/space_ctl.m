@@ -106,6 +106,8 @@ static CFArrayRef u64_array(int argc, char **argv, int from) {
   return out;
 }
 
+// Is `space` in the set of ids SLSCopySpaces reports (mask 0xf = every object
+// the SpaceServer will admit exists for this connection)?
 static int space_in_copy_spaces(int cid, uint64_t space) {
   if (!copy_spaces) return 0;
   CFArrayRef all = (CFArrayRef)copy_spaces(cid, 0xf);
@@ -120,6 +122,7 @@ static int space_in_copy_spaces(int cid, uint64_t space) {
   return found;
 }
 
+// Is `space` attached to a managed display (the real "is a usable Space" test)?
 static int space_is_managed(int cid, uint64_t space) {
   CFArrayRef displays = (CFArrayRef)copy_managed(cid);
   if (!displays) return 0;
@@ -140,6 +143,8 @@ static int space_is_managed(int cid, uint64_t space) {
   return found;
 }
 
+// Re-queries the membership of every requested window and reports whether
+// they all sit on `space` (want_present=1) or all avoid it (want_present=0).
 static int space_membership_ok(int cid, CFArrayRef windows, uint64_t space, int want_present) {
   CFArrayRef result = (CFArrayRef)spaces_for_windows(cid, 0x7, windows);
   if (!result) return 0;
@@ -155,6 +160,8 @@ static int space_membership_ok(int cid, CFArrayRef windows, uint64_t space, int 
 }
 
 static void pump_events(void) {
+  // Give the WindowServer a beat to apply asynchronous mutations before we
+  // read state back.
   while (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.15, true) == kCFRunLoopRunHandledSource) {}
 }
 
@@ -216,7 +223,7 @@ int main(int argc, char **argv) {
     if (!copy_window_info) { printf("CGWindowListCopyWindowInfo unavailable\n"); return 2; }
     int filterPid = 0;
     for (int i = 2; i + 1 < argc; i++) if (!strcmp(argv[i], "--pid")) filterPid = atoi(argv[i + 1]);
-    CFArrayRef list = (CFArrayRef)copy_window_info(17, 0);
+    CFArrayRef list = (CFArrayRef)copy_window_info(17, 0); // exclude desktop elements
     if (!list) { printf("no windows\n"); return 2; }
     for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
       CFDictionaryRef w = (CFDictionaryRef)CFArrayGetValueAtIndex(list, i);
@@ -280,6 +287,8 @@ int main(int argc, char **argv) {
     int type = space_get_type(cid, sid);
     printf("created space %llu type=%d exists=%d managed=%d\n",
            (unsigned long long)sid, type, exists, managed);
+    // An orphan space is still a real created object; success means the object
+    // exists. managed=0 is reported honestly — attach is entitlement-gated.
     return exists ? 0 : 2;
   }
 
@@ -325,6 +334,9 @@ int main(int argc, char **argv) {
     if (instant && (!disable_update || !reenable_update)) { printf("instant symbols missing\n"); return 2; }
     CFStringRef uuid = copy_display_for_space(cid, target);
     if (!uuid) { printf("no display for space %llu\n", (unsigned long long)target); return 2; }
+    // SLSDisableUpdate suppresses the compositor's slide animation: the
+    // space change lands in a few ms instead of the ~0.3s animated sweep.
+    // Reenable must always run, or every later window update stalls.
     if (instant) disable_update(cid);
     int rc = set_current(cid, uuid, target);
     if (instant) reenable_update(cid);

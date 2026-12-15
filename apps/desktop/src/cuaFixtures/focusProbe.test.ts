@@ -115,6 +115,9 @@ describe("analyzeFocusSamples", () => {
   });
 
   it("flags typing-focus theft when the focused element's owner moves", () => {
+    // The Codex case: kCPSNotifyTypingFocusChanged semantics — key focus can
+    // move to the desktop/menubar/agent app while frontmostApplication still
+    // reports the human's app. focusedPid catches what pid+keyWin miss.
     const samples = [
       ...span(0, 30),
       ...span(600, 5, 20, { focusedPid: 573, focused: "573:AXGroup:desktop" }),

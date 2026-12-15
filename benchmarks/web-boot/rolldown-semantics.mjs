@@ -1,3 +1,7 @@
+// Checks the code-splitting group semantics RESULTS.md (R1) relies on, against the
+// rolldown that Vite uses here, on a nine-module fixture written to a temporary directory.
+//
+//   node benchmarks/web-boot/rolldown-semantics.mjs
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

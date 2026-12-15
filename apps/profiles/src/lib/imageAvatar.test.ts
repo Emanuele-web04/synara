@@ -5,6 +5,7 @@ import { drawableAvatar, isDrawableAvatarType } from "./imageAvatar";
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_AVATAR_BYTES = 2_000_000;
 
+/** A PNG header with real IHDR dimensions; the body past the header is irrelevant here. */
 function pngBytes(width: number, height: number, size = 33): Uint8Array {
   const bytes = new Uint8Array(Math.max(size, 33));
   bytes.set(PNG_SIGNATURE, 0);
@@ -16,6 +17,7 @@ function pngBytes(width: number, height: number, size = 33): Uint8Array {
   return bytes;
 }
 
+/** A minimal JPEG with one SOF0 segment carrying real dimensions. */
 function jpegBytes(width: number, height: number): Uint8Array {
   const bytes = new Uint8Array(21);
   bytes.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08], 0);

@@ -27,6 +27,7 @@ function git(args: readonly string[], allowMissing = false): string | null {
   );
 }
 
+/** The commit the remote already has, or where a new branch left the default branch. */
 function baseFor(ref: PushedRef): string | null {
   if (
     !ZERO.test(ref.remoteOid) &&
@@ -51,6 +52,7 @@ const SHARED = [
 ];
 
 const projectDir = (project: string) => (project.endsWith(".json") ? dirname(project) : project);
+/** The workspace a project belongs to: its files may include any of the workspace's sources. */
 const workspaceOf = (project: string) =>
   project
     .split("/")
@@ -134,6 +136,7 @@ async function main() {
   const changed = new Set<string>();
   for (const ref of refs) {
     const base = baseFor(ref);
+    // Keep old paths for rename/deletion so they still invalidate owning projects.
     const diff = base
       ? git(["diff", "--name-only", "--no-renames", "-z", base, ref.localOid])
       : git(["ls-tree", "-r", "--name-only", "-z", ref.localOid]);
@@ -146,6 +149,7 @@ async function main() {
   const files = [...changed].filter((file) =>
     statSync(join(root, file), { throwIfNoEntry: false })?.isFile(),
   );
+  // A bulk push can exceed the platform's argument limit. Use the normal tree scope then.
   const paths = Buffer.byteLength(files.join("\0")) > 16_000 ? [] : ["--", ...files];
   const results = await Promise.all([
     files.length > 0

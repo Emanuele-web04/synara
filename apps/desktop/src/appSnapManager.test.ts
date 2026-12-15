@@ -229,6 +229,8 @@ describe("desktop AppSnap platform state", () => {
 
     const check = manager.refreshState();
     await flushPromises();
+    // A legacy request sends no --permission selectors: the helper's built-in
+    // default is already the AppSnap pair.
     expect(spawn).toHaveBeenNthCalledWith(
       1,
       process.execPath,
@@ -406,6 +408,8 @@ describe("AppSnap shortcut availability", () => {
       available: false,
       reason: "macOS or another app is already using this shortcut.",
     });
+    // Universal in-app chords never reach the registry probe: reserving them
+    // would hijack the action (Copy, Spotlight, …) in every foreground app.
     expect(manager.checkShortcut({ kind: "key-chord", modifier: "command", key: "Space" })).toEqual(
       {
         available: false,
@@ -848,6 +852,8 @@ describe("AppSnap helper protocol", () => {
 
       const refresh = manager.refreshState();
       await flushPromises();
+      // The successful enable check already covers the legacy AppSnap pair.
+      // A concurrent refresh reuses it while listener creation is in flight.
       expect(spawn).toHaveBeenCalledTimes(1);
       releaseMkdir();
       await Promise.all([enable, refresh]);
@@ -1474,6 +1480,8 @@ describe("AppSnap window picker requests", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       await assertion;
       releaseRename();
+      // Wait for durable cleanup, not a fixed number of event-loop turns:
+      // filesystem completion can lag behind setImmediate under CI load.
       await cleanupFinished;
 
       expect(onCaptured).not.toHaveBeenCalled();
@@ -1707,6 +1715,7 @@ describe("AppSnap permission guide", () => {
       await flushPromises();
       expect(guideChild.stdin.read()?.toString().trimEnd()).toBe("close");
       expect(guideChild.kill).not.toHaveBeenCalled();
+      // Wait for the 500 ms SIGTERM delay to elapse.
       await new Promise<void>((resolve) => setTimeout(resolve, 600));
       expect(guideChild.kill).toHaveBeenCalledWith("SIGTERM");
     } finally {
@@ -1776,6 +1785,8 @@ describe("AppSnap permission guide", () => {
         expect.arrayContaining(["--permission-guide", "--pane", "accessibility"]),
         expect.any(Object),
       );
+      // Renderer parity: the OS request never fires. Later watch ticks
+      // re-check via --check-permissions (deduped while in flight).
       const requestCalls = () =>
         spawn.mock.calls.filter(([, args]) =>
           (args as readonly string[]).includes("--request-permissions"),
@@ -2189,8 +2200,13 @@ describe("AppSnap permission setup sessions", () => {
     const { manager, guideChildren, requests, openSettingsPane, closeSettingsApp, dispose } =
       createSessionManager(state);
     try {
+      // Callers may pass kinds out of order with dupes: the queue build sorts
+      // into [accessibility, inputMonitoring, screenRecording] and dedupes, so
+      // a single queue with its shift-only consumer still walks each pane once.
       await manager.startPermissionSetup(["screenRecording", "accessibility", "screenRecording"]);
       await flushPromises();
+      // Only the first missing pane is up: its settings page and its coach.
+      // No macOS prompt ever fires.
       expect(openSettingsPane).toHaveBeenLastCalledWith("accessibility");
       expect(requests).toEqual([]);
       expect(guideChildren).toHaveLength(1);
@@ -2207,6 +2223,8 @@ describe("AppSnap permission setup sessions", () => {
         { timeout: 4000 },
       );
       await flushPromises();
+      // The session is done: two panes opened, two coaches, no OS prompts, and
+      // the Settings the session opened is closed again.
       expect(openSettingsPane).toHaveBeenCalledTimes(2);
       expect(guideChildren).toHaveLength(2);
       expect(closeSettingsApp).toHaveBeenCalledTimes(1);
@@ -2294,6 +2312,7 @@ describe("AppSnap permission setup sessions", () => {
       await manager.startPermissionSetup(["accessibility", "screenRecording"]);
       await flushPromises();
       expect(guideChildren).toHaveLength(1);
+      // A spawn-level failure (EACCES/ENOENT) emits `error` without `exit`.
       guideChildren[0]!.emit("error", new Error("spawn EACCES"));
       await flushPromises();
       await new Promise<void>((resolve) => setTimeout(resolve, 900));

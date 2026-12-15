@@ -72,6 +72,8 @@ export function deviceHelperSourceRevision(files: readonly DeviceHelperSourceFil
     .map((file) => `${file.name}\0${file.contents}`)
     .join("\0");
 
+  // FNV-1a, 32-bit: no crypto import in a package shared with the browser, and
+  // collisions only cost a missed rebuild between two specific source trees.
   let hash = 0x811c9dc5;
   for (let i = 0; i < canonical.length; i += 1) {
     hash ^= canonical.charCodeAt(i);
@@ -109,6 +111,7 @@ export async function readDeviceHelperSourceRevision(
       contents: await io.readFile(io.join(sourcesDir, name)).catch(() => ""),
     })),
   );
+  // build.sh drives the compile, so a change to it changes the binary too.
   const script = await io.readFile(io.join(helperSourceDir, "build.sh")).catch(() => "");
   return deviceHelperSourceRevision([...files, { name: "build.sh", contents: script }]);
 }

@@ -96,6 +96,7 @@ describe("canary tooling", () => {
         SYNARA_CANARY_HOME: Path.join(root, "home"),
         SYNARA_CANARY_SOURCE: Path.join(root, "link"),
       });
+      // The launcher opens the app by its real path, and the app outlives the launcher.
       const app = spawn(process.execPath, [main], {
         argv0: Path.join(desktop, ".electron-runtime/Synara Canary.app/Contents/MacOS/Electron"),
         stdio: "ignore",

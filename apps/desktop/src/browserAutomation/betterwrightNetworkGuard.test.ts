@@ -1,3 +1,5 @@
+// Covers session network lifetime and call-scoped FIFO ownership independently of Electron.
+// Real proxy policy, sockets, and worker teardown are covered by browser-lifecycle-smoke.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "electron";
 import {
@@ -82,6 +84,7 @@ describe("BetterwrightNetworkGuard", () => {
 
     it("issues a dropped connection drain again instead of hanging startup", async () => {
       const { session, guard } = fixture();
+      // The first drain is in flight when the service restarts: it never settles.
       session.closeAllConnections.mockImplementationOnce(never);
       let ready = false;
       const initialized = guard.initialize().then(() => {

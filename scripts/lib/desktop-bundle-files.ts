@@ -1,6 +1,9 @@
 const DIAGNOSTIC_FILES = [
   "!node_modules/**/*.{js,mjs,cjs,ts,mts,cts}.map",
   "!node_modules/**/*.{d.mts,d.cts,tsbuildinfo}",
+  // These packages execute their compiled JS exports. Keep arbitrary dependency
+  // sources: extension loaders and native helpers can legitimately need them.
+  // Remove only TypeScript, retaining vendored licenses and other source assets.
   "!node_modules/effect/src/**/*.ts",
   "!node_modules/@effect/{platform-node,platform-node-shared,sql-sqlite-bun}/src/**/*.ts",
   "!node_modules/openai/src/**/*.ts",
@@ -50,6 +53,8 @@ const UNUSED_DEPENDENCY_RUNTIME_FILES = [
   "!node_modules/js-yaml/{dist,bin}/**",
   "!node_modules/argparse/**",
   "!node_modules/yaml/browser/**",
+  // @earendil-works/pi-coding-agent ships a standalone CLI bundle (dist/bundle) and
+  // markdown docs + screenshots (docs/) that are not referenced by its library entrypoint.
   "!node_modules/@earendil-works/pi-coding-agent/dist/bundle/**",
   "!node_modules/@earendil-works/pi-coding-agent/docs/**",
   "!node_modules/typescript/bin/**",
@@ -104,13 +109,18 @@ export function createDesktopBundleFilePatterns(
     files.push("!**/node_modules/rookie-cookies/**", "!**/node_modules/rookie-cookies-*/**");
   }
 
+  // node-pty is rebuilt before packaging. Its platform prebuilds are not
+  // interchangeable; retain both same-platform architectures for universal Mac.
   if (platform !== "mac") files.push("!node_modules/node-pty/prebuilds/darwin-*/**");
   if (platform !== "win") files.push("!node_modules/node-pty/prebuilds/win32-*/**");
   files.push("!node_modules/node-pty/lib/*.test.js");
+  // MSVC leaves incremental-link inputs and build logs next to the rebuilt
+  // addon. These are build products, not DLLs, executables, or native addons.
   files.push(
     "!node_modules/node-pty/build/**/*.{iobj,ipdb,tlog,vcxproj,filters,recipe,lastbuildstate,exp,lib}",
   );
 
+  // All icon preferences for the target OS and the menu fallback remain intact.
   const resources = "!apps/desktop/prod-resources/";
   files.push(`${resources}entitlements.mac*.plist`, `${resources}icon.icns`);
   if (platform !== "mac") {

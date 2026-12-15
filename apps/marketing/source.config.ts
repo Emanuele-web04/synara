@@ -6,6 +6,8 @@ export const docs = defineDocs({
     postprocess: {
       includeProcessedMarkdown: true,
     },
+    // Stamp pages with their last git commit date so DocsPage can show it.
+    // On Vercel this needs the VERCEL_DEEP_CLONE=true env var to see history.
     lastModified: true,
   },
 });

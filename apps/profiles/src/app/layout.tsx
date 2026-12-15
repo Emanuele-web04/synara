@@ -24,6 +24,8 @@ const THEME_INIT = `(function(){try{var d=document.documentElement;var K="synara
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
+    // suppressHydrationWarning: the init script mutates <html> class before
+    // React hydrates, which is the whole point — not a hydration bug.
     <html lang="en" suppressHydrationWarning>
       <head>
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: static inline theme bootstrap, no user input */}

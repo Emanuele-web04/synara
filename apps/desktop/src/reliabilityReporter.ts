@@ -155,6 +155,7 @@ export class ReliabilityReporter {
       try {
         this.persist();
       } finally {
+        // A report still needs a retry when the spool write fails.
         this.syncFlushTimer();
       }
       if (this.started) void this.flush();
@@ -193,6 +194,7 @@ export class ReliabilityReporter {
         body: JSON.stringify({ events: batch }),
         signal: controller.signal,
       });
+      // An older Worker may return 404; no status alone acknowledges a receipt.
       if (!response.ok) throw new Error("Reliability report was not acknowledged");
       const body: unknown = await response.json();
       if (

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Isolated external-edge fixture. No provider credentials or production Cloudflare access.
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";

@@ -1,3 +1,9 @@
+// Lets a packaging job run its setup while another job of the same run
+// produces an input (portable-build, mac-icon-catalog), then resolve the
+// one artifact of that name this run attempt must import. The artifact
+// is the signal, never a job name: GitHub's job listing once showed two
+// queued jobs with one name (.github/CI.md).
+
 export interface RunArtifact {
   readonly id: number;
   readonly name: string;
@@ -29,8 +35,14 @@ export interface RunArtifactState {
   readonly runAttempt: number;
   /** When this attempt started (epoch ms). Required from the second attempt on. */
   readonly attemptStartedAt?: number | undefined;
+  /**
+   * Every job that can upload the artifact, read only to fail fast and to
+   * classify reruns. With several, a producer that ends `skipped` (the icon
+   * compile after an exact restore) is not a failure while another can upload.
+   */
   readonly producerJobs: readonly string[];
   readonly artifacts: readonly RunArtifact[];
+  /** This attempt's job list; omitted until a decision asks for it. */
   readonly jobs?: ApiResult<readonly ReleaseJob[]> | undefined;
 }
 
@@ -146,6 +158,7 @@ export function decideRunArtifact(state: RunArtifactState): RunArtifactDecision 
     return fail(
       `${quoted(state.producerJobs)} skipped in this attempt; there is no ${name} to import.`,
     );
+  // A partial rerun did not repeat the producers; one of them uploaded the input.
   const carried = earlier.flatMap((producer) => producer.earlier);
   if (
     carried.some((job) => job.conclusion !== "success" && job.conclusion !== "skipped") ||
@@ -191,6 +204,7 @@ export async function waitForRunArtifact(options: WaitForRunArtifactOptions): Pr
   const deadline = options.now() + options.timeoutMs;
   const firstAttempt = options.runAttempt === 1;
   let attemptStartedAt: number | undefined;
+  // Consecutive polls with a failed request, and permanent errors per endpoint.
   let failedPolls = 0;
   let pollFailed = false;
   const permanentFailures = new Map<string, number>();
@@ -233,6 +247,7 @@ export async function waitForRunArtifact(options: WaitForRunArtifactOptions): Pr
         decision = decideRunArtifact(state);
         if (decision.kind === "need-jobs") {
           const jobs = await options.listJobs();
+          // A first attempt reads jobs only to fail fast; a rerun needs them.
           if (jobs.kind === "unavailable") unavailable("this attempt's jobs", jobs, !firstAttempt);
           else permanentFailures.set("this attempt's jobs", 0);
           decision = decideRunArtifact({ ...state, jobs });

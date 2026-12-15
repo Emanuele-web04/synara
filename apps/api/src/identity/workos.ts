@@ -74,9 +74,15 @@ export const WORKOS_GRANT_TIMEOUT_MS = 45_000;
 // Every attempt of one refresh fits inside this budget, so a replay always
 // lands in that grace. https://workos.com/docs/authkit/session-resilience
 const REFRESH_REPLAY_BUDGET_MS = 25_000;
+/** One attempt's deadline, so a hung first attempt still leaves room to replay. */
 const REFRESH_ATTEMPT_MS = 10_000;
+/**
+ * Backoff between attempts: 250ms doubling to 4s, ±20% jitter. The cap keeps a
+ * provider that stays down or rate limited to about eight calls per refresh.
+ */
 const REFRESH_RETRY_BASE_MS = 250;
 const REFRESH_RETRY_MAX_MS = 4_000;
+/** A replay with less time than this left could not get an answer back. */
 const REFRESH_MIN_ATTEMPT_MS = 500;
 
 function isRetryableRefreshFailure(error: unknown): boolean {
@@ -101,6 +107,11 @@ type VerificationKeys = {
   jwks: JWTVerifyGetKey;
 };
 
+/**
+ * A membership as the User Management API returns it. `organization_name` is
+ * served alongside the id, which is the only reason listing memberships is one
+ * request rather than one plus a fan-out over the Organizations API.
+ */
 type WorkosMembershipWire = {
   organization_id?: unknown;
   organization_name?: unknown;
@@ -119,6 +130,14 @@ type WorkosOrganizationWire = {
 /** How many memberships one listing request asks for. WorkOS caps it at 100. */
 const MEMBERSHIP_PAGE_LIMIT = 100;
 
+/**
+ * Reads one membership off the wire, refusing anything unusable. Skipping a
+ * malformed row would be the tempting choice, but a membership list is an
+ * authorization input: a partial list silently narrows what the caller can
+ * see, and an empty one makes the service provision a duplicate personal
+ * organization. Failing the request is the recoverable outcome; quietly
+ * dropping a row is not.
+ */
 function toOrganization(entry: unknown): OrganizationRef {
   if (typeof entry !== "object" || entry === null) {
     throw new IdentityProviderError(
@@ -132,6 +151,8 @@ function toOrganization(entry: unknown): OrganizationRef {
   }
   return {
     orgId,
+    // Falls back to the id so the field is always displayable. An unnamed
+    // organization is not a reason to hide it from the workspace picker.
     orgName: typeof orgName === "string" && orgName.trim().length > 0 ? orgName : orgId,
   };
 }
@@ -182,6 +203,7 @@ const LOGGABLE_REFUSAL_SPELLINGS: ReadonlySet<string> = new Set([
   "access_denied",
 ]);
 
+/** An allowlisted label for a provider field value: the value itself only when recognized. */
 function loggableRefusalLabel(value: unknown): string {
   if (typeof value !== "string") return "-";
   return LOGGABLE_REFUSAL_SPELLINGS.has(value) ? value : "unrecognized";
@@ -307,6 +329,12 @@ function toAuthTokens(raw: unknown): AuthTokens {
   };
 }
 
+/**
+ * The raw WorkOS organization calls, exposed alongside the seam adapters so
+ * this implementation's own tests (and cross-checking assertions) can talk to
+ * WorkOS directly. Not part of the seam: nothing outside identity/ may
+ * depend on it.
+ */
 export type WorkosOrganizationsApi = {
   listUserOrganizationMemberships(userId: string): Promise<OrganizationRef[]>;
   createOrganization(name: string): Promise<OrganizationRef>;
@@ -341,6 +369,12 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
     const tokens = toAuthTokens(raw);
     return { ...tokens, user: { ...tokens.user, id: synaraUser(tokens.user.id) } };
   };
+  /**
+   * Resolved on first verification and kept for the process lifetime. The
+   * promise itself is what is cached, so concurrent first requests share one
+   * discovery fetch instead of racing N of them; a failed attempt is dropped
+   * so a transient outage does not poison the process forever.
+   */
   let verificationKeys: Promise<VerificationKeys> | undefined;
 
   async function discoverVerificationKeys(): Promise<VerificationKeys> {
@@ -372,11 +406,16 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
 
     const issuer = config.workosIssuer ?? metadata.issuer;
     const jwksUrl = config.workosJwksUrl ?? metadata.jwks_uri;
+    // Verification without a trusted issuer would accept tokens minted for any
+    // other tenancy that shares a JWKS, so an unusable document is fatal
+    // rather than a reason to relax the check.
     if (typeof issuer !== "string" || typeof jwksUrl !== "string") {
       throw new Error(
         `WorkOS OIDC metadata from ${url} is missing issuer or jwks_uri; set WORKOS_ISSUER and WORKOS_JWKS_URL to override`,
       );
     }
+    // Built once so the key set is cached across requests rather than
+    // refetched per verification; jose refreshes it on an unknown `kid`.
     return { issuer, jwks: createRemoteJWKSet(new URL(jwksUrl)) };
   }
 
@@ -529,6 +568,8 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
 
     if (response.ok) return response.json();
 
+    // Read the failure only to classify it. The parsed value is never
+    // returned or attached to an error.
     const raw = await response.json().catch(() => null);
     const failure = classify(raw);
     if (failure) throw new IdentityAuthError(failure);
@@ -558,6 +599,10 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       const response = (await workosFetch(
         `/user_management/organization_memberships?user_id=${encodeURIComponent(workosUser(userId))}&limit=${MEMBERSHIP_PAGE_LIMIT}${after ? `&after=${encodeURIComponent(after)}` : ""}`,
       )) as WorkosMembershipListWire;
+      // A 200 without a `data` array is not an empty membership list, it is an
+      // answer this service does not understand — and reading it as "no
+      // organizations" would both hide the caller's hosts and provision them
+      // a second personal workspace.
       if (!Array.isArray(response.data)) {
         throw new IdentityProviderError(502, "WorkOS membership listing returned no data array");
       }
@@ -584,6 +629,8 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
     return memberships;
   }
 
+  // Organizations live on the top-level Organizations API, not under
+  // /user_management — the one endpoint here that breaks that pattern.
   async function createOrganization(name: string): Promise<OrganizationRef> {
     const response = (await workosFetch("/organizations", {
       method: "POST",
@@ -635,6 +682,8 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
         try {
           return await jwks(...args);
         } catch (error) {
+          // A successful key lookup can reject an unknown/ambiguous key or algorithm. A
+          // failed key service says nothing about the caller's credentials.
           if (
             error instanceof joseErrors.JWKSNoMatchingKey ||
             error instanceof joseErrors.JWKSMultipleMatchingKeys ||
@@ -838,6 +887,8 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       const memberships = await ensurePersonalOrg(
         { listUserOrganizationMemberships, createOrganization, createOrganizationMembership },
         session.userId,
+        // Cached identity is sufficient to read existing memberships. A new
+        // workspace needs a live user check before it can be created.
         options?.freshMembership
           ? email
           : async () => (await verifier.getUser(session.userId)).email,
@@ -854,6 +905,9 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
     },
 
     async countOrganizationMembers(orgId, atLeast) {
+      // The membership listing filtered by organization; asking for exactly
+      // `atLeast` rows answers "single-member or not" in one bounded request
+      // without paginating a large team.
       const response = (await workosFetch(
         `/user_management/organization_memberships?organization_id=${encodeURIComponent(workosOrg(orgId))}&limit=${Math.max(1, atLeast)}`,
       )) as WorkosMembershipListWire;
@@ -878,6 +932,8 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       if (typeof response.id !== "string" || response.id.length === 0) {
         throw new IdentityProviderError(502, "WorkOS organization update returned no id");
       }
+      // Membership lists carry the organization name, so they are stale the
+      // moment the rename lands — including the one this request populated.
       invalidateOrgCacheForOrganization(orgId);
       return {
         orgId: synaraOrg(response.id),

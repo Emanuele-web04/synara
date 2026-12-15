@@ -1,3 +1,5 @@
+// Product-consent host execution aggregates. Window receipts identify one UTC day;
+// these payloads contain no account, installation, thread or project identifiers.
 import * as Schema from "effect/Schema";
 
 export const HOST_USAGE_MAX_ROWS = 100;

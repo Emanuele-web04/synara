@@ -72,6 +72,7 @@ describe("host auth contracts", () => {
   });
 
   it("pins every token lifetime literal so widening the constant cannot slip past", () => {
+    // These bound each token's blast radius; assert the literal, not the constant a mutation could widen alongside its own consumer.
     expect(GRANT_MAX_AGE_SECONDS).toBe(60);
     expect(MINT_REQUEST_MAX_AGE_SECONDS).toBe(120);
     expect(SESSION_CREDENTIAL_MAX_AGE_SECONDS).toBe(3600);
@@ -137,6 +138,7 @@ describe("host auth contracts", () => {
   });
 
   it("strips a private d component from a device JWK instead of passing it through", () => {
+    // Not a mutation target, but a silently-relied-on behaviour: importJWK must never see a private key.
     expect(
       Schema.decodeUnknownSync(DevicePublicKeyJwk)({
         kty: "OKP",

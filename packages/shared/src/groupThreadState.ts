@@ -27,6 +27,14 @@ export function groupThreadStateLabel(state: GroupThreadStateId): string {
   return GROUP_THREAD_STATE_LABELS[state];
 }
 
+/**
+ * Minimal session view. The web's `ThreadSession.status` is a display phase
+ * (disconnected/connecting/ready/running/error/closed) with the authoritative
+ * provider state in `orchestrationStatus`; the orchestration read-model
+ * session reports `idle|starting|running|ready|interrupted|stopped|error`
+ * directly in `status`. `resolveGroupSessionStatus` picks the orchestration
+ * vocabulary whenever it is present so both shapes fold into one derivation.
+ */
 export interface GroupThreadSessionView {
   readonly status: string;
   readonly orchestrationStatus?: string | undefined;
@@ -43,7 +51,10 @@ export interface GroupThreadStateThread {
   readonly archivedAt?: string | null | undefined;
   readonly hasPendingApprovals?: boolean | undefined;
   readonly hasPendingUserInput?: boolean | undefined;
+  /** Live work attached behind the latest turn (web-only; absent server-side). */
   readonly hasLiveTailWork?: boolean | undefined;
+  /** The coordinator's recovery ladder gave up on this thread — the managed
+   * worker is latched "needs you" and waits on a human decision. */
   readonly needsYou?: boolean | undefined;
   readonly session?: GroupThreadSessionView | null | undefined;
   readonly latestTurn?: GroupThreadLatestTurnView | null | undefined;
@@ -100,6 +111,15 @@ export function hasLiveLatestTurn(
   return !isLatestTurnSettled(latestTurn, session);
 }
 
+/**
+ * True when the thread still has an in-flight / unsettled turn: session
+ * mid-lifecycle ("starting"/"running"), a non-error session with an
+ * activeTurnId, or a latestTurn still projected as "running". The server's
+ * command invariants decide on this, and the web reuses it to predict them.
+ *
+ * Runtime errors can retain the failed turn id for attribution even though the
+ * session and turn are terminal, so an errored session's activeTurnId is stale.
+ */
 export function threadHasInFlightTurn(thread: {
   readonly session: GroupThreadSessionView | null | undefined;
   readonly latestTurn: Pick<GroupThreadLatestTurnView, "state"> | null | undefined;
@@ -114,6 +134,11 @@ export function threadHasInFlightTurn(thread: {
   );
 }
 
+/**
+ * Single definition of "this thread is actively doing work": either the client
+ * tracks live work attached behind the latest turn, or the session is running
+ * and no completed latest turn proves it finished.
+ */
 export function isThreadActivelyWorking(thread: {
   readonly hasLiveTailWork?: boolean | undefined;
   readonly session?: GroupThreadSessionView | null | undefined;
@@ -207,6 +232,14 @@ export function resolveGroupCoordinatorStatus(input: {
   return "idle";
 }
 
+/**
+ * Live-state bucket for one group thread, derived from the same inputs the
+ * sidebar uses (pending request flags, session status, latest turn) plus the
+ * group's task and PR data. Thread archive wins over stale flags. A live request
+ * takes precedence over a historical task outcome; an open non-draft PR only counts as "review" once the
+ * thread is not still producing work, and a merged/closed PR resolves the
+ * thread. A "starting" session counts the same as "connecting".
+ */
 export function resolveGroupThreadState(input: {
   readonly thread: GroupThreadStateThread;
   readonly task: {
@@ -221,6 +254,8 @@ export function resolveGroupThreadState(input: {
   const session = thread.session ?? null;
   const taskFinished =
     task?.archivedAt != null || task?.status === "done" || task?.status === "cancelled";
+  // Once the task is finished, only a request the session can still answer keeps the
+  // thread waiting: an old error or a leftover needs-you flag is part of the outcome.
   const needsAttention = taskFinished
     ? canSessionAnswerPendingRequests(session) === true &&
       (thread.hasPendingApprovals === true || thread.hasPendingUserInput === true)

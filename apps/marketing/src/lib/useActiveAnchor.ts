@@ -9,6 +9,16 @@ export interface ChangelogNavItem {
   readonly anchor: string;
 }
 
+/**
+ * Tracks the release whose section is near the top of the viewport (`active`)
+ * and returns `jumpTo`, which scrolls to a release, syncs the URL hash, and
+ * marks it active — honoring `prefers-reduced-motion`. Pass the click event to
+ * `jumpTo` to suppress the default anchor jump; omit it (e.g. from a `<select>`)
+ * and only the programmatic scroll runs.
+ *
+ * `items` must be a stable reference (it is — the server page builds it once),
+ * so the observer is wired up a single time.
+ */
 export function useActiveAnchor(items: readonly ChangelogNavItem[]) {
   const [active, setActive] = useState<string | null>(items[0]?.anchor ?? null);
 

@@ -13,6 +13,7 @@ import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
 export const INLINE_VISUAL_TOOL_NAME = "synara_show_visual";
 export const INLINE_VISUAL_ACTIVITY_KIND = "visual.shown";
 
+/** Kept well under the 1 MiB gateway request limit, since JSON escaping can double HTML. */
 export const INLINE_VISUAL_MAX_HTML_BYTES = 256 * 1024;
 export const INLINE_VISUAL_MAX_TITLE_LENGTH = 120;
 export const INLINE_VISUAL_MIN_HEIGHT = 80;
@@ -27,6 +28,7 @@ export type InlineVisualFormat = typeof InlineVisualFormat.Type;
 
 export const InlineVisualActivityPayload = Schema.Struct({
   visualId: InlineVisualId,
+  /** Absent on visuals recorded before component specs existed, which are all HTML. */
   format: Schema.optional(InlineVisualFormat),
   artifactId: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))),
   /** Opaque selector for private revisions. This is not an authorization token. */
@@ -34,6 +36,7 @@ export const InlineVisualActivityPayload = Schema.Struct({
   shareRequested: Schema.optional(Schema.Boolean),
   converted: Schema.optional(Schema.Boolean),
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(INLINE_VISUAL_MAX_TITLE_LENGTH)),
+  /** The agent's expected height, reserved until the page reports its own. */
   height: Schema.Int.check(
     Schema.isBetween({ minimum: INLINE_VISUAL_MIN_HEIGHT, maximum: INLINE_VISUAL_MAX_HEIGHT }),
   ),

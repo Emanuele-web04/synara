@@ -20,6 +20,7 @@ export function isIgnorableCodexProcessLine(line: string): boolean {
   return !line || /^(?:\^C)?Token usage:/i.test(line);
 }
 
+// This startup notice describes opt-in configuration, not a failure of the task.
 export function isCodexUnstableFeaturesWarning(message: string): boolean {
   return (
     message.trimStart().startsWith("Under-development features enabled:") &&
@@ -71,6 +72,7 @@ export function readCodexMcpSubscriptionError(message: string): string | undefin
   }
 }
 
+// Require a complete log envelope; arbitrary JSON and malformed output remain visible.
 function readLog(line: string): { level: string; target: string; message: string } | undefined {
   const match = LOG_LINE.exec(line);
   if (match) return { level: match[2]!, target: match[3]!, message: match[4]! };

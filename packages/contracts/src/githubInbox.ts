@@ -17,6 +17,13 @@ import {
   PullRequestProjectContext,
 } from "./pullRequests";
 
+// The inbox lists pull requests and issues for the GitHub repositories of the projects added in
+// Synara. Detail, diff, actions, comments, and pins for pull requests stay in `pullRequests.ts`.
+//
+// Pins: `pullRequests.setPinned` pins issues too. GitHub numbers pull requests and issues from one
+// sequence per repository, so (project, repository, number) identifies either kind and the pin
+// table needs no kind column.
+
 export const GitHubInboxItemKind = Schema.Literals(["pullRequest", "issue"]);
 export type GitHubInboxItemKind = typeof GitHubInboxItemKind.Type;
 
@@ -29,6 +36,7 @@ export type GitHubInboxSort = typeof GitHubInboxSort.Type;
 export const GitHubIssueState = Schema.Literals(["open", "closed"]);
 export type GitHubIssueState = typeof GitHubIssueState.Type;
 
+/** Why a closed issue was closed. Null for open issues and for issues closed without a reason. */
 export const GitHubIssueStateReason = Schema.Literals(["completed", "not-planned", "duplicate"]);
 export type GitHubIssueStateReason = typeof GitHubIssueStateReason.Type;
 
@@ -84,6 +92,11 @@ export type GitHubInboxListInput = typeof GitHubInboxListInput.Type;
 export const GitHubInboxListErrorReason = Schema.Literals(["unavailable", "rate-limited"]);
 export type GitHubInboxListErrorReason = typeof GitHubInboxListErrorReason.Type;
 
+/**
+ * A project or repository whose items are missing or stale. `repository` is null when the
+ * project's repository inventory could not be read. `showingCachedData` means the repository's
+ * last good snapshot is still in `items`, so the note is a warning rather than a gap.
+ */
 export const GitHubInboxListError = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
@@ -100,6 +113,8 @@ export const GitHubInboxRepositoryBatch = Schema.Struct({
   projectIds: Schema.Array(ProjectId),
   truncatedPullRequests: Schema.Boolean,
   truncatedIssues: Schema.Boolean,
+  /** How many pull requests and issues the repository has in the listed state, which can be more
+   *  than the rows returned. Absent from servers that predate the fields. */
   totalPullRequests: Schema.optional(Schema.Number),
   totalIssues: Schema.optional(Schema.Number),
   fetchedAt: IsoDateTime,
@@ -119,7 +134,9 @@ export const GitHubInboxListResult = Schema.Struct({
   errors: Schema.Array(GitHubInboxListError),
   repositoryBatches: Schema.Array(GitHubInboxRepositoryBatch),
   rateLimit: Schema.NullOr(GitHubInboxRateLimit),
+  /** Open pull requests awaiting the viewer's review, including team requests. Zero for closed. */
   reviewRequestedCount: NonNegativeInt,
+  /** True when a repository could not be counted, so the count is a lower bound. */
   reviewRequestedCountIncomplete: Schema.Boolean,
 });
 export type GitHubInboxListResult = typeof GitHubInboxListResult.Type;

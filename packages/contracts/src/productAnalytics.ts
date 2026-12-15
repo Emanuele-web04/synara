@@ -1,3 +1,5 @@
+// Product analytics carries only closed categories and installation-local identity.
+// Login and billing identifiers do not belong in this cross-process contract.
 import * as Schema from "effect/Schema";
 import { STATIC_KEYBINDING_COMMANDS } from "./keybindings";
 import { ReliabilityCode } from "./reliability";
@@ -19,6 +21,7 @@ export const PRODUCT_CONNECTION_EVENTS = [
 
 const InstallationEvent = Schema.Literals([
   "app.open",
+  // Once per UTC day while the app runs, so long sessions still count as active days.
   "app.active",
   "feature.used",
   "command.used",
@@ -145,8 +148,10 @@ const TokenCount = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_00
 export const ProductAnalyticsChannel = Schema.Literals(["stable", "beta", "remote"]);
 export type ProductAnalyticsChannel = typeof ProductAnalyticsChannel.Type;
 
+/** A random receipt deduplicates delivery and has no installation or account scope. */
 export const AnonymousProductRecord = Schema.Struct({
   id: Schema.String.check(Schema.isUUID(4)),
+  // The queue uses ts for expiry. On this wire it carries only a UTC day.
   ts: Schema.String.check(
     Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
     Schema.makeFilter((day) => {

@@ -84,6 +84,7 @@ import {
 } from "@synara/contracts";
 import { Option, Schema } from "effect";
 
+/** Environment variable that points every client at a different account service. */
 export const ACCOUNT_URL_ENV_NAME = "SYNARA_ACCOUNT_URL";
 
 /**
@@ -113,10 +114,24 @@ export function resolveConfiguredAccountUrl(input: AccountUrlResolutionInput): s
   return configured === undefined ? undefined : accountIdentityUrl(configured, env);
 }
 
+/**
+ * Environment variable naming the API issuer (`<origin>/api/v1`) of the
+ * account service that {@link ACCOUNT_URL_ENV_NAME} serves, when the two
+ * differ.
+ *
+ * Stored credentials, host links, device registrations and pairings are bound
+ * to the issuer, which clients derive from the account URL they store. When an
+ * account service moves to a new address but keeps its issuer, setting this
+ * keeps every existing sign-in and pairing valid: the issuer's origin stays the
+ * stored identity, and only requests go to the configured address. Operator
+ * configuration is the only thing that can establish this alias; nothing an
+ * account server returns does.
+ */
 export const ACCOUNT_ISSUER_ENV_NAME = "SYNARA_ACCOUNT_ISSUER";
 
 const ACCOUNT_API_PATH = "/api/v1";
 
+/** An account service origin without credentials, path, query or fragment. */
 function accountOrigin(value: string): string | undefined {
   const url = URL.parse(value.trim());
   if (
@@ -133,6 +148,11 @@ function accountOrigin(value: string): string | undefined {
   return url.origin;
 }
 
+/**
+ * The configured address/identity pair, or `undefined` when no valid alias is
+ * configured. Both must be plain origins; an invalid issuer disables the alias
+ * rather than guessing, which leaves the configured address as the identity.
+ */
 export function resolveAccountUrlAlias(
   env: NodeJS.ProcessEnv = process.env,
 ): { readonly identityUrl: string; readonly transportUrl: string } | undefined {
@@ -240,6 +260,14 @@ export interface AuthTokenSuccess {
   user: { id: string; email: string; name?: string | undefined };
 }
 
+/**
+ * Rewrites the 404 a proxied auth route gets from a pre-proxy account
+ * service into an actionable answer. V1 has no capability negotiation
+ * (deploy ordering is api-before-clients; see the design spec), so the one
+ * skew that can happen — a new client against an old api during a rolling
+ * deploy or rollback — must read as "the account service is out of date",
+ * not as a mysterious unknown-route failure mid-sign-in.
+ */
 function withProxySkewError<A>(promise: Promise<A>): Promise<A> {
   return promise.catch((error: unknown) => {
     if (error instanceof AccountApiError && error.status === 404) {
@@ -316,6 +344,7 @@ export interface AccountClient {
   deleteAccount(token: string, input: DeleteAccountRequest): Promise<void>;
   artifactShare(token: string, input: ArtifactShareRequest): Promise<ArtifactShareResult>;
   saveInboxRecap(token: string, request: SaveInboxRecapRequest): Promise<SavedInboxRecap>;
+  /** Background upsert; respects deleted days instead of restoring them. */
   syncInboxRecap(token: string, request: SaveInboxRecapRequest): Promise<void>;
   listInboxRecaps(
     token: string,
@@ -323,10 +352,17 @@ export interface AccountClient {
   ): Promise<ListSavedInboxRecapsResponse>;
   deleteInboxRecap(token: string, id: string): Promise<void>;
   updateProfile(token: string, request: UpdateProfileRequest): Promise<AccountMe>;
+  /**
+   * Uploads a profile avatar image (webp/jpeg/png, ≤300KB on the service
+   * side) and switches the avatar source to "uploaded". Rejects with a 503
+   * AccountApiError when the deployment has no S3-compatible avatar storage
+   * configured, and 404 `profile_not_found` before onboarding.
+   */
   uploadAvatar(token: string, bytes: Uint8Array, contentType: string): Promise<AccountMe>;
   deleteAvatar(token: string): Promise<AccountMe>;
   /** Renames the workspace — the WorkOS organization the token is scoped to. */
   updateOrganization(token: string, request: UpdateOrganizationRequest): Promise<AccountMe>;
+  /** Bounded at two: callers only distinguish personal from multi-member workspaces. */
   countOrganizationMembers(token: string): Promise<number>;
   listHosts(token: string): Promise<ListHostsResponse>;
   registerDevice(token: string, proof: string): Promise<RegisterDeviceResponse>;
@@ -395,6 +431,10 @@ export interface AccountClient {
    * the user access token: usage accrues to the person, not the machine.
    */
   pushUsage(token: string, request: PushUsageRequest): Promise<PushUsageResponse>;
+  /**
+   * The signed-in owner's account-wide usage, days/hours localized to
+   * `utcOffsetMinutes` — the "Account" side of the usage tab's toggle.
+   */
   getUsageSummary(token: string, utcOffsetMinutes: number): Promise<UsageSummary>;
   /**
    * The public profile behind a handle, or an AccountApiError with status
@@ -427,6 +467,12 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const fetchFn = options.fetch ?? fetch;
 
+  /**
+   * The error a failed response represents. Tried in order of specificity:
+   * `organization_required` also decodes as the generic error body (it is a
+   * real error code), so checking it second would collapse a recoverable
+   * workspace prompt into an opaque 403.
+   */
   async function toRequestError(
     response: Response,
   ): Promise<AccountApiError | OrganizationRequiredError> {
@@ -686,6 +732,7 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
       );
     },
     billingStatus(token, view) {
+      // Older servers ignore the query and return the normal, compatible status.
       return requestJson(
         view === "entitlement"
           ? "/api/v1/billing/status?view=entitlement"
@@ -1085,6 +1132,8 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
           refreshOptions.timeoutMs ?? SESSION_REFRESH_TIMEOUT_MS,
         ),
       );
+      // Only meaningful when the service echoed the field; an absent echo is
+      // not evidence of a mismatch.
       if (
         refreshOptions.organizationId !== undefined &&
         refreshOptions.organizationId.length > 0 &&

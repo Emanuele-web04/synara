@@ -10,6 +10,7 @@ export interface GitHubReleaseAssets {
 }
 
 export interface ReleaseDownloads {
+  /** Tag for the latest release (for example "v1.5.1"), or null when unknown. */
   readonly version: string | null;
   readonly releasesUrl: string;
   readonly mac: { readonly arm64: string; readonly x64: string };
@@ -41,6 +42,7 @@ export function isInstallerAssetName(name: string): boolean {
   return RELEASE_ASSET_PATTERN_LIST.some((pattern) => pattern.test(name));
 }
 
+/** Download targets are rendered as hrefs, so only absolute HTTPS URLs pass. */
 function isSafeDownloadUrl(value: string | undefined): value is string {
   if (!value) return false;
   try {

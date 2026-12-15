@@ -30,6 +30,7 @@ export default function robots(): MetadataRoute.Robots {
         disallow: PRIVATE_PATHS,
       },
       {
+        // Training controls are explicit so they are not mistaken for search visibility controls.
         userAgent: [...AI_TRAINING_USER_AGENTS],
         allow: PUBLIC_ALLOW_PATHS,
         disallow: PRIVATE_PATHS,

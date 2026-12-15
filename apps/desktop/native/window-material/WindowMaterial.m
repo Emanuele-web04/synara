@@ -64,6 +64,7 @@ static napi_value SetBackgroundBlurRadius(napi_env env, napi_callback_info info)
   if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) == 0 && argc == 2 &&
       napi_get_buffer_info(env, argv[0], &handleData, &handleLength) == 0 &&
       handleLength == sizeof(void*) && napi_get_value_int32(env, argv[1], &radius) == 0) {
+    // BrowserWindow.getNativeWindowHandle() on macOS is a buffer holding an NSView*.
     NSView* view = (__bridge NSView*)(*(void**)handleData);
     NSWindow* window = [view window];
     if (window != nil) {
@@ -82,6 +83,8 @@ static napi_value ReadScreenLocked(napi_env env, __unused napi_callback_info inf
   NSDictionary* session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
   NSNumber* locked = session[@"CGSSessionScreenIsLocked"];
   napi_value result = NULL;
+  // An unlocked session can omit the flag. A missing session is a different
+  // result: there is no WindowServer session whose lock state we can report.
   if (session == nil || (locked != nil && ![locked isKindOfClass:[NSNumber class]])) {
     napi_get_null(env, &result);
   } else {

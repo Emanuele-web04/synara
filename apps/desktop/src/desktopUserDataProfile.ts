@@ -103,6 +103,13 @@ function findBridgeBrowserPartitionPaths(sourceProfilePath: string): string[] {
     .sort((left, right) => FS.statSync(right).mtimeMs - FS.statSync(left).mtimeMs);
 }
 
+/**
+ * Finishes any browser-partition copy described by the compatibility bridge.
+ *
+ * The bridge manifest identifies the exact sibling profile that supplied the Synara profile.
+ * Discovering its `*-browser` partition from that trusted path avoids shipping predecessor names
+ * while still repairing cookies or storage entries that were absent during the first bridge run.
+ */
 export function repairBrowserProfileFromBridgeManifest(
   targetPath: string,
 ): BrowserProfileBridgeRepairResult {
@@ -147,6 +154,8 @@ export function repairBrowserProfileFromBridgeManifest(
       const stagedSourcePath = Path.join(stagedGroupPath, "source");
       const stagedTargetBackupPath = Path.join(stagedGroupPath, "target-backup");
       try {
+        // Stage the whole source generation before removing orphaned target
+        // sidecars, so a failed source copy leaves the target untouched.
         FS.mkdirSync(stagedSourcePath, { recursive: true });
         for (const entryName of sourceEntryNames) {
           FS.cpSync(
@@ -160,6 +169,8 @@ export function repairBrowserProfileFromBridgeManifest(
           );
         }
 
+        // Another startup may have completed the repair while this group was
+        // staged. Preserve its database and leave its sidecars untouched.
         if (FS.existsSync(Path.join(targetPartitionPath, baseEntryName))) continue;
 
         const installOrder = [

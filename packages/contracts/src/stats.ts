@@ -1,8 +1,17 @@
+// Schemas for the local profile-stats RPCs that power the Profile page and
+// the shareable activity card. All metrics are backed by Synara's local DB
+// projections; no provider archive or cloud data is part of this contract.
+// Metrics are lifetime totals: deleting a thread or project from the app never
+// subtracts the work it already contributed to the profile.
+
 import { Schema } from "effect";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas";
 import { ProviderKind } from "./orchestration";
 import { ProviderInstanceId } from "./providerInstance";
 
+// The client passes its own fixed UTC offset (minutes east of UTC, i.e.
+// `-new Date().getTimezoneOffset()`) so the server can bucket activity by the
+// user's LOCAL day/hour rather than UTC.
 export const StatsGetProfileStatsInput = Schema.Struct({
   utcOffsetMinutes: Schema.Int,
 });
@@ -77,6 +86,8 @@ export const ProfileActivity = Schema.Struct({
   totalPromptsSent: NonNegativeInt,
   totalThreads: NonNegativeInt,
   promptsToday: NonNegativeInt,
+  // Activity heatmap counts native user prompts per local day (same source as
+  // totalPromptsSent), i.e. days the user actually used Synara.
   heatmapMetric: Schema.Literal("prompts"),
   heatmap: Schema.Array(ProfileHeatmapCell),
 });
@@ -191,6 +202,8 @@ export const StatsRecapSlot = Schema.Struct({
   failedTurns: NonNegativeInt,
   agentWorkMs: NonNegativeInt,
   tokens: StatsRecapTokens,
+  // The part of `tokens` read from the prompt cache, for providers that report
+  // it. Absent from servers that predate the split.
   cacheReadTokens: Schema.optional(NonNegativeInt),
 });
 export type StatsRecapSlot = typeof StatsRecapSlot.Type;
@@ -224,6 +237,10 @@ export const StatsGetRecapResult = Schema.Struct({
 });
 export type StatsGetRecapResult = typeof StatsGetRecapResult.Type;
 
+// Up to a year of usage as rows per UTC quarter hour (`hour` is the slot's start).
+// Every time zone's offset is a multiple of 15 minutes, so the client can bucket
+// them into its own local days and hours without the server guessing a timezone.
+// A year plus a week of slack lets the client ask for whole local days.
 export const STATS_USAGE_ANALYTICS_MAX_WINDOW_MS = 373 * 24 * 60 * 60 * 1000;
 
 export const StatsUsageAnalyticsScope = Schema.Literals(["synara", "mac"]);
@@ -260,6 +277,7 @@ export const StatsUsageAnalyticsTokenRow = Schema.Struct({
 });
 export type StatsUsageAnalyticsTokenRow = typeof StatsUsageAnalyticsTokenRow.Type;
 
+// Turns requested in one quarter hour, and how many ended in error.
 export const StatsUsageAnalyticsTurnRow = Schema.Struct({
   hour: IsoDateTime,
   provider: StatsUsageAnalyticsProvider,
@@ -270,6 +288,10 @@ export const StatsUsageAnalyticsTurnRow = Schema.Struct({
 });
 export type StatsUsageAnalyticsTurnRow = typeof StatsUsageAnalyticsTurnRow.Type;
 
+// Cost of usage in one quarter hour, in USD, at API rates (not what a
+// subscription bills). `reported`: the provider's own figure for completed turns
+// (Claude's SDK, Cursor, OpenCode). `estimated`: for a provider that reports none
+// (Codex), its input, cache and output tokens at API list prices.
 export const StatsUsageAnalyticsCostSource = Schema.Literals(["reported", "estimated"]);
 export type StatsUsageAnalyticsCostSource = typeof StatsUsageAnalyticsCostSource.Type;
 
@@ -293,6 +315,8 @@ export type StatsUsageAnalyticsProject = typeof StatsUsageAnalyticsProject.Type;
 export const StatsUsageAnalyticsPricingStatus = Schema.Literals(["fresh", "cached", "unavailable"]);
 export type StatsUsageAnalyticsPricingStatus = typeof StatsUsageAnalyticsPricingStatus.Type;
 
+// The API price list used for estimated cost. `unavailable` also when no estimate
+// was needed, since the list is then not loaded.
 export const StatsUsageAnalyticsPricing = Schema.Struct({
   status: StatsUsageAnalyticsPricingStatus,
   fetchedAt: Schema.NullOr(IsoDateTime),
@@ -308,6 +332,8 @@ export const StatsGetUsageAnalyticsResult = Schema.Struct({
   costs: Schema.Array(StatsUsageAnalyticsCostRow),
   pricing: StatsUsageAnalyticsPricing,
   scope: StatsUsageAnalyticsScope,
+  // In the `mac` scope, providers read from their own session files instead of
+  // Synara's records.
   sessionFileProviders: Schema.Array(ProviderKind),
   projects: Schema.Array(StatsUsageAnalyticsProject),
   // Providers with turns in the window whose adapters report no token usage.

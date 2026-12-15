@@ -53,6 +53,7 @@ export function findPullRequestLink(
   return (links ?? []).find((link) => pullRequestLinkKey(link.pullRequest.url) === key) ?? null;
 }
 
+/** Git status can keep reporting an unlinked PR while its branch is still checked out. */
 export function isPullRequestDismissed(
   links: PullRequestLinks | null | undefined,
   url: string,
@@ -122,6 +123,11 @@ export function legacyPullRequestLinks(
   return pullRequest ? [{ pullRequest, source: "legacy", linkedAt }] : [];
 }
 
+/**
+ * Link list carried by a `thread.created` / `thread.meta-updated` payload. Events written before
+ * links existed only carry `lastKnownPr`, which then replaced the thread's single PR slot.
+ * Returns `undefined` when the event does not touch PRs.
+ */
 export function pullRequestLinksFromEventPayload(
   payload: {
     readonly pullRequests?: PullRequestLinks | undefined;
@@ -191,6 +197,7 @@ export function linkPullRequest(
   });
 }
 
+/** Tombstones a visible link. Returns `null` when the PR is not currently linked. */
 export function unlinkPullRequest(
   links: PullRequestLinks | null | undefined,
   url: string,

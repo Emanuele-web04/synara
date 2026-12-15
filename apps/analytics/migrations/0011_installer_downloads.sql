@@ -1,8 +1,10 @@
+-- Public GitHub aggregate counters only; no names, URLs or installation identifiers.
 CREATE TABLE installer_download_snapshots (
   observed_at TEXT PRIMARY KEY,
   previous_observed_at TEXT UNIQUE
 );
 
+-- Reject stale/concurrent writers before any head/history mutation in the D1 batch.
 CREATE TRIGGER installer_download_snapshot_order BEFORE INSERT ON installer_download_snapshots
 WHEN NEW.observed_at <= COALESCE((SELECT MAX(observed_at) FROM installer_download_snapshots), '')
   OR COALESCE(NEW.previous_observed_at, '') <> COALESCE((SELECT MAX(observed_at) FROM installer_download_snapshots), '')

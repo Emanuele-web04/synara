@@ -78,6 +78,7 @@ describe("persistent macOS app icons", () => {
     await persistMacAppIcon(input);
     expect(execProcessFile).toHaveBeenCalledTimes(1);
 
+    // Keep the old inode allocated so the fresh app cannot reuse its identity.
     await FS.rename(target, `${target}.previous`);
     await FS.mkdir(target);
     await FS.utimes(target, fixedTime, fixedTime);

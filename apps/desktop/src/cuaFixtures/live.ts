@@ -68,6 +68,8 @@ export async function runLiveFixture(directory: string, binaryPath: string) {
   target.showInactive();
   target.webContents.on("will-navigate", (event) => event.preventDefault());
   target.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // SYNARA_CUA_FIXTURE_ENDPOINT/CAPABILITY: external trusted driver, same
+  // override as electron.ts — the adhoc bundle holds no TCC grants of its own.
   const externalEndpoint = process.env.SYNARA_CUA_FIXTURE_ENDPOINT ?? "";
   const capability =
     externalEndpoint.length > 0
@@ -383,6 +385,10 @@ export async function runLiveFixture(directory: string, binaryPath: string) {
   target.on("closed", closing);
   process.on("SIGTERM", closing);
   try {
+    // A cold production boot exceeds 30 s here: fixPath probes each candidate
+    // login shell with a 5 s execFileSync timeout before the HTTP listener and
+    // the readiness marker land. 120 s bounds that without hiding a wedged
+    // server — the wait still exits as soon as the marker appears.
     for (
       let attempt = 0;
       attempt < 1200 && !exited && !output.includes("Synara running");

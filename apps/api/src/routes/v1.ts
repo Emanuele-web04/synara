@@ -170,13 +170,29 @@ export const PER_EMAIL_SEND_RATE_LIMIT_PER_HOUR = 10;
  */
 export const REFRESH_RATE_LIMIT_PER_MINUTE = 10;
 
+/**
+ * Usage pushes allowed per client per minute. Pushes are event-driven with a
+ * client-side debounce, so a healthy machine sends a few per minute even
+ * under heavy parallel work; the budget only needs to stop pathological
+ * hammering — the route is authenticated, so this is belt-and-braces.
+ */
 export const USAGE_PUSH_RATE_LIMIT_PER_MINUTE = 30;
 
+/**
+ * Public profile reads allowed per client per minute. Unauthenticated and
+ * cheap (indexed aggregates), but unauthenticated is exactly what needs a
+ * budget; generous enough for a page render plus retries.
+ */
 export const PUBLIC_PROFILE_RATE_LIMIT_PER_MINUTE = 60;
 export const LINK_DEVICE_RATE_LIMIT_PER_MINUTE = 10;
 export const LINK_APPROVE_RATE_LIMIT_PER_MINUTE = 10;
 export const GRANT_RATE_LIMIT_PER_MINUTE = 60;
 export const DEVICE_MUTATION_RATE_LIMIT_PER_MINUTE = 10;
+/**
+ * Ceiling on revoked thumbprints carried in an authorization snapshot. The
+ * list is a recovery aid for missed push events, not the primary channel, so
+ * a bound keeps a burst of revocations from bloating every host's poll.
+ */
 const REVOKED_DEVICE_SNAPSHOT_LIMIT = 100;
 
 /**
@@ -204,6 +220,12 @@ const AVATAR_CONTENT_TYPES: Record<string, string> = {
   "image/png": "png",
 };
 
+/**
+ * How long a replaced avatar object outlives its replacement. The profiles
+ * app caches public-profile responses — old avatarUrl included — for 15s, so
+ * an immediate delete breaks images and social cards rendered from that
+ * cache; 60s is comfortably past the window.
+ */
 export const AVATAR_DELETE_DELAY_MS = 60_000;
 
 /**
@@ -254,17 +276,20 @@ async function readRequestBody<T>(
   }
 }
 
+/** Return a complete accent pair, or no published theme. */
 function profileThemeAccent(row: ProfileRow): AccountProfile["themeAccent"] {
   return row.themeAccentLight !== null && row.themeAccentDark !== null
     ? { light: row.themeAccentLight, dark: row.themeAccentDark }
     : null;
 }
 
+/** Valid usernames only, or null when none: what the column stores and every read returns. */
 function storedSocialLinks(value: unknown): SocialLinks | null {
   const links = sanitizeSocialLinks(value);
   return Object.keys(links).length > 0 ? links : null;
 }
 
+/** Normalize pasted profile URLs before the username-only wire contract validates them. */
 function normalizeProfileSocialLinks(json: unknown): unknown {
   if (typeof json !== "object" || json === null || !("socialLinks" in json)) return json;
   const value = json.socialLinks;
@@ -280,6 +305,12 @@ function normalizeProfileSocialLinks(json: unknown): unknown {
   return { ...json, socialLinks: links };
 }
 
+/**
+ * Widens a stored row to the contract. The two branded strings are asserted
+ * rather than re-validated: the route validates on the way in, so a row that
+ * failed the check here would be a schema drift no read path can repair, and
+ * refusing to serve someone their own profile is the worse answer.
+ */
 function toAccountProfile(row: ProfileRow, avatarUrl: string | null): AccountProfile {
   return {
     handle: row.handle as AccountProfileHandle,
@@ -294,6 +325,12 @@ function toAccountProfile(row: ProfileRow, avatarUrl: string | null): AccountPro
   };
 }
 
+/**
+ * Whether a path parameter can be a uuid at all. Postgres raises on a
+ * malformed uuid comparison, which surfaces as a 500 — so routes that look a
+ * row up by id check first and answer their own not-found instead, keeping a
+ * typo'd id indistinguishable from an id that simply is not the caller's.
+ */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isUuid(value: string): boolean {
@@ -381,7 +418,18 @@ export function createV1Routes(deps: {
   hostSecrets: HostSecretStore;
   accountBaseUrl: string;
   db: NodePgDatabase<typeof schema>;
+  /**
+   * Object storage for uploaded avatars, injected like the identity adapters
+   * so tests can pass a fake. Undefined when the deployment has no
+   * S3-compatible storage configured — the avatar upload routes answer 503
+   * and every other route is unaffected.
+   */
   avatarStorage?: AvatarStorage;
+  /**
+   * How many proxies in front of this service append to `x-forwarded-for`;
+   * see clientIp.ts. Defaults to 0 (no proxy — trust only the socket);
+   * proxied deployments set TRUSTED_PROXY_HOPS explicitly.
+   */
   trustedProxyHops?: number;
   /**
    * Shared secret authenticating the profiles SSR deployment, from
@@ -477,6 +525,7 @@ export function createV1Routes(deps: {
       const stored = (await deps.billing?.storedAccess(userId)) ?? null;
       return isProfileBillingEntitled({ enforcementEnabled: true, stored });
     } catch {
+      // An unreadable ledger hides the page rather than showing it unpaid.
       return false;
     }
   }
@@ -489,6 +538,16 @@ export function createV1Routes(deps: {
     });
   }
 
+  /**
+   * Deletes a replaced avatar object AFTER the profiles app's response cache
+   * has expired: pages rendered from that cache still reference the old URL
+   * for up to 15s, and an immediate delete breaks their images and social
+   * cards. Fire-and-forget by design — a process restart during the window
+   * leaks one orphaned object, harmless under content-hashed capability keys
+   * and preferable to a broken render. At fire time the row's CURRENT key is
+   * re-read: keys are content-hashed, so re-uploading the same image within
+   * the window makes the "old" key current again and it must survive.
+   */
   function scheduleAvatarObjectDelete(userId: string, key: string): void {
     const storage = avatarStorage;
     if (!storage) return;
@@ -572,6 +631,10 @@ export function createV1Routes(deps: {
     limit: GRANT_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
   });
+  // Device churn is the write amplifier on the shared revocation feed: each
+  // revoke fans out to many hosts. Real devices register once and are revoked
+  // rarely, so a tight per-user budget costs nothing and stops one org member
+  // from saturating the feed every other member depends on.
   const deviceMutationRateLimiter = createRateLimiter({
     limit: DEVICE_MUTATION_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
@@ -620,6 +683,7 @@ export function createV1Routes(deps: {
     return token ? verifyDeviceSession(token) : null;
   }
 
+  // Late-bound so a test spying on `verifier.getUser` still sees every lookup.
   const userLookup: UserCacheDeps = { getUser: (userId) => verifier.getUser(userId) };
 
   /**
@@ -687,6 +751,10 @@ export function createV1Routes(deps: {
     let scope: Awaited<ReturnType<EnvironmentGrantIssuer["resolveEnvironmentScope"]>>;
     try {
       if (options?.freshMembership === true) {
+        // Both reads are live and independent; only provisioning a first
+        // workspace needs the email, and it waits for the user read. The
+        // user read keeps precedence: its failure answers even if the
+        // membership read also failed.
         const userRead = getCachedUser(userLookup, session.userId, { fresh: true });
         const scopeRead = grants.resolveEnvironmentScope(
           session,
@@ -727,6 +795,7 @@ export function createV1Routes(deps: {
     };
   }
 
+  /** Per-user session gate for account entities that are not org-scoped. */
   async function requireUserSession(
     c: Context,
   ): Promise<{ userId: string; sessionId: string } | Response> {
@@ -761,6 +830,7 @@ export function createV1Routes(deps: {
     return { session, host };
   }
 
+  /** The caller's profile row, or null when they have not onboarded. */
   async function readProfileRow(userId: string): Promise<ProfileRow | null> {
     const [row] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
     return row ?? null;
@@ -802,6 +872,8 @@ export function createV1Routes(deps: {
     organization: OrganizationSummary,
   ): Promise<AccountMe> {
     const row = await readProfileRow(user.id);
+    // Imported/email-only identities may not have their SSO picture yet.
+    // Absence is not an avatar deletion; the explicit placeholder choice hides it.
     const ssoAvatarUrl = user.avatarUrl ?? row?.avatarSsoUrl ?? undefined;
     if (
       row &&
@@ -809,6 +881,8 @@ export function createV1Routes(deps: {
       user.avatarUrl &&
       row.avatarSsoUrl !== user.avatarUrl
     ) {
+      // Cheap and best-effort by design: the response already carries the
+      // live URL, so a failed cache write only delays the public route.
       await db
         .update(profiles)
         .set({ avatarSsoUrl: user.avatarUrl })
@@ -828,6 +902,15 @@ export function createV1Routes(deps: {
     };
   }
 
+  /**
+   * The user behind a session, mapping the two failures that matter: a deleted
+   * account is the caller's authentication problem, anything else is ours.
+   * Returns the user, or the Response to return as-is.
+   *
+   * Reuses the user `requireOrgSession` already read for this request, at the
+   * freshness that route chose. Without one (routes gated by
+   * `requireUserSession`) it is a live provider read.
+   */
   async function loadSessionUser(c: Context, userId: string): Promise<IdentityUser | Response> {
     const known = requestUsers.get(c);
     if (known?.userId === userId) return known.user;
@@ -971,6 +1054,8 @@ export function createV1Routes(deps: {
     }
   });
 
+  // The target is derived solely from the verified session. Erasure is
+  // acknowledged only after durable intent; retries survive service restarts.
   v1.delete("/me", async (c) => {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
@@ -984,11 +1069,14 @@ export function createV1Routes(deps: {
     if (!accountDeletion.supported)
       return errorResponse(c, 503, "internal_error", "Account deletion is not configured");
     await accountDeletion.request(session.userId);
+    // The durable deletion fence already refuses this account; this only keeps
+    // the process from describing a user it has just asked to erase.
     invalidateUserCache(session.userId);
     c.header("Cache-Control", "private, no-store");
     return c.json({ status: "pending" }, 202);
   });
 
+  // Private account history has no relationship to public profile publication.
   v1.use("/inbox/recaps", async (c, next) => {
     c.header("Cache-Control", "private, no-store");
     await next();
@@ -1057,6 +1145,8 @@ export function createV1Routes(deps: {
           // A manual Save may restore a deleted day; automatic retries never do.
           ...(automatic ? { setWhere: isNull(inboxRecaps.deletedAt) } : {}),
         });
+      // Sync acknowledges both a saved snapshot and a skipped tombstone with
+      // 204. Only an explicit Save needs the private payload back from Postgres.
       if (automatic) {
         await upsert;
         return null;
@@ -1212,6 +1302,9 @@ export function createV1Routes(deps: {
       );
     }
 
+    // Going public is the paid step. Private saves (onboarding's handle setup)
+    // and edits to an already-public profile stay free; a lapsed owner's page
+    // is hidden at read time by GET /profiles/:handle instead.
     if (parsed.public === true && existing?.public !== true) {
       const denied = await requireProfilePublishAccess(c, session.userId);
       if (denied) return denied;
@@ -1304,6 +1397,8 @@ export function createV1Routes(deps: {
       throw error;
     }
 
+    // RETURNING distinguishes a committed edit from a compare-and-set no-op,
+    // even when another writer chose the very same new handle.
     if (!profileWritten) {
       return errorResponse(
         c,
@@ -1320,6 +1415,16 @@ export function createV1Routes(deps: {
     return c.json(await accountMe(user, session.organization));
   });
 
+  /**
+   * Uploads a profile avatar: the raw image bytes as the request body, typed
+   * by Content-Type. The key is content-addressed (a hash of the bytes), so
+   * the object is immutable, a re-upload of the same image is a no-op write,
+   * and a changed image is a new key — which is what lets the stored object
+   * carry a year-long immutable cache lifetime.
+   *
+   * The route is the ONLY writer of `avatar_source = 'uploaded'`: it is the
+   * one path that guarantees a stored object backs the claim.
+   */
   v1.put("/profile/avatar", async (c) => {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
@@ -1360,6 +1465,8 @@ export function createV1Routes(deps: {
     const user = await loadSessionUser(c, session.userId);
     if (user instanceof Response) return user;
 
+    // The avatar hangs off the profile row; without one there is nothing to
+    // attach it to, and onboarding (PUT /profile) is the cure.
     const existing = await readProfileRow(session.userId);
     if (!existing) {
       return errorResponse(
@@ -1370,6 +1477,8 @@ export function createV1Routes(deps: {
       );
     }
 
+    // 16 hex chars ≈ 64 bits of the digest: enough that a collision within
+    // one user's uploads is not a real event, short enough to keep keys tidy.
     const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
     const key = `avatars/${session.userId}/${digest}.${extension}`;
 
@@ -1400,6 +1509,7 @@ export function createV1Routes(deps: {
       return { kind: "updated", displacedKey: locked.avatarKey } as const;
     });
 
+    // Erasure can remove the profile during PUT; an unretained object must be removed.
     if (saved.kind === "missing") {
       try {
         await avatarStorage.delete(key);
@@ -1427,6 +1537,11 @@ export function createV1Routes(deps: {
     return c.json(await accountMe(user, session.organization));
   });
 
+  /**
+   * Removes the uploaded avatar (best-effort in storage, authoritative in the
+   * database) and falls back to the identity provider's picture — the same
+   * default a brand-new profile has.
+   */
   v1.delete("/profile/avatar", async (c) => {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
@@ -1439,6 +1554,8 @@ export function createV1Routes(deps: {
       return errorResponse(c, 404, "profile_not_found", "You have no profile yet");
     }
 
+    // Same locked read-then-write as the upload route: the key scheduled for
+    // cleanup must be the one THIS write displaced, not a stale snapshot.
     const displacedKey = await db.transaction(async (tx) => {
       const [locked] = await tx
         .select({ avatarKey: profiles.avatarKey })
@@ -1453,6 +1570,8 @@ export function createV1Routes(deps: {
       return locked?.avatarKey ?? null;
     });
 
+    // Deferred, not immediate — cached pages still reference the old URL for
+    // up to 15s; see scheduleAvatarObjectDelete.
     if (displacedKey) {
       scheduleAvatarObjectDelete(session.userId, displacedKey);
     }
@@ -1640,6 +1759,8 @@ export function createV1Routes(deps: {
     return c.body(null, 204);
   });
 
+  // Explicitly separate from revoking the Synara device key. A failed provider
+  // delivery stays durable and can be retried by another signed-in device.
   v1.delete("/devices/:id/account-sessions", async (c) => {
     const session = await requireUserSession(c);
     if (session instanceof Response) return session;
@@ -2123,6 +2244,13 @@ export function createV1Routes(deps: {
       // any older revocation cannot still have a live session to kill, and a
       // host that missed the push event recovers from this list on reconnect.
       const revokedSince = new Date(Date.now() - SESSION_CREDENTIAL_MAX_AGE_SECONDS * 1_000);
+      // The owner can always have reached their own host, including when an
+      // identity-provider outage prevented revocation fan-out. For org members,
+      // the host-scoped event is the safe evidence that this device could have
+      // reached THIS host. Combining only those two sources prevents unrelated
+      // tenants' churn from leaking or consuming the bounded snapshot.
+      // One fresh database snapshot and one result description per poll, including
+      // empty feeds. Keep each source's tenant scope, retention and bound intact.
       const revocationsQuery = unionAll(
         db
           .select({
@@ -2178,6 +2306,7 @@ export function createV1Routes(deps: {
       );
       // Drizzle queries are lazy; resolving it starts the statement now.
       const revocationsRead = Promise.resolve(revocationsQuery);
+      // Awaited below in precedence order; neither may reject unobserved meanwhile.
       for (const pending of [membershipRead, revocationsRead]) pending.catch(() => {});
       let organizations: OrganizationRef[];
       try {
@@ -2189,6 +2318,8 @@ export function createV1Routes(deps: {
       const revocations = await revocationsRead;
       const revokedDeviceJkts: string[] = [];
       const seenRevokedDevices = new Set<string>();
+      // Raw timestamp/aggregate expressions can arrive as strings, unlike
+      // Drizzle column reads. Normalize before comparing either driver shape.
       const revokedAtMs = (value: unknown): number => {
         if (value instanceof Date) return value.getTime();
         if (typeof value === "string" || typeof value === "number") {
@@ -2197,6 +2328,8 @@ export function createV1Routes(deps: {
         }
         return 0;
       };
+      // UNION ALL does not promise branch order. Preserve pending -> owner ->
+      // member precedence on equal timestamps before applying the shared cap.
       const orderedRevocations = revocations.toSorted(
         (left, right) =>
           revokedAtMs(right.revokedAt) - revokedAtMs(left.revokedAt) || left.source - right.source,
@@ -2219,6 +2352,7 @@ export function createV1Routes(deps: {
         orgId: host.ownerOrgId,
         ownerInOrg: organizations.some((organization) => organization.orgId === host.ownerOrgId),
       };
+      // Ownership loss must stay observable even while commercial access is unavailable.
       if (body.ownerInOrg) {
         const accessDenied = await requireRemoteAccess(c, host.ownerUserId);
         if (accessDenied) return accessDenied;
@@ -2729,6 +2863,12 @@ export function createV1Routes(deps: {
     const modelMinutes = uniqueMinutes(parsed.models.map((bucket) => bucket.minute));
     const skillMinutes = uniqueMinutes(parsed.skills.map((bucket) => bucket.minute));
 
+    // One transaction for the whole batch: a push either lands entirely or
+    // not at all, so the client's dirty-set bookkeeping stays truthful.
+    // Delete-then-insert (minute replacement, see the route comment): a
+    // pushed minute afterwards holds exactly the payload's rows, so a
+    // re-push under different keys replaces instead of accumulating, and an
+    // identical re-push is idempotent.
     await db.transaction(async (tx) => {
       if (modelMinutes.length > 0) {
         await tx
@@ -2741,6 +2881,9 @@ export function createV1Routes(deps: {
             ),
           );
       }
+      // One multi-row INSERT per table (at most USAGE_PUSH_MAX_BUCKETS rows,
+      // well under PostgreSQL's bind-parameter limit). A duplicate key in
+      // the payload still fails the whole push, as the per-row inserts did.
       if (parsed.models.length > 0) {
         await tx.insert(usageModelStats).values(
           parsed.models.map((bucket) => ({
@@ -2750,6 +2893,9 @@ export function createV1Routes(deps: {
             minute: new Date(bucket.minute),
             provider: bucket.provider,
             model: bucket.model,
+            // '' is the stored spelling of "no reasoning setting": NULL would
+            // be distinct-per-row under the unique index and duplicate the
+            // bucket on every push.
             reasoning: bucket.reasoning ?? "",
             tokens: bucket.tokens,
             turns: bucket.turns,
@@ -2799,6 +2945,9 @@ export function createV1Routes(deps: {
     const session = await requireOrgSession(c);
     if (session instanceof Response) return session;
 
+    // Clamped to real-world offsets (UTC-12 … UTC+14) rather than refused:
+    // an out-of-range value is a client bug, and answering UTC beats a 400
+    // that hides the whole dashboard.
     const rawOffset = Number.parseInt(c.req.query("utcOffsetMinutes") ?? "0", 10);
     const offsetMinutes = Number.isFinite(rawOffset) ? Math.max(-720, Math.min(840, rawOffset)) : 0;
     const {
@@ -2837,6 +2986,20 @@ export function createV1Routes(deps: {
     return c.json(body);
   });
 
+  /**
+   * The public profile behind a handle. Unauthenticated by design — it is
+   * the page at trysynara.com/@handle — and served ONLY when the owner made
+   * the profile public. An unknown handle and a private profile answer the
+   * same 404, so the route reveals nothing the owner did not publish.
+   *
+   * The payload is identity plus usage aggregated across every environment,
+   * at the SAME depth the owner's own view has: model/reasoning splits, a
+   * daily heatmap, peak day, hour histogram, and streaks — all bucketed in
+   * the OWNER's stored UTC offset, so the page shows the rhythm their app
+   * shows them. The deliberate exclusions are skill stats and environment
+   * ids — which skills someone runs reveals what they work on, and which
+   * machines they own is nobody's business.
+   */
   v1.get("/profiles/:handle", async (c) => {
     // Rate-limit by caller IP (trusted, derived from proxy headers) — with
     // one authenticated exception. The profiles web app fetches server-side,
@@ -2888,6 +3051,7 @@ export function createV1Routes(deps: {
       days,
       hours: hourRows,
     } = await readUsageStats(db, row.userId, row.utcOffsetMinutes, "public");
+    // Only the owner summary includes day-level turn counts.
     const heatmapRows = days.map(({ day, tokens, prompts }) => ({ day, tokens, prompts }));
 
     const peak = await publicPeakDay(db, row.userId, row.utcOffsetMinutes, days);
@@ -2978,6 +3142,8 @@ export function createV1Routes(deps: {
       code: "email_verification_required",
       message: "This account's email isn't verified — sign in with an emailed code instead",
     },
+    // Domain policy: the address belongs to a domain with an SSO connection,
+    // so the identity provider refuses email-code auth for it categorically.
     sso_required: {
       status: 403,
       code: "sso_required",
@@ -3032,6 +3198,8 @@ export function createV1Routes(deps: {
     const parsed = await readRequestBody(c, OtpSendRequest, "An email address is required");
     if (parsed instanceof Response) return parsed;
 
+    // Second gate, keyed on the recipient rather than the caller: bounds
+    // mail into one mailbox even when the per-IP key is defeated.
     if (!perEmailSendRateLimiter.tryConsume(emailRateKey(parsed.email))) {
       return errorResponse(c, 429, "rate_limited", "Too many code requests — wait a minute");
     }

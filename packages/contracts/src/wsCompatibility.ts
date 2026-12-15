@@ -5,6 +5,11 @@ import { Schema } from "effect";
 import { NonNegativeInt } from "./baseSchemas";
 
 export const WS_PROTOCOL_EPOCH = 1;
+// Revision 2 changes PullRequestCommit.authors to permit name-only authors.
+// Revision 3 replaces pullRequests.list and pullRequests.reviewRequestCount with
+// githubInbox.list and adds the "rate-limited" PullRequestsUnavailableError reason.
+// Keep older revisions out of the compatibility range: a revision-2 client would
+// call methods this server no longer serves and could not decode the new error.
 export const WS_PROTOCOL_MIN_REVISION = 3;
 export const WS_PROTOCOL_MAX_REVISION = 3;
 export const WS_BOOTSTRAP_METHOD = "bootstrap.negotiate";
@@ -60,8 +65,11 @@ export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
 export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 export const WS_HUB_WORKSPACE_CAPABILITY = "projectAgent.hubs-v1";
+// The host knows the `mates.*` methods. A host built before SynMate answers an unknown method with a
+// connection-wide RPC defect, so clients only send `mates.*` to hosts that advertise this.
 export const WS_MATES_CAPABILITY = "mates.synmate";
 export const WS_INBOX_CHAT_RECAPS_CAPABILITY = "inbox.chat-recaps";
+/** Paired devices may read and resolve connector proposals and relay OAuth redirects. */
 export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
 export const WS_SHELL_RESUME_CAPABILITY = "orchestration.shell-resume";
 export const WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY =
@@ -74,6 +82,10 @@ export const WS_CLIENT_REQUIRED_CAPABILITIES = [
   "orchestration.cursor-safe-streams",
   "orchestration.thread-detail-snapshot",
   "rpc.typed-errors",
+  // git.createDetachedWorktree is a streaming RPC on this client; an older
+  // server would answer it unary and the worktree-setup card would never
+  // advance, so require the capability and fail negotiation with a clear
+  // "update-server" instead.
   "git.worktree-setup-progress",
 ] as const;
 
@@ -81,6 +93,8 @@ export const WS_SERVER_CAPABILITIES = [
   REMOTE_AGENT_GATEWAY_CAPABILITY,
   REMOTE_THREAD_HANDOFF_CAPABILITY,
   ...WS_CLIENT_REQUIRED_CAPABILITIES,
+  // Optional feature capability: older servers may omit it without making the
+  // rest of a newer client unusable during a staggered rollout.
   WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY,
   WS_GITHUB_PROJECT_PROVISIONING_CAPABILITY,
   WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,

@@ -145,6 +145,8 @@ async function tailOnce(worker: string, seconds: number) {
   const child = spawn("wrangler", ["tail", worker, "--format", "json"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
+  // Registered before the window: a tail that exits early (not logged in,
+  // missing binary) has already closed by the time the window would end.
   const closed = new Promise<void>((resolve) => {
     child.once("close", () => resolve());
     child.once("error", () => resolve());

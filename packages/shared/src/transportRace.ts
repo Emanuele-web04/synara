@@ -44,6 +44,7 @@ export interface TransportCandidate {
   readonly label?: string;
 }
 
+/** Lower is more preferred. Unknown kinds rank last rather than throwing. */
 export function transportPreferenceRank(kind: TransportKind): number {
   const rank = TRANSPORT_PREFERENCE.indexOf(kind);
   return rank === -1 ? TRANSPORT_PREFERENCE.length : rank;
@@ -78,6 +79,7 @@ export type TransportProbe = (
   signal: AbortSignal,
 ) => Promise<boolean>;
 
+/** Schedules `callback` after `ms` and returns a cancel function. */
 export type ScheduleTimeout = (callback: () => void, ms: number) => () => void;
 
 export const DEFAULT_PROBE_TIMEOUT_MS = 1_500;
@@ -91,7 +93,12 @@ export interface RaceTransportsOptions {
   readonly schedule?: ScheduleTimeout;
 }
 
-export type TransportAttemptStatus = "reachable" | "unreachable" | "timed-out" | "cancelled";
+export type TransportAttemptStatus =
+  | "reachable"
+  | "unreachable"
+  | "timed-out"
+  /** Still running when a better candidate had already won. */
+  | "cancelled";
 
 export interface TransportAttempt {
   readonly candidate: TransportCandidate;
@@ -144,6 +151,8 @@ export function raceTransports(
   const deadlineMs = options.deadlineMs ?? DEFAULT_RACE_DEADLINE_MS;
   const schedule = options.schedule ?? defaultSchedule;
 
+  // Preference order up front, so index order *is* the order we prefer and
+  // the "could anything still beat this" test is a comparison of indices.
   const ordered = sortByTransportPreference(candidates);
 
   return new Promise<TransportRaceResult>((resolve) => {
@@ -228,6 +237,8 @@ export function raceTransports(
       );
     });
 
+    // A zero/negative deadline (or probe timeout) fires on the next tick; the
+    // guard above keeps the first one to fire authoritative.
     checkCompletion();
   });
 }

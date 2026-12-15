@@ -1,3 +1,5 @@
+// Owned AppKit target. Its controls report their own state independently of
+// the driving agent. The setup entrypoint is scoped to the exact fixture bundle.
 #import <AppKit/AppKit.h>
 
 @interface BackgroundLaunchDelegate : NSObject <NSApplicationDelegate>
@@ -25,6 +27,7 @@
             -rows.textContainerOrigin.y);
         NSRange glyphs = [rows.layoutManager glyphRangeForBoundingRect:visible inTextContainer:rows.textContainer];
         NSRange chars = [rows.layoutManager characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
+        // Whole visible labels are enough to prove that scrolling reached a named row.
         NSArray *visibleRows = [[rows.string substringWithRange:chars] componentsSeparatedByString:@"\n"];
         [state addEntriesFromDictionary:@{
             @"windowId": @(self.window.windowNumber), @"name": self.nameField.stringValue,

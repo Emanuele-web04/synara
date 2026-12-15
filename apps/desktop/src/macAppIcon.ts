@@ -75,6 +75,8 @@ export async function persistMacAppIcon(input: {
     );
   });
 
+  // NSWorkspace can change directory metadata itself. Remember the result only
+  // after success on the same bundle; a concurrent replacement must retry.
   const persistedSignature = await readBundleSignature(input.bundlePath);
   lastPersistedIcon =
     signature === null ||

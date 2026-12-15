@@ -50,6 +50,7 @@ interface ApprovedIdentityLine {
 }
 
 const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
+  // Exact upstream/license provenance only; surrounding product copy still fails.
   {
     path: "docs/implementation/cloudflare-remote/UPSTREAM-COMPATIBILITY.md",
     markdownSection: "# Upstream managed-connection compatibility",
@@ -320,6 +321,8 @@ export function readTrackedFiles(cwd = process.cwd()): BrandIdentityBinaryFile[]
   })
     .split("\0")
     .filter(Boolean);
+  // Gitlinks name another repository, not a file owned by this checkout. They may
+  // exist as directories or be absent when submodules have not been initialized.
   const paths = entries
     .filter((entry) => !entry.startsWith("160000 "))
     .map((entry) => entry.slice(entry.indexOf("\t") + 1));

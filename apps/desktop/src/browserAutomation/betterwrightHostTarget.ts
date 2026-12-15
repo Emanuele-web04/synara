@@ -14,6 +14,11 @@ export interface SynaraHostTarget extends HostTarget {
   revokeAll(cancel?: boolean): Promise<void>;
 }
 
+/**
+ * Synara's HostTarget adapter. Browser tabs share a persistent Electron
+ * session, whose persistent guard covers navigations, subresources, WebSockets,
+ * and workers. Worker rotation revokes control without closing page requests.
+ */
 export function synaraHostTarget(
   contents: WebContents,
   options: {

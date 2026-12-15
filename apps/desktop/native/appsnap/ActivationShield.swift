@@ -132,6 +132,8 @@ final class ActivationShieldController {
         }
     }
 
+    /// Idempotent: re-engaging a live id re-confirms it rather than stacking
+    /// a second panel over the first.
     func engage(id: String, frame: CGRect, label: String?) {
         if panels[id] != nil {
             emitShield(id: id, state: "engaged")
@@ -147,6 +149,9 @@ final class ActivationShieldController {
             [weak self] _ in
             Task { @MainActor in self?.release(id: id, reason: "ttl-expired") }
         }
+        // orderFrontRegardless draws without activating the app — the whole
+        // point of the shield is that the target's activation artifact is the
+        // only thing that moves.
         panel.orderFrontRegardless()
         emitShield(id: id, state: "engaged")
     }
@@ -190,6 +195,8 @@ final class ActivationShieldController {
             defer: false
         )
         panel.isFloatingPanel = true
+        // kCGStatusWindowLevel (25): above the menu bar and the just-raised
+        // target window, below popup menus — the level the spike verified.
         panel.level = .statusBar
         panel.hidesOnDeactivate = false
         panel.isOpaque = false
@@ -223,6 +230,16 @@ final class ActivationShieldController {
     }
 }
 
+/// Reads shield commands from the parent's stdin, one per line:
+///
+///   engage <id> <x> <y> <width> <height> <label…>
+///   release <id>
+///   release-all
+///   quit
+///
+/// Geometry is CG screen coordinates (top-left origin, points). The label is
+/// everything after the sixth field and may contain spaces; it is already
+/// sanitized by the host protocol parser before it reaches this process.
 final class ShieldCommandListener {
     private let emitter: NDJSONEmitter
     private let controller: ActivationShieldController
@@ -275,6 +292,7 @@ final class ShieldCommandListener {
     }
 
     private func handle(line: String) {
+        // The label is the remainder after the sixth field, spaces included.
         let parts = line.split(
             separator: " ",
             maxSplits: 6,

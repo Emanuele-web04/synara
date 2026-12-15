@@ -106,6 +106,8 @@ function listStaleComputerUsePids() {
     if (!/computerUseMcp\.mjs\s+mcp(?:\s|$)/.test(command)) {
       return false;
     }
+    // Leave the current worktree's helper alone and only reap stale runtimes
+    // from other worktrees or abandoned dev sessions.
     if (command.includes(desktopDir)) {
       return false;
     }

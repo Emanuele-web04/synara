@@ -1,4 +1,19 @@
 #!/usr/bin/env node
+/**
+ * check-external-links.mjs
+ *
+ * Walks every .mdx file under content/docs (plus src/data/product.ts and
+ * src/lib/seo.ts, which are included whenever they contain external URLs) and
+ * verifies every https:// URL with an HTTP GET:
+ *   - follows up to 5 redirects
+ *   - 15s timeout, UA "Mozilla/5.0"
+ *   - 200-399 => pass
+ *   - one retry on network errors / 429 / 5xx
+ *   - hard failures (404, 410, refused-after-retry, persistent 5xx/429) exit non-zero
+ *   - ALLOWLIST entries downgrade hard failures to warnings
+ *
+ * Concurrency is capped at 4. Designed to run in <2 minutes and be idempotent.
+ */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -9,6 +24,10 @@ const TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 const CONCURRENCY = 4;
 
+/**
+ * Known-flaky-but-legit URLs. A URL listed here that hard-fails is reported as
+ * a warning instead of failing the run. Each entry needs a short comment.
+ */
 const ALLOWLIST = new Map([
   [
     "https://x.ai/cli/install.sh",
@@ -47,6 +66,7 @@ function cleanUrl(raw) {
   let u = raw.trim();
   // Trailing common punctuation that cannot belong to a URL path.
   u = u.replace(/[.,;:!?'"`]+$/, "");
+  // Strip trailing ')' only when it is unbalanced (markdown link closer).
   for (;;) {
     const opens = (u.match(/\(/g) || []).length;
     const closes = (u.match(/\)/g) || []).length;
@@ -96,6 +116,7 @@ async function fetchOnce(url) {
   }
 }
 
+/** Returns { status, finalUrl, error } — one retry on network errors, 429, 5xx. */
 async function checkUrl(url) {
   const attempts = [1, 2];
   for (const attempt of attempts) {
@@ -126,7 +147,7 @@ function classify(r) {
     if (r.status === 429 || r.status >= 500) return "HARD";
     return "WARN";
   }
-  return "HARD";
+  return "HARD"; // network error / refused after retry
 }
 
 const files = collectFiles();

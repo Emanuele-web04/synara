@@ -73,6 +73,7 @@ assert(
   "Use prepare, registration, start, observe or stop.",
 );
 assert(prepare ? !directory : directory, "Use the directory printed by prepare.");
+// LaunchServices may ignore bundles in macOS temporary directories.
 const build = fileURLToPath(new URL("../../build", import.meta.url));
 if (prepare) await mkdir(build, { recursive: true });
 const root = prepare ? await mkdtemp(join(build, "cu-interaction-")) : await realpath(directory);

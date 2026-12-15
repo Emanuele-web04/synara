@@ -21,6 +21,7 @@ function normalizeKeyToken(token: string): string {
   return token;
 }
 
+/** The shortcut a config key string such as `mod+shift+k` stands for, or null when it is not one. */
 export function parseKeybindingShortcut(value: string): KeybindingShortcut | null {
   const rawTokens = value
     .toLowerCase()
@@ -134,6 +135,7 @@ function tokenizeWhenExpression(expression: string): WhenToken[] | null {
   return tokens;
 }
 
+/** The condition tree a `when` expression stands for, or null when it does not parse. */
 export function parseKeybindingWhenExpression(expression: string): KeybindingWhenNode | null {
   const tokens = tokenizeWhenExpression(expression);
   if (!tokens || tokens.length === 0) return null;
@@ -249,6 +251,11 @@ const WHEN_PRECEDENCE: Record<KeybindingWhenNode["type"], number> = {
   identifier: 4,
 };
 
+/**
+ * Writes a condition tree back as a `when` expression with only the parentheses it
+ * needs (`!terminalFocus || isMac`), and parses back to the same tree: `&&` and `||`
+ * group to the left, so a right operand of the same operator keeps its parentheses.
+ */
 export function encodeKeybindingWhen(node: KeybindingWhenNode): string {
   const operand = (child: KeybindingWhenNode, needsParens: boolean) =>
     needsParens ? `(${encodeKeybindingWhen(child)})` : encodeKeybindingWhen(child);
@@ -281,6 +288,10 @@ export function encodeKeybindingRule(rule: ResolvedKeybindingRule): KeybindingRu
   };
 }
 
+/**
+ * One string per distinct rule: the same command, shortcut, and condition tree, however
+ * the config spelled them (`cmd` or `meta`, `esc` or `escape`, extra parentheses).
+ */
 export function resolvedKeybindingRuleIdentity(rule: ResolvedKeybindingRule): string {
   const key = isUnassignedKeybindingShortcut(rule.shortcut)
     ? UNASSIGNED_KEYBINDING_KEY
@@ -289,6 +300,7 @@ export function resolvedKeybindingRuleIdentity(rule: ResolvedKeybindingRule): st
   return `${rule.command}\u0000${key}\u0000${when}`;
 }
 
+/** {@link resolvedKeybindingRuleIdentity} for a config rule, or null when it does not compile. */
 export function keybindingRuleIdentity(rule: KeybindingRule): string | null {
   const resolved = compileKeybindingRule(rule);
   return resolved ? resolvedKeybindingRuleIdentity(resolved) : null;

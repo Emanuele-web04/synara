@@ -1,5 +1,8 @@
 import type { App } from "electron";
 
+// Matches betterwright/electron's configureElectronNetwork() switches.
+// Tested for parity in configureElectronNetwork.test.ts so BetterWright upgrades
+// that add new switches are caught immediately.
 export function configureDesktopElectronNetwork(
   commandLine: App["commandLine"],
   isReady: boolean,

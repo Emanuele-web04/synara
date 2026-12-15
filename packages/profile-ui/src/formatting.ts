@@ -60,6 +60,7 @@ export function normalizeHandle(value: string): string {
   return `@${slug || "synara"}`;
 }
 
+// Pretty short date for "peak day" tooltips ("Apr 3").
 export function formatShortDate(day: string | null, locale?: string): string | null {
   if (!day) {
     return null;
@@ -75,6 +76,8 @@ export function formatShortDate(day: string | null, locale?: string): string | n
   }).format(new Date(Date.UTC(year, month - 1, date)));
 }
 
+// 13 → "1 PM" — the hour label used by "Most active hour" on the profile panel,
+// the shareable card, and the public profile page.
 export function formatHourLabel(hour: number, locale?: string): string {
   const normalized = ((hour % 24) + 24) % 24;
   if (locale) {
@@ -116,6 +119,11 @@ export function formatProfileUsageBasis(metric: "tokens" | "turns"): string {
   return metric === "tokens" ? "tracked tokens" : "turns";
 }
 
+/**
+ * Up-to-two initials from a display name — "Dylan" → "DY", "Ada Lovelace" →
+ * "AL". The canonical algorithm (mirrored from the server's profile-stats
+ * identity derivation) so every avatar surface renders the same glyphs.
+ */
 export function deriveInitials(name: string): string {
   const parts = name.split(/[\s._-]+/u).filter((part) => part.length > 0);
   if (parts.length >= 2) {

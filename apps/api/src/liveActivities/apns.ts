@@ -54,6 +54,7 @@ function serializeNotification(delivery: NotificationDelivery): string {
   return JSON.stringify(generic);
 }
 
+/** One bounded HTTP/2 request. No credentials or Apple response bodies escape this boundary. */
 export function createApnsSender(config: ApnsConfig) {
   const key = importPKCS8(config.privateKey, "ES256");
   const productionKey = config.productionCredentials

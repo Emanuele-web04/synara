@@ -98,6 +98,8 @@ const PLAYWRIGHT_OBJECTS = new Set([
   "fileChooser",
   "dialog",
 ]);
+// Errors from these APIs are thrown by code running in the page, so the page
+// controls their text.
 const PAGE_EVALUATION_METHODS = new Set([
   "evaluate",
   "evaluateAll",
@@ -205,6 +207,7 @@ const engineMessageName = (message: string): ScriptErrorName | undefined =>
 const withoutPropertyName = (message: string): string =>
   message.replace(/\((reading|setting) '[^'\n]*'\)$/, "($1 a property)");
 
+// The script can use page-derived values, so keep only the engine error shape.
 const withoutVariableErrorText = (message: string): string =>
   withoutPropertyName(message)
     .replace(/'[^'\n]*'/g, "'…'")

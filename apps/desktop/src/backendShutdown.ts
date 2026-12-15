@@ -76,6 +76,7 @@ export async function runAfterDesktopShutdown(
   }
 }
 
+/** Run the bounded desktop stages around the existing backend exit protocol. */
 export async function shutdownDesktopServices(input: {
   readonly suspendNativeInput: () => void | Promise<void>;
   readonly stopBackend: () => Promise<void>;
@@ -102,6 +103,8 @@ export async function shutdownDesktopServices(input: {
     }
   };
 
+  // Native input must stop accepting work before backend teardown. A stuck
+  // helper still has to let the backend run its own exit protocol.
   const backend = runAfterDesktopShutdown(
     runAuxiliaryStage("native input", input.suspendNativeInput),
     input.stopBackend,
@@ -518,6 +521,8 @@ function runWindowsBackendShutdown(input: {
     };
 
     if (input.forceKillDelayMs === 0) {
+      // Node normalizes sub-1 ms timers to the same effective delay. Run the
+      // zero-delay fallback now so it is provably before the overall timer.
       forceIfRunning();
     } else {
       forceTimer = setTimeout(forceIfRunning, input.forceKillDelayMs);
