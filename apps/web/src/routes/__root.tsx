@@ -52,6 +52,7 @@ import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
 import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
 import { useOnboarding } from "../onboarding/useOnboarding";
 import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
+import { NotchIslandAnnouncement } from "../components/NotchIslandAnnouncement";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
 import { useFeatureTourStore } from "../featureTour/store";
@@ -450,6 +451,7 @@ function RootRouteView() {
               <GlobalFeatureTourDialog />
               <GlobalOnboardingDialog />
               <ProductAnalyticsAnnouncement />
+              <NotchIslandAnnouncement />
               <RemoteAnnouncementDialog />
             </>
           )}

@@ -4,9 +4,6 @@ import { Schema } from "effect";
 import { useEffect, type ReactNode } from "react";
 
 import { IS_REMOTE_DESKTOP } from "~/branding";
-import { useAccount } from "~/hooks/useAccount";
-import { shouldPromptForDiscoverability } from "~/lib/hosts/enrollment";
-import { remoteHostEnrollmentQueryOptions } from "~/lib/hosts/queries";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 import { CentralIcon } from "~/lib/central-icons";
@@ -17,18 +14,7 @@ import {
 import { cn } from "~/lib/utils";
 import { AnnouncementSheet } from "./AnnouncementSheet";
 import { AnnouncementBackdrop, DEVICE_SHADOW_CLASS_NAME } from "./AnnouncementBackdrop";
-
-function useClearOfOutsideDialogs(wanted: boolean): boolean {
-  const account = useAccount();
-  const signedIn = account.status?.state === "signed-in";
-  const enrollment = useQuery({
-    ...remoteHostEnrollmentQueryOptions({ enabled: wanted && signedIn }),
-    select: (data) => shouldPromptForDiscoverability(data).prompt,
-  });
-  if (!wanted || account.statusQuery.isPending) return false;
-  if (!signedIn) return true;
-  return enrollment.data === undefined ? enrollment.isError : !enrollment.data;
-}
+import { useClearOfOutsideDialogs } from "./useClearOfOutsideDialogs";
 
 export const PRODUCT_ANALYTICS_ANNOUNCEMENT_STORAGE_KEY =
   "synara:product-analytics-announcement:v1";
