@@ -111,6 +111,29 @@ expect("a docked chat takes the island over", NotchIslandGeometry.presence(kind:
 expect("fullscreen hides a docked chat too", NotchIslandGeometry.presence(kind: .notch, hasActivity: true, isExpanded: true, isSuppressed: true, isChatDocked: true), .hidden)
 
 // Chat
+let emojiLimit = String(repeating: "🙂", count: 10_000)
+expect("a full UTF-16 reply fits", notchIslandCanSend(emojiLimit), true)
+expect("an oversized reply stays editable", notchIslandCanSend(emojiLimit + "a"), false)
+expect("empty replies stay disabled", notchIslandCanSend(""), false)
+
+var follow = NotchIslandTranscriptFollow()
+func layout(_ offset: CGFloat, _ height: CGFloat) -> Bool {
+    follow.shouldScroll(content: CGRect(x: 0, y: -offset, width: 300, height: height), viewportHeight: 200)
+}
+expect("long chat opens at end", layout(0, 500), true)
+expect("no extra scroll at end", layout(300, 500), false)
+expect("growth at end follows", layout(300, 530), true)
+expect("settled growth stops", layout(330, 530), false)
+expect("scrolling up releases follow", layout(285, 530), false)
+expect("streaming leaves reader alone", layout(285, 580), false)
+expect("approval leaves reader alone", follow.viewportChanged(to: 150), false)
+expect("resizing can expose the bottom", follow.viewportChanged(to: 295), false)
+expect("a resize alone cannot rearm follow", follow.viewportChanged(to: 200), false)
+expect("scrolling down partway stays detached", layout(325, 580), false)
+expect("scrolling back to end settles", layout(380, 580), false)
+expect("composer growing follows", follow.viewportChanged(to: 170), true)
+expect("subsequent activity follows", layout(380, 600), true)
+
 let chatSize = NotchIslandGeometry.islandSize(for: .chat, notch: CGSize(width: 185, height: 32), list: .tallest)
 expect("the chat island has its own size", chatSize, CGSize(width: NotchIslandGeometry.chatWidth, height: 32 + NotchIslandGeometry.chatContentHeight))
 if let notch = notchedSecond {

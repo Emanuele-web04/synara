@@ -13,7 +13,12 @@ import { useAppSettings } from "../appSettings";
 import { groupInboxThreads } from "../components/inbox/inbox.logic";
 import { useActivityThreads } from "../hooks/useActivityThreads";
 import { useDismissedThreadStatusKeys } from "../hooks/useDismissedThreadStatusKeys";
-import { isNotchIslandAvailable, useNotchIslandAltoAccess } from "../hooks/useDesktopNotchIsland";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  islandKey,
+  isNotchIslandAvailable,
+  useNotchIslandAltoAccess,
+} from "../hooks/useDesktopNotchIsland";
 import { useStore } from "../store";
 import { buildNotchIslandSnapshot } from "./buildNotchIslandSnapshot";
 import { NotchIslandChatBridge } from "./NotchIslandChatBridge";
@@ -59,12 +64,16 @@ function NotchIslandPublisherRuntime() {
   const { visibleNonGroupThreads } = useActivityThreads({
     hideAutomationRunThreads: !settings.showAutomationRunThreads,
   });
+  const client = useQueryClient();
   const altoAccess = useNotchIslandAltoAccess(true);
 
   useEffect(() => {
     if (altoAccess === null) return;
-    void window.desktopBridge?.notchIsland?.setEntitled(altoAccess).catch(() => {});
-  }, [altoAccess]);
+    void window.desktopBridge?.notchIsland
+      ?.setEntitled(altoAccess)
+      .then(() => client.invalidateQueries({ queryKey: islandKey }))
+      .catch(() => {});
+  }, [altoAccess, client]);
 
   const snapshot = useMemo<DesktopNotchIslandSnapshot>(() => {
     const projectById = new Map(projects.map((project) => [project.id as string, project]));

@@ -22,6 +22,10 @@ export function PortalContainerProvider({
   );
 }
 
+export function usePortalWindow() {
+  return useContext(PortalContainerContext)?.ownerDocument.defaultView ?? window;
+}
+
 /** A Base UI portal that follows the nearest `PortalContainerProvider`. */
 export function inPortalContainer<Props extends object>(
   Portal: ComponentType<Props & { container?: HTMLElement | undefined }>,

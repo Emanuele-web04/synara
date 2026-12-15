@@ -20,6 +20,7 @@ struct NotchIslandChatView: View {
                     labels: model.labels,
                     reduceMotion: model.reduceMotion
                 )
+                .id(chat.threadId)
                 if let approval = chat.approval {
                     NotchIslandApprovalCard(
                         approval: approval,
@@ -83,6 +84,31 @@ private struct NotchIslandChatHeader: View {
     }
 }
 
+/// Layout can move the bottom even when the reader hasn't scrolled.
+struct NotchIslandTranscriptFollow {
+    private var previous: CGRect?
+    private var following = true
+
+    mutating func viewportChanged(to height: CGFloat) -> Bool {
+        guard let previous else { return false }
+        return shouldScroll(content: previous, viewportHeight: height)
+    }
+
+    mutating func shouldScroll(content: CGRect, viewportHeight: CGFloat) -> Bool {
+        guard viewportHeight > 0 else { return false }
+        defer { previous = content }
+        let atBottom = content.maxY <= viewportHeight + 1
+        if let previous, content.minY != previous.minY {
+            if content.minY > previous.minY && !atBottom {
+                following = false
+            } else if content.minY < previous.minY && atBottom {
+                following = true
+            }
+        }
+        return following && !atBottom
+    }
+}
+
 /// The transcript, newest at the bottom, which it follows while lines arrive.
 /// Rows follow the app's chat: a bubble for the user, plain text for the agent,
 /// and one muted line with its glyph for each piece of work.
@@ -94,8 +120,15 @@ private struct NotchIslandTranscript: View {
     let reduceMotion: Bool
 
     private static let bottom = "notch-island-chat-bottom"
+    @State private var follow = NotchIslandTranscriptFollow()
 
     var body: some View {
+        GeometryReader { viewport in
+            transcript(viewportHeight: viewport.size.height)
+        }
+    }
+
+    private func transcript(viewportHeight: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -115,6 +148,19 @@ private struct NotchIslandTranscript: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Room for the top fade, so the first line rests clear of it.
                 .padding(.top, NotchIslandChatMetrics.topFade)
+                .onGeometryChange(for: CGRect.self) { geometry in
+                    geometry.frame(in: .named("notch-island-transcript"))
+                } action: { frame in
+                    if follow.shouldScroll(content: frame, viewportHeight: viewportHeight) {
+                        proxy.scrollTo(Self.bottom, anchor: .bottom)
+                    }
+                }
+            }
+            .coordinateSpace(name: "notch-island-transcript")
+            .onChange(of: viewportHeight) { height in
+                if follow.viewportChanged(to: height) {
+                    proxy.scrollTo(Self.bottom, anchor: .bottom)
+                }
             }
             // Lines dissolve into the island at both edges instead of being cut.
             .mask(
@@ -134,10 +180,6 @@ private struct NotchIslandTranscript: View {
                     .frame(height: NotchIslandChatMetrics.bottomFade)
                 }
             )
-            .onAppear { proxy.scrollTo(Self.bottom, anchor: .bottom) }
-            .onChange(of: followKey) { _ in
-                proxy.scrollTo(Self.bottom, anchor: .bottom)
-            }
         }
     }
 
@@ -156,11 +198,6 @@ private struct NotchIslandTranscript: View {
         return item.kind == .tool && chat.items[index - 1].kind == .tool
             ? 0
             : NotchIslandChatMetrics.rowGap
-    }
-
-    /// Changes whenever a line arrives or the last one grows.
-    private var followKey: String {
-        "\(chat.threadId)|\(chat.items.count)|\(chat.items.last?.text.count ?? 0)|\(chat.working)"
     }
 }
 
@@ -333,6 +370,11 @@ struct NotchIslandPrimaryButtonStyle: ButtonStyle {
     }
 }
 
+// Match the host's MAX_ISLAND_CHAT_TEXT_LENGTH, measured in UTF-16 code units.
+func notchIslandCanSend(_ trimmedText: String) -> Bool {
+    !trimmedText.isEmpty && trimmedText.utf16.count <= 20_000
+}
+
 /// One line that grows to a few; Return sends. While the agent works and the
 /// field is empty, the button stops the turn instead.
 @available(macOS 13.0, *)
@@ -345,6 +387,7 @@ private struct NotchIslandComposer: View {
         let working = model.chat?.working ?? false
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let stops = working && text.isEmpty
+        let disabled = !stops && !notchIslandCanSend(text)
         HStack(alignment: .bottom, spacing: 6) {
             TextField(working ? model.labels.steer : model.labels.reply, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -357,16 +400,16 @@ private struct NotchIslandComposer: View {
             Button(action: stops ? model.onStopChat : send) {
                 Image(systemName: stops ? "stop.fill" : "arrow.up")
                     .font(.system(size: stops ? 9 : 11, weight: .bold))
-                    .foregroundStyle(text.isEmpty && !stops ? NotchIslandPalette.muted : Color.black)
+                    .foregroundStyle(disabled ? NotchIslandPalette.muted : Color.black)
                     .frame(width: 26, height: 26)
                     .background(
                         Circle().fill(
-                            text.isEmpty && !stops ? Color.white.opacity(0.1) : NotchIslandPalette.ink
+                            disabled ? Color.white.opacity(0.1) : NotchIslandPalette.ink
                         )
                     )
             }
             .buttonStyle(NotchIslandPressStyle())
-            .disabled(text.isEmpty && !stops)
+            .disabled(disabled)
             .accessibilityLabel(stops ? model.labels.stop : model.labels.send)
         }
         .padding(.leading, 12)
@@ -387,7 +430,7 @@ private struct NotchIslandComposer: View {
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard notchIslandCanSend(text) else { return }
         model.onSendChat(text)
         draft = ""
     }

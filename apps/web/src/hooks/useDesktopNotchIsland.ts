@@ -6,8 +6,8 @@
 
 import type { DesktopNotchIslandState } from "@synara/contracts";
 import { NOTCH_ISLAND_BETA_FEATURE } from "@synara/shared/betaFeatures";
-import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import { isBetaFeatureOn } from "~/betaFeatures";
 import { ACCOUNT_BILLING_ENABLED } from "~/lib/accountBillingFlag";
@@ -59,36 +59,33 @@ export interface DesktopNotchIsland {
   readonly setEnabled: (enabled: boolean) => Promise<void>;
 }
 
+export const islandKey = ["desktop", "notch-island"] as const;
+
 export function useDesktopNotchIsland(): DesktopNotchIsland {
-  const [state, setState] = useState<DesktopNotchIslandState | null>(null);
+  const client = useQueryClient();
+  const { data: state = null } = useQuery({
+    queryKey: islandKey,
+    enabled: isNotchIslandAvailable(),
+    queryFn: async () => (await window.desktopBridge?.notchIsland?.getState()) ?? null,
+    retry: false,
+  });
 
-  useEffect(() => {
-    if (!isNotchIslandAvailable()) return;
-    const bridge = window.desktopBridge?.notchIsland;
-    if (!bridge) return;
-    let cancelled = false;
-    void bridge.getState().then(
-      (next) => {
-        if (!cancelled) setState(next);
-      },
-      () => {},
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const setEnabled = useCallback(async (enabled: boolean) => {
-    const bridge = window.desktopBridge?.notchIsland;
-    if (!bridge) return;
-    setState((current) => (current ? { ...current, enabled } : current));
-    try {
-      setState(await bridge.setEnabled(enabled));
-    } catch (error) {
-      setState((current) => (current ? { ...current, enabled: !enabled } : current));
-      throw error;
-    }
-  }, []);
+  const setEnabled = useCallback(
+    async (enabled: boolean) => {
+      const bridge = window.desktopBridge?.notchIsland;
+      if (!bridge) return;
+      await client.cancelQueries({ queryKey: islandKey });
+      const previous = client.getQueryData<DesktopNotchIslandState | null>(islandKey);
+      if (previous) client.setQueryData(islandKey, { ...previous, enabled });
+      try {
+        client.setQueryData(islandKey, await bridge.setEnabled(enabled));
+      } catch (error) {
+        if (previous) client.setQueryData(islandKey, previous);
+        throw error;
+      }
+    },
+    [client],
+  );
 
   return { state, setEnabled };
 }
