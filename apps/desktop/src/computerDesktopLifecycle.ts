@@ -1,4 +1,3 @@
-/** Translate OS desktop availability into independent, composable input gates. */
 export interface ComputerDesktopLifecycleHost {
   pauseDesktop(reason: string): Promise<void>;
   resumeDesktop(reason: string): void;

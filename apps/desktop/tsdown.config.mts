@@ -1,8 +1,3 @@
-// FILE: tsdown.config.ts
-// Purpose: Builds Electron main/preload code and controls diagnostic source maps.
-// Layer: Desktop build config
-// Depends on: tsdown.
-
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -27,8 +22,6 @@ if (
 ) {
   throw new Error("SYNARA_STABLE_ACCOUNT_URL must be an HTTPS account API origin.");
 }
-// The API issuer bound to SYNARA_STABLE_ACCOUNT_URL when the service moved to
-// that address but kept its issuer; stored sign-ins and pairings name it.
 const configuredStableAccountIssuer = process.env.SYNARA_STABLE_ACCOUNT_ISSUER?.trim();
 const stableAccountIssuer = configuredStableAccountIssuer
   ? URL.parse(configuredStableAccountIssuer.replace(/\/+$/, ""))

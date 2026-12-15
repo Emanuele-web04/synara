@@ -1,16 +1,3 @@
-// FILE: bundleSwapDetection.ts
-// Purpose: Detects the packaged app.asar being replaced on disk beneath a running app.
-// Layer: Desktop update utility
-//
-// Electron caches the asar header per process, so once app.asar is swapped on disk
-// (updater retry, manual reinstall, a local build copied over the bundle) every
-// subsequent archive read resolves to stale offsets and returns bytes from the
-// wrong file. The failure is silent — masked icons vanish, lazily-loaded route
-// chunks arrive corrupted — so the only safe reaction is a restart. These helpers
-// hold the pure signature/compare logic; main.ts owns the polling timer, the
-// original-fs stat, and the restart prompt.
-
-/** Identity of the on-disk archive as observed at one point in time. */
 export interface BundleSignature {
   readonly size: number;
   readonly mtimeMs: number;
@@ -28,10 +15,6 @@ export function bundleSignatureFromStats(stats: BundleStatLike): BundleSignature
   return { size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
 }
 
-/**
- * Only packaged builds read through an archive; dev runs load plain files that
- * tolerate on-disk edits, so the watcher is pointless (and noisy) there.
- */
 export function isWatchableBundlePath(appPath: string): boolean {
   return appPath.endsWith(".asar");
 }

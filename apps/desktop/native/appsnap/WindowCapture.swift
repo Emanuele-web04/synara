@@ -78,8 +78,6 @@ private func onScreenWindowInfo() -> [[String: Any]]? {
     ) as? [[String: Any]]
 }
 
-/// Shared layer-0 window eligibility predicate: on-screen, visible, shareable,
-/// and large enough to capture. Pure reads of the window dictionary.
 private func eligibleWindow(_ candidate: [String: Any]) -> (windowID: CGWindowID, bounds: CGRect)? {
     guard number(in: candidate, forKey: kCGWindowLayer)?.intValue == 0,
           number(in: candidate, forKey: kCGWindowAlpha)?.doubleValue ?? 1 > 0,
@@ -298,7 +296,6 @@ final class OneFrameWindowCapture {
         }
 
         if #available(macOS 14.0, *) {
-            // Let ScreenCaptureKit own the lifetime of a single-image request.
             captureImage()
         } else {
             startLegacyStream()
@@ -327,7 +324,6 @@ final class OneFrameWindowCapture {
             configuration.showsCursor = false
             configuration.colorSpaceName = CGColorSpace.sRGB as CFString
 
-            // Do not start a new request if window lookup exhausted the deadline.
             self.completionLock.lock()
             let shouldCapture = !self.completed
             self.completionLock.unlock()
@@ -507,8 +503,6 @@ final class AppSnapCaptureCoordinator {
     func handleGesture() {
         queue.async { [weak self] in
             guard let self else { return }
-            // Resolve the target before notifying Electron. That prevents any focus
-            // response to `triggered` from changing which application is captured.
             let selection = DispatchQueue.main.sync {
                 selectFrontmostWindow(excludedBundleIdentifier: self.excludedBundleIdentifier)
             }
@@ -552,8 +546,6 @@ final class AppSnapCaptureCoordinator {
     func handleCaptureWindow(windowID: CGWindowID, requestId: String) {
         queue.async { [weak self] in
             guard let self else { return }
-            // Resolve the target before notifying Electron. That prevents any focus
-            // response to `triggered` from changing which application is captured.
             let selection = DispatchQueue.main.sync {
                 selectWindow(
                     withID: windowID,
@@ -571,8 +563,6 @@ final class AppSnapCaptureCoordinator {
         let id = requestedID ?? UUID().uuidString.lowercased()
         let capturedAt = appSnapTimestamp()
 
-        // Overlapping chords report only the overlap error; emitting `triggered`
-        // first would mis-order protocol semantics for consumers correlating ids.
         guard activeCapture == nil else {
             emitter.emitError(
                 AppSnapFailure(
@@ -633,8 +623,6 @@ final class AppSnapCaptureCoordinator {
             do {
                 let png = try encodePNGUnderAttachmentLimit(image)
                 let file = try writePrivatePNG(png, id: id, to: outputDirectory)
-                // Retain the coordinator through feedback and the final emit so
-                // every successful capture deterministically releases its lock.
                 DispatchQueue.main.async { [self] in
                     captureFeedback.play(for: selectedWindow.bounds) { [self] in
                         queue.async { [self] in
@@ -648,10 +636,6 @@ final class AppSnapCaptureCoordinator {
                                 sourceAppIconDataURL: selectedWindow.sourceAppIconDataURL,
                                 sourceWindowTitle: selectedWindow.sourceWindowTitle
                             )
-                            // The capture lock guards the whole pipeline through
-                            // the final emit; releasing it earlier would let a
-                            // second chord interleave with the pending feedback
-                            // and captured event.
                             activeCapture = nil
                         }
                     }

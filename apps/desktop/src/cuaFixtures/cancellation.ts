@@ -13,10 +13,6 @@ export async function runCancellationFixture(
   host: CuaDriverHost | undefined,
   approveCapture: (windowId: string) => void,
 ) {
-  // With an embedded host, stop() tears the driver down at the broker level.
-  // With an external trusted host (SYNARA_CUA_FIXTURE_ENDPOINT) there is no
-  // local broker — backend.stopInput() sends the same `stop` method over the
-  // socket, exercising the identical cancellation wire path.
   const stop = () => (host ? host.stop() : backend.stopInput());
   const title = `Synara Cua Fixture ${process.pid} C`;
   const channel = `fixture-cancel-${randomUUID()}`;
@@ -56,13 +52,9 @@ export async function runCancellationFixture(
       field.addEventListener('input',emit); emit();
     </script>`;
     await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    // show:true defers ordering under a never-activated `open -g` launch and
-    // marks the window key in-process; showInactive() does neither.
     window.showInactive();
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    // WindowServer publishes intermediate bounds during the macOS opening
-    // animation. Wait for the fixture's declared frame before observing input.
     let matches: Awaited<ReturnType<CuaComputerBackend["listWindows"]>> = [];
     for (let attempt = 0; attempt < 20; attempt++) {
       matches = (await backend.listWindows()).filter(

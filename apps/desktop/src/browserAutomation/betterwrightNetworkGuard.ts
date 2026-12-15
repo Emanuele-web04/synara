@@ -1,6 +1,3 @@
-// Owns the dedicated browser session's guarded transport independently of tool calls.
-// CDP leases remain call-scoped; page requests keep their sockets across worker shutdown.
-// Import the narrow policy subpath so desktop startup does not load the full betterwright barrel.
 import { NetworkPolicy } from "betterwright/policy";
 import { createGuardProxy } from "betterwright/guard-proxy";
 import type { Session } from "electron";
@@ -32,7 +29,6 @@ export class BetterwrightNetworkGuard {
 
   constructor(private readonly browserSession: Session) {}
 
-  // Configure once before any pages load; draining per tool would abort unrelated XHRs.
   initialize(): Promise<void> {
     if (this.disposed) return Promise.reject(new Error("Browser network guard is closed."));
     this.initializing ??= (async () => {
@@ -51,9 +47,6 @@ export class BetterwrightNetworkGuard {
     return this.initializing;
   }
 
-  // Resolves once the session answered `call`. A rejection propagates at once.
-  // An unanswered call is issued again, and after the last attempt setup fails
-  // instead of waiting forever, so startup reports it rather than hanging.
   private async answered(action: string, call: () => Promise<void>): Promise<void> {
     for (let attempt = 1; attempt <= NETWORK_GUARD_CALL_ATTEMPTS; attempt += 1) {
       let timer: NodeJS.Timeout | undefined;
@@ -110,7 +103,6 @@ export class BetterwrightNetworkGuard {
     }
   }
 
-  // Called only after pages and tool transports close during desktop shutdown.
   async dispose(): Promise<void> {
     this.disposed = true;
     await this.initializing?.catch(() => {});

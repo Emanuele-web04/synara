@@ -1,5 +1,3 @@
-// Purpose: Gives only the currently owned backend a narrow updater control channel.
-// Layer: Desktop lifecycle; installation continues through main.ts's verified updater.
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 
@@ -92,7 +90,7 @@ export function attachDesktopUpdateControl(
         ticket = null;
       }
       const operation = request.action === "check" ? input.check() : input.download();
-      void operation.catch(() => {}); // The canonical updater publishes the failure state.
+      void operation.catch(() => {});
       send(request.id, { accepted: true, status: status() });
       return;
     }

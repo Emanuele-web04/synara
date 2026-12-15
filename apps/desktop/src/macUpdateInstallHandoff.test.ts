@@ -1,4 +1,3 @@
-// Verifies explicit native install ownership without invoking Electron or an OS installer.
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 
@@ -35,7 +34,7 @@ describe("macOS update install handoff", () => {
     native.on("update-downloaded", otherDownloadedListener);
     const handoff = new MacUpdateInstallHandoff(native);
 
-    handoff.cancel(); // Preparation failures before a native request remain retryable.
+    handoff.cancel();
     expect(handoff.blockedReason).toBeNull();
     const prepared = handoff.prepare(15_000);
     const error = new Error("native updater failed");

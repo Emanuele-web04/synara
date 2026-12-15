@@ -6,7 +6,6 @@ import os from "node:os";
 import assert from "node:assert/strict";
 import { registerRemoteResourceBroker, REMOTE_RESOURCE_SCHEME } from "../src/remoteResourceBroker";
 
-// Real Electron, isolated profile and loopback fixtures; no personal account.
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "synara-resource-broker-"));
 const preload = path.join(directory, "preload.cjs");
 fs.writeFileSync(

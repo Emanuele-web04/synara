@@ -61,7 +61,6 @@ function requireWebUrl(value: unknown): void {
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Non-web URL denied.");
 }
 
-/** A browser-shaped connection whose only authority is one leased WebContents. */
 export class BetterwrightCdpTarget {
   private readonly pageSession = randomUUID();
   private readonly browserSessions = new Set<string>();
@@ -157,7 +156,6 @@ export class BetterwrightCdpTarget {
       if (!this.disposed) this.emit({ ...response, result });
     } catch {
       this.diagnostic?.(message.method, "denied");
-      // CDP errors can echo expressions, headers and secrets. Keep the transport error fixed.
       this.emit({
         ...response,
         error: { code: -32000, message: "Browser command unavailable for this target lease." },
@@ -167,8 +165,6 @@ export class BetterwrightCdpTarget {
 
   private send(method: string, params: Params, sessionId?: string | null): Promise<unknown> {
     if (this.disposed) return Promise.reject(new Error("Browser target lease ended."));
-    // `null` forces the debugger's root connection: browser-level commands are
-    // rejected when addressed to the leased page session.
     const route = sessionId === null ? undefined : (sessionId ?? this.backendSessionId);
     const operation = Promise.race([
       this.contents.debugger.sendCommand(method, params, route),
@@ -266,8 +262,6 @@ export class BetterwrightCdpTarget {
       throw new Error("Command outside target scope.");
     }
     if (method === "DOM.setFileInputFiles") {
-      // Only private staged files authorized by the host may cross this lease.
-      // An empty list clears a file input without granting filesystem access.
       if (
         !Array.isArray(params.files) ||
         params.files.length > 512 ||
@@ -297,9 +291,6 @@ export class BetterwrightCdpTarget {
         typeof params.y === "number" &&
         Number.isFinite(params.y)
       ) {
-        // Chromium can leave a hidden view's CDP hover acknowledgement pending.
-        // Dispatch directly without borrowing keyboard focus for every pointer
-        // step. Clicks, drags, keys and renderer guests retain their focus lease.
         const zoom = this.contents.getZoomFactor();
         const modifiers = typeof params.modifiers === "number" ? params.modifiers : 0;
         this.contents.sendInputEvent({
@@ -378,8 +369,6 @@ export class BetterwrightCdpTarget {
                 {},
                 this.backendSessionId,
               ),
-              // An idle renderer applies termination to its next script. Consume
-              // that interrupt before releasing the lease, not in the next run.
               this.contents.debugger.sendCommand(
                 "Runtime.evaluate",
                 { expression: "void 0", silent: true },

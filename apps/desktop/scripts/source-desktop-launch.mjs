@@ -1,4 +1,3 @@
-// Routes source Electron launches to their flavor-owned data home without exposing secrets in argv.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";

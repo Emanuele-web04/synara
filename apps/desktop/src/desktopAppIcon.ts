@@ -1,7 +1,3 @@
-// FILE: desktopAppIcon.ts
-// Purpose: Validate and persist the app-icon preference and map it to platform resources.
-// Layer: Desktop-native preference logic
-
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
@@ -28,8 +24,6 @@ const APP_ICON_RESOURCE_NAMES = {
     icon: "app-icon-macos.png",
     dark: "dock-icon-dark.png",
   },
-  // Windows and Linux have no dark artwork yet, so the dark preference falls
-  // back to the same default icon those platforms always used.
   linux: {
     default: "icon.png",
     icon: "app-icon-linux.png",
@@ -89,10 +83,6 @@ interface MacBundleAppIconInput {
   readonly usesLegacyDockIcon: boolean;
 }
 
-// macOS 26 renders the bundled Icon Composer asset with the Liquid Glass
-// material, which reacts to appearance and pointer on its own. Any runtime dock
-// image replaces that live icon with a flat bitmap, so the Dark choice keeps
-// the bundled artwork.
 export function usesMacBundleAppIcon(input: MacBundleAppIconInput): boolean {
   if (input.platform !== "darwin" || input.usesLegacyDockIcon) return false;
   return input.icon === "dark";

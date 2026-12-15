@@ -75,7 +75,6 @@ final class ComputerFrameTap {
             emitFailure(code: "socket_unavailable", message: "Could not create the frame socket.")
             return nil
         }
-        // The peer closing mid-write must end the tap, not raise SIGPIPE.
         var noSIGPIPE: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSIGPIPE, socklen_t(MemoryLayout<Int32>.size))
         let connected = withUnsafePointer(to: &address) { pointer in
@@ -143,7 +142,6 @@ final class ComputerFrameTap {
         )
     }
 
-    /// Wire format: 4-byte little-endian payload length, then JPEG bytes.
     private func writeFrame(_ jpeg: Data) -> Bool {
         var length = UInt32(jpeg.count).littleEndian
         let header = withUnsafeBytes(of: &length) { Data($0) }
@@ -163,8 +161,6 @@ final class ComputerFrameTap {
         }
     }
 
-    /// A tap has no degraded mode: any failure reports one protocol line and
-    /// exits so the host records the task dead instead of retrying it.
     private func fail(_ failure: AppSnapFailure) {
         finish(failure: failure)
     }
@@ -178,7 +174,6 @@ final class ComputerFrameTap {
             }
             stopped = true
             stateLock.unlock()
-            // A stalled reader may have a JPEG write blocked on the encoder queue.
             if socketDescriptor >= 0 { Darwin.shutdown(socketDescriptor, SHUT_RDWR) }
             func complete(_ error: AppSnapFailure?) -> Never {
                 if let error { emitFailure(code: error.code, message: error.message) }
@@ -186,7 +181,6 @@ final class ComputerFrameTap {
             }
             guard let active = stream else { complete(failure) }
             stream = nil
-            // There may be no parent left to reap a wedged ScreenCaptureKit client.
             queue.asyncAfter(deadline: .now() + 6) {
                 complete(AppSnapFailure(
                     code: "capture_stop_timed_out",
@@ -198,7 +192,6 @@ final class ComputerFrameTap {
                     if case let .failure(error) = result {
                         complete(AppSnapFailure(code: "capture_stop_failed", message: error.localizedDescription))
                     }
-                    // Report errors after capture stops; stdout may have closed with the host.
                     complete(failure)
                 }
             }

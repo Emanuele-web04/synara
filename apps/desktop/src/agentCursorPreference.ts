@@ -1,14 +1,6 @@
-// FILE: agentCursorPreference.ts
-// Purpose: Persist the agent cursor colors mirrored from the renderer, so the
-//          Cua driver host can push them at every session open.
-// Layer: Desktop main process
-// Depends on: filesystem. Pure parse/normalize helpers so the store is testable
-//             without Electron; the file path is supplied by the caller.
-
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
-/** A `#rrggbb` channel for the driver's `set_agent_cursor_style`. */
 export interface AgentCursorStylePreference {
   readonly fill?: string;
   readonly rim?: string;
@@ -57,7 +49,6 @@ export function parseAgentCursorPreference(value: unknown): PersistedAgentCursor
   return { version: 1, style: normalizeAgentCursorStylePreference(candidate.style) };
 }
 
-/** The stored style, or null for stock (missing, empty, or unreadable file). */
 export function readAgentCursorPreference(filePath: string): AgentCursorStylePreference | null {
   try {
     const parsed = parseAgentCursorPreference(JSON.parse(FS.readFileSync(filePath, "utf8")));

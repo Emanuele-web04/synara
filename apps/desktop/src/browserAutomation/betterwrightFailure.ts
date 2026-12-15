@@ -98,8 +98,6 @@ const PLAYWRIGHT_OBJECTS = new Set([
   "fileChooser",
   "dialog",
 ]);
-// Errors from these APIs are thrown by code running in the page, so the page
-// controls their text.
 const PAGE_EVALUATION_METHODS = new Set([
   "evaluate",
   "evaluateAll",
@@ -161,7 +159,6 @@ const ENGINE_MESSAGE_SHAPES: ReadonlyArray<readonly [RegExp, ScriptErrorName]> =
     "SyntaxError",
   ],
 ];
-// Fixed Betterwright and Synara host messages that carry no page data.
 const FIXED_RUNTIME_MESSAGES: ReadonlyArray<RegExp> = [
   /^human\.type did not change the field\. The target may ignore synthetic key events \(common in Draft\.js and other rich-text editors\)\.$/,
   /^human\.type needs about \d{1,9} ms to type \d{1,9} characters at human pace, but about \d{1,9} ms remain in this call\. Nothing was typed\. Use locator\.fill\(text\) or page\.keyboard\.insertText\(text\) for long text, or raise timeoutMs\.$/,
@@ -178,7 +175,6 @@ const WITHHELD_ERROR = {
   runtime:
     "The browser runtime failed outside the script before confirming a result; its error text was withheld. Inspect the page before retrying.",
 } as const;
-// Leaves room for multi-byte characters within the contract's byte bound.
 const CAUSE_MESSAGE_MAX_CHARS =
   Math.floor(BROWSER_AUTOMATION_ERROR_CAUSE_MESSAGE_MAX_BYTES / 4) * 4;
 
@@ -209,7 +205,6 @@ const engineMessageName = (message: string): ScriptErrorName | undefined =>
 const withoutPropertyName = (message: string): string =>
   message.replace(/\((reading|setting) '[^'\n]*'\)$/, "($1 a property)");
 
-// The script can use page-derived values, so keep only the engine error shape.
 const withoutVariableErrorText = (message: string): string =>
   withoutPropertyName(message)
     .replace(/'[^'\n]*'/g, "'…'")

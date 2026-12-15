@@ -1,8 +1,3 @@
-// FILE: native-build-cache.mjs
-// Purpose: Shared steps for the macOS native builds (AppSnap helper, window-material addon):
-//          running build commands, reusing a fingerprinted signed build, and installing one.
-// Layer: Desktop build scripts
-
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,

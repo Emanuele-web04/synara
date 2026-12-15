@@ -26,7 +26,6 @@ import { fileURLToPath } from "node:url";
 import { createSourceDesktopEnvironment } from "./source-desktop-launch.mjs";
 
 const desktopFlavor = resolveSynaraDesktopFlavor({
-  // Packaged apps launch their bundled main directly; this launcher is source-only.
   isDevelopment: true,
   requestedFlavor: process.env.SYNARA_DESKTOP_FLAVOR,
 });
@@ -95,17 +94,11 @@ function setPlistString(plistPath, key, value, runCommand) {
 const LSREGISTER_PATH =
   "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
 
-// macOS caches bundle icons by identifier, so a rebuilt runtime keeps painting
-// the previous icon until Launch Services re-reads the bundle — re-registering
-// alone is not enough once an entry has gone stale. Best effort: a stale icon
-// is a better outcome than refusing to launch.
 function refreshLaunchServicesRegistration(appBundlePath, runCommand) {
   if (!existsSync(LSREGISTER_PATH)) {
     return;
   }
   runCommand(LSREGISTER_PATH, ["-u", appBundlePath], { encoding: "utf8" });
-  // Unregistering is not enough on its own: IconServices keeps serving the
-  // cached artwork until the bundle's own modification date moves forward.
   try {
     const now = new Date();
     utimesSync(appBundlePath, now, now);
@@ -313,7 +306,6 @@ function readCdhash(appBundlePath, runCommand) {
     timeout: 60_000,
   });
   if (result.error || result.status !== 0) return null;
-  // codesign prints its description on stderr.
   return (
     /^CDHash=([0-9a-f]+)$/m.exec(`${result.stderr ?? ""}\n${result.stdout ?? ""}`)?.[1] ?? null
   );
@@ -363,7 +355,6 @@ export function buildMacLauncher(
     iconMtimeMs: statSync(iconPath).mtimeMs,
     bootstrapHash: createHash("sha256").update(readFileSync(bootstrapPath)).digest("hex"),
     appVersion: desktopPackage.version,
-    // Layered artwork lives in several files, so track the newest of them.
     iconComposerMtimeMs: hasIconComposerSource ? latestMtimeMs(iconComposerPath) : null,
   };
 

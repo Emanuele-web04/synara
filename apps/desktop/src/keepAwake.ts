@@ -1,12 +1,3 @@
-// FILE: keepAwake.ts
-// Purpose: "Keep this computer awake" for remote access — the persisted
-//          preference plus the controller that holds an Electron sleep blocker
-//          only while the preference is on, remote access is allowed, and the
-//          computer runs on AC power.
-// Layer: Desktop main process
-// Depends on: filesystem for the preference file; the power monitor and sleep
-//             blocker are injected so the controller is testable without Electron.
-
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
@@ -15,7 +6,6 @@ import type { DesktopKeepAwakeState } from "@synara/contracts";
 export interface PersistedKeepAwakePreference {
   readonly version: 1;
   readonly enabled: boolean;
-  /** Last "Allow connections" value the renderer reported, so launch needs no renderer. */
   readonly remoteAccessAllowed: boolean;
 }
 
@@ -59,14 +49,12 @@ export function writeKeepAwakePreference(
   FS.writeFileSync(filePath, `${JSON.stringify(preference, null, 2)}\n`, "utf8");
 }
 
-/** The slice of Electron's `powerMonitor` the controller needs. */
 export interface KeepAwakePowerMonitor {
   on(event: "on-ac" | "on-battery", listener: () => void): unknown;
   removeListener(event: "on-ac" | "on-battery", listener: () => void): unknown;
   isOnBatteryPower(): boolean;
 }
 
-/** The slice of Electron's `powerSaveBlocker` the controller needs. */
 export interface KeepAwakeSleepBlocker {
   start(type: "prevent-app-suspension"): number;
   stop(id: number): void;
@@ -124,7 +112,6 @@ export function createKeepAwakeController(input: {
       try {
         input.save(preference);
       } catch (error) {
-        // The live blocker still follows the new value; only persistence failed.
         input.onError?.(error);
       }
     }

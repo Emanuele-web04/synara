@@ -7,7 +7,6 @@ const Message = Schema.Struct({
   issue: ReliabilityInput,
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 
-/** Observe the child we spawned until close, including its graceful shutdown tail. */
 export function attachBackendReliability(
   child: ChildProcess,
   input: {

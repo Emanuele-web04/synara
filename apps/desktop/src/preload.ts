@@ -18,7 +18,6 @@ import {
 import { createRendererIdleMemoryReclamation } from "./rendererIdleMemoryReclamation";
 
 const IPC = DESKTOP_IPC_CHANNELS;
-// Live computerPreview.onFrame listeners in this renderer.
 let computerPreviewListenerCount = 0;
 
 interface PreloadBootConfig {
@@ -121,9 +120,6 @@ function parseBrowserOpenPanelRequest(payload: unknown): BrowserUseOpenPanelRequ
   return { threadId: threadId as BrowserUseOpenPanelRequest["threadId"] };
 }
 
-// Structured clone delivers a Node Buffer as Uint8Array; the JSON-era
-// {type:"Buffer",data:[...]} shape is normalized too so the listener always
-// receives a plain Uint8Array.
 function computerPreviewFrameBytes(value: unknown): Uint8Array | null {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -202,7 +198,6 @@ function recordBrowserActivity(activity: DesktopDiagnosticActivity): void {
   }
 }
 
-/** Subscribes a listener to one quit-confirmation channel and returns its teardown. */
 function subscribeQuitConfirmation(
   channel: string,
   listener: (reference: { readonly requestId: string }) => void,
@@ -304,7 +299,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   whenBackendReady: () => ipcRenderer.invoke(IPC.backendReady),
   remoteResourceUrl: (hostId, reference) =>
     ipcRenderer.sendSync(IPC.remoteResourceUrl, hostId, reference),
-  // Absolute path for OS-dropped File objects (folders with spaces/parens, etc.).
   getPathForFile: (file: File) => {
     try {
       const path = webUtils.getPathForFile(file);
@@ -373,8 +367,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
 
       ipcRenderer.on(IPC.computerPreviewFrame, wrappedListener);
-      // A frame listener is the preview's demand signal: the main process runs
-      // the native capture helper only while this window has one.
       computerPreviewListenerCount += 1;
       if (computerPreviewListenerCount === 1) ipcRenderer.send(IPC.computerPreviewSubscribe);
       let released = false;
@@ -387,8 +379,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
     },
   },
-  // The renderer mirrors the agent cursor colors on change; the main process
-  // owns persistence and the live push to a running driver generation.
   computer: {
     setCursorStyle: (style: DesktopAgentCursorStyle | null) =>
       ipcRenderer.invoke(IPC.computerSetCursorStyle, style),

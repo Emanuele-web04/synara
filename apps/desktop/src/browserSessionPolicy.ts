@@ -1,7 +1,3 @@
-// FILE: browserSessionPolicy.ts
-// Purpose: Owns the persistent Electron browser session identity and popup security policy.
-// Layer: Desktop browser infrastructure
-
 import {
   app,
   net,
@@ -227,7 +223,6 @@ export class BrowserSessionPolicy {
       title: "Sign in",
       ...(parent ? { parent } : {}),
       webPreferences: {
-        // Apply before Electron creates the child that the browser manager adopts.
         focusOnNavigation: false,
         partition: BROWSER_SESSION_PARTITION,
         contextIsolation: true,

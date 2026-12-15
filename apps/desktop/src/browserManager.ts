@@ -1,8 +1,3 @@
-// FILE: browserManager.ts
-// Purpose: Owns the desktop in-app browser runtime and maps thread/tab state onto Electron views.
-// Layer: Desktop runtime manager
-// Depends on: Electron BrowserWindow/WebContentsView, shared browser IPC contracts
-
 import * as Crypto from "node:crypto";
 
 import {
@@ -69,12 +64,8 @@ export { BROWSER_SESSION_PARTITION } from "./browserSessionPolicy";
 const BROWSER_INACTIVE_TAB_SUSPEND_DELAY_MS = 10 * 60_000;
 const BROWSER_INACTIVE_TAB_SUSPEND_DELAY_PRESSURED_MS = 60_000;
 const BROWSER_MAX_WARM_INACTIVE_RUNTIMES_PER_THREAD = 5;
-// App-wide cap on browser-owned page runtimes. Past it, the least recently used
-// hidden page is suspended and reloads from its URL when shown again.
 const BROWSER_MAX_LIVE_TAB_RUNTIMES = 12;
 const BROWSER_MAX_BACKGROUND_AUTOMATION_RUNTIMES = 4;
-// Browser tools have a published maximum 30 second deadline. Keep a newly
-// acquired runtime out of the eviction pool until that action has drained.
 const BROWSER_AUTOMATION_RUNTIME_USE_GRACE_MS = 31_000;
 const BROWSER_THREAD_SUSPEND_DELAY_MS = 5 * 60_000;
 const BROWSER_AUTOMATION_WINDOW_OPEN_FALLBACK_MS = 2_000;
@@ -469,8 +460,6 @@ export class DesktopBrowserManager {
   private readonly listeners = new Set<BrowserStateListener>();
   private readonly copyLinkListeners = new Set<BrowserCopyLinkListener>();
   private readonly annotations: BrowserAnnotationCoordinator;
-  // OAuth/sign-in popups opened by pages via `window.open`. Tracked so they can be sized over
-  // the panel and torn down cleanly without leaking native windows.
   private readonly popupRuntimes = new Map<BrowserWindow, OAuthPopupRuntime>();
   private readonly previewThreadIds = new Set<ThreadId>();
   private readonly occludedThreadIds = new Set<ThreadId>();
@@ -525,8 +514,6 @@ export class DesktopBrowserManager {
   setWindow(window: BrowserWindow | null): void {
     const previousWindow = this.window;
     if (previousWindow && previousWindow !== window) {
-      // Detach while the old BrowserWindow is still addressable; clearing the
-      // field first leaves native child views orphaned over the next renderer.
       this.detachAttachedRuntime();
       this.destroyAllRuntimes();
       this.closeAllPopupWindows();
@@ -615,12 +602,6 @@ export class DesktopBrowserManager {
     );
   }
 
-  /**
-   * Correlates a page-created window with the agent input that caused it. The
-   * short-lived gesture lease stays active until the caller disposes it, so an
-   * Electron window-open callback delivered just after the input transport is
-   * acknowledged is still classified as agent-owned.
-   */
   trackAutomationWindowOpen(
     input: BrowserTabInput,
     listener: BrowserAutomationWindowOpenListener,
@@ -760,8 +741,6 @@ export class DesktopBrowserManager {
             openedTabId: null,
           });
         }
-        // Adopt Electron's child contents instead of reopening its URL: OAuth
-        // needs the original opener, POST body and window.close semantics.
         return {
           action: "allow",
           overrideBrowserWindowOptions: this.sessionPolicy.buildOAuthPopupWindowOptions(
@@ -771,10 +750,6 @@ export class DesktopBrowserManager {
         };
       }
 
-      // Electron is waiting synchronously for this decision. Updating state here
-      // can make the renderer remove the source <webview> re-entrantly while its
-      // WebContents is still opening the window. Defer the canonical tab
-      // transition until after the handler has returned to Electron.
       this.scheduleWindowOpenTab({
         threadId,
         sourceTabId: tabId,
@@ -827,7 +802,6 @@ export class DesktopBrowserManager {
       const bounds = this.getVisibleBoundsForThread(opener.threadId);
       if (this.activeThreadId === opener.threadId && bounds) this.attachRuntime(runtime, bounds);
       this.emitState(opener.threadId);
-      // Background-tab requests may not supply an already navigating child.
       if (!options.webContents) {
         void runtime.webContents.loadURL(url).catch(() => {});
       }
@@ -885,8 +859,6 @@ export class DesktopBrowserManager {
     const currentHumanEpoch = this.getAutomationHumanControlEpoch(context.threadId);
     const provenance = this.automationSideEffectProvenanceByRuntimeKey.get(runtimeKey);
     if (!provenance || provenance.humanControlEpoch !== currentHumanEpoch) {
-      // A manual download after genuine user input remains native Electron
-      // behavior. In particular, no global partition policy blocks it.
       return;
     }
 
@@ -918,8 +890,6 @@ export class DesktopBrowserManager {
   }): void {
     if (this.disposed) return;
     const key = buildRuntimeKey(input.threadId, input.sourceTabId);
-    // One native activation can surface duplicate callbacks in embedded guest
-    // runtimes. Only the first decision may create a canonical Synara tab.
     if (
       this.pendingWindowOpenTasksByRuntimeKey.has(key) ||
       this.pendingAutomationWindowOpenCommitsByRuntimeKey.has(key)
@@ -1073,10 +1043,6 @@ export class DesktopBrowserManager {
         this.attachActiveTab(threadId, bounds, { forceLoad: needsInitialNavigation });
       }
     }, BROWSER_DEFERRED_PUBLICATION_DELAY_MS);
-    // This timer is part of the observable close/window-open handshake. Keep it
-    // referenced: an unref'ed Node timer does not reliably wake Electron's main
-    // loop once the triggering IPC request has drained, which can leave the
-    // renderer displaying a WebView for a tab that is already closed.
     this.pendingStatePublicationsByKey.set(key, {
       handle,
       threadId,
@@ -1325,7 +1291,6 @@ export class DesktopBrowserManager {
     return this.humanBrowserOperations > 0;
   }
 
-  /** Cookie imports affect the shared session, so pause every agent until they drain. */
   beginHumanBrowserOperation(): () => void {
     this.humanBrowserOperations += 1;
     for (const threadId of this.states.keys()) this.markHumanControl(threadId);
@@ -1353,7 +1318,6 @@ export class DesktopBrowserManager {
     };
   }
 
-  /** Prepares an agent-owned tab whose native runtime can outlive the chat route. */
   prepareAutomationTab(input: BrowserAutomationPrepareTabInput): ThreadBrowserState {
     const hadExistingTab = (this.states.get(input.threadId)?.tabs.length ?? 0) > 0;
     const state = this.ensureWorkspace(input.threadId, input.url);
@@ -1380,7 +1344,6 @@ export class DesktopBrowserManager {
     return this.snapshotThreadState(input.threadId, state);
   }
 
-  /** Selects a scoped tab and keeps it available to background automation. */
   selectAutomationTab(input: BrowserTabInput): ThreadBrowserState {
     const state = this.states.get(input.threadId);
     const tab = state ? this.getTab(state, input.tabId) : null;
@@ -1402,7 +1365,6 @@ export class DesktopBrowserManager {
     return this.snapshotThreadState(input.threadId, state);
   }
 
-  /** Projects a navigation into the persistent agent-owned runtime state. */
   prepareAutomationNavigation(input: BrowserAutomationPrepareNavigationInput): ThreadBrowserState {
     const state = this.states.get(input.threadId);
     const tab = state ? this.getTab(state, input.tabId) : null;
@@ -1458,10 +1420,6 @@ export class DesktopBrowserManager {
         expectAgentInput: (signal) => this.expectAutomationInput(input.threadId, tab.id, signal),
       };
     }
-    // A renderer guest can remain alive briefly while its panel is hidden or a
-    // different thread is becoming active. It is not the user-visible browser
-    // during that interval, so routing CDP to it would create exactly the split
-    // brain this boundary exists to prevent.
     if (
       this.window &&
       (this.activeThreadId !== input.threadId ||
@@ -1479,7 +1437,6 @@ export class DesktopBrowserManager {
     };
   }
 
-  /** Owner dialogs cover the native view; import targets the selected tab, not its paint bounds. */
   async getCookieImportRuntime(input: BrowserTabInput): Promise<BrowserAutomationVisibleRuntime> {
     const state = this.states.get(input.threadId);
     const tab = state ? this.getTab(state, input.tabId) : null;
@@ -1523,9 +1480,6 @@ export class DesktopBrowserManager {
     if ((options.restore ?? true) && (currentUrl.length === 0 || currentUrl !== expectedUrl)) {
       await this.loadTab(input.threadId, tab.id, { force: true, runtime });
     } else if (!(options.restore ?? true) && currentUrl.length === 0) {
-      // A fresh WebContentsView has no main frame until its first load. Bootstrap
-      // an inert document so the host's subsequent CDP Page.navigate can observe
-      // lifecycle events even while the view is parked outside the visible shell.
       await runtime.webContents.loadURL(ABOUT_BLANK_URL);
       tab.url = expectedUrl;
       tab.title = defaultTitleForUrl(expectedUrl);
@@ -1546,7 +1500,6 @@ export class DesktopBrowserManager {
     };
   }
 
-  /** Closes a tab without selecting or constructing a native fallback. */
   closeAutomationTab(input: BrowserTabInput): ThreadBrowserState {
     const state = this.states.get(input.threadId);
     const tab = state ? this.getTab(state, input.tabId) : null;
@@ -1688,16 +1641,11 @@ export class DesktopBrowserManager {
     // A hidden browser must never leave the miniature presentation zoom on a
     // runtime that automation or a later screenshot can reacquire.
     this.resetRuntimePageZoomForThread(input.threadId);
-    // The panel is gone, so its last rectangle is no longer on screen. Keeping it
-    // would let open(), navigate() or a screenshot repaint the native page over
-    // whatever chat is showing now, where no later hide() can take it down.
     this.clearActiveBoundsForThread(input.threadId);
     if (this.activeThreadId === input.threadId) {
       this.detachAttachedRuntime();
       this.activeThreadId = null;
     } else if (wasOccluded && activeTab) {
-      // Occlusion already detached the visible panel; restore ordinary
-      // background sizing when the user subsequently hides it.
       const runtime = this.runtimes.get(buildRuntimeKey(input.threadId, activeTab.id));
       if (runtime) this.setRuntimeViewHidden(runtime, true);
     }
@@ -1741,9 +1689,6 @@ export class DesktopBrowserManager {
     const requiresRenderer = activeRuntimeKey
       ? this.rendererOnlyRuntimeKeys.has(activeRuntimeKey)
       : false;
-    // Overlay occlusion used to send bounds:null, which dropped the renderer
-    // guest from the visible-automation boundary and made agent tools fail
-    // with BrowserHostUnavailable while the <webview> was still mounted.
     if (
       state.open &&
       nextBounds === null &&
@@ -1764,8 +1709,6 @@ export class DesktopBrowserManager {
         this.getVisiblePageZoomFactor(input.threadId) !== nextPageZoomFactor ||
         previewChanged)
     ) {
-      // browser_resize pins Chromium's layout even after the native view resizes.
-      // Restore panel sizing on a new presentation, while preserving overrides on moves.
       this.clearRuntimeViewportOverride(activeRuntime);
     }
     this.setActivePageZoomFactor(input.threadId, nextPageZoomFactor);
@@ -1777,8 +1720,6 @@ export class DesktopBrowserManager {
         this.detachAttachedRuntime(input.occluded ? (previousBounds ?? undefined) : undefined);
         this.activeThreadId = null;
         if (state.open && input.occluded === true) {
-          // A menu is not a hidden chat. Keep the page's DOM and history alive
-          // until the overlay closes; hide() still suspends an unmounted panel.
           this.clearSuspendTimer(input.threadId);
         } else {
           this.scheduleThreadSuspend(input.threadId);
@@ -1808,7 +1749,6 @@ export class DesktopBrowserManager {
       activeRuntime &&
       !activeRuntime.ownsWebContents
     ) {
-      // Sheet mode renders more reliably with the native WebContentsView than a translated <webview>.
       this.destroyRuntime(input.threadId, activeTabId);
       const activeTab = this.getTab(state, activeTabId);
       if (activeTab) {
@@ -1826,8 +1766,6 @@ export class DesktopBrowserManager {
       return;
     }
 
-    // Bounds sync fires often during panel motion. If the visible runtime and
-    // applied viewport are already current, avoid waking the browser stack again.
     if (
       this.activeThreadId === input.threadId &&
       this.attachedRuntimeKey === activeRuntimeKey &&
@@ -1855,8 +1793,6 @@ export class DesktopBrowserManager {
     this.activateThread(input.threadId, nextBounds, nextPageZoomFactor);
   }
 
-  // Adopts the renderer-owned <webview> so the visible page and browser host tools
-  // share one WebContents instead of racing a hidden native WebContentsView.
   attachWebview(input: BrowserAttachWebviewInput, hostWebContentsId: number): ThreadBrowserState {
     const state = this.states.get(input.threadId);
     const tab = state ? this.getTab(state, input.tabId) : null;
@@ -1879,17 +1815,10 @@ export class DesktopBrowserManager {
       throw new Error("The browser webview does not belong to this Synara window and partition.");
     }
 
-    // A pane can mount from stale renderer state while an agent opens a native
-    // tab. Return the canonical surface so React removes that unused guest;
-    // adopting it would destroy the page underneath the in-flight tool.
     if (this.isNativeAutomationTab(input.threadId, tab.id)) {
       return this.snapshotThreadState(input.threadId, state);
     }
 
-    // Promote before adopting. The floating panel's attach effect can run before
-    // setPanelBounds flips runtimeSurface; returning the still-native snapshot
-    // would let the UI treat the unused guest as attached while tools keep the
-    // hidden native page.
     this.promoteTabToRendererSurface(input.threadId, tab.id);
 
     const key = buildRuntimeKey(input.threadId, tab.id);
@@ -1964,8 +1893,6 @@ export class DesktopBrowserManager {
     return this.snapshotThreadState(input.threadId, state);
   }
 
-  // Drops main-process ownership of a renderer-owned <webview> that React removed.
-  // The webContents id guard keeps stale cleanup calls from tearing down a newly attached view.
   detachWebview(input: BrowserDetachWebviewInput): void {
     const state = this.states.get(input.threadId);
     const tab = state ? this.getTab(state, input.tabId) : null;
@@ -2010,8 +1937,6 @@ export class DesktopBrowserManager {
       this.activeThreadId === input.threadId &&
       !this.rendererOnlyRuntimeKeys.has(buildRuntimeKey(input.threadId, tab.id))
     ) {
-      // Load the target tab directly so we don't clobber its pending URL with a
-      // thread-wide runtime sync from the old live page state.
       const nextRuntime = this.ensureLiveRuntime(input.threadId, tab.id);
       this.clearSuspendTimer(input.threadId);
       const bounds = this.getVisibleBoundsForThread(input.threadId);
@@ -2096,13 +2021,9 @@ export class DesktopBrowserManager {
     this.rendererOnlyRuntimeKeys.delete(buildRuntimeKey(input.threadId, input.tabId));
     this.automationRuntimeKeys.delete(buildRuntimeKey(input.threadId, input.tabId));
     state.tabs = state.tabs.filter((tab) => tab.id !== input.tabId);
-    // Closing an opener also removes its popup descendants.
     nextTabs = state.tabs;
 
     if (nextTabs.length === 0) {
-      // Closing the last tab keeps the browser open on a fresh blank tab (the same state
-      // as a brand-new browser session) so the user can type a new URL in the search box,
-      // instead of tearing the whole panel down.
       const replacementTab = createBrowserTab();
       state.tabs = [replacementTab];
       state.activeTabId = replacementTab.id;
@@ -2160,8 +2081,6 @@ export class DesktopBrowserManager {
     runtime.webContents.openDevTools({ mode: "detach" });
   }
 
-  // Ensures the requested tab is active/live, then returns a fresh PNG capture
-  // from the native browser surface for whichever destination needs it next.
   private async captureScreenshotPng(input: BrowserTabInput): Promise<{
     name: string;
     pngBytes: Buffer;
@@ -2198,8 +2117,6 @@ export class DesktopBrowserManager {
     };
   }
 
-  // Captures the current browser viewport as a PNG so the renderer can attach
-  // it directly to the composer without introducing temp-file disk churn.
   async captureScreenshot(input: BrowserTabInput): Promise<BrowserCaptureScreenshotResult> {
     const { name, pngBytes } = await this.captureScreenshotPng(input);
 
@@ -2233,8 +2150,6 @@ export class DesktopBrowserManager {
       image.isEmpty()
     )
       return null;
-    // Toolbar overlays need a full-size replacement for the obscured page;
-    // floating cards keep their existing bounded thumbnail cost.
     const thumbnail =
       this.previewThreadIds.has(input.threadId) && image.getSize().width > 640
         ? image.resize({ width: 640 })
@@ -2242,16 +2157,10 @@ export class DesktopBrowserManager {
     return `data:image/jpeg;base64,${thumbnail.toJPEG(70).toString("base64")}`;
   }
 
-  // Copies the active tab's URL via the native clipboard and emits the copy-link
-  // event, mirroring the keyboard-chord path. The renderer's navigator.clipboard
-  // can reject with "Document is not focused" while the native page view holds
-  // focus, so the React toolbar button routes through here for reliability.
   copyLink(input: BrowserTabInput): void {
     this.copyTabLink(input.threadId, input.tabId);
   }
 
-  // Writes the current browser viewport screenshot straight to the native
-  // clipboard so the renderer does not have to ferry image payloads over IPC.
   async copyScreenshotToClipboard(input: BrowserTabInput): Promise<void> {
     const { pngBytes } = await this.captureScreenshotPng(input);
     const image = nativeImage.createFromBuffer(pngBytes);
@@ -2316,8 +2225,6 @@ export class DesktopBrowserManager {
     }
   }
 
-  // Renderer panels create their own <webview>; keep active-thread bookkeeping current while
-  // waiting for attachWebview so startup does not create a duplicate native WebContentsView.
   private activateThreadForPendingRenderer(
     threadId: ThreadId,
     bounds: BrowserPanelBounds,
@@ -2528,8 +2435,6 @@ export class DesktopBrowserManager {
       this.backgroundAutomationEvictionTimer = null;
     }
 
-    // An OAuth popup is a live user interaction even when its opener's panel is
-    // hidden. Evicting that opener would sever window.opener and break sign-in.
     const popupOwnerRuntimeKeys = new Set(
       [...this.popupRuntimes.values()].map((popup) => buildRuntimeKey(popup.threadId, popup.tabId)),
     );
@@ -2797,7 +2702,6 @@ export class DesktopBrowserManager {
     }
 
     if (this.previewThreadIds.has(runtime.threadId) && runtime.view) {
-      // React paints the thumbnail; the native page remains hidden from hit testing.
       if (this.attachedRuntimeKey !== runtime.key) this.detachAttachedRuntime();
       this.parkHiddenRuntime(runtime, bounds);
       this.attachedRuntimeKey = runtime.key;
@@ -2839,9 +2743,6 @@ export class DesktopBrowserManager {
       return;
     }
 
-    // Size and raise the incoming page before revealing it, and hide the outgoing
-    // page only afterwards: hiding first left a frame with neither page on screen,
-    // which showed the panel's dark backdrop as a black flash on every tab switch.
     runtime.view.setBounds(bounds);
     this.bringRuntimeViewToFront(runtime);
     this.setRuntimeViewHidden(runtime, false);
@@ -2891,8 +2792,6 @@ export class DesktopBrowserManager {
     }
     const keepRenderingInBackground = hidden && this.automationRuntimeKeys.has(runtime.key);
     if (keepRenderingInBackground) {
-      // An overlay needs the panel's framing; ordinary background automation
-      // still uses its standard viewport.
       this.parkHiddenRuntime(runtime, occludedBounds ?? BACKGROUND_AUTOMATION_BOUNDS);
       return;
     }
@@ -2950,8 +2849,6 @@ export class DesktopBrowserManager {
   private claimAutomationTab(threadId: ThreadId, tab: BrowserTabState): boolean {
     const key = buildRuntimeKey(threadId, tab.id);
     this.automationRuntimeKeys.add(key);
-    // A claim precedes the tool's own navigation; keep shell reveals and the
-    // live-runtime budget from loading or evicting the page underneath it.
     this.automationRuntimeProtectedUntilByKey.set(
       key,
       Date.now() + BROWSER_AUTOMATION_RUNTIME_USE_GRACE_MS,
@@ -2962,8 +2859,6 @@ export class DesktopBrowserManager {
       runtime && !runtime.ownsWebContents && !runtime.webContents.isDestroyed(),
     );
     if (rendererGuestAlive) {
-      // The floating/renderer guest is the page the user can see. Promoting to a
-      // native WebContentsView would destroy that CDP session mid-turn.
       if (tab.runtimeSurface !== "renderer") {
         tab.runtimeSurface = "renderer";
         return true;
@@ -2971,9 +2866,6 @@ export class DesktopBrowserManager {
       return false;
     }
     if (runtime?.ownsWebContents && !runtime.webContents.isDestroyed()) {
-      // A parked native page remains canonical until attachWebview adopts the
-      // visible guest. Keep the pending-renderer flag so attachActiveTab does
-      // not paint that view over the mounting <webview>.
       return false;
     }
 
@@ -3003,7 +2895,6 @@ export class DesktopBrowserManager {
       ...(popupOptions?.webContents ? { webContents: popupOptions.webContents } : {}),
       webPreferences: {
         ...popupOptions?.webPreferences,
-        // Navigation must preserve shell keyboard focus, including hidden previews.
         focusOnNavigation: false,
         partition: BROWSER_SESSION_PARTITION,
         contextIsolation: true,
@@ -3014,8 +2905,6 @@ export class DesktopBrowserManager {
           : {}),
       },
     });
-    // Suspended tabs reload on activation. Without an opaque backdrop the view
-    // shows black until the page paints, which reads as a broken tab switch.
     view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#181818" : "#ffffff");
     const runtime: LiveTabRuntime = {
       key: buildRuntimeKey(threadId, tabId),
@@ -3044,8 +2933,6 @@ export class DesktopBrowserManager {
     const releaseObserver = this.options.onRuntimeReady?.({ threadId, tabId, webContents });
     if (releaseObserver) runtime.listenerDisposers.push(releaseObserver);
 
-    // Belt-and-suspenders alongside the session-level UA: also covers an adopted renderer
-    // <webview> for any navigation after it attaches.
     this.sessionPolicy.applyUserAgent(webContents);
 
     this.configureWindowOpenHandling(webContents, runtime, runtime.listenerDisposers);
@@ -3384,7 +3271,6 @@ export class DesktopBrowserManager {
       this.destroyRuntime(runtime.threadId, runtime.tabId);
       const state = this.states.get(runtime.threadId);
       const tab = state ? this.getTab(state, runtime.tabId) : null;
-      // Window replacement destroys the page, so its next view must restore the URL.
       if (tab && suspendTabState(tab)) this.markThreadStateChanged(runtime.threadId);
     }
   }
@@ -3424,8 +3310,6 @@ export class DesktopBrowserManager {
     if (!runtime) {
       return;
     }
-    // Runtime teardown is also a zoom teardown. This covers tab close, suspension,
-    // renderer handoff, and background-runtime eviction—not just an explicit panel hide.
     this.setRuntimePageZoomFactor(runtime, 1);
     this.annotations.handleRuntimeDetached(
       threadId,
@@ -3470,11 +3354,6 @@ export class DesktopBrowserManager {
       if (runtime.ownsWebContents) {
         webContents.close({ waitForBeforeUnload: false });
       }
-      // A renderer-owned WebView may be rebound to another logical tab without
-      // replacing its physical WebContents. That explicit path preserves CDP.
-      // Final logical close detaches CDP and resets the pooled guest to blank in
-      // the deferred publication handshake; forcing physical destruction here
-      // can wedge Electron while the tool IPC is still unwinding.
     }
   }
 
@@ -3556,7 +3435,6 @@ export class DesktopBrowserManager {
   ): () => void {
     const key = buildRuntimeKey(threadId, tabId);
     const now = Date.now();
-    // CDP dispatches CSS pixels; Electron reports zoomed widget coordinates.
     const zoom = this.runtimes.get(key)?.webContents.getZoomFactor() ?? 1;
     const pending: PendingBrowserAutomationInput = {
       signal:

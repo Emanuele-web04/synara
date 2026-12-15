@@ -16,16 +16,10 @@ export interface ComputerInputMonitorState {
 
 export interface EscapeKillSwitchMonitorOptions {
   helperPath: string;
-  /**
-   * Called for every physical, unmodified Escape the armed helper observed.
-   * The callback owns all kill semantics — this class only transports the
-   * event and tracks which side of the arm gate the helper is on.
-   */
   onEscape: () => void;
   onPhysicalInput?: (event: PhysicalComputerInput) => void;
   onStateChange?: (state: ComputerInputMonitorState) => void;
   onError?: (message: string) => void;
-  /** Injectable for tests. */
   spawn?: typeof ChildProcess.spawn;
 }
 
@@ -181,8 +175,6 @@ export class EscapeKillSwitchMonitor {
       if (!this.#disposed) this.#scheduleRestart();
     });
 
-    // A fresh helper starts disarmed; replay the armed side of the gate so a
-    // respawn does not silently widen the window where Escape is inert.
     if (this.#armed) {
       this.#watchReadiness();
       this.#writeCommand("arm");

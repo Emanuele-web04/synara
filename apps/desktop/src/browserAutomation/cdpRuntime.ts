@@ -224,8 +224,6 @@ export const callFunctionOn = async <Result = unknown>(
     },
     options.signal,
     {
-      // callFunctionOn executes caller-supplied JavaScript. Default to the safe
-      // classification; observation-only callers can explicitly opt out.
       effectMayHaveCommitted: options.effectMayHaveCommitted ?? true,
       onAbort: options.onAbort,
     },

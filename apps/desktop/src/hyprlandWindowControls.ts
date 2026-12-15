@@ -1,9 +1,3 @@
-// FILE: hyprlandWindowControls.ts
-// Purpose: Minimize and maximize the frameless window through Hyprland, which ignores
-//          those requests when an app sends them itself.
-// Layer: Desktop main process
-// Depends on: shared process runtime (hyprctl).
-
 import { execProcessFile } from "@synara/shared/processRuntime";
 
 const HYPRCTL_TIMEOUT_MS = 2_000;
@@ -76,8 +70,6 @@ function makeHyprlandWindowControls(pid: number, exec: HyprctlExec): HyprlandWin
   const focusedOwnWindow = async (): Promise<HyprlandWindow | null> =>
     parseHyprlandWindow(await readJson("activewindow"), pid);
 
-  // Lua configs only take Lua dispatch expressions and hyprlang configs
-  // only take classic dispatchers; each rejects the other's form without acting on it.
   const dispatch = async (lua: string, classic: ReadonlyArray<string>): Promise<boolean> => {
     if ((await exec(["dispatch", lua])).trim() === "ok") return true;
     return (await exec(["dispatch", ...classic])).trim() === "ok";
@@ -92,7 +84,6 @@ function makeHyprlandWindowControls(pid: number, exec: HyprctlExec): HyprlandWin
         [`movetoworkspacesilent ${MINIMIZED_WORKSPACE},address:${window.address}`],
       );
       if (!moved) return false;
-      // Keep focus off the hidden window so the next window opens where the user is.
       await dispatch(`hl.dsp.focus({ workspace = "${window.workspace}" })`, [
         `workspace ${window.workspace}`,
       ]);
@@ -118,11 +109,6 @@ function makeHyprlandWindowControls(pid: number, exec: HyprctlExec): HyprlandWin
   };
 }
 
-/**
- * Hyprland window controls for this app's window, or `null` outside a Hyprland session.
- * Hyprland reports every tiled window as maximized and ignores app minimize and
- * maximize requests, so the window's own state and methods are wrong there.
- */
 export function resolveHyprlandWindowControls(input: {
   readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;

@@ -134,7 +134,6 @@ void (async () => {
     let downloadPrevented: boolean | undefined;
     const observeDownload = (event: Electron.Event) => {
       downloadPrevented = event.defaultPrevented;
-      // Contain the synthetic download even if the production policy regresses.
       event.preventDefault();
     };
     child.session.once("will-download", observeDownload);

@@ -16,7 +16,6 @@ const UNCANCELLABLE_WINDOW_TOOLS = new Set([
   "invoke_menu",
 ]);
 
-/** These pinned routes observe an existing endpoint without changing a browser or profile. */
 export function linuxBrowserCallIsReadOnly(name: string, input: unknown): boolean {
   if (name === "get_browser_state") return true;
   const args =
@@ -114,9 +113,6 @@ export function linuxCuaAdmissionRefusal(
       "This Linux route does not prove the observed element's exact window/object identity. Native pointer and keyboard input are also unavailable until cancellation cleanup is supported. Use observation or an existing debuggable browser when appropriate.",
     );
   }
-  // Clipboard and process-control approval remain the server's responsibility;
-  // these operations do not synthesize desktop input or implicitly activate a
-  // window. The ordinary agent cursor is an overlay, not the human pointer.
   if (
     name === "clipboard_read" ||
     name === "clipboard_write" ||

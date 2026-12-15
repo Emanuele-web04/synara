@@ -1,8 +1,3 @@
-// FILE: subframeNavigationGuard.ts
-// Purpose: Keeps embedded documents contained while allowing app-owned workspace frames to load.
-// Layer: Desktop main-process window hardening
-// Exports: isAllowedAppSubframeNavigation, attachAppSubframeNavigationGuard
-
 import type { WebContents } from "electron";
 
 /**

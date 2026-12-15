@@ -1,4 +1,3 @@
-// Exercises a fresh desktop launch and supervised backend recovery without user data.
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +19,6 @@ const environment = {
   SYNARA_DESKTOP_FLAVOR: "dev",
   [SYNARA_DESKTOP_SMOKE_USER_DATA_ENV]: join(smokeHome, "electron-user-data"),
 };
-// Config.url rejects an empty string; the built UI needs this variable absent.
 delete environment.VITE_DEV_SERVER_URL;
 delete environment.SYNARA_AUTH_TOKEN;
 
@@ -53,7 +51,6 @@ const timeout = setTimeout(() => {
   forceExit = setTimeout(() => child.kill("SIGKILL"), 5_000);
 }, 45_000);
 
-// Runtime metadata comes only from this fresh, isolated desktop's backend.
 async function waitForReadyBackend(previousPid) {
   while (true) {
     let state;

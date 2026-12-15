@@ -279,8 +279,6 @@ class BrowserNavigationTracker {
   dispose = (): void => {
     if (this.disposed) return;
     this.disposed = true;
-    // A destroyed WebContents also invalidates Electron's debugger wrapper;
-    // Chromium has already released its listeners in that case.
     if (!this.webContents.isDestroyed()) {
       this.webContents.debugger.removeListener("message", this.onMessage);
       this.webContents.removeListener("destroyed", this.dispose);
@@ -299,8 +297,6 @@ class BrowserNavigationTracker {
     }>(runtime, "Page.getFrameTree", {}, signal);
     this.mainFrameId = frameTree.frameTree?.frame?.id;
     this.mainFrameUrl = frameTree.frameTree?.frame?.url ?? this.webContents.getURL();
-    // Sequential enabling avoids releasing an operation lock while a sibling
-    // command is still settling after cancellation.
     await sendCdpCommand(runtime, "Page.enable", {}, signal);
     await sendCdpCommand(runtime, "Page.setLifecycleEventsEnabled", { enabled: true }, signal);
     await sendCdpCommand(
@@ -368,9 +364,6 @@ class BrowserNavigationTracker {
       const nextLoaderId = params.frame.loaderId;
       let discardedStaleRequest = false;
       for (const [requestId, request] of this.inFlight) {
-        // A new main document invalidates unfinished requests owned by the
-        // previous loader. Chromium does not guarantee a loadingFailed event
-        // for every request when a reused WebView swaps documents/tabs.
         if (nextLoaderId && request.loaderId === nextLoaderId) continue;
         this.inFlight.delete(requestId);
         discardedStaleRequest = true;

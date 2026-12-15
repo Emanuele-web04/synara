@@ -1,8 +1,3 @@
-// FILE: voiceTranscription.ts
-// Purpose: Owns the desktop-specific voice transcription flow for Electron builds.
-// Layer: Desktop IPC + ChatGPT upload bridge
-// Depends on: Codex auth discovery, Electron net uploads, and the shared server voice contract.
-
 import { signalOwnedChildProcess, spawnProcess } from "@synara/shared/processRuntime";
 
 import { app, ipcMain } from "electron";
@@ -24,8 +19,6 @@ import {
   type OutboundHttpResponse,
 } from "@synara/shared/outboundHttp";
 import { SERVER_TRANSCRIBE_VOICE_CHANNEL } from "./ipcChannels";
-
-// --- Input validation ------------------------------------------------------
 
 function normalizeVoiceBase64(value: string): string | null {
   const normalized = value.trim().replace(/\s+/g, "");
@@ -82,12 +75,9 @@ function readNonEmptyString(value: unknown): string | null {
   return normalized.length > 0 ? normalized : null;
 }
 
-// --- Auth discovery --------------------------------------------------------
-
 const VOICE_DISCOVERY_FORCE_KILL_MS = 1_000;
 const VOICE_DISCOVERY_EXIT_DEADLINE_MS = 2_000;
 
-/** The part of a spawned discovery child that teardown needs. */
 export interface VoiceDiscoveryChild {
   readonly pid?: number | undefined;
   readonly exitCode: number | null;
@@ -143,8 +133,6 @@ async function resolveDesktopVoiceAuth(
     let settled = false;
     let stdoutBuffer = "";
     let stopping: Promise<void> | null = null;
-    // The handshake result waits for the child's exit, so a stopped voice
-    // message leaves no app-server process behind.
     const stopDiscovery = (): Promise<void> => (stopping ??= stopVoiceDiscoveryChild(child));
     const rejectOnce = (error: Error) => {
       if (settled) {
@@ -257,8 +245,6 @@ async function resolveDesktopVoiceAuth(
   });
 }
 
-// --- Network upload --------------------------------------------------------
-
 export async function requestDesktopVoiceTranscription(input: {
   readonly audioBuffer: Buffer;
   readonly mimeType: string;
@@ -294,8 +280,6 @@ function readVoiceResponseErrorMessage(statusCode: number, body: string): string
 
   return `Transcription failed with status ${statusCode}.`;
 }
-
-// --- IPC entrypoint --------------------------------------------------------
 
 async function transcribeVoiceViaDesktopBridge(
   input: ServerVoiceTranscriptionInput,

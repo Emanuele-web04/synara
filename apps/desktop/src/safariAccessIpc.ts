@@ -20,7 +20,6 @@ interface SafariAccessOptions {
 export interface SafariAccessFileSystem {
   /** Opens read-only and closes at once; contents are never read. */
   openAndClose: (path: string) => Promise<void>;
-  /** Lists a directory; the names are discarded. */
   listDirectory: (path: string) => Promise<void>;
 }
 
@@ -74,7 +73,6 @@ export async function probeSafariFullDiskAccess(
       } catch (error) {
         const code = errorCode(error);
         if (code === "EPERM" || code === "EACCES") return "denied";
-        // Missing data, or any other failure, proves nothing; try the next source.
       }
     }
     return "unknown";
@@ -136,7 +134,6 @@ export function registerSafariAccessIpc(ipcMain: IpcMain, options: SafariAccessO
         ? "com.apple.settings.PrivacySecurity.extension"
         : "com.apple.preference.security";
     try {
-      // A successful URL open says nothing about the app's TCC authorization.
       await options.openExternal(`x-apple.systempreferences:${pane}?Privacy_AllFiles`);
       return true;
     } catch {

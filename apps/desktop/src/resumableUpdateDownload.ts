@@ -66,8 +66,6 @@ export interface ResumableDownloadLogger {
   error?(message: string): void;
 }
 
-// Minimal structural views of the electron-updater / Electron objects we touch,
-// so this module needs no direct dependency on their concrete classes.
 interface CancellationTokenLike {
   readonly cancelled: boolean;
   createPromise<T>(
@@ -151,10 +149,6 @@ export interface UpdaterHttpExecutorLike {
 export interface ResumableDownloaderTarget {
   httpExecutor: UpdaterHttpExecutorLike | null;
 }
-
-// ---------------------------------------------------------------------------
-// I/O
-// ---------------------------------------------------------------------------
 
 function headerString(value: string | string[] | undefined): string | null {
   if (value == null) {
@@ -242,12 +236,6 @@ interface SingleAttemptArgs {
   readonly onChunk: (transferred: number, total: number | null, delta: number) => void;
 }
 
-// One connection attempt (following redirects manually). Resolves with whether
-// the file is complete or was interrupted (idle timeout, dropped connection,
-// premature end, transient status). Rejects only on unrecoverable errors (fatal
-// status, too many redirects, disk write failure). Always flushes its write
-// stream before resolving so the caller can trust the on-disk file size as the
-// authoritative resume offset.
 function runSingleAttempt(args: SingleAttemptArgs): Promise<AttemptResult> {
   const { url, destination, options, createRequest, config, startOffset, knownTotal } = args;
   return new Promise<AttemptResult>((resolve, reject) => {
@@ -268,8 +256,6 @@ function runSingleAttempt(args: SingleAttemptArgs): Promise<AttemptResult> {
       }
     };
 
-    // Stop the streaming response from re-arming the idle timer or writing after
-    // the stream is closed once this attempt has settled.
     const detachResponse = (): void => {
       if (activeResponse != null) {
         try {
@@ -299,8 +285,6 @@ function runSingleAttempt(args: SingleAttemptArgs): Promise<AttemptResult> {
       detachResponse();
       args.setActiveRequest(null);
       if (writeStream != null) {
-        // Flush buffered writes before resolving so the file size on disk is
-        // exact for the next attempt's resume offset.
         writeStream.end(() => resolve(result));
       } else {
         resolve(result);
@@ -324,8 +308,6 @@ function runSingleAttempt(args: SingleAttemptArgs): Promise<AttemptResult> {
     const armIdle = (): void => {
       clearIdle();
       idleTimer = setTimeout(() => {
-        // No bytes for idleTimeoutMs: abort this connection so we can resume on
-        // a fresh one (which usually lands on a healthy CDN edge).
         abortCurrent();
         finish({ kind: "interrupted", reason: "idle-timeout", totalSize: discoveredTotal });
       }, config.idleTimeoutMs);
@@ -344,7 +326,6 @@ function runSingleAttempt(args: SingleAttemptArgs): Promise<AttemptResult> {
       if (action.kind === "fatal") {
         res.on("error", () => {});
         res.pause();
-        // Settle before aborting so the abort fallout is ignored by the guard.
         fail(new Error(`Cannot download update: HTTP ${statusCode}.`));
         abortCurrent();
         return;
@@ -367,8 +348,6 @@ function runSingleAttempt(args: SingleAttemptArgs): Promise<AttemptResult> {
       if (action.total != null) {
         discoveredTotal = action.total;
       }
-      // "fromStart" means the body begins at byte 0: either the first attempt,
-      // or the server ignored our Range header — truncate and rewrite from 0.
       baseOffset = action.kind === "append" ? startOffset : 0;
       const flags = action.kind === "append" ? "a" : "w";
       writeStream = createWriteStream(destination, { flags });
@@ -547,7 +526,6 @@ async function runResumableDownload(args: RunResumableDownloadArgs): Promise<voi
 
     for (;;) {
       if (cancelled || options.cancellationToken.cancelled) {
-        // createPromise() rejects with the real CancellationError; just unwind.
         return;
       }
       attempts += 1;
@@ -572,7 +550,6 @@ async function runResumableDownload(args: RunResumableDownloadArgs): Promise<voi
         },
       });
 
-      // The attempt flushed its stream; the file size is the authoritative offset.
       downloaded = await safeFileSize(destination);
       if (outcome.totalSize != null) {
         totalSize = outcome.totalSize;
@@ -620,8 +597,6 @@ async function runResumableDownload(args: RunResumableDownloadArgs): Promise<voi
       return;
     }
 
-    // The bytes we have are bad. Re-download cleanly from zero exactly once
-    // before giving up, in case a CDN edge served corrupt bytes.
     if (verifyRetryUsed) {
       throw verifyError;
     }
@@ -697,14 +672,9 @@ export function installIdleTimeout(
   request.on("error", clear);
   request.on("abort", clear);
   request.on("close", clear);
-  // Arm immediately so the connect / waiting-for-headers phase is covered too.
   arm();
 }
 
-// Replaces `updater.httpExecutor.download` with the resumable implementation and
-// installs a working idle timeout on the executor's request-based paths.
-// Returns false if the executor is not yet available. Safe to call once during
-// updater configuration.
 export function installResumableUpdateDownloader(
   updater: ResumableDownloaderTarget,
   overrides: Partial<ResumableDownloadConfig> = {},

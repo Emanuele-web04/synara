@@ -222,8 +222,6 @@ describe("DesktopBrowserManager tab switching", () => {
         await vi.advanceTimersByTimeAsync(10);
       }
 
-      // The oldest page has a live tool lease. The next oldest hidden page is
-      // evicted instead, leaving the shown page and eleven warm pages intact.
       expect(pages[0]!.contents.close).not.toHaveBeenCalled();
       expect(pages[1]!.contents.close).toHaveBeenCalledOnce();
       expect(pages.slice(2, 13).every((page) => page.contents.close.mock.calls.length === 0)).toBe(
@@ -232,8 +230,6 @@ describe("DesktopBrowserManager tab switching", () => {
       expect(manager.getState(inputs[1]!).tabs[0]!.status).toBe("suspended");
       expect(pages[12]!.view.setVisible).toHaveBeenLastCalledWith(true);
 
-      // Once the tool lease expires, reopening the evicted page restores its
-      // URL and evicts the now-oldest hidden page to retain the same bound.
       await vi.advanceTimersByTimeAsync(31_001);
       manager.setPanelBounds({ threadId: inputs[1]!.threadId, surface: "native", bounds });
       expect(pages[13]!.contents.loadURL).toHaveBeenCalledWith("https://example.test/1");
@@ -264,7 +260,6 @@ describe("DesktopBrowserManager tab switching", () => {
       const agentTabId = prepared.activeTabId!;
       manager.setPanelBounds({ threadId: THREAD_ID, surface: "native", bounds });
       await manager.getAutomationRuntime({ threadId: THREAD_ID, tabId: agentTabId });
-      // Let the tool grace expire, then push the agent tab past the warm limit.
       await vi.advanceTimersByTimeAsync(32_000);
       for (const [index] of userPages.entries()) {
         manager.newTab({ threadId: THREAD_ID, url: `http://127.0.0.1:8802/${index}` });
@@ -548,8 +543,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
       openPopup(source, child);
       if (delayed) release();
       if (nested) openPopup(child, grandchild);
-      // Downloads can begin before the deferred tab publication, or long
-      // after the original host observer has finished.
       if (delayed) await new Promise<void>((resolve) => setImmediate(resolve));
       const target = nested ? grandchild : child;
       const download = { preventDefault: vi.fn() };
@@ -749,8 +742,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
       view.setBounds.mockClear();
       view.setVisible.mockClear();
 
-      // With the panel unmounted, a prompt screenshot, a reopen and a link open
-      // all reach the hidden thread. None of them may show its page again.
       await manager.captureScreenshot(input);
       manager.open({ threadId: THREAD_ID });
       manager.navigate({ ...input, url: "https://example.test/next" });
@@ -1242,8 +1233,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
       guest,
     );
 
-    // Overlay occlusion used to send bounds:null; the adopted <webview> must
-    // stay the visible automation surface so resize/drag does not drop CDP.
     manager.setPanelBounds({ threadId: THREAD_ID, surface: "renderer", bounds: null });
     expect(manager.getVisibleAutomationRuntime({ threadId: THREAD_ID, tabId }).webContents).toBe(
       guest,
@@ -1398,8 +1387,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
     });
     expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
 
-    // Mounting BrowserPanel hydrates the state already projected by the agent;
-    // it is not a physical/manual browser action.
     manager.open({ threadId: THREAD_ID });
     expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
 
@@ -1551,8 +1538,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
     expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
     releasePointer();
 
-    // A different key and a click outside the coordinate tolerance remain
-    // unambiguously human, even while another expected input is pending.
     const releaseUnmatched = visible.expectAgentInput!({
       kind: "key",
       key: "x",
@@ -1656,7 +1641,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
     const delayedAgentEvent = { preventDefault: vi.fn() };
     willDownloadListener.current?.(delayedAgentEvent, {}, webContents);
     expect(delayedAgentEvent.preventDefault).toHaveBeenCalledOnce();
-    // The live host listener has ended, but containment provenance remains.
     expect(observed).toHaveBeenCalledOnce();
 
     webContents.emit(
@@ -1757,8 +1741,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
 
       expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
 
-      // The expected native signal is one-shot. A second otherwise identical
-      // click is genuine human input and must still interrupt automation.
       webContents.emit(
         "before-mouse-event",
         {},
@@ -1863,8 +1845,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
         windowOpenEvents.push(event);
       },
     );
-    // CDP can acknowledge mouseReleased before Electron delivers its
-    // setWindowOpenHandler callback. The correlation lease must bridge that gap.
     releaseGesture();
 
     let windowOpenHandlerReturned = false;
@@ -1886,7 +1866,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
     windowOpenHandlerReturned = true;
     expect(manager.getState({ threadId: THREAD_ID }).tabs).toHaveLength(1);
 
-    // Duplicate native callbacks from the same activation are coalesced.
     webContents.windowOpenHandler?.({
       url: "https://opened.example/path",
       frameName: "",
@@ -2262,8 +2241,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
         await manager.getAutomationRuntime({ threadId, tabId }, { restore: false });
       }
 
-      // Active browser calls receive a full tool-deadline grace period. Once it
-      // expires, the least-recently-used hidden page is evicted to enforce the cap.
       expect(nativeWebContents.every((webContents) => !webContents.close.mock.calls.length)).toBe(
         true,
       );
@@ -2278,7 +2255,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
       const restored = await manager.getAutomationRuntime(tabs[0]!, { restore: false });
       expect(restored.webContents).toBe(nativeWebContents[5]);
       expect(manager.getState({ threadId: tabs[0]!.threadId }).tabs[0]?.status).toBe("live");
-      // Restoring the evicted tab keeps the total at four by evicting the next LRU page.
       expect(nativeWebContents[1]!.close).toHaveBeenCalledOnce();
       manager.dispose();
     } finally {

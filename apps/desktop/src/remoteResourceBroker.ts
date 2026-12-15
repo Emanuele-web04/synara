@@ -237,7 +237,7 @@ export function registerRemoteResourceBroker(options: {
         redirect: "error",
         signal: AbortSignal.any([request.signal, handle.lifetime.signal]),
       } as RequestInit);
-      if (response.status === 401) bearer = undefined; // No replay, including partial uploads.
+      if (response.status === 401) bearer = undefined;
       const resultHeaders = new Headers(cors);
       for (const key of [
         "content-type",

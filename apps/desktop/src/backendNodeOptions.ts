@@ -1,8 +1,3 @@
-// FILE: backendNodeOptions.ts
-// Purpose: Builds Node runtime arguments for the packaged desktop backend child.
-// Layer: Desktop process startup helper
-// Exports: backend heap limit and process-local Node argument helpers.
-
 const MB = 1024 * 1024;
 const DEFAULT_BACKEND_HEAP_FRACTION = 0.25;
 const MIN_BACKEND_OLD_SPACE_MB = 3072;
@@ -38,7 +33,6 @@ export function resolveBackendMaxOldSpaceMb(input: {
   return Math.min(MAX_BACKEND_OLD_SPACE_MB, Math.max(MIN_BACKEND_OLD_SPACE_MB, targetMb));
 }
 
-// Keeps desktop backend heap room proportional to the host without changing inherited env.
 export function withBackendHeapLimitArg(
   nodeOptions: string | undefined,
   maxOldSpaceMb: number,

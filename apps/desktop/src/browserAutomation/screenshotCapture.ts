@@ -145,7 +145,6 @@ const captureFullPage = async (
   screenshotTooLarge(runtime);
 };
 
-/** Capture pixels from the same visible guest, serialized across Chromium. */
 export const captureBrowserScreenshot = async (
   runtime: BrowserAutomationVisibleRuntime,
   input: Pick<BrowserScreenshotInput, "fullPage">,
@@ -159,8 +158,6 @@ export const captureBrowserScreenshot = async (
       subscribed = false;
       if (!runtime.webContents.isDestroyed()) runtime.webContents.endFrameSubscription();
     };
-    // A hidden native view needs a Viz capture consumer across CDP's temporary
-    // full-page resize; it keeps pixels flowing without revealing or focusing it.
     if (input.fullPage && runtime.webContents.getType() !== "webview") {
       runtime.webContents.beginFrameSubscription(true, () => {});
       subscribed = true;

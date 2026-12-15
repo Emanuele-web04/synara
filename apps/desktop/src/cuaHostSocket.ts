@@ -1,7 +1,6 @@
 import { lstat, unlink } from "node:fs/promises";
 import { createConnection } from "node:net";
 
-/** Replace only an owned socket whose former listener is proven absent. */
 export async function clearStaleCuaHostSocket(
   endpoint: string,
   platform: NodeJS.Platform = process.platform,

@@ -1,5 +1,3 @@
-// Installed inside the generated macOS launcher, before signing. System Settings
-// and Finder reopen the bundle without the dev runner's argv or environment.
 const fs = require("node:fs");
 const path = require("node:path");
 

@@ -237,8 +237,6 @@ describe("syncShellEnvironment", () => {
     expect(env.PATH).toBe("C:\\Windows\\system32");
   });
 
-  // The result is what lets the backend child skip its own ~1s login-shell probe, so
-  // it must be true only when PATH really came from the user's environment.
   it("reports PATH as hydrated when the login shell supplied one", () => {
     const result = syncShellEnvironment(
       { SHELL: "/bin/zsh", PATH: "/usr/bin" },

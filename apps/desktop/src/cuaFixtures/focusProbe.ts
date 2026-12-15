@@ -1,40 +1,16 @@
-/**
- * Focus-theft probe: runner-side half of scripts/computer-use-fixtures/
- * focus_probe.m. The binary streams one NDJSON focus sample per tick
- * ({t, pid, app, keyWin, keyTitle, topWin, topTitle, space, focused});
- * this module parses that stream, picks the baseline, and reports every
- * post-baseline deviation so a fixture or cert run can assert "no theft"
- * instead of eyeballing a log.
- *
- * Theft fields are frontmost pid, key window id, top window id and active
- * Space id: the user's frontmost app and key window must not move because of
- * us. The AX focused element changes legitimately when the user tabs inside
- * their own app, so it is reported as `drift` unless strictFocus is set.
- * Null sample fields are observation gaps, not theft.
- */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 
 export interface FocusProbeSample {
-  /** Milliseconds since the sampler started. */
   t: number;
-  /** Frontmost process id (NSWorkspace.frontmostApplication, SLPS fallback). */
   pid: number | null;
-  /** Frontmost application's display name. */
   app: string | null;
-  /** AX focused window of the frontmost app as a CGWindowID (needs AX trust). */
   keyWin: number | null;
   keyTitle: string | null;
-  /** Topmost normal-layer onscreen window owned by the frontmost process. */
   topWin: number | null;
   topTitle: string | null;
-  /** SLSGetActiveSpace for the main display (private SkyLight read). */
   space: number | null;
-  /** Owner pid of the system-wide AX focused element. Typing focus can move
-   * to another process while frontmostApplication still reads the human's
-   * app, so this is a first-class theft field, not just drift. */
   focusedPid: number | null;
-  /** "pid:role:title" identity of the system-wide AX focused element. */
   focused: string | null;
 }
 
@@ -61,14 +37,11 @@ export type FocusProbeLine =
   | { kind: "sample"; sample: FocusProbeSample }
   | { kind: "done"; done: FocusProbeDone };
 
-/** Theft-compared fields. A null baseline or null sample value skips the
- * field, so missing grants narrow coverage instead of fabricating theft. */
 export const THEFT_FIELDS = ["pid", "keyWin", "topWin", "space", "focusedPid"] as const;
 export type TheftField = (typeof THEFT_FIELDS)[number];
 export type ComparedField = TheftField | "focused";
 
 export interface FocusProbeExpect {
-  /** Pin the baseline instead of deriving it from the settle window. */
   pid?: number;
   keyWin?: number;
   topWin?: number;
@@ -85,7 +58,6 @@ export interface FocusProbeAnalyzeOptions {
   /** Count AX-focused-element changes as theft too. Off by default because a
    * user tabbing inside their own app is indistinguishable from an agent one. */
   strictFocus?: boolean | undefined;
-  /** Minimum post-settle samples for `ok`. */
   minSamples?: number | undefined;
 }
 
@@ -109,20 +81,15 @@ export interface FocusObservedState {
 }
 
 export interface FocusViolation {
-  /** Index of the first offending sample in the full samples array. */
   index: number;
   tMs: number;
-  /** Milliseconds between the first and last offending sample. */
   durationMs: number;
   sampleCount: number;
-  /** Fields whose value differed from baseline somewhere in the interval. */
   changedFields: ComparedField[];
-  /** Distinct observed states, first-seen order, capped at 8. */
   observed: FocusObservedState[];
 }
 
 export interface FocusDrift {
-  /** Index of the sample whose focused element differed from the previous. */
   index: number;
   tMs: number;
   from: string;
@@ -130,9 +97,7 @@ export interface FocusDrift {
 }
 
 export interface FocusProbeReport {
-  /** Enough post-baseline coverage to make the theftFree claim meaningful. */
   ok: boolean;
-  /** Zero off-baseline samples on theft fields (plus focused when strict). */
   theftFree: boolean;
   baseline: FocusBaseline | null;
   sampleCount: number;
@@ -144,9 +109,7 @@ export interface FocusProbeReport {
   offBaselineSamples: number;
   drift: FocusDrift[];
   driftSamples: number;
-  /** Post-settle samples where a compared field read null (observation gap). */
   uncertainSamples: number;
-  /** Non-null fraction per field across all samples. */
   coverage: Record<ComparedField, number>;
   issues: string[];
 }
@@ -222,8 +185,6 @@ type Field = keyof FocusBaseline;
 
 const COMPARED_FIELDS: Field[] = [...THEFT_FIELDS, "focused"];
 
-/** Modal (most frequent; ties broken by latest index) non-null value per
- * compared field across the baseline-source samples. */
 function deriveBaseline(samples: FocusProbeSample[], expect?: FocusProbeExpect): FocusBaseline {
   const baseline: FocusBaseline = {
     pid: null,
@@ -294,8 +255,6 @@ export function analyzeFocusSamples(
   const warmup = allSamples.filter((sample) => sample.t < settleMs);
   const measured = allSamples.filter((sample) => sample.t >= settleMs);
 
-  // Baseline comes from the warm-up window, or the first sample when there
-  // was no settle phase at all.
   const baselineSource = warmup.length > 0 ? warmup : allSamples.slice(0, 1);
   const baseline =
     baselineSource.length > 0 ? deriveBaseline(baselineSource, options.expect) : null;
@@ -306,9 +265,6 @@ export function analyzeFocusSamples(
     const present = allSamples.filter((sample) => sample[field] !== null).length;
     coverage[field] = allSamples.length === 0 ? 0 : present / allSamples.length;
   }
-  // A field read on a tick divisor (topWin) or routinely absent is "sparse":
-  // its nulls are unsampled ticks, not observation gaps. Only reliably-measured
-  // fields (>=50% non-null) make a sample uncertain when they drop out.
   const reliable = (field: Field) => coverage[field] >= 0.5;
   if (
     baseline &&
@@ -352,8 +308,6 @@ export function analyzeFocusSamples(
     if (changed.size === 0) {
       openViolation = null;
       if (uncertain) uncertainSamples += 1;
-      // Drift is a transition record, not a presence record: one entry per
-      // focused-element change while the theft fields hold.
       if (!strictFocus && sample.focused !== null) {
         if (
           previousFocused !== undefined &&
@@ -422,14 +376,11 @@ export interface FocusProbeSessionOptions {
   strictFocus?: boolean | undefined;
   label?: string | undefined;
   minSamples?: number | undefined;
-  /** Hard cap for the session; the caller should normally finish it first. */
   maxDurationSeconds?: number | undefined;
 }
 
 export interface FocusProbeSession {
-  /** Stop sampling and produce the analyzed report. */
   finish: () => Promise<FocusProbeRunResult>;
-  /** Live view of samples received so far. */
   samples: FocusProbeSample[];
 }
 

@@ -78,7 +78,6 @@ describe("persistent macOS app icons", () => {
     await persistMacAppIcon(input);
     expect(execProcessFile).toHaveBeenCalledTimes(1);
 
-    // Keep the old inode allocated so the fresh app cannot reuse its identity.
     await FS.rename(target, `${target}.previous`);
     await FS.mkdir(target);
     await FS.utimes(target, fixedTime, fixedTime);
@@ -94,7 +93,6 @@ describe("persistent macOS app icons", () => {
   it("records the bundle after a successful native write and retries a failed new choice", async () => {
     const target = Path.join(cacheDirectory, "Synara.app");
     await FS.mkdir(target);
-    // Native custom-icon writes change the bundle directory's metadata.
     vi.mocked(execProcessFile).mockImplementationOnce((_command, _args, _options, callback) => {
       void FS.writeFile(Path.join(target, "Icon"), "custom icon metadata").then(() => {
         callback(null, "", "");

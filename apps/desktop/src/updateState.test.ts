@@ -1,4 +1,3 @@
-// Verifies updater version-lane admission and progress/recovery behavior.
 import { describe, expect, it } from "vitest";
 import type { DesktopUpdateState } from "@synara/contracts";
 
@@ -184,9 +183,7 @@ describe("isUpdateVersionNewer", () => {
     expect(isUpdateVersionNewer("0.1.0-beta.2", "0.1.0-beta.1")).toBe(false);
     expect(isUpdateVersionNewer("0.1.0-beta.1", "0.1.0-beta.1")).toBe(false);
     expect(isUpdateVersionNewer("0.1.0-beta.1", "0.1.0-beta.1.1")).toBe(true);
-    // Numeric identifiers compare numerically, not lexically.
     expect(isUpdateVersionNewer("0.1.0-beta.2", "0.1.0-beta.10")).toBe(true);
-    // A different prerelease channel does not count as newer.
     expect(isUpdateVersionNewer("0.1.0-beta.1", "0.1.0-alpha.9")).toBe(false);
   });
 });
@@ -195,7 +192,6 @@ describe("isUpdateVersionAllowedForFlavor", () => {
   it("lets Remote installs accept only their own releases", () => {
     expect(isUpdateVersionAllowedForFlavor("0.8.4-remote.2", "remote")).toBe(true);
     expect(isUpdateVersionAllowedForFlavor("0.8.4-remote", "remote")).toBe(true);
-    // Retired Beta tags are never offered to Remote.
     expect(isUpdateVersionAllowedForFlavor("0.8.4-beta.1", "remote")).toBe(false);
     // The GitHub feed falls back to latest-mac.yml when remote-mac.yml is
     // absent; a stable build must never be offered to a Remote install.
@@ -222,7 +218,6 @@ describe("isUpdateVersionAllowedForFlavor", () => {
     (version) => {
       expect(isUpdateVersionAllowedForFlavor(version, "remote")).toBe(false);
       expect(isUpdateVersionAllowedForFlavor(version, "production")).toBe(false);
-      // Canary keeps the pre-existing "differs means newer" passthrough.
       expect(isUpdateVersionAllowedForFlavor("nightly-build", "canary")).toBe(true);
     },
   );

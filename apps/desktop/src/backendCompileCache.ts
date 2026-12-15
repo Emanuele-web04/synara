@@ -1,9 +1,3 @@
-// FILE: backendCompileCache.ts
-// Purpose: Node's on-disk compile cache for the desktop backend child, kept under the
-//          flavor's own data home and scoped to one app version.
-// Layer: Desktop process startup helper
-// Exports: cache directory, backend env, and pruning of other versions' caches.
-
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
@@ -27,7 +21,6 @@ export function resolveBackendCompileCacheDir(stateDir: string, appVersion: stri
   return Path.join(stateDir, CACHE_PARENT, version);
 }
 
-/** Environment for the backend child. A compile cache the user configured stays theirs. */
 export function backendCompileCacheEnv(
   inherited: NodeJS.ProcessEnv,
   cacheDir: string,
@@ -38,7 +31,6 @@ export function backendCompileCacheEnv(
   return { NODE_COMPILE_CACHE: cacheDir, [BACKEND_COMPILE_CACHE_ENV]: cacheDir };
 }
 
-/** Removes the compile caches other app versions left behind. Best effort. */
 export async function pruneBackendCompileCaches(cacheDir: string): Promise<void> {
   const parent = Path.dirname(cacheDir);
   const current = Path.basename(cacheDir);

@@ -1,4 +1,3 @@
-// Owns updater admission and progress policy; package lanes must never replace one another.
 import type { DesktopUpdateState } from "@synara/contracts";
 import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 
@@ -7,7 +6,6 @@ export type DownloadProgressSample = {
   readonly transferred?: number | null;
 };
 
-// Admission for periodic, foreground, and explicit checks shares the same busy states.
 export function canCheckForDesktopUpdates(state: DesktopUpdateState): boolean {
   return state.status !== "checking" && state.status !== "downloading";
 }
@@ -114,8 +112,6 @@ export function isUpdateVersionNewer(currentVersion: string, candidateVersion: s
   if (candidate.minor !== current.minor) return candidate.minor > current.minor;
   if (candidate.patch !== current.patch) return candidate.patch > current.patch;
 
-  // Both prereleases of the same core: compare semver identifiers so a
-  // prerelease train can advance within one base version (remote.2 > remote.1).
   if (current.prerelease !== null && candidate.prerelease !== null) {
     const candidateParts = candidate.prerelease.split(".");
     const currentParts = current.prerelease.split(".");
@@ -197,7 +193,6 @@ export function shouldCheckForUpdatesOnForeground(args: {
     return false;
   }
 
-  // Ignore fleeting blur/focus churn from window transitions and native dialogs.
   if (foregroundedAtMs - backgroundedAtMs < minBackgroundDurationMs) {
     return false;
   }
@@ -273,7 +268,6 @@ export function updateFilesMatchRuntimeArch(
   );
 }
 
-/** Payload file name from a feed entry, ignoring directory, query and fragment. */
 function payloadBasename(value: string): string {
   try {
     const pathname = new URL(value, "https://payload.invalid/").pathname;

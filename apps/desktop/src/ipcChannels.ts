@@ -1,7 +1,3 @@
-// FILE: ipcChannels.ts
-// Purpose: Defines the data-only IPC channel contract shared by Electron main and preload.
-// Layer: Desktop IPC contract
-
 export const DESKTOP_IPC_CHANNELS = {
   pickFolder: "desktop:pick-folder",
   saveFile: "desktop:save-file",
@@ -69,8 +65,6 @@ export const DESKTOP_IPC_CHANNELS = {
   backendReady: "desktop:backend-ready",
   transcribeVoice: "desktop:server-transcribe-voice",
   computerPreviewFrame: "computerPreview.frame",
-  // Renderer preview demand for the native frame tap: the helper captures only
-  // while a main-window preview is subscribed.
   computerPreviewSubscribe: "desktop:computer-preview-subscribe",
   computerPreviewUnsubscribe: "desktop:computer-preview-unsubscribe",
   computerSetCursorStyle: "desktop:computer-set-cursor-style",

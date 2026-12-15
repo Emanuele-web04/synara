@@ -1,25 +1,9 @@
-// FILE: WindowMaterial.m
-// Purpose: Node-API addon that sets the macOS window-server background blur radius for a
-//          BrowserWindow, so the translucent shell can show the desktop at any blur amount.
-// Layer: Desktop native (macOS only, loaded in the Electron main process)
-// Exports: setBackgroundBlurRadius(nativeWindowHandle: Buffer, radius: number) => boolean,
-//          readScreenLocked() => boolean | null
-//
-// Electron only exposes vibrancy on/off. The adjustable blur behind a window comes from
-// the private CGSSetWindowBackgroundBlurRadius call (the one iTerm2 and Ghostty use).
-// WindowServer only accepts it from the connection that owns the window, so it has to
-// run in-process rather than in the AppSnap helper. Both symbols are resolved with dlsym:
-// if a future macOS drops them the addon still loads and reports failure, and the caller
-// falls back to plain vibrancy.
-
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CGSession.h>
 #include <dlfcn.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-// ─── Node-API (ABI-stable C surface, declared here to avoid a headers dependency) ───
 
 typedef struct napi_env__* napi_env;
 typedef struct napi_value__* napi_value;
@@ -38,8 +22,6 @@ extern napi_status napi_create_function(napi_env env, const char* utf8name, size
                                         napi_callback cb, void* data, napi_value* result);
 extern napi_status napi_set_named_property(napi_env env, napi_value object, const char* utf8name,
                                            napi_value value);
-
-// ─── Private window-server calls ───
 
 typedef int32_t CGSConnectionID;
 typedef int32_t (*CGSMainConnectionIDFn)(void);
@@ -82,7 +64,6 @@ static napi_value SetBackgroundBlurRadius(napi_env env, napi_callback_info info)
   if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) == 0 && argc == 2 &&
       napi_get_buffer_info(env, argv[0], &handleData, &handleLength) == 0 &&
       handleLength == sizeof(void*) && napi_get_value_int32(env, argv[1], &radius) == 0) {
-    // BrowserWindow.getNativeWindowHandle() on macOS is a buffer holding an NSView*.
     NSView* view = (__bridge NSView*)(*(void**)handleData);
     NSWindow* window = [view window];
     if (window != nil) {
@@ -101,8 +82,6 @@ static napi_value ReadScreenLocked(napi_env env, __unused napi_callback_info inf
   NSDictionary* session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
   NSNumber* locked = session[@"CGSSessionScreenIsLocked"];
   napi_value result = NULL;
-  // An unlocked session can omit the flag. A missing session is a different
-  // result: there is no WindowServer session whose lock state we can report.
   if (session == nil || (locked != nil && ![locked isKindOfClass:[NSNumber class]])) {
     napi_get_null(env, &result);
   } else {

@@ -1,11 +1,7 @@
 import CoreGraphics
 
-/// The physical Escape key's virtual keycode.
 let escapeKeyCode = CGKeyCode(0x35)
 
-/// Modifiers that make an Escape press a chord instead of the plain key.
-/// Caps Lock and the secondary-Fn state do not change which physical key was
-/// pressed, so they do not disqualify the press.
 let escapeDisqualifyingFlags: CGEventFlags = [
     .maskCommand,
     .maskAlternate,

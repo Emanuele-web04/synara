@@ -1,5 +1,3 @@
-/** Fixture-only native integration runner. It never targets a window until
- * title + WindowServer PID + native id identify this process's own fixture. */
 import { app, BrowserWindow, ipcMain } from "electron";
 import { writeFile, readFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -24,8 +22,6 @@ const directory =
   `/private/tmp/synara-cua-implementation/fixture-${Date.now()}`;
 const binaryPath =
   process.env.SYNARA_CUA_FIXTURE_DRIVER || join(process.resourcesPath, "cua-driver", "cua-driver");
-// The focus-theft sampler ships inside the fixture bundle (see
-// build-electron.mjs); SYNARA_CUA_FOCUS_PROBE overrides it for dev runs.
 const focusProbePath =
   process.env.SYNARA_CUA_FOCUS_PROBE || join(process.resourcesPath, "focus-probe");
 if (
@@ -35,8 +31,6 @@ if (
   throw new Error("An explicit temporary fixture directory and driver binary are required.");
 app.setPath("userData", join(directory, "electron-profile"));
 app.setName("Synara Cua Fixture");
-// Closing the last target is itself a test case; keep its runner alive until
-// the refused action, native target and report teardown have completed.
 app.on("window-all-closed", () => undefined);
 const nonce = `Synara Cua Fixture ${process.pid}`;
 const report: Record<string, unknown> = {
@@ -129,11 +123,6 @@ async function main() {
   first.showInactive();
   first.webContents.on("will-navigate", (event) => event.preventDefault());
   first.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  // SYNARA_CUA_FIXTURE_ENDPOINT/CAPABILITY: connect to an externally hosted
-  // driver instead of embedding one — identical to the canary override. The
-  // adhoc fixture bundle holds no TCC grants, so an embedded driver is
-  // attributed to it and every AX surface enumerates empty. An external host
-  // spawned under a trusted ancestry serves the same protocol with grants.
   const externalEndpoint = process.env.SYNARA_CUA_FIXTURE_ENDPOINT ?? "";
   const capability =
     externalEndpoint.length > 0
@@ -287,7 +276,6 @@ async function main() {
       appState: { ...state },
     });
   }
-  // The fixture itself selects its text; Cua must deliver only one replacement.
   await first.webContents.executeJavaScript(
     "document.querySelector('#text').focus();document.querySelector('#text').select()",
   );
@@ -383,10 +371,6 @@ async function main() {
   const sampleFocus = () => focusSamples.push(BrowserWindow.getFocusedWindow()?.id ?? null);
   sampleFocus();
   const focusSampler = setInterval(sampleFocus, 1);
-  // System-wide meter on top of the in-process sentinel sampling: the probe
-  // watches the real frontmost pid, AX key window, top window and active
-  // Space, so a steal invisible to BrowserWindow.getFocusedWindow (another
-  // app, another Space) still shows up.
   const sentinelNative = await backend!
     .listWindows()
     .then((listed) =>
@@ -510,9 +494,6 @@ async function main() {
     });
   }
 
-  // Operator opt-in for exactly one explicitly authorized foreground action.
-  // Reset this owned field first: this is a separate test, not a replay of the
-  // uncertain background insertion. No personal clipboard is read or changed.
   if (process.env.SYNARA_CUA_FIXTURE_FOREGROUND === "approved-once") {
     await first.webContents.executeJavaScript(
       "(()=>{const input=document.querySelector('#text');input.value='foreground seed';input.focus();input.select()})()",
@@ -587,9 +568,6 @@ async function main() {
       reason: "The native tree did not expose the exact fixture field.",
     });
 
-  // Named secondary actions on the resolved element: press lands the driver's
-  // AXPress recipe on the owned counter button, and a name outside the
-  // admitted vocabulary refuses before anything is dispatched.
   const actionButton = findRole(semanticState.root, "AXButton");
   if (actionButton?.activationPoint) {
     const actionTarget = {
