@@ -6,15 +6,14 @@
 // Mermaid stays in this lazy chunk; ordinary markdown never loads its renderers.
 import mermaid from "mermaid";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "~/i18n";
 import { MAX_MERMAID_DIAGRAM_LENGTH } from "../lib/syntaxHighlightingLimits";
-
-const MAX_DIAGRAM_EDGES = 500;
-const DEFAULT_DIAGRAM_TITLE = "Mermaid diagram";
 
 // Mermaid keeps its configuration in module state, so initialization and rendering
 // run through one queue; two diagrams with different themes must not exchange them.
 let renderQueue: Promise<void> = Promise.resolve();
 let nextDiagramId = 0;
+const MAX_DIAGRAM_EDGES = 500;
 
 type MermaidTheme = "light" | "dark";
 
@@ -52,7 +51,11 @@ export default function MermaidDiagram({
   theme: MermaidTheme;
   fallback: ReactNode;
 }) {
+  const { t } = useTranslation();
+  const fallbackTitle = t("chat:mermaidDiagram");
   const hostRef = useRef<HTMLDivElement>(null);
+  const fallbackTitleRef = useRef(fallbackTitle);
+  fallbackTitleRef.current = fallbackTitle;
   const [image, setImage] = useState<DiagramImage | null>(null);
   const [visible, setVisible] = useState(false);
 
@@ -139,7 +142,7 @@ export default function MermaidDiagram({
           theme,
           url: objectUrl,
           widthEm: width / fontSize,
-          title: root.querySelector("title")?.textContent?.trim() || DEFAULT_DIAGRAM_TITLE,
+          title: root.querySelector("title")?.textContent?.trim() || fallbackTitleRef.current,
         });
       } finally {
         container.remove();
