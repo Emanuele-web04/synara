@@ -19,6 +19,7 @@ import {
   CHAT_SURFACE_HEADER_PADDING_X_CLASS,
 } from "./chat/chatHeaderControls";
 import { CHAT_BACKGROUND_CLASS_NAME } from "./chat/composerPickerStyles";
+import { PopOutPageButton, useInsideSurface } from "~/surfaces/PopOutPageButton";
 
 /** The route's column: header on top, its content filling the rest. */
 export function RouteSurface({ children }: { children: ReactNode }) {
@@ -52,14 +53,16 @@ export function RouteSurfaceHeader({
 }) {
   const trafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
   const windowControlsGutterClassName = useDesktopTopBarWindowControlsGutterClassName();
+  // In a pop-out window the main window's sidebar controls and window gutters don't apply.
+  const insideSurface = useInsideSurface();
   return (
     <header
       className={cn(
         divider && CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
         CHAT_SURFACE_HEADER_PADDING_X_CLASS,
         "drag-region",
-        trafficLightGutterClassName,
-        windowControlsGutter && windowControlsGutterClassName,
+        !insideSurface && trafficLightGutterClassName,
+        !insideSurface && windowControlsGutter && windowControlsGutterClassName,
         className,
       )}
     >
@@ -70,8 +73,11 @@ export function RouteSurfaceHeader({
           rowClassName,
         )}
       >
-        <SidebarHeaderNavigationControls collapsedGapClassName="-me-2 sm:-me-3" />
+        {insideSurface ? null : (
+          <SidebarHeaderNavigationControls collapsedGapClassName="-me-2 sm:-me-3" />
+        )}
         {children}
+        <PopOutPageButton />
       </div>
     </header>
   );

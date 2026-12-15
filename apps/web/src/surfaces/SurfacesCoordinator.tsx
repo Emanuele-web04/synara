@@ -9,7 +9,15 @@
 
 import { surfaceFrameName, SURFACE_COLLAPSED_HEIGHT } from "@synara/shared/surfaces";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { useAppSettings } from "~/appSettings";
@@ -31,16 +39,26 @@ import { useMatesStore } from "~/mates/matesStore";
 import { mateById, orderedMates } from "~/mates/matesState.logic";
 import { INBOX_ON, MATES_ON } from "~/betaFeatures";
 
-import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
-import { IconButton } from "~/components/ui/icon-button";
+import { PickerPanelShell } from "~/components/chat/PickerPanelShell";
 import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuSeparator,
-  MenuTrigger,
-} from "~/components/ui/menu";
+  PICKER_PANEL_GROUP_LABEL_CLASS_NAME,
+  PICKER_PANEL_PLAIN_SEARCH_INPUT_CLASS_NAME,
+  PICKER_PANEL_ROW_GEOMETRY_CLASS_NAME,
+  PICKER_PANEL_ROW_SELECTED_CLASS_NAME,
+} from "~/components/chat/pickerPanelStyles";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSeparator,
+  ComboboxTrigger,
+} from "~/components/ui/combobox";
+import { IconButton } from "~/components/ui/icon-button";
 import { PortalContainerContext } from "~/components/ui/portalContainer";
 
 import { openDetachedWindow, type DetachedWindow } from "./detachedWindow";
@@ -55,7 +73,8 @@ import {
 
 type SurfacesBridge = NonNullable<NonNullable<typeof window.desktopBridge>["surfaces"]>;
 
-const RECENT_CHATS = 10;
+const RECENT_CHATS = 12;
+const SEARCH_RESULTS = 40;
 const SWITCHER_PROJECTS = 8;
 
 export function SurfacesCoordinator() {
@@ -433,7 +452,32 @@ function HeaderButton({
   );
 }
 
-/** The title is the switcher: any recent chat, project or page. */
+interface SwitcherOption {
+  readonly key: string;
+  readonly label: string;
+  readonly content: SurfaceContent;
+}
+
+interface SwitcherGroup {
+  readonly key: string;
+  readonly label: string;
+  readonly options: readonly SwitcherOption[];
+}
+
+function contentKey(content: SurfaceContent): string {
+  switch (content.kind) {
+    case "thread":
+      return `thread:${content.threadId}`;
+    case "project":
+      return `project:${content.projectId}`;
+    case "mates":
+      return "page:mates";
+    default:
+      return `page:${content.kind}`;
+  }
+}
+
+/** The title is the switcher: type to find any chat, project or page (also ⌘K). */
 function SurfaceSwitcher({
   title,
   current,
@@ -450,24 +494,71 @@ function SurfaceSwitcher({
   const { t } = useTranslation();
   const summaries = useStore((store) => store.sidebarThreadSummaryById);
   const projects = useStore((store) => store.projects);
-  const chats = useMemo(
-    () =>
-      Object.values(summaries)
-        .filter((thread) => !thread.archivedAt && !thread.parentThreadId)
-        .toSorted((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""))
-        .slice(0, RECENT_CHATS),
-    [summaries],
-  );
-  const codeProjects = projects
-    .filter((project) => project.kind === "project")
-    .slice(0, SWITCHER_PROJECTS);
-  const pick = (content: SurfaceContent) => {
-    onPick(content);
-    onOpenChange(false);
-  };
+  const [query, setQuery] = useState("");
+  const groups = useMemo<readonly SwitcherGroup[]>(() => {
+    const needle = query.trim().toLocaleLowerCase();
+    const matches = (label: string) => !needle || label.toLocaleLowerCase().includes(needle);
+    const page = (content: SurfaceContent, label: string): SwitcherOption => ({
+      key: contentKey(content),
+      label,
+      content,
+    });
+    const pages: SwitcherOption[] = [
+      ...(MATES_ON ? [page({ kind: "mates", mateId: null }, t("common:surface_mates"))] : []),
+      ...(INBOX_ON ? [page({ kind: "inbox" }, t("common:surface_inbox"))] : []),
+      page({ kind: "tasks" }, t("common:surface_tasks")),
+    ];
+    const codeProjects: SwitcherOption[] = projects
+      .filter((project) => project.kind === "project" && matches(project.name))
+      .slice(0, needle ? SEARCH_RESULTS : SWITCHER_PROJECTS)
+      .map((project) => {
+        const content = { kind: "project", projectId: project.id } as const;
+        return { key: contentKey(content), label: project.name, content };
+      });
+    // Recent chats when idle; any chat that matches once the user types.
+    const chats: SwitcherOption[] = Object.values(summaries)
+      .filter((thread) => !thread.archivedAt && !thread.parentThreadId && matches(thread.title))
+      .toSorted((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""))
+      .slice(0, needle ? SEARCH_RESULTS : RECENT_CHATS)
+      .map((thread) => {
+        const content = { kind: "thread", threadId: thread.id } as const;
+        return { key: contentKey(content), label: thread.title, content };
+      });
+    return [
+      {
+        key: "pages",
+        label: t("common:surface_pages"),
+        options: pages.filter((page) => matches(page.label)),
+      },
+      { key: "projects", label: t("common:surface_projects"), options: codeProjects },
+      {
+        key: "chats",
+        label: needle ? t("common:surface_chats") : t("common:surface_recentChats"),
+        options: chats,
+      },
+    ].filter((group) => group.options.length > 0);
+  }, [projects, query, summaries, t]);
+  const options = groups.flatMap((group) => group.options);
+  const byKey = new Map(options.map((option) => [option.key, option]));
+  const currentKey = contentKey(current);
   return (
-    <Menu modal={false} open={open} onOpenChange={onOpenChange}>
-      <MenuTrigger
+    <Combobox
+      items={options.map((option) => option.key)}
+      filteredItems={options.map((option) => option.key)}
+      autoHighlight
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setQuery("");
+      }}
+      onValueChange={(key: string | null) => {
+        const option = key ? byKey.get(key) : undefined;
+        if (option) onPick(option.content);
+        onOpenChange(false);
+        setQuery("");
+      }}
+    >
+      <ComboboxTrigger
         render={
           <button
             type="button"
@@ -479,51 +570,57 @@ function SurfaceSwitcher({
           </button>
         }
       />
-      <ComposerPickerMenuPopup align="start" side="bottom" sideOffset={6} className="w-72 min-w-72">
-        <MenuGroup>
-          <MenuGroupLabel>{t("common:surface_pages")}</MenuGroupLabel>
-          {MATES_ON ? (
-            <MenuItem onClick={() => pick({ kind: "mates", mateId: null })}>
-              {t("common:surface_mates")}
-            </MenuItem>
-          ) : null}
-          {INBOX_ON ? (
-            <MenuItem onClick={() => pick({ kind: "inbox" })}>{t("common:surface_inbox")}</MenuItem>
-          ) : null}
-          <MenuItem onClick={() => pick({ kind: "tasks" })}>{t("common:surface_tasks")}</MenuItem>
-        </MenuGroup>
-        {codeProjects.length > 0 ? (
-          <>
-            <MenuSeparator />
-            <MenuGroup>
-              <MenuGroupLabel>{t("common:surface_projects")}</MenuGroupLabel>
-              {codeProjects.map((project) => (
-                <MenuItem
-                  key={project.id}
-                  onClick={() => pick({ kind: "project", projectId: project.id })}
-                >
-                  <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                </MenuItem>
-              ))}
-            </MenuGroup>
-          </>
-        ) : null}
-        <MenuSeparator />
-        <MenuGroup>
-          <MenuGroupLabel>{t("common:surface_recentChats")}</MenuGroupLabel>
-          {chats.map((thread) => (
-            <MenuItem
-              key={thread.id}
-              onClick={() => pick({ kind: "thread", threadId: thread.id })}
-              aria-current={
-                current.kind === "thread" && current.threadId === thread.id ? "true" : undefined
-              }
-            >
-              <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-            </MenuItem>
-          ))}
-        </MenuGroup>
-      </ComposerPickerMenuPopup>
-    </Menu>
+      <ComboboxPopup align="start" side="bottom" className="w-80 p-0">
+        <PickerPanelShell
+          variant="plain"
+          widthClassName="w-full"
+          searchInput={
+            <ComboboxInput
+              inputClassName={PICKER_PANEL_PLAIN_SEARCH_INPUT_CLASS_NAME}
+              placeholder={t("common:surface_search")}
+              aria-label={t("common:surface_search")}
+              showTrigger={false}
+              size="sm"
+              unstyled
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          }
+        >
+          <ComboboxEmpty>{t("common:surface_noMatches")}</ComboboxEmpty>
+          <ComboboxList className="max-h-80">
+            {groups.map((group, groupIndex) => {
+              const before = groups
+                .slice(0, groupIndex)
+                .reduce((count, previous) => count + previous.options.length, 0);
+              return (
+                <Fragment key={group.key}>
+                  {groupIndex > 0 ? <ComboboxSeparator /> : null}
+                  <ComboboxGroup>
+                    <ComboboxGroupLabel className={PICKER_PANEL_GROUP_LABEL_CLASS_NAME}>
+                      {group.label}
+                    </ComboboxGroupLabel>
+                    {group.options.map((option, index) => (
+                      <ComboboxItem
+                        key={option.key}
+                        index={before + index}
+                        value={option.key}
+                        hideIndicator={option.key !== currentKey}
+                        className={cn(
+                          PICKER_PANEL_ROW_GEOMETRY_CLASS_NAME,
+                          option.key === currentKey && PICKER_PANEL_ROW_SELECTED_CLASS_NAME,
+                        )}
+                      >
+                        <span className="min-w-0 truncate">{option.label}</span>
+                      </ComboboxItem>
+                    ))}
+                  </ComboboxGroup>
+                </Fragment>
+              );
+            })}
+          </ComboboxList>
+        </PickerPanelShell>
+      </ComboboxPopup>
+    </Combobox>
   );
 }

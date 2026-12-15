@@ -1264,5 +1264,8 @@
   "surface_popOutPage": "Pop out this page",
   "surface_popOutPageDescription": "Show it in a small window of its own, above other apps",
   "surface_popOutNamed": "Pop out {{name}}",
-  "surface_projectMissing": "This project is no longer available."
+  "surface_projectMissing": "This project is no longer available.",
+  "surface_search": "Find a chat, project or page",
+  "surface_noMatches": "Nothing matches.",
+  "surface_chats": "Chats"
 }
