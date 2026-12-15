@@ -62,6 +62,8 @@ import { useTerminalStateStore } from "../terminalStateStore";
 import { useTranslation } from "~/i18n";
 
 export interface NewThreadNavigationOptions {
+  /** Open an independent draft without replacing the project's unsent chat. */
+  standalone?: boolean;
   /** Cancels staged draft creation before its route commits. */
   signal?: AbortSignal;
   /** Prepare the draft only; the controlling dialog commits the route after checking its lifetime. */
@@ -135,6 +137,7 @@ export function useHandleNewThread() {
     }
 
     const entryPoint = options?.entryPoint ?? "chat";
+    const shouldForceFreshThread = options?.fresh === true || navigation?.standalone === true;
     const defaultEnvMode =
       (entryPoint === "chat"
         ? useProjectEnvironmentStore.getState().envModeByProjectId[projectId]
@@ -160,7 +163,7 @@ export function useHandleNewThread() {
         draftWorktreePath: draftThread?.worktreePath ?? null,
         worktreePath: options?.worktreePath ?? null,
         hasExplicitWorktreePath: options?.worktreePath !== undefined,
-        fresh: options?.fresh === true,
+        fresh: shouldForceFreshThread,
         envMode: options?.envMode ?? draftThread?.envMode ?? defaultEnvMode,
         serverCwd,
         providerStatuses,
@@ -201,7 +204,6 @@ export function useHandleNewThread() {
       setProjectDraftThreadId,
       setModelSelection,
     } = useComposerDraftStore.getState();
-    const shouldForceFreshThread = options?.fresh === true;
 
     const storedDraftThreadCandidate = getDraftThreadByProjectId(projectId, entryPoint);
     const latestActiveDraftThreadCandidate: DraftThreadState | null = focusedThreadId
@@ -488,7 +490,9 @@ export function useHandleNewThread() {
         // Verify the committed route before deleting the previous project draft.
         isDestinationActive: () =>
           navigation?.deferNavigation === true || router.state.location.pathname === `/${threadId}`,
-        finalize: () => setProjectDraftThreadId(projectId, threadId, draftSeed),
+        finalize: () => {
+          if (!navigation?.standalone) setProjectDraftThreadId(projectId, threadId, draftSeed);
+        },
         rollback: () => {
           clearDraftThread(threadId);
           clearTerminalState(threadId);

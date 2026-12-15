@@ -14,7 +14,8 @@ import { ensureNativeApi } from "~/nativeApi";
 import { settleAttempt } from "~/lib/settle";
 import { useStore } from "~/store";
 import { useFocusedChatContext } from "~/focusedChatContext";
-import { useHandleNewChat } from "~/hooks/useHandleNewChat";
+import { ensureHomeChatProject } from "~/lib/chatProjects";
+import { useWorkspacePathsStore } from "~/workspacePathsStore";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { requestComposerFocus } from "~/composerFocusRequestStore";
@@ -78,7 +79,6 @@ export function SkillsSettingsPanel() {
   const queryClient = useQueryClient();
   const allProjects = useStore((store) => store.projects);
   const projects = allProjects.filter((project) => project.kind === "project");
-  const { handleNewChat } = useHandleNewChat();
   const { handleNewThread } = useHandleNewThread();
   const [starting, setStarting] = useState(false);
   const focused = useFocusedChatContext();
@@ -220,24 +220,25 @@ export function SkillsSettingsPanel() {
     setStarting(true);
     await settleAttempt(
       async () => {
-        const result =
+        const projectId =
           scope === "global"
-            ? await handleNewChat({ fresh: true })
-            : {
-                ok: true as const,
-                threadId:
-                  selectedProject && (await handleNewThread(selectedProject.id, { fresh: true })),
-              };
-        if (!result.ok) throw new Error(result.error);
-        if (!result.threadId) return;
+            ? await ensureHomeChatProject(useWorkspacePathsStore.getState())
+            : selectedProject?.id;
+        if (!projectId) throw new Error(t("chat:unableToPrepareANewChat"));
+        const threadId = await handleNewThread(
+          projectId,
+          scope === "global" ? { envMode: "local", branch: null, worktreePath: null } : undefined,
+          { standalone: true },
+        );
+        if (!threadId) return;
         const store = useComposerDraftStore.getState();
-        if (store.draftsByThreadId[result.threadId]?.prompt) return;
+        if (store.draftsByThreadId[threadId]?.prompt) return;
         const goal =
           scope === "global"
             ? t("settings:skillsManager_creatorGlobal")
             : t("settings:skillsManager_creatorProject");
-        store.setPrompt(result.threadId, goal + " " + t("settings:skillsManager_creatorPrompt"));
-        requestComposerFocus(result.threadId);
+        store.setPrompt(threadId, goal + " " + t("settings:skillsManager_creatorPrompt"));
+        requestComposerFocus(threadId);
       },
       () => toastManager.add({ type: "error", title: t("chat:unableToPrepareANewChat") }),
       () => setStarting(false),

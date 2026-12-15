@@ -167,7 +167,7 @@ const api = {
   dialogs: { confirm: vi.fn(async () => true), pickFolder: vi.fn(async () => null) },
 };
 
-vi.mock("~/hooks/useHandleNewChat", () => ({ useHandleNewChat: () => ({}) }));
+vi.mock("~/lib/chatProjects", () => ({ ensureHomeChatProject: vi.fn() }));
 vi.mock("~/hooks/useHandleNewThread", () => ({ useHandleNewThread: () => ({}) }));
 vi.mock("~/nativeApi", () => ({ ensureNativeApi: () => api }));
 vi.mock("~/store", () => ({

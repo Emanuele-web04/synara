@@ -17901,6 +17901,25 @@ describe("ChatView transcript geometry (full app)", () => {
           );
         });
         await expect.element(page.getByText(/What I want to automate/).first()).toBeVisible();
+        const original = mounted.router.state.location.pathname.slice(1) as ThreadId;
+        await page.getByTestId("composer-editor").fill("Prepare the weekly changelog");
+        await vi.waitFor(() => {
+          expect(useComposerDraftStore.getState().draftsByThreadId[original]?.prompt).toBe(
+            "Prepare the weekly changelog",
+          );
+        });
+        await mounted.router.navigate({ to: "/settings", search: { section: "skills" } });
+        if (scope === "project") await page.getByRole("radio", { name: "This project" }).click();
+        await page.getByRole("button", { name: "Create with agent" }).click();
+        await expect.element(page.getByText(/What I want to automate/).first()).toBeVisible();
+        expect(mounted.router.state.location.pathname).not.toBe(`/${original}`);
+        mounted.router.history.back();
+        await expect.element(page.getByRole("button", { name: "Create with agent" })).toBeVisible();
+        mounted.router.history.back();
+        await expect
+          .element(page.getByTestId("composer-editor"))
+          .toHaveTextContent("Prepare the weekly changelog");
+        expect(mounted.router.state.location.pathname).toBe(`/${original}`);
       } finally {
         await mounted.cleanup();
       }
