@@ -32,11 +32,13 @@ export const skillsQueryKeys = {
     ["skills", "inventory", cwd, provider ?? null, instanceId ?? null] as const,
   // One key for a SKILL.md body, under the prefix invalidateSkillsQueries refreshes.
   // cwd is part of the key because the same path resolves differently per workspace.
-  content: (cwd: string | null, path: string | null) => ["skills", "content", cwd, path] as const,
+  content: (cwd: string | null, path: string | null, instanceId?: string | null) =>
+    ["skills", "content", cwd, path, instanceId ?? null] as const,
 };
 
 /** The one definition of a SKILL.md body query; the detail sheet and editor share it. */
 export function skillContentQueryOptions(input: {
+  instanceId?: string | undefined;
   cwd?: string | null;
   path: string | null;
   enabled?: boolean;
@@ -44,10 +46,14 @@ export function skillContentQueryOptions(input: {
   const cwd = input.cwd ?? null;
   const path = input.path;
   return queryOptions({
-    queryKey: skillsQueryKeys.content(cwd, path),
+    queryKey: skillsQueryKeys.content(cwd, path, input.instanceId),
     queryFn: async (): Promise<SkillReadResult | null> => {
       if (path === null) return null;
-      return ensureNativeApi().skills.read({ path, ...(cwd ? { cwd } : {}) });
+      return ensureNativeApi().skills.read({
+        path,
+        ...(cwd ? { cwd } : {}),
+        ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+      });
     },
     enabled: (input.enabled ?? true) && path !== null,
   });

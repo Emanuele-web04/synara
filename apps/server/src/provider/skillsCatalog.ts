@@ -493,6 +493,8 @@ export async function collectSkillsFromRoots(
 // ── Unified cross-provider catalog ───────────────────────────────────
 
 export interface SkillsCatalogDiscoveryInput {
+  /** Registered checkout for a managed worktree. Only portable skills fall back to it. */
+  readonly projectCwd?: string | null;
   /** Optional workspace cwd; when present, project-level skill folders are included. */
   readonly cwd?: string | null;
   readonly homeDir: string;
@@ -785,6 +787,18 @@ function rootsForOrderedOrigins(
     }
   }
 
+  if (input.projectCwd && orderedOrigins.includes("synara")) {
+    const path = nodePath.resolve(input.projectCwd, ".synara", "skills");
+    if (!homeRootPaths.has(path) && !projectRoots.some((root) => root.path === path)) {
+      projectRoots.push({
+        path,
+        scope: "project",
+        origin: "synara",
+        kind: "project",
+        writable: false,
+      });
+    }
+  }
   return [...projectRoots, ...homeRoots];
 }
 
@@ -868,6 +882,7 @@ export async function discoverSkillsCatalog(
 ): Promise<ProviderSkillDescriptor[]> {
   const cacheKey = [
     input.cwd?.trim() ?? "",
+    input.projectCwd ?? "",
     input.provider ?? "",
     input.homeDir,
     input.claudeConfigDir ?? "",

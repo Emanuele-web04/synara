@@ -294,7 +294,7 @@ const make = Effect.gen(function* () {
       };
     });
 
-  const listSkills: ProviderDiscoveryServiceShape["listSkills"] = (input) =>
+  const listSkills: ProviderDiscoveryServiceShape["listSkills"] = (input, context) =>
     Effect.gen(function* () {
       const parsed = yield* decodeInputOrValidationError({
         operation: "ProviderDiscoveryService.listSkills",
@@ -325,6 +325,7 @@ const make = Effect.gen(function* () {
       const catalogSkills = yield* Effect.tryPromise(() =>
         discoverSkillsCatalog({
           cwd: parsed.cwd,
+          projectCwd: context?.projectCwd ?? null,
           homeDir: serverConfig.homeDir,
           synaraBaseDir: serverConfig.baseDir,
           provider: resolved.provider,
@@ -355,10 +356,15 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => gateBetaOnlyProviders(DEFAULT_SERVER_SETTINGS)),
       );
       const projectCwd = yield* Effect.promise(() =>
-        canonicalSkillProjectCwd(parsed.cwd, settings.skills.projectDisabled),
+        canonicalSkillProjectCwd(
+          context?.projectCwd ?? parsed.cwd,
+          settings.skills.projectDisabled,
+        ),
       );
       return {
-        skills: filterHiddenSkills(merged, { settings: settings.skills, cwd: projectCwd }),
+        skills: context?.includeHidden
+          ? merged
+          : filterHiddenSkills(merged, { settings: settings.skills, cwd: projectCwd }),
         source: nativeResult?.source ? `${nativeResult.source}+synara.catalog` : "synara.catalog",
         cached: nativeResult?.cached ?? false,
       } satisfies ProviderListSkillsResult;

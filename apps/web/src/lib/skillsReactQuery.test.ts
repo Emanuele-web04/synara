@@ -215,7 +215,13 @@ describe("skill mutation helpers", () => {
     // A body sits under the prefix invalidateSkillsQueries refreshes, so a write
     // cannot leave a stale SKILL.md cached.
     expect(options.queryKey.slice(0, 2)).toEqual([...skillsQueryKeys.all, "content"]);
-    expect(skillsQueryKeys.content("/repo", null)).toEqual(["skills", "content", "/repo", null]);
+    expect(skillsQueryKeys.content("/repo", null)).toEqual([
+      "skills",
+      "content",
+      "/repo",
+      null,
+      null,
+    ]);
     await expect(options.queryFn?.({} as never)).resolves.toBe(expected);
     expect(nativeCall).toHaveBeenCalledWith({ path: "/tmp/SKILL.md", cwd: "/repo" });
   });

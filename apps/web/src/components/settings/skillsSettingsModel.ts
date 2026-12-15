@@ -323,7 +323,11 @@ export function canDeleteEntry(entry: SkillManagerEntry): boolean {
 }
 
 export function canCopyEntry(entry: SkillManagerEntry): boolean {
-  return entry.primaryCopy !== null && entry.primaryCopy.link !== "broken";
+  return (
+    entry.primaryCopy !== null &&
+    entry.primaryCopy.readable !== false &&
+    entry.primaryCopy.link !== "broken"
+  );
 }
 
 export function canRevealEntry(entry: SkillManagerEntry): boolean {

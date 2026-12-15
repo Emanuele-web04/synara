@@ -175,7 +175,7 @@ function assertWritableSkillMarkdown(contents: string): void {
 }
 
 /** Canonical root, or a typed error when it is missing or not a directory. */
-async function requireRealRoot(root: string, workspaceRoot?: string): Promise<string> {
+export async function requireRealRoot(root: string, workspaceRoot?: string): Promise<string> {
   let realRoot: string;
   try {
     await assertNoSymlinkedComponents(workspaceRoot ?? nodePath.dirname(root), root);
@@ -790,7 +790,8 @@ async function copyFileNoFollow(input: {
         path: input.sourcePath,
       });
     }
-    await fs.writeFile(input.destinationPath, buffer, { flag: "wx", mode: 0o600 });
+    const mode = 0o600 | (supportsPosixPermissions() ? stat.mode & 0o100 : 0);
+    await fs.writeFile(input.destinationPath, buffer, { flag: "wx", mode });
   } catch (cause) {
     throw mapFsError(cause, `Copy of ${input.sourcePath}`);
   } finally {
@@ -962,7 +963,21 @@ export async function importSkill(
   input: SkillMutationInput & SkillImportInput,
 ): Promise<SkillImportResult> {
   assertValidSkillName(input.target.relativePath);
-  const sourceDirectory = await resolveSkillSourceDirectory(input.sourcePath);
+  const standalone = input.standalone === true;
+  if (
+    standalone &&
+    (input.overwrite ||
+      !nodePath.isAbsolute(input.sourcePath) ||
+      !input.sourcePath.toLowerCase().endsWith(".md"))
+  ) {
+    throw new SkillOperationError(
+      "INVALID",
+      "Expected a standalone Markdown skill and a new destination.",
+    );
+  }
+  const sourceDirectory = standalone
+    ? nodePath.dirname(input.sourcePath)
+    : await resolveSkillSourceDirectory(input.sourcePath);
   const target = resolveSkillTarget(input);
   const realRoot = await ensureRootDirectory(target);
   const destinationDirectory = nodePath.join(realRoot, ...target.segments);
@@ -978,7 +993,7 @@ export async function importSkill(
       path: destinationDirectory,
     });
   }
-  if (isContainedPath(sourceDirectory, destinationDirectory)) {
+  if (!standalone && isContainedPath(sourceDirectory, destinationDirectory)) {
     throw new SkillOperationError("CONFLICT", "Destination folder is inside the source folder", {
       path: destinationDirectory,
     });
@@ -1008,12 +1023,26 @@ export async function importSkill(
 
   const counters: CopyCounters = { files: 0, bytes: 0, warnings: [] };
   try {
-    await copySkillTree({
-      sourceDirectory: sourceDirectory,
-      destinationDirectory: stageDirectory,
-      counters,
-      depth: 0,
-    });
+    if (standalone) {
+      const stat = await lstatOrNull(input.sourcePath);
+      if (!stat?.isFile())
+        throw new SkillOperationError("INVALID", "Expected a regular skill file.");
+      await copyFileNoFollow({
+        sourcePath: input.sourcePath,
+        destinationPath: nodePath.join(stageDirectory, SKILL_FILE_NAME),
+        expectedSize: stat.size,
+        maxBytes: SKILL_FILE_MAX_BYTES,
+      });
+      counters.files = 1;
+      counters.bytes = stat.size;
+    } else {
+      await copySkillTree({
+        sourceDirectory,
+        destinationDirectory: stageDirectory,
+        counters,
+        depth: 0,
+      });
+    }
 
     const stageStat = await fs.lstat(stageDirectory);
     if (stageStat.isSymbolicLink() || !stageStat.isDirectory()) {

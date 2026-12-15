@@ -479,6 +479,40 @@ describe("deleteSkill", () => {
 });
 
 describe("importSkill", () => {
+  it("copies one standalone descriptor without siblings or replacement", async () => {
+    const env = await makeEnvironment();
+    const sourcePath = nodePath.join(env.homeDir, "alpha.md");
+    await fs.writeFile(sourcePath, SKILL_MARKDOWN);
+    await fs.writeFile(nodePath.join(env.homeDir, "other.md"), "other");
+    const input = {
+      ...baseOptions(env),
+      sourcePath,
+      target: globalTarget("alpha"),
+      standalone: true,
+    };
+    await expectSkillError(importGlobal(env, sourcePath, "alpha"), "INVALID");
+    await importSkill(input);
+    const directory = nodePath.join(env.skillsRoot, "alpha");
+    expect(await fs.readdir(directory)).toEqual(["SKILL.md"]);
+    expect(await fs.readFile(nodePath.join(directory, "SKILL.md"), "utf8")).toBe(SKILL_MARKDOWN);
+    await expectSkillError(importSkill(input), "CONFLICT");
+    await expectSkillError(importSkill({ ...input, overwrite: true }), "INVALID");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "retains owner execute permission for imported helpers",
+    async () => {
+      const env = await makeEnvironment();
+      const source = nodePath.join(env.homeDir, "alpha");
+      await writeSkillFixture(source, SKILL_MARKDOWN, { "scripts/run.sh": "#!/bin/sh\nexit 0\n" });
+      await fs.chmod(nodePath.join(source, "scripts/run.sh"), 0o755);
+      await importGlobal(env, source, "alpha");
+      const directory = nodePath.join(env.skillsRoot, "alpha");
+      expect((await fs.stat(nodePath.join(directory, "scripts/run.sh"))).mode & 0o777).toBe(0o700);
+      expect((await fs.stat(nodePath.join(directory, "SKILL.md"))).mode & 0o777).toBe(0o600);
+    },
+  );
+
   it("imports a folder from outside the home directory and reports skipped entries", async () => {
     const source = nodePath.join(env.root, "external", "beta");
     await writeSkillFixture(source, SKILL_MARKDOWN, {

@@ -40,6 +40,7 @@ import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts"
 import { ProviderDiscoveryService } from "../Services/ProviderDiscoveryService.ts";
 import { ProviderHealth } from "../Services/ProviderHealth.ts";
 import { clearSkillsCatalogCacheForTests } from "../skillsCatalog.ts";
+import { resolvePromptSkillReferences } from "../promptSkillReferences.ts";
 import { ProviderDiscoveryServiceLive } from "./ProviderDiscoveryService.ts";
 
 let root: string;
@@ -103,6 +104,7 @@ const runListSkills = (input: {
   adapter: Partial<ProviderAdapterShape<ProviderAdapterError>>;
   disabled?: string[];
   projectDisabled?: Record<string, string[]>;
+  projectCwd?: string;
   cwd?: string;
   provider: ProviderKind;
   instanceId?: string;
@@ -122,11 +124,14 @@ const runListSkills = (input: {
   const testLayer = ProviderDiscoveryServiceLive.pipe(Layer.provideMerge(baseLayer));
   const program = Effect.gen(function* () {
     const discovery = yield* ProviderDiscoveryService;
-    return yield* discovery.listSkills({
-      provider: input.provider,
-      cwd: input.cwd ?? cwd,
-      ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-    });
+    return yield* discovery.listSkills(
+      {
+        provider: input.provider,
+        cwd: input.cwd ?? cwd,
+        ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+      },
+      { projectCwd: input.projectCwd ?? null },
+    );
   }).pipe(Effect.provide(testLayer));
   return Effect.runPromise(
     program as unknown as Effect.Effect<ProviderListSkillsResult, never, never>,
@@ -186,6 +191,39 @@ afterEach(() => {
 });
 
 describe("ProviderDiscoveryService.listSkills", () => {
+  it("uses the registered checkout for portable picks and typed mentions in an external worktree", async () => {
+    const worktree = path.join(baseDir, "worktrees", "feature");
+    await mkdir(worktree, { recursive: true });
+    const directory = path.join(cwd, ".synara", "skills", "release");
+    await writeSkill(directory, "release");
+    const request = {
+      provider: "codex" as const,
+      cwd: worktree,
+      adapter: {
+        listSkills: (input: { cwd: string }) => {
+          expect(input.cwd).toBe(worktree);
+          return Effect.succeed({ skills: [], source: "native", cached: false });
+        },
+      },
+    };
+    expect((await runListSkills(request)).skills).toEqual([]);
+    const { skills } = await runListSkills({ ...request, projectCwd: cwd });
+    const descriptor = { name: "release", path: path.join(directory, "SKILL.md") };
+    expect(skills).toMatchObject([descriptor]);
+    expect(resolvePromptSkillReferences({ text: "/release", available: skills })).toMatchObject([
+      descriptor,
+    ]);
+    expect(
+      (
+        await runListSkills({
+          ...request,
+          projectCwd: cwd,
+          projectDisabled: { [await realpath(cwd)]: ["release"] },
+        })
+      ).skills,
+    ).toEqual([]);
+  });
+
   it("serves the unified catalog for providers without native skill discovery", async () => {
     await writeSkill(path.join(baseDir, "skills", "portable"), "portable");
 

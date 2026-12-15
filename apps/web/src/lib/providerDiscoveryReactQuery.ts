@@ -284,7 +284,8 @@ export const providerDiscoveryQueryKeys = {
     cwd: string | null,
     agentDir: string | null,
     instanceId: ProviderInstanceId | null = null,
-  ) => ["provider-discovery", "skills", provider, instanceId, cwd, agentDir] as const,
+    threadId: string | null = null,
+  ) => ["provider-discovery", "skills", provider, instanceId, cwd, agentDir, threadId] as const,
   skillsCatalog: (cwd: string | null) => ["provider-discovery", "skills-catalog", cwd] as const,
   plugins: (
     provider: ProviderKind,
@@ -389,6 +390,7 @@ export function providerSkillsQueryOptions(input: {
       input.cwd,
       input.agentDir ?? null,
       input.instanceId ?? null,
+      input.threadId ?? null,
     ),
     queryFn: async () => {
       const api = ensureNativeApi();

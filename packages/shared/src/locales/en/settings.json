@@ -252,6 +252,7 @@
   "skillsManager_toggleFailed": "Could not change this skill",
   "skillsManager_detailTitle": "Skill details",
   "skillsManager_detailLoadFailed": "Could not load SKILL.md.",
+  "skillsManager_previewUnavailable": "Preview unavailable. Synara can only preview Markdown files that resolve inside their skills folder.",
   "skillsManager_skillFile": "SKILL.md",
   "skillsManager_copiesTitle": "On-disk copies",
   "skillsManager_project": "Project",

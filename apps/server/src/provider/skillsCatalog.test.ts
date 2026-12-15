@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   clearSkillsCatalogCacheForTests,
+  invalidateSkillsCatalogCache,
   discoverSkillsCatalog,
   filterHiddenSkills,
   mergeSkillsIntoCatalog,
@@ -151,6 +152,15 @@ describe("pathIsWithin", () => {
 });
 
 describe("discoverSkillsCatalog", () => {
+  it("does not let a pending scan repopulate the cache after invalidation", async () => {
+    const input = { homeDir, synaraBaseDir };
+    const pending = discoverSkillsCatalog(input);
+    invalidateSkillsCatalogCache();
+    await pending;
+    await writeSkill(path.join(synaraBaseDir, "skills", "added"), "added", "Fresh");
+    expect((await discoverSkillsCatalog(input)).map((skill) => skill.name)).toContain("added");
+  });
+
   it("creates the Synara skills folder on first discovery", async () => {
     await discoverSkillsCatalog({ homeDir, synaraBaseDir });
     await expect(access(path.join(synaraBaseDir, "skills"))).resolves.toBeUndefined();

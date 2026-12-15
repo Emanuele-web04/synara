@@ -154,6 +154,7 @@ export function SkillEditorDialog(props: {
   const contentQuery = useQuery(
     skillContentQueryOptions({
       cwd: props.cwd,
+      instanceId: props.entry?.actionCopy?.providerInstanceId,
       path,
       enabled: props.open && props.mode === "edit",
     }),

@@ -1385,6 +1385,7 @@ const make = Effect.gen(function* () {
   // Menu picks arrive as exact references. Typed tokens use Codex's instance-aware
   // catalog so its native skill paths take precedence over shared names.
   const resolveTurnSkills = Effect.fnUntraced(function* (input: {
+    readonly projectCwd: string | null;
     readonly provider: ProviderKind;
     readonly threadId: ThreadId;
     readonly instanceId: string | undefined;
@@ -1405,7 +1406,7 @@ const make = Effect.gen(function* () {
     });
     if (!instance?.enabled || instance.driver !== input.provider) return undefined;
     const projectCwd = yield* Effect.promise(() =>
-      canonicalSkillProjectCwd(input.cwd, settings.skills.projectDisabled),
+      canonicalSkillProjectCwd(input.projectCwd ?? input.cwd, settings.skills.projectDisabled),
     );
     // A pick carries the scope it was attached with, so it is re-checked by the same
     // rule the catalog answers: a hide for this project always refuses it, and a
@@ -1426,12 +1427,15 @@ const make = Effect.gen(function* () {
     let available: ReadonlyArray<ProviderSkillDescriptor>;
     if (input.provider === "codex" && input.cwd !== undefined) {
       available = yield* providerDiscovery
-        .listSkills({
-          provider: input.provider,
-          threadId: input.threadId,
-          cwd: input.cwd,
-          ...(input.instanceId !== undefined ? { instanceId: input.instanceId } : {}),
-        })
+        .listSkills(
+          {
+            provider: input.provider,
+            threadId: input.threadId,
+            cwd: input.cwd,
+            ...(input.instanceId !== undefined ? { instanceId: input.instanceId } : {}),
+          },
+          { projectCwd: input.projectCwd },
+        )
         .pipe(
           Effect.map((result) => result.skills),
           Effect.catch((error) =>
@@ -1445,6 +1449,7 @@ const make = Effect.gen(function* () {
       available = yield* Effect.tryPromise(() =>
         discoverSkillsCatalog({
           cwd: input.cwd ?? null,
+          projectCwd: input.projectCwd,
           homeDir: serverConfig.homeDir,
           synaraBaseDir: serverConfig.baseDir,
           provider: input.provider,
@@ -3982,6 +3987,7 @@ const make = Effect.gen(function* () {
           ? yield* resolveClaudeSkillConfigDir(providerThread.id, steerInstanceId)
           : undefined;
       const steerSkills = yield* resolveTurnSkills({
+        projectCwd: worktreeSource,
         provider: steerProvider,
         threadId: providerThread.id,
         instanceId: steerInstanceId,
@@ -4501,6 +4507,7 @@ const make = Effect.gen(function* () {
           )
         : undefined;
     const turnSkills = yield* resolveTurnSkills({
+      projectCwd: worktreeSource,
       provider: selectedProvider as ProviderKind,
       threadId: activeSession.threadId,
       instanceId: activeSession.providerInstanceId,

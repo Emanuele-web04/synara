@@ -94,6 +94,7 @@ export const SkillRootStatus = Schema.Struct({
 export type SkillRootStatus = typeof SkillRootStatus.Type;
 
 export const SkillCopy = Schema.Struct({
+  readable: Schema.optional(Schema.Boolean),
   id: TrimmedNonEmptyString,
   rootId: TrimmedNonEmptyString,
   name: SkillName,
@@ -168,6 +169,7 @@ export const SkillTarget = Schema.Struct({
 export type SkillTarget = typeof SkillTarget.Type;
 
 export const SkillReadInput = Schema.Struct({
+  instanceId: Schema.optional(ProviderInstanceId),
   // Absolute SKILL.md path from the inventory. Reads are validated against the
   // inventoried roots before the file is opened; writes and deletes use SkillTarget.
   path: SkillAbsolutePath,
@@ -245,6 +247,7 @@ export const SkillRestoreInput = Schema.Struct({ target: SkillTarget, item: Skil
 export type SkillRestoreInput = typeof SkillRestoreInput.Type;
 
 export const SkillImportInput = Schema.Struct({
+  standalone: Schema.optional(Schema.Boolean),
   sourcePath: SkillAbsolutePath,
   target: SkillTarget,
   overwrite: Schema.optional(Schema.Boolean),

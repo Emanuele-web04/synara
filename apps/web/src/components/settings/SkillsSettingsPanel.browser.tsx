@@ -175,7 +175,10 @@ vi.mock("~/store", () => ({
     selector({ projects: [PROJECT] }),
 }));
 vi.mock("~/focusedChatContext", () => ({
-  useFocusedChatContext: () => ({ activeThread: null, activeProject: PROJECT }),
+  useFocusedChatContext: () => ({
+    activeThread: { modelSelection: { provider: "codex", instanceId: "codex_work" } },
+    activeProject: PROJECT,
+  }),
 }));
 vi.mock("~/lib/hosts/workspaceFrame", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/lib/hosts/workspaceFrame")>()),
@@ -293,6 +296,8 @@ it("requests the project scope when This project is selected", async () => {
   await vi.waitFor(() => {
     expect(api.skills.getInventory).toHaveBeenCalledWith({
       cwd: "/Users/test/repo",
+      provider: "codex",
+      instanceId: "codex_work",
     });
   });
 });
@@ -367,12 +372,63 @@ it("combines search with filters and previews provider priority without changing
   expect(api.server.updateSettings).not.toHaveBeenCalled();
 });
 
+it("copies only a standalone Pi descriptor into the portable library", async () => {
+  const beta = inventory.entries[1]!;
+  const path = "/Users/test/.pi/agent/skills/beta.md";
+  const copy = {
+    ...beta.copies[0]!,
+    origin: "pi" as const,
+    path,
+    directory: "/Users/test/.pi/agent/skills",
+  };
+  api.skills.getInventory.mockResolvedValueOnce({
+    ...inventory,
+    entries: [{ ...beta, copies: [copy] }],
+  });
+  await render(<Harness />);
+  await page.getByRole("button", { name: "Skill actions" }).first().click();
+  await page.getByRole("menuitem", { name: "Copy to portable library" }).click();
+  await vi.waitFor(() =>
+    expect(api.skills.import).toHaveBeenCalledWith({
+      sourcePath: path,
+      standalone: true,
+      target: { scope: "global", relativePath: "beta" },
+    }),
+  );
+});
+
+it("explains an external link and excludes it from previews and comparisons", async () => {
+  const alpha = inventory.entries[0]!;
+  const link = {
+    ...alpha.copies[0]!,
+    id: "external",
+    link: "symlink" as const,
+    readable: false,
+    writable: false,
+    origin: "claude" as const,
+  };
+  api.skills.getInventory.mockResolvedValueOnce({
+    ...inventory,
+    entries: [
+      { ...alpha, activeCopyId: link.id, copies: [link, { ...alpha.copies[0]!, active: false }] },
+    ],
+  });
+  await render(<Harness />);
+  await page.getByRole("button", { name: "Compare copies of alpha" }).click();
+  await expect.element(page.getByText(/Preview unavailable/)).toBeVisible();
+  expect(api.skills.read).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: /Synara Shadowed/ }).click();
+  await expect.element(page.getByRole("button", { name: "Compare files" })).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(api.skills.read).toHaveBeenCalledTimes(1));
+});
+
 it("only offers file changes for the selected writable copy", async () => {
   const alpha = inventory.entries[0]!;
   const native = {
     ...alpha.copies[0]!,
     origin: "codex" as const,
     id: "native",
+    providerInstanceId: "codex_work",
     writable: false,
     directory: "/Users/test/.codex/skills/alpha",
     path: "/Users/test/.codex/skills/alpha/SKILL.md",
@@ -390,7 +446,13 @@ it("only offers file changes for the selected writable copy", async () => {
   await page.viewport(800, 850);
   await render(<Harness />);
   await page.getByRole("button", { name: "Compare copies of alpha" }).click();
-  await vi.waitFor(() => expect(api.skills.read).toHaveBeenCalledWith({ path: native.path }));
+  expect(api.skills.getInventory).toHaveBeenCalledWith({
+    provider: "codex",
+    instanceId: "codex_work",
+  });
+  await vi.waitFor(() =>
+    expect(api.skills.read).toHaveBeenCalledWith({ path: native.path, instanceId: "codex_work" }),
+  );
   const edit = page.getByRole("button", { name: "Edit skill file" });
   await expect.element(edit).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Move to trash" })).not.toBeInTheDocument();

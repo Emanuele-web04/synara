@@ -108,18 +108,17 @@ export function SkillsSettingsPanel() {
   const selectedProject = projects.find((project) => project.cwd === projectCwd) ?? null;
   const projectName =
     selectedProject?.localName?.trim() || selectedProject?.name || projectCwd || null;
-  const activeProvider = isProviderKind(preview)
-    ? preview
-    : ((scope === "global" || projectCwd === focused.activeProject?.cwd
-        ? focused.activeThread?.modelSelection.provider
-        : undefined) ??
-      selectedProject?.defaultModelSelection?.provider ??
-      undefined);
+  const modelSelection =
+    (scope === "global" || projectCwd === focused.activeProject?.cwd
+      ? focused.activeThread?.modelSelection
+      : null) ?? selectedProject?.defaultModelSelection;
+  const activeProvider = isProviderKind(preview) ? preview : modelSelection?.provider;
 
   const inventoryQuery = useQuery(
     skillsInventoryQueryOptions({
       cwd: scope === "project" ? projectCwd : null,
       provider: activeProvider ?? null,
+      instanceId: isProviderKind(preview) ? null : (modelSelection?.instanceId ?? null),
       enabled: scope === "global" || Boolean(projectCwd),
     }),
   );
@@ -286,7 +285,9 @@ export function SkillsSettingsPanel() {
     if (!copy) return;
     try {
       await importSkill(queryClient, {
-        sourcePath: copy.directory,
+        ...(/[/\\]SKILL\.md$/iu.test(copy.path)
+          ? { sourcePath: copy.directory }
+          : { sourcePath: copy.path, standalone: true }),
         target: skillTargetFor("global", null, portableSkillFolderName(entry.name)),
       });
       toastManager.add({ type: "success", title: t("settings:skillsManager_copied") });

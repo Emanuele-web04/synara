@@ -23,8 +23,6 @@ import { superviseHostConnections } from "./hostConnections/supervisor";
 import { remoteConnectionsUnavailableReason } from "./remoteFeaturePolicy";
 import { accountStateDirectory } from "./accountAuth";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
-import { expandHomePath } from "@synara/shared/synaraHome";
-import { providerStartOptionsFromServerSettings } from "@synara/shared/serverSettings";
 import { AuthControlPlane } from "./auth/Services/AuthControlPlane";
 import { RemoteDeviceTrustRepository } from "./persistence/Services/RemoteDeviceTrust";
 import { makeRemoteAccessManagement, remotePairingChannel } from "./remotePairing/management";
@@ -94,6 +92,7 @@ import {
   type ServerLifecycleStreamEvent,
   type ServerSettings,
   type SkillTarget,
+  type SkillInventoryInput,
 } from "@synara/contracts";
 import { clamp } from "effect/Number";
 import {
@@ -260,7 +259,7 @@ import {
   invalidateSkillsCatalogCache,
   synaraSkillsDir,
 } from "./provider/skillsCatalog";
-import { buildSkillsInventory } from "./provider/skillsInventory";
+import { buildSkillsInventory, skillEnvironment } from "./provider/skillsInventory";
 import {
   createSkill,
   deleteSkill,
@@ -1067,28 +1066,15 @@ const makeWsRpcHandlersLayer = () =>
           Effect.provideService(Path.Path, path),
         );
       });
-      const skillEnvironmentArgs = Effect.fnUntraced(function* () {
+      const skillEnvironmentArgs = Effect.fnUntraced(function* (input: SkillInventoryInput) {
         const settings = yield* serverSettings.getSettings.pipe(
           Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
         );
-        const startOptions = providerStartOptionsFromServerSettings(settings);
-        const claudeHome = startOptions.claudeAgent?.homePath?.trim();
-        const codexHome = startOptions.codex?.homePath?.trim();
-        const piAgentDir = startOptions.pi?.agentDir?.trim();
-        const ompAgentDir = startOptions.omp?.agentDir?.trim();
-        return {
-          settings,
-          overrides: {
-            ...(claudeHome
-              ? {
-                  claudeConfigDir: path.join(expandHomePath(claudeHome, config.homeDir), ".claude"),
-                }
-              : {}),
-            ...(codexHome ? { codexHomePath: expandHomePath(codexHome, config.homeDir) } : {}),
-            ...(piAgentDir ? { piAgentDir: expandHomePath(piAgentDir, config.homeDir) } : {}),
-            ...(ompAgentDir ? { ompAgentDir: expandHomePath(ompAgentDir, config.homeDir) } : {}),
-          },
-        };
+        const environment = skillEnvironment(settings, input, config.homeDir);
+        if (!environment) {
+          return yield* new WsRpcError({ message: "Unknown skill provider instance." });
+        }
+        return { settings, ...environment };
       });
       const canonicalSkillWorkspace = Effect.fnUntraced(function* (requested: string) {
         const cwd = yield* canonicalizeProjectWorkspaceRoot(requested);
@@ -3478,7 +3464,24 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.providerListCommands]: (input) =>
           rpcEffect(providerDiscoveryService.listCommands(input), "Failed to list commands"),
         [WS_METHODS.providerListSkills]: (input) =>
-          rpcEffect(providerDiscoveryService.listSkills(input), "Failed to list skills"),
+          rpcEffect(
+            Effect.gen(function* () {
+              let projectCwd: string | null = null;
+              if (input.threadId) {
+                const thread = yield* projectionReadModelQuery.getThreadShellById(
+                  ThreadId.makeUnsafe(input.threadId),
+                );
+                if (Option.isSome(thread) && thread.value.worktreePath) {
+                  const project = yield* projectionReadModelQuery.getProjectShellById(
+                    thread.value.projectId,
+                  );
+                  if (Option.isSome(project)) projectCwd = project.value.workspaceRoot;
+                }
+              }
+              return yield* providerDiscoveryService.listSkills(input, { projectCwd });
+            }),
+            "Failed to list skills",
+          ),
         [WS_METHODS.providerListSkillsCatalog]: (input) =>
           rpcEffect(
             Effect.tryPromise(() =>
@@ -3498,8 +3501,23 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.skillsGetInventory]: (input) =>
           Effect.gen(function* () {
-            const environment = yield* skillEnvironmentArgs();
+            const environment = yield* skillEnvironmentArgs(input);
             const cwd = input.cwd ? yield* canonicalSkillWorkspace(input.cwd) : null;
+            const catalog = input.provider
+              ? yield* providerDiscoveryService
+                  .listSkills(
+                    {
+                      provider: input.provider,
+                      cwd: cwd ?? config.homeDir,
+                      ...(environment.instanceId ? { instanceId: environment.instanceId } : {}),
+                    },
+                    { includeHidden: true },
+                  )
+                  .pipe(
+                    Effect.map((result) => result.skills),
+                    Effect.orElseSucceed(() => []),
+                  )
+              : [];
             const disabled = {
               global: environment.settings.skills.disabled,
               project: cwd ? (environment.settings.skills.projectDisabled[cwd] ?? []) : [],
@@ -3507,12 +3525,13 @@ const makeWsRpcHandlersLayer = () =>
             return yield* skillOperation(
               () =>
                 buildSkillsInventory({
+                  catalog,
                   cwd,
                   homeDir: config.homeDir,
                   synaraBaseDir: config.baseDir,
                   ...environment.overrides,
                   ...(input.provider ? { provider: input.provider } : {}),
-                  ...(input.instanceId ? { providerInstanceId: input.instanceId } : {}),
+                  providerInstanceId: environment.instanceId,
                   disabled,
                 }),
               "Failed to load skills",
@@ -3520,7 +3539,7 @@ const makeWsRpcHandlersLayer = () =>
           }),
         [WS_METHODS.skillsRead]: (input) =>
           Effect.gen(function* () {
-            const environment = yield* skillEnvironmentArgs();
+            const environment = yield* skillEnvironmentArgs(input);
             const cwd = input.cwd ? yield* canonicalSkillWorkspace(input.cwd) : null;
             return yield* skillOperation(
               () =>

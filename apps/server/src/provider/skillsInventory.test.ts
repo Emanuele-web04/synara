@@ -16,7 +16,8 @@ import {
   filterHiddenSkills,
   mergeSkillsIntoCatalog,
 } from "./skillsCatalog.ts";
-import { buildSkillsInventory } from "./skillsInventory.ts";
+import { buildSkillsInventory, skillEnvironment } from "./skillsInventory.ts";
+import { DEFAULT_SERVER_SETTINGS } from "@synara/contracts";
 import { deleteSkill, readSkillAtPath } from "./skillsManager.ts";
 
 let root: string;
@@ -56,6 +57,51 @@ afterEach(() => {
 });
 
 describe("buildSkillsInventory", () => {
+  it("uses the selected instance's Codex home for inventory and detail reads", async () => {
+    const homePath = path.join(root, "work-codex");
+    const instanceId = "codex_work";
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [instanceId]: { driver: "codex" as const, enabled: true, config: { homePath } },
+      },
+    };
+    await writeSkill(path.join(homePath, "skills", "release"), "release", "Instance only");
+    const environment = skillEnvironment(settings, { provider: "codex", instanceId }, homeDir)!;
+    const result = await buildSkillsInventory({
+      homeDir,
+      synaraBaseDir,
+      ...environment.overrides,
+      providerInstanceId: environment.instanceId,
+    });
+    const copy = result.entries[0]!.copies[0]!;
+    expect(copy.providerInstanceId).toBe(instanceId);
+    const read = skillEnvironment(settings, { instanceId: copy.providerInstanceId! }, homeDir)!;
+    const detail = await readSkillAtPath({
+      baseDir: synaraBaseDir,
+      homeDir,
+      path: copy.path,
+      ...read.overrides,
+    });
+    expect(detail.contents).toContain("Instance only");
+    expect(skillEnvironment(settings, { instanceId: "unknown" }, homeDir)).toBeNull();
+  });
+
+  it("marks Cursor's native home winner over a portable project copy", async () => {
+    const native = path.join(homeDir, ".cursor", "skills", "release");
+    await writeSkill(native, "release", "Native");
+    await writeSkill(path.join(cwd, ".synara", "skills", "release"), "release", "Portable");
+    const input = { homeDir, synaraBaseDir, cwd, provider: "cursor" as const };
+    const catalog = mergeSkillsIntoCatalog({
+      native: [{ name: "release", path: path.join(native, "SKILL.md"), enabled: true }],
+      catalog: await discoverSkillsCatalog(input),
+    });
+    const { entries } = await buildSkillsInventory({ ...input, catalog });
+    expect(entries[0]?.copies).toHaveLength(2);
+    expect(entries[0]?.copies.find((copy) => copy.active)?.path).toBe(catalog[0]?.path);
+    expect(entries[0]?.description).toBe("Native");
+  });
+
   it("counts a home folder reached through a project ancestor alias only once", async () => {
     const skills = path.join(synaraBaseDir, "skills");
     await writeSkill(path.join(skills, "release"), "release", "Home copy");
@@ -249,6 +295,7 @@ describe("buildSkillsInventory", () => {
     const inventory = await buildSkillsInventory({ homeDir, synaraBaseDir });
     const copy = inventory.entries.find((entry) => entry.key === "linked-skill")?.copies[0];
     expect(copy?.link).toBe("symlink");
+    expect(copy?.readable).toBe(false);
     expect(copy?.realPath).toBe(path.join(await realpath(realDirectory), "SKILL.md"));
     expect(copy?.path).toContain(path.join(".claude", "skills", "linked-skill", "SKILL.md"));
   });

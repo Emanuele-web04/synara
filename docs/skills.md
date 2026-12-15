@@ -15,7 +15,9 @@ in each source. Filtering by a source includes its shadowed copies, too.
 
 Use the priority menu to preview which copy Synara would select for another
 provider. This changes the preview only. It leaves your chat provider and visibility
-settings alone. **Default priority** follows the current context.
+settings alone. **Default priority** follows the active provider instance, including
+its configured skill folders. Native provider matches take priority. In a worktree,
+Synara also looks for portable skills in the original project's `.synara/skills`.
 
 Open a skill by name or copy count, then select a path under **On-disk copies**.
 The preview, reveal, edit, and trash actions follow that selection. Selecting a
@@ -26,7 +28,8 @@ inherits a computer-wide skill.
 Choose **Compare files** to see the differences between two `SKILL.md` files.
 The selected copy stays on the right. Choose a different comparison file on the
 left if there are more than two copies. The actions at the bottom always apply
-to the selected copy.
+to the selected copy. A link that resolves outside its skills folder stays listed
+with an explanation and is excluded from comparisons.
 
 ## Write and recover drafts
 
@@ -93,13 +96,15 @@ it into a Synara root, but it does not edit another tool's files.
   changed on disk after you opened it, Synara refuses the save instead of
   overwriting the newer version.
 - **Copy to portable library** copies a readable provider or project skill into
-  `~/.synara/skills` without changing the source copy.
+  `~/.synara/skills` without changing the source copy. For a standalone Pi or Oh My Pi
+  Markdown file, Synara installs just that file as `SKILL.md`.
 - **Import** copies a whole folder that contains a `SKILL.md`. The suggested
   destination follows the source until you customize it. Changing either path
   clears the replacement checkbox. If the destination skill changes during
   the copy, the replacement stops. Symlinks and special
   files are refused; `.git`, `node_modules`, `.trash`, and dot-directories are
-  skipped. The import is capped at 2,000 files, 32 MB, and 16 directory levels.
+  skipped. On POSIX systems executable helpers retain owner execute permission.
+  The import is capped at 2,000 files, 32 MB, and 16 directory levels.
 - **Move to trash** moves the skill folder to `~/.synara/trash/skills/` or
   `<project>/.synara/trash/skills/`, writes a manifest, and leaves other copies
   with the same name alone.

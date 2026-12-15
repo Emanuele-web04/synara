@@ -19,11 +19,19 @@ export default function SkillComparison({
   contents: string;
 }) {
   const { t } = useTranslation();
-  const choices = entry.copies.filter((copy) => copy.id !== entry.primaryCopy?.id);
+  const choices = entry.copies.filter(
+    (copy) => copy.readable !== false && copy.id !== entry.primaryCopy?.id,
+  );
   const [id, setId] = useState("");
   const left = choices.find((copy) => copy.id === id) ?? choices[0];
   const right = entry.primaryCopy;
-  const query = useQuery(skillContentQueryOptions({ path: left?.path ?? null, cwd }));
+  const query = useQuery(
+    skillContentQueryOptions({
+      path: left?.path ?? null,
+      cwd,
+      instanceId: left?.providerInstanceId,
+    }),
+  );
   if (!left || !right) return null;
   return (
     <div className="space-y-3">

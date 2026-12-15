@@ -5,12 +5,21 @@
 // Layer: Server provider discovery helper
 
 import { disabledSkillNameSets, SKILL_ORIGIN_PROVIDERS } from "@synara/shared/skills";
+import {
+  providerStartOptionsFromInstance,
+  resolveProviderInstance,
+} from "@synara/shared/providerInstances";
+import { expandHomePath } from "@synara/shared/synaraHome";
+import { providerStartOptionsFromServerSettings } from "@synara/shared/serverSettings";
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import * as nodePath from "node:path";
 
 import type {
+  ProviderSkillDescriptor,
+  ServerSettings,
+  SkillInventoryInput,
   SkillCopy,
   SkillDisabledNames,
   SkillEntry,
@@ -33,8 +42,40 @@ import {
   skillNameKey,
   skillRootWritable,
 } from "./skillsCatalog.ts";
+import { requireRealRoot } from "./skillsManager.ts";
+import { isContainedPath } from "../workspace/realPathContainment.ts";
+
+// Inventory and detail reads must agree on which instance owns each provider root.
+export function skillEnvironment(
+  settings: ServerSettings,
+  input: SkillInventoryInput,
+  homeDir: string,
+) {
+  const instance =
+    input.instanceId || input.provider ? resolveProviderInstance(settings, input) : null;
+  if (input.instanceId && !instance) return null;
+  const options = {
+    ...providerStartOptionsFromServerSettings(settings),
+    ...(instance ? providerStartOptionsFromInstance(instance) : {}),
+  };
+  const expand = (path?: string) => (path?.trim() ? expandHomePath(path.trim(), homeDir) : null);
+  const claude = options.claudeAgent;
+  const claudeHome = expand(claude?.homePath);
+  return {
+    instanceId: instance?.instanceId,
+    overrides: {
+      claudeConfigDir:
+        expand(claude?.environment?.CLAUDE_CONFIG_DIR) ??
+        (claudeHome ? nodePath.join(claudeHome, ".claude") : undefined),
+      codexHomePath: expand(options.codex?.homePath),
+      piAgentDir: expand(options.pi?.agentDir),
+      ompAgentDir: expand(options.omp?.agentDir),
+    },
+  };
+}
 
 export interface SkillsInventoryInput extends SkillsCatalogDiscoveryInput {
+  readonly catalog?: readonly ProviderSkillDescriptor[];
   readonly providerInstanceId?: string | undefined;
   readonly disabled?: SkillDisabledNames | undefined;
 }
@@ -86,6 +127,7 @@ function frontmatterString(
 }
 
 async function readCopy(input: {
+  realRoot: string | null;
   root: InventoryRoot;
   skillPath: string;
   providerInstanceId?: string | undefined;
@@ -170,6 +212,12 @@ async function readCopy(input: {
     directory,
     ...(realPath ? { realPath } : {}),
     link,
+    readable: Boolean(
+      input.realRoot &&
+      realPath &&
+      isContainedPath(input.realRoot, realPath) &&
+      realPath.toLowerCase().endsWith(".md"),
+    ),
     scope: input.root.scope,
     origin: input.root.origin,
     ...(provider ? { provider } : {}),
@@ -246,11 +294,14 @@ async function scanRoot(input: {
   }
 
   // Only immediate children are checked for empty or unrecognized folders.
+  const owner =
+    input.root.scope === "project" ? nodePath.dirname(nodePath.dirname(path)) : undefined;
+  const realRoot = await requireRealRoot(path, owner).catch(() => null);
   const knownDirs = new Set(
     skillPaths.map((file) => nodePath.relative(path, file).split(nodePath.sep)[0]),
   );
   for (const skillPath of skillPaths) {
-    const result = await readCopy({ ...input, skillPath });
+    const result = await readCopy({ ...input, skillPath, realRoot });
     if (!result) {
       const stat = await fs.stat(skillPath).catch(() => null);
       const oversized = stat && stat.size > SKILL_FILE_MAX_BYTES;
@@ -311,7 +362,9 @@ async function scanRoot(input: {
 function groupCopies(
   allCopies: ReadonlyArray<SkillCopy>,
   disabled: ReturnType<typeof disabledSkillNameSets>,
+  catalog: readonly ProviderSkillDescriptor[] = [],
 ): SkillEntry[] {
+  const winners = new Map(catalog.map((skill) => [skillNameKey(skill.name), skill.path]));
   const byName = new Map<string, SkillCopy[]>();
   for (const copy of allCopies) {
     const key = skillNameKey(copy.name);
@@ -321,8 +374,10 @@ function groupCopies(
   }
   const entries: SkillEntry[] = [];
   for (const [key, copies] of byName.entries()) {
-    // Root order sets precedence. A stale global hide cannot hide a project-only skill.
-    const primary = copies[0];
+    const winner = winners.get(key);
+    const primary =
+      copies.find((copy) => copy.path === winner || (winner && copy.realPath === winner)) ??
+      copies[0];
     if (!primary) continue;
     const hidden =
       disabled.project.has(key) ||
@@ -356,7 +411,7 @@ export async function buildSkillsInventory(
     roots.map((root) => scanRoot({ root, providerInstanceId: input.providerInstanceId })),
   );
   const copies = rootResults.flatMap((result) => result.copies);
-  const entries = groupCopies(copies, disabled);
+  const entries = groupCopies(copies, disabled, input.catalog);
   const knownNames = new Set(entries.map((entry) => entry.key));
   const diagnostics = rootResults.flatMap((result) => result.diagnostics);
   // One issue per scope, because the two settings lists are cleared separately and

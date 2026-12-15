@@ -108,9 +108,17 @@ export function SkillDetailSheet(props: {
 }) {
   const { t } = useTranslation();
   const [compare, setCompare] = useState(false);
-  const path = props.entry?.primaryCopy?.path ?? null;
+  const primary = props.entry?.primaryCopy;
+  const path = primary?.readable === false ? null : (primary?.path ?? null);
+  const canCompare =
+    path && props.entry?.copies.some((copy) => copy.readable !== false && copy.id !== primary?.id);
   const contentQuery = useQuery(
-    skillContentQueryOptions({ cwd: props.cwd, path, enabled: props.open }),
+    skillContentQueryOptions({
+      cwd: props.cwd,
+      path,
+      instanceId: primary?.providerInstanceId,
+      enabled: props.open,
+    }),
   );
 
   return (
@@ -118,7 +126,7 @@ export function SkillDetailSheet(props: {
       <SheetPopup
         side="right"
         variant="inset"
-        className={compare ? "sm:w-[92vw] sm:max-w-6xl" : "sm:max-w-lg"}
+        className={compare && canCompare ? "sm:w-[92vw] sm:max-w-6xl" : "sm:max-w-lg"}
       >
         <SheetHeader>
           <SheetTitle>
@@ -133,7 +141,7 @@ export function SkillDetailSheet(props: {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-ui font-medium">{t("settings:skillsManager_copiesTitle")}</h3>
-                {props.entry.copies.length > 1 && (
+                {canCompare && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -144,7 +152,7 @@ export function SkillDetailSheet(props: {
                   </Button>
                 )}
               </div>
-              <div className={compare ? "grid gap-2 sm:grid-cols-2" : "space-y-2"}>
+              <div className={compare && canCompare ? "grid gap-2 sm:grid-cols-2" : "space-y-2"}>
                 {props.entry.copies.map((copy) => (
                   <CopyRow
                     key={copy.id}
@@ -156,13 +164,17 @@ export function SkillDetailSheet(props: {
               </div>
             </div>
           ) : null}
-          {contentQuery.isLoading ? (
+          {primary?.readable === false ? (
+            <p className="text-ui-sm text-muted-foreground">
+              {t("settings:skillsManager_previewUnavailable")}
+            </p>
+          ) : contentQuery.isLoading ? (
             <Skeleton className="h-40 w-full rounded-xl" />
           ) : contentQuery.isError ? (
             <p className="text-ui-sm text-destructive">
               {t("settings:skillsManager_detailLoadFailed")}
             </p>
-          ) : compare && props.entry && contentQuery.data ? (
+          ) : compare && canCompare && props.entry && contentQuery.data ? (
             <Suspense fallback={<Skeleton className="h-56" />}>
               <SkillComparison
                 entry={props.entry}
