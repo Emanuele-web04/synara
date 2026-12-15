@@ -207,7 +207,7 @@ it("selects an element and queues the creator's feedback as a removable annotati
   await expect.element(page.getByRole("button", { name: "Comment on an element" })).toBeVisible();
   expect(document.querySelector("iframe")?.getAttribute("sandbox")).not.toContain("same-origin");
   await page.getByRole("button", { name: "Comment on an element" }).click();
-  await page.getByRole("button", { name: "Select an element to comment on" }).click();
+  await page.getByRole("button", { name: "Select one or more elements to comment on" }).click();
   await page.getByRole("textbox").fill("Show totals");
   await page.getByRole("button", { name: "Add to chat" }).click();
   const annotations =
@@ -220,6 +220,48 @@ it("selects an element and queues the creator's feedback as a removable annotati
   expect(block).toContain("synara_read_artifact");
   expect(extractTrailingBrowserAnnotations(block, id).annotations).toEqual(annotations);
   expect(rpc).toHaveBeenCalledTimes(1);
+});
+
+it("toggles picks and adds one shared comment to every selected target", async () => {
+  rpc.mockResolvedValueOnce({
+    html: "<style>button,section{position:fixed;top:0;width:50%;height:100%}button{left:0}section{right:0}</style><button>Report</button><section>Totals</section>",
+  });
+  await mount();
+  await page.getByRole("button", { name: "Comment on an element" }).click();
+  const picker = page.getByRole("button", { name: "Select one or more elements to comment on" });
+  const left = { position: { x: 80, y: 80 } };
+  const right = { position: { x: 380, y: 80 } };
+  const chips = page.getByTestId("browser-annotation-chip");
+  await picker.click(left);
+  await expect.element(chips.first()).toHaveTextContent("button");
+  await page.getByTestId("composer-editor").fill("Align these");
+  await picker.click(right);
+  await expect.element(chips.nth(1)).toHaveTextContent("section");
+  await picker.click(left);
+  await expect.element(chips.first()).toHaveTextContent("section");
+  await page.getByRole("button", { name: "Remove browser annotation 1" }).click();
+  await expect.element(chips).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Add to chat" })).toBeDisabled();
+  // Fire both before the iframe can respond to either pick.
+  const overlay = picker.element();
+  const bounds = overlay.getBoundingClientRect();
+  for (const { position } of [left, right]) {
+    overlay.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        clientX: bounds.left + position.x,
+        clientY: bounds.top + position.y,
+      }),
+    );
+  }
+  await expect.element(chips.nth(1)).toHaveTextContent("section");
+  await userEvent.keyboard("{Enter}");
+  const annotations =
+    useComposerDraftStore.getState().draftsByThreadId[threadId]?.browserAnnotations;
+  expect(annotations).toMatchObject([
+    { ordinal: 1, tagName: "button", comment: "Align these", fingerprint: revision },
+    { ordinal: 2, tagName: "section", comment: "Align these", fingerprint: revision },
+  ]);
 });
 
 it("requires a deliberate publication, shares the precise revision and revokes it", async () => {
