@@ -5,7 +5,7 @@
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
-import { access } from "node:fs/promises";
+import { access, open } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -19,6 +19,7 @@ import {
   filterHiddenSkills,
   mergeSkillsIntoCatalog,
   parseSkillFrontmatter,
+  readStableSkillBytes,
 } from "./skillsCatalog.ts";
 import { pathIsWithin } from "./claudePluginSkills.ts";
 
@@ -152,6 +153,18 @@ describe("pathIsWithin", () => {
 });
 
 describe("discoverSkillsCatalog", () => {
+  it("rejects a prefix when a helper grows after the size check", async () => {
+    const file = await open(path.join(root, "helper"), "w+");
+    try {
+      await file.writeFile("first");
+      const original = await file.stat();
+      await file.writeFile("second");
+      expect(await readStableSkillBytes(file, original)).toBeNull();
+    } finally {
+      await file.close();
+    }
+  });
+
   it("does not let a pending scan repopulate the cache after invalidation", async () => {
     const input = { homeDir, synaraBaseDir };
     const pending = discoverSkillsCatalog(input);

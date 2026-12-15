@@ -8,7 +8,7 @@
 // Exports: parseSkillFrontmatter, collectSkillsFromRoots, discoverSkillsCatalog,
 //          mergeSkillsIntoCatalog, filterHiddenSkills, ensureSynaraSkillsDir
 
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import * as nodePath from "node:path";
@@ -273,8 +273,19 @@ export function skipSkillDirectory(name: string) {
   return SKILL_WALK_SKIP_DIR_NAMES.has(name) || name.startsWith(SKILL_STAGE_PREFIX);
 }
 
-// Use one bounded read for discovery and inventory. Never hash a prefix or
-// let a file replaced during a scan hold up discovery of other skills.
+// Callers open with their own link policy and check the size limit before allocation.
+export async function readStableSkillBytes(handle: fs.FileHandle, stat: Stats) {
+  const bytes = Buffer.alloc(stat.size);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+    if (!bytesRead) return null;
+    offset += bytesRead;
+  }
+  const after = await handle.stat();
+  return after.size === stat.size && after.mtimeMs === stat.mtimeMs ? bytes : null;
+}
+
 export async function readDiscoveryFile(path: string, limit = SKILL_FILE_MAX_BYTES) {
   const handle = await fs
     .open(path, constants.O_RDONLY | (supportsPosixPermissions() ? constants.O_NONBLOCK : 0))
@@ -283,16 +294,8 @@ export async function readDiscoveryFile(path: string, limit = SKILL_FILE_MAX_BYT
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > limit) return null;
-    const bytes = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
-      if (!bytesRead) return null;
-      offset += bytesRead;
-    }
-    const after = await handle.stat();
-    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) return null;
-    return { bytes, stat };
+    const bytes = await readStableSkillBytes(handle, stat);
+    return bytes ? { bytes, stat } : null;
   } catch {
     return null;
   } finally {

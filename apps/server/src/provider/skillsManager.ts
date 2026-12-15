@@ -57,6 +57,7 @@ import {
 } from "./skillsPaths.ts";
 import {
   SKILL_STAGE_PREFIX,
+  readStableSkillBytes,
   skipSkillDirectory,
   collectSkillRoots,
   parseSkillFrontmatter,
@@ -70,15 +71,7 @@ const READ_FILE_FLAGS =
   (supportsPosixPermissions() ? fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK : 0);
 const TRASH_MANIFEST_FILE_NAME = "manifest.json";
 
-const SKIPPED_DIRECTORY_NAMES = new Set([
-  ".git",
-  ".hg",
-  ".svn",
-  "node_modules",
-  ".trash",
-  "__MACOSX",
-]);
-const SKIPPED_FILE_NAMES = new Set([".DS_Store"]);
+const SKIPPED_DIRECTORY_NAMES = new Set(["node_modules", "__MACOSX"]);
 const MAX_REPORTED_WARNINGS = 20;
 
 export type SkillChangeListener = () => void | Promise<void>;
@@ -255,48 +248,36 @@ async function readBoundedFile(
   filePath: string,
   maxBytes: number,
   context: string,
-): Promise<Buffer> {
-  let handle: fs.FileHandle;
+  expectedSize?: number,
+) {
+  let handle: fs.FileHandle | undefined;
   try {
     handle = await fs.open(filePath, READ_FILE_FLAGS);
-  } catch (cause) {
-    throw mapFsError(cause, context);
-  }
-  try {
     const stat = await handle.stat();
     if (!stat.isFile()) {
       throw new SkillOperationError("INVALID", `${context} is not a regular file`, {
         path: filePath,
       });
     }
-    const checkSize = (size: number) => {
-      if (size > maxBytes) {
-        throw new SkillOperationError("TOO_LARGE", `${context} is larger than ${maxBytes} bytes`, {
-          path: filePath,
-        });
-      }
-    };
-    checkSize(stat.size);
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let chunkSize = stat.size > 0 ? Math.min(stat.size, 64 * 1024) : 64 * 1024;
-    while (true) {
-      const chunk = Buffer.alloc(Math.max(1, Math.min(chunkSize, maxBytes + 1 - total)));
-      let bytesRead: number;
-      try {
-        ({ bytesRead } = await handle.read(chunk, 0, chunk.length, null));
-      } catch (cause) {
-        throw mapFsError(cause, context);
-      }
-      if (bytesRead === 0) break;
-      total += bytesRead;
-      checkSize(total);
-      chunks.push(chunk.subarray(0, bytesRead));
-      chunkSize = 64 * 1024;
+    if (stat.size > maxBytes) {
+      throw new SkillOperationError("TOO_LARGE", `${context} is larger than ${maxBytes} bytes`, {
+        path: filePath,
+      });
     }
-    return Buffer.concat(chunks, total);
+    const bytes =
+      expectedSize === undefined || expectedSize === stat.size
+        ? await readStableSkillBytes(handle, stat)
+        : null;
+    if (!bytes) {
+      throw new SkillOperationError("CONFLICT", `${context} changed while reading`, {
+        path: filePath,
+      });
+    }
+    return { bytes, mode: stat.mode };
+  } catch (cause) {
+    throw mapFsError(cause, context);
   } finally {
-    await handle.close().catch(() => undefined);
+    await handle?.close().catch(() => undefined);
   }
 }
 
@@ -313,7 +294,11 @@ async function lookupSkillVersion(
     throw mapFsError(cause, `Skill file ${skillFile}`);
   }
   if (realFile === null) return undefined;
-  const bytes = await readBoundedFile(realFile, SKILL_FILE_MAX_BYTES, `Skill file ${skillFile}`);
+  const { bytes } = await readBoundedFile(
+    realFile,
+    SKILL_FILE_MAX_BYTES,
+    `Skill file ${skillFile}`,
+  );
   return versionOfBytes(bytes);
 }
 
@@ -518,7 +503,11 @@ export async function readSkillAtPath(input: SkillReadAtPathInput): Promise<Skil
       path: lexicalPath,
     });
   }
-  const bytes = await readBoundedFile(realFile, SKILL_FILE_MAX_BYTES, `Skill file ${lexicalPath}`);
+  const { bytes } = await readBoundedFile(
+    realFile,
+    SKILL_FILE_MAX_BYTES,
+    `Skill file ${lexicalPath}`,
+  );
   const directory = nodePath.dirname(lexicalPath);
   const directoryStat = await lstatOrNull(directory);
   const link: SkillLinkState =
@@ -754,49 +743,14 @@ function warnOnce(counters: CopyCounters, message: string): void {
   }
 }
 
-async function copyFileNoFollow(input: {
-  readonly sourcePath: string;
-  readonly destinationPath: string;
-  readonly expectedSize: number;
-  readonly maxBytes: number;
-}): Promise<void> {
-  const handle = await fs.open(input.sourcePath, READ_FILE_FLAGS);
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile()) {
-      throw new SkillOperationError("INVALID", "Source entry is not a regular file", {
-        path: input.sourcePath,
-      });
-    }
-    if (stat.size !== input.expectedSize) {
-      throw new SkillOperationError("CONFLICT", "Source entry changed while copying", {
-        path: input.sourcePath,
-      });
-    }
-    if (stat.size > input.maxBytes) {
-      throw new SkillOperationError("TOO_LARGE", "Copied skill exceeds the size limit", {
-        path: input.sourcePath,
-      });
-    }
-    const buffer = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-    if (offset !== buffer.length) {
-      throw new SkillOperationError("IO", "Source entry shrank while copying", {
-        path: input.sourcePath,
-      });
-    }
-    const mode = 0o600 | (supportsPosixPermissions() ? stat.mode & 0o100 : 0);
-    await fs.writeFile(input.destinationPath, buffer, { flag: "wx", mode });
-  } catch (cause) {
-    throw mapFsError(cause, `Copy of ${input.sourcePath}`);
-  } finally {
-    await handle.close().catch(() => undefined);
-  }
+async function copyFileNoFollow(sourcePath: string, destinationPath: string, expectedSize: number) {
+  const limit =
+    nodePath.basename(destinationPath) === SKILL_FILE_NAME
+      ? SKILL_FILE_MAX_BYTES
+      : SKILL_IMPORT_MAX_BYTES;
+  const source = await readBoundedFile(sourcePath, limit, `Copy of ${sourcePath}`, expectedSize);
+  const mode = 0o600 | (supportsPosixPermissions() ? source.mode & 0o100 : 0);
+  await fs.writeFile(destinationPath, source.bytes, { flag: "wx", mode });
 }
 
 async function copySkillTree(input: {
@@ -805,14 +759,6 @@ async function copySkillTree(input: {
   readonly counters: CopyCounters;
   readonly depth: number;
 }): Promise<void> {
-  if (input.depth > SKILL_IMPORT_MAX_DEPTH) {
-    throw new SkillOperationError(
-      "TOO_LARGE",
-      `Skill folders may be at most ${SKILL_IMPORT_MAX_DEPTH} levels deep`,
-      { path: input.sourceDirectory },
-    );
-  }
-
   const entries = (await fs.readdir(input.sourceDirectory, { withFileTypes: true })).toSorted(
     (left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
   );
@@ -861,17 +807,6 @@ async function copySkillTree(input: {
       warnOnce(input.counters, `Skipped dot file ${entry.name}`);
       continue;
     }
-    if (SKIPPED_FILE_NAMES.has(entry.name)) {
-      warnOnce(input.counters, `Skipped file ${entry.name}`);
-      continue;
-    }
-    if (entry.name === SKILL_FILE_NAME && stat.size > SKILL_FILE_MAX_BYTES) {
-      throw new SkillOperationError(
-        "TOO_LARGE",
-        `${SKILL_FILE_NAME} must be at most ${SKILL_FILE_MAX_BYTES} bytes`,
-        { path: sourcePath },
-      );
-    }
 
     input.counters.files += 1;
     if (input.counters.files > SKILL_IMPORT_MAX_FILES) {
@@ -890,12 +825,7 @@ async function copySkillTree(input: {
       );
     }
 
-    await copyFileNoFollow({
-      sourcePath,
-      destinationPath,
-      expectedSize: stat.size,
-      maxBytes: SKILL_IMPORT_MAX_BYTES,
-    });
+    await copyFileNoFollow(sourcePath, destinationPath, stat.size);
   }
 }
 
@@ -1027,14 +957,11 @@ export async function importSkill(
       const stat = await lstatOrNull(input.sourcePath);
       if (!stat?.isFile())
         throw new SkillOperationError("INVALID", "Expected a regular skill file.");
-      await copyFileNoFollow({
-        sourcePath: input.sourcePath,
-        destinationPath: nodePath.join(stageDirectory, SKILL_FILE_NAME),
-        expectedSize: stat.size,
-        maxBytes: SKILL_FILE_MAX_BYTES,
-      });
-      counters.files = 1;
-      counters.bytes = stat.size;
+      await copyFileNoFollow(
+        input.sourcePath,
+        nodePath.join(stageDirectory, SKILL_FILE_NAME),
+        stat.size,
+      );
     } else {
       await copySkillTree({
         sourceDirectory,
@@ -1152,7 +1079,7 @@ async function readTrashItem(owner: TrashOwner, id: string) {
   const base = owner.cwd ?? owner.baseDir;
   await assertNoSymlinkedComponents(base, manifest);
   const data = JSON.parse(
-    (await readBoundedFile(manifest, 8192, "Skill trash manifest")).toString("utf8"),
+    (await readBoundedFile(manifest, 8192, "Skill trash manifest")).bytes.toString("utf8"),
   );
   if (data?.scope !== scope) throw new SkillOperationError("INVALID", "Invalid trash scope");
   const item = Schema.decodeUnknownSync(SkillTrashItem)({ ...data, id });
@@ -1226,7 +1153,7 @@ export async function restoreSkill(
     )
       throw new SkillOperationError("CONFLICT", "Trash entry changed. Refresh and try again.");
     await checkRestoreTree(source);
-    const bytes = await readBoundedFile(file, SKILL_FILE_MAX_BYTES, "Trashed skill");
+    const { bytes } = await readBoundedFile(file, SKILL_FILE_MAX_BYTES, "Trashed skill");
     if (versionOfBytes(bytes) !== item.version)
       throw new SkillOperationError("CONFLICT", "Trashed skill changed on disk.");
     await assertSkillRootUnchanged(target, realRoot);
