@@ -441,30 +441,51 @@ export class BrowserExtensionController {
   }
 
   private guardedCdp(link: ExtensionLink, owner: AgentTab, signal?: AbortSignal): CdpLink {
+    const check = (tabId = owner.tabId) => {
+      signal?.throwIfAborted();
+      this.assertPageAvailable(owner);
+      if (
+        this.tabs.get(tabId) !== owner ||
+        owner.detached ||
+        this.relay.link(owner.profileId) !== link
+      )
+        throw new BrowserExtensionError(
+          "TabNotOwned",
+          "This tab is no longer under agent control.",
+          tabId,
+        );
+    };
     return {
       frameCache: owner,
+      readSnapshot: async (expression) => {
+        if (
+          !owner.mainFrameId ||
+          !link.profile.capabilities.has("read-page") ||
+          !decideSite(this.settings, owner.url).allowed
+        )
+          return undefined;
+        const url = owner.url;
+        check();
+        const result = await link.call<{ page: PageRead } | { changed: true }>(
+          "debugger.readPage",
+          { tabId: owner.tabId, url, frameId: owner.mainFrameId, expression },
+        );
+        check();
+        if ("changed" in result) {
+          delete owner.mainFrameId;
+          return undefined;
+        }
+        return result.page;
+      },
       sendCdp: async <T>(
         tabId: number,
         method: string,
         params?: Record<string, unknown>,
         timeoutMs?: number,
       ) => {
-        signal?.throwIfAborted();
-        this.assertPageAvailable(owner);
+        check(tabId);
         await this.assertCurrentTabSite(link, tabId);
-        signal?.throwIfAborted();
-        if (
-          this.tabs.get(tabId) !== owner ||
-          owner.paused ||
-          owner.detached ||
-          owner.profileId !== link.profileId
-        ) {
-          throw new BrowserExtensionError(
-            "TabNotOwned",
-            "This tab is no longer under agent control.",
-            tabId,
-          );
-        }
+        check(tabId);
         return await link.sendCdp<T>(tabId, method, params, timeoutMs);
       },
     };

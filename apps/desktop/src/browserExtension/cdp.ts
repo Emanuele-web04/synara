@@ -12,6 +12,7 @@ import { ExtensionRpcError, type ExtensionLink } from "./link.ts";
 
 export type CdpLink = Pick<ExtensionLink, "sendCdp"> & {
   readonly frameCache?: { mainFrameId?: string };
+  readonly readSnapshot?: (expression: string) => Promise<PageRead | undefined>;
 };
 
 const DEFAULT_READ_TEXT_LIMIT = 20_000;
@@ -263,6 +264,10 @@ export async function readPage(
     elementOffset,
     waitFor,
   );
+  if (!waitFor && link.readSnapshot) {
+    const snapshot = await link.readSnapshot(script);
+    if (snapshot) return snapshot;
+  }
   // Only a matching read publishes refs. Never retry input while waiting for its result.
   do {
     try {

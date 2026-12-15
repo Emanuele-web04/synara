@@ -156,7 +156,14 @@ async function hello(current: WebSocket): Promise<void> {
         profileId: record.id,
         profileName: record.name ?? "Chrome",
         browser: browserName(),
-        capabilities: ["tab-release", "tab-windows", "keep-open", "tab-pages", "tab-inventory"],
+        capabilities: [
+          "tab-release",
+          "tab-windows",
+          "keep-open",
+          "tab-pages",
+          "tab-inventory",
+          "read-page",
+        ],
         pairing: {
           nonce,
           mode: using.token ? "token" : "code",
@@ -400,6 +407,48 @@ async function run(
         await ungroupTab(tabId);
       }
       return {};
+    }
+    case "debugger.readPage": {
+      // Keep the tab checks and isolated-world read in one relay round trip.
+      // A changed address goes back to the desktop for a fresh policy decision.
+      const tabId = numberParam(params, "tabId");
+      const expected = stringParam(params, "url");
+      const matches = async () => {
+        const tab = await chrome.tabs.get(tabId);
+        if (socket !== current || !trusted || !agentTabs.has(tabId) || handedOffTabs.has(tabId))
+          throw new Error("Tab released during read.");
+        return tab.url === expected && (!tab.pendingUrl || tab.pendingUrl === expected);
+      };
+      if (!(await matches())) return { changed: true };
+      const frameId = stringParam(params, "frameId");
+      const world = await chrome.debugger
+        .sendCommand({ tabId }, "Page.createIsolatedWorld", {
+          frameId,
+          worldName: "synara-browser",
+        })
+        .catch((error: unknown) => {
+          if (/No frame for given id|Frame with the given id was not found/i.test(text(error)))
+            return null;
+          throw error;
+        });
+      if (!world || !(await matches())) return { changed: true };
+      if (!("executionContextId" in world) || !Number.isInteger(world.executionContextId))
+        throw new Error("Cannot inspect this document.");
+      const response = await chrome.debugger.sendCommand({ tabId }, "Runtime.evaluate", {
+        contextId: world.executionContextId,
+        expression: stringParam(params, "expression"),
+        returnByValue: true,
+        awaitPromise: false,
+        userGesture: false,
+      });
+      if (
+        !isJsonObject(response) ||
+        response.exceptionDetails ||
+        !isJsonObject(response.result) ||
+        !isJsonObject(response.result.value)
+      )
+        throw new Error("Could not read the page in the isolated world.");
+      return { page: response.result.value };
     }
     case "debugger.sendCommand": {
       const tabId = numberParam(params, "tabId");

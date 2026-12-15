@@ -113,6 +113,7 @@ export const EXTENSION_COMMANDS = [
   "ping",
   "debugger.attach",
   "debugger.detach",
+  "debugger.readPage",
   "debugger.sendCommand",
   "tabs.create",
   "tabs.remove",

@@ -658,6 +658,13 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       } finally {
         clearTimeout(timer);
       }
+      // The person can navigate independently between two reads of the same tab.
+      // A cached frame must never carry permission to the new site.
+      await act("synara_browser_read");
+      host.updateSettings({ blockedHosts: [local.hostname] });
+      await controlsPage.goto(local.href);
+      await expect(act("synara_browser_read")).rejects.toMatchObject({ code: "SiteBlocked" });
+      host.updateSettings({ blockedHosts: [] });
       await act("synara_browser_close");
 
       const [popup, click] = await Promise.all([
