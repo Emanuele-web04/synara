@@ -113,6 +113,11 @@ export const DESKTOP_IPC_CHANNELS = {
     openSynara: "desktop:point-ask-open-synara",
     event: "desktop:point-ask-event",
   },
+  surfaces: {
+    setAlwaysOnTop: "desktop:surface-set-always-on-top",
+    showMain: "desktop:surface-show-main",
+    zoom: "desktop:surface-zoom",
+  },
   browser: {
     vault: {
       snapshot: "desktop:browser-vault-snapshot",

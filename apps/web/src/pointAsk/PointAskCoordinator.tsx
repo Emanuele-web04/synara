@@ -14,7 +14,7 @@ import { t } from "~/i18n";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 
 import { PointAskPanel, type PointAskCaptureState } from "./PointAskPanel";
-import { openPointAskWindow, type PointAskWindow } from "./pointAskWindow";
+import { openDetachedWindow, type DetachedWindow } from "~/surfaces/detachedWindow";
 
 /** The desktop's answer to the last enable or disable; null before the first. */
 export const usePointAskStatus = create<{ readonly state: DesktopPointAskState | null }>(() => ({
@@ -23,7 +23,7 @@ export const usePointAskStatus = create<{ readonly state: DesktopPointAskState |
 
 interface Ask {
   readonly requestId: string;
-  readonly view: PointAskWindow;
+  readonly view: DetachedWindow;
   readonly capture: PointAskCaptureState;
 }
 
@@ -64,10 +64,11 @@ function LocalPointAsk({ bridge }: { readonly bridge: PointAskBridge }) {
 
   const onEvent = useEffectEvent((event: DesktopPointAskEvent) => {
     if (event.type === "opened") {
-      const view = openPointAskWindow(
-        pointAskFrameName(event.requestId),
-        t("mates:pointAsk_windowTitle"),
-      );
+      const view = openDetachedWindow({
+        name: pointAskFrameName(event.requestId),
+        title: t("mates:pointAsk_windowTitle"),
+        transparent: true,
+      });
       if (!view) void bridge.dismiss(event.requestId);
       show(view ? { requestId: event.requestId, view, capture: { status: "pending" } } : null);
       return;

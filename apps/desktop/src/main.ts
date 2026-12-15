@@ -394,6 +394,12 @@ import {
 } from "./appSnapIpc";
 import { POINT_ASK_SHORTCUTS } from "@synara/contracts";
 import { DesktopPointAsk, pointAskPanelWindowOptions } from "./pointAsk";
+import {
+  childWindowKindFor,
+  guardChildWindow,
+  SurfaceWindows,
+  type ChildWindowKind,
+} from "./surfaceWindows";
 
 const requestedSourceBuildMarker = process.env.SYNARA_SOURCE_DESKTOP_BUILD_MARKER;
 if (
@@ -728,6 +734,28 @@ const browserManager = new DesktopBrowserManager({
 let browserHostPipeServer: BrowserHostPipeServer | null = null;
 let appSnapManager: DesktopAppSnapManager | null = null;
 let pointAsk: DesktopPointAsk | null = null;
+const surfaceWindows = new SurfaceWindows({
+  workAreas: () => screen.getAllDisplays().map((display) => display.workArea),
+  onZoom: (surfaceId, action) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.surfaces.zoom, surfaceId, action);
+    }
+  },
+});
+/** Renderer-drawn child windows, one allowlist: Point and ask's panel, then surfaces. */
+const childWindowKinds: readonly ChildWindowKind[] = [
+  {
+    accepts: (frameName) => pointAsk?.acceptsPanel(frameName) === true,
+    options: pointAskPanelWindowOptions,
+    attach: (child, frameName) => {
+      if (pointAsk) pointAsk.attachPanel(child, frameName);
+      else child.destroy();
+    },
+    // A reload would leave the panel empty, so it ends the ask instead.
+    reloaded: () => pointAsk?.reset(),
+  },
+  surfaceWindows,
+];
 let configuredUpdaterCacheDirName: string | null = null;
 
 browserManager.subscribe((state) => {
@@ -2504,6 +2532,24 @@ function registerPointAskIpcHandlers(): void {
   ipcMain.handle(channels.openSynara, (event) => {
     if (event.sender !== mainWindow?.webContents) return;
     pointAsk?.openSynara();
+  });
+}
+
+function registerSurfaceIpcHandlers(): void {
+  const channel = DESKTOP_IPC_CHANNELS.surfaces.setAlwaysOnTop;
+  ipcMain.removeHandler(channel);
+  ipcMain.handle(channel, (event, surfaceId: unknown, onTop: unknown) => {
+    // Surface windows share the main renderer, so every call comes from its webContents.
+    if (event.sender !== mainWindow?.webContents || typeof surfaceId !== "string") return;
+    surfaceWindows.setAlwaysOnTop(surfaceId, onTop === true);
+  });
+  const showMain = DESKTOP_IPC_CHANNELS.surfaces.showMain;
+  ipcMain.removeHandler(showMain);
+  ipcMain.handle(showMain, (event) => {
+    if (event.sender !== mainWindow?.webContents || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   });
 }
 
@@ -6400,6 +6446,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     },
   );
   if (process.platform === "darwin") registerPointAskIpcHandlers();
+  registerSurfaceIpcHandlers();
   if (appSnapManager) {
     registerAppSnapIpcHandlers(ipcMain, appSnapManager, {
       openPermissionSettingsPane: (pane) => {
@@ -6693,10 +6740,9 @@ function createWindow(): BrowserWindow {
   });
 
   window.webContents.setWindowOpenHandler(({ url, frameName }) => {
-    // The Point and ask panel: a blank child the renderer draws into (see pointAsk.ts).
-    if (url === "about:blank" && pointAsk?.acceptsPanel(frameName)) {
-      return { action: "allow", overrideBrowserWindowOptions: pointAskPanelWindowOptions() };
-    }
+    // Point and ask's panel and surfaces: blank children the renderer draws into.
+    const kind = childWindowKindFor(childWindowKinds, url, frameName);
+    if (kind) return { action: "allow", overrideBrowserWindowOptions: kind.options() };
     const externalUrl = getSafeExternalUrl(url);
     if (externalUrl) {
       void shell.openExternal(externalUrl);
@@ -6705,29 +6751,25 @@ function createWindow(): BrowserWindow {
   });
   attachAppSubframeNavigationGuard(window.webContents);
   window.webContents.on("did-create-window", (child, details) => {
-    if (!pointAsk?.acceptsPanel(details.frameName)) {
+    const kind = childWindowKindFor(childWindowKinds, "about:blank", details.frameName);
+    if (!kind) {
       child.destroy();
       return;
     }
-    // The panel stays a blank page the renderer writes into: no navigation, no popups, no
-    // webviews; a reload would leave it empty, so it ends the ask instead.
-    child.webContents.on("will-navigate", (event) => event.preventDefault());
-    child.webContents.on("will-attach-webview", (event) => event.preventDefault());
-    // Its first navigation is the blank page loading; any later one is a reload.
-    let loaded = false;
-    child.webContents.on("did-start-navigation", (navigation) => {
-      if (!navigation.isMainFrame || navigation.isSameDocument) return;
-      if (loaded) pointAsk?.reset();
-      loaded = true;
-    });
-    child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    pointAsk.attachPanel(child, details.frameName);
+    guardChildWindow(child, kind);
+    kind.attach(child, details.frameName);
   });
   // The renderer draws the panel: when it reloads or dies, the panel would freeze on screen.
   window.webContents.on("did-start-navigation", (navigation) => {
-    if (navigation.isMainFrame && !navigation.isSameDocument) pointAsk?.reset();
+    if (navigation.isMainFrame && !navigation.isSameDocument) {
+      pointAsk?.reset();
+      surfaceWindows.closeAll();
+    }
   });
-  window.webContents.on("render-process-gone", () => pointAsk?.reset());
+  window.webContents.on("render-process-gone", () => {
+    pointAsk?.reset();
+    surfaceWindows.closeAll();
+  });
 
   window.on("page-title-updated", (event) => {
     event.preventDefault();

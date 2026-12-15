@@ -240,6 +240,10 @@
       "types": "./src/pointAsk.ts",
       "import": "./src/pointAsk.ts"
     },
+    "./surfaces": {
+      "types": "./src/surfaces.ts",
+      "import": "./src/surfaces.ts"
+    },
     "./browserSession": {
       "types": "./src/browserSession.ts",
       "import": "./src/browserSession.ts"

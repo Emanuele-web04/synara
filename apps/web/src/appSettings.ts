@@ -626,6 +626,8 @@ export const AppSettingsSchema = Schema.Struct({
   ),
   pointAskMateId: Schema.NullOr(Schema.String).pipe(withDefaults((): string | null => null)),
   pointAskEdge: Schema.Literals(["left", "right"]).pipe(withDefaults(() => "right" as const)),
+  // Local desktop preference (Beta): pop chats and pages out into windows of their own.
+  popOutWindows: Schema.Boolean.pipe(withDefaults(() => false)),
   // Deprecated rename bridge. Normalization migrates this value and then omits the key.
   enableAppshots: Schema.optionalKey(Schema.Boolean),
   // Show the in-chat Computer preview when an agent starts driving the desktop.

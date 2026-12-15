@@ -83,6 +83,8 @@ import {
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
+import { popOutSurface } from "~/surfaces/surfaceStore";
+import { surfaceContentForLocation } from "~/surfaces/surfaces.logic";
 import {
   getActiveComposerSendThreadIds,
   subscribeComposerSends,
@@ -4104,6 +4106,15 @@ export default function Sidebar() {
           ...handoffItems,
           ...remoteHandoffItems,
           ...forkItems,
+          ...(appSettings.popOutWindows && window.desktopBridge?.surfaces
+            ? [
+                {
+                  id: "pop-out",
+                  label: t("common:surface_popOutThread"),
+                  icon: THREAD_CONTEXT_MENU_ICONS.popOut,
+                },
+              ]
+            : []),
           ...contextMenuGroup(
             {
               id: "copy",
@@ -4186,6 +4197,10 @@ export default function Sidebar() {
 
       if (clicked !== null && extraItemIds.has(clicked)) {
         await options?.onExtraAction?.(clicked);
+        return;
+      }
+      if (clicked === "pop-out") {
+        popOutSurface({ kind: "thread", threadId });
         return;
       }
       if (clicked === "rename") {
@@ -7843,8 +7858,40 @@ export default function Sidebar() {
       })),
     [chatWorkspaceRoot, homeDir, projects, spaces, studioWorkspaceRoot, voidSpace, t],
   );
+  const popOutEnabled = appSettings.popOutWindows && Boolean(window.desktopBridge?.surfaces);
+  const popOutHere = useMemo(
+    () => (popOutEnabled ? surfaceContentForLocation(pathname, activeWorkspaceSearch) : null),
+    [activeWorkspaceSearch, pathname, popOutEnabled],
+  );
   const searchPaletteActions = useMemo<SidebarSearchAction[]>(
     () => [
+      ...(popOutHere
+        ? [
+            {
+              id: "pop-out-page",
+              label: t("common:surface_popOutPage"),
+              description: t("common:surface_popOutPageDescription"),
+              keywords: ["pop", "out", "window", "float", "detach", "always on top"],
+              run: () => popOutSurface(popOutHere),
+            },
+          ]
+        : []),
+      ...(popOutEnabled
+        ? [
+            ...(MATES_ON ? [{ kind: "mates" as const, mateId: null }] : []),
+            ...(INBOX_ON ? [{ kind: "inbox" as const }] : []),
+            { kind: "tasks" as const },
+          ].map((content) => ({
+            id: `pop-out-${content.kind}`,
+            label: t("common:surface_popOutNamed", {
+              name: t(`common:surface_${content.kind}`),
+            }),
+            description: t("common:surface_popOutPageDescription"),
+            keywords: ["pop", "out", "window", "float", "detach", content.kind],
+            requiresQuery: true,
+            run: () => popOutSurface(content),
+          }))
+        : []),
       {
         id: "new-chat",
         label: t("workspace:sections_newChat"),
@@ -7963,6 +8010,8 @@ export default function Sidebar() {
       addProjectShortcutLabel,
       handleSelectSpace,
       handleStartAddProject,
+      popOutEnabled,
+      popOutHere,
       importThreadShortcutLabel,
       newChatShortcutLabel,
       newThreadShortcutLabel,

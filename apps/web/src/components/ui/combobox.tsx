@@ -1,5 +1,6 @@
 "use client";
 
+import { withPortalContainer } from "./portalContainer";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { CheckIcon, ChevronsUpDownIcon, XIcon } from "~/lib/icons";
 import * as React from "react";
@@ -13,6 +14,8 @@ import {
   COMPOSER_PICKER_RADIUS_CLASS_NAME,
 } from "../chat/composerPickerStyles";
 import { useTranslation } from "~/i18n";
+
+const ContainedPortal = withPortalContainer(ComboboxPrimitive.Portal);
 
 const ComboboxContext = React.createContext<{
   chipsRef: React.RefObject<Element | null> | null;
@@ -171,7 +174,7 @@ function ComboboxPopup({
   const anchor = anchorProp ?? chipsRef;
 
   return (
-    <ComboboxPrimitive.Portal>
+    <ContainedPortal>
       <ComboboxPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
@@ -198,7 +201,7 @@ function ComboboxPopup({
           </ComboboxPrimitive.Popup>
         </span>
       </ComboboxPrimitive.Positioner>
-    </ComboboxPrimitive.Portal>
+    </ContainedPortal>
   );
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { withPortalContainer } from "./portalContainer";
 import { Dialog as CommandDialogPrimitive } from "@base-ui/react/dialog";
 import { SearchIcon } from "~/lib/icons";
 import type * as React from "react";
@@ -20,7 +21,7 @@ import {
 
 const CommandDialog = CommandDialogPrimitive.Root;
 
-const CommandDialogPortal = CommandDialogPrimitive.Portal;
+const CommandDialogPortal = withPortalContainer(CommandDialogPrimitive.Portal);
 
 const CommandCreateHandle = CommandDialogPrimitive.createHandle;
 

@@ -146,6 +146,7 @@ import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { MatesDesktopBridge } from "../components/mates/MatesDesktopBridge";
 import { PointAskCoordinator } from "../pointAsk/PointAskCoordinator";
+import { SurfacesCoordinator } from "../surfaces/SurfacesCoordinator";
 import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
 import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
 import { useMatesStore } from "../mates/matesStore";
@@ -464,6 +465,7 @@ function RootRouteView() {
           <TaskCompletionNotifications />
           {MATES_ON && !readWorkspaceFrame() ? <MatesDesktopBridge /> : null}
           {MATES_ON && !readWorkspaceFrame() ? <PointAskCoordinator /> : null}
+          {!readWorkspaceFrame() ? <SurfacesCoordinator /> : null}
           {/* Subscribes only while the host serves the canvas (Synara Pro). */}
           <CanvasEventBridge />
           <QueuedComposerDrainCoordinator />

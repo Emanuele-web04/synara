@@ -1,21 +1,25 @@
-// FILE: pointAskWindow.ts
-// Purpose: The Point and ask panel's window: a blank child window this renderer opens (the desktop
-//          app places and shows it by the pointer) and draws into through a React portal. Its
-//          document carries the app's stylesheets and the root element's theme attributes, kept in
-//          step as they change (lazy CSS chunks, theme or font size switches, dev reloads).
+// FILE: detachedWindow.ts
+// Purpose: A blank child window this renderer opens and draws into through a React portal, so
+//          whatever it shows shares this renderer's stores, server connection and auth (one app,
+//          not two). Its document carries the app's stylesheets and the root element's theme
+//          attributes, kept in step as they change (lazy CSS chunks, theme or font size switches,
+//          dev reloads). Point and ask's panel and every surface window use it; the desktop app
+//          opens only the window names it knows (see apps/desktop/src/surfaceWindows.ts).
 // Layer: Web DOM utility (desktop only)
-// Exports: openPointAskWindow, PointAskWindow
+// Exports: openDetachedWindow, DetachedWindow
 
-export interface PointAskWindow {
+export interface DetachedWindow {
   readonly window: Window;
   /** The portal target. */
   readonly root: HTMLElement;
   close(): void;
 }
 
-/** The page under the card stays see-through: the desktop window is transparent around it. */
-const PANEL_DOCUMENT_CSS =
+/** A see-through window (Point and ask): only its card is drawn. */
+const TRANSPARENT_DOCUMENT_CSS =
   "html,body{background:transparent!important;margin:0;padding:0;overflow:hidden}";
+/** An opaque window (a surface): its page fills it. */
+const FILLED_DOCUMENT_CSS = "html,body{margin:0;padding:0;overflow:hidden;height:100%}";
 
 function isStylesheetNode(node: Node): node is HTMLStyleElement | HTMLLinkElement {
   return (
@@ -54,10 +58,10 @@ function mirrorAttributes(source: Element, target: Element): void {
 }
 
 /** Keeps `target`'s stylesheets and root attributes in step with `source`; returns the stop. */
-function mirrorDocument(source: Document, target: Document): () => void {
+function mirrorDocument(source: Document, target: Document, transparent: boolean): () => void {
   const copies = new Map<Node, HTMLStyleElement | HTMLLinkElement>();
   const anchor = target.createElement("style");
-  anchor.textContent = PANEL_DOCUMENT_CSS;
+  anchor.textContent = transparent ? TRANSPARENT_DOCUMENT_CSS : FILLED_DOCUMENT_CSS;
   target.head.append(anchor);
 
   const sync = () => {
@@ -77,7 +81,7 @@ function mirrorDocument(source: Document, target: Document): () => void {
       if (!copy) {
         const next = copyStylesheetNode(node, target);
         copies.set(node, next);
-        // The panel's own rule stays last, after every app sheet.
+        // The window's own rule stays last, after every app sheet.
         target.head.insertBefore(next, anchor);
       }
     }
@@ -93,14 +97,23 @@ function mirrorDocument(source: Document, target: Document): () => void {
   return () => observer.disconnect();
 }
 
-/** Opens the panel's window under `name` (the desktop app accepts only the current ask's name). */
-export function openPointAskWindow(name: string, title: string): PointAskWindow | null {
-  const child = window.open("about:blank", name, "popup");
+/**
+ * Opens a child window under `name` (the desktop app refuses names it does not know). `features`
+ * are window.open's (left, top, width, height); `transparent` leaves only what is drawn visible.
+ */
+export function openDetachedWindow(input: {
+  readonly name: string;
+  readonly title: string;
+  readonly features?: string;
+  readonly transparent?: boolean;
+}): DetachedWindow | null {
+  const child = window.open("about:blank", input.name, input.features ?? "popup");
   if (!child) return null;
   const document_ = child.document;
-  document_.title = title;
-  const stopMirroring = mirrorDocument(document, document_);
+  document_.title = input.title;
+  const stopMirroring = mirrorDocument(document, document_, input.transparent === true);
   const root = document_.createElement("div");
+  if (input.transparent !== true) root.style.height = "100%";
   document_.body.append(root);
   let closed = false;
   return {

@@ -10,6 +10,7 @@ import type { ReactElement } from "react";
 
 import { THREAD_ARCHIVE_ICON } from "~/components/ThreadArchiveActionButton";
 import {
+  ArrowUpRightIcon,
   BELL_ICON_NAME,
   ClockIcon,
   COPY_ICON_NAME,
@@ -41,6 +42,7 @@ const getForkLocalIcon = lazyIconMarkup(() => <DeviceLaptopIcon />);
 const getForkWorktreeIcon = lazyIconMarkup(() => <WorktreeIcon />);
 const getGroupIcon = lazyIconMarkup(() => <FolderOpenIcon />);
 const getSnoozeIcon = lazyIconMarkup(() => <ClockIcon />);
+const getPopOutIcon = lazyIconMarkup(() => <ArrowUpRightIcon />);
 const getOpenInTerminalIcon = lazyIconMarkup(() => <TerminalIcon />);
 const getArchiveIcon = lazyIconMarkup(() => <THREAD_ARCHIVE_ICON size={24} />);
 const getDeleteIcon = lazyIconMarkup(() => <Trash2 />);
@@ -67,6 +69,10 @@ export const THREAD_CONTEXT_MENU_ICONS = {
   // Same glyph as the project rows' open folder.
   get group(): string {
     return getGroupIcon();
+  },
+  // Same glyph as the chat header's Pop out button.
+  get popOut(): string {
+    return getPopOutIcon();
   },
   // Same glyph as the composer's snooze notice.
   get snooze(): string {

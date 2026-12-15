@@ -1162,6 +1162,8 @@ export const DesktopDiagnosticIssue = Schema.Struct({
 export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
+export type DesktopSurfaceZoomAction = "zoomIn" | "zoomOut" | "resetZoom";
+
 export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
   /**
@@ -1382,6 +1384,17 @@ export interface DesktopBridge {
     dismiss: (requestId: string) => Promise<void>;
     /** Closes the panel and brings Synara forward. */
     openSynara: () => Promise<void>;
+  };
+  /** Surfaces: pages the renderer draws into windows of their own. */
+  surfaces?: {
+    /** Pins the surface's window above other apps, or lets it go behind them. */
+    setAlwaysOnTop: (surfaceId: string, onTop: boolean) => Promise<void>;
+    /** Brings the main window forward (after the renderer routed it somewhere). */
+    showMain: () => Promise<void>;
+    /** A zoom shortcut pressed inside a surface's window, for that surface alone. */
+    onZoomShortcut: (
+      listener: (surfaceId: string, action: DesktopSurfaceZoomAction) => void,
+    ) => () => void;
   };
   storageMigration: {
     readSnapshot: () => SynaraStorageSnapshot | null;

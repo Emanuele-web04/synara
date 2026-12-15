@@ -8,6 +8,7 @@ import type {
   DesktopDiagnosticActivity,
   DesktopPointAskEvent,
   DesktopPointAskLayout,
+  DesktopSurfaceZoomAction,
   PointAskShortcut,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
@@ -493,6 +494,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         },
       }
     : {}),
+  surfaces: {
+    setAlwaysOnTop: (surfaceId: string, onTop: boolean) =>
+      ipcRenderer.invoke(IPC.surfaces.setAlwaysOnTop, surfaceId, onTop),
+    showMain: () => ipcRenderer.invoke(IPC.surfaces.showMain),
+    onZoomShortcut: (listener: (surfaceId: string, action: DesktopSurfaceZoomAction) => void) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, id: unknown, action: unknown) => {
+        if (typeof id !== "string") return;
+        if (action !== "zoomIn" && action !== "zoomOut" && action !== "resetZoom") return;
+        listener(id, action);
+      };
+      ipcRenderer.on(IPC.surfaces.zoom, wrappedListener);
+      return () => ipcRenderer.removeListener(IPC.surfaces.zoom, wrappedListener);
+    },
+  },
   notifications: {
     isSupported: () => ipcRenderer.invoke(IPC.notificationsIsSupported),
     show: (input) => ipcRenderer.invoke(IPC.notificationsShow, input),
