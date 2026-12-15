@@ -203,11 +203,18 @@ export async function disposeConnectionClients(): Promise<void> {
   bootstrapLifetime = undefined;
   unregisterConnectionRecovery?.();
   unregisterConnectionRecovery = undefined;
+  const invalidate = generationChanged;
   generationChanged = undefined;
   if (!current) return;
-  await Promise.all(
-    [...new Set([current.controller, current.execution])].map((client) => client.dispose()),
-  );
+  // A replacement transport has no previous server ID to compare on its first
+  // handshake. Retire the old execution's pending work before it can reconnect.
+  try {
+    invalidate?.();
+  } finally {
+    await Promise.all(
+      [...new Set([current.controller, current.execution])].map((client) => client.dispose()),
+    );
+  }
 }
 
 /** Controller reconnects refetch account state without touching execution stores. */
