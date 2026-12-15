@@ -24,21 +24,33 @@ interface DiagramImage {
   title: string;
 }
 
-// Flowchart nodes can point at an image. Mermaid loads and decodes that image while
-// laying out the diagram, before any SVG exists, so a stalled URL would hold this
-// queue open for every later diagram. Those diagrams keep their source instead.
-function hasImageBackedNode(type: string, db: unknown): boolean {
-  if (type !== "flowchart-v2" && type !== "flowchart-elk") {
-    return false;
-  }
+// Mermaid loads images during layout, before we turn the SVG into a passive image.
+// Keep diagrams with image URLs as source. Embedded sequence icons reference
+// symbols inside the diagram instead of loading an image.
+function hasImageSource(type: string, db: unknown): boolean {
   if (typeof db !== "object" || db === null) {
     return false;
   }
-  const flowchartDb = db as { getVertices?: () => Map<string, { img?: string }> };
-  if (typeof flowchartDb.getVertices !== "function") {
-    return false;
+  if (type === "sequence") {
+    const sequenceDb = db as {
+      getActors?: () => ReadonlyMap<string, { properties?: { icon?: unknown } }>;
+    };
+    return (
+      typeof sequenceDb.getActors === "function" &&
+      Array.from(sequenceDb.getActors().values()).some(({ properties }) => {
+        const icon = properties?.icon;
+        return typeof icon === "string" && icon.length > 0 && !icon.trimStart().startsWith("@");
+      })
+    );
   }
-  return Array.from(flowchartDb.getVertices().values()).some((vertex) => Boolean(vertex.img));
+  if (type === "flowchart-v2" || type === "flowchart-elk") {
+    const flowchartDb = db as { getVertices?: () => ReadonlyMap<string, { img?: string }> };
+    return (
+      typeof flowchartDb.getVertices === "function" &&
+      Array.from(flowchartDb.getVertices().values()).some((vertex) => Boolean(vertex.img))
+    );
+  }
+  return false;
 }
 
 export default function MermaidDiagram({
@@ -111,7 +123,7 @@ export default function MermaidDiagram({
         secure: [...Object.keys(mermaid.mermaidAPI.defaultConfig), "htmlLabels"],
       });
       const parsed = await mermaid.mermaidAPI.getDiagramFromText(code);
-      if (cancelled || hasImageBackedNode(parsed.type, parsed.db)) {
+      if (cancelled || hasImageSource(parsed.type, parsed.db)) {
         return;
       }
       const container = document.createElement("div");

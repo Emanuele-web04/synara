@@ -157,6 +157,34 @@ it("keeps image-backed flowcharts as source without starting the image load", as
   }
 });
 
+it("keeps image-backed sequences as source and renders sequences with embedded icons", async () => {
+  const withImage = [
+    "sequenceDiagram",
+    "  accTitle: Image-backed sequence",
+    "  participant A as Alice",
+    '  properties A: {"icon":"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"}',
+    "  A->>B: Ready",
+  ].join("\n");
+  const withEmbeddedIcon = [
+    "sequenceDiagram",
+    "  accTitle: Local sequence",
+    "  participant A as Alice",
+    '  properties A: {"icon":"@computer"}',
+    "  A->>B: Ready",
+  ].join("\n");
+  const screen = await render(
+    <ChatMarkdown text={`${fence(withImage)}\n\n${fence(withEmbeddedIcon)}`} cwd={undefined} />,
+  );
+  try {
+    expect(await settledSvg("Local sequence")).toContain("Ready");
+    expect(renderedImage("Image-backed sequence")).toBeNull();
+    expect(document.querySelector(".chat-markdown pre")?.textContent).toContain("data:image/gif");
+    expect(document.querySelector('[id^="synara-mermaid-"]')).toBeNull();
+  } finally {
+    await screen.unmount();
+  }
+});
+
 it("waits to render until the diagram is near the viewport", async () => {
   const screen = await render(
     <div>
