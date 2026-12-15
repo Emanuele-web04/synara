@@ -7,6 +7,7 @@
 
 import type { AppSettings, AppSettingsBinding } from "~/appSettings";
 import { useTranslation } from "~/i18n";
+import { Badge } from "../ui/badge";
 import { Switch } from "../ui/switch";
 import { SettingResetButton } from "./SettingControls";
 import { SettingsRow, SettingsToggleItem } from "./SettingsPanelPrimitives";
@@ -26,6 +27,8 @@ type BooleanSettingProps = AppSettingsBinding & {
   /** What the reset button names ("Reset {resetLabel} to default"). */
   readonly resetLabel: string;
   readonly ariaLabel: string;
+  /** Marks a feature still in beta with the Beta label after its title. */
+  readonly beta?: boolean;
 };
 
 function booleanSettingState({
@@ -48,7 +51,18 @@ export function BooleanSettingRow(props: BooleanSettingProps) {
   return (
     <SettingsRow
       id={props.id}
-      title={props.title}
+      title={
+        props.beta ? (
+          <span className="inline-flex items-center gap-2">
+            {t(props.title)}
+            <Badge variant="secondary" size="sm">
+              {t("workspace:beta")}
+            </Badge>
+          </span>
+        ) : (
+          props.title
+        )
+      }
       description={props.description}
       resetAction={
         setting.isChanged ? (

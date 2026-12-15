@@ -23,6 +23,29 @@ export const TODO_NOTES_MAX_LENGTH = 10_000;
 export const TodoPriority = Schema.Literals(["none", "low", "medium", "high", "urgent"]);
 export type TodoPriority = typeof TodoPriority.Type;
 
+/**
+ * Where the user says the to-do stands. `done` and `canceled` are the closed ones: a to-do has
+ * one of them exactly while `completedAt` is set. What a linked agent is doing is separate, and
+ * the client derives it from the chat.
+ */
+export const TodoStatus = Schema.Literals([
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+  "done",
+  "canceled",
+]);
+export type TodoStatus = typeof TodoStatus.Type;
+
+export const TODO_LABEL_MAX_LENGTH = 40;
+export const TODO_LABELS_MAX_COUNT = 10;
+/** Label names. A label exists while some to-do carries it; there is no separate label list. */
+export const TodoLabels = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(TODO_LABEL_MAX_LENGTH)),
+).check(Schema.isMaxLength(TODO_LABELS_MAX_COUNT));
+export type TodoLabels = typeof TodoLabels.Type;
+
 const TodoIsoDateTime = IsoDateTime.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/),
 );
@@ -50,6 +73,9 @@ export const Todo = Schema.Struct({
   id: TodoId,
   title: TodoTitle,
   notes: TodoNotes,
+  // Defaults for a server from before status and labels.
+  status: TodoStatus.pipe(Schema.withDecodingDefault(() => "todo" as const)),
+  labels: TodoLabels.pipe(Schema.withDecodingDefault(() => [])),
   priority: TodoPriority,
   projectId: Schema.NullOr(ProjectId),
   dueDate: Schema.NullOr(TodoDueDate),
@@ -72,6 +98,8 @@ export const TodoCreateInput = Schema.Struct({
   id: TodoId,
   title: TodoTitle,
   notes: Schema.optional(TodoNotes).pipe(Schema.withDecodingDefault(() => "")),
+  status: Schema.optional(TodoStatus),
+  labels: Schema.optional(TodoLabels),
   priority: Schema.optional(TodoPriority).pipe(Schema.withDecodingDefault(() => "none" as const)),
   projectId: Schema.optional(Schema.NullOr(ProjectId)).pipe(Schema.withDecodingDefault(() => null)),
   dueDate: Schema.optional(Schema.NullOr(TodoDueDate)).pipe(Schema.withDecodingDefault(() => null)),
@@ -82,6 +110,10 @@ export const TodoUpdateInput = Schema.Struct({
   id: TodoId,
   title: Schema.optional(TodoTitle),
   notes: Schema.optional(TodoNotes),
+  /** Wins over `completed` when both are sent. */
+  status: Schema.optional(TodoStatus),
+  /** Replaces the whole set. */
+  labels: Schema.optional(TodoLabels),
   priority: Schema.optional(TodoPriority),
   projectId: Schema.optional(Schema.NullOr(ProjectId)),
   dueDate: Schema.optional(Schema.NullOr(TodoDueDate)),

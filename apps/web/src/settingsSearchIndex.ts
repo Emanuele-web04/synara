@@ -4,6 +4,7 @@
 // Layer: Route/UI support
 // Exports: entry type, the index, section label lookup, and the ranking helper
 
+import { TASKS_LIST_VIEW_ON } from "~/betaFeatures";
 import { inboxChatOpens } from "~/chatRecaps/chatRecapsStore";
 import { isElectron } from "~/env";
 import { rankProviderDiscoveryItems } from "~/lib/providerDiscovery";
@@ -210,6 +211,8 @@ export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContex
     typeof window !== "undefined" && Boolean(window.desktopBridge?.keepAwake),
   // Inbox chat recaps: off on hosts without them; Stable without Synara Alto hides them too.
   "setting-inbox-chat-recaps": () => inboxChatOpens(),
+  // The Tasks list view (Beta) is not offered in Stable.
+  "setting-tasks-list-view": () => TASKS_LIST_VIEW_ON,
 };
 
 function generatedRowEntry(row: GeneratedSettingsSearchRow): SettingsSearchEntry {

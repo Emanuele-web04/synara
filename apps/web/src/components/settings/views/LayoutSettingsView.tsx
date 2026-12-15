@@ -4,7 +4,7 @@
 // Exports: LayoutSettingsView
 
 import { type AppSettingsBinding } from "~/appSettings";
-import { GROUPS_ON } from "~/betaFeatures";
+import { GROUPS_ON, TASKS_LIST_VIEW_ON } from "~/betaFeatures";
 import { BooleanSettingRow, BooleanSettingToggle } from "~/components/settings/BooleanSettingRow";
 import { SettingResetButton, SettingsSelectControl } from "~/components/settings/SettingControls";
 import {
@@ -166,6 +166,21 @@ export function LayoutSettingsView(binding: AppSettingsBinding) {
           ariaLabel="settings:nestAgentCreatedThreadsAria"
         />
       </SettingsSection>
+
+      {TASKS_LIST_VIEW_ON ? (
+        <SettingsSection title="chat:tasks">
+          <BooleanSettingRow
+            {...binding}
+            beta
+            id="setting-tasks-list-view"
+            settingKey="tasksListView"
+            title="settings:tasksListView"
+            description="settings:tasksListViewDescription"
+            resetLabel="settings:tasksListViewReset"
+            ariaLabel="settings:tasksListViewAria"
+          />
+        </SettingsSection>
+      ) : null}
 
       <div id={SETTINGS_TARGETS.environmentPanel}>
         <SettingsSection title="settings:environmentPanel">

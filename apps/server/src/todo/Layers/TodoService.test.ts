@@ -5,7 +5,7 @@ import { Effect, Exit, Layer, Queue, Stream } from "effect";
 import { TodoRepositoryLive } from "../../persistence/Layers/TodoRepository.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import { TodoService } from "../Services/TodoService.ts";
-import { TodoServiceLive } from "./TodoService.ts";
+import { makeTodoServiceLive, TodoServiceLive } from "./TodoService.ts";
 
 const layer = it.layer(
   TodoServiceLive.pipe(
@@ -158,6 +158,71 @@ layer("TodoService", (it) => {
       assert.deepStrictEqual(yield* Queue.take(received), { type: "todo-deleted", todoId: id });
       const { todos: listed } = yield* todos.list();
       assert.isFalse(listed.some((todo) => todo.id === id));
+    }),
+  );
+});
+
+layer("TodoService status and labels", (it) => {
+  it.effect("stores both, closes by status and spells a label like the one in use", () =>
+    Effect.gen(function* () {
+      const todos = yield* TodoService;
+      const first = yield* todos.create({
+        id: TodoId.makeUnsafe("todo-labels-1"),
+        title: "Fix the sitemap",
+        status: "backlog",
+        labels: ["Bug", "docs"],
+      });
+      const second = yield* todos.create({
+        id: TodoId.makeUnsafe("todo-labels-2"),
+        title: "Fix the footer",
+        labels: ["bug"],
+      });
+      assert.deepInclude(first, { status: "backlog", labels: ["Bug", "docs"], completedAt: null });
+      assert.deepInclude(second, { status: "todo", labels: ["Bug"] });
+
+      const canceled = yield* todos.update({ id: second.id, status: "canceled", labels: [] });
+      assert.isNotNull(canceled.completedAt);
+      const respelled = yield* todos.update({ id: first.id, labels: ["BUG"] });
+      assert.deepStrictEqual(respelled.labels, ["BUG"]);
+      const { todos: listed } = yield* todos.list();
+      assert.deepStrictEqual(
+        listed.filter((todo) => todo.id === first.id || todo.id === second.id),
+        [respelled, canceled],
+      );
+    }),
+  );
+
+  it.effect("returns a reopened to-do to To do when another one took its chat", () =>
+    Effect.gen(function* () {
+      const todos = yield* TodoService;
+      const threadId = ThreadId.makeUnsafe("thread-taken-over");
+      const first = yield* todos.create({ id: TodoId.makeUnsafe("todo-took-1"), title: "First" });
+      const second = yield* todos.create({ id: TodoId.makeUnsafe("todo-took-2"), title: "Second" });
+      assert.strictEqual((yield* todos.update({ id: first.id, threadId })).status, "in_progress");
+      yield* todos.update({ id: first.id, completed: true });
+      yield* todos.update({ id: second.id, threadId });
+      const reopened = yield* todos.update({ id: first.id, completed: false });
+      assert.deepInclude(reopened, { status: "todo", threadId: null, linkedAt: null });
+    }),
+  );
+});
+
+it.layer(
+  makeTodoServiceLive({ statusAndLabels: false }).pipe(
+    Layer.provideMerge(TodoRepositoryLive),
+    Layer.provideMerge(SqlitePersistenceMemory),
+  ),
+)("TodoService on Stable", (it) => {
+  it.effect("refuses status and labels but serves every other edit", () =>
+    Effect.gen(function* () {
+      const todos = yield* TodoService;
+      const id = TodoId.makeUnsafe("todo-stable");
+      const refused = yield* Effect.exit(todos.create({ id, title: "Refused", labels: ["bug"] }));
+      assert.isTrue(Exit.isFailure(refused));
+      yield* todos.create({ id, title: "Plain" });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(todos.update({ id, status: "canceled" }))));
+      const done = yield* todos.update({ id, title: "Plain, done", completed: true });
+      assert.deepInclude(done, { title: "Plain, done", status: "done", labels: [] });
     }),
   );
 });

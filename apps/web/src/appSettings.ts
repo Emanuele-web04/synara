@@ -508,6 +508,8 @@ export const AppSettingsSchema = Schema.Struct({
   // The view the Tasks entry opens, last picked in its List/Kanban switch.
   // Stable never reads it (Kanban is its only view).
   tasksViewMode: TasksViewMode.pipe(withDefaults(() => DEFAULT_TASKS_VIEW_MODE)),
+  // Beta, pre-release builds only: the Tasks list with grouping, filters and bulk edits.
+  tasksListView: Schema.Boolean.pipe(withDefaults(() => false)),
   // Rail shortcuts the user added from the rail's "…" menu, in rail order:
   // "space:<id>" (the Void key for unfiled) or "project:<id>" (see appRail.logic).
   railShortcuts: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).pipe(

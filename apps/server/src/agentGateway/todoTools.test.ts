@@ -42,7 +42,11 @@ const context: ToolContext = {
   jsonRpcRequestId: 1,
 };
 
-function makeTools(todos: TodoServiceShape, callerProjectId = "project-a") {
+function makeTools(
+  todos: TodoServiceShape,
+  callerProjectId = "project-a",
+  { statusAndLabels = true } = {},
+) {
   const tools = makeAgentGatewayTodoTools({
     todos,
     snapshotQuery: {
@@ -61,6 +65,7 @@ function makeTools(todos: TodoServiceShape, callerProjectId = "project-a") {
         id: ThreadId.makeUnsafe(threadId),
         projectId: ProjectId.makeUnsafe(callerProjectId),
       } as OrchestrationThreadShell),
+    statusAndLabels,
   });
   const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
   const call = (name: string, args: Record<string, unknown>) =>
@@ -329,6 +334,38 @@ layer("agent gateway to-do tools", (it) => {
         projectId: ProjectId.makeUnsafe("project-a"),
         threadId: null,
       });
+    }),
+  );
+
+  it.effect("sets status and labels where they ship, and doesn't offer them on Stable", () =>
+    Effect.gen(function* () {
+      const todos = yield* TodoService;
+      const { call } = makeTools(todos);
+      const created = resultJson(
+        yield* call("synara_create_todo", {
+          requestId: "status-and-labels",
+          title: "Audit the redirects",
+          status: "backlog",
+          labels: ["seo"],
+        }),
+      ).todo;
+      assert.deepInclude(created, { status: "backlog", labels: ["seo"], completed: false });
+      const closed = resultJson(
+        yield* call("synara_update_todo", { todoId: created.id, status: "canceled" }),
+      ).todo;
+      assert.deepInclude(closed, { status: "canceled", completed: true });
+      const bad = yield* call("synara_update_todo", { todoId: created.id, status: "someday" });
+      assert.isTrue(bad.isError);
+
+      const stable = makeTools(todos, "project-a", { statusAndLabels: false });
+      for (const name of ["synara_create_todo", "synara_update_todo"]) {
+        const { properties } = stable.byName.get(name)!.definition.inputSchema as {
+          properties: Record<string, unknown>;
+        };
+        assert.doesNotHaveAnyKeys(properties, ["status", "labels"]);
+      }
+      const listed = resultJson(yield* stable.call("synara_list_todos", { todoId: created.id }));
+      assert.doesNotHaveAnyKeys(listed.todos[0], ["status", "labels"]);
     }),
   );
 });

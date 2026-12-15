@@ -4,14 +4,16 @@
 //          prompt to fill in. The rest — reusing an existing chat, access — sits behind "More
 //          options". Model state rides on a scratch composer draft so the shared composer
 //          pickers work unchanged; the start logic lives in useTaskDelegation. The card can
-//          start it too (⌘↵ anywhere on it) through `startRef`.
+//          start it too (⌘↵ anywhere on it) through `startRef`. The list view's (Beta)
+//          quick-add line carries the same agent and place pickers: ⌘↵ there adds the typed
+//          task and hands it off in one go.
 // Layer: Tasks UI component
-// Exports: TaskHandOff
+// Exports: TaskHandOff, TaskQuickAddHandOff
 
-import type { Todo, TodoUpdateInput } from "@synara/contracts";
+import type { Todo, TodoCreateInput, TodoUpdateInput } from "@synara/contracts";
 import { applyClaudePromptEffortPrefix, isClaudeUltrathinkPrompt } from "@synara/shared/model";
 import { useQuery } from "@tanstack/react-query";
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useEffect, useMemo, useState } from "react";
 
 import { useAppSettings } from "~/appSettings";
 import {
@@ -22,19 +24,52 @@ import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesFo
 import { useNewChatDefault } from "~/hooks/useNewChatDefault";
 import { useScratchComposerDraft } from "~/hooks/useScratchComposerDraft";
 import { useScratchModelCatalog } from "~/hooks/useScratchModelCatalog";
+import { getSubmitShortcutKeyShortcuts, SubmitShortcutKbd } from "~/components/ui/kbd";
 import { LoaderCircleIcon } from "~/lib/icons";
 import { resolveProviderDiscoveryCwd } from "~/lib/providerDiscovery";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { TaskActionButton, TaskCardLabel } from "./TaskCardPrimitives";
+import { TaskActionButton, TaskCardLabel, TaskPillButton } from "./TaskCardPrimitives";
 import { TaskDelegateChatPicker } from "./TaskDelegateChatPicker";
 import { TaskDelegateTargetPicker } from "./TaskDelegateTargetPicker";
-import { buildDelegationPrompt } from "./tasks.logic";
+import type { TaskQuickAddDraft } from "./TaskQuickAdd";
+import type { NewTaskDefaults } from "./taskListView.logic";
+import { buildDelegationPrompt, newTodoId } from "./tasks.logic";
 import { useTaskDelegateChat } from "./useTaskDelegateChat";
 import { useTaskDelegateTarget } from "./useTaskDelegateTarget";
 import { useTaskDelegation } from "./useTaskDelegation";
 import { useTranslation } from "~/i18n";
+
+/** Which agent and model, and where it runs: the state both hand-off forms pick from. */
+function useTaskAgentChoice(todo: Pick<Todo, "projectId">, initialPrompt: string) {
+  const { settings } = useAppSettings();
+  const serverConfigQuery = useQuery(serverConfigQueryOptions());
+  const providerStatuses = useProviderStatusesForLocalConfig();
+  const newChatDefault = useNewChatDefault(settings);
+  const draft = useScratchComposerDraft({ newChatDefault, settings, initialPrompt });
+  const { scratchThreadId } = draft;
+  const runIn = useTaskDelegateTarget(todo.projectId);
+  const { target, targetProject } = runIn;
+  const catalog = useScratchModelCatalog({
+    draft,
+    providerStatuses,
+    discoveryCwd: resolveProviderDiscoveryCwd({
+      activeThreadWorktreePath: null,
+      activeProjectCwd: target?.kind === "folder" ? target.path : (targetProject?.cwd ?? null),
+      serverCwd: serverConfigQuery.data?.cwd ?? null,
+    }),
+  });
+  // Picking Ultrathink writes its keyword into the draft's prompt, so that choice is read
+  // from there and carried onto the to-do's own prompt.
+  const withPickedEffort = (prompt: string) => {
+    const draftPrompt = useComposerDraftStore.getState().draftsByThreadId[scratchThreadId]?.prompt;
+    return isClaudeUltrathinkPrompt(draftPrompt) && !isClaudeUltrathinkPrompt(prompt)
+      ? applyClaudePromptEffortPrefix(prompt, "ultrathink")
+      : prompt;
+  };
+  return { draft, catalog, providerStatuses, runIn, withPickedEffort };
+}
 
 export function TaskHandOff({
   todo,
@@ -52,51 +87,25 @@ export function TaskHandOff({
 }) {
   const { t } = useTranslation();
 
-  const { settings } = useAppSettings();
-  const serverConfigQuery = useQuery(serverConfigQueryOptions());
-  const providerStatuses = useProviderStatusesForLocalConfig();
-  const newChatDefault = useNewChatDefault(settings);
-  const draft = useScratchComposerDraft({
-    newChatDefault,
-    settings,
-    initialPrompt: buildDelegationPrompt(todo),
-  });
-  const { scratchThreadId } = draft;
-  const runIn = useTaskDelegateTarget(todo.projectId);
-  const { target, targetProject } = runIn;
+  const { draft, catalog, providerStatuses, runIn, withPickedEffort } = useTaskAgentChoice(
+    todo,
+    buildDelegationPrompt(todo),
+  );
   const chat = useTaskDelegateChat(todo.id);
   const { existingChat } = chat;
-  const catalog = useScratchModelCatalog({
-    draft,
-    providerStatuses,
-    discoveryCwd: resolveProviderDiscoveryCwd({
-      activeThreadWorktreePath: null,
-      activeProjectCwd: target?.kind === "folder" ? target.path : (targetProject?.cwd ?? null),
-      serverCwd: serverConfigQuery.data?.cwd ?? null,
-    }),
-  });
   // An existing chat picked there changes what Start does, so its row stays visible.
   const [showsMore, setShowsMore] = useState(false);
-
-  // The agent gets the to-do's latest title and note. Picking Ultrathink writes its keyword
-  // into the draft's prompt, so that choice is read from there.
-  const readPrompt = () => {
-    const prompt = buildDelegationPrompt(readTodo());
-    const draftPrompt = useComposerDraftStore.getState().draftsByThreadId[scratchThreadId]?.prompt;
-    return isClaudeUltrathinkPrompt(draftPrompt) && !isClaudeUltrathinkPrompt(prompt)
-      ? applyClaudePromptEffortPrefix(prompt, "ultrathink")
-      : prompt;
-  };
 
   const { isStarting, canStart, handleStart } = useTaskDelegation({
     todo,
     onLinkChat,
     onDelegated: undefined,
-    readPrompt,
+    // The agent gets the to-do's latest title and note.
+    readPrompt: () => withPickedEffort(buildDelegationPrompt(readTodo())),
     draft,
     catalog,
     providerStatuses,
-    target,
+    target: runIn.target,
     existingChat,
   });
   useEffect(() => {
@@ -146,5 +155,106 @@ export function TaskHandOff({
         </TaskActionButton>
       </div>
     </section>
+  );
+}
+
+/**
+ * The list view's quick-add line, past the title: the agent and place pickers and Start
+ * (⌘↵ in the line). Start adds the typed task and hands it to that agent, as the card's
+ * Start would. Stays mounted while the line is empty, since a start in flight reads its
+ * picks; it only hides then.
+ */
+export function TaskQuickAddHandOff({
+  draftTitle,
+  defaults,
+  onCreate,
+  onLinkChat,
+  startRef,
+}: {
+  draftTitle: TaskQuickAddDraft;
+  /** What the new to-do starts with, e.g. the list's filters. */
+  defaults: NewTaskDefaults;
+  onCreate: (input: TodoCreateInput, options: { onError: () => void }) => void;
+  /** Records the chat on the to-do; runs before anything is sent, and throwing aborts. */
+  onLinkChat: (input: TodoUpdateInput) => Promise<unknown>;
+  /** Set to this Start while it is mounted: the line's ⌘↵. */
+  startRef: RefObject<(() => void) | null>;
+}) {
+  const { t } = useTranslation();
+  // The id the next to-do gets, known up front so the hand-off can link its chat to it.
+  const [nextId, setNextId] = useState(newTodoId);
+  const title = draftTitle.title.trim();
+  const todo = useMemo<Todo>(
+    () => ({
+      id: nextId,
+      title,
+      notes: "",
+      status: "todo",
+      labels: [],
+      priority: defaults.priority ?? "none",
+      projectId: defaults.projectId ?? null,
+      dueDate: defaults.dueDate ?? null,
+      threadId: null,
+      delegationBaseTurnId: null,
+      linkedAt: null,
+      completedAt: null,
+      createdAt: "",
+      updatedAt: "",
+    }),
+    [defaults.dueDate, defaults.priority, defaults.projectId, nextId, title],
+  );
+  const { draft, catalog, providerStatuses, runIn, withPickedEffort } = useTaskAgentChoice(
+    todo,
+    "",
+  );
+  const { isStarting, canStart, handleStart } = useTaskDelegation({
+    todo,
+    onLinkChat,
+    onDelegated: undefined,
+    readPrompt: () => withPickedEffort(buildDelegationPrompt(todo)),
+    draft,
+    catalog,
+    providerStatuses,
+    target: runIn.target,
+    existingChat: null,
+  });
+
+  const start = () => {
+    if (!canStart || title.length === 0) return;
+    const taken = draftTitle.take();
+    if (!taken) return;
+    // The link waits for this create to land (useTodoMutations), so no await here.
+    onCreate({ id: todo.id, title: taken.title, ...defaults }, { onError: taken.onError });
+    void handleStart();
+    setNextId(newTodoId());
+  };
+  useEffect(() => {
+    startRef.current = start;
+    return () => {
+      startRef.current = null;
+    };
+  });
+
+  return (
+    <div
+      className={cn(
+        "-my-1 ms-auto flex min-w-0 flex-wrap items-center gap-0.5",
+        title.length === 0 && !isStarting && "hidden",
+      )}
+    >
+      <ScratchModelPickers draft={draft} catalog={catalog} providerStatuses={providerStatuses} />
+      <TaskDelegateTargetPicker runIn={runIn} />
+      <TaskPillButton
+        disabled={!canStart || title.length === 0}
+        onClick={start}
+        aria-keyshortcuts={getSubmitShortcutKeyShortcuts()}
+        aria-label={t("common:task_startWithAgent")}
+        className={cn("gap-1.5 text-foreground", isStarting && "cursor-progress")}
+      >
+        {isStarting ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : null}
+        {t("common:start")}
+        <SubmitShortcutKbd className="max-sm:hidden" />
+      </TaskPillButton>
+    </div>
   );
 }

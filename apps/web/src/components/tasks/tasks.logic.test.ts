@@ -24,7 +24,9 @@ function todo(overrides: Omit<Partial<Todo>, "id"> & { id: string }): Todo {
   return {
     title: overrides.id,
     notes: "",
+    status: "todo",
     priority: "none",
+    labels: [],
     projectId: null,
     dueDate: null,
     threadId: null,

@@ -180,6 +180,7 @@ import Migration0154 from "./Migrations/154_AutomationWatchGate.ts";
 import Migration0155 from "./Migrations/155_MateMemoryCapture.ts";
 import Migration0156 from "./Migrations/156_ShellSnapshotRevision.ts";
 import Migration0157 from "./Migrations/157_MateParallelTasks.ts";
+import Migration0158 from "./Migrations/158_TodoStatusAndLabels.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -353,6 +354,7 @@ export const migrationEntries = [
   [155, "MateMemoryCapture", Migration0155],
   [156, "ShellSnapshotRevision", Migration0156],
   [157, "MateParallelTasks", Migration0157],
+  [158, "TodoStatusAndLabels", Migration0158],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

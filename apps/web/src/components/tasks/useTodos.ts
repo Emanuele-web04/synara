@@ -13,7 +13,7 @@ import type {
   TodoUpdateInput,
 } from "@synara/contracts";
 import { useTranslation } from "~/i18n";
-import { applyTodoPatch } from "@synara/shared/todo";
+import { applyTodoPatch, isClosedTodoStatus } from "@synara/shared/todo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -210,18 +210,21 @@ export function useTodoMutations() {
       beginPendingCreate(input.id);
       await cancelListFetch();
       const now = new Date().toISOString();
+      const status = input.status ?? "todo";
       // Seeded with the epoch so the server's authoritative row always replaces it.
       const optimistic: Todo = {
         id: input.id,
         title: input.title,
         notes: input.notes ?? "",
+        status,
+        labels: input.labels ?? [],
         priority: input.priority ?? "none",
         projectId: input.projectId ?? null,
         dueDate: input.dueDate ?? null,
         threadId: null,
         delegationBaseTurnId: null,
         linkedAt: null,
-        completedAt: null,
+        completedAt: isClosedTodoStatus(status) ? now : null,
         createdAt: now,
         updatedAt: UNSAVED_TODO_UPDATED_AT,
       };
