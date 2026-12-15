@@ -80,7 +80,6 @@ export default Effect.gen(function* () {
     ON automation_definitions (enabled, archived_at, next_run_at, automation_id)
   `;
 
-  // Dedupe only scheduled occurrences; manual "run now" runs are never deduped.
   yield* sql`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_automation_runs_unique_occurrence
     ON automation_runs (automation_id, scheduled_for)

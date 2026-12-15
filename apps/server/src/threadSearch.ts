@@ -11,8 +11,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { type PersistenceSqlError, toPersistenceSqlError } from "./persistence/Errors.ts";
 
 const DEFAULT_LIMIT = 20;
-// The RPC schema bounds the whole query to 200 characters; never discard
-// words here because every distinct token must match.
 const EXCERPT_CONTEXT_BEFORE = 80;
 const ELLIPSIS = "...";
 
@@ -34,7 +32,6 @@ export function tokenizeThreadSearchQuery(query: string): string[] {
   return [...new Set(tokens)];
 }
 
-/** A window around the phrase (or earliest token) so the client can build its own snippet. */
 export function buildThreadSearchExcerpt(
   text: string,
   query: string,
@@ -82,11 +79,7 @@ export const makeThreadSearchQuery = Effect.gen(function* () {
         return { matches: [] };
       }
       const limit = Math.min(input.limit ?? DEFAULT_LIMIT, ORCHESTRATION_SEARCH_THREADS_MAX_LIMIT);
-      // Settled bodies live in `text`, or JSON-encoded in `text_json` when they
-      // carry NULs or lone surrogates; streaming rows are skipped.
-      // Literal substring matching avoids wildcard interpretation and LIKE's
-      // truncation at NUL in decoded persisted bodies. SQLite lower remains
-      // ASCII-only, matching the existing search case-folding contract.
+      // Literal substring matching avoids LIKE wildcards and truncation at NUL; text_json holds bodies with NULs or lone surrogates.
       const tokenPredicates = sql.join(
         " AND ",
         false,

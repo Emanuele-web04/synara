@@ -38,11 +38,6 @@ export const SYNARA_COMPUTER_TOOL_NAMES = [
   "computer_wait",
   "computer_write_clipboard",
   "computer_zoom",
-  // The cua-driver CDP browser family. Deliberately inside the Computer
-  // namespace: these are the same capability (computer:control), the same
-  // approval gate, and the same denial-card path as the desktop tools — they
-  // merely dispatch over CDP rather than OS events. They must never collide
-  // with the integrated `browser_*` surface, which is a different host.
   "computer_browser_state",
   "computer_browser_prepare",
   "computer_browser_navigate",
@@ -65,11 +60,6 @@ function recordString(value: unknown, key: string): string | undefined {
   return typeof candidate === "string" ? candidate : undefined;
 }
 
-/**
- * Accept only the canonical gateway name or the exact provider qualifications
- * used for Synara's reserved MCP server. A similarly named tool from another
- * MCP server must continue through the provider's ordinary permission policy.
- */
 export function canonicalSynaraComputerToolName(
   value: unknown,
 ): SynaraComputerToolName | undefined {
@@ -85,11 +75,6 @@ export function canonicalSynaraComputerToolName(
     : undefined;
 }
 
-/**
- * Provider callbacks must carry Synara's namespace themselves. Bare canonical
- * names are safe only after a separate protocol field has proved the server
- * identity (for example Codex's `serverName`).
- */
 export function qualifiedSynaraComputerToolName(
   value: unknown,
 ): SynaraComputerToolName | undefined {
@@ -101,34 +86,6 @@ export function qualifiedSynaraComputerToolName(
   return canonicalSynaraComputerToolName(normalized);
 }
 
-/**
- * Namespace-insensitive matcher for Computer calls at the gateway boundary.
- *
- * A session that was never granted computer control must still surface the
- * denial card path when the model reaches for a Computer tool, or the attempt
- * dies as a silent tool error and the user never learns control is off.
- *
- * Gateway transport (all MCP providers): `makeAgentGatewayMcpTransport`
- * (`apps/server/src/agentGateway/mcpTransport.ts`) denies an unknown tool
- * name with `capability_denied` plus the denial hook only when
- * `isComputerToolName` matches. Wired in
- * `apps/server/src/agentGateway/Layers/AgentGateway.ts` as the catalog
- * membership test OR this family matcher, so a prefixed spelling from a
- * session that never saw the catalog —
- * `synara_computer_click`, `mcp__synara__computer_click` — still reaches
- * the denial hook and the card.
- *
- * Pi's native projection adds specialist forwarders only when its leased
- * catalog advertises Computer control. Disabled sessions carry no Computer
- * fallback schemas; stale calls reaching this boundary still receive the same
- * capability denial as other MCP clients.
- *
- * Entirely-unknown names (`computer_future_tool`, another server's
- * `mcp__other__computer_click`) must keep their current behavior — unknown
- * tools stay INVALID_PARAMS and foreign tools keep the provider's ordinary
- * permission policy — so this matcher accepts only exact owned names in any
- * of the three spellings, never prose around them.
- */
 export function isSynaraComputerToolFamilyName(value: unknown): boolean {
   return canonicalSynaraComputerToolName(value) !== undefined;
 }
@@ -160,18 +117,9 @@ export function computerToolNameFromProviderPermission(input: {
   ]);
   if (metadataToolName !== undefined) return qualifiedSynaraComputerToolName(metadataToolName);
 
-  // The display `title` is provider-composed text, not a tool name — a
-  // request that only *renders* as a Synara computer call names no such tool
-  // and must keep the ordinary permission path.
   return undefined;
 }
 
-/**
- * The `synara_*` catalog served by Synara's agent gateway: thread read/write,
- * project agent, automation, diagnostics, and review tools. Kept exact — a
- * look-alike MCP server (`synara_fs`, `synara_tools`) must never inherit the
- * auto-approve path the reserved `synara` server gets.
- */
 const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_context",
   "synara_capabilities",
@@ -216,7 +164,6 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_import_canvas_asset",
   "synara_list_canvas_comments",
   "synara_reply_canvas_comment",
-  // Turn plan (turnPlanTools.ts; Claude sessions only)
   "synara_update_plan",
   "synara_create_threads",
   "synara_create_thread",
@@ -263,7 +210,6 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_mate_suggest",
   "synara_mate_add_project",
   "synara_e2e_review",
-  // Capability-gated device tools (deviceTools.ts — not in contracts)
   "device_boot",
   "device_configure",
   "device_describe_ui",
@@ -290,31 +236,10 @@ const SYNARA_GATEWAY_TOOL_NAME_SET: ReadonlySet<string> = new Set<string>([
 const SYNARA_MCP_QUALIFIED_PREFIX = "mcp__synara__";
 const SYNARA_MCP_SERVER_PREFIX = "synara_";
 
-/**
- * Any tool Synara's agent gateway serves under its reserved MCP server name —
- * the whole gateway catalog (thread, project, automation, diagnostics,
- * computer, browser, device). The session token is what authorizes each call
- * server-side, so providers that were granted the gateway may let these names
- * skip their own interactive permission prompt when the start input opts in
- * (`ProviderSessionStartInput.autoApproveSynaraTools`).
- *
- * Providers report MCP calls two ways, and both must pin the server identity:
- * Claude-style `mcp__synara__<tool>` matches on the exact `mcp__synara__`
- * prefix (a `synara_fs` server produces `mcp__synara_fs__*`, which fails it);
- * `<server>_<tool>` reports like OpenCode's `synara_computer_click` match only
- * when the name — or the part after the `synara_` server prefix — is in the
- * served catalog. A bare `synara_*` catalog name (`synara_list_threads`) also
- * matches because the name itself carries the namespace; capability families
- * (`computer_*`, `browser_*`, `device_*`) must arrive server-qualified.
- * Everything else keeps the ordinary permission path.
- */
 export function isSynaraGatewayToolName(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const normalized = value.trim().toLowerCase();
   if (normalized.startsWith(SYNARA_MCP_QUALIFIED_PREFIX)) {
-    // The `mcp__synara__` prefix pins the server, not the tool — only a real
-    // catalog name after the prefix may take the auto-approve path, so a
-    // look-alike tool name on the same server cannot ride it.
     return SYNARA_GATEWAY_TOOL_NAME_SET.has(normalized.slice(SYNARA_MCP_QUALIFIED_PREFIX.length));
   }
   if (SYNARA_GATEWAY_TOOL_NAME_SET.has(normalized)) {
@@ -326,17 +251,8 @@ export function isSynaraGatewayToolName(value: unknown): boolean {
   );
 }
 
-/**
- * Namespace-insensitive matcher across the fields a provider permission
- * prompt may report a tool name through — the direct name, or a tool-name
- * field nested in raw input / metadata the way some adapters deliver MCP
- * calls. The display `title` is deliberately not consulted: it is
- * presentational text the provider composes, so it can look like a gateway
- * name without one ever being called.
- */
 export function isSynaraGatewayToolCall(input: {
   readonly name?: unknown;
-  // Accepted for call-site shape compatibility but never consulted.
   readonly title?: unknown;
   readonly rawInput?: unknown;
   readonly metadata?: unknown;
@@ -354,21 +270,13 @@ export function isSynaraGatewayToolCall(input: {
   ]);
   if (metadataToolName !== undefined) return isSynaraGatewayToolName(metadataToolName);
 
-  // Devin ACP can omit rawInput entirely on reverse permission requests and
-  // carry only its stable permission rule in `_meta`. The rule is still just a
-  // claimed name, so it must pass the same exact-catalog check as any other
-  // field; non-MCP rules such as `Exec(python3)` fail closed here.
+  // Devin ACP can omit rawInput and carry only its permission rule in `_meta`; it is still a claimed name, so check it exactly.
   const permissionRule = recordString(input.metadata, "cognition.ai/permissionRule");
   if (permissionRule !== undefined) return isSynaraGatewayToolName(permissionRule);
 
   return false;
 }
 
-/**
- * Provider permission prompts are redundant for an active Synara Computer
- * capability: the gateway performs the authoritative task-scoped approval.
- * Plan mode and requests outside an active turn remain fail-closed.
- */
 export function shouldAllowSynaraComputerProviderTool(input: {
   readonly computerControlEnabled: boolean;
   readonly activeTurn: boolean;

@@ -19,8 +19,7 @@ export async function verifyRemoteTlsRuntime(): Promise<void> {
   try {
     const file = path.join(directory, "identity.json");
     const identity = await initializeRemoteTlsIdentity(file, "bundled-fixture");
-    // Windows reports DOS file attributes through stat.mode, not NTFS ACLs.
-    // Keep the POSIX permission assertion on hosts where those bits are meaningful.
+    // Windows reports DOS file attributes through stat.mode, not NTFS ACLs, so assert POSIX permissions only on other hosts.
     if (process.platform !== "win32") assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
     const renewed = await loadRemoteTlsIdentity(
       file,

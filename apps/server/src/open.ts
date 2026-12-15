@@ -81,7 +81,6 @@ function resolveCommandEditorArgs(
   }
 }
 
-// Converts the shared launch metadata into `open -a` arguments for macOS-only apps.
 function resolveMacApplicationArgs(
   editor: EditorDefinition,
   target: string,
@@ -129,7 +128,6 @@ function resolveFileManagerLaunch(target: string, platform: NodeJS.Platform): Ed
   return { command, args: shouldReveal ? ["-R", target] : [target] };
 }
 
-// Terminal integrations should receive a directory even when the source target is file:line:column.
 function resolveTerminalWorkingDirectory(target: string): string {
   const targetPath = parseTargetPathAndPosition(target)?.path ?? target;
 
@@ -250,16 +248,8 @@ function isCommandAvailable(command: string, options: CommandAvailabilityOptions
 }
 
 export interface OpenShape {
-  /**
-   * Open a URL target in the default browser.
-   */
   readonly openBrowser: (target: string) => Effect.Effect<void, OpenError>;
 
-  /**
-   * Open a workspace path in a selected editor integration.
-   *
-   * Launches the editor as a detached process so server startup is not blocked.
-   */
   readonly openInEditor: (input: OpenInEditorInput) => Effect.Effect<void, OpenError>;
 }
 
@@ -388,7 +378,6 @@ export const launchDetached = (launch: EditorLaunch) =>
   });
 
 const make = Effect.sync(() => {
-  // Defer loading `open` until a browser/system-default launch is requested (~10 ms saved on boot).
   let openModulePromise: Promise<typeof import("open")> | null = null;
   const loadOpen = () =>
     Effect.tryPromise({
@@ -405,10 +394,6 @@ const make = Effect.sync(() => {
         }),
       ),
     openInEditor: (input) =>
-      // The "system-default" pseudo-editor opens the target with the OS default
-      // application (Preview for PDFs on macOS, the registered viewer elsewhere).
-      // Reuse the cross-platform `open` package instead of guessing
-      // per-platform launch commands.
       input.editor === "system-default"
         ? Effect.flatMap(loadOpen(), (open) =>
             Effect.tryPromise({

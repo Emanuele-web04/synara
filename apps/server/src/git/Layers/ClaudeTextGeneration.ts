@@ -95,8 +95,7 @@ function collectClaudeChildWithInterruptKill<A, E>(
   return Effect.acquireUseRelease(Effect.forkDetach(effect), Fiber.join, (fiber, exit) =>
     Effect.gen(function* () {
       if (exit._tag === "Failure") {
-        // The detached collector is not interrupted with its caller. Kill the
-        // tree first so pipe-holding descendants cannot block reader teardown.
+        // The detached collector is not interrupted with its caller; kill the tree first so pipe-holding descendants cannot block reader teardown.
         yield* Effect.tryPromise(() => forceTeardownEffectProcessTree(child)).pipe(Effect.ignore);
       }
       yield* Fiber.interrupt(fiber).pipe(Effect.timeoutOption("2 seconds"), Effect.ignore);
@@ -142,7 +141,6 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const serverConfig = yield* ServerConfig;
-  // Optional so text generation tests can run without the provider health layer.
   const providerHealth = Option.getOrUndefined(yield* Effect.serviceOption(ProviderHealth));
 
   const readStreamAsString = <E>(
@@ -189,9 +187,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
         isolationRootDir: serverConfig.stateDir,
         ...(modelSelection.instanceId ? { providerInstanceId: modelSelection.instanceId } : {}),
       });
-      // Keep the environment switch as defense in depth alongside the mandatory
-      // CLI flag below. Binaries that predate --safe-mode must reject the request
-      // rather than silently running auxiliary generation with customizations.
+      // The env switch is defense in depth alongside --safe-mode; binaries predating it must reject rather than run with customizations.
       env[CLAUDE_SAFE_MODE_ENV_KEY] = "1";
       const isolatedCwd = yield* fileSystem
         .makeTempDirectoryScoped({ prefix: "synara-claude-text-" })
@@ -221,9 +217,6 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
       const args = [
         "-p",
         "--safe-mode",
-        // Do not load user, project, or local settings. Safe mode also blocks
-        // customization surfaces outside those settings sources, while strict
-        // MCP config ensures no inherited MCP server can be started.
         "--setting-sources",
         "",
         "--strict-mcp-config",
@@ -235,18 +228,13 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
         "--model",
         resolveApiModelId(modelSelection),
         ...(effort ? ["--effort", effort] : []),
-        // Replace the full default coding-agent system prompt so auxiliary JSON
-        // calls (titles, branches, predictions) do not pay thousands of unused
-        // prompt tokens on every side-call.
+        // Replace the default coding-agent system prompt so side calls (titles, branches, predictions) skip thousands of unused tokens.
         "--system-prompt",
         CLAUDE_AUXILIARY_SYSTEM_PROMPT,
-        // Pure JSON generation over prompt text: no tools, so untrusted diff
-        // or thread content cannot prompt-inject workspace reads or edits.
+        // No tools: untrusted diff or thread content must not prompt-inject workspace reads or edits.
         "--tools",
         "",
-        // Outside the SDK entrypoints Claude Code names every session with an
-        // extra model request and may consolidate memory in the background.
-        // A fixed name and the setting keep this to the single request above.
+        // Outside SDK entrypoints Claude Code makes an extra naming request and may consolidate memory; a fixed name and setting prevent it.
         ...(synaraIdentity
           ? [
               "--name",
@@ -259,8 +247,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
       const child = yield* spawnProviderProcess(commandSpawner, binaryPath, args, {
         cwd: isolatedCwd,
         env,
-        // Auxiliary generation has no state to preserve. A hard scoped kill
-        // avoids waiting forever when a CLI or descendant ignores SIGTERM.
+        // SIGKILL avoids waiting forever when a CLI or descendant ignores SIGTERM; generation has no state to preserve.
         killSignal: "SIGKILL",
         stdin: { stream: Stream.make(new TextEncoder().encode(prompt)) },
       }).pipe(

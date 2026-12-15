@@ -1,7 +1,3 @@
-/**
- * Allow distinct gateway requests in the same turn while preserving every
- * operation ID and receipt used by worktree recovery and completion delivery.
- */
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

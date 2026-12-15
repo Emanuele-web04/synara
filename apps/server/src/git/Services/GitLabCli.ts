@@ -30,10 +30,6 @@ export interface GitLabIssueList {
   readonly truncated: boolean;
 }
 
-/**
- * Read-only GitLab access through `glab`, so Synara stores no GitLab tokens. Every command names
- * its host, so GitLab.com and self-hosted instances use whatever `glab auth login` configured.
- */
 export interface GitLabCliShape {
   readonly listIssues: (input: {
     readonly project: GitLabProjectRef;
@@ -44,8 +40,6 @@ export interface GitLabCliShape {
     readonly project: GitLabProjectRef;
     readonly number: number;
   }) => Effect.Effect<GitLabIssueData, GitLabCliError>;
-  /** True when `glab` is signed in to the host, which marks a self-hosted host without
-   * "gitlab" in its name as GitLab. Never fails: a missing `glab` is simply false. */
   readonly isAuthenticatedHost: (input: { readonly host: string }) => Effect.Effect<boolean>;
 }
 

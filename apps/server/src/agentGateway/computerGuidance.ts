@@ -1,10 +1,3 @@
-/** Shared provider-host Computer guidance. Never included in MCP initialize:
- * clients may expand server instructions per tool, and Pi uses native tools.
- *
- * Perception and mutations share the task's computer:control capability.
- * Disabled sessions receive neither this block nor the Computer tool catalog.
- */
-
 export const MACOS_APP_MENU_CALL =
   'computer_run({steps:[{type:"invoke_menu",bundle_id:bundleId,path:[menu,item]}]})';
 
@@ -13,12 +6,6 @@ export const MACOS_MENU_TARGETING = `App-wide macOS menu: ${MACOS_APP_MENU_CALL}
 export const COMPUTER_FORM_BATCH_GUIDANCE =
   'With form_bundle_id (macOS), send exact label and role for 1–8 set_value steps and one final click on the AXButton. Values are verified before the press. Otherwise use observed refs in one window: set_value, unconditional {type:"verify_state",window_id,require_satisfied:true,expect:[{element:{selector:{role,label_contains},value_equals}}]}, then one submit click. Reobserve stale or ambiguous controls.';
 
-/**
- * The situational playbook chapters `computer_help` serves on demand. They
- * carry the same load they did when injected — a session now pays for one only
- * when the task actually touches that surface instead of every
- * computer-enabled session fronting the whole catalog.
- */
 export const COMPUTER_HELP_SECTIONS = {
   browser:
     'computer_browser_* uses the desktop driver\'s CDP route; browser_* is in-app. IDs/refs are separate: never pass one for the other. computer_browser_prepare (allow_launch:true, profile mode "isolated_named") is headless by default. Linux needs the verified driver and packaged host\'s direct-X11 Escape listener; see topic "linux". windowed:true needs user authorization on macOS; Linux refuses it. A pid selects the app for a driver_owned_headless profile without its cookies. computer_browser_state({pid}) binds target_id and tab_id. Use the site\'s own search box with computer_browser_type input_route "dom_event"; do not leave the browser for search. Refs die on navigation: snapshot again. verification {scope:"navigation",status:"confirmed"} proves only destination. DOM value_readback proves field content, not submission. Unknown effects: observe once; never automatically repeat input.',
@@ -75,7 +62,6 @@ export const COMPUTER_HELP_INDEX = [
   "linux — observation, preview and isolated headless browser control with direct-X11 Escape",
 ].join("\n");
 
-/** Delivered only in an activated provider session, never through MCP initialize. */
 export function computerToolInstructions(): string {
   return [
     "## Synara computer use",

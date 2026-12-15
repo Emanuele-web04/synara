@@ -1,8 +1,3 @@
-// Static, best-effort inspection of Claude Code workflow scripts and results.
-// Workflow scripts must open with `export const meta = {...}` as a pure literal,
-// so the meta can be read without evaluating the script; everything here returns
-// undefined instead of throwing when the input does not match that shape.
-
 import type { WorkflowAgentPlan, WorkflowAgentSnapshot, WorkflowPhase } from "@synara/contracts";
 
 export interface ClaudeWorkflowScriptMeta {
@@ -21,10 +16,6 @@ export interface ClaudeWorkflowLaunch {
 const QUOTES = new Set(['"', "'", "`"]);
 
 function parseLiteral(source: string, index: number): { value: unknown; end: number } | undefined {
-  // Consumes whitespace plus `//` line comments and `/* ... */` block
-  // comments so inline comments inside the meta literal don't derail the
-  // parse. An unterminated block comment has no valid resumption point, so
-  // it jumps to end-of-source, which the caller then treats as a mismatch.
   const skipTrivia = (from: number): number => {
     let at = from;
     while (at < source.length) {
@@ -202,9 +193,6 @@ export function parseClaudeWorkflowScriptMeta(
   };
 }
 
-// Scans agent(...) call options for string-literal {label, phase, model, effort}
-// opts. Computed values are skipped; the map is a planning fallback for agent
-// rows before (or without) live per-agent data.
 export function extractClaudeWorkflowAgentPlans(
   script: string,
 ): Record<string, WorkflowAgentPlan> | undefined {
@@ -248,15 +236,6 @@ export function extractClaudeWorkflowAgentPhases(
   return pairs.length > 0 ? Object.fromEntries(pairs) : undefined;
 }
 
-// Returns the text of one call's argument list, from the opening paren to its
-// balanced close, skipping over string literals (so parens inside prompts
-// don't unbalance the scan) and comments (so parens or option-shaped text
-// inside `//`/`/* */` comments don't unbalance the scan or leak into the
-// result). Comment regions are elided down to a single space in the
-// returned text so downstream regex extraction never sees commented-out
-// content; string literal contents - including ones containing `//` or
-// `/*` - are preserved exactly, since comment-skipping only applies outside
-// of string literals.
 function readBalancedCall(source: string, openParen: number): string | undefined {
   let depth = 0;
   let at = openParen;

@@ -60,7 +60,6 @@ export interface RemoteAccessManagementOptions {
   readonly hosts: RemoteHostTrustRepositoryShape;
   readonly account: HostsAccountSession;
   readonly connections: HostConnectionRegistry;
-  /** Absent where this server cannot control SSH hosts. */
   readonly sshHosts?: SshHostRuntime;
 }
 export type RemoteAccessManagement = (
@@ -191,8 +190,6 @@ export function makeRemoteAccessManagement(
       return { kind: "ssh-runtime-ready" };
     }
     if (request.operation === "add-ssh-host") {
-      // ADR 0017: the host trusts SSH. No host link, invitation or pairing: copy the runtime,
-      // start it, read the host's identity over the verified connection and record it here.
       if (!sshControllerEnabled(options.config) || !options.sshHosts)
         throw new WsRpcError({ message: "SSH setup requires a local Synara desktop controller." });
       const key = JSON.stringify([JSON.stringify(binding), request.alias]);
@@ -378,14 +375,12 @@ export function makeRemoteAccessManagement(
       }
       const pending = pairing.get(JSON.stringify([binding, request.environmentId]));
       pending?.lifetime.abort(new Error("Pairing cancelled"));
-      // A cancelled setup must finish before deleting trust, or an in-flight
-      // import/confirmation could recreate it after the user forgot the host.
+      // A cancelled setup must finish before deleting trust, or an in-flight import could recreate it after the user forgot the host.
       await pending?.settled;
       const trusted = await Effect.runPromise(options.hosts.get(binding, request.environmentId));
       if (trusted) options.connections.remove(trusted.hostId);
       await Effect.runPromise(options.hosts.forget(binding, request.environmentId));
       if (options.sshHosts) {
-        // An SSH host has no trust row; forgetting it removes its record and rotates its key.
         options.connections.remove(sshHostId(request.environmentId));
         await options.sshHosts.forget(request.environmentId, signal);
       }
@@ -449,8 +444,6 @@ export function makeRemoteAccessManagement(
         );
         pairSignal.throwIfAborted();
         if (!confirmed) throw new Error("Local trust changed during pairing");
-        // Keep the server-only bundle across transient failures. The public code
-        // is still single-use; retries remain bound to this account and device.
         previews.delete(bundle.inviteId);
         return { kind: "paired", environmentId: bundle.environmentId, hostId: host.id };
       } finally {
@@ -507,7 +500,6 @@ export function makeRemoteAccessManagement(
       case "create-code":
       case "create-invitation": {
         if (request.operation === "create-code") {
-          // Renewal also invalidates already-redeemed pending invitations locally.
           for (const old of await Effect.runPromise(options.control.remotePairing.list(scope))) {
             if (!old.approved && !old.revoked)
               await Effect.runPromise(options.control.remotePairing.revoke(scope, old.inviteId));

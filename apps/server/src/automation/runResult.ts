@@ -48,7 +48,6 @@ export function failedAutomationCompletionEvaluation(
   };
 }
 
-// Merges a stop-check evaluation into the latest run result without clobbering read/archive state.
 export function automationCompletionRunResult(input: {
   readonly baseResult: AutomationRunResult | null;
   readonly evaluation: AutomationCompletionEvaluation;

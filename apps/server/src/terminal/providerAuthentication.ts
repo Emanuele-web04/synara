@@ -22,17 +22,10 @@ export interface ProviderAuthenticationLaunch {
   readonly args: readonly string[];
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
-  /** The CLI only prints its sign-in link, so the client opens it. */
   readonly clientOpensSignInLink?: boolean;
 }
 
-// A login opens its sign-in page by running the platform's opener from PATH, and the browser it
-// starts inherits the login's environment. On an account with its own HOME that browser cannot
-// reach the user's keychain or profile: Chromium browsers then offer to reset their Safe Storage
-// key, which deletes saved passwords. Such a login gets openers that put the server's own home
-// environment back and hand the link on. The values live in the openers themselves: the terminal
-// drops SYNARA_* variables, and the login's own environment is the isolated one.
-// Windows openers are not on PATH, so none of this applies there.
+// A browser started under a login's own HOME can reset Chromium Safe Storage and delete passwords; use openers that restore the server home.
 const BROWSER_OPENER_COMMANDS = [
   "open",
   "xdg-open",
@@ -75,10 +68,6 @@ async function writeBrowserOpeners(directory: string, script: string): Promise<v
   }
 }
 
-/**
- * Routes the login's browser openers through ones that restore the server's home environment.
- * Only a login whose HOME is not the server's own needs them.
- */
 async function withUserHomeBrowserOpeners(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly baseEnv: NodeJS.ProcessEnv;
@@ -97,12 +86,7 @@ async function withUserHomeBrowserOpeners(input: {
   };
 }
 
-// agy prints its sign-in link instead of opening a browser when it believes it runs over SSH.
-// Over SSH it also keeps the sign-in in a file, so the switch is only used on accounts already
-// on agy's file store; the default account keeps the OS keychain, and its login opens the page
-// itself in the server's own environment. A login that only prints its link gets no display
-// either: when the server itself runs over SSH with a forwarded display, agy on Linux could
-// still open a browser there, next to the one Synara opens.
+// agy prints its sign-in link only when it thinks it runs over SSH, which also moves its sign-in to a file; use only on file-store accounts.
 function antigravityPrintOnlySignIn(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv | null {
   const session = withAntigravityFileTokenStore(env);
   if (!isAntigravitySshSession(session)) return null;
@@ -127,9 +111,6 @@ export function prepareProviderAuthenticationSettings(input: {
       "This account uses an external OpenCode server. Authenticate on that server, then refresh status.",
     );
   }
-  // These native adapters consume the configured environment directly. Save
-  // their account roots before login so probes and later sessions read the same
-  // credentials, rather than logging into a terminal-only synthetic home.
   if (
     (instance.isDefault && !instance.config.profileDir && instance.raw.environment === undefined) ||
     !["devin", "antigravity", "droid"].includes(instance.driver)
@@ -221,8 +202,7 @@ export async function resolveProviderAuthenticationLaunch(input: {
   };
   let args: readonly string[] = PROVIDER_AUTHENTICATION[instance.driver].args;
   if (instance.driver === "antigravity") {
-    // `agy login` prints the Google link on one line, so the terminal opens it whole. The
-    // interactive start screen wraps it into separate rows, and a click opened only the first.
+    // `agy login` prints the Google link on one line so it opens whole; the interactive screen wraps it and a click opened one row.
     const help = await runProcess(profile.targetPath, ["--help"], {
       env,
       cwd,

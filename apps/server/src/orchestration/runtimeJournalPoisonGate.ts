@@ -1,36 +1,10 @@
-/**
- * runtimeJournalPoisonGate - Decides when a blocked runtime-journal head row is poison.
- *
- * The runtime journal drains through a single global consumer cursor, so a
- * deterministically failing head row freezes projection for every thread and
- * every provider, durably, across restarts. This gate watches consecutive
- * blocked drains and declares the head row poison only when BOTH hold:
- *
- * - enough blocked drain attempts landed on the same cursor, and
- * - enough wall-clock time passed with zero cursor progress.
- *
- * The attempt count alone is not sufficient: every live event append also
- * triggers a drain, so a traffic burst during a transient stall (engine
- * overload, sqlite contention) racks up attempts in seconds. The time floor
- * alone is not sufficient either: a quiet install may only retry on the slow
- * durable poll, and a handful of attempts spread over a minute is weak
- * evidence. A deterministic failure re-blocks on the exact same row through
- * both gates. The cursor is monotonic, so observing a different cursor proves
- * progress and resets the gate.
- *
- * @module runtimeJournalPoisonGate
- */
+/** A head row is poison only when enough blocked drains hit the same cursor and enough time passed; live appends alone inflate attempts. */
 
 export const RUNTIME_JOURNAL_POISON_DRAIN_LIMIT = 240;
 export const RUNTIME_JOURNAL_POISON_MIN_BLOCKED_MS = 60_000;
 
 export interface RuntimeJournalPoisonGate {
-  /**
-   * Record one blocked drain at the given consumer cursor. Returns true when
-   * the head row after that cursor should be dead-lettered.
-   */
   readonly noteBlockedDrain: (cursor: number, nowMs: number) => boolean;
-  /** Forget all blocked-drain history, e.g. after a row was dead-lettered. */
   readonly reset: () => void;
 }
 

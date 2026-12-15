@@ -46,7 +46,6 @@ const REMOTE_TOOLS = new Set([
   "synara_set_thread_goal",
 ]);
 
-/** Qualify only gateway-owned metadata, never text, diagnostics or arbitrary user objects. */
 function qualifyGatewayResult(result: McpToolCallResult, environmentId: string): McpToolCallResult {
   if (result.isError || result.content.length !== 1 || result.content[0]?.type !== "text")
     return result;
@@ -271,7 +270,6 @@ export function makeRemoteAwareTools(input: RemoteGatewayDependencies): readonly
               },
               targetId,
             );
-            // The remote host skips the recap because the caller lives here.
             const created = forwardedCreationResult(tool.definition.name, qualified);
             if (created && context.callerTurnId !== null)
               yield* input.appendThreadCreationRecap({
@@ -302,7 +300,6 @@ export function makeRemoteAwareTools(input: RemoteGatewayDependencies): readonly
   ];
 }
 
-/** Only the authenticated remote RPC handler may supply this context. No forwarding hop. */
 export function receiveRemoteTool(input: {
   readonly call: RemoteAgentCall;
   readonly peerOwnerId: string;
@@ -364,8 +361,6 @@ export function receiveRemoteTool(input: {
           "Computer control is unavailable through remote delegation.",
         ),
       );
-    // A stable peer + origin identity scopes durable replay keys without ever
-    // pretending that the foreign caller is a local thread (even if IDs collide).
     const callerThreadId = `remote-agent:${stableGatewayDigest([input.peerOwnerId, caller.environmentId, caller.threadId], 64)}`;
     const deadline = Date.now() + 120_000;
     const assertActive = () =>

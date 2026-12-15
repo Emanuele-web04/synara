@@ -93,35 +93,18 @@ export interface ProjectionThreadMessageRepositoryShape {
     input: GetProjectionThreadMessageInput,
   ) => Effect.Effect<Option.Option<ProjectionThreadMessage>, ProjectionRepositoryError>;
 
-  /**
-   * Read the id of a turn's newest message with the given role, in the same
-   * causal order as `listByThreadId` (reversed). Reads one index range instead
-   * of hydrating the thread's message window.
-   */
   readonly getNewestIdByThreadTurnRole: (
     input: GetNewestProjectionThreadMessageIdByTurnInput,
   ) => Effect.Effect<Option.Option<MessageId>, ProjectionRepositoryError>;
 
-  /**
-   * List projected thread messages for a thread.
-   *
-   * Returned in ascending server-owned causal order. Legacy rows without a
-   * sequence retain their timestamp order ahead of sequenced rows.
-   */
   readonly listByThreadId: (
     input: ListProjectionThreadMessagesInput,
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadMessage>, ProjectionRepositoryError>;
 
-  /** Last human send, excluding agent and automation dispatches. */
   readonly getLatestHumanMessageAt: (
     input: ListProjectionThreadMessagesInput,
   ) => Effect.Effect<string | null, ProjectionRepositoryError>;
 
-  /**
-   * When the thread's assistant last said something: the newest finished assistant message
-   * that is not a silent check-in reply (only whitespace, or `SILENT` with trailing
-   * punctuation; see `isSilentCoordinatorCheckinReply`). Null when there is none.
-   */
   readonly getLatestSpokenAssistantMessageAt: (
     input: ListProjectionThreadMessagesInput,
   ) => Effect.Effect<string | null, ProjectionRepositoryError>;

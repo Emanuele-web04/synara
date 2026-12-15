@@ -35,11 +35,6 @@ export class SecretRequestError extends Error {
 export class SecretRequestGate {
   private readonly pending = new Map<string, PendingSecretRequest>();
 
-  /**
-   * Publishes a card and waits for the user's answer, the timeout, or the
-   * caller's signal (Stop, turn end, server shutdown). `onSettled` runs once
-   * with the final status so the card can close.
-   */
   async request(input: {
     readonly threadId: string;
     readonly useSecret: UseSecret;

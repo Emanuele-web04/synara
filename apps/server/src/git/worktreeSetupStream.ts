@@ -10,7 +10,6 @@ import { type Cause, Effect, Queue, Stream } from "effect";
 import { bufferLiveUiStream } from "../wsStreamBackpressure";
 import type { GitCoreShape } from "./Services/GitCore";
 
-/** Arm cleanup immediately after the interruptible Git checkout succeeds. */
 export const createDetachedWorktreeForSetup = (
   git: GitCoreShape,
   input: GitCreateDetachedWorktreeInput,
@@ -78,7 +77,6 @@ export const createDetachedWorktreeForSetup = (
       ),
     )
     .pipe(
-      // The seed runs outside the repository mutation guard.
       Effect.tap(({ result, canSeed }) =>
         canSeed
           ? git.seedWorktreeDependencies({
@@ -92,17 +90,6 @@ export const createDetachedWorktreeForSetup = (
     );
 };
 
-/**
- * Streams one detached worktree creation: each setup phase as it begins, then
- * `completed` as soon as the creation succeeds.
- *
- * The first send links its thread to the new worktree only once `completed`
- * arrives, so the follow-up status refresh (`git status` plus a pull-request
- * lookup through the shared GitHub read gate) must not delay it. The refresh
- * starts when `completed` leaves the stream buffer; `refreshStatusInBackground` must fork
- * detached so the refresh outlives the stream and a disconnecting client. A
- * failed or interrupted creation fails the stream and refreshes nothing.
- */
 export const makeDetachedWorktreeSetupStream = <E, R>(input: {
   readonly progressId: string | null;
   readonly create: (
@@ -115,7 +102,6 @@ export const makeDetachedWorktreeSetupStream = <E, R>(input: {
   Stream.unwrap(
     Effect.gen(function* () {
       let rollback: Effect.Effect<void> | undefined;
-      // The subscription owns the checkout until the completion leaves its buffer.
       yield* Effect.addFinalizer(() => Effect.suspend(() => rollback ?? Effect.void));
       const { progressId } = input;
       const setup = Stream.callback<GitWorktreeSetupProgressEvent, WsRpcError, R>((queue) =>

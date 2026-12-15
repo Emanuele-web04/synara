@@ -36,10 +36,6 @@ export interface TodoToolsInput {
   ) => Effect.Effect<OrchestrationThreadShell, unknown, never>;
 }
 
-/**
- * Hard cap on the to-dos one `synara_list_todos` response carries. Past it the
- * read reports `truncated: true` so the caller narrows by project instead.
- */
 const MAX_LISTED_TODOS = 200;
 const LISTED_NOTES_PREVIEW_CHARS = 500;
 
@@ -92,7 +88,6 @@ function toToolTodo(todo: Todo, options?: { readonly previewNotes?: boolean }) {
     priority: todo.priority,
     projectId: todo.projectId,
     dueDate: todo.dueDate,
-    // The chat the user handed this to-do to, when there is one.
     threadId: todo.threadId,
     completed: todo.completedAt !== null,
     completedAt: todo.completedAt,
@@ -104,8 +99,6 @@ function toToolTodo(todo: Todo, options?: { readonly previewNotes?: boolean }) {
 export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<ToolEntry> {
   const { todos, snapshotQuery, workspacePaths, requireThreadShell } = input;
 
-  // Tool args are untrusted agent input: the arg readers and the contract schemas
-  // throw on a bad value, and this turns that into a tool error.
   const readArgs = <A>(read: () => A): Effect.Effect<A, ToolInputError> =>
     Effect.try({
       try: read,
@@ -133,7 +126,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
       ),
     );
 
-  /** A project the caller named must be one the user can see a to-do filed under. */
   const requireOrdinaryProject = (rawProjectId: unknown) =>
     Effect.gen(function* () {
       if (typeof rawProjectId !== "string" || rawProjectId.trim().length === 0) {
@@ -152,11 +144,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
       return projectId;
     });
 
-  /**
-   * Where a new to-do is filed: the named project, none when the caller passed null,
-   * and otherwise the caller's own project. A caller in a managed chat or Studio
-   * container has no project the Tasks view lists, so its to-dos are filed under none.
-   */
   const resolveNewTodoProject = (rawProjectId: unknown, callerThreadId: string) => {
     if (rawProjectId === null) return Effect.succeed(null);
     if (rawProjectId !== undefined) return requireOrdinaryProject(rawProjectId);
@@ -214,8 +201,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
           }),
         );
         const todo = yield* todos.create(fields).pipe(Effect.mapError(toToolError));
-        // A retried create returns the stored to-do. A different title means the
-        // requestId was reused for another to-do, which would otherwise vanish silently.
         if (todo.title !== fields.title) {
           return yield* Effect.fail(
             new ToolInputError(

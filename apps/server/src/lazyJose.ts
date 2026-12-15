@@ -2,16 +2,8 @@ import { lazyModule } from "./lazyModule.ts";
 
 export type JoseModule = typeof import("jose");
 
-/**
- * Loads `jose` on first remote-auth / pairing / host-identity operation (~20 ms
- * saved on local desktop boot where no JWT signing or verification runs).
- */
 export const loadJose: () => Promise<JoseModule> = lazyModule(() => import("jose"));
 
-/**
- * Decodes the payload segment of a compact JWS without verifying the signature.
- * Mirrors `jose.decodeJwt` validation without pulling `jose` onto the boot path.
- */
 export function decodeJwtPayloadUnsafe(jwt: string): Record<string, unknown> {
   if (typeof jwt !== "string") {
     throw new TypeError("JWTs must use Compact JWS serialization, JWT must be a string");

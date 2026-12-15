@@ -21,11 +21,7 @@ export function readonlyStatement(database: ReadonlyDatabase, sql: string): Read
   return statement;
 }
 
-/**
- * Opens a database read-only. `immutable` reads the file as it is, with no locks and no
- * `-wal`/`-shm` files: a read-only connection cannot always create those for a WAL database
- * its writer closed, and it must not leave them behind in another program's folder.
- */
+/** immutable avoids -wal/-shm files, which a read-only connection cannot always create and must not leave in another program's folder. */
 export async function openReadOnlyDatabase(
   dbPath: string,
   options: { readonly immutable?: boolean } = {},
@@ -52,10 +48,6 @@ function coerceCell(value: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Look up several keys from an `ItemTable(key, value)` SQLite DB in one open. Returns a map of
- * the keys that were found. Never throws; missing DB / locked DB / missing table -> {}.
- */
 export async function readItemTableValues(input: {
   dbPath: string;
   keys: ReadonlyArray<string>;
@@ -81,9 +73,7 @@ export async function readItemTableValues(input: {
   } finally {
     try {
       database?.close();
-    } catch {
-      // ignore close failures
-    }
+    } catch {}
   }
   return result;
 }

@@ -1,7 +1,3 @@
-// The `synara_show_visual` gateway tool: an agent publishes a visual into its own
-// running turn, shown inline above its final reply. Usually a component spec the
-// app draws natively; a self-contained HTML document for anything the spec can't express.
-
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 
@@ -77,7 +73,6 @@ function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft
   if (typeof rawTitle !== "string") {
     throw new ToolInputError('Argument "title" must be a non-empty string.');
   }
-  // Control characters would render as junk in the transcript label.
   const title = rawTitle
     .replace(/\p{Cc}+/gu, " ")
     .replace(/\s+/g, " ")
@@ -164,7 +159,6 @@ function clampHeight(height: number | undefined): number {
   );
 }
 
-/** An optional one-line text argument of a component spec, trimmed and bounded. */
 function readSpecLine(
   args: Record<string, unknown>,
   name: "subtitle" | "footnote",
@@ -184,10 +178,6 @@ function readSpecLine(
   return line;
 }
 
-/**
- * The schema checks shapes; this adds the rules that span fields, so a spec
- * that passes always renders as the agent meant. Errors name the block path.
- */
 function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
   let blocks: ReadonlyArray<InlineVisualBlock>;
   try {
@@ -262,7 +252,6 @@ const UNFRAMED_BLOCK_TYPES: ReadonlySet<InlineVisualBlock["type"]> = new Set(
   INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
 );
 
-/** Space held while the spec loads, so the transcript grows once rather than jumping. */
 function estimateSpecHeight(
   blocks: ReadonlyArray<InlineVisualBlock>,
   hasSubtitle: boolean,
@@ -334,17 +323,12 @@ function estimateSpecHeight(
 export interface AppendInlineVisualActivityInput {
   readonly threadId: string;
   readonly turnId: string;
-  /** Stable for identical content in the same turn, so a retried call is the same command. */
   readonly digest: string;
   readonly payload: InlineVisualActivityPayload;
 }
 
 export interface InlineVisualToolsInput {
   readonly attachmentsDir: string;
-  /**
-   * Records the visual on the caller's thread. Succeeds when this exact visual
-   * was already recorded by an earlier attempt of the same call.
-   */
   readonly appendVisualActivity: (
     input: AppendInlineVisualActivityInput,
   ) => Effect.Effect<void, unknown>;
@@ -353,10 +337,7 @@ export interface InlineVisualToolsInput {
 export function makeAgentGatewayInlineVisualTools(
   input: InlineVisualToolsInput,
 ): ReadonlyArray<ToolEntry> {
-  // Visual ids published per running turn. In memory only: a restart resets
-  // the count, which is fine for a guard against a looping agent.
-  // Hold creation through activity append and rollback: overlapping retries must
-  // never delete a document referenced by a successful publication.
+  // Hold creation through append and rollback: overlapping retries must never delete a document a successful publication references.
   const publicationLock = Semaphore.makeUnsafe(1);
   const visualsByTurn = new Map<string, Set<string>>();
   const turnVisuals = (key: string) => {
@@ -481,14 +462,10 @@ export function makeAgentGatewayInlineVisualTools(
           catch: (cause) =>
             new ToolInputError(`The visual could not be saved: ${errorText(cause)}`),
         });
-        // Only a file this call created is removed on failure: an identical
-        // retry shares the id, and its earlier success must keep its page.
         const discardNewFile = Effect.promise(() =>
           stored.existed ? Promise.resolve() : rm(stored.filePath, { force: true }),
         );
 
-        // Stop may have ended the turn while the page was written; a stopped
-        // turn must not gain a row.
         yield* context.assertCallerTurnActive().pipe(Effect.tapError(() => discardNewFile));
         yield* input
           .appendVisualActivity({

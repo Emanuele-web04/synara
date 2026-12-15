@@ -1,7 +1,6 @@
 import { listAgentGatewayMcpTools, SYNARA_MCP_SERVER_NAME } from "../agentGateway/mcpInjection.ts";
 import type { AgentGatewayMcpConnection } from "../agentGateway/Services/AgentGatewayCredentials.ts";
 
-// Only a small core is eager. The gateway still owns the rest of the catalog.
 const eagerComputerTools = new Set([
   "computer_get_state",
   "computer_launch_app",
@@ -17,7 +16,6 @@ export function isCodexEagerComputerTool(name: string): boolean {
 export const CODEX_COMPUTER_RECEIPT_FORMAT =
   'Code Mode returns a string. For a result r, use: const [receipt, ...frames] = r.split("\\ndata:image/"); text(receipt); for (const frame of frames) image("data:image/" + frame); Parse only receipt as JSON.';
 
-/** Use the leased catalog so native and MCP declarations share the same schemas. */
 export async function listCodexEagerComputerTools(connection: AgentGatewayMcpConnection) {
   const tools = (await listAgentGatewayMcpTools({ connection, signal: AbortSignal.timeout(2_000) }))
     .filter(({ name }) => isCodexEagerComputerTool(name))

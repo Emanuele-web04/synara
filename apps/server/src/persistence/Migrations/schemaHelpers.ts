@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 
-// Checks SQLite table metadata without relying on driver-specific duplicate-column errors.
 export const columnExists = (sql: SqlClient.SqlClient, tableName: string, columnName: string) =>
   sql<{ readonly exists: number }>`
     SELECT EXISTS(
@@ -11,8 +10,7 @@ export const columnExists = (sql: SqlClient.SqlClient, tableName: string, column
     ) AS "exists"
   `.pipe(Effect.map(([row]) => row?.exists === 1));
 
-// Base tables only: a migration that rebuilds or retires a table must guard on
-// the presence of the pre-state, which a same-named view would not satisfy.
+// Base tables only: a rebuilding migration guards on the pre-state, which a same-named view would not satisfy.
 export const tableExists = (sql: SqlClient.SqlClient, tableName: string) =>
   sql<{ readonly exists: number }>`
     SELECT EXISTS(

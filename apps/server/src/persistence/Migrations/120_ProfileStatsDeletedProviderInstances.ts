@@ -20,8 +20,6 @@ export default Effect.gen(function* () {
     `;
   }
 
-  // Legacy snapshots only retained the provider; keep that value as the best
-  // available instance identity instead of folding it into an unknown bucket.
   yield* sql`
     UPDATE profile_stats_deleted_turns
     SET provider_instance_id = provider

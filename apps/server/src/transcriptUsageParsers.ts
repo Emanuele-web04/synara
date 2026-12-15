@@ -1,11 +1,7 @@
-/** Token counts for one model response. The five parts are disjoint. */
 export interface TranscriptTokenCounts {
-  /** Input that was neither read from nor written to the prompt cache. */
   readonly inputTokens: number;
   readonly cacheReadTokens: number;
-  /** Cache writes kept for 5 minutes (Codex reports all of its writes here). */
   readonly cacheWrite5mTokens: number;
-  /** Cache writes kept for 1 hour, billed at a higher rate than 5-minute ones. */
   readonly cacheWrite1hTokens: number;
   readonly outputTokens: number;
 }
@@ -19,20 +15,13 @@ export type TranscriptRecord =
       readonly codexTurnId?: string;
       readonly timestampMs: number;
       readonly model: string;
-      /** The model whose API price applies, when it differs from `model`. */
       readonly priceModel?: string;
       readonly cwd: string;
       readonly tokens: TranscriptTokenCounts;
-      /** A cost written in the session file itself; null when there is none. */
       readonly reportedCostUsd: number | null;
       readonly fast: boolean;
-      /** True for a request that ended in an API error instead of a response. */
       readonly failed: boolean;
-      /**
-       * Claude repeats one response's usage on every content block, and resumed
-       * sessions copy earlier responses into new files: records with the same key
-       * are one response. Null when the record is unique.
-       */
+      /** Claude repeats a response's usage on every content block and resumed sessions copy earlier responses; one key is one response. */
       readonly dedupeKey: string | null;
     }
   | {
@@ -56,7 +45,6 @@ export function transcriptTokenTotal(tokens: TranscriptTokenCounts): number {
   );
 }
 
-/** All input the model read for the request, cached or not. Picks the price tier. */
 export function transcriptPromptTokens(tokens: TranscriptTokenCounts): number {
   return transcriptTokenTotal(tokens) - tokens.outputTokens;
 }
@@ -89,11 +77,6 @@ function parseJson(line: string): unknown {
   }
 }
 
-/**
- * Byte-level gate run before decoding a line. Session files are mostly tool
- * output: only assistant lines carry usage, and only user lines without a tool
- * result can be a prompt.
- */
 export function claudeLineMightMatter(line: Buffer): boolean {
   if (line.includes('"usage"') && line.includes('"assistant"')) return true;
   return line.includes('"type":"user"') && !line.includes('"tool_use_id"');
@@ -112,7 +95,6 @@ function isClaudePrompt(parsed: Record<string, unknown>): boolean {
   );
 }
 
-/** One Claude Code session line, or null when it carries no usage or prompt. */
 export function parseClaudeTranscriptLine(line: string): TranscriptRecord | null {
   const parsed = record(parseJson(line));
   const timestampMs = timestamp(parsed?.timestamp);
@@ -171,10 +153,6 @@ export function parseClaudeTranscriptLine(line: string): TranscriptRecord | null
   };
 }
 
-/**
- * Running state for one Codex session file. Legacy snapshots inherit the
- * model and directory from turn_context. Newer requests can name their model.
- */
 export interface CodexTranscriptState {
   model: string;
   cwd: string;
@@ -183,7 +161,6 @@ export interface CodexTranscriptState {
   ledgerTurn: boolean;
   turnId: string;
   sawSessionMeta: boolean;
-  /** While true, leading usage events are copies of the parent's history. */
   suppressingForkCopies: boolean;
   forkCopyAnchorMs: number;
 }
@@ -202,11 +179,7 @@ export function initialCodexTranscriptState(): CodexTranscriptState {
   };
 }
 
-/**
- * A forked or subagent session starts with its parent's history copied in one
- * burst, every line stamped with the fork instant. Its own first usage comes
- * after a real model turn, seconds later; one second splits the two.
- */
+/** A fork copies its parent's history in one burst stamped with the fork instant; its own first usage comes seconds later. */
 const FORK_COPY_MAX_GAP_MS = 1000;
 
 export function codexLineMightMatter(line: Buffer): boolean {
@@ -225,10 +198,6 @@ function isForkedSessionMeta(payload: Record<string, unknown>): boolean {
   return typeof spawn?.parent_thread_id === "string";
 }
 
-/**
- * Read identified requests when available, falling back to legacy token_count
- * snapshots. Both formats can occur in the same file after a resume.
- */
 export function parseCodexTranscriptLine(
   line: string,
   state: CodexTranscriptState,
@@ -239,8 +208,7 @@ export function parseCodexTranscriptLine(
   const timestampMs = timestamp(parsed.timestamp);
 
   if (parsed.type === "session_meta") {
-    // A fork repeats its ancestors' metas after its own; only the first one
-    // describes this file.
+    // A fork repeats its ancestors' session metas after its own; only the first describes this file.
     if (state.sawSessionMeta) return null;
     state.sawSessionMeta = true;
     state.sessionId = text(payload.id) || text(payload.session_id);
@@ -265,7 +233,6 @@ export function parseCodexTranscriptLine(
   state.suppressingForkCopies = isForkCopy;
   if (isForkCopy) {
     state.forkCopyAnchorMs = timestampMs;
-    // Copied snapshots still establish the baseline for later re-emissions.
     if (isContext || isRequest) return null;
   }
 
@@ -300,8 +267,6 @@ export function parseCodexTranscriptLine(
   )
     return null;
 
-  // Equal-sized requests can be distinct. A repeated cumulative snapshot,
-  // however, has no new usage even when a different model is now selected.
   const cumulative = record(info?.total_token_usage);
   const signature =
     cumulative && typeof cumulative.total_tokens === "number"

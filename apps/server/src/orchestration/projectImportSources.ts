@@ -32,23 +32,14 @@ export interface ProjectImportSource {
   readonly accountLabel?: string;
   readonly displayName: string;
   readonly providerOptions: ProviderStartOptions | undefined;
-  /** Codex account home override; history lives in this (base) home. */
   readonly codexHomePath?: string;
   readonly environment: NodeJS.ProcessEnv;
-  /**
-   * Claude accounts whose config dir differs from the server process's own must
-   * be read through a child process: the SDK only reads process.env.
-   */
+  /** Claude accounts with a different config dir must be read through a child process because the SDK only reads process.env. */
   readonly claudeEnvironment?: NodeJS.ProcessEnv;
   readonly claudeConfigDir?: string;
 }
 
-/**
- * Default accounts first, so a store shared by several accounts is attributed to
- * the default. Every account is returned; `enabled` tells callers which ones may
- * be scanned. A disabled default stays usable for listing (import refuses it
- * with a clear error).
- */
+/** Default accounts come first so a shared store is attributed to the default; a disabled default stays listable but import refuses it. */
 export function resolveProjectImportSources(
   settings: ServerSettings,
   providers: ReadonlyArray<ProjectImportProvider>,
@@ -115,18 +106,12 @@ function projectImportSourceFor(paths: {
   };
 }
 
-/** An account and the canonical store it reads; null when that could not be resolved. */
 export interface ProjectImportAccountStore {
   readonly source: ProjectImportSource;
   readonly home: string | null;
 }
 
-/**
- * The accounts a copy of a conversation found in `sourceInstanceId` can continue
- * with, that account first. Claude Code: every other enabled Claude Code account,
- * because the copy can move into its store. Codex: only enabled accounts reading
- * the same store, because a Codex copy cannot leave the store it was forked in.
- */
+/** A Claude copy can move into any other enabled Claude account's store; a Codex copy cannot leave the store it was forked in. */
 export function projectImportDestinations(
   stores: ReadonlyArray<ProjectImportAccountStore>,
   sourceInstanceId: string,

@@ -2,7 +2,6 @@ import { logAccountSession } from "./accountAuth";
 
 export type SignInStep =
   | "instance"
-  /** SSO only: the browser leg, from the authorize URL to the loopback callback. */
   | "browser"
   | "code_exchange"
   | "workspace_probe"
@@ -16,16 +15,11 @@ export type SignInOutcome = "signed_in" | "signed_out" | "failed";
 
 export interface SignInTiming {
   measure<A>(step: SignInStep, run: () => Promise<A>): Promise<A>;
-  /** Holds the log line until `work` settles, for steps that run after the answer. */
   waitFor(work: Promise<unknown>): void;
   settle<A extends { readonly state: string }>(result: Promise<A>): Promise<A>;
 }
 
-/**
- * Durations and step names only: never the code, tokens, email, ids or URLs.
- * `logAccountSession` keeps the line non-secret by contract; this adds nothing
- * but numbers and fixed names to it.
- */
+/** Durations and step names only: never the code, tokens, email, ids or URLs. */
 export function createSignInTiming(
   baseDir: string,
   path: "otp" | "sso",

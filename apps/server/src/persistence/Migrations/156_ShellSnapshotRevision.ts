@@ -12,7 +12,6 @@ export default Effect.gen(function* () {
   `;
   yield* sql`INSERT OR IGNORE INTO shell_snapshot_revision (id, revision) VALUES (1, 0)`;
 
-  // Only a real change counts: the clamp is a MAX, so most calls leave the pair as it was.
   yield* sql`
     CREATE TRIGGER IF NOT EXISTS trg_shell_snapshot_revision_session_activity
     AFTER UPDATE OF last_activity_at, last_progress_at ON projection_thread_sessions

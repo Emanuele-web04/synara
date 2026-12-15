@@ -45,49 +45,21 @@ import {
 } from "./accountAuth";
 import { aggregateProfileSkillUsageRows, tokenDeltaCtes } from "./profileStats";
 
-/** Activity is coalesced for this long before a flush recomputes and pushes. */
 const DEFAULT_DEBOUNCE_MS = 5_000;
-/** After a failed push, nothing retries until activity arrives past this. */
 const DEFAULT_FAILURE_BACKOFF_MS = 60_000;
-/**
- * First sync (no watermark) backfills ALL local history: signing in on a
- * machine with months of existing traces must bring the stats those traces
- * already earned. The bound exists only as an injectable test seam; the
- * default reaches back before any real installation.
- */
 const DEFAULT_BACKFILL_DAYS = 20 * 365;
 
-/**
- * Pause between pushes when a flush needs many of them (a first-sync
- * backfill). The service budgets ~30 usage pushes a minute per client;
- * pacing keeps a large history under it instead of burning retries on 429s.
- */
+/** The service budgets ~30 usage pushes a minute per client; pacing avoids burning retries on 429s. */
 const MULTI_PUSH_PACE_MS = 2_100;
-/**
- * Recompute overlap behind the watermark. Buckets are absolute and upserted,
- * so re-deriving already-pushed minutes is free — the lap absorbs projection
- * writes that landed after the minute they belong to was already pushed.
- */
+/** The lap absorbs projection writes that landed after the minute they belong to was already pushed. */
 const WATERMARK_SAFETY_LAP_MS = 2 * 60_000;
 
-/**
- * A flush derives its buckets with synchronous SQLite reads on the server's
- * event loop, and usage-relevant events keep arriving while it runs. After a
- * flush, the next debounced one waits this many times as long as the last
- * flush's local work took, so the reporter blocks the loop for at most about
- * a tenth of the time however large the database is. `flushNow` (sign-in) is
- * not paced.
- */
+/** Pace flushes at 10x the last local work so the reporter blocks the event loop about a tenth of the time. */
 const LOCAL_WORK_PACING_MULTIPLE = 10;
-/** Upper bound on that wait, so usage still reaches the account eventually. */
 const MAX_PACED_FLUSH_GAP_MS = 10 * 60_000;
 const SLOW_LOCAL_WORK_MS = 1_000;
 const SLOW_LOCAL_WORK_LOG_INTERVAL_MS = 10 * 60_000;
 
-// Domain events whose effects can change a usage bucket: turn starts (turns +
-// prompt/turn attribution), user messages (prompts, skills), and activity
-// records (token counters). notifyActivity is cheap and debounced, so this
-// filter only exists to skip the obviously irrelevant bulk (deltas, meta).
 const USAGE_RELEVANT_EVENT_TYPES: ReadonlySet<string> = new Set([
   "thread.turn-start-requested",
   "thread.message-sent",
@@ -99,16 +71,7 @@ export function isAccountUsageRelevantEventType(eventType: string): boolean {
 }
 
 export interface AccountUsageReporter {
-  /**
-   * Signals that local usage may have changed. Debounced; never throws;
-   * a no-op while signed out or inside the failure backoff window.
-   */
   notifyActivity(): void;
-  /**
-   * Runs a flush immediately (bypassing debounce and failure backoff).
-   * Resolves once the flush settles; never rejects — failures are recorded
-   * exactly as a scheduled flush records them.
-   */
   flushNow(): Promise<void>;
   stop(): void;
 }
@@ -117,31 +80,17 @@ export interface AccountUsageReporterDeps {
   readonly sql: SqlClient.SqlClient;
   readonly baseDir: string;
   readonly devUrl?: URL | undefined;
-  /** Configured account URL; the stored credential file's URL wins over it. */
   readonly accountUrl?: string | undefined;
   readonly client?: AccountClient;
-  /** Full auth+push seam for tests; default is withFreshAccessToken + pushUsage. */
   readonly push?: (request: PushUsageRequest) => Promise<void>;
-  /** Signed-in probe; default reads the credential file. */
   readonly isSignedIn?: () => Promise<boolean>;
-  /** Environment id seam; default resolves/persists `<stateDir>/environment-id`. */
   readonly environmentId?: () => Promise<string>;
-  /**
-   * Signed-in identity seam (`${accountUrl}#${organizationId}#${userId}`);
-   * default derives it from the credential file. Null when it cannot be
-   * determined.
-   */
   readonly accountIdentity?: () => Promise<string | null>;
   readonly debounceMs?: number;
   readonly failureBackoffMs?: number;
   readonly backfillDays?: number;
-  /** Pause between pushes of one multi-push flush; injectable so tests need not wait 2.1 s each. */
   readonly pushPaceMs?: number;
   readonly now?: () => number;
-  /**
-   * One line per failure streak and, rate-limited, one per slow flush;
-   * default console.warn, injectable for tests.
-   */
   readonly log?: (message: string, data?: Record<string, unknown>) => void;
 }
 
@@ -149,34 +98,16 @@ export function minuteStartIso(ms: number): string {
   return `${new Date(ms - (ms % 60_000)).toISOString().slice(0, 17)}00Z`;
 }
 
-/**
- * How far a stored timestamp's leading `YYYY-MM-DD` can trail the UTC instant
- * SQLite's date functions read from it. Server writers store
- * `Date#toISOString()`, but `IsoDateTime` is an unchecked string: client
- * commands, the quit-resume file, and adopted databases can carry any
- * spelling those functions accept. A `-14:59` offset, hour `24`, and day 31
- * of a 28-day month together trail by under 5 days.
- */
+/** `IsoDateTime` is unchecked, so stored dates can trail SQLite's reading by under 5 days (offset, hour 24, day 31). */
 const RAW_TIMESTAMP_DAY_LAG_MS = 5 * 86_400_000;
 
-/**
- * Plain-string lower bound for a timestamp column, used next to the exact
- * `STRFTIME(...) >= fromMinute` test so SQLite can skip older rows (and seek
- * an index that holds the column) without evaluating STRFTIME on them. It is
- * a day prefix, which sorts at or below every spelling of that day (`T` or a
- * space separator, with or without seconds, fractions, or an offset), moved
- * back by the lag above, so it never excludes a row STRFTIME places in the
- * window. A plain `column >= fromMinute` would: `...:00.123Z` sorts below
- * `...:00Z`. Only bare Julian-day numbers such as `+2461356.5` are not
- * covered; nothing writes them.
- */
+/** Day-prefix lower bound lets SQLite skip old rows; a plain `column >= fromMinute` would miss `...:00.123Z`. */
 export function rawTimestampLowerBound(fromMinute: string): string {
   const boundMs = Date.parse(fromMinute) - RAW_TIMESTAMP_DAY_LAG_MS;
   if (!Number.isFinite(boundMs)) return "";
   const bound = new Date(boundMs);
   const year = bound.getUTCFullYear();
-  // toISOString switches to a signed six-digit year outside 0000-9999, which
-  // would not compare as a prefix; the empty string excludes nothing.
+  // `toISOString` uses a signed six-digit year outside 0000-9999, which is no prefix; empty string excludes nothing.
   return year >= 0 && year <= 9999 ? bound.toISOString().slice(0, 10) : "";
 }
 
@@ -214,7 +145,6 @@ function toCount(value: number | bigint): number {
   return Number.isFinite(numeric) ? Math.max(0, Math.trunc(numeric)) : 0;
 }
 
-/** Clamps an attribution dimension into the contract's bounded string. */
 function dimension(value: string | null, fallback: string): string {
   const trimmed = value?.trim() ?? "";
   return (trimmed.length > 0 ? trimmed : fallback).slice(0, USAGE_DIMENSION_MAX_LENGTH);
@@ -234,31 +164,10 @@ function modelBucketKey(
   return [minute, provider, model, reasoning ?? "\u0000"].join("\u0000");
 }
 
-/**
- * Serialized-byte budget for ONE stream's chunk (models or skills). The API
- * rejects non-avatar bodies over 64 KiB (apps/api API_MAX_BODY_BYTES), and a
- * bucket-count cap alone does not bound bytes: 500 model buckets with long
- * provider/model/reasoning strings serialize past 64 KiB and would 413
- * forever, wedging the watermark. Derivation: 64 KiB transport cap, minus
- * headroom for the JSON envelope (environmentId, field names, array
- * brackets) and the fact that one push carries BOTH streams — models and
- * skills each get this budget, so the joint payload stays ≤ 2 × 24 KiB + a
- * small envelope, comfortably under the cap.
- */
+/** The API rejects bodies over 64 KiB and 500 long-string buckets would 413 forever; both streams share the cap. */
 const USAGE_PUSH_MAX_STREAM_BYTES = 24 * 1024;
 
-/**
- * Chunks buckets by complete minutes to preserve the minute-replacement
- * contract: each chunk must contain ALL buckets for any minute it mentions —
- * splitting a minute across two requests would let the second request's
- * minute-replacement delete the first half. Starts a new chunk when adding
- * the next complete minute would exceed `maxBuckets` OR `maxBytes` (estimated
- * as the JSON serialization of the bucket rows plus array separators, which
- * is exactly how they ship). A single minute that alone exceeds either limit
- * is still sent as its own chunk: oversized single minutes are theoretical
- * (hundreds of distinct model combos inside one minute), and dropping data is
- * worse than one oversized request the API may refuse.
- */
+/** Chunk by whole minutes: splitting one lets the next request's minute-replacement delete the first half. */
 function chunkByMinute<T extends { readonly minute: string }>(
   buckets: readonly T[],
   maxBuckets: number,
@@ -300,27 +209,12 @@ function chunkByMinute<T extends { readonly minute: string }>(
   return chunks;
 }
 
-/** Exported for direct chunking tests; not part of the reporter's surface. */
 export const chunkingForTesting = { chunkByMinute, USAGE_PUSH_MAX_STREAM_BYTES };
 
-/**
- * The per-minute bucket queries for UTC minutes >= `fromMinute`. Every time
- * filter pairs the exact STRFTIME minute test with `rawTimestampLowerBound`,
- * so a steady-state flush only reads recent rows. Exported for query-plan
- * tests; `collectUsageBuckets` is the only production caller.
- */
 export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string) {
   const rawFrom = rawTimestampLowerBound(fromMinute);
   return {
-    // Share the canonical provider counters and verified Claude turn totals
-    // with local/Inbox statistics. Deltas need each thread's full history (see
-    // tokenDeltaCtes), so, as in usage analytics and recaps, the scope is
-    // every thread with token activity in the window and the window applies
-    // to the computed delta rows. The scope starts from projection_threads,
-    // which the delta rows join anyway, so each thread is one seek on
-    // (thread_id, created_at); the unary + keeps SQLite from scanning every
-    // token activity through the (kind, ...) index instead. It is materialized
-    // because the token CTEs read it several times.
+    // Unary + keeps SQLite off the (kind, ...) index scan; materialized because the token CTEs read it repeatedly.
     tokens: sql<MinuteModelRow>`
       WITH usage_token_threads AS MATERIALIZED (
         SELECT t.thread_id
@@ -344,11 +238,6 @@ export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string)
       HAVING SUM(tokens) > 0
     `,
 
-    // Turns per minute — per-minute variant of profileStats.ts's
-    // queryTurnInsights: turn-start events bucketed by their own timestamp,
-    // attributed to the event's modelSelection with the thread's current
-    // selection as the legacy fallback, agent-dispatched prompts excluded.
-    // The raw bound drops older events before the JSON reads and joins.
     turns: sql<MinuteModelRow>`
       WITH per_turn AS (
         SELECT
@@ -404,12 +293,7 @@ export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string)
       GROUP BY minute, provider, model, reasoning
     `,
 
-    // Prompts per minute — the same native-user-prompt filter as
-    // profileStats.ts's queryPromptActivity, attributed to the turn the prompt
-    // started (turn-start events carry the pending messageId) so the prompt
-    // count lands on the same bucket key as the turn it produced. The decider
-    // writes every turn-start event on its thread's stream, so matching
-    // stream_id as well keeps the lookup on the (event_type, stream_id) index.
+    // Matching stream_id too keeps the lookup on the (event_type, stream_id) index.
     prompts: sql<MinuteModelRow>`
       WITH per_prompt AS (
         SELECT
@@ -474,10 +358,6 @@ export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string)
       GROUP BY minute, provider, model, reasoning
     `,
 
-    // Skills per minute — the same message rows profileStats.ts's
-    // querySkillUsageMessages feeds into aggregateProfileSkillUsageRows,
-    // filtered to the window (safe: skill counts have no cross-row deltas) and
-    // aggregated per minute with the exact same shared function.
     skillMessages: sql<MinuteSkillMessageRow>`
       SELECT
         STRFTIME('%Y-%m-%dT%H:%M:00Z', m.created_at) AS minute,
@@ -506,17 +386,6 @@ export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string)
       ORDER BY m.created_at ASC, m.message_id ASC
     `,
 
-    // Threads deleted BEFORE their history was ever synced live only in the
-    // profile_stats_deleted_* tables (profileStatsArchive.ts) and are
-    // invisible to every projection query above. The local dashboard folds
-    // them in (profileStats.ts merges each query with its deleted_* sibling);
-    // the account totals must match it, so the same aggregates fold into the
-    // pushed buckets here.
-
-    // Archived token deltas carry the original activity timestamp, so they
-    // bucket by minute exactly like the live path. The archive has no
-    // reasoning dimension — those buckets key on null reasoning, matching the
-    // local dashboard's model split, which does not key tokens on reasoning.
     archivedTokens: sql<MinuteModelRow>`
       SELECT
         STRFTIME('%Y-%m-%dT%H:%M:00Z', a.created_at) AS minute,
@@ -530,8 +399,6 @@ export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string)
       GROUP BY minute, a.provider, a.model
     `,
 
-    // Archived prompts carry only their timestamp (no model attribution, as
-    // in the local prompt-activity query); they land on the 'unknown' bucket.
     archivedPrompts: sql<MinuteModelRow>`
       SELECT
         STRFTIME('%Y-%m-%dT%H:%M:00Z', d.created_at) AS minute,
@@ -545,13 +412,6 @@ export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string)
       GROUP BY minute
     `,
 
-    // Archived turns and skills carry NO timestamp — they are pre-aggregated
-    // per thread. Attribute each thread's counts to one synthetic minute: the
-    // thread's most recent archived token timestamp, falling back to its most
-    // recent archived prompt. A thread with neither has no timestamp evidence
-    // at all, so its (timestampless) turn/skill counts are skipped — there is
-    // no minute they could truthfully land on. That minute is a per-thread
-    // maximum, not a column, so there is no row-level bound to add here.
     archivedTurns: sql<MinuteModelRow>`
       WITH thread_minute AS (
         SELECT
@@ -615,14 +475,7 @@ export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string)
   };
 }
 
-/**
- * Recomputes every model bucket and skill bucket for UTC minutes >=
- * `fromMinute`. Exported for direct test coverage of the derivation SQL.
- *
- * Token deltas are computed over each thread's FULL activity history and only
- * filtered to the window afterwards: a cumulative counter's first row inside
- * the window would otherwise count the whole pre-window total as one delta.
- */
+/** Deltas use each thread's full history and are windowed after, or the first in-window row counts the whole total. */
 export function collectUsageBuckets(
   sql: SqlClient.SqlClient,
   fromMinute: string,
@@ -749,19 +602,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
   const resolveEnvironment =
     deps.environmentId ?? (() => resolveEnvironmentId(baseDir, deps.devUrl));
 
-  // The identity the watermark belongs to. The watermark claims "this account
-  // has everything up to minute X" — a claim about one account, workspace,
-  // AND user (usage rows are keyed per user, and organizations are
-  // multi-member: user B signing in to the SAME org on the same machine has
-  // received none of A's rows), so it is keyed by all three: any switch means
-  // the stored watermark proves nothing and the flush must take the
-  // full-backfill path. Same URL resolution as the default push above.
-  //
-  // The identity string's format changing (the user segment was added later)
-  // is deliberately fine without a migration: account_identity is an opaque
-  // text column, so existing installs mismatch exactly once and re-run a full
-  // backfill — harmless, because buckets are absolute per-minute replacements
-  // and re-pushing history is idempotent.
+  // Watermark is per account, workspace and user; any switch forces a full backfill, which is idempotent.
   const resolveAccountIdentity =
     deps.accountIdentity ??
     (async (): Promise<string | null> => {
@@ -773,9 +614,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
   const push =
     deps.push ??
     (async (request: PushUsageRequest, expectedIdentity: string | null) => {
-      // Same URL resolution as accountSession.ts: the URL stored at sign-in
-      // wins so the reporter always talks to the account the session belongs
-      // to, with the configured/default URL as the signed-out fallback.
+      // The URL stored at sign-in wins so the reporter talks to the session's account; configured URL is the fallback.
       const stored = await readAccountCredentials(credentialDir);
       if (
         !stored ||
@@ -829,8 +668,6 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Promise<void> | undefined;
   let rerunAfterFlight = false;
-  // Whether the running flush ignores the failure backoff, and the flushNow
-  // callers waiting for a bypassing flush queued behind an ordinary one.
   let inFlightBypassesBackoff = false;
   let bypassAfterFlight:
     | { readonly promise: Promise<void>; readonly resolve: () => void }
@@ -879,21 +716,14 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
       if (!options.bypassBackoff && state?.lastFailureAt) {
         const failedAtMs = Date.parse(state.lastFailureAt);
         if (Number.isFinite(failedAtMs) && now() - failedAtMs < failureBackoffMs) {
-          // Inside the backoff window: nothing retries until activity arrives
-          // again past it. The recompute-from-watermark design means no data
-          // is lost by skipping — the next flush covers this window too.
+          // Skipping loses nothing: the next flush recomputes from the watermark.
           return;
         }
       }
 
       const flushStartedAtMs = now();
-      // Everything up to the derived buckets is local work; pushes are not.
       localWorkStartedAtMs = flushStartedAtMs;
-      // The watermark belongs to ONE identity. A stored watermark whose
-      // identity differs from the current one — or predates the identity
-      // column (NULL) — proves nothing about what THIS account has received,
-      // so it is ignored and the flush takes the full-backfill path. Buckets
-      // are absolute and upserted, so over-covering is merely redundant.
+      // A watermark from another identity, or with none, proves nothing; ignore it and backfill (buckets are idempotent).
       const currentIdentity = await resolveAccountIdentity();
       const watermarkIsForCurrentIdentity =
         state?.accountIdentity != null && state.accountIdentity === currentIdentity;
@@ -906,9 +736,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
         : minuteStartIso(flushStartedAtMs - backfillMs);
 
       if (currentIdentity != null) {
-        // Imports have historical occurred_at/createdAt (including their command
-        // receipts), so the watermark's clock cannot detect a late import. Keep
-        // a bounded, identity-scoped scan checkpoint beside account credentials.
+        // Imports carry historical timestamps the watermark cannot detect, so keep an identity-scoped scan checkpoint.
         const checkpointPath = join(
           credentialDir,
           "usage-sync",
@@ -950,9 +778,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
         }
         if (messages.length < 1000) eventSequence = Math.max(eventSequence, projectedSequence);
         if (scannedEvents) {
-          // Transfer repair ownership to the existing durable watermark BEFORE
-          // acknowledging events. Its existing paced chunks resume after failure
-          // or restart; a crash between these writes only repeats safe upserts.
+          // Hand repair to the durable watermark before acking events; a crash between writes only repeats safe upserts.
           if (
             !Number.isFinite(watermarkMs) ||
             fromMinute < minuteStartIso(watermarkMs - WATERMARK_SAFETY_LAP_MS)
@@ -977,12 +803,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
         const modelChunks = chunkByMinute(models, USAGE_PUSH_MAX_BUCKETS);
         const skillChunks = chunkByMinute(skills, USAGE_PUSH_MAX_BUCKETS);
         const pushCount = Math.max(modelChunks.length, skillChunks.length);
-        // The newest minute known fully pushed for one stream after its chunk
-        // `index` lands: the minute just before the NEXT chunk's first bucket.
-        // Both streams are minute-ascending (sorted in collectUsageBuckets),
-        // but a single minute's buckets can straddle a chunk boundary, so the
-        // boundary minute itself is not yet fully covered. A stream with no
-        // next chunk is complete and constrains nothing.
+        // A minute can straddle chunks, so progress is the minute before the next chunk's first bucket.
         const chunkProgressMs = (
           chunks: readonly (readonly { readonly minute: string }[])[],
           index: number,
@@ -994,8 +815,6 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
         };
         for (let index = 0; index < pushCount; index += 1) {
           if (stopped) return;
-          // Paced under the service's per-client push budget; a single-push
-          // flush (the steady state) never waits.
           if (index > 0) {
             await new Promise<void>((resolve) =>
               setTimeout(resolve, deps.pushPaceMs ?? MULTI_PUSH_PACE_MS),
@@ -1010,12 +829,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
             },
             currentIdentity,
           );
-          // Persist backfill progress after every chunk, not only at the end:
-          // a 429 halfway through a large first sync must resume from the
-          // failed chunk, not replay the whole history (which, under a
-          // sustained rate limit, could keep it from ever reaching the later
-          // chunks). Sound because both streams enumerate minutes ascending —
-          // everything before the recorded minute is durably on the account.
+          // Persist progress per chunk so a mid-backfill 429 resumes from the failed chunk instead of replaying history.
           if (index < pushCount - 1 && currentIdentity != null) {
             const progressMs = Math.min(
               chunkProgressMs(modelChunks, index),
@@ -1028,15 +842,12 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
         }
       }
 
-      // Full success: everything through the newest fully elapsed minute (as
-      // of flush start) is durably on the account. The still-growing current
-      // minute is re-covered by the safety lap on the next flush.
+      // The current minute is still growing; the next flush's safety lap recovers it.
       if (currentIdentity != null) {
         await writeSuccess(minuteStartIso(flushStartedAtMs - 60_000), currentIdentity);
       }
       failureStreak = 0;
     } catch (error) {
-      // Local work that failed part-way still occupied the loop; pace on it.
       finishLocalWork(windowFromMinute);
       failureStreak += 1;
       if (failureStreak === 1) {
@@ -1046,10 +857,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
       }
       try {
         await writeFailure(new Date(now()).toISOString());
-      } catch {
-        // Even recording the failure is best-effort; the in-memory streak
-        // still throttles logging, and the next flush re-reads real state.
-      }
+      } catch {}
     }
   }
 
@@ -1059,9 +867,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
         rerunAfterFlight = true;
         return inFlight;
       }
-      // flushNow while an ordinary flush runs: the backoff may make that flush
-      // skip, so run a backoff-bypassing flush right after it and settle the
-      // caller only once that one has finished.
+      // Backoff may make the running flush skip, so run a bypassing flush after it and settle the caller then.
       if (!bypassAfterFlight) {
         let resolve!: () => void;
         const promise = new Promise<void>((done) => {
@@ -1082,8 +888,6 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
           bypass.resolve();
           return;
         }
-        // The bypass flush recomputes from the watermark, so it also covers
-        // whatever this flush would have rescheduled for.
         if (timer) {
           clearTimeout(timer);
           timer = undefined;
@@ -1092,8 +896,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
         void runFlush({ bypassBackoff: true }).then(bypass.resolve, bypass.resolve);
         return;
       }
-      // A timer armed while this flush ran was timed before its cost was
-      // known; re-arm it so the pacing gap applies.
+      // A timer armed during the flush predates its cost; re-arm it so the pacing gap applies.
       if (timer) {
         clearTimeout(timer);
         timer = undefined;
@@ -1142,10 +945,7 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
     },
   };
 
-  // Startup catch-up: activity that happened while the server was down (or
-  // that a crash left unsynced) is behind the watermark's safety lap, so one
-  // ordinary debounced flush covers it. Only when signed in — signed out, the
-  // reporter is fully inert until something calls notifyActivity after sign-in.
+  // Startup catch-up: activity from downtime sits behind the safety lap; signed out, the reporter stays inert.
   void isSignedIn()
     .then((signedIn) => {
       if (signedIn) reporter.notifyActivity();

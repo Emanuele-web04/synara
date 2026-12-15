@@ -11,7 +11,6 @@ import type {
 
 import type { TextGenerationError } from "../Errors.ts";
 
-/** Server-owned writing preferences; repository examples are untrusted style references. */
 export interface SourceControlWritingPreferences {
   readonly style: SourceControlWritingStyle;
   readonly customInstructions: string;
@@ -26,20 +25,15 @@ export interface CommitMessageGenerationInput {
   stagedSummary: string;
   stagedPatch: string;
   codexHomePath?: string;
-  /** When true, the model also returns a semantic branch name for the change. */
   includeBranch?: boolean;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
 export interface CommitMessageGenerationResult {
   subject: string;
   body: string;
-  /** Only present when `includeBranch` was set on the input. */
   branch?: string | undefined;
 }
 
@@ -51,14 +45,10 @@ export interface PrContentGenerationInput {
   commitSummary: string;
   diffSummary: string;
   diffPatch: string;
-  /** Optional repository pull request template to fill instead of the default body shape. */
   prTemplate?: string | undefined;
   codexHomePath?: string;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
@@ -71,11 +61,8 @@ export interface DiffSummaryGenerationInput {
   cwd: string;
   patch: string;
   codexHomePath?: string;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
@@ -87,11 +74,8 @@ export interface BranchNameGenerationInput {
   cwd: string;
   message: string;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
@@ -102,16 +86,11 @@ export interface BranchNameGenerationResult {
 export interface ThreadTitleGenerationInput {
   cwd: string;
   message: string;
-  /** Regenerate from durable conversation context instead of a single first-turn prompt. */
   context?: "conversation";
-  /** Word cap for the prompt and the trim; the shared default when omitted. */
   maxWords?: number;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
@@ -125,11 +104,8 @@ export interface ThreadRecapGenerationInput {
   newMaterial: string;
   currentState?: string | undefined;
   codexHomePath?: string;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
@@ -139,18 +115,14 @@ export interface ThreadRecapGenerationResult {
 
 export interface ComposerPredictionGenerationInput {
   cwd: string;
-  /** Recent visible user/assistant text, oldest first; untrusted transcript data. */
   conversation: string;
   codexHomePath?: string;
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
 export interface ComposerPredictionGenerationResult {
-  /** One predicted next user message, or null when no single continuation is clear. */
   suggestion: string | null;
 }
 
@@ -160,11 +132,8 @@ export interface AutomationIntentGenerationInput {
   defaultMode?: AutomationMode;
   nowIso: string;
   codexHomePath?: string;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
@@ -179,11 +148,8 @@ export interface AutomationCompletionEvaluationInput {
   runAssistantText: string;
   threadContext?: string | undefined;
   codexHomePath?: string;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
@@ -216,21 +182,15 @@ export interface ProjectDigestGenerationResult {
 
 export interface MemoryNotesExtractionInput {
   cwd: string;
-  /** The user's own messages, oldest first; untrusted transcript data. */
   messages: ReadonlyArray<string>;
-  /** The current memory index (MEMORY.md), so what is already saved is skipped. */
   memoryIndex: string;
   codexHomePath?: string;
-  /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
-  /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
-  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
   providerOptions?: ProviderStartOptions;
 }
 
 export interface MemoryNotesExtractionResult {
-  /** Candidates only: the caller keeps a note only when its quote is the user's own words. */
   notes: ReadonlyArray<{ title: string; note: string; quote: string }>;
 }
 
@@ -283,9 +243,6 @@ export interface TextGenerationShape {
     input: AutomationIntentGenerationInput,
   ) => Effect.Effect<AutomationIntentGenerationResult, TextGenerationError>;
 
-  /**
-   * Decide whether a completed heartbeat run satisfies its saved stop clause.
-   */
   readonly evaluateAutomationCompletion: (
     input: AutomationCompletionEvaluationInput,
   ) => Effect.Effect<AutomationCompletionEvaluationResult, TextGenerationError>;

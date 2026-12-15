@@ -5,10 +5,9 @@ const FAVICON_SUCCESS_TTL_MS = 24 * 60 * 60 * 1000;
 const FAVICON_FAILURE_TTL_MS = 60 * 60 * 1000;
 const REMOTE_FETCH_TIMEOUT_MS = 5_000;
 const DIRECT_FETCH_TIMEOUT_MS = 3_000;
-const MAX_FAVICON_BYTES = 512 * 1024; // 512 KB — favicons are tiny; cap rogue responses.
+const MAX_FAVICON_BYTES = 512 * 1024;
 
 export interface CachedFavicon {
-  /** Resolved image bytes, or null when every source failed (serve the SVG fallback). */
   readonly bytes: Uint8Array | null;
   readonly contentType: string | null;
   readonly expiresAtMs: number;
@@ -17,7 +16,6 @@ export interface CachedFavicon {
 const cache = new Map<string, CachedFavicon>();
 const inFlight = new Map<string, Promise<CachedFavicon>>();
 
-/** Lower-cases the host and drops a leading `www.` so `www.x.com` and `x.com` share a cache slot. */
 function normalizeFaviconHost(host: string): string {
   return host
     .trim()
@@ -25,10 +23,6 @@ function normalizeFaviconHost(host: string): string {
     .replace(/^www\./, "");
 }
 
-/**
- * Extracts a normalized hostname from a full URL or a bare domain.
- * Returns null when the input cannot be parsed into a host.
- */
 export function tryParseHost(input: string): string | null {
   const trimmed = input.trim();
   if (trimmed.length === 0) return null;
@@ -41,11 +35,6 @@ export function tryParseHost(input: string): string | null {
   }
 }
 
-/**
- * Whether a host is safe to fetch directly (SSRF guard for the last-resort
- * `https://{host}/favicon.ico` source). The Google/DuckDuckGo sources target
- * fixed third-party hosts and never reach this check.
- */
 function isPublicHttpHost(host: string): boolean {
   if (host.length === 0) return false;
   if (host.includes(":") || host.includes("[")) return false;
@@ -99,14 +88,12 @@ async function fetchImage(
 async function fetchFaviconForHost(
   host: string,
 ): Promise<{ bytes: Uint8Array; contentType: string } | null> {
-  // 1) Google S2 — best coverage, returns a clean PNG (a generic globe for unknown sites).
   const google = await fetchImage(
     `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`,
     REMOTE_FETCH_TIMEOUT_MS,
   );
   if (google) return google;
 
-  // 2) DuckDuckGo — no API key, good coverage.
   const duckDuckGo = await fetchImage(
     `https://icons.duckduckgo.com/ip3/${encodeURIComponent(host)}.ico`,
     REMOTE_FETCH_TIMEOUT_MS,
@@ -130,11 +117,6 @@ function storeEntry(host: string, entry: CachedFavicon): void {
   }
 }
 
-/**
- * Resolves the favicon for a normalized host, using a two-layer guard:
- * a TTL cache of resolved bytes and an in-flight map that collapses concurrent
- * requests for the same host into a single outbound lookup.
- */
 export async function resolveFavicon(host: string): Promise<CachedFavicon> {
   const now = Date.now();
   const cached = cache.get(host);

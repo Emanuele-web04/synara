@@ -8,22 +8,12 @@ import { canvasSelectedItems, readCanvasChatSelection } from "./canvasChatSelect
 import { makeCanvasLibraryStore } from "./canvasLibraryStore";
 import { isDesignCanvasEnabled } from "./designCanvasAccess";
 
-/**
- * The load-first rule for every canvas-linked turn (the canvas tools' descriptions carry it for
- * chats not linked yet). The gateway's MCP instructions stay under their 200-character budget,
- * since MCP clients repeat them with every tool, so the rule is not added there.
- */
-/** A work named like "Untitled canvas" or "Untitled 2": the agent should give it a real title. */
 export const CANVAS_PLACEHOLDER_TITLE = /^untitled\b/i;
 
 export const CANVAS_GUIDE_FIRST =
   "Synara Design: call synara_canvas_guide once per chat before any other canvas tool, and post its design brief in chat before the first canvas write.";
 
-/**
- * Antigravity declares only the smallest MCP tools, so almost every canvas tool
- * (`synara_canvas_guide`, `synara_edit_design_layers`, …) is missing from the
- * model's list on a linked turn. Point it at the find-and-call fallback.
- */
+/** Antigravity declares only the smallest MCP tools, so most canvas tools are missing on a linked turn; point it at the fallback. */
 export const CANVAS_TOOL_FALLBACK = `If a canvas tool named here is missing from your tool list, get its schema with ${FIND_TOOLS_TOOL_NAME} and call it through ${CALL_TOOL_TOOL_NAME}.`;
 
 /** Trusted routing metadata only; imported design content never becomes system guidance. */
@@ -32,7 +22,6 @@ export async function canvasTurnContext(
   threadId: ThreadId,
   provider?: ProviderKind,
 ): Promise<string> {
-  // Without Synara Pro a linked chat gets no canvas context: its tools are not offered either.
   if (!isDesignCanvasEnabled()) return "";
   const store = makeCanvasLibraryStore(stateDir);
   const binding = await store.resolveChat(threadId);

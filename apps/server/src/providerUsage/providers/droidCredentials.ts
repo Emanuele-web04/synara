@@ -61,7 +61,6 @@ async function readCredentialFile(path: string): Promise<string | null> {
   }
 }
 
-/** Factory's encrypted format is `base64(iv):base64(authTag):base64(ciphertext)`. */
 export function decryptDroidCredentialFile(contents: string, key: Buffer): unknown | null {
   if (key.length !== 32 || contents.length > 64 * 1024) {
     return null;
@@ -130,7 +129,6 @@ export async function resolveDroidLocalCredential(
   ] as const;
   for (const layout of layouts) {
     const path = nodePath.join(factoryHome, layout.name);
-    // A present but unreadable newer store must not select an older account's leftover file.
     try {
       if (!(await fileExists(path))) continue;
       const contents = await readCredentialFile(path);

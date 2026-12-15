@@ -1,7 +1,4 @@
-// What a paired device may read about this computer's connectors: enough to
-// mention or approve one (name, MCP server name, status, site for its logo),
-// never a URL path, query or credentials, since some servers keep an API key
-// there, and never a stdio process command, arguments, folder or env keys.
+// Paired devices never see a URL path, query or credentials (some servers keep an API key there) or stdio command details.
 
 import type {
   McpConnector,
@@ -9,10 +6,6 @@ import type {
   McpConnectorProposal,
 } from "@synara/contracts";
 
-/**
- * Stands in for a required field a paired device must not see, so a record that
- * has to keep its schema shape (a resolved proposal) still reveals nothing.
- */
 export const PAIRED_CLIENT_HIDDEN_VALUE = "hidden";
 
 function urlOrigin(url: string): string | null {
@@ -34,12 +27,6 @@ export function connectorsForPairedClient(
   });
 }
 
-/**
- * The connector inside a resolved proposal, which a paired device must receive in
- * full schema shape. HTTP keeps only its origin. Stdio keeps its identity and
- * status while its command becomes {@link PAIRED_CLIENT_HIDDEN_VALUE}, with no
- * arguments, folder or environment keys. A URL without an origin is hidden the same way.
- */
 export function proposalConnectorForPairedClient(connector: McpConnector): McpConnector {
   if (connector.transport === "stdio") {
     const { cwd: _cwd, ...identity } = connector;

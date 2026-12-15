@@ -1,5 +1,3 @@
-// Adds a durable stop-policy version so in-flight heartbeat runs cannot inherit edits.
-
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

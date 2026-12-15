@@ -55,23 +55,14 @@ export interface HostGrantVerifierOptions {
   readonly apiIssuer: string;
   readonly environmentId: string;
   readonly hostId: string;
-  /**
-   * The owner recorded when this host was linked. Authoritative for the
-   * owner path: it changes only through a re-link, which requires this
-   * host's key, so no cloud-side compromise or outage can alter it.
-   */
+  /** Owner recorded at link time; it changes only through a re-link needing this host's key, so cloud-side compromise cannot alter it. */
   readonly ownerUserId: string;
   readonly getApiJwks: () => Promise<ApiJwks>;
-  /** Forced refetch when a grant names a kid we do not hold (key rotation). */
   readonly refreshApiJwksForUnknownKid?: () => Promise<ApiJwks | undefined>;
   readonly replayCache?: JwtReplayCache;
   readonly nowSeconds?: () => number;
 }
 
-/**
- * Verifies account-signed host grants for the owner's device keys. One
- * instance backs both session minting and pairing so a grant jti is spent once.
- */
 export class HostGrantVerifier {
   readonly #replays: JwtReplayCache;
 
@@ -83,11 +74,6 @@ export class HostGrantVerifier {
     return this.options.nowSeconds?.() ?? Math.floor(Date.now() / 1_000);
   }
 
-  /**
-   * Checks signature, lifetime, host/environment binding, the device key
-   * thumbprint and, when given, the subject presented alongside the grant.
-   * Does not spend the jti; call {@link consume} once the caller accepts it.
-   */
   async verify(
     grantJwt: string,
     binding: { deviceJkt: string; subject?: string },
@@ -106,9 +92,7 @@ export class HostGrantVerifier {
     try {
       grantVerified = await verifyGrant(await this.options.getApiJwks());
     } catch (cause) {
-      // An unknown `kid` means the API rotated its signing key. Without a
-      // forced refetch every grant fails until the periodic refresh window
-      // elapses — a total outage of remote access after a routine rotation.
+      // An unknown kid means a rotated API key; refetch, or every grant fails until the periodic refresh
       const rotated =
         isUnknownKidError(cause) && (await this.options.refreshApiJwksForUnknownKid?.());
       if (!rotated) throw cause;

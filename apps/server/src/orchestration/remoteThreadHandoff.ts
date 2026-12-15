@@ -1,5 +1,3 @@
-// Coordinates a transcript copy through verified execution connections.
-// The destination's orchestration transaction owns creation and its retry receipt.
 import { createHash } from "node:crypto";
 import {
   CommandId,
@@ -55,16 +53,9 @@ type ControllerScope = NonNullable<RemoteThreadHandoffInput["controllerScope"]>;
 type PeerCall = (tag: string, payload: unknown) => Effect.Effect<unknown, WsRpcError>;
 
 const SOURCE_SETTLE_POLL = "100 millis";
-/** Bounded window that covers a provider session restart between turns. */
 export const SOURCE_SETTLE_ATTEMPTS = 30;
 
-/**
- * A provider session is restarted between turns, so a settled conversation
- * briefly reports its session as "starting" with no active turn and reads as
- * busy. A handoff started the moment a turn ends must wait that out instead of
- * telling the owner a finished conversation is still working. A conversation
- * with real work in flight stays busy past the window and is still refused.
- */
+/** A settled conversation briefly reports session starting with no turn; wait that out, but real in-flight work stays busy and is refused. */
 export const awaitSettledTranscript = <A extends { readonly status: string }, E, R>(
   read: () => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
@@ -308,7 +299,6 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
         })
         .pipe(
           Effect.as(result),
-          // A concurrent retry may have committed between our receipt read and dispatch.
           Effect.catch((error) =>
             readReceipt().pipe(
               Effect.flatMap((committed) =>
@@ -338,8 +328,6 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
       ),
   });
 
-  // Capture an exact registry relationship before making any calls, including a
-  // source read. An account switch or reconnect under a replacement trust must fail.
   const remotePeer = (environmentId: EnvironmentId, expectedHostId?: string) =>
     Effect.gen(function* () {
       const hosts = input.registry
@@ -473,8 +461,6 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
         )
       : workspace.execute({ handoff, request }, local, "local-owner");
 
-  // The controller relays each bounded chunk directly between peer sessions.
-  // The destination owns the persisted byte offset and verifies the final digest.
   const transferWorkspace = (
     handoff: RemoteThreadHandoffIntent,
     local: EnvironmentId,

@@ -4,25 +4,16 @@ import {
 } from "../git/textGenerationShared.ts";
 import { memoryNotesOverlap, normalizeMemoryNote } from "../projectAgent/memoryNotes.ts";
 
-/** A review waits until the chat has been quiet this long... */
 export const MEMORY_CAPTURE_QUIET_MS = 2 * 60_000;
-/** ...and has at least this many new user messages, */
 export const MEMORY_CAPTURE_MIN_MESSAGES = 3;
 export const MEMORY_CAPTURE_EAGER_MESSAGES = 6;
-/**
- * Messages one review reads at most, oldest first, fewer when long ones fill the prompt; the rest
- * wait for the next review.
- */
 export const MEMORY_CAPTURE_BATCH_MAX = 12;
-/** With no cursor yet (a new mate, or one from before capture), older messages are left alone. */
 export const MEMORY_CAPTURE_LOOKBACK_MS = 24 * 60 * 60_000;
-/** After a failed review the mate waits this long before the next try. */
 export const MEMORY_CAPTURE_RETRY_MS = 10 * 60_000;
 
 const TITLE_MAX = 60;
 const NOTE_MAX = 400;
 const QUOTE_MAX = 300;
-/** A quote shorter than this ("yes", "ok") proves nothing about a note. */
 const QUOTE_MIN = 8;
 
 export interface CaptureMessage {
@@ -31,7 +22,6 @@ export interface CaptureMessage {
   readonly createdAt: string;
 }
 
-/** The last message a review covered; messages after it are new. */
 export interface MemoryCaptureCursor {
   readonly messageId: string;
   readonly createdAt: string;
@@ -45,7 +35,6 @@ export interface CapturedNote {
 
 const time = (iso: string) => Date.parse(iso) || 0;
 
-/** Chat order: by creation time, then by id so equal times stay stable. */
 const compareMessages = (
   left: { readonly createdAt: string; readonly id: string },
   right: { readonly createdAt: string; readonly id: string },
@@ -54,10 +43,6 @@ const compareMessages = (
     ? left.id.localeCompare(right.id)
     : time(left.createdAt) - time(right.createdAt) || left.createdAt.localeCompare(right.createdAt);
 
-/**
- * The user's messages no review has covered yet, oldest first: those after the cursor, or with no
- * cursor, those of the last MEMORY_CAPTURE_LOOKBACK_MS.
- */
 export function pendingCaptureMessages(input: {
   readonly messages: readonly CaptureMessage[];
   readonly cursor: MemoryCaptureCursor | null;
@@ -83,8 +68,6 @@ export type MemoryCapturePlan =
       readonly cursor: MemoryCaptureCursor;
     };
 
-// Only accelerates the normal quote-checked review. Other languages and implicit
-// preferences still use the full batch. A cue never grants permission to save a note.
 const PREFERENCE_CUE =
   /^(?:please |per favore )?(?:remember (?:that |for )|i (?:always )?prefer |from now on[, ]|ricorda(?:ti)? (?:che |per |di |la mia )|preferisco |da ora in poi[, ])/iu;
 
@@ -106,8 +89,6 @@ export function planMemoryCapture(input: {
     return { kind: "wait" };
   }
   const capped = input.pending.slice(0, MEMORY_CAPTURE_BATCH_MAX);
-  // Only what the model is shown counts as reviewed, so the cursor never passes a message the
-  // prompt left out.
   const batch = capped.slice(0, memoryNotesMessagesInPrompt(capped.map((entry) => entry.text)));
   const last = batch.at(-1)!;
   return { kind: "review", batch, cursor: { messageId: last.id, createdAt: last.createdAt } };
@@ -123,7 +104,6 @@ const oneLine = (text: string) =>
 const clip = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 
-/** How a quote is compared with the messages: case, curly quotes and spacing never matter. */
 const comparable = (text: string) =>
   text
     .toLowerCase()
@@ -133,11 +113,9 @@ const comparable = (text: string) =>
     .replace(/^["'\s]+|["'\s.]+$/g, "")
     .trim();
 
-/** Strings that look like a credential: provider key prefixes or long unbroken tokens. */
 const SECRET_PATTERN =
   /\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{8,}|xox[a-z]-[a-z0-9-]{8,}|AKIA[0-9A-Z]{12,})|[A-Za-z0-9]{32,}|password\s*[:=]|api[_ -]?key\s*[:=]|secret\s*[:=]|token\s*[:=]/i;
 
-/** Keep the same credential screen on both sides of background extraction. */
 export const canReviewForMemory = (text: string) => !SECRET_PATTERN.test(text);
 
 export const captureNoteBody = (note: string, quote: string) =>
@@ -156,12 +134,6 @@ function indexedNotes(memoryIndex: string): string[] {
   return notes;
 }
 
-/**
- * The model's candidates that may be saved, at most MEMORY_NOTES_EXTRACTION_MAX: each must quote
- * one of the reviewed messages word for word, carry no credential, and say something the memory
- * index and the other candidates do not already say. Saving only adds notes; nothing the user
- * wrote is ever edited or removed.
- */
 export function acceptCapturedNotes(input: {
   readonly candidates: ReadonlyArray<{
     readonly title?: unknown;
@@ -182,11 +154,9 @@ export function acceptCapturedNotes(input: {
     const quote = oneLine(candidate.quote);
     const quoteKey = comparable(quote);
     if (!note || quoteKey.length < QUOTE_MIN || quote.length > QUOTE_MAX) continue;
-    // The user's own words, or nothing: a paraphrase is the model talking.
     if (!messages.some((message) => message.includes(quoteKey))) continue;
     const title =
       typeof candidate.title === "string" ? clip(oneLine(candidate.title), TITLE_MAX) : "";
-    // The title becomes the note's heading and its MEMORY.md line, so it is checked too.
     if (SECRET_PATTERN.test(note) || SECRET_PATTERN.test(quote) || SECRET_PATTERN.test(title)) {
       continue;
     }

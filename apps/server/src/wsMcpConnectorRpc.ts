@@ -24,7 +24,6 @@ import { isOwnerRole } from "./wsOwnerOnly";
 
 export interface McpConnectorRpcHandlerDeps {
   readonly connectors: McpConnectorsShape;
-  /** Bound to a loopback host with no public URL: sign-in can return here. */
   readonly loopbackOnly: boolean;
   readonly toRpcError: (cause: unknown, fallbackMessage: string) => WsRpcError;
 }
@@ -90,7 +89,6 @@ export function makeMcpConnectorRpcHandlers({
     return isOwnerRole(yield* CurrentWsSessionRole);
   });
 
-  /** Gates run before the connector effect is built, so a refusal does no work. */
   const run = <A>(
     gate: Effect.Effect<void, WsRpcError>,
     make: () => Effect.Effect<A, McpConnectorError | WsRpcError>,
@@ -122,7 +120,6 @@ export function makeMcpConnectorRpcHandlers({
         return yield* Effect.fail(ownerOnly(OWNER_APPROVAL_REQUIRED_MESSAGE));
       }
       const result = yield* connectors.resolveProposal(input, { pairedDevice: true });
-      // The runtime has already checked that the sign-in link is safe to open off-host.
       return {
         proposal: {
           proposalId: result.proposal.proposalId,
@@ -164,7 +161,6 @@ export function makeMcpConnectorRpcHandlers({
       return { disconnected: yield* connectors.disconnect(connectorId) };
     });
 
-  /** The owner manages on a loopback-only instance; a paired device whenever sign-in can reach it. */
   const manage = <A>(
     owner: () => Effect.Effect<A, McpConnectorError | WsRpcError>,
     paired: () => Effect.Effect<A, McpConnectorError | WsRpcError>,
@@ -226,7 +222,6 @@ export function makeMcpConnectorRpcHandlers({
         () => connectForPairedClient(input),
         "Failed to connect",
       ),
-    // A paired device reads it to learn whether it may manage connectors here.
     [WS_METHODS.serverGetMcpConnectorSetup]: () =>
       manage(
         () => connectors.setup(),

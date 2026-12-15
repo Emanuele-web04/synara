@@ -74,8 +74,6 @@ function finalizeImportedMessages(
       : Date.parse(importedAt) - 1;
 
   return messages.map((message) => {
-    // Projections sort by timestamp and ID. Distinct milliseconds preserve source order
-    // when native records have absent/equal times, without depending on UUID ordering.
     const createdAt = Math.max(message.createdAt ?? previousTimestamp + 1, previousTimestamp + 1);
     previousTimestamp = createdAt;
     return {

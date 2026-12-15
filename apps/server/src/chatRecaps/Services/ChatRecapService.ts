@@ -38,11 +38,6 @@ export interface ChatRecapServiceShape {
   ) => Effect.Effect<ChatRecapsMarkReadResult, ChatRecapServiceError>;
   readonly markAllRead: () => Effect.Effect<ChatRecapsMarkReadResult, ChatRecapServiceError>;
   readonly streamEvents: () => Stream.Stream<ChatRecapStreamEvent, ChatRecapServiceError>;
-  /**
-   * A turn of `threadId` ended (or its diff landed): (re)arms the chat's recap, written once the
-   * chat has been quiet for a few seconds. `changedFiles` are the paths turn `turnId`'s diff
-   * touched, when known; they count only for the recap of that turn.
-   */
   readonly noteTurnEnded: (input: {
     readonly threadId: ThreadId;
     readonly changedFiles?: { readonly turnId: TurnId; readonly paths: ReadonlyArray<string> };

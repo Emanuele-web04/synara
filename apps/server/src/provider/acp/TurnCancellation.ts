@@ -6,7 +6,6 @@ export interface TurnCancellationResult {
   readonly prompt: "notStarted" | "settled" | "timedOut" | "interrupted";
 }
 
-// Neither outcome proves that the provider acknowledged the prompt's end.
 export function promptNeedsTeardown(prompt: TurnCancellationResult["prompt"]): boolean {
   return prompt === "timedOut" || prompt === "interrupted";
 }
@@ -32,8 +31,7 @@ export function cancelTurnAndWait(input: {
     });
     if (input.promptFiber === undefined) return result("notStarted");
 
-    // Stop can win before the adapter dispatches its prompt. Joining an
-    // interrupted child would interrupt the caller before it can clean up.
+    // Stop can win before the prompt is dispatched; joining an interrupted child would interrupt the caller before cleanup.
     const exit = yield* Fiber.await(input.promptFiber).pipe(Effect.timeoutOption(input.graceMs));
     if (Option.isNone(exit)) {
       yield* Fiber.interrupt(input.promptFiber);

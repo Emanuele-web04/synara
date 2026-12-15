@@ -41,7 +41,6 @@ export interface MateDelegationRecord {
   readonly requestId: string;
   readonly rootId: string;
   readonly depth: number;
-  /** Mate ids from the root requester to the target; a mate already here cannot be asked again. */
   readonly chain: readonly ProjectId[];
   readonly fromMateId: ProjectId;
   readonly fromThreadId: ThreadId;
@@ -55,7 +54,6 @@ export interface MateDelegationRecord {
   readonly state: MateDelegationState;
   readonly resultSummary: string | null;
   readonly taskIds: readonly string[];
-  /** When the report reached the requester; null while it is still owed. */
   readonly reportedAt: string | null;
   readonly reportMessageId: string | null;
   readonly createdAt: string;
@@ -71,7 +69,6 @@ export interface MateReactionRecord {
   readonly createdAt: string;
 }
 
-/** When the user last read a mate's chat, and whether they marked it unread since. */
 export interface MateReadMarkRecord {
   readonly projectId: ProjectId;
   readonly readAt: string;
@@ -88,7 +85,6 @@ export interface MateMemoryCaptureCursorRecord {
 export interface MateApprovalRuleRecord {
   readonly projectId: ProjectId;
   readonly kind: MateApprovalRuleKind;
-  /** Trimmed; matched by exact string equality, never as a prefix or pattern. */
   readonly command: string;
   readonly createdAt: string;
 }
@@ -102,7 +98,6 @@ export interface MateRepositoryShape {
   readonly upsertProfile: (profile: MateProfileRecord) => Effect.Effect<void, MateRepositoryError>;
   readonly deleteProfile: (projectId: ProjectId) => Effect.Effect<void, MateRepositoryError>;
 
-  /** Inserts once; a second insert of the same id returns the stored row with `inserted: false`. */
   readonly insertDelegation: (
     record: MateDelegationRecord,
   ) => Effect.Effect<
@@ -112,7 +107,6 @@ export interface MateRepositoryShape {
   readonly saveDelegation: (
     record: MateDelegationRecord,
   ) => Effect.Effect<void, MateRepositoryError>;
-  /** Persists the members of a report together so retries reuse the same message id. */
   readonly stageDelegationReport: (input: {
     readonly delegationIds: readonly string[];
     readonly messageId: string;
@@ -127,11 +121,9 @@ export interface MateRepositoryShape {
   readonly getDelegationByMessage: (
     messageId: string,
   ) => Effect.Effect<MateDelegationRecord | null, MateRepositoryError>;
-  /** Open delegations plus the most recent settled ones (newest first), at most `limit`. */
   readonly listRecentDelegations: (
     limit: number,
   ) => Effect.Effect<readonly MateDelegationRecord[], MateRepositoryError>;
-  /** Delegations that are not settled, or settled with a report still owed. */
   readonly listActiveDelegations: () => Effect.Effect<
     readonly MateDelegationRecord[],
     MateRepositoryError
@@ -140,7 +132,6 @@ export interface MateRepositoryShape {
     readonly fromThreadId: ThreadId;
     readonly fromTurnId: string | null;
   }) => Effect.Effect<readonly MateDelegationRecord[], MateRepositoryError>;
-  /** Delegations a mate thread handed out since `since`, oldest first. */
   readonly listDelegationsFromThread: (input: {
     readonly fromThreadId: ThreadId;
     readonly since: string;
@@ -157,7 +148,6 @@ export interface MateRepositoryShape {
     readonly threadId: ThreadId;
     readonly messageId: string;
   }) => Effect.Effect<readonly string[], MateRepositoryError>;
-  /** Adds once; adding an emoji the message already has keeps its first time. */
   readonly addReaction: (record: MateReactionRecord) => Effect.Effect<void, MateRepositoryError>;
   readonly removeReaction: (input: {
     readonly threadId: ThreadId;
@@ -174,7 +164,6 @@ export interface MateRepositoryShape {
   readonly putReadMark: (record: MateReadMarkRecord) => Effect.Effect<void, MateRepositoryError>;
   readonly deleteReadMark: (projectId: ProjectId) => Effect.Effect<void, MateRepositoryError>;
 
-  /** Where a mate's memory capture stopped reading its chat; null before the first review. */
   readonly getMemoryCaptureCursor: (
     projectId: ProjectId,
   ) => Effect.Effect<MateMemoryCaptureCursorRecord | null, MateRepositoryError>;
@@ -188,13 +177,11 @@ export interface MateRepositoryShape {
   readonly listRules: (
     projectId: ProjectId,
   ) => Effect.Effect<readonly MateApprovalRuleRecord[], MateRepositoryError>;
-  /** Whether `projectId` has a rule of `kind` for exactly `command`. */
   readonly hasRule: (input: {
     readonly projectId: ProjectId;
     readonly kind: MateApprovalRuleKind;
     readonly command: string;
   }) => Effect.Effect<boolean, MateRepositoryError>;
-  /** Adds once; adding a rule the mate already has keeps its first time. */
   readonly addRule: (record: MateApprovalRuleRecord) => Effect.Effect<void, MateRepositoryError>;
   readonly removeRule: (input: {
     readonly projectId: ProjectId;

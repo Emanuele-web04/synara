@@ -1,11 +1,3 @@
-/**
- * ProviderHealth - Provider readiness snapshot service.
- *
- * Owns provider health checks, cache-backed snapshots, and change streaming
- * for transport layers that need provider install/auth status.
- *
- * @module ProviderHealth
- */
 import type {
   ServerProviderStatus,
   ServerProviderUpdateInput,

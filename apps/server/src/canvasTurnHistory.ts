@@ -15,7 +15,6 @@ import { writeFileStringAtomically } from "./atomicWrite";
 const MAX_ENTRIES = 40;
 const MAX_FILE_BYTES = 6 * 1024 * 1024;
 
-/** The frames one agent turn touched on one page, as they were before its first write. */
 const HistoryEntry = Schema.Struct({
   threadId: ThreadId,
   turnId: Schema.String,
@@ -27,9 +26,7 @@ const HistoryEntry = Schema.Struct({
   updatedAt: Schema.String,
   createdFrameIds: Schema.Array(Schema.String),
   updatedFrameIds: Schema.Array(Schema.String),
-  /** Frame ID to its state before the turn; null means the turn created it. */
   before: Schema.Record(Schema.String, Schema.NullOr(DesignFrame)),
-  /** Page paint order before this turn's first frame edit. Legacy entries have no order. */
   frameOrder: Schema.optional(Schema.Array(CanvasId)),
   reorderedFrameIds: Schema.optional(Schema.Array(CanvasId)),
   deletedFrameMetadata: Schema.optional(
@@ -49,7 +46,6 @@ const HistoryFile = Schema.Struct({
   version: Schema.Literal(1),
   threadId: ThreadId,
   entries: Schema.Array(HistoryEntry),
-  /** A continuing turn cannot recreate a complete snapshot after one of its works is evicted. */
   capture: Schema.optional(
     Schema.Struct({
       turnId: Schema.String,
@@ -65,7 +61,6 @@ export type CanvasTurnCaller = { threadId: ThreadId; turnId: string };
 const groupKey = (entry: Pick<HistoryEntry, "turnId" | "workId">) =>
   `${entry.turnId}\0${entry.workId}`;
 
-/** Keep the activity card after discarding its complete restore point. */
 function withoutSnapshot(entry: HistoryEntry): HistoryEntry {
   const {
     frameOrder: _order,
@@ -102,10 +97,6 @@ const toActivity = (entry: HistoryEntry): CanvasTurnActivity => ({
   restoredAt: entry.restoredAt,
 });
 
-/**
- * Per-chat restore points for agent turns. Writes happen inside the library's serialized
- * mutation queue, so a file has one writer at a time. Oldest snapshots are evicted first.
- */
 export function makeCanvasTurnHistory(stateDir: string) {
   const directory = path.join(stateDir, "design-canvases", "history");
   const fileFor = (threadId: string) =>

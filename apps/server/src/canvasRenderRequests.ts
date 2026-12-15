@@ -7,7 +7,6 @@ import type {
 import { pngDimensions } from "./pngHeader";
 
 const RENDER_TIMEOUT_MS = 20_000;
-/** Measuring only lays the frame out; a tree read waits this long before showing `?`. */
 export const CANVAS_MEASURE_TIMEOUT_MS = 5_000;
 type RenderEvent = Extract<CanvasStreamEvent, { type: "render" }>;
 type RenderResult = { png: string; width: number; height: number };
@@ -78,11 +77,6 @@ function requestFromWindow<A>(
   });
 }
 
-/**
- * The server has no layout engine, so an open Synara window renders the frame through the same
- * sanitized renderer the canvas uses and posts back a PNG. The first answer wins. With
- * `layerId` the image is the frame cropped to that layer's box.
- */
 export function requestCanvasRender(
   publish: (event: RenderEvent) => void,
   input: {
@@ -109,10 +103,6 @@ export function requestCanvasRender(
   });
 }
 
-/**
- * Layer boxes (and optionally computed styles) of one frame, laid out by an open window.
- * Layers the window could not find (text layers, hidden or missing ones) are left out.
- */
 export function requestCanvasMeasure(
   publish: (event: RenderEvent) => void,
   input: {

@@ -1,12 +1,3 @@
-/**
- * McpConnectorsLive - Connectors backed by the server secret store.
- *
- * The whole connector document (names, URLs, OAuth tokens) is one secret-store
- * entry: a 0600 file in this app's data home. Connected connectors are handed
- * to AgentGatewayCredentials so new provider sessions receive their proxies.
- *
- * @module mcpConnectors/Layers/McpConnectors
- */
 import { MCP_CONNECTORS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { Effect, Layer } from "effect";
 

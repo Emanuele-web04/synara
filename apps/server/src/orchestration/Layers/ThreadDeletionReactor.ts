@@ -22,8 +22,6 @@ type ThreadDeletedEvent = Extract<OrchestrationEvent, { type: "thread.deleted" }
 type ThreadArchivedEvent = Extract<OrchestrationEvent, { type: "thread.archived" }>;
 type ThreadLifecycleCleanupEvent = ThreadDeletedEvent | ThreadArchivedEvent;
 
-// Crash recovery / backfill: threads soft-deleted before the purge could run
-// (or before purge existed) are archived and purged shortly after startup.
 const PURGE_STARTUP_SWEEP_DELAY_MS = 60 * 1000;
 const THREAD_LIFECYCLE_REACTOR_CAPACITY = 64;
 const PURGE_FENCE_RETRY_ATTEMPTS = 20;
@@ -194,9 +192,7 @@ const make = Effect.gen(function* () {
     return false;
   });
 
-  // Legacy retention deletes only hid the thread (their rows kept feeding
-  // profile stats directly). Explicit deletes snapshot the stat aggregates and
-  // then hard-delete the thread's rows so disk space is actually reclaimed.
+  // Legacy retention deletes only hid the thread; explicit deletes snapshot stats then hard-delete rows to reclaim disk.
   const purgeThreadData = (event: ThreadDeletedEvent) => {
     if (event.commandId?.startsWith(THREAD_RETENTION_COMMAND_ID_PREFIX)) {
       return Effect.void;
@@ -213,8 +209,6 @@ const make = Effect.gen(function* () {
         purged ? refreshCommandReadModelAfterPurge(event.payload.threadId) : Effect.void,
       ),
       Effect.catch((error) =>
-        // A failed purge leaves the thread soft-deleted; the startup sweep
-        // retries it on the next boot.
         Effect.logWarning("thread deletion cleanup skipped stats archive purge", {
           threadId: event.payload.threadId,
           error: error instanceof Error ? error.message : String(error),
@@ -234,10 +228,7 @@ const make = Effect.gen(function* () {
   const cleanupArchivedThread = Effect.fn(function* (event: ThreadArchivedEvent) {
     const threadId = event.payload.threadId;
     for (let attempt = 1; attempt <= ARCHIVE_CLEANUP_RETRY_ATTEMPTS; attempt += 1) {
-      // The archive cleanup worker is asynchronous. An undo may already have
-      // projected thread.unarchived and opened a replacement terminal while
-      // this older event was waiting in the queue. Re-read authoritative state
-      // before every close attempt so stale archive work cannot kill it.
+      // Archive cleanup is async; an undo may have unarchived and opened a terminal, so re-read state before every close attempt.
       const currentThread = Option.getOrUndefined(
         yield* projectionSnapshotQuery.getThreadShellById(threadId),
       );
@@ -269,8 +260,6 @@ const make = Effect.gen(function* () {
     const { threadId } = event.payload;
     yield* detachThreadDevice(threadId);
     const cleanupSucceeded = yield* cleanupThreadBeforePurge(threadId);
-    // Reclaim while the soft-deleted projection row still names the worktree.
-    // Dirty managed worktrees are snapped and left with a warning (no force).
     yield* pruneManagedWorktreesAfterLifecycle({
       eventType: event.type,
       threadId,

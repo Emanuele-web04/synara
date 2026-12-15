@@ -22,14 +22,12 @@ const FILE_ORIGIN = "https://fonts.gstatic.com";
 const CHROME_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 const CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-/** After a failed catalog fetch, serve what we have instead of retrying on every call. */
 const CATALOG_RETRY_MS = 60 * 1000;
 const MAX_CATALOG_FAMILIES = 2_000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_FAMILY_BYTES = 3 * 1024 * 1024;
 const DOWNLOAD_CONCURRENCY = 4;
 const SUBSETS = new Set(["latin", "latin-ext"]);
-/** Becomes an asset name, so it must be a trimmed title of at most 120 characters. */
 const FAMILY_NAME = /^[\p{L}\p{N}](?:[\p{L}\p{N} ._'&-]{0,118}[\p{L}\p{N}._'&-])?$/u;
 const WEIGHT = /^\d{3}(?: \d{3})?$/;
 
@@ -56,9 +54,7 @@ const FILE_POLICY = policy("canvas-fonts-files", FILE_ORIGIN, 30_000, MAX_FILE_B
 const CatalogEntry = Schema.Struct({
   family: Schema.String,
   category: Schema.String,
-  /** Inclusive `wght` axis range clamped to 100..900; null for static families. */
   axis: Schema.NullOr(Schema.Struct({ min: Schema.Int, max: Schema.Int })),
-  /** Upright and italic weights; empty when the family has no such style. */
   upright: Schema.Array(Schema.Int),
   italic: Schema.Array(Schema.Int),
 });
@@ -82,7 +78,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const clampWeight = (weight: number) => Math.min(900, Math.max(100, weight));
 
-/** Weights a metadata `fonts` map lists for one style ("400", "400i"); CSS only takes 100..900. */
 function listedWeights(fonts: Record<string, unknown>, italic: boolean): number[] {
   const weights = new Set<number>();
   for (const key of Object.keys(fonts)) {
@@ -97,7 +92,6 @@ function listedWeights(fonts: Record<string, unknown>, italic: boolean): number[
 function catalogEntry(raw: Record<string, unknown>): CatalogEntry | null {
   const { family, category, fonts, axes, subsets } = raw;
   if (typeof family !== "string" || !FAMILY_NAME.test(family) || !isRecord(fonts)) return null;
-  // Only Latin files are installed, so a family without them would add nothing.
   if (!Array.isArray(subsets) || !subsets.includes("latin")) return null;
   const base = { family, category: typeof category === "string" ? category : "Other" };
   const upright = listedWeights(fonts, false);
@@ -109,7 +103,6 @@ function catalogEntry(raw: Record<string, unknown>): CatalogEntry | null {
     const min = clampWeight(Math.ceil(wght.min as number));
     const max = clampWeight(Math.floor(wght.max as number));
     if (min < max) {
-      // The axis ends plus every hundred between them, so pickers offer named steps.
       const weights = [
         min,
         ...[200, 300, 400, 500, 600, 700, 800].filter((w) => w > min && w < max),
@@ -255,7 +248,6 @@ async function parseFontFaces(css: string, family: string): Promise<FontFace[]> 
   return [...faces.values()];
 }
 
-/** WOFF2 header: magic, a declared length equal to the file, and a bounded decoded size. */
 function isWoff2(bytes: Buffer): boolean {
   return (
     bytes.length >= 48 &&
@@ -266,7 +258,6 @@ function isWoff2(bytes: Buffer): boolean {
   );
 }
 
-/** Best effort: the cache only saves a refetch, so a failed write must not fail the add. */
 const saveQuietly = (filePath: string, contents: string | Uint8Array) =>
   Effect.runPromise(writeFileStringAtomically({ filePath, contents })).catch(() => undefined);
 
@@ -275,7 +266,6 @@ export function makeCanvasFontService(input: { stateDir: string; http?: CanvasFo
   const directory = path.join(input.stateDir, "design-canvases", "fonts");
   const catalogPath = path.join(directory, "catalog.json");
 
-  // undefined until the disk cache has been read once.
   let memory: { fetchedAt: number; entries: readonly CatalogEntry[] } | null | undefined;
   let retryAt = 0;
   let loading: Promise<readonly CatalogEntry[] | null> | null = null;
@@ -295,7 +285,6 @@ export function makeCanvasFontService(input: { stateDir: string; http?: CanvasFo
     }
   };
 
-  /** Fresh cache, else the network, else whatever stale cache exists. Never throws. */
   const refreshCatalog = async (): Promise<readonly CatalogEntry[] | null> => {
     if (memory === undefined) memory = await readCatalogFile();
     if (memory && fresh(memory.fetchedAt)) return memory.entries;
@@ -360,7 +349,6 @@ export function makeCanvasFontService(input: { stateDir: string; http?: CanvasFo
     return response;
   };
 
-  /** A stylesheet that worked before still names cached files, so re-adding works offline. */
   const stylesheet = async (entry: CatalogEntry): Promise<string> => {
     const url = cssUrl(entry);
     const filePath = path.join(directory, "css", `${sha256(url)}.css`);
@@ -398,7 +386,6 @@ export function makeCanvasFontService(input: { stateDir: string; http?: CanvasFo
   };
 
   return {
-    /** Families designs can install; `available: false` only when nothing could be loaded. */
     async catalog(): Promise<CanvasFontCatalog> {
       const entries = await loadCatalog();
       return entries

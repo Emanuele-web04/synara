@@ -29,8 +29,6 @@ export function withDesktopParentLifetime<A, E, R>(
           if (ownerLost) return;
           ownerLost = true;
           Deferred.doneUnsafe(disconnected, Effect.void);
-          // The desktop's usual shutdown watchdog is gone. Bound hung runtime
-          // finalizers without touching another process or bypassing its lock.
           shutdownTimer = setTimeout(() => {
             process.stderr.write("Desktop owner lost: backend shutdown timed out.\n");
             process.exit(1);
@@ -54,7 +52,6 @@ export function withDesktopParentLifetime<A, E, R>(
         }),
     );
 
-    // Install the watcher before startup acquires the database or any children.
     if (ownerLost) return;
     return yield* Effect.raceFirst(
       program,

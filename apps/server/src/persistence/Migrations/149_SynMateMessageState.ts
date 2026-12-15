@@ -14,8 +14,6 @@ export default Effect.gen(function* () {
     )
   `;
 
-  // One row per mate (keyed by its Hub's project id): when its chat was last read, and whether
-  // the user marked it unread since.
   yield* sql`
     CREATE TABLE IF NOT EXISTS mate_read_marks (
       project_id TEXT PRIMARY KEY,

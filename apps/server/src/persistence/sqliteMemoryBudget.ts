@@ -7,11 +7,7 @@ export interface SqliteMemoryBudget {
   readonly mmapSizeBytes: number;
 }
 
-/**
- * Bound SQLite's private page cache while keeping large event logs readable
- * through file-backed mappings. The OS can reclaim clean mapped pages.
- * A short mmap window forces reads beyond it into SQLite's heap cache.
- */
+/** A short mmap window forces reads beyond it into SQLite's heap cache; the OS can reclaim clean mapped pages. */
 export function resolveSqliteMemoryBudget(totalMemoryBytes: number): SqliteMemoryBudget {
   const total = Number.isFinite(totalMemoryBytes) && totalMemoryBytes > 0 ? totalMemoryBytes : 0;
   if (total >= 24 * GIB) {

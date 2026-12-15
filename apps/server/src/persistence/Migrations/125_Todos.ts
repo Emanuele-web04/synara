@@ -3,9 +3,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // Personal to-dos for the Tasks view. No foreign keys to projections: projects and
-  // threads are rebuilt from events, and a user's to-dos must survive that. A stale
-  // project or thread id is tolerated by the client.
   yield* sql`CREATE TABLE IF NOT EXISTS todos (
     todo_id TEXT PRIMARY KEY,
     title TEXT NOT NULL,

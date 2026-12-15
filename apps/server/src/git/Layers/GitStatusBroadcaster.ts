@@ -50,11 +50,6 @@ export const GitStatusBroadcasterLive = Layer.effect(
       (pubsub) => PubSub.shutdown(pubsub),
     );
     const cacheRef = yield* Ref.make(new Map<string, CachedGitStatus>());
-    // Single-flight coalesce concurrent read-only git status loads for the same
-    // cwd so bursty sidebar/header/panel mounts share one subprocess wave instead
-    // of multiplying git executions. Refreshes are never coalesced: a refresh is
-    // requested because the repository just changed, so it must not join a read
-    // whose git subprocesses already ran.
     type StatusFlightOutcome =
       | { readonly _tag: "settled"; readonly status: GitStatusResult }
       | { readonly _tag: "abandoned" };
@@ -73,9 +68,7 @@ export const GitStatusBroadcasterLive = Layer.effect(
               (outcome): Effect.Effect<GitStatusResult, E, R> =>
                 outcome._tag === "settled"
                   ? Effect.succeed(outcome.status)
-                  : // The leader was interrupted or died before producing a result.
-                    // Its entry is already gone, so this waiter starts (or joins) a new flight.
-                    singleFlightStatus(key, compute),
+                  : singleFlightStatus(key, compute),
             ),
           );
         }
@@ -85,9 +78,6 @@ export const GitStatusBroadcasterLive = Layer.effect(
           return yield* compute.pipe(
             Effect.tap((status) => Deferred.succeed(deferred, { _tag: "settled", status })),
             Effect.tapError((error) => Deferred.fail(deferred, error)),
-            // Runs on success, failure, interruption and defects. Completing is a
-            // no-op once the flight settled; otherwise it releases every waiter so
-            // none is left pending behind a leader that will never finish.
             Effect.ensuring(
               Effect.suspend(() => {
                 if (inFlightStatusByKey.get(key) === deferred) {
@@ -163,11 +153,6 @@ export const GitStatusBroadcasterLive = Layer.effect(
       Effect.gen(function* () {
         const normalizedCwd = normalizeCwd(input.cwd);
         const cached = yield* getCachedStatus(normalizedCwd);
-        // Only probe git for details when the cached remote metadata could still be
-        // reused. `statusDetails` spawns several git subprocesses, and a full status
-        // load runs it again, so probing against expired cache state would double the
-        // git work on every poll (the sidebar polls at 60 s against a 30 s TTL, so the
-        // reuse check could never pass on that path).
         if (cached?.remote && isCachedRemoteStatusFresh({ cached })) {
           const details = yield* gitCore.statusDetails(normalizedCwd);
           if (canReuseCachedRemoteStatus({ cached, details })) {

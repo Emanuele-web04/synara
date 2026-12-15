@@ -40,8 +40,6 @@ function normalizeHostForComparison(host: string): string {
   return (host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host).toLowerCase();
 }
 
-// Same-origin is trusted for local loopback, explicitly configured hosts, and
-// wildcard binds where remote-reachable auth/session policy is the real gate.
 function isTrustedRequestOriginHost(requestOrigin: string, config: ServerConfigShape): boolean {
   if (config.publicUrl && !isLoopbackHost(config.host)) {
     return false;
@@ -59,8 +57,6 @@ function isTrustedRequestOriginHost(requestOrigin: string, config: ServerConfigS
     return false;
   }
   if (isWildcardHost(config.host)) {
-    // Wildcard binds are explicit remote-reachable mode; same-origin browser
-    // requests should pass this CSRF gate and let auth/session policy decide.
     return true;
   }
   return normalizeHostForComparison(requestHost) === normalizeHostForComparison(config.host);
@@ -81,9 +77,6 @@ export function isTrustedAppOrigin(input: {
   );
 }
 
-// WebSocket handshakes must reject browser origins that are present but invalid,
-// opaque (`Origin: null`), or unrelated. Requests without an Origin header are
-// CLI/non-browser style and remain allowed for local tooling.
 export function shouldRejectUntrustedRequestOrigin(input: {
   readonly rawOrigin: string | ReadonlyArray<string> | undefined;
   readonly requestOrigin: string;
@@ -115,7 +108,6 @@ export function shouldRejectAuthMutationOrigin(input: {
   return shouldRejectUntrustedRequestOrigin(input);
 }
 
-/** Remote-reachable sockets always require a real authenticated session. */
 export function requiresWebSocketAuthentication(
   config: Pick<ServerConfigShape, "authToken" | "host" | "publicUrl" | "sshForwardPort">,
 ): boolean {
@@ -123,12 +115,7 @@ export function requiresWebSocketAuthentication(
     Boolean(config.authToken) ||
     Boolean(config.publicUrl) ||
     !isLoopbackHost(config.host) ||
-    // Local trust assumes "same machine implies the console user". An SSH
-    // forward breaks that: sshd's forwarded socket is indistinguishable from
-    // a same-machine process, so anyone who can SSH in can `ssh -L` straight
-    // to the main port and bypass the credential the dedicated forward port
-    // demands (ADR 0013). Enabling a forward therefore withdraws local trust
-    // for the whole server, not just for the forward's own port.
+    // sshd's forwarded socket looks like a same-machine process, so an SSH forward withdraws local trust server-wide (ADR 0013).
     config.sshForwardPort !== undefined
   );
 }

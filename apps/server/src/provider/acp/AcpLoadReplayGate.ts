@@ -58,9 +58,7 @@ export const makeAcpLoadReplayGate = (
     const consumerAttached = yield* Deferred.make<void>();
     const ready = yield* Deferred.make<"ready" | "released">();
     const state = yield* Ref.make<ReplayGateState>({ _tag: "WaitingForConsumer" });
-    // ACP SDK callbacks report updates from their own runtime. Every timestamp
-    // comes from the clock the gate was created under, so the quiet window is
-    // never measured across two clocks.
+    // ACP SDK callbacks report from their own runtime; stamp times from the gate's clock so the quiet window uses a single clock.
     const clock = yield* Clock.Clock;
 
     const release = Effect.gen(function* () {

@@ -10,7 +10,6 @@ import {
 
 import { summarizeChecks } from "../mates/mergeProof.ts";
 
-/** One check of a gate: the value it saw, or why it could not see one. */
 export type WatchGateObservation =
   | { readonly ok: true; readonly value: AutomationWatchGateValue }
   | { readonly ok: false; readonly error: string };
@@ -23,7 +22,6 @@ const GATED_SCHEDULE_TYPES = new Set<AutomationDefinition["schedule"]["type"]>([
   "cron",
 ]);
 
-/** Why a definition may not carry this gate; null when it may. */
 export function watchGateConfigError(input: {
   readonly mode: AutomationDefinition["mode"];
   readonly schedule: AutomationDefinition["schedule"];
@@ -88,12 +86,6 @@ export function localDayKey(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/**
- * One tick's verdict. The first good value is the baseline and never wakes. Later, a value that
- * differs from the recorded one wakes the model and becomes the recorded value; once the day's
- * wakes are spent, the change is noted but the recorded value stays what the model last saw,
- * so the next day's wake still reports the whole change. A failed check never wakes.
- */
 export function decideWatchGate(input: {
   readonly state: AutomationWatchGateState | null | undefined;
   readonly observation: WatchGateObservation;
@@ -169,10 +161,6 @@ export function describeWatchGateChange(
   return [...changed, ...unchanged].join("; ");
 }
 
-/**
- * The line a gated run reads: Synara woke it because the gate changed. Only for the scheduled
- * run the change woke; a manual run or one from before the change gets none.
- */
 export function watchGateWakeNote(
   definition: Pick<AutomationDefinition, "watchGate" | "watchGateState">,
   run: Pick<AutomationRun, "trigger" | "scheduledFor">,

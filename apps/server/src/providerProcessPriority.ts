@@ -1,7 +1,6 @@
 import { Effect, Option } from "effect";
 import { ServerSettingsService } from "./serverSettings";
 
-// Optional for standalone runtimes/tests; production supplies the authoritative service.
 export const providerProcessPriorityEnabled: Effect.Effect<boolean> = Effect.gen(function* () {
   const service = yield* Effect.serviceOption(ServerSettingsService);
   if (Option.isNone(service)) {

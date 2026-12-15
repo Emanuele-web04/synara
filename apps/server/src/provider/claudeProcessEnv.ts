@@ -19,9 +19,6 @@ export const CLAUDE_EXTERNAL_AUTH_ENV_KEYS = [
   "CLAUDE_CODE_USE_ANTHROPIC_AWS",
 ] as const;
 
-// Claude's provider-specific direct, AWS/Bedrock, Google/Vertex, and
-// Azure/Foundry authentication and routing inputs. An explicit provider home
-// is an account boundary, so none may fall through from the server account.
 export const CLAUDE_ACCOUNT_ISOLATION_ENV_KEYS = [
   ...CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS,
   ...CLAUDE_EXTERNAL_AUTH_ENV_KEYS,
@@ -30,7 +27,6 @@ export const CLAUDE_ACCOUNT_ISOLATION_ENV_KEYS = [
   "CLAUDE_CODE_CLIENT_CERT",
   "CLAUDE_CODE_CLIENT_KEY",
   "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
-  // Claude Platform on AWS, Bedrock, Mantle, and the AWS credential chain.
   "ANTHROPIC_AWS_API_KEY",
   "ANTHROPIC_AWS_BASE_URL",
   "ANTHROPIC_AWS_WORKSPACE_ID",
@@ -261,18 +257,13 @@ export function buildClaudeProcessEnv(input?: {
   return buildProviderChildEnvironment({ provider: "claude", baseEnv: env });
 }
 
-/**
- * Claude Code turns the Artifact tool (and the `/design` and `/slides` commands
- * built on it) off by default for Agent SDK entrypoints. `CLAUDE_CODE_ARTIFACT`
- * is the binary's own opt-in; plan, login and organization policy still apply.
- */
+/** Claude Code disables the Artifact tool by default for Agent SDK entrypoints; CLAUDE_CODE_ARTIFACT is the binary's own opt-in. */
 export function withClaudeArtifactOptIn(
   env: NodeJS.ProcessEnv,
   enableArtifacts: boolean | undefined,
 ): NodeJS.ProcessEnv {
   if (enableArtifacts === true) return { ...env, CLAUDE_CODE_ARTIFACT: "1" };
-  // The setting is authoritative: a value inherited from the shell that launched
-  // Synara must not publish while Settings and discovery report Artifacts as off.
+  // The setting is authoritative: an inherited shell value must not publish while Settings reports Artifacts off.
   if (env.CLAUDE_CODE_ARTIFACT === undefined) return env;
   const { CLAUDE_CODE_ARTIFACT: _inherited, ...rest } = env;
   return rest;

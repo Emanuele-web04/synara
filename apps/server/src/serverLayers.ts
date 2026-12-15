@@ -113,12 +113,6 @@ export function makeServerRuntimeServicesLayer(
   const agentGatewayCredentialsLayer =
     options.agentGatewayCredentialsLayer ?? AgentGatewayCredentialsWithSecretsLive;
 
-  // Build the runtime graph in flat dependency tiers instead of nesting repeated
-  // Layer.provideMerge chains per service. Effect memoizes every layer by reference,
-  // so shared services (ServerSettings, Terminal, DeviceService, ComputerService,
-  // TodoService, GitHubInboxService, AgentGatewayCredentials) remain singletons while
-  // avoiding redundant DAG traversal and ServiceMap merges during Layer.build.
-
   const tier1 = Layer.mergeAll(
     ServerSettingsLive,
     agentGatewayCredentialsLayer,
@@ -222,19 +216,13 @@ export function makeServerRuntimeServicesLayer(
   ).pipe(Layer.provideMerge(tier4));
 }
 
-/**
- * Compose the two top-level server graphs around one credential layer. Provider
- * adapters issue tokens from this registry and the HTTP gateway verifies those
- * same tokens, so constructing them independently would break scoped MCP.
- */
+/** Provider adapters issue tokens from this registry and the HTTP gateway verifies them, so both graphs share one credential layer. */
 export function makeServerApplicationLayers() {
   const agentGatewayCredentialsLayer = AgentGatewayCredentialsWithSecretsLive;
   const runtimeServicesLayer = makeServerRuntimeServicesLayer({
     agentGatewayCredentialsLayer,
   });
-  // Provider start/discovery gates must observe the same settings instance as
-  // the RPC layer. Reusing this layer in the final graph lets Effect memoize a
-  // single ServerSettings service instead of capturing private defaults.
+  // Provider gates must see the same ServerSettings instance as the RPC layer; reusing this layer lets Effect memoize one service.
   const providerLayer = makeServerProviderLayer({ agentGatewayCredentialsLayer }).pipe(
     Layer.provideMerge(ServerSettingsLive),
   );

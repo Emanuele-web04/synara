@@ -28,7 +28,6 @@ const FINAL_PROOF_INSPECTION_MAX_MS = 250;
 
 export interface SupervisedProcessTeardownInput {
   readonly rootPid: number;
-  /** Must resolve only after the owned root process has emitted its terminal exit. */
   readonly rootExited: Promise<unknown>;
   readonly termGraceMs?: number;
   readonly forceExitMs?: number;
@@ -52,20 +51,17 @@ export interface EffectProcessExitHandle {
 export interface SupervisedProcessTeardownResult {
   readonly escalated: boolean;
   readonly signalErrors: ReadonlyArray<Error>;
-  /** Only true when the initial descendant snapshot completed before root exit. */
   readonly capturedBeforeRootExit?: boolean;
 }
 
 export interface SupervisedProcessTeardownDependencies {
   readonly platform: NodeJS.Platform;
-  /** Borrowed from the runtime owner, which disposes it after teardown settles. */
   readonly windowsProcessSnapshotObserver: TeardownProcessChildrenSnapshotObserver;
   readonly processTreeKiller: ProcessTreeKiller;
   readonly captureProcessTree: (rootPid: number) => Promise<CapturedProcessTree>;
   readonly inspectProcessTree: (
     tree: CapturedProcessTree,
   ) => Promise<CapturedProcessTreeInspection>;
-  /** Fresh native liveness observation, taken after the descendant snapshot. */
   readonly isRootRunning: (rootPid: number) => Promise<boolean>;
   readonly now: () => number;
   readonly sleep: (milliseconds: number) => Promise<void>;
@@ -76,7 +72,6 @@ export interface ProviderProcessTeardownPreparationOptions {
   readonly createWindowsTeardownObserver?: () => TeardownProcessChildrenSnapshotObserver;
 }
 
-/** Owns platform preparation before process spawn until its teardown settles. */
 export function prepareProviderProcessTeardown(
   options: ProviderProcessTeardownPreparationOptions = {},
   preparationTimeoutMs?: number,
@@ -85,9 +80,6 @@ export function prepareProviderProcessTeardown(
   readonly waitUntilReady?: () => Promise<boolean>;
   readonly dispose: () => void;
 } {
-  // Injected teardown stays isolated unless its caller also supplies an
-  // observer. Production Windows runtimes retain one prepared worker; other
-  // platforms have no observer to start or dispose.
   const windowsObserver =
     process.platform === "win32" &&
     (options.teardownProcessTree === undefined ||
@@ -168,9 +160,7 @@ export async function teardownChildProcessTree(
   teardownProcessTree: typeof teardownProviderProcessTree = teardownProviderProcessTree,
 ): Promise<SupervisedProcessTeardownResult> {
   if (process.pid === undefined) {
-    // A witnessed Node spawn error proves there was no process tree to retire.
-    // Missing cwd/executable must not become a second, permanent cleanup failure.
-    // Unknown PID-less handles still fail closed below.
+    // A witnessed spawn error means no process tree existed; a missing cwd or executable must not become a permanent cleanup failure.
     if (didProcessFailToSpawn(process)) return { escalated: false, signalErrors: [] };
     throw new Error("Cannot prove process exit because the spawned process has no PID.");
   }
@@ -190,11 +180,7 @@ export function teardownEffectProcessTree(
   });
 }
 
-/**
- * Force-stops an Effect child that owns its POSIX process group. Captured
- * descendants are killed first so a waiting shell can reap them before the
- * root/group is forced, then the captured identities are verified as gone.
- */
+/** Kill captured descendants first so a waiting shell can reap them, then force root/group, then verify the identities are gone. */
 export async function forceTeardownEffectProcessTree(
   process: EffectProcessExitHandle,
   forceExitMs = DEFAULT_FORCE_EXIT_MS,
@@ -271,10 +257,6 @@ export async function forceTeardownEffectProcessTree(
   });
 }
 
-/**
- * Owns the complete process-tree stop sequence. Success means the exact root
- * emitted exit and every identity-matched descendant captured before TERM is gone.
- */
 export async function teardownProviderProcessTree(
   input: SupervisedProcessTeardownInput,
   dependencies: Partial<SupervisedProcessTeardownDependencies> = {},
@@ -347,9 +329,7 @@ export async function teardownProviderProcessTree(
 
   try {
     const tree = await captureTree(input.rootPid);
-    // PPID traversal after root exit can miss reparented descendants. Cleanup
-    // can still retire the observed tree, but callers must not treat that as
-    // proof that an interrupted provider command had no surviving side effects.
+    // PPID traversal after root exit can miss reparented descendants, so cleanup is no proof of no surviving side effects.
     // The exit promise alone is insufficient: native exit can precede its callback.
     const rootRunningAfterCapture =
       !rootExited &&
@@ -444,9 +424,7 @@ export async function teardownProviderProcessTree(
     let forceTree = tree;
     let forceDescendantsVerified = false;
     if (platform === "win32" && rootExited && tree.captureComplete !== false) {
-      // When the Windows root is already gone, taskkill /T can no longer own
-      // traversal. Re-snapshot through CIM immediately before escalation and
-      // pass only descendants whose PID, command, and creation identity match.
+      // With the Windows root gone taskkill /T cannot own traversal; re-snapshot via CIM and pass only identity-matched descendants.
       const forceInspection = await inspectTree(
         tree,
         positiveDuration(input.forceExitMs, DEFAULT_FORCE_EXIT_MS),
@@ -458,15 +436,12 @@ export async function teardownProviderProcessTree(
         };
         forceDescendantsVerified = true;
       } else {
-        // The root PID may already have been reused and descendant identities
-        // are unknown. Do not target stale numeric PIDs; the proof step below
-        // will fail closed with ProviderProcessExitUnprovenError.
+        // The root PID may be reused and descendants unknown; do not target stale PIDs, the proof step fails closed.
         forceTree = { descendants: [], captureComplete: false };
       }
     }
 
-    // Once the root has exited, never signal its numeric PID again: it may have
-    // been reused. Force only descendants verified immediately before escalation.
+    // Once the root has exited never signal its numeric PID again, it may have been reused.
     signal("SIGKILL", !rootExited, forceTree, forceDescendantsVerified);
     const forced = await waitForExitProof(
       positiveDuration(input.forceExitMs, DEFAULT_FORCE_EXIT_MS),

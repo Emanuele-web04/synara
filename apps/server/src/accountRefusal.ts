@@ -12,11 +12,6 @@ export function isAccountRefusal(error: unknown): boolean {
   return findAccountApiError(error)?.status === 403;
 }
 
-/**
- * The owner lacks remote access (no subscription, or not enrolled while access
- * is test-only). Unlike an ownership denial, this keeps device trust and can
- * clear on its own once the owner gains access.
- */
 export function isRemoteAccessRefusal(error: unknown): boolean {
   const refusal = findAccountApiError(error);
   return (

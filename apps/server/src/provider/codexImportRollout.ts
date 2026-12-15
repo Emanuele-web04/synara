@@ -9,7 +9,6 @@ export interface CodexImportSource {
   readonly rolloutPath: string;
 }
 
-// Only the selected account's managed rollout roots can supply import data.
 export async function stageCodexImportRollout(
   source: CodexImportSource,
   threadId: string,

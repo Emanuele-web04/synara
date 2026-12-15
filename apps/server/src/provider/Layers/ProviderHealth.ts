@@ -1,13 +1,3 @@
-/**
- * ProviderHealthLive - Cache-backed provider health service.
- *
- * Seeds provider status from disk cache when available, then refreshes from
- * CLI probes without blocking the rest of server startup.
- *
- * Uses effect's ChildProcessSpawner to run CLI probes natively.
- *
- * @module ProviderHealthLive
- */
 import * as OS from "node:os";
 import nodePath from "node:path";
 import type {
@@ -179,11 +169,7 @@ const providerCommandEnv = (provider: ProviderKind): NodeJS.ProcessEnv =>
     ? buildOpenCodeServerProcessEnv({})
     : buildProviderChildEnvironment({ provider: providerChildKind(provider) });
 
-// Windows spreads the inherited environment under its native "Path" key. Writing a
-// literal `PATH` next to it makes Node's spawn keep only one casing, `PATH`, so the
-// child sees just the prepended entry and CLIs such as opencode cannot find their
-// package manager. Keep a single path key that carries the prepended entry followed
-// by the inherited value.
+// Windows inherits native "Path"; a literal PATH beside it makes Node keep one casing, so CLIs lose the inherited entries.
 export const prependPathEntry = (
   env: NodeJS.ProcessEnv,
   entry: string,
@@ -233,8 +219,6 @@ function providerStatusInstanceKey(status: ServerProviderStatus): ProviderInstan
   return status.instanceId ?? status.provider;
 }
 
-// Instance ids are editable settings keys, so driver identity must travel with
-// them to prevent a reused id from inheriting another provider's auth/status.
 function providerStatusIdentityKey(status: ServerProviderStatus): string {
   return `${status.driver ?? status.provider}\u0000${providerStatusInstanceKey(status)}`;
 }
@@ -304,8 +288,6 @@ export const PACKAGE_MANAGED_PROVIDER_UPDATES: Partial<
       args: () => ["update"],
       lockKey: "claude-native",
       strategy: "matching-path",
-      // Native Claude owns stable/latest channel selection. npm's latest tag cannot
-      // tell whether the installed CLI is current for the user's configured channel.
       latestVersionSource: null,
       isCommandPath: isClaudeNativeCommandPath,
     },
@@ -313,7 +295,6 @@ export const PACKAGE_MANAGED_PROVIDER_UPDATES: Partial<
   antigravity: {
     provider: ANTIGRAVITY_PROVIDER,
     binaryName: "agy",
-    // Antigravity is distributed as a native binary and owns its update channel.
     npmPackageName: null,
     homebrew: null,
     latestVersionSource: null,
@@ -375,9 +356,6 @@ export const PACKAGE_MANAGED_PROVIDER_UPDATES: Partial<
   },
 };
 
-// Generic CLI-output parsing lives in ../providerCliOutput; Claude auth-status
-// interpretation lives in ../claudeAuthStatus.
-
 function resolveVoiceTranscriptionAvailability(
   authMethod: string | undefined,
 ): boolean | undefined {
@@ -386,10 +364,6 @@ function resolveVoiceTranscriptionAvailability(
   }
   return authMethod === "chatgpt" || authMethod === "chatgptAuthTokens";
 }
-
-// Walks arbitrary JSON output from `<provider> auth status` looking for a
-// subscription/plan identifier. Used as a best-effort first pass; the SDK
-// probe below is the reliable source when available.
 
 const SUBSCRIPTION_TYPE_KEYS = [
   "subscriptionType",
@@ -550,13 +524,6 @@ function extractCodexAccountTypeFromOutput(
   }
   return undefined;
 }
-
-// Spawns a lightweight Claude Agent SDK session and reads the
-// initialization result. The prompt is a never-yielding AsyncIterable so
-// no user message reaches the Anthropic API — we get account metadata
-// (including subscription type) from local IPC, then abort the
-// subprocess. Used as a fallback when `claude auth status` output
-// doesn't include subscription info.
 
 const CAPABILITIES_PROBE_TIMEOUT_MS = 8_000;
 const CLAUDE_SUBSCRIPTION_CACHE_TTL_MS = 5 * 60 * 1_000;
@@ -739,9 +706,7 @@ export function parseAuthStatusFromOutput(result: CommandResult): {
     };
   }
   if (result.code === 0) {
-    // Current Codex CLI prints login status as plain text (on stderr), not JSON.
-    // Only explicit login methods establish voice capability; unknown successful
-    // output remains authenticated without advertising ChatGPT-only dictation.
+    // Current Codex CLI prints login status as plain text on stderr, not JSON.
     const voiceTranscriptionAvailable = CODEX_CHATGPT_LOGIN.test(lowerOutput)
       ? true
       : CODEX_API_KEY_LOGIN.test(lowerOutput)
@@ -764,13 +729,6 @@ export function parseAuthStatusFromOutput(result: CommandResult): {
   };
 }
 
-/**
- * Providers that use OpenAI-native authentication via `codex login`.
- * When the configured `model_provider` is one of these, the `codex login
- * status` probe still runs. For any other provider value the auth probe
- * is skipped because authentication is handled externally (e.g. via
- * environment variables like `PORTKEY_API_KEY` or `AZURE_API_KEY`).
- */
 const OPENAI_AUTH_PROVIDERS = new Set(["openai"]);
 
 const collectStreamAsString = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> =>
@@ -817,7 +775,6 @@ const runCodexCommand = (
   executable = "codex",
   env: NodeJS.ProcessEnv = providerCommandEnv(CODEX_PROVIDER),
 ) =>
-  // Account health must not merge project config from the desktop's working directory.
   runProviderCommand(executable, args, { env, cwd: env.CODEX_HOME }).pipe(
     Effect.flatMap((result) =>
       isWindowsShellCommandMissingResult({ code: result.code, stderr: result.stderr })
@@ -1181,9 +1138,6 @@ export const makeCheckCodexProviderStatus = (
   const executable = nonEmptyTrimmed(binaryPath) ?? "codex";
   return Effect.gen(function* () {
     const checkedAt = new Date().toISOString();
-    // Overlay materialization can reject misconfigured account homes (e.g. a
-    // symlinked shadow auth.json); report that as this instance's status instead
-    // of letting a defect take down the whole provider refresh.
     const probeEnvResult = yield* Effect.tryPromise({
       try: () => makeCodexProbeEnv(homePath, shadowHomePath, accountId, environment),
       catch: (cause) => cause,
@@ -1203,7 +1157,6 @@ export const makeCheckCodexProviderStatus = (
     }
     const probeEnv = probeEnvResult.success;
 
-    // Probe 1: `codex --version` — is the CLI reachable?
     const versionProbe = yield* probeProviderCliVersion(
       runCodexCommand(["--version"], executable, probeEnv),
       DEFAULT_TIMEOUT_MS,
@@ -1287,12 +1240,6 @@ export const makeCheckCodexProviderStatus = (
       parsedVersion !== null &&
       compareCodexCliVersions(parsedVersion, MINIMUM_CODEX_AUTO_REVIEW_CLI_VERSION) >= 0;
 
-    // Probe 2: `codex login status` — is the user authenticated?
-    //
-    // Custom model providers (e.g. Portkey, Azure OpenAI proxy) handle
-    // authentication through their own environment variables, so `codex
-    // login status` will report "not logged in" even when the CLI works
-    // fine.  Skip the auth probe entirely for non-OpenAI providers.
     if (yield* hasCustomModelProviderForEnv(probeEnv)) {
       return {
         provider: CODEX_PROVIDER,
@@ -1421,7 +1368,6 @@ export const makeCheckClaudeProviderStatus = (
       options?.isolationRootDir,
     );
 
-    // Probe 1: `claude --version` — is the CLI reachable?
     const versionProbe = yield* probeProviderCliVersion(
       runClaudeCommand(["--version"], executable, claudeEnv),
       CLAUDE_HEALTH_TIMEOUT_MS,
@@ -1479,10 +1425,7 @@ export const makeCheckClaudeProviderStatus = (
     const parsedVersion = parseGenericCliVersion(`${version.stdout}\n${version.stderr}`);
     const supportsAutoRuntimeMode = isClaudeAutoModeCliVersionSupported(parsedVersion);
 
-    // Probe 2: `claude auth status` — is the user authenticated? The command can
-    // redeem a single-use rotating OAuth refresh token, so it is serialized with
-    // every other `claude auth status` invocation in this process (credential
-    // keepalive, concurrent health probes) via the shared lock.
+    // claude auth status can redeem a single-use rotating OAuth refresh token, so it is serialized via the shared lock.
     const runAuthStatusProbe = Effect.acquireUseRelease(
       Effect.promise(() => acquireClaudeAuthStatusLock()),
       () =>
@@ -1534,10 +1477,7 @@ export const makeCheckClaudeProviderStatus = (
     const credentialSummary = readClaudeCliCredentialsSummary(
       credentialsHome ? { env: claudeEnv, homeDir: credentialsHome } : { env: claudeEnv },
     );
-    // A structured `loggedIn:false` with a clean exit and no local credential
-    // record to rescue it (macOS keeps OAuth in the Keychain, not on disk) is
-    // the signature of a lost refresh-token rotation race with a concurrent
-    // `claude auth status` invocation. Re-probe once after the rotation settles.
+    // Logged-out JSON with a clean exit and no on-disk credential (macOS Keychain) signals a lost refresh-token rotation race; re-probe once.
     if (
       !credentialSummary.usable &&
       isStructuredClaudeAuthFalseNegativeCandidate(authOutput, parsed)
@@ -1561,20 +1501,13 @@ export const makeCheckClaudeProviderStatus = (
       credentialSummary.usable && structuredFalseNegative && resolveSubscriptionType
         ? yield* resolveSubscriptionType
         : undefined;
-    // Claude 2.1.x can report `loggedIn:false` from `auth status` while a live
-    // SDK init still reads account metadata. Token strings alone are not enough:
-    // require the SDK probe before treating the credential file as authenticated.
+    // Claude 2.1.x can report loggedIn:false while a live SDK init still reads account metadata, so require the SDK probe.
     const effectiveParsed: ReturnType<typeof parseClaudeAuthStatusFromOutput> =
       credentialProbeSubscriptionType !== undefined
         ? { status: "ready", authStatus: "authenticated" }
         : parsed;
     const useCredentialMetadata = credentialProbeSubscriptionType !== undefined;
 
-    // Determine subscription type from multiple sources (cheapest first):
-    // 1. JSON output of `claude auth status` (may or may not contain it)
-    // 2. Cached SDK probe (spawns a Claude process on miss, reads
-    //    `initializationResult()` for account metadata, then aborts
-    //    immediately — no API tokens are consumed)
     let subscriptionType =
       extractSubscriptionTypeFromOutput(authOutput) ??
       credentialProbeSubscriptionType ??
@@ -1693,8 +1626,6 @@ export const makeCheckGrokProviderStatus = (
     const version = versionProbe.result;
     const parsedVersion = parseGenericCliVersion(`${version.stdout}\n${version.stderr}`);
     const hasApiKey = hasGrokApiKeyEnv(probeEnv);
-    // Sessions authenticate with the API key when one is set, otherwise with the
-    // cached `grok login` session (ACP `cached_token`), so report the same source.
     const hasCachedLogin =
       !hasApiKey &&
       (yield* Effect.promise(() => readCachedLogin(probeEnv, paths?.homeDir))) !== null;
@@ -2248,9 +2179,6 @@ export const checkAntigravityProviderStatus = (
         message: "Antigravity CLI is installed, authenticated, and returned available models.",
       } satisfies ServerProviderStatus;
     }
-    // `agy models` prints a plain "Please sign in" error when logged out: read it as a
-    // definitive unauthenticated answer instead of unknown, so the composer fallback and
-    // the send path do not treat a signed-out provider as usable.
     const probeOutput =
       Result.isSuccess(models) && Option.isSome(models.success)
         ? `${models.success.value.stdout}
@@ -2648,9 +2576,6 @@ export function providerStatusesEqual(
 
 function isTransientProviderCommandTimeout(status: ServerProviderStatus): boolean {
   const message = status.message ?? "";
-  // Most providers use the shared detail string, but Pi's advisory probe has
-  // a provider-specific explanation. Keep a slow CLI probe from replacing an
-  // already usable status just because its wording differs.
   const describesTimeout =
     message.includes(PROVIDER_COMMAND_TIMEOUT_DETAIL) || /\btimed out\b/i.test(message);
   return status.status !== "ready" && status.authStatus === "unknown" && describesTimeout;
@@ -2682,10 +2607,6 @@ export function stabilizeProviderStatusesAgainstTransientTimeouts(
       return status;
     }
 
-    // A single slow CLI probe should not make an already usable provider look broken.
-    // The previous update advisory is network-backed evidence, though, so it must
-    // not survive a probe that could not confirm the installed version.
-    // Keep the account label tied to a confirmed login as well.
     const stabilizedStatus = {
       ...withoutProviderAccountIdentity(previous),
       checkedAt: status.checkedAt,
@@ -2835,7 +2756,6 @@ function mergeProviderStatusUpdates(
   return orderProviderStatuses([...statusByInstance.values()]);
 }
 
-// Keeps local CLI version/status visible while removing network-backed update metadata.
 function makeSuppressedProviderVersionAdvisory(
   status: ServerProviderStatus,
   currentVersion?: string | null,
@@ -2858,8 +2778,6 @@ function suppressProviderVersionAdvisory(status: ServerProviderStatus): ServerPr
   };
 }
 
-// Disabled providers are a settings overlay, not a probe result. Keep the raw
-// cached/probed status intact so re-enabling a provider can reuse it immediately.
 export function projectProviderStatusesForSettings(
   statuses: ReadonlyArray<ServerProviderStatus>,
   settings: ServerSettings,
@@ -2992,10 +2910,7 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       const refreshScope = yield* Scope.make("parallel");
       yield* Effect.addFinalizer(() => Scope.close(refreshScope, Exit.void));
 
-      // Provider health is part of the server layer graph, which is acquired
-      // before Server.start can run. Initialize settings here so waiting for
-      // readiness below cannot deadlock layer acquisition. The start effect is
-      // idempotent, so the server lifecycle can still call it explicitly.
+      // Provider health is built during layer acquisition, before Server.start; start settings here so waiting for readiness cannot deadlock.
       yield* serverSettings.start;
 
       const cachePathForProviderTarget = (input: {
@@ -3044,8 +2959,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         new Map(),
       );
       const refreshFiberRef = yield* Ref.make<Fiber.Fiber<ProviderStatuses, never> | null>(null);
-      // Serializes claiming and clearing the shared refresh fiber, so two callers
-      // cannot both fork one and a finished fiber cannot clear its successor.
       const refreshFiberLock = yield* Semaphore.make(1);
       const refreshNeedsFollowUpRef = yield* Ref.make(false);
       const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
@@ -3346,8 +3259,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         const binaryPath = readInstanceConfigString(instance, "binaryPath");
         switch (instance.driver) {
           case "codex": {
-            // Launches derive their Codex homes and seeded account discriminator
-            // from these start options, so probe the same isolated account.
             const codexOptions = providerStartOptionsFromInstance(instance)?.codex;
             return checkProviderInstanceWhenEnabled(
               instance,
@@ -3531,22 +3442,14 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         let revisionRetries = 0;
         while (true) {
           const refreshRevision = (yield* serverSettings.getSnapshot).revision;
-          // Drop the cached Claude subscription probe so switching accounts (login
-          // / logout / add account outside the app) is reflected on the next
-          // refresh instead of being pinned to the old account for up to 5 minutes.
+          // Drop the cached Claude subscription probe so account switches show on the next refresh, not after up to 5 minutes.
           yield* Ref.set(claudeSubscriptionCacheRef, new Map());
           const loadedStatuses = yield* loadProviderStatuses;
           if ((yield* serverSettings.getSnapshot).revision !== refreshRevision) {
-            // A caller that joined this refresh expects the settings mutation it
-            // just made to be reflected. Retry in the same shared fiber so an
-            // enable cannot resolve with the stale pre-mutation probe.
             if (revisionRetries < MAX_REFRESH_REVISION_RETRIES) {
               revisionRetries += 1;
               continue;
             }
-            // Keep the joined refresh bounded, but queue one final cycle so a
-            // second settings mutation cannot leave the newest provider state
-            // waiting for an unrelated future refresh.
             yield* Ref.set(refreshNeedsFollowUpRef, true);
             const currentStatuses = yield* Ref.get(statusesRef);
             return yield* projectStatusesForCurrentSettings(currentStatuses);
@@ -3572,11 +3475,7 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         }
       });
 
-      // Keep a single refresh in flight so repeated config reads do not spawn
-      // overlapping CLI probes while the cache already gives us a usable answer.
       function ensureRefreshFiber(): Effect.Effect<Fiber.Fiber<ProviderStatuses, never>> {
-        // The scope owns the probe as soon as it forks. Register it even if
-        // this particular caller is interrupted before it can join.
         return Effect.gen(function* () {
           const inFlight = yield* Ref.get(refreshFiberRef);
           if (inFlight) {
@@ -3595,15 +3494,11 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
             if (Exit.isSuccess(refreshExit)) {
               return refreshExit.value;
             }
-            // Keep the current in-memory snapshot as the source of truth if a
-            // foreground refresh fails after startup.
             const rawStatuses = yield* Ref.get(statusesRef);
             return yield* projectStatusesForCurrentSettings(rawStatuses);
           }).pipe(
             Effect.ensuring(
               Effect.gen(function* () {
-                // Waits for the claim that forked this fiber to install it, then
-                // clears the slot only if it still holds this fiber.
                 yield* Effect.withFiber((self) =>
                   refreshFiberLock.withPermits(1)(
                     Ref.update(refreshFiberRef, (current) => (current === self ? null : current)),
@@ -3612,9 +3507,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
                 if (!(yield* Ref.getAndSet(refreshNeedsFollowUpRef, false))) {
                   return;
                 }
-                // The bounded follow-up was dirtied too. Debounce one more
-                // shared refresh so a sustained settings burst cannot keep the
-                // current callers stuck or spin CLI probes without a pause.
                 yield* Effect.sleep(Duration.millis(REFRESH_REVISION_RESCHEDULE_DELAY_MS)).pipe(
                   Effect.andThen(ensureRefreshFiber().pipe(Effect.asVoid)),
                   Effect.forkIn(refreshScope),
@@ -3629,8 +3521,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         }).pipe(Effect.uninterruptible, refreshFiberLock.withPermits(1));
       }
 
-      // New-chat defaults change with every composer pick and never affect
-      // providers, so they must not start CLI probes.
       yield* withoutNewThreadDefaultsOnlyChanges(
         serverSettings.streamChanges,
         yield* serverSettings.getSettings.pipe(Effect.catch(() => Effect.succeed(null))),
@@ -3638,9 +3528,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         Stream.runForEach((settings) =>
           Effect.gen(function* () {
             yield* publishProjectedStatusesForSettings(settings).pipe(Effect.asVoid);
-            // If this settings change lands during a CLI probe, make the shared
-            // refresh fiber run (or schedule) one more pass after the current
-            // snapshot so the change cannot be hidden by the in-flight result.
             if (yield* Ref.get(refreshFiberRef)) {
               yield* Ref.set(refreshNeedsFollowUpRef, true);
             }
@@ -3923,8 +3810,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       });
 
       return {
-        // Mirror upstream's behavior here: reads consume the latest stable
-        // snapshot, while refreshes happen explicitly or from provider streams.
         getStatuses: Ref.get(statusesRef).pipe(Effect.flatMap(projectStatusesForCurrentSettings)),
         refresh,
         updateProvider,

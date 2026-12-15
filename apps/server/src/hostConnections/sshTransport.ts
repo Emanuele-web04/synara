@@ -92,7 +92,6 @@ export async function listSshAliases(): Promise<readonly string[]> {
   return [...aliases];
 }
 
-/** Run a local or remote OpenSSH command and collect bounded output. Never forwards stderr. */
 export function collectSsh(
   alias: string,
   args: readonly string[],
@@ -130,7 +129,6 @@ export function collectSsh(
   });
 }
 
-/** `ssh -G` evaluates the user's whole configuration without connecting. */
 async function resolveSshHost(alias: string, signal: AbortSignal): Promise<SshHostEntry> {
   const result = await collectSsh(alias, ["-G"], undefined, { signal, timeoutMs: 3_000 }).catch(
     () => undefined,

@@ -1,8 +1,3 @@
-// API list prices per model, to estimate what Synara usage would cost
-// for providers that report no cost of their own (Codex). Rates come from
-// LiteLLM's public model price table; it is downloaded
-// at most once a day and kept in the state folder so prices still load offline.
-
 import fs from "node:fs/promises";
 import nodePath from "node:path";
 
@@ -15,7 +10,6 @@ import { type TranscriptUsageRecord, transcriptPromptTokens } from "./transcript
 export const LITELLM_PRICES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
 const REFRESH_AFTER_MS = 24 * 60 * 60 * 1000;
-// After a failed download, wait before trying again instead of on every request.
 const RETRY_AFTER_MS = 15 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
@@ -25,14 +19,12 @@ export interface Rates {
   readonly input: number;
   readonly output: number;
   readonly cacheRead: number;
-  /** 5-minute cache writes, the default lifetime. */
   readonly cacheWrite: number;
   readonly cacheWrite1h: number;
 }
 
 export interface ModelRate extends Rates {
   readonly tiers: ReadonlyArray<{ readonly aboveTokens: number; readonly rates: Rates }>;
-  /** Multiple of the rates billed in fast mode; 1 when the model has none. */
   readonly fastMultiplier: number;
 }
 
@@ -72,7 +64,6 @@ function readRates(
   return {
     input,
     output,
-    // Cached input without its own price is priced as plain input, not as free.
     cacheRead: field("cache_read_input_token_cost") ?? base?.cacheRead ?? input,
     cacheWrite,
     // Anthropic bills 1-hour cache writes at twice the input rate.
@@ -110,12 +101,6 @@ function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
 }
 
-/**
- * The LiteLLM document as a rate table. Keys are lowercased; a bare model name
- * (`gpt-5` for `openai/gpt-5`) is added only when no entry already uses it and
- * every qualified entry agrees on its price. A model without both an input and
- * an output price is left out: half a price would quietly under-report.
- */
 export function parseRateTable(document: unknown): RateTable {
   const table = new Map<string, ModelRate>();
   if (typeof document !== "object" || document === null) return table;
@@ -137,8 +122,6 @@ export function parseRateTable(document: unknown): RateTable {
   return table;
 }
 
-// Never priced: locally generated messages, and bare family names that could
-// be any generation.
 const UNPRICEABLE = new Set(["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"]);
 
 export function lookupRate(table: RateTable, model: string): ModelRate | null {
@@ -146,9 +129,7 @@ export function lookupRate(table: RateTable, model: string): ModelRate | null {
   const bracket = key.indexOf("[");
   if (bracket !== -1) key = key.slice(0, bracket);
   if (!key || UNPRICEABLE.has(bareName(key))) return null;
-  // A dated snapshot (`…-20260101`) falls back to the undated name. A Gemini model
-  // that resellers list at different prices has no bare name; it takes the price of
-  // Google's own API (LiteLLM's `gemini/` entries).
+  // A dated snapshot falls back to the undated name; a Gemini model priced differently by resellers uses Google's own gemini/ entry.
   const undated = key.replace(/-\d{8}$/u, "");
   return (
     table.get(key) ??
@@ -166,7 +147,6 @@ function ratesForPrompt(rate: ModelRate, prompt: number | null): Rates {
   return rates;
 }
 
-/** Aggregated tokens can use a tier only when every request has the same known prompt size. */
 export function priceTokens(
   table: RateTable,
   model: string,
@@ -184,11 +164,6 @@ export function priceTokens(
   );
 }
 
-/**
- * One response from a session file: the file's own cost when it has one, else
- * its tokens at the model's rates, with the long-prompt tier, 1-hour cache
- * writes and fast mode priced at their own rates. Null when the model has no price.
- */
 export function priceTranscriptUsage(
   table: RateTable,
   usage: TranscriptUsageRecord,
@@ -262,9 +237,7 @@ export function makeUsagePricingSource(options: {
       if (table.size < MIN_PRICED_MODELS) return;
       current = { table, status: "cached", fetchedAt: stored.fetchedAt };
       currentFetchedMs = Date.parse(stored.fetchedAt) || 0;
-    } catch {
-      // No saved prices yet.
-    }
+    } catch {}
   };
 
   const refresh = async (): Promise<PriceTable> => {
@@ -290,7 +263,6 @@ export function makeUsagePricingSource(options: {
             }),
           ),
         )
-        // Not saving only means downloading again after a restart.
         .catch(() => undefined);
     } catch {
       if (current) current = { ...current, status: "cached" };
@@ -306,8 +278,6 @@ export function makeUsagePricingSource(options: {
   };
 
   return {
-    // Old prices are returned at once while newer ones download, so a request
-    // waits on the network only when no prices were ever saved.
     load: async () => {
       if (!storedRead) await readStored();
       if (current) {

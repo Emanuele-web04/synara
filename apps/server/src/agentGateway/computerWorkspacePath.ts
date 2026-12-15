@@ -2,7 +2,6 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, sep } from "node:path";
 import { ToolInputError } from "./toolInput.ts";
 
-/** Return only a canonical path contained by the already-canonical workspace. */
 export async function boundedWorkspacePath(
   raw: unknown,
   workspaceRoot: string,

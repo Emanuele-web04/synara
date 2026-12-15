@@ -21,8 +21,7 @@ export const makeEditorDiscovery = Effect.gen(function* () {
 
   function retire(error: Error) {
     if (worker && !failure) {
-      // A worker in a native filesystem call can remain alive after terminate().
-      // Keep its slot until exit so retries cannot accumulate blocked threads.
+      // A worker in a native filesystem call can outlive terminate(); keep its slot until exit so retries cannot pile up blocked threads.
       failure = error;
       void worker.terminate();
       worker.unref();

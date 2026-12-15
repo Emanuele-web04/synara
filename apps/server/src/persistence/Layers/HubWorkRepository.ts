@@ -97,8 +97,6 @@ export const makeHubWorkRepository = Effect.gen(function* () {
       sql
         .withTransaction(
           Effect.gen(function* () {
-            // A request id freezes its source scope and task set; extending the
-            // plan requires a new request id, including after a restart.
             const [request] = yield* sql<{
               readonly scopeKey: string;
               readonly fingerprint: string;
@@ -134,15 +132,12 @@ export const makeHubWorkRepository = Effect.gen(function* () {
                 );
               }
             }
-            // Already frozen under this scope: keep the first decision instead of
-            // forking a second worker for the same task.
             const records = input.records.filter((record) => !frozen.has(record.id));
             let taskIndex = existing.reduce(
               (highest, record) => Math.max(highest, record.taskIndex),
               -1,
             );
             for (const record of records) {
-              // Only the transaction can allocate an append position safely.
               const stored = { ...record, taskIndex: ++taskIndex };
               yield* sql`
                 INSERT INTO project_agent_work_items

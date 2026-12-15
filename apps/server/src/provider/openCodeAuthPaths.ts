@@ -1,7 +1,4 @@
-// Candidate auth.json locations for OpenCode-compatible CLIs.
-// Official OpenCode stores auth at xdgData/opencode — `XDG_DATA_HOME` or `~/.local/share` —
-// on every OS, including Windows and macOS. Some Windows tools still write %APPDATA% or
-// %LOCALAPPDATA%; those stay fallbacks so we do not miss a login, but they are never first.
+// Official OpenCode stores auth under XDG data (or ~/.local/share) on every OS; %APPDATA% paths are fallbacks, never first.
 
 import { readFile } from "node:fs/promises";
 import nodePath from "node:path";

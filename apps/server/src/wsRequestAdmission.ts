@@ -28,10 +28,6 @@ export interface WsRequestLease {
   readonly acquiredAtMs: number;
 }
 
-/**
- * Capacity rejections are logged at most once per client and class in this
- * interval, so a saturated lane names what holds it without flooding the log.
- */
 export const WS_REQUEST_REJECTION_LOG_INTERVAL_MS = 10_000;
 
 interface RejectionLogState {
@@ -41,7 +37,6 @@ interface RejectionLogState {
 
 interface AdmissionLedger {
   readonly clients: ReadonlyMap<number, ReadonlyMap<string, WsRequestLease>>;
-  /** Keyed by `${clientId}:${requestClass}`; dropped when the client drains. */
   readonly rejectionLogs: ReadonlyMap<string, RejectionLogState>;
   readonly admittedTotal: number;
   readonly releasedTotal: number;
@@ -93,7 +88,6 @@ export const makeWsRequestAdmission = Effect.gen(function* () {
               ] as const;
             }
             rejectionLogs.set(logKey, { loggedAtMs: nowMs, suppressed: 0 });
-            // Method names and hold times only; request payloads never reach the log.
             const logged = Effect.logWarning("WebSocket request rejected: class capacity in use", {
               clientId,
               method,
@@ -187,9 +181,7 @@ export const wsRequestAdmissionMiddlewareLayer = Layer.effect(
     const admission = yield* makeWsRequestAdmission;
     const connectionSessions = yield* WsConnectionSessions;
     return ((effect, options) => {
-      // Handler fibers descend from the RPC server fiber (forked at layer build),
-      // not from the connection's HTTP upgrade fiber, so connection-scoped
-      // services must be re-provided here from the connection-session registry.
+      // Handler fibers descend from the RPC server fiber, not the upgrade fiber, so connection services are re-provided from the registry.
       const session = connectionSessions.lookup(
         Headers.get(options.headers, WS_CONNECTION_SESSION_HEADER),
       );

@@ -1,12 +1,3 @@
-/**
- * FakeDeviceBackend - deterministic in-memory DeviceBackend for tests.
- *
- * Every observable effect is recorded and every clock is injectable, so manager
- * lifecycle tests, tool tests, and frame-transport tests can run identically on
- * any platform without Xcode, a simulator, or the native helper.
- *
- * @module device/FakeDeviceBackend
- */
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 
@@ -108,18 +99,13 @@ const DEFAULT_DEVICES: readonly FakeDeviceSeed[] = [
   { udid: "FAKE-0004", name: "iPhone Air", runtime: "iOS 26.0", state: "shutdown" },
 ];
 
-// A 1x1 transparent PNG; small enough to inline and valid enough that anything
-// decoding the bytes in a test gets a real image.
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-/** Far enough below the 852pt screen to need several swipes to reach. */
 const FAKE_DEEP_ROW_START_Y = 2_400;
 
-/** The list's end: past this the deep row stops moving, however hard you swipe. */
 const FAKE_MAX_SCROLL_OFFSET = 2_000;
 
-/** Rows further down than this are not rendered yet, as UIKit virtualizes them. */
 const FAKE_VIRTUALIZATION_HORIZON = 1_600;
 
 export class FakeDeviceBackend implements DeviceBackend {
@@ -130,7 +116,6 @@ export class FakeDeviceBackend implements DeviceBackend {
   disposed = false;
 
   private availabilityValue: DeviceAvailability;
-  /** How far the fake list has been scrolled, in device points. */
   private scrollOffset = 0;
   private readonly now: () => number;
   private readonly devices = new Map<string, DeviceDescriptor>();
@@ -175,17 +160,11 @@ export class FakeDeviceBackend implements DeviceBackend {
     this.failures.set(kind, error);
   }
 
-  /** Mark a device booted without going through Synara, as Simulator.app would. */
   bootExternally(udid: string): void {
     const device = this.requireDevice(udid);
     this.devices.set(udid, { ...device, state: "booted", bootSource: "user" });
   }
 
-  /**
-   * Stop a device behind Synara's back, as `simctl shutdown` from a shell or a
-   * crashed runtime would. The manager gets no notification, which is exactly
-   * the case that used to leave a phantom holding a slot in the boot cap.
-   */
   shutdownExternally(udid: string): void {
     const device = this.requireDevice(udid);
     this.devices.set(udid, { ...device, state: "shutdown", bootSource: "user" });
@@ -196,7 +175,6 @@ export class FakeDeviceBackend implements DeviceBackend {
     return this.listeners.has(udid);
   }
 
-  /** Push one frame to whoever is attached; no-op when nobody is listening. */
   emitFrame(
     udid: string,
     frame: Partial<Omit<DeviceStreamFrame, "data">> & { readonly data?: Uint8Array } = {},
@@ -303,9 +281,6 @@ export class FakeDeviceBackend implements DeviceBackend {
   async swipe(udid: string, gesture: DeviceSwipeGesture): Promise<void> {
     this.record({ kind: "swipe", udid, gesture });
     this.requireBooted(udid);
-    // Content follows the finger, so an upward swipe pulls lower rows up.
-    // Clamped at the list's end, which is what makes an unreachable target
-    // stop moving instead of scrolling forever.
     const delta = gesture.toY - gesture.fromY;
     this.scrollOffset = Math.max(0, Math.min(FAKE_MAX_SCROLL_OFFSET, this.scrollOffset - delta));
   }
@@ -372,8 +347,6 @@ export class FakeDeviceBackend implements DeviceBackend {
     this.record({ kind: "screenshot", udid });
     const device = this.requireBooted(udid);
     return {
-      // Mirrors the real backend: a saved shot reports where it landed, and it
-      // lands beside the recordings rather than anywhere else.
       ...(options.save === true ? { path: path.join(tmpdir(), `simulator-${udid}.png`) } : {}),
       udid,
       name: `${device.name}.png`,
@@ -463,7 +436,6 @@ export class FakeDeviceBackend implements DeviceBackend {
             placeholder: "you@example.com",
             children: [],
           },
-          // Present only while animating, changing every read like a spinner.
           ...(animationFrame > 0
             ? [
                 {
@@ -477,8 +449,6 @@ export class FakeDeviceBackend implements DeviceBackend {
                 },
               ]
             : []),
-          // A switch row: its frame centre is dead space, so only the
-          // activation point toggles it. Mirrors real UIKit settings rows.
           {
             role: "CheckBox",
             subrole: "Switch",
@@ -488,9 +458,6 @@ export class FakeDeviceBackend implements DeviceBackend {
             activationPoint: { x: 340, y: 222 },
             children: [],
           },
-          // Virtualized, like a real UIKit list: absent from the tree until
-          // scrolling brings it near, then rising with each further swipe.
-          // This is the shape that broke the first scroll implementation.
           ...(this.deepRowY() <= FAKE_VIRTUALIZATION_HORIZON
             ? [
                 {
@@ -513,19 +480,10 @@ export class FakeDeviceBackend implements DeviceBackend {
     return this.attachedGeometry.has(udid) ? DEFAULT_FAKE_GEOMETRY : null;
   }
 
-  /**
-   * Fail exactly the next attach. Models the real early-boot window where a
-   * device reports booted before it publishes a display, and the retry that
-   * follows it succeeds.
-   */
   failNextStream(message: string): void {
     this.nextStreamFailure = message;
   }
 
-  /**
-   * Fail every attach until cleared. Models a device that boots but never
-   * publishes a display, which is what the attach deadline exists for.
-   */
   failEveryStream(message: string): void {
     this.persistentStreamFailure = message;
   }
@@ -559,7 +517,6 @@ export class FakeDeviceBackend implements DeviceBackend {
     };
   }
 
-  /** End a device's stream the way a helper crash does: no detach, frames just stop. */
   interruptStream(udid: string, reason = "device helper exited (code=null, signal=SIGKILL)"): void {
     this.listeners.delete(udid);
     for (const listener of this.interruptionListeners) listener(udid, reason);
@@ -571,7 +528,6 @@ export class FakeDeviceBackend implements DeviceBackend {
     this.listeners.delete(udid);
   }
 
-  /** Optional test hook for backends that support in-place keyframe requests. */
   requestKeyframe?: (udid: string) => Promise<void>;
 
   async dispose(): Promise<void> {

@@ -5,7 +5,6 @@ import { desktopFlavorFromBundleId } from "@synara/shared/betaFeatures";
 
 export const REMOTE_IMPORT_SUSPENSION_FILE = "remote-suspended-after-import.json";
 
-/** TLS/owner-pairing component and packaged Electron gates passed; release qualification is separate. */
 const REMOTE_V2_QUALIFIED = true;
 
 export function remoteConnectionsUnavailableReason(stateDir?: string): string | undefined {
@@ -32,7 +31,6 @@ export function remoteConnectionsUnavailableReason(stateDir?: string): string | 
   return undefined;
 }
 
-// Keep existing non-Stable reporting behavior while applying the Stable rollout policy.
 export function accountLiveActivityEnabled(stateDir?: string): boolean {
   const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
   return flavor !== "production" || remoteConnectionsUnavailableReason(stateDir) === undefined;

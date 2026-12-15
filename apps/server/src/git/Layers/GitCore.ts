@@ -70,18 +70,12 @@ import {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
-// Writes can scale with repository size and network speed. Bound captured logs,
-// not the operation; caller interruption still closes the owned process scope.
 const GIT_MUTATION_OPTIONS = { timeoutMs: null, outputMode: "truncate" } as const;
-// Successful upstream refreshes stay warm for 15s. Failures used to use
-// Duration.zero, which re-ran `git fetch` on every git.status and created a
-// permanent fetch storm for unreachable remotes (#515). Cache failures too,
-// with a longer TTL so a dead remote settles into occasional retries.
+// Failures used to use Duration.zero, re-running `git fetch` on every git.status and causing a fetch storm for unreachable remotes (#515).
 const STATUS_UPSTREAM_REFRESH_INTERVAL = Duration.seconds(15);
 const STATUS_UPSTREAM_REFRESH_FAILURE_INTERVAL = Duration.seconds(30);
 const STATUS_UPSTREAM_REFRESH_FAILURE_INTERVAL_MAX = Duration.seconds(300);
-// 5s was below realistic authenticated-fetch cost on Windows (credential helper
-// latency). Align with the success refresh interval.
+// 5s was below realistic authenticated-fetch cost on Windows (credential helper latency); aligned with the success refresh interval.
 const STATUS_UPSTREAM_REFRESH_TIMEOUT = Duration.seconds(15);
 const STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY = 2_048;
 type StatusUpstreamRefreshResult = "refreshed" | "failed" | "skipped" | "missing-remote";
@@ -99,7 +93,6 @@ function statusUpstreamRefreshBackoffMapKey(key: StatusUpstreamRefreshCacheKeyFi
   return `${key.cwd}\u0000${key.upstreamRef}\u0000${key.remoteName}\u0000${key.upstreamBranch}`;
 }
 
-/** Failure state is scoped and bounded like the upstream refresh cache itself. */
 export function makeStatusUpstreamRefreshCacheTimeToLive() {
   const consecutiveFailures = new Map<string, number>();
   return {
@@ -117,7 +110,6 @@ export function makeStatusUpstreamRefreshCacheTimeToLive() {
         return STATUS_UPSTREAM_REFRESH_INTERVAL;
       }
       const failures = consecutiveFailures.get(mapKey) ?? 0;
-      // Refresh insertion order so active repositories retain their backoff.
       consecutiveFailures.delete(mapKey);
       consecutiveFailures.set(mapKey, Math.min(failures + 1, 5));
       if (consecutiveFailures.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
@@ -157,9 +149,6 @@ const MOVE_AWARE_WORKING_TREE_STATUS_TIMEOUT_MS = 15_000;
 const AUTO_DETACHED_WORKTREE_DIRNAME = "synara";
 const WORKTREE_OWNERSHIP_MARKER = "synara-agent-gateway-owner.json";
 const WORKTREE_TRANSFER_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
-// Copying a checkout's changes into a new worktree walks every file in it, so it
-// scales with checkout size and disk speed (an external drive can take minutes).
-// Bound the captured patch, not the time; caller interruption still kills Git.
 const WORKTREE_TRANSFER_READ_OPTIONS = {
   timeoutMs: null,
   maxOutputBytes: WORKTREE_TRANSFER_MAX_OUTPUT_BYTES,
@@ -180,7 +169,6 @@ const NON_REPOSITORY_STATUS_DETAILS = Object.freeze({
 });
 
 type TraceTailState = {
-  /** Bytes of the trace file already consumed; the next read starts here. */
   processedBytes: number;
   /** Trailing bytes after the last newline, kept raw so a multibyte character split across reads survives. */
   remainder: Uint8Array;
@@ -227,12 +215,6 @@ function hasNodeErrorCode(cause: unknown, code: string): boolean {
 const isVanishedPathError = (cause: unknown) =>
   hasNodeErrorCode(cause, "ENOENT") || hasNodeErrorCode(cause, "ENOTDIR");
 
-/**
- * Line count Git's `diff --no-index --numstat /dev/null <path>` reports for an
- * untracked path, read in fixed-size chunks so a large file is never held whole.
- * Returns "binary" where Git prints `-\t-` and null when the path vanished.
- * A symbolic link counts its target string, as Git diffs links without following them.
- */
 async function readUntrackedNumstatLines(absolutePath: string): Promise<number | "binary" | null> {
   const stat = await nodeFs.lstat(absolutePath).catch((cause: unknown) => {
     if (isVanishedPathError(cause)) return null;
@@ -249,7 +231,6 @@ async function readUntrackedNumstatLines(absolutePath: string): Promise<number |
     return target === null ? null : countTextFileLines(new Uint8Array(target));
   }
   if (!stat.isFile()) {
-    // Git cannot diff a directory (e.g. an untracked nested repository) against /dev/null.
     throw new Error(`Could not access '${absolutePath}': not a regular file`);
   }
   if (stat.size > GIT_BIG_FILE_THRESHOLD_BYTES) return "binary";
@@ -286,13 +267,11 @@ async function readUntrackedNumstatLines(absolutePath: string): Promise<number |
   }
 }
 
-/** One `diff --no-index --numstat -z` record, byte-for-byte as Git prints it. */
 function formatUntrackedNumstatRecord(filePath: string, lines: number | "binary"): string {
   const counts = lines === "binary" ? "-\t-" : `${lines}\t0`;
   return `${counts}\t\0/dev/null\0${filePath}\0`;
 }
 
-/** Returns the longest UTF-8 prefix that fits without splitting a code point. */
 function truncateUtf8Prefix(value: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
   const encoded = Buffer.from(value, "utf8");
@@ -510,9 +489,7 @@ function createGitCommandError(
 }
 
 function isSuccessfulNoIndexDiff(result: ExecuteGitResult): boolean {
-  // `--no-index` uses code 1 both for a normal difference and for some read errors.
-  // A produced diff record distinguishes the normal case. Stderr is not decisive because
-  // Git may emit advisory warnings (for example, line-ending conversion) alongside it.
+  // `--no-index` exits 1 for a normal difference and for some read errors; stderr is not decisive since Git may emit advisory warnings.
   return result.code === 0 || (result.code === 1 && result.stdout.length > 0);
 }
 
@@ -675,9 +652,7 @@ const createTrace2Monitor = Effect.fn(function* (
     });
 
   const deltaMutex = yield* Semaphore.make(1);
-  // Tail the file from the last consumed byte instead of re-reading it whole
-  // on every watch event: the trace only grows while git and its hooks run, so
-  // whole-file reads made the tail quadratic in the trace size.
+  // Tail from the last consumed byte: whole-file reads on every watch event made the tail quadratic in trace size.
   const readTraceDelta = deltaMutex.withPermit(
     Effect.gen(function* () {
       const { processedBytes } = yield* Ref.get(traceTailState);
@@ -827,8 +802,6 @@ export const collectGitOutput = Effect.fn(function* <E>(
           });
         }
       }
-      // Once the retained UTF-8 prefix is complete, keep draining the pipe so
-      // the child can exit promptly, but skip decoding when no listener needs it.
       if (outputMode === "truncate" && retainedPrefixComplete && !onLine) {
         return;
       }
@@ -849,7 +822,6 @@ export const collectGitOutput = Effect.fn(function* <E>(
   return { text, truncated };
 });
 
-// Keep binary Git output out of UTF-8 logs and stop the process at the disk budget.
 const spoolGitOutput = (
   input: Pick<ExecuteGitInput, "operation" | "cwd" | "args">,
   stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
@@ -882,8 +854,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const buildGeneratedDetachedWorktreePath = () =>
       Effect.gen(function* () {
-        // Keep auto-generated detached worktrees short and opaque so the
-        // filesystem path stays stable-looking regardless of the source ref.
         for (let attempt = 0; attempt < 8; attempt += 1) {
           const shortId = randomUUID().replace(/-/g, "").slice(0, 4);
           const candidateParent = path.join(worktreesDir, shortId);
@@ -944,10 +914,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               }),
             )
             .pipe(Effect.mapError(toGitCommandError(commandInput, "failed to spawn.")));
-          // Keep cancellation ownership explicit even though spawn is already
-          // Scope-bound: an RPC interruption closes this Scope and kills the child
-          // before execute settles. The spawner's own finalizer safely handles the
-          // second cleanup attempt.
+          // Spawn is already Scope-bound, but an explicit finalizer kills the child before execute settles; the second cleanup is harmless.
           yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
 
           const [stdoutResult, stderrResult, exitCode] = yield* Effect.all(
@@ -1114,8 +1081,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         Effect.map((result) => result.stdout),
       );
 
-    // Status must enumerate all file metadata for the UI. Stream NUL records
-    // past the diagnostic capture limit; never use this for patches or blobs.
     const runGitNulMetadata = (
       operation: string,
       cwd: string,
@@ -1224,8 +1189,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           );
 
           const tempIndexEnv = { GIT_INDEX_FILE: tempIndexPath };
-          // Stage into a copied index only; this lets Git detect directory refactors
-          // without touching the user's real staging area.
           yield* executeGit(
             "GitCore.statusDetails.moveAwareAddAll",
             cwd,
@@ -1356,12 +1319,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         };
       });
 
-    // `git remote get-url` exits 2 for a remote that is not configured, which is
-    // the only answer that proves a remote is gone. Any other failure proves
-    // nothing, so callers must treat "unknown" as "still there".
-    // "wait" queues for a Git read slot. "skip-when-busy" answers "unknown" while
-    // the slots are busy, which only a background refresh can afford: a caller
-    // that picks a remote from the answer would treat a busy Git as "origin".
+    // `git remote get-url` exits 2 only for an unconfigured remote; any other failure proves nothing, so treat unknown as still there.
     const remotePresence = (
       cwd: string,
       remoteName: string,
@@ -1395,8 +1353,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       upstream: { upstreamRef: string; remoteName: string; upstreamBranch: string },
     ): Effect.Effect<StatusUpstreamRefreshResult, GitCommandError> => {
       const refspec = `+refs/heads/${upstream.upstreamBranch}:refs/remotes/${upstream.upstreamRef}`;
-      // Explicit remote-tracking refs are sufficient for status. FETCH_HEAD
-      // belongs to user fetch workflows that may still be resolving its commit.
+      // Explicit remote-tracking refs suffice for status; FETCH_HEAD belongs to user fetch workflows.
       const args = [
         "fetch",
         "--quiet",
@@ -1434,8 +1391,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY,
       lookup: (cacheKey: StatusUpstreamRefreshCacheKey) =>
         Effect.gen(function* () {
-          // An upstream can still resolve from tracking configuration after its
-          // remote is removed. A gone remote is configuration, not a failure.
           const presence = yield* remotePresence(
             cacheKey.cwd,
             cacheKey.remoteName,
@@ -1466,8 +1421,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             return log.pipe(Effect.as("failed" as const));
           }),
         ),
-      // Keep successful refreshes warm; cache failures with exponential backoff
-      // per upstream so unreachable remotes do not re-fetch on every git.status.
       timeToLive: upstreamRefreshPolicy.timeToLive,
     });
 
@@ -1526,8 +1479,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         },
       ).pipe(Effect.map((result) => result.code === 0));
 
-    // Only a proven absence may read as "no origin": an unanswered probe must
-    // never promote another remote, because callers then target it for fetch.
+    // Only a proven absence may read as "no origin": an unanswered probe must never promote another remote that callers then fetch.
     const originRemoteExists = (cwd: string): Effect.Effect<boolean, GitCommandError> =>
       remotePresence(cwd, "origin", "GitCore.originRemoteExists", "wait").pipe(
         Effect.map((presence) => presence !== "missing"),
@@ -1799,9 +1751,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           untrackedFilesWithoutNumstat.size > 0 &&
           (hasTrackedDeletion || hasUntrackedDirectory);
 
-        // Run branch config, ahead-count, remote metadata, and working-tree diff
-        // stats concurrently instead of serially to minimize git subprocess latency.
-        // Skip remote/PR-base queries when `status()` does not consume them.
         const [
           upstreamBranch,
           configuredPrBaseBranch,
@@ -2021,8 +1970,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               stdoutLineDelimiter: "\0",
               onStdoutLine: (record) =>
                 Effect.sync(() => {
-                  // Headers precede all file records. Rename source paths must
-                  // never be interpreted as headers, even if their names match.
+                  // Headers precede all file records; rename source paths must never be read as headers even if their names match.
                   if (hasWorkingTreeChanges) return;
                   if (record.startsWith("# ")) headers.push(record);
                   else hasWorkingTreeChanges = true;
@@ -2128,9 +2076,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         Effect.map((result) =>
           result.stdout
             .split("\0")
-            // Git lists an untracked nested repository, such as a clone or a linked
-            // worktree, as one `dir/` entry. `git diff` leaves it out and `diff --no-index`
-            // cannot read it, so skip it. Every other entry is still read, and its errors surface.
+            // An untracked nested repository is listed as one `dir/` entry that `git diff` omits and `diff --no-index` cannot read, so skip it.
             .filter((entry) => entry.length > 0 && !entry.endsWith("/")),
         ),
       );
@@ -2151,9 +2097,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       return resolveFiles.pipe(
         Effect.flatMap((untrackedFiles) =>
           Effect.gen(function* () {
-            // Sequential capture is intentional: parallel children would race for the shared
-            // budget and make the retained file prefix nondeterministic. Stop launching work as
-            // soon as the ordered prefix is full.
+            // Sequential capture: parallel children would race for the shared budget and make the retained prefix nondeterministic.
             for (const filePath of untrackedFiles.toSorted()) {
               if (accumulator.truncated) break;
               const separatorBytes = accumulator.bytes > 0 && !accumulator.endsWithNewline ? 1 : 0;
@@ -2163,7 +2107,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 break;
               }
 
-              // Git diff omits untracked files, so synthesize a normal patch for each one.
               const operation = `${operationPrefix}.untrackedPatch`;
               const args = [
                 "diff",
@@ -2208,8 +2151,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       );
     };
 
-    // Keep explicit attributes for the fallback: drivers and forced text override
-    // Git's default NUL sniff. One `check-attr` per argument budget.
     const readDiffAttributes = (
       cwd: string,
       operationPrefix: string,
@@ -2248,11 +2189,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         return attributes;
       });
 
-    // Numstat records for untracked files, equal to `git diff --no-index --numstat -z
-    // -- /dev/null <file>` but computed in-process (one Git process per file cost
-    // ~1 s of CPU per call with 200 untracked files). A file that vanished after
-    // listing has nothing to count and is skipped; any other read failure surfaces
-    // instead of undercounting.
+    // Computed in-process: one Git process per file cost about 1 s of CPU per call with 200 untracked files.
     const readUntrackedNumstats = (
       cwd: string,
       operationPrefix: string,
@@ -2283,8 +2220,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             const records = yield* Effect.forEach(
               untrackedFiles,
               (filePath) => {
-                // Defer configured semantics to Git rather than approximating
-                // every diff driver or size setting in the fast path.
                 if (threshold.code === 0 || diffAttributes.has(filePath)) {
                   const operation = `${operationPrefix}.untrackedNumstat`;
                   const args = [
@@ -2303,8 +2238,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                     Effect.flatMap((result) =>
                       Effect.gen(function* () {
                         if (isSuccessfulNoIndexDiff(result)) return result.stdout;
-                        // Git also exits 1 for unreadable paths. Only a confirmed
-                        // vanished path may be skipped, just like the fast reader.
+                        // Git exits 1 for unreadable paths too; only a confirmed vanished path may be skipped.
                         if (result.code === 1 && result.stdout.length === 0) {
                           const vanished = yield* Effect.promise(() =>
                             nodeFs.lstat(nodePath.join(cwd, filePath)).then(
@@ -2507,9 +2441,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             undefined,
             filePath,
           );
-          // A destination alone hides its rename relationship from Git. Stream
-          // rename metadata so unrelated paths cannot exhaust the capture limit,
-          // then include the old name in the bounded patch.
+          // A destination alone hides its rename from Git; stream rename metadata and include the old name in the bounded patch.
           if (headExists && baseType?.code !== 0 && !untrackedFiles.includes(filePath)) {
             let field = 0;
             let sourcePath = "";
@@ -2584,7 +2516,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         }
 
         const maxBytes = input.maxBytes ?? GIT_READ_FILE_AT_REV_MAX_BYTES;
-        // The index is not a commit: its blob is addressed as `:<path>`.
         const baseRev =
           input.base === "index"
             ? null
@@ -2592,9 +2523,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               ? yield* resolveBranchMergeBase(input.cwd)
               : input.rev?.trim() || "HEAD";
 
-        // `missing` is reserved for a valid revision that lacks the path; a
-        // revision that no longer resolves (a deleted compare branch) is an
-        // error, not an empty base.
+        // missing is reserved for a valid revision lacking the path; a revision that no longer resolves is an error, not an empty base.
         const resolvedRev =
           baseRev === null
             ? "index"
@@ -2702,9 +2631,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const blameLine: GitCoreShape["blameLine"] = (input) =>
       Effect.gen(function* () {
-        // The revision comes from the client, so it is resolved to an object ID
-        // before it is placed on the blame command line; an option-like value
-        // would otherwise be parsed as a blame flag rather than a revision.
+        // The revision comes from the client, so resolve it to an object ID first; an option-like value would be parsed as a blame flag.
         const requestedRev = input.rev?.trim() ?? "";
         const resolvedRev =
           input.base === "branch"
@@ -2726,9 +2653,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           allowNonZeroExit: true,
         });
         if (result.code !== 0) {
-          // A working-tree line in a file HEAD does not know (untracked, newly
-          // staged, or any file in a repository without commits) has no history
-          // yet: report it as uncommitted rather than failing the popover.
           if (resolvedRev === null && /no such (?:path|ref)/i.test(result.stderr)) {
             return UNCOMMITTED_BLAME_RESULT;
           }
@@ -2752,13 +2676,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         return parsed;
       });
 
-    // `git diff <ref>` only visits paths the index tracks, so a path the ref
-    // has, the index dropped, and the working tree recreated would show up
-    // twice: as a tracked deletion plus a synthesized untracked addition. A
-    // temporary index populated from the ref makes git itself diff every ref
-    // path against the working tree (with its own path quoting, mode, and
-    // size handling), and `ls-files --others` against that index yields
-    // exactly the working tree files the ref does not have.
+    // `git diff <ref>` visits only index-tracked paths, so a dropped-then-recreated path would appear twice; a temp index from the ref fixes it.
     const withRefIndex = <A>(
       cwd: string,
       resolvedRef: string,
@@ -2787,9 +2705,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             env,
             fallbackErrorMessage: "git read-tree failed",
           });
-          // Seed changed gitlinks from the real index so Git, rather than a
-          // /dev/null filesystem comparison, renders their mode and commit.
-          // This also works when a submodule has not been initialized.
+          // Seed changed gitlinks from the real index so Git renders their mode and commit, even if a submodule is uninitialized.
           const additions = yield* executeGit(
             `${operationPrefix}.gitlinkAdditions`,
             cwd,
@@ -2829,9 +2745,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         }),
       );
 
-    // Working tree files the ref lacks: the temporary index's untracked
-    // listing, plus paths the real index tracks that an ignore rule would hide
-    // from that listing (a force-added build artifact, for example).
     const listWorkingTreeAdditionsAgainstRef = (
       cwd: string,
       resolvedRef: string,
@@ -3075,8 +2988,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           return null;
         }
 
-        // Message generation only needs a bounded preview. A large patch must
-        // not prevent committing the complete staged contents.
         const stagedPatch = yield* executeGit(
           "GitCore.prepareCommitContext.stagedPatch",
           cwd,
@@ -3232,8 +3143,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const pullCurrentBranch: GitCoreShape["pullCurrentBranch"] = (cwd) =>
       Effect.gen(function* () {
-        // Pull already refreshes its upstream. An extra fetch would compete
-        // with the pull to update the same remote-tracking ref.
+        // Pull already refreshes its upstream; an extra fetch would compete with it to update the same remote-tracking ref.
         const details = yield* readStatusDetails(cwd, false);
         const branch = details.branch;
         if (!branch) {
@@ -3391,7 +3301,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
         const branchMetadata = yield* Effect.all(
           [
-            // Same lookup as git status: origin, else another configured remote.
             resolvePrimaryRemoteName(input.cwd).pipe(
               Effect.flatMap((primaryRemoteName) =>
                 resolveDefaultBranchName(input.cwd, primaryRemoteName),
@@ -3578,9 +3487,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             !entry.split(/[\\/]/u).includes(".."),
         );
 
-    // Best effort: a new worktree starts without ignored dependency trees, so
-    // seed them from the checkout it came from (see worktreeDependencyClone).
-    // Failures only cost the speedup and never fail the caller.
     const seedWorktreeDependencies: GitCoreShape["seedWorktreeDependencies"] = (input) =>
       process.platform !== "darwin"
         ? Effect.succeed({ kind: "skipped" as const, reason: "unsupported-platform" })
@@ -3607,8 +3513,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               },
               catch: (cause) => cause,
             }).pipe(
-              // Abort the native job and join its staging cleanup before the
-              // subscription can remove the provisional checkout.
+              // Abort the native job and join its staging cleanup before the subscription can remove the provisional checkout.
               Effect.onInterrupt(() =>
                 Effect.promise(async () => {
                   await pending?.catch(() => undefined);
@@ -3768,8 +3673,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           { concurrency: "unbounded" },
         );
         const transferPaths = listedTransferPaths.filter((relativePath) => {
-          // Without --directory, Git lists ordinary untracked files individually.
-          // A trailing slash marks an opaque nested repository or linked worktree.
+          // Without --directory Git lists untracked files individually; a trailing slash marks an opaque nested repository or linked worktree.
           if (relativePath.endsWith("/")) return false;
 
           const relativeToTarget = nodePath.relative(
@@ -3827,8 +3731,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         yield* Effect.forEach(
           transferPaths,
           (relativePath) =>
-            // A started filesystem copy cannot be canceled. Wait for it before
-            // rollback so it cannot recreate paths after Git removes the checkout.
+            // A started filesystem copy cannot be canceled; wait for it before rollback so it cannot recreate paths after checkout removal.
             Effect.tryPromise({
               try: async () => {
                 const sourcePath = nodePath.join(sourceCwd, relativePath);
@@ -4096,10 +3999,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       Effect.gen(function* () {
         const onPhase = options?.onPhase ?? (() => Effect.void);
         const newBranch = input.newBranch ?? null;
-        // Parallel checkout (one worker per core) cuts `worktree add` time on large
-        // repositories, but a user who configured `checkout.workers` keeps their
-        // value. The lookup runs alongside ref resolution so it adds no wall time;
-        // an unreadable config keeps git's default rather than overriding it.
+        // Parallel checkout speeds `worktree add`, but a user-set `checkout.workers` is kept; an unreadable config keeps git's default.
         const [refResult, useParallelCheckout] = yield* Effect.all(
           [
             executeGit("GitCore.createDetachedWorktree.resolveRef", input.cwd, [
@@ -4145,10 +4045,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ),
           ));
 
-        // Branch-backed managed worktrees still pin to the resolved commit, so
-        // ownership proofs and pruning behave exactly like the detached form.
-        // The branch is created before the (slow) checkout so progress phases
-        // reflect the real boundary between the two.
         if (newBranch) {
           yield* onPhase("branch");
           yield* executeGit("GitCore.createDetachedWorktree.createBranch", input.cwd, [
@@ -4158,8 +4054,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           ]);
         }
         yield* onPhase("worktree");
-        // Checkout time scales with repository size and disk speed, so the
-        // 30s default would fail slow (e.g. external) drives mid-checkout.
+        // Checkout time scales with repository size and disk speed, so the 30s default would fail slow (e.g. external) drives.
         const addWorktree = executeGit(
           "GitCore.createDetachedWorktree",
           input.cwd,
@@ -4305,10 +4200,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const removeWorktree: GitCoreShape["removeWorktree"] = (input) =>
       Effect.gen(function* () {
-        // Resolve the branch and its HEAD before removal: afterwards the
-        // worktree checkout is gone and can no longer answer. Only temporary
-        // synara/* branches qualify for reclamation; detached HEADs and
-        // user-named branches resolve to null.
+        // Resolve the branch and HEAD before removal, since the checkout is gone afterwards; only temporary synara branches are reclaimed.
         const temporaryBranch = input.reclaimTemporaryBranch
           ? yield* executeGit(
               "GitCore.removeWorktree.readBranch",
@@ -4351,10 +4243,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ),
           ),
         );
-        // Drop administrative entries for worktrees whose directories vanished
-        // out of band, so stale `.git/worktrees/<name>` metadata cannot pin their
-        // branches or confuse later listings. The removal itself already
-        // succeeded; a prune failure is logged, never surfaced.
         yield* executeGit("GitCore.removeWorktree.prune", input.cwd, ["worktree", "prune"], {
           timeoutMs: 10_000,
         }).pipe(
@@ -4368,11 +4256,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           Effect.asVoid,
         );
         if (temporaryBranch !== null) {
-          // Compare-and-delete against the HEAD observed above: if a concurrent
-          // Git process repointed the ref since then, its commits survive. The
-          // removal itself already succeeded; a branch cleanup failure must not
-          // surface as a failed removal, but it must be logged — a stranded
-          // deterministic branch blocks later reuse of its name.
+          // Compare-and-delete against the observed HEAD so a concurrent repoint keeps its commits; log failures, a stranded branch blocks reuse.
           yield* executeGit(
             "GitCore.removeWorktree.reclaimBranch",
             input.cwd,
@@ -4440,7 +4324,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         return { branch: targetBranch };
       });
 
-    // Publish branch refs immediately so GitHub-backed workflows can see new worktree branches.
     const publishBranch: GitCoreShape["publishBranch"] = (input) =>
       Effect.gen(function* () {
         const remoteName = yield* resolvePushRemoteName(input.cwd, input.branch);
@@ -4579,7 +4462,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           );
         }
 
-        // Refresh upstream refs in the background so checkout remains responsive.
         yield* Effect.forkScoped(
           refreshStatusUpstreamIfStale(input.cwd).pipe(Effect.ignoreCause({ log: true })),
         );
@@ -4784,9 +4666,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const unstageFiles: GitCoreShape["unstageFiles"] = (cwd, paths) =>
       Effect.gen(function* () {
-        // `git reset` resolves against HEAD, which does not exist before the first
-        // commit. Fall back to `git rm --cached` so newly staged files can still be
-        // unstaged in a freshly initialized repository.
+        // git reset resolves against HEAD, which does not exist before the first commit; fall back to git rm --cached there.
         const headExists = yield* executeGit(
           "GitCore.unstageFiles.headExists",
           cwd,

@@ -18,7 +18,6 @@ export interface RelaySocket {
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 export const MAX_RELAY_RESPONSE_BYTES = 32 * 1024 * 1024;
 
-/** Reconstructs the original WebSocket message kind without changing its bytes. */
 export function normalizeRelayFrame(data: RawData, binary: boolean): string | Buffer {
   if (!binary) return data.toString();
   if (Buffer.isBuffer(data)) return data;
@@ -45,11 +44,7 @@ export function sendBoundedRelayFrame(socket: RelaySocket, data: string | Uint8A
   return true;
 }
 
-/** Preserve one response message while bounding its writes, waiting bytes and lifetime. */
 export function forwardBoundedRelayResponses(source: WebSocket, target: RelaySocket): () => void {
-  // Non-native adapters retain their existing bounded, whole-message behavior.
-  // Both production response hops use native sockets so write callbacks and
-  // continuation frames can propagate backpressure without a larger wire queue.
   if (!(target instanceof WebSocket)) {
     const forward = (data: RawData, binary: boolean) =>
       sendBoundedRelayFrame(target, normalizeRelayFrame(data, binary));
@@ -129,8 +124,6 @@ export function forwardBoundedRelayResponses(source: WebSocket, target: RelaySoc
     const response = { bytes, binary, offset: 0 };
     if (!active && !writing && waiting.length === 0) active = response;
     else {
-      // A count cap also bounds a burst of empty messages already decoded in
-      // the current read before pause takes effect.
       if (waitingBytes + bytes.length > MAX_PENDING_BYTES || waiting.length >= 128)
         return fail(1009, "Remote response queue exceeded");
       waiting.push(response);

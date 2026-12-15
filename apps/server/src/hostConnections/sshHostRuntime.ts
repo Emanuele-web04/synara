@@ -48,7 +48,6 @@ import {
   type SshRoute,
 } from "./sshTransport";
 
-/** Wait before copying an update so it does not compete with the session that just opened. */
 export const SSH_UPGRADE_DELAY_MS = 60_000;
 export const SSH_ENTITLEMENT_RECHECK_MS = 60_000;
 
@@ -72,7 +71,6 @@ export interface SshHostRuntime {
     options: { readonly start: boolean; readonly onEntitlementLost: () => void },
   ) => Promise<DialedSession>;
   readonly resourcePool: (hostId: string, session: DialedSession) => Promise<RemoteResourcePool>;
-  /** Record a host after setup. The first dial confirms its environment id. */
   readonly add: (input: {
     readonly binding?: RemoteAccountBinding;
     readonly alias: string;
@@ -80,11 +78,9 @@ export interface SshHostRuntime {
     readonly client: WsBootstrapNegotiateInput;
     readonly signal: AbortSignal;
   }) => Promise<{ readonly hostId: string; readonly environmentId: string }>;
-  /** Forget a host and rotate its capability so a copy read earlier stops working. */
   readonly forget: (environmentId: string, signal: AbortSignal) => Promise<void>;
   readonly versions: () => Promise<readonly SshHostVersionStatus[]>;
   readonly restart: (hostId: string, signal: AbortSignal) => Promise<void>;
-  /** Fails unless the signed-in account may use remote access now. */
   readonly requireEntitlement: (expected: RemoteAccountBinding) => Promise<void>;
 }
 
@@ -99,7 +95,6 @@ export function makeSshHostRuntime(options: {
   const { config, desktopVersion } = options;
   const running = new Map<string, SshEnsureResult>();
   const updating = new Map<string, AbortController>();
-  // An upgrade that failed (no published runtime, unsupported host) is not retried this session.
   const failedUpgrades = new Set<string>();
   const recordKey = (entry: SshHostRecord) =>
     sshRouteFile(config.secretsDir, entry.binding, entry.environmentId);
@@ -238,7 +233,6 @@ export function makeSshHostRuntime(options: {
     route: SshHostRecord,
     onEntitlementLost: () => void,
   ): DialedSession => {
-    // Re-check Alto while connected; a refusal closes the session (ADR 0017).
     const recheck = setInterval(() => {
       void requireEntitlement(route.binding).catch(() => {
         if (opened.socket.readyState === WebSocket.OPEN) onEntitlementLost();
@@ -251,7 +245,6 @@ export function makeSshHostRuntime(options: {
       compatibility: opened.compatibility,
       environmentId: opened.environmentId,
       transport: "ssh",
-      // The capability never leaves this module; the registry only needs an expiry to renew.
       credential: "",
       credentialExpiresAtSeconds: Math.floor(Date.now() / 1000) + SSH_TRUSTED_SESSION_SECONDS - 120,
       race: {
@@ -362,7 +355,6 @@ export function makeSshHostRuntime(options: {
       updating.delete(key);
       failedUpgrades.delete(key + found.addedAt);
       running.delete(key);
-      // Best effort: an unreachable host keeps its old capability until it is next reachable.
       await rotateSshCapability(found, scopeKey(current), signal).catch(() => {});
     },
     versions: async () =>

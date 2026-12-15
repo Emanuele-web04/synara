@@ -352,8 +352,6 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
     });
     const provider = resolvedProvider.instance.driver;
     const providerOptions = resolvedProvider.providerOptions;
-    // Codex and Claude Code conversations enter Synara only as independent
-    // copies through project import, never by resuming the original here.
     if (provider === "codex" || provider === "claudeAgent") {
       return yield* Effect.fail(
         importMessagesError(
@@ -362,10 +360,7 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
       );
     }
 
-    // OMP sessions are file-backed JSONL transcripts. Read the session file
-    // once up front: it supplies the transcript, the stored cwd for env
-    // detection, and the last-used model so the imported thread keeps running
-    // the model the source session used (omp has no static default model).
+    // OMP sessions are JSONL files; read once for transcript, stored cwd and last-used model, since omp has no default model.
     const ompImportSnapshot =
       provider === "omp"
         ? yield* Effect.gen(function* () {
@@ -480,8 +475,6 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
       }
     }).pipe(
       Effect.onError(() =>
-        // Startup precedes history materialization. Roll it back when import
-        // cannot finish so no provider child or persisted binding is orphaned.
         options.providerService.stopSession({ threadId: thread.id }).pipe(Effect.ignore),
       ),
     );

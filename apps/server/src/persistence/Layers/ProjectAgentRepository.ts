@@ -43,8 +43,6 @@ import {
   normalizeDigestError,
 } from "../Services/ProjectAgentRepository.ts";
 
-// Previous versions stored one outcome per worker in this key. Adapt oversized
-// roll-ups on read so their durable inbox IDs, dedupe keys and cursor order survive.
 function decodeInboxRow(row: Record<string, unknown>) {
   const source = row.sourceEventId;
   const legacyRollup =
@@ -688,10 +686,6 @@ const makeProjectAgentRepository = Effect.gen(function* () {
             toPersistenceSqlOrDecodeError("ProjectAgentRepository.listSummaries", "summary"),
           ),
         );
-        // Member rows come from live records only: a finished task's worker
-        // belongs in the Overview's Resolved section, not counted under the
-        // group forever; the index leg already carries its own visibility
-        // flags.
         const memberRows = yield* sql`
           SELECT project_id, thread_id FROM project_agent_thread_index
             WHERE excluded = 0 AND archived = 0
@@ -1387,9 +1381,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
           ),
         ),
       ),
-    // Some providers continue in a fresh native turn after the initial Hub
-    // settlement. Match a publication to the completed turn that produced it,
-    // since a follow-up may finish before the health scan gets to the report.
+    // Some providers continue in a fresh turn after Hub settlement; match a publication to the completed turn that produced it.
     enqueueLateLibraryHandbacks: (projectId, now) =>
       sql`
         WITH deliveries AS (
@@ -1649,9 +1641,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.asVoid,
       ),
     countRunningWorkers: (projectId) =>
-      // Running capacity covers task-assigned threads plus managed workers
-      // that have not settled yet (coordinator-created threads tracked
-      // without a task); a thread appearing in both counts once.
+      // Running capacity counts task-assigned threads plus unsettled managed workers; a thread in both counts once.
       sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count
         FROM (
@@ -1727,10 +1717,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.as(worker),
       ),
     saveManagedWorkerMonitor: (input) =>
-      // Monitor-owned columns only, compare-and-set on the row's own
-      // `updated_at` so a stale health-loop read cannot revert a concurrent
-      // settle (a miss reports `applied: false`; the caller re-reads or
-      // drops the write rather than clobbering fresher state).
+      // Compare-and-set on updated_at so a stale health-loop read cannot revert a concurrent settle; a miss reports applied false.
       SqlSchema.findOneOption({
         Request: Schema.Struct({
           worker: WorkerRow,

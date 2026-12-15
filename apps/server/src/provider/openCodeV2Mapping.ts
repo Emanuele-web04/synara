@@ -127,7 +127,6 @@ export function isUnsupportedOpenCodeV2Form(form: FormInfo): boolean {
   );
 }
 
-/** Keep unrepresentable native forms visible and cancellable without acting on another session. */
 export function openCodeV2Question(form: FormInfo): QuestionRequest {
   if (isUnsupportedOpenCodeV2Form(form))
     return {
@@ -177,7 +176,6 @@ export function openCodeV2Question(form: FormInfo): QuestionRequest {
 }
 
 export function openCodeV2Answer(form: FormInfo, answers: QuestionAnswer[]): FormAnswer {
-  // Validate that the request is representable before mapping positional answers.
   if (isUnsupportedOpenCodeV2Form(form))
     throw new Error("This form must be completed in OpenCode or cancelled.");
   const result: FormAnswer = {};

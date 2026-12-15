@@ -1,4 +1,3 @@
-// Transcript selection and bounded provider context for handoffs and forks.
 import type { MessageId, OrchestrationMessage, OrchestrationThread } from "@synara/contracts";
 import { extractTrailingBrowserAnnotations } from "@synara/shared/browserAnnotationPrompt";
 import { unicodeSafeEndOffset } from "@synara/shared/text";
@@ -6,8 +5,6 @@ import { unicodeSafeEndOffset } from "@synara/shared/text";
 const RECENT_MESSAGE_COUNT = 6;
 const EARLIER_MESSAGE_CHAR_LIMIT = 320;
 const RECENT_MESSAGE_CHAR_LIMIT = 2_400;
-// Hard ceiling for any bootstrap transcript: it replays as one uncached user
-// message, so long threads must drop their oldest summaries rather than grow.
 const BOOTSTRAP_TRANSCRIPT_CHAR_BUDGET = 32_000;
 
 export interface TranscriptBootstrap {
@@ -16,7 +13,6 @@ export interface TranscriptBootstrap {
   readonly shortenedMessages: number;
 }
 
-/** Older composer selections may be embedded in otherwise plain chat text. */
 export function hasMachineLocalPromptContext(text: string, messageId: MessageId): boolean {
   if (extractTrailingBrowserAnnotations(text, messageId).annotations.length > 0) return true;
   const prompt = "\n" + text;
@@ -200,20 +196,11 @@ function buildImportedMessagesBootstrap(input: {
     );
 
   if (earlierMessages.length > 0) {
-    // Keep the newest earlier-message summaries that fit the remaining budget;
-    // older ones are dropped so long threads cannot inflate the bootstrap.
     let remaining =
       maxChars -
       sections.reduce((total, section) => total + section.length + 2, 0) -
       (recentSectionLength + 2);
-    // Reserve space for the omission header up front so accepted summary
-    // lines can never push the assembled section past `remaining`. The
-    // header only shrinks as more lines are accepted (omittedCount falls
-    // monotonically from earlierMessages.length toward 0, and shorter/no
-    // counts never produce a longer header), so sizing the reservation off
-    // the largest possible omitted count is a true worst-case bound, not
-    // just a conservative guess. The extra `+ 1` covers the "\n" that joins
-    // the header to the summary lines when at least one line is kept.
+    // Reserve room for the omission header from the largest omitted count, a true worst-case bound; the +1 is the joining newline.
     remaining -= earlierSummaryHeader(earlierMessages.length).length + 1;
     const summaryLines: Array<ReturnType<typeof renderMessage>> = [];
     for (let index = earlierMessages.length - 1; index >= 0; index -= 1) {

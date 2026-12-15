@@ -26,7 +26,6 @@ export function resolveCodexImportOverlayPath(
   return path.join(importHome, "overlays", accountKey);
 }
 
-/** A nested Synara must never use the parent instance's private Codex history as an account. */
 export function withoutInheritedCodexImportHome(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const overlay = env.CODEX_HOME?.trim();
   const sqliteHome = env.CODEX_SQLITE_HOME?.trim();
@@ -94,11 +93,6 @@ export function resolveCodexHomeOverlayAccountSegment(
   return `${label}-${digest}`;
 }
 
-/**
- * Returns the home directory that the codex app-server child process actually
- * writes under. Synara keeps its generated config isolated from the user's
- * source Codex home while linking shared state such as authentication.
- */
 export function resolveActiveCodexHomeWritePath(input: CodexHomePathsInput = {}): string {
   const env = input.env ?? process.env;
   const source = resolveBaseCodexHomePath(env, input.homePath);
@@ -125,14 +119,6 @@ export function resolveActiveCodexHomeWritePath(input: CodexHomePathsInput = {})
   return path.resolve(source) === path.resolve(overlay) ? source : overlay;
 }
 
-/**
- * Returns every Codex home directory we should treat as legitimate when
- * allowlisting locally-generated image files: the source home and the overlay
- * home if they are distinct. Callers pre-`realpath`-resolve these as needed.
- *
- * The overlay candidate remains included so generated images from earlier
- * sessions stay serveable until they are removed.
- */
 export function resolveCodexHomeAllowlistCandidates(
   input: CodexHomePathsInput = {},
 ): readonly string[] {

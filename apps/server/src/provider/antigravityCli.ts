@@ -1,9 +1,3 @@
-/**
- * Antigravity CLI helpers shared by the adapter and model discovery: bounded
- * helper-process execution and `agy models` label parsing.
- *
- * @module antigravityCli
- */
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 
@@ -26,12 +20,8 @@ type AntigravityChildProcess = ChildProcess & {
   readonly stderr: NonNullable<ChildProcess["stderr"]>;
 };
 
-// Without its file store agy keeps every account's Google sign-in in one OS keychain entry.
-// Additional accounts ask for the file store with AGY_CLI_FORCE_FILE_TOKEN_STORAGE, which agy
-// 1.5.24 reads; agy also uses the file store whenever it believes it runs over SSH, the switch
-// other clients rely on across 1.5 releases. Such accounts get both on every agy process, so the
-// sign-in, chats and checks all use the account's own file. Over SSH a signed-out agy prints its
-// sign-in link instead of opening a browser. Windows keeps agy's own behaviour.
+// agy keeps all accounts in one OS keychain entry; extra accounts force the file store (agy 1.5.24 var) and SSH vars.
+// Over SSH a signed-out agy prints its sign-in link, not a browser.
 const SSH_SESSION_KEYS = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] as const;
 const LOCAL_SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 0";
 
@@ -59,7 +49,6 @@ function messageFromCause(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message.trim() ? cause.message : fallback;
 }
 
-/** Native session id from a stored resume cursor (a bare string, or a legacy record). */
 export function readAntigravityResumeSessionId(value: unknown): string | undefined {
   if (typeof value === "string") return value.trim() || undefined;
   if (!value || typeof value !== "object") return undefined;
@@ -71,7 +60,6 @@ export function readAntigravityResumeSessionId(value: unknown): string | undefin
   return undefined;
 }
 
-/** Local archive matching without keeping the original provider session id. */
 export function antigravitySessionDigest(sessionId: string): string {
   return createHash("sha256").update(sessionId).digest("hex");
 }
@@ -84,11 +72,7 @@ type BoundedOutputChunk = {
   readonly bytes: number;
 };
 
-/**
- * Keep diagnostics bounded across both pipes while preserving their original
- * stream labels. A provider can write to stdout and stderr concurrently, so
- * separate per-stream caps would exceed the shared retention budget.
- */
+/** A provider can write stdout and stderr concurrently, so separate per-stream caps would exceed the shared retention budget. */
 export function createBoundedProcessOutput(maxBytes = ANTIGRAVITY_PROCESS_OUTPUT_MAX_BYTES) {
   const chunks: BoundedOutputChunk[] = [];
   let byteLength = 0;
@@ -162,8 +146,7 @@ export async function runAntigravityHelperProcess(
           ...(options.environment ? { overrides: options.environment } : {}),
         }),
       ),
-      // A signed-out agy whose stdin is /dev/null takes it for a terminal: it opens Google's
-      // sign-in page and waits a minute. On a closed pipe it reports the missing sign-in at once.
+      // A signed-out agy with stdin on /dev/null takes it for a terminal and opens Google sign-in for a minute; a closed pipe reports at once.
       stdio: ["pipe", "pipe", "pipe"],
       requireExecutable: true,
     }) as AntigravityChildProcess;
@@ -189,9 +172,7 @@ export async function runAntigravityHelperProcess(
           : reason === "timeout"
             ? `Antigravity helper timed out after ${timeoutMs}ms: ${command} ${args.join(" ")}`
             : "Antigravity helper requested interactive input";
-      // Wait for the supervised teardown before returning output or releasing the caller's cwd.
-      // A cancelled quota read has no chat state to flush. Keep the full
-      // process-tree exit check, but don't spend the session grace period on it.
+      // A cancelled quota read has no chat state to flush; keep the process-tree exit check but skip the session grace period.
       const teardown =
         reason === "abort" && process.platform === "darwin"
           ? teardownChildProcessTree(child, (input) =>
@@ -277,9 +258,7 @@ export function parseAntigravityCliModelLabel(
   const stripped = value.replace(/\x1b\[[0-9;]*m/g, "").trim();
   if (!stripped) return null;
 
-  // Newer `agy models` rows are `slug<TAB>Display Name (Effort)`. Older builds
-  // printed only the display label. Prefer the display column when present so
-  // Synara never treats `slug\tName` as a single model id at dispatch.
+  // Newer agy models rows are slug<TAB>Display Name (Effort); use the display column so the slug is never a model id.
   const tabIndex = stripped.indexOf("\t");
   const labelColumn =
     tabIndex >= 0 ? stripped.slice(tabIndex + 1).trim() : stripped.replace(/^(?:[*•-]\s+)+/u, "");
@@ -338,14 +317,11 @@ export function resolveAntigravityCliModelLabel(
 ): string {
   const parsed = parseAntigravityCliModelLabel(model);
   if (!parsed) return model;
-  // An Orchestrator suffix names a planner. Leave a saved bare selection for the
-  // session to resolve instead of treating discovery's default as an explicit choice.
   const defaultEffort =
     parsed.model.toLowerCase() === "orchestrator"
       ? undefined
       : (discoveredDefaultEffort?.trim().toLowerCase() ?? DEFAULT_EFFORT_BY_MODEL[parsed.model]);
   const effort = parsed.effort ?? options?.reasoningEffort?.trim().toLowerCase() ?? defaultEffort;
-  // Always rebuild the CLI display label. Returning the raw input would preserve
-  // corrupted `slug\tName (Effort)` rows from older discovery parsing.
+  // Always rebuild the CLI label: returning the raw input would keep corrupted slug<TAB>Name rows from older discovery parsing.
   return effort ? `${parsed.model} (${effortLabel(effort)})` : parsed.model;
 }

@@ -90,9 +90,7 @@ export function resolveMacApplicationBundlePath(
     for (const candidate of resolveMacApplicationSearchPaths(appName, env)) {
       try {
         if (statSync(candidate).isDirectory()) return candidate;
-      } catch {
-        // Keep probing the remaining standard locations.
-      }
+      } catch {}
     }
   }
 

@@ -40,18 +40,11 @@ export interface ProjectionThreadActivityRepositoryShape {
     row: ProjectionThreadActivity,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /** Read one durable activity without the transcript window cap. */
   readonly getById: (input: {
     readonly threadId: ThreadId;
     readonly activityId: EventId;
   }) => Effect.Effect<Option.Option<ProjectionThreadActivity>, ProjectionRepositoryError>;
 
-  /**
-   * List projected thread activity rows for a thread.
-   *
-   * Returned in ascending runtime sequence order (or creation order when
-   * sequence is unavailable).
-   */
   readonly listByThreadId: (
     input: ListProjectionThreadActivitiesInput,
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadActivity>, ProjectionRepositoryError>;

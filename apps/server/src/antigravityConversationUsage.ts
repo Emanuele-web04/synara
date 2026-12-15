@@ -28,7 +28,6 @@ type Fields = ReadonlyMap<number, ReadonlyArray<FieldValue>>;
 
 const EMPTY: Fields = new Map();
 
-/** The fields of one protobuf message. Throws on bytes that are not one. */
 function fields(bytes: Uint8Array): Fields {
   let offset = 0;
   const result = new Map<number, FieldValue[]>();
@@ -94,7 +93,6 @@ const textAt = (message: Fields, field: number): string => {
   }
 };
 
-/** A google.protobuf.Timestamp in epoch ms, or null when unset. */
 const timestampMs = (message: Fields): number | null => {
   const seconds = numberAt(message, 1);
   return seconds > 0 ? seconds * 1000 + Math.floor(numberAt(message, 2) / 1_000_000) : null;
@@ -207,18 +205,15 @@ const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resol
 interface Usage {
   readonly modelId: number;
   readonly tokens: TranscriptTokenCounts;
-  /** agy's response ID: one response is one record, retries included. */
   readonly responseId: string;
 }
 
-/** The usage of one request (agy's ModelUsageStats), or null when it holds no tokens. */
 function readUsage(message: Fields): Usage | null {
   const tokens: TranscriptTokenCounts = {
     inputTokens: numberAt(message, 2),
     cacheReadTokens: numberAt(message, 5),
     cacheWrite5mTokens: numberAt(message, 4),
     cacheWrite1hTokens: 0,
-    // Thinking and response tokens, when the total is not reported.
     outputTokens: Math.max(numberAt(message, 3), numberAt(message, 9) + numberAt(message, 10)),
   };
   const total =
@@ -320,20 +315,14 @@ interface PendingUsage {
 
 interface ConversationInput {
   readonly path: string;
-  /** When the file last changed, for records that carry no time of their own. */
   readonly fallbackTimestampMs: number;
 }
 
-/**
- * The usage and user turns in one agy conversation database. Null when it cannot be read;
- * an empty list when it is not a conversation (agy's own search index sits next to them).
- */
 export async function readAntigravityConversation(
   input: ConversationInput,
 ): Promise<ReadonlyArray<TranscriptRecord> | null> {
-  // agy keeps its conversations in WAL mode and removes the log when it closes one. While
-  // agy writes, the log holds the newest requests, so the reader goes through SQLite's
-  // locks; otherwise it reads the file as it is and creates nothing in agy's folder.
+  // agy uses WAL mode and removes the log on close; while it writes the log holds the newest requests, so read through SQLite locks.
+  // Otherwise read the file as is and create nothing in agy's folder.
   const writing = await access(`${input.path}-wal`).then(
     () => true,
     () => false,
@@ -401,7 +390,6 @@ async function readConversationDatabase(
       }
     }
 
-    // Older agy versions keep usage only with the generations.
     const fromGenerations = usages.length === 0;
     const names = new Map<number, string>();
     if (tables.has("gen_metadata")) {
@@ -447,8 +435,6 @@ async function readConversationDatabase(
     const modelOf = (modelId: number) => names.get(modelId) ?? MODEL_IDS[modelId] ?? "unknown";
     const fallback = workspace.startedAtMs ?? input.fallbackTimestampMs;
     const records: TranscriptRecord[] = [];
-    // Generation-only databases do not have a step-level usage offset. Match
-    // timestamped responses to the prompt interval and leave ambiguous turns unknown.
     const datedGenerations = fromGenerations
       ? usages
           .flatMap((entry) =>
@@ -508,8 +494,6 @@ async function readConversationDatabase(
   } finally {
     try {
       database.close();
-    } catch {
-      // A failed close leaves nothing to undo.
-    }
+    } catch {}
   }
 }

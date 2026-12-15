@@ -7,16 +7,6 @@ import { resolveWorktreeHandoffWorkspaceMetadata } from "@synara/shared/worktree
 import { Data, Effect, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-// One durable Git handoff, keyed by its command id.
-//
-//   pending ─recordGitHandoffResult─> git_applied ─completeGitHandoff─> completed
-//      │                                   ^ startup recovery replays the metadata, then completes
-//      ├─recoverGitHandoffOperations─> uncertain   (the process died before the result was durable)
-//      └─discardPendingGitHandoff─> (row deleted; Git failed, so the command may run again)
-//
-// `completed` and `uncertain` are terminal. Only `git_applied` and `completed` carry a
-// result. The SQL guards below enforce this table; the lifecycle matrix in
-// `gitHandoffOperations.test.ts` fails when one of them drifts.
 export const GIT_HANDOFF_PHASE_TRANSITIONS = {
   pending: ["git_applied", "uncertain"],
   git_applied: ["completed"],

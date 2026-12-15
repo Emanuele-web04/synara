@@ -57,7 +57,6 @@ async function extractDebugAdapter(archive: Uint8Array, destination: string): Pr
   }
 }
 
-/** Keep the checked archive hash and recheck the executable too, rather than trusting an empty marker. */
 async function isInstalled(destination: string, entry: string): Promise<boolean> {
   try {
     const manifest = JSON.parse(
@@ -72,11 +71,6 @@ async function isInstalled(destination: string, entry: string): Promise<boolean>
   }
 }
 
-/**
- * Called only after an explicit launch/attach action. Stored in the current app's private
- * state directory. One install runs per state directory at a time; a partial, stale, or
- * modified install is removed and replaced rather than trusted or reported to the user.
- */
 export function ensureDebugAdapter(stateDir: string, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   const key = path.resolve(stateDir);
@@ -87,7 +81,6 @@ export function ensureDebugAdapter(stateDir: string, signal?: AbortSignal): Prom
     const destination = path.join(parent, `js-debug-${JS_DEBUG_VERSION}`);
     const entry = path.join(destination, "js-debug", "src", "dapDebugServer.js");
     if (await isInstalled(destination, entry)) return entry;
-    // Only this pinned version's directory under Synara's private state, never user files.
     await rm(destination, { recursive: true, force: true });
     await mkdir(parent, { recursive: true, mode: 0o700 });
     const staging = await mkdtemp(path.join(parent, ".js-debug-"));
@@ -137,7 +130,6 @@ export function ensureDebugAdapter(stateDir: string, signal?: AbortSignal): Prom
       }
       return entry;
     } finally {
-      // Only our unique, newly created staging directory; never a user's workspace or an installed runtime.
       await rm(staging, { recursive: true, force: true });
     }
   })().finally(() => installs.delete(key));

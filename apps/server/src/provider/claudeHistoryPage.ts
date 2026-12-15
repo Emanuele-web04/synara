@@ -5,10 +5,7 @@ export interface ClaudeHistoryPage {
   readonly nextCursor: string | null;
 }
 
-/**
- * Run after the SDK selects the native message chain. This function is also
- * embedded in the account-isolated SDK child, so keep it self-contained.
- */
+/** The function is embedded in the account-isolated SDK child, so keep it self-contained. */
 export function selectClaudeHistoryPage(
   messages: ReadonlyArray<SessionMessage>,
   before?: string,

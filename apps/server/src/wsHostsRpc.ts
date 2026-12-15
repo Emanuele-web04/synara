@@ -20,7 +20,6 @@ export interface HostsRpcHandlerDeps {
   readonly remoteSessions: Pick<RemoteSessionRegistry, "list" | "end">;
   readonly hostConnections: HostConnectionsPort;
   readonly remoteAccess: RemoteAccessManagement;
-  /** Desktop-managed SSH hosts join the account's host list (ADR 0017). */
   readonly sshHosts?: Pick<SshHostRuntime, "listHosts">;
 }
 
@@ -90,8 +89,7 @@ export function makeHostsRpcHandlers({
         () => Effect.tryPromise(() => accountSession.revokeDevice(input)),
         "Failed to revoke the device",
       ),
-    // The user code is a short-lived approval credential. Drop upstream
-    // causes so neither a fetch error nor a serialized log can echo it.
+    // The user code is a short-lived approval credential; drop upstream causes so no fetch error or serialized log can echo it.
     [WS_METHODS.hostsApproveDeviceLink]: (
       input: Parameters<HostsAccountSession["approveDeviceLink"]>[0],
     ) =>
@@ -139,10 +137,6 @@ export function makeHostsRpcHandlers({
         () => Effect.tryPromise(() => accountSession.receiveSyncKey()),
         "Failed to receive the Sync Key",
       ),
-    // Outbound sessions are a full-privilege bridge onto another machine, so
-    // they are owner-only like every other hosts method. The grant is
-    // short-lived and the error path may carry a relay close reason; neither
-    // is sensitive, so the ordinary error mapping applies.
     [WS_METHODS.hostsConnect]: (input: { readonly hostId: string }) =>
       ownerHostsRpc(
         () => Effect.tryPromise(() => hostConnections.connect(input)),

@@ -9,13 +9,7 @@ import { resolveAttachmentRelativePath } from "./attachmentPaths";
 import { toSafeThreadAttachmentSegment } from "./attachmentStore";
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./privatePathPermissions";
 
-/**
- * Visual documents sit in a folder below the attachments root. The attachments
- * HTTP route refuses this prefix (agent HTML must never be served from the app
- * origin), and the rollback prune only scans root-level files, so undoing an
- * unrelated turn cannot delete a visual that is still shown. Thread deletion
- * removes the thread's folder explicitly.
- */
+/** The attachments route refuses this prefix so agent HTML is never served from the app origin */
 export const INLINE_VISUALS_DIRECTORY = "visuals";
 
 const isInlineVisualId = Schema.is(InlineVisualId);
@@ -48,11 +42,6 @@ export function inlineVisualFilePath(input: {
   return path.join(directory, `${input.visualId}.html`);
 }
 
-/**
- * Writes the document through a temporary file, so a reader never sees half a
- * page. Returns whether the file already existed: an identical retry rewrites
- * the same id, and only the call that created the file may remove it again.
- */
 export async function writeInlineVisual(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;

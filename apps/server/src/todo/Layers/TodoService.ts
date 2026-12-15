@@ -12,7 +12,6 @@ function isoNow(): string {
   return new Date().toISOString();
 }
 
-/** Keeps updatedAt strictly increasing so clients can merge events by it. */
 export function nextTodoUpdatedAt(previousUpdatedAt: string): string {
   const candidate = isoNow();
   const previousTime = Date.parse(previousUpdatedAt);
@@ -77,7 +76,6 @@ export const TodoServiceLive = Layer.effect(
           yield* publish({ type: "todo-upserted", todo: inserted.value });
           return inserted.value;
         }
-        // A retried create: the id is already stored, so return that row unchanged.
         const existing = yield* repository.getById({ id: input.id });
         if (Option.isNone(existing)) {
           return yield* new TodoServiceError({ message: "The task was not saved." });
@@ -111,8 +109,6 @@ export const TodoServiceLive = Layer.effect(
             input,
             nextTodoUpdatedAt(current.value.updatedAt),
           );
-          // One chat works on one open to-do: both would read the same turns as theirs.
-          // Checked on the result, so reopening a done to-do counts as well as linking.
           const linksNewly = patched.threadId !== current.value.threadId;
           const reopens = current.value.completedAt !== null && patched.completedAt === null;
           let next = patched;
@@ -138,8 +134,6 @@ export const TodoServiceLive = Layer.effect(
           const saved = yield* repository
             .save({ todo: next, expectedUpdatedAt: current.value.updatedAt })
             .pipe(
-              // A claim of the same chat landed after the ownership read. A reopen keeps
-              // the to-do: retry, and the next read drops the link. A new link fails.
               Effect.catchIf(
                 (cause) => !linksNewly && isChatOwnershipConflict(cause),
                 () => Effect.succeed(Option.none()),

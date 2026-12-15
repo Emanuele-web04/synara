@@ -1,33 +1,13 @@
-// Accessibility bridge between AXPTranslator and CoreSimulator.
-//
-// AXPTranslator drives accessibility reads through a *synchronous* delegate
-// callback, while CoreSimulator's transport (`-[SimDevice
-// sendAccessibilityRequestAsync:completionQueue:completionHandler:]`) is
-// asynchronous. This class is installed as the translator's bridge-token
-// delegate and turns each synchronous callback into an async XPC round-trip it
-// waits on, which is the same shape idb's FBAXTranslationDispatcher uses.
-//
-// It lives in Objective-C because conformance is to a private informal protocol
-// (`AXPTranslationTokenDelegateHelper`) whose callback returns a block; the
-// runtime only checks `-respondsToSelector:`, so no header for the protocol is
-// needed.
-
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
 @interface SynaraAXBridge : NSObject
 
-/// The `SimDevice` accessibility requests are sent to.
 @property (nonatomic, strong, nullable) id device;
 
-/// Seconds to wait for a single accessibility XPC round-trip before giving up
-/// and returning an empty response. Never "forever": a wedged accessibility
-/// service must not hang the helper's RPC loop.
 @property (nonatomic, assign) NSTimeInterval requestTimeout;
 
-/// Installs the shared AXPTranslator's bridge-token delegate and enables
-/// accessibility. Returns NO when the private classes are unavailable.
 - (BOOL)prepare;
 
 /// Serializes the frontmost application's accessibility tree.
@@ -39,10 +19,6 @@ NS_ASSUME_NONNULL_BEGIN
                                                error:(NSError **)error
     NS_SWIFT_NAME(frontmostTree(maxDepth:));
 
-/// Replaces the value of the element holding keyboard focus in the frontmost
-/// application, through accessibility rather than keystrokes. This is the one
-/// text route that is independent of the guest's keyboard layout and carries
-/// any Unicode; it does not fire per-keystroke delegate callbacks.
 - (nullable NSDictionary *)setFocusedValue:(NSString *)value
                                      error:(NSError **)error
     NS_SWIFT_NAME(setFocusedValue(_:));

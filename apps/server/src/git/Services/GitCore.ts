@@ -41,7 +41,6 @@ export interface ExecuteGitInput {
   readonly args: ReadonlyArray<string>;
   readonly env?: NodeJS.ProcessEnv;
   readonly allowNonZeroExit?: boolean;
-  /** null waits for completion or caller interruption without a wall-clock deadline. */
   readonly timeoutMs?: number | null;
   readonly maxOutputBytes?: number;
   readonly outputMode?: "error" | "truncate";
@@ -174,7 +173,6 @@ export interface GitFetchPullRequestBranchInput {
 export interface GitFetchPullRequestCommitInput {
   cwd: string;
   prNumber: number;
-  /** When provided by a full PR URL, must match the remote used for the fetch. */
   expectedRepositoryNameWithOwner?: string;
 }
 
@@ -208,42 +206,16 @@ export interface GitCoreShape {
     cwd: string,
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | GitCommandError, R>;
-  /**
-   * Execute a raw Git command.
-   * Instances in the same loaded module share four general finite slots, two finite
-   * CheckpointStore.* slots and two long/network slots (eight total).
-   * Long/network includes unlimited commands and commit, push, pull, fetch or clone.
-   * Each FIFO class admits at most 128 queued callers; overload fails with GitCommandError.
-   * Queue time precedes the command deadline, but counts toward enclosing caller deadlines.
-   * Slots stay owned through process cleanup; push/fetch/pull/clone disable Git terminal prompting.
-   * Background status refresh uses immediate admission and skips busy slots without enqueueing.
-   */
   readonly execute: (input: ExecuteGitInput) => Effect.Effect<ExecuteGitResult, GitCommandError>;
 
-  /**
-   * Read Git status from local refs; opportunistic background refresh may update a later read.
-   */
   readonly status: (input: GitStatusInput) => Effect.Effect<GitStatusResult, GitCommandError>;
 
-  /**
-   * Read detailed working tree / branch status from local refs. Opportunistic background
-   * refresh may update a later read; this response does not guarantee latest remote state.
-   */
   readonly statusDetails: (cwd: string) => Effect.Effect<GitStatusDetails, GitCommandError>;
 
-  /**
-   * Read action preconditions from local refs without collecting paths, contents or diff stats.
-   * Opportunistic background refresh may update a later read, without delaying this response.
-   */
   readonly readActionStatus: (cwd: string) => Effect.Effect<GitActionStatus, GitCommandError>;
 
-  /** Read only branch identity, without diff stats or remote refresh work. */
   readonly readBranchContext: (cwd: string) => Effect.Effect<GitBranchContext, GitCommandError>;
 
-  /**
-   * Read a unified patch for the current working tree, including untracked files.
-   * An optional file path limits the patch to that literal path and its rename source.
-   */
   readonly readWorkingTreePatch: (
     cwd: string,
     filePath?: string,
@@ -268,7 +240,6 @@ export interface GitCoreShape {
     ref: string,
   ) => Effect.Effect<GitWorkingTreePatch, GitCommandError>;
 
-  /** Read aggregate diff counts without materializing a unified patch. */
   readonly readDiffStats: (
     cwd: string,
     scope: GitDiffScope,
@@ -287,9 +258,6 @@ export interface GitCoreShape {
     options?: GitCommitOptions,
   ) => Effect.Effect<{ commitSha: string }, GitCommandError>;
 
-  /**
-   * Push current branch, setting upstream if needed.
-   */
   readonly pushCurrentBranch: (
     cwd: string,
     fallbackBranch: string | null,
@@ -325,13 +293,11 @@ export interface GitCoreShape {
     readonly token: string;
   }) => Effect.Effect<GitWorktreeOwnershipProof, GitCommandError>;
 
-  /** Verify that a linked worktree is still the unchanged object carrying a marker. */
   readonly verifyWorktreeOwnership: (input: {
     readonly path: string;
     readonly proof: GitWorktreeOwnershipProof;
   }) => Effect.Effect<GitVerifyWorktreeOwnershipResult, GitCommandError>;
 
-  /** Snapshot tracked changes and transferable local files before managed cleanup. */
   readonly snapshotWorktree: (
     input: GitSnapshotWorktreeInput,
   ) => Effect.Effect<void, GitCommandError>;
@@ -343,34 +309,22 @@ export interface GitCoreShape {
     },
   ) => Effect.Effect<GitCreateDetachedWorktreeResult, GitCommandError>;
 
-  /**
-   * Best effort, macOS only: clone the source checkout's ignored dependency trees
-   * (node_modules) into a new worktree with APFS clones when every tracked
-   * lockfile matches. Never fails; `onCloneStart` runs only when a clone begins.
-   */
   readonly seedWorktreeDependencies: (input: {
     readonly sourceCwd: string;
     readonly worktreePath: string;
     readonly onCloneStart?: Effect.Effect<void>;
   }) => Effect.Effect<WorktreeDependencySeedResult>;
 
-  /**
-   * Materialize a GitHub pull request head as a local branch without switching checkout.
-   */
   readonly fetchPullRequestBranch: (
     input: GitFetchPullRequestBranchInput,
   ) => Effect.Effect<void, GitCommandError>;
 
-  /** Fetch a GitHub pull request head without creating or occupying a local branch. */
   readonly fetchPullRequestCommit: (
     input: GitFetchPullRequestCommitInput,
   ) => Effect.Effect<string, GitCommandError>;
 
   readonly ensureRemote: (input: GitEnsureRemoteInput) => Effect.Effect<string, GitCommandError>;
 
-  /**
-   * Fetch a remote branch into a local branch without checkout.
-   */
   readonly fetchRemoteBranch: (
     input: GitFetchRemoteBranchInput,
   ) => Effect.Effect<void, GitCommandError>;
@@ -383,7 +337,6 @@ export interface GitCoreShape {
 
   readonly deleteBranch: (input: GitDeleteBranchInput) => Effect.Effect<void, GitCommandError>;
 
-  /** Atomically delete a local branch only when it still points at the expected object id. */
   readonly deleteBranchIfUnchanged: (input: {
     readonly cwd: string;
     readonly branch: string;
@@ -412,9 +365,6 @@ export interface GitCoreShape {
     input: GitStashInfoInput,
   ) => Effect.Effect<GitStashInfoResult, GitCommandError>;
 
-  /**
-   * Remove the repository index lock file after Git reports a stale lock.
-   */
   readonly removeIndexLock: (
     input: GitRemoveIndexLockInput,
   ) => Effect.Effect<void, GitCommandError>;

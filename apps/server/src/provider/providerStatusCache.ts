@@ -1,11 +1,3 @@
-/**
- * Provider status cache helpers.
- *
- * Keeps provider readiness snapshots durable across restarts without making
- * the cache authoritative over fresh CLI probes.
- *
- * @module providerStatusCache
- */
 import {
   ServerProviderStatus,
   defaultInstanceIdForDriver,
@@ -68,8 +60,6 @@ export function resolveProviderStatusCachePath(input: {
   return `${input.stateDir}/provider-status/${input.instanceId ?? input.provider}.json`;
 }
 
-// Ignore unreadable or malformed cache entries so the server can still boot
-// and fall back to fresh probes or empty state.
 export const readProviderStatusCache = (
   filePath: string,
   expected?: {

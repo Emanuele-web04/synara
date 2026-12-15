@@ -1,8 +1,3 @@
-// Orchestrate the live provider-usage fetchers — defensive batch fetch (one failure never
-// blocks the others), per-provider snapshot caching with single-flight coalescing, and enrichment
-// of Codex/Claude live snapshots with the locally-derived token-total usage lines. Exposes both a
-// plain async API (for tests) and an Effect that reads ServerConfig (for the WS RPC handler).
-
 import type {
   ProviderKind,
   ServerConsumeCodexResetCreditInput,
@@ -40,7 +35,6 @@ import { PROVIDER_USAGE_FETCHERS } from "./registry";
 import type { ProviderUsageContext } from "./types";
 import { credentialFingerprint } from "./credentials";
 
-// Providers whose live snapshot is enriched with on-disk token-total lines (24h/7d/30d).
 const LOCAL_ARCHIVE_PROVIDERS: ReadonlySet<ProviderKind> = new Set(["codex", "claudeAgent"]);
 
 const providerChildKind = (provider: ProviderKind): ProviderChildKind =>
@@ -89,13 +83,6 @@ function buildProviderContext(
   };
 }
 
-// Every UI surface (header chip, branch toolbar, settings panel) plus their periodic refetches
-// funnels through this cache, so one browser tab doesn't hammer provider endpoints — or spawn
-// `claude auth status` processes — once per surface. Fresh snapshots are served from memory,
-// concurrent requests for the same provider coalesce into a single fetch, and `forceRefresh`
-// (the settings panel's explicit refresh button) bypasses the TTL but still joins an in-flight
-// fetch. Degraded snapshots (errors, re-served last-good data) expire faster so recovery is
-// picked up quickly. Instance scopes are pruned when their account is removed or disabled.
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60 * 1000;
 const SNAPSHOT_CACHE_DEGRADED_TTL_MS = 60 * 1000;
 
@@ -131,9 +118,6 @@ async function resolveCredentialKey(
     if (credentialKey === null || (!ctx.instanceId && fetcher?.retainSnapshot !== false)) {
       return credentialKey;
     }
-    // A renamed/reconfigured route can retain its credential identity while its
-    // archive root, binary or reset permission changes. Keep those reads coherent,
-    // retaining only a non-secret fingerprint of the launch context.
     const contextKey = credentialFingerprint(
       JSON.stringify({
         env: ctx.env,
@@ -273,7 +257,6 @@ async function enrichWithLocalUsage(
   return { ...snapshot, usageLines: [...snapshot.usageLines, ...localLines] };
 }
 
-/** Plain async batch fetch for supported providers. Never throws. */
 export async function collectProviderUsageSnapshots(
   ctx: ProviderUsageContext,
   options: {
@@ -352,8 +335,6 @@ function instanceUsageContext(
       selectedEnvironment?.XDG_CONFIG_HOME ||
       (codex?.binaryPath && codex.binaryPath !== ctx.codexBinaryPath),
     );
-    // Use the runtime's authoritative auth boundary, including aliases of the
-    // ambient home and environment-only accounts that own private overlay auth.
     env.CODEX_HOME =
       !instance.isDefault || codex?.accountId || shadowHomePath
         ? nodePath.dirname(
@@ -377,7 +358,6 @@ function instanceUsageContext(
     isolateCredentials ||=
       Boolean(start?.claudeAgent?.homePath || env.CLAUDE_CONFIG_DIR) ||
       env.CLAUDE_SECURESTORAGE_CONFIG_DIR !== undefined;
-    // A custom config/secure-store root is not the default ~/.claude archive.
     skipLocalUsage ||=
       isolateCredentials || Boolean(env.CLAUDE_CONFIG_DIR || env.CLAUDE_SECURESTORAGE_CONFIG_DIR);
   } else {
@@ -396,7 +376,6 @@ function instanceUsageContext(
         env.PI_CODING_AGENT_DIR = expandProviderAccountHomePath(start.pi.agentDir, ctx.homeDir);
       }
     } else if (instance.driver === "devin" && isolateCredentials) {
-      // Matches Devin's terminal profile boundary; it has no shared process-home builder.
       const homeDir =
         selectedEnvironment?.HOME ||
         nodePath.join(
@@ -491,8 +470,6 @@ export const listProviderUsage = Effect.fn(function* (input: ServerListProviderU
   });
 });
 
-/** Spend one banked Codex reset, then drop the cached Codex snapshot so the
- * next read reflects the spend. A spent reset shows up as a fresh quota read. */
 export const consumeCodexResetCreditEffect = Effect.fn(function* (
   input: ServerConsumeCodexResetCreditInput,
 ) {
@@ -560,7 +537,6 @@ const RECOVERY_ENVIRONMENT_KEYS: Readonly<Partial<Record<ProviderKind, readonly 
   ],
 };
 
-/** Resolve native account identity and explicit launch scope without fetching or refreshing quota. */
 export const providerUsageRecoveryBindingKey = Effect.fn(function* (input: {
   readonly provider: string;
   readonly instanceId: string;
@@ -577,8 +553,6 @@ export const providerUsageRecoveryBindingKey = Effect.fn(function* (input: {
       candidate.instanceId === input.instanceId,
   );
   const fetcher = instance ? PROVIDER_USAGE_FETCHERS[instance.driver] : undefined;
-  // Each refusal is logged with its reason: an unproven identity keeps every limited
-  // turn manual, and a silent null made that indistinguishable from "not limited".
   const refuse = (reason: string, cause?: unknown) =>
     Effect.logWarning("usage-limit recovery unavailable: provider account binding refused", {
       provider: input.provider,
@@ -620,8 +594,7 @@ export const providerUsageRecoveryBindingKey = Effect.fn(function* (input: {
         cwd: providerContext.workingDirectory ?? providerContext.homeDir,
       });
       if (resolvedBinary === null) return { refused: "provider-binary-unresolved" };
-      // Explicit environment/configuration can contain secrets; retain only the final hash.
-      // File-backed OAuth token rotation is deliberately absent from this launch fence.
+      // Env/config may hold secrets, so keep only the final hash; file-backed OAuth token rotation is excluded from this fence.
       return {
         key: credentialFingerprint(
           JSON.stringify({

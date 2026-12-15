@@ -65,7 +65,6 @@ export const ProjectionThread = Schema.Struct({
   forkSourceThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   forkSourceMessageId: Schema.optional(Schema.NullOr(MessageId)),
   sidechatSourceThreadId: Schema.optional(Schema.NullOr(ThreadId)),
-  // Standalone sidechats only (see ThreadSidechatContext); null for every other thread.
   sidechatContext: Schema.optional(Schema.NullOr(ThreadSidechatContext)),
   sidechatLastActivityAt: Schema.optional(Schema.NullOr(IsoDateTime)).pipe(
     Schema.withDecodingDefault(() => null),
@@ -74,13 +73,9 @@ export const ProjectionThread = Schema.Struct({
     Schema.withDecodingDefault(() => null),
   ),
   lastKnownPr: Schema.NullOr(OrchestrationThreadPullRequest),
-  // Omission or null preserves the stored links on upsert; null on read means the row predates
-  // links or holds links this build cannot decode (readers fall back to `lastKnownPr`).
   pullRequests: Schema.optional(Schema.NullOr(Schema.Array(OrchestrationThreadPullRequestLink))),
   latestTurnId: Schema.NullOr(TurnId),
   handoff: Schema.NullOr(ThreadHandoff),
-  // Omission preserves an existing review during legacy whole-row upserts;
-  // null explicitly clears it.
   claudeCacheReview: Schema.optional(Schema.NullOr(PendingClaudeCacheReview)),
   pinnedMessages: Schema.NullOr(ThreadPinnedMessages),
   notes: Schema.NullOr(ThreadNotes),
@@ -107,7 +102,6 @@ export const ProjectionThread = Schema.Struct({
   settledAt: Schema.optional(Schema.NullOr(IsoDateTime)).pipe(
     Schema.withDecodingDefault(() => null),
   ),
-  // A host-owned wait and cancellation fence survive restarts independently of UI clients.
   usageLimitRecovery: Schema.optional(Schema.NullOr(UsageLimitRecovery)),
   usageLimitRecoverySource: Schema.optional(Schema.NullOr(UsageLimitRecoverySource)),
   usageLimitRecoveryCancelledAt: Schema.optional(Schema.NullOr(IsoDateTime)),

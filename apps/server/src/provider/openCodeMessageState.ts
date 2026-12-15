@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
 
-// Keep a fixed-size fingerprint, rather than retaining a second serialized copy
-// of every tool output. Original parts and emitted-text state remain intact.
 export function openCodeSnapshotKey(value: unknown): string {
   let serialized: string;
   try {
@@ -12,13 +10,6 @@ export function openCodeSnapshotKey(value: unknown): string {
   return createHash("sha256").update(serialized).digest("hex");
 }
 
-/**
- * `partById` with a message-id secondary index maintained by the Map methods
- * themselves, so every existing `set`/`delete` site keeps the index in step
- * without a parallel bookkeeping call. `partById` holds every part of the whole
- * OpenCode session, so looking a message's parts up here instead of scanning
- * the map keeps per-event cost independent of session length.
- */
 export class OpenCodePartIndex<Part extends { readonly messageID: string }> extends Map<
   string,
   Part
@@ -84,7 +75,6 @@ export class OpenCodePartIndex<Part extends { readonly messageID: string }> exte
   }
 }
 
-// Owns eviction of provider message state, including deltas received before a part snapshot.
 export interface OpenCodeMessageState<Part extends { readonly messageID: string }> {
   readonly messageRoleById: Map<string, "user" | "assistant">;
   readonly messageSnapshotKeyById: Map<string, string>;

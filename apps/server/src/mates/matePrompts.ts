@@ -14,7 +14,6 @@ import { isProjectNoteId, type ProjectNotes } from "./projectNotes.ts";
 export const MATE_CONTEXT_MAX_CHARS = 12_000;
 const ROSTER_MEMORY_MAX_CHARS = 480;
 const GLOBAL_MEMORY_MAX_CHARS = 1_500;
-/** All project notes together; the roster after them must still fit the section. */
 const PROJECT_NOTES_MAX_CHARS = 3_000;
 const CLOSING_TAG = "</mates_mate>";
 
@@ -41,13 +40,11 @@ export interface MateRosterEntry {
 }
 
 export interface MateDelegationContext {
-  /** Mate names from the root requester to this mate; empty when the user started the turn. */
   readonly chainNames: readonly string[];
   readonly depth: number;
   readonly humanRooted: boolean;
 }
 
-/** `text` trimmed to at most `max` characters, an ellipsis marking a cut. */
 export const clip = (text: string, max: number) => {
   const trimmed = text.trim();
   return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1).trimEnd()}…`;
@@ -55,11 +52,6 @@ export const clip = (text: string, max: number) => {
 
 const MEMORY_INDEX_ENTRY = /^- \[(.*)\]\(([^)]*)\)(?: — (.*))?$/u;
 
-/**
- * A MEMORY.md index as one line for another mate's context: each note as "title: summary", the
- * newest first (by the date in its path, then by position), without the heading and link paths
- * that would spend the budget, then any other lines the user wrote; cut at `max` characters.
- */
 export function compactMemoryIndex(index: string, max: number): string {
   const entries: { readonly text: string; readonly date: string; readonly order: number }[] = [];
   const other: string[] = [];
@@ -87,10 +79,6 @@ export function compactMemoryIndex(index: string, max: number): string {
   return clip([...newestFirst, ...other].join("; ").replace(/\s+/g, " "), max);
 }
 
-/**
- * The shared project notes in a mate's context (see projectNotes.ts): Synara's record of what
- * every mate did in the projects of this mate's scope. Data only; the total is capped.
- */
 export function renderProjectNotesLines(notes: readonly ProjectNotes[]): string[] {
   const withLines = notes.filter((project) => project.lines.length > 0);
   if (withLines.length === 0) return [];
@@ -124,14 +112,6 @@ export function describeMateScope(scope: MateScope, projectNames: readonly strin
   return `${projects}${paths}`;
 }
 
-/**
- * How a mate writes (HoloBot's chat logic): its chat is a messaging app, so it answers short, in
- * plain words, and texts the user what it is doing while it works, since its tool steps never
- * show. Each text it writes between tool calls shows at once as its own message; once the turn
- * ends the earlier ones fold away and its last message stands, so the answer goes last. Started
- * work is reported as started, never as done. A check-in counts as silent by its first reply, so
- * automation turns send no progress lines.
- */
 export const MATE_CHAT_STYLE_LINES: readonly string[] = [
   "- Your chat is a messaging app, not a terminal. Write like a teammate texting: short, plain words, one idea per message.",
   '- The user sees your texts, never your tool calls; each text you write between tool calls shows at once as its own message. When a request needs tools, first text one line saying what you will come back with ("On it: finding why the picker locks."). A reply that needs no tool skips it.',
@@ -143,12 +123,6 @@ export const MATE_CHAT_STYLE_LINES: readonly string[] = [
   "- When something fails or is refused, say in one or two plain sentences what did not happen and what you need or will do next.",
 ];
 
-/**
- * What a mate reads in place of the Hub coordinator intro, playbook and watch rules. Those tell a
- * coordinator to propose threads and wait, to speak only when something needs attention and to
- * log every outcome in decisions.md, which contradicts the Mates rules; the mate keeps the Hub's
- * records (its id, memory, decisions, task reports) under the Mates rules instead.
- */
 export function renderMateHubIntro(hubId: string): string {
   return [
     `You are a mate, and this Hub is yours (Hub id "${hubId}"): your chat is its coordinator chat and your tasks are its threads. The Mates rules in <mates_mate> below decide how you act and write; Hub coordinator rules do not apply to you.`,
@@ -157,11 +131,6 @@ export function renderMateHubIntro(hubId: string): string {
   ].join("\n");
 }
 
-/**
- * The prompt of a mate's own wake: the Hub automation that runs in its chat when a task it
- * started ends. It acts on the result and tells the user, instead of the Hub heartbeat's "reply
- * only when something needs attention", so a finished task is not met with silence.
- */
 export const MATE_WAKE_PROMPT = [
   "A task you started has ended, failed, stopped or hit a usage limit.",
   'Read the "Finished work" note and the Worker reports in your context and act on them: when a result unblocks the next step of the user\'s request and you may still start steps on your own, start that step now. Prefer direct verification and follow-through on the existing branch. Respect approvals, stops and the step limit.',
@@ -170,7 +139,6 @@ export const MATE_WAKE_PROMPT = [
   `Answer exactly "${COORDINATOR_CHECKIN_SILENT_SENTINEL}" only when nothing changed since you last wrote to the user and no "Finished work" note tells you to speak.`,
 ].join(" ");
 
-/** What Synara itself saw on a task's thread (not the task's own account of it). */
 export interface ObservedTask {
   readonly pr: {
     readonly number: number;
@@ -182,7 +150,6 @@ export interface ObservedTask {
     readonly deletions?: number | null | undefined;
     readonly changedFiles?: number | null | undefined;
   } | null;
-  /** The PR's checks, read from GitHub when the PR is open; null when unknown. */
   readonly checks?: {
     readonly state: "none" | "pending" | "passing" | "failing";
     readonly failing: readonly string[];
@@ -190,9 +157,7 @@ export interface ObservedTask {
   readonly branch: string | null;
   readonly lastTurnState: string | null;
   readonly lastError: string | null;
-  /** Why the task has no pull request yet: waiting for the user's OK, declined, or a failure. */
   readonly prNote?: string | null | undefined;
-  /** The thread's pending usage-limit resume, when it is paused on a provider limit. */
   readonly usageLimit?: {
     readonly resetAt: string;
     readonly state?: "waiting" | "resuming" | undefined;
@@ -255,14 +220,11 @@ export interface FinishedWorkTask {
   readonly observed: string | null;
 }
 
-/** Tasks the mate started for one user request that ended without a word to the user. */
 export interface FinishedWorkGroup {
-  /** The user's message that asked for them, which authorizes a next step; null when unknown. */
   readonly sourceMessageId: string | null;
   readonly requestText: string | null;
   readonly ended: readonly FinishedWorkTask[];
   readonly stillRunning: readonly string[];
-  /** Nothing else for the request runs (or a task failed): the mate must speak. */
   readonly mustSpeak: boolean;
   readonly stepsLeft: number;
 }
@@ -309,10 +271,6 @@ function finishedWorkGroupLines(group: FinishedWorkGroup, inReport: boolean): st
   return lines;
 }
 
-/**
- * The "Finished work" note in a mate's context: tasks it started that ended since it last spoke.
- * Shown on every turn, so whichever turn comes next (the user's, the Hub's wake, a watch) knows.
- */
 export function renderFinishedWorkLines(groups: readonly FinishedWorkGroup[]): string[] {
   if (groups.length === 0) return [];
   const lines = [
@@ -324,10 +282,6 @@ export function renderFinishedWorkLines(groups: readonly FinishedWorkGroup[]): s
   return lines;
 }
 
-/**
- * The message of the recap turn the server starts when a mate's own tasks ended and it stayed
- * silent. Never mentions the silent answer: this turn is not a check-in and must speak.
- */
 export function renderOwnTaskReport(groups: readonly FinishedWorkGroup[]): string {
   const lines = ["Mates report: tasks you started have ended and you have not told the user yet."];
   for (const group of groups) lines.push(...finishedWorkGroupLines(group, true));
@@ -338,7 +292,6 @@ export function renderOwnTaskReport(groups: readonly FinishedWorkGroup[]): strin
   return lines.join("\n");
 }
 
-/** A task the fallback message names, from what Synara observed (never the task's own words). */
 export interface OwnTaskFallbackTask {
   readonly title: string;
   readonly failed: boolean;
@@ -350,11 +303,6 @@ export interface OwnTaskFallbackTask {
 
 const FALLBACK_MAX_TASKS = 3;
 
-/**
- * The message Synara writes in the mate's chat itself when the mate stayed silent through every
- * recap turn: the tasks that ended and what Synara observed, so the user is never left without
- * a word. Built from facts only; it makes no claim the observation does not support.
- */
 export function renderOwnTaskFallback(input: {
   readonly ended: readonly OwnTaskFallbackTask[];
   readonly stillRunning: readonly string[];
@@ -383,7 +331,6 @@ export function renderMateContextSection(input: {
   readonly roster: readonly MateRosterEntry[];
   readonly delegation: MateDelegationContext;
   readonly controlWithoutAsking: boolean;
-  /** Tasks it started that ended without a word to the user (see renderFinishedWorkLines). */
   readonly finishedWork?: readonly FinishedWorkGroup[];
   readonly projectNotes?: readonly ProjectNotes[];
   readonly globalMemoryIndex?: string;
@@ -497,12 +444,9 @@ export function renderMateContextSection(input: {
       );
     }
   }
-  // A long section loses its tail, never its closing tag.
   return `${clip(lines.join("\n"), MATE_CONTEXT_MAX_CHARS - CLOSING_TAG.length - 1)}\n${CLOSING_TAG}`;
 }
 
-/** Verbs a mate role usually starts with, in their base form. Words outside it still count as a
- * verb when an object follows ("Wrangles the data", "QA the notes"). */
 const ROLE_VERBS: ReadonlySet<string> = new Set(
   (
     "analyze analyse answer approve archive automate check clean coordinate create curate debug " +
@@ -512,11 +456,6 @@ const ROLE_VERBS: ReadonlySet<string> = new Set(
   ).split(" "),
 );
 
-/**
- * Verbs that are just as often a noun at the start of an area ("Release notes", "Test
- * coverage"): their "-s" form is still a verb ("Releases the app"), but their base form counts
- * only when an object follows ("Test the app").
- */
 const ROLE_VERBS_ALSO_NOUNS: ReadonlySet<string> = new Set(
   (
     "audit build design document draft format help label measure plan profile release report " +
@@ -524,7 +463,6 @@ const ROLE_VERBS_ALSO_NOUNS: ReadonlySet<string> = new Set(
   ).split(" "),
 );
 
-/** Words that open an object, so the word before them reads as a verb ("QA the notes"). */
 const OBJECT_OPENERS: ReadonlySet<string> = new Set(
   (
     "the a an all any each every some its their your our my his her this that these those it " +
@@ -532,7 +470,6 @@ const OBJECT_OPENERS: ReadonlySet<string> = new Set(
   ).split(" "),
 );
 
-/** Words after which an "-s" word is a plural noun, not a verb ("notes and docs for the team"). */
 const NOUN_FOLLOWERS: ReadonlySet<string> = new Set(
   (
     "for to in on at of with from by about into onto across over under and or but nor as than " +
@@ -541,7 +478,6 @@ const NOUN_FOLLOWERS: ReadonlySet<string> = new Set(
   ).split(" "),
 );
 
-/** Third-person verbs whose first person is not the "-s"-less form. */
 const IRREGULAR_FIRST_PERSON: ReadonlyMap<string, string> = new Map([
   ["is", "am"],
   ["has", "have"],
@@ -559,21 +495,11 @@ function firstPersonOf(word: string): string | null {
   return lower.slice(0, -1);
 }
 
-/** Lowercase a sentence-initial word unless it is an acronym or mixed case ("QA", "TypeScript"). */
 function lowerLead(word: string): string {
   const rest = word.slice(1);
   return rest === rest.toLowerCase() ? word.toLowerCase() : word;
 }
 
-/**
- * The role as the mate's own sentence after "I'm <name>.". Roles are written as imperatives
- * ("Review the source"), in the third person ("Runs the tests and reviews changes") or as a
- * plain area ("Web UI in every project"); they become "I review the source.", "I run the tests
- * and review changes." and "I work on web UI in every project.". Every coordinated third-person
- * verb turns first person too, while plural nouns stay ("Summarizes notes and docs" → "I
- * summarize notes and docs"). A role already in the first person keeps its words; an acronym
- * keeps its capitals. Always one full stop at the end.
- */
 function roleSentence(role: string): string {
   const text = role.trim().replace(/[.!?…\s]+$/u, "");
   if (!text) return "";
@@ -704,17 +630,10 @@ export function renderDelegationReport(entries: readonly DelegationReportEntry[]
   return lines.join("\n");
 }
 
-/**
- * The result kept on the delegation. A reply the target mate wrote after its last task ended (its
- * wake reply) already tells what the tasks did, so it stands alone. Otherwise the reply can
- * predate the tasks it started ("queued"), so their outcomes come first, then the reply.
- */
 export function summarizeDelegationResult(input: {
   readonly lastReply: string | null;
-  /** When the last reply was written. */
   readonly lastReplyAt?: string | null;
   readonly taskSummaries: readonly string[];
-  /** When the last of those tasks last changed (ended, once the delegation settles). */
   readonly tasksEndedAt?: string | null;
 }): string | null {
   const trimmed = input.lastReply?.trim();

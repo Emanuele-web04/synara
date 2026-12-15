@@ -15,7 +15,6 @@ import { resolveBrowserHostCapability } from "../../browserAutomation/browserHos
 export interface ComputerServiceLiveOptions {
   readonly backend?: ComputerBackend;
   readonly supported?: boolean;
-  /** Test override for the host platform; defaults to `process.platform`. */
   readonly platform?: NodeJS.Platform;
 }
 
@@ -34,11 +33,6 @@ export function makeComputerServiceLayer(options: ComputerServiceLiveOptions = {
               message: "No computer backend is available on this server.",
             }
           : { kind: "unsupported-platform", platform };
-      // macOS runs the bundled host the desktop app provisions; on other
-      // platforms the same backend is routable when a host endpoint is
-      // configured explicitly (the provisioned upstream driver serving the
-      // same socket protocol). No endpoint means no backend — the gate is
-      // reachability, never platform optimism.
       const hostEndpoint = process.env[CUA_HOST_SOCKET_ENV]?.trim();
       const backend =
         options.backend ??
@@ -64,8 +58,6 @@ export function makeComputerServiceLayer(options: ComputerServiceLiveOptions = {
         ...(Option.isSome(config)
           ? {
               controlStatePath: join(config.value.stateDir, "computer-control.json"),
-              // Beside the control state: the bounded mutating-call audit log,
-              // local-only and dropped-oldest past its caps.
               auditLogPath: join(config.value.stateDir, "computer-audit.jsonl"),
             }
           : {}),
@@ -73,8 +65,7 @@ export function makeComputerServiceLayer(options: ComputerServiceLiveOptions = {
       yield* Effect.addFinalizer(() => Effect.promise(() => manager.dispose()));
       let availability: ComputerAvailability;
       if (options.supported === undefined) {
-        // The passive probe, never the establishing read. Boot runs for every
-        // user of every build, long before anyone has asked for a desktop.
+        // Use the passive probe, not the establishing read: boot runs for every user before anyone has asked for a desktop.
         availability = yield* Effect.promise(() => backend.probeAvailability());
       } else if (options.supported) {
         availability = { kind: "available", backend: "test-override" };
@@ -85,7 +76,6 @@ export function makeComputerServiceLayer(options: ComputerServiceLiveOptions = {
         };
       }
       return {
-        // Supported backends remain routable even before setup grants access.
         supported: options.supported ?? !(backend instanceof UnavailableComputerBackend),
         availability,
         manager,

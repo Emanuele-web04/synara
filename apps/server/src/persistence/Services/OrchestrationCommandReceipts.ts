@@ -46,12 +46,6 @@ export const GetByCommandIdInput = Schema.Struct({
 export type GetByCommandIdInput = typeof GetByCommandIdInput.Type;
 
 export interface OrchestrationCommandReceiptRepositoryShape {
-  /**
-   * Insert a command receipt without replacing an existing command identity.
-   *
-   * Returns `false` when `commandId` already exists; callers must compare the stored
-   * fingerprint and must never overwrite its original result.
-   */
   readonly insert: (
     receipt: NewOrchestrationCommandReceipt,
   ) => Effect.Effect<boolean, OrchestrationCommandReceiptRepositoryError>;

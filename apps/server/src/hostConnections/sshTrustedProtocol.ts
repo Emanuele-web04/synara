@@ -2,7 +2,6 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 export const SSH_TRUSTED_RPC_PATH = "/ssh/v1/rpc";
 export const SSH_CAPABILITY_SCHEME = "SynaraSsh";
-/** Bridged sessions last an hour; the desktop re-dials before that, reading the capability again. */
 export const SSH_TRUSTED_SESSION_SECONDS = 60 * 60;
 
 export function sshCapabilityHeader(capability: string): string {
@@ -21,7 +20,6 @@ export function sshCapabilityMatches(presented: string | undefined, expected: st
   return timingSafeEqual(digest(presented), digest(expected));
 }
 
-/** Names the remote attachment principal without revealing the capability. */
 export function sshCapabilityDigest(capability: string): string {
   return createHash("sha256").update(`synara-ssh-capability:${capability}`).digest("hex");
 }

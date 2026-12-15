@@ -2,13 +2,7 @@ import { lazyModule } from "../../lazyModule.ts";
 
 export type AcpSdkModule = typeof import("@agentclientprotocol/sdk");
 
-/**
- * Loads `@agentclientprotocol/sdk` on first use. Every ACP-backed provider
- * (Cursor, Droid, Grok) only needs the SDK's runtime values once a session is
- * actually spawned, while an eager top-level import costs ~32ms on every server
- * boot. All other ACP modules consume the SDK purely as `import type`, which is
- * erased at compile time.
- */
+/** Lazy import: an eager SDK import costs ~32ms on every server boot and is only needed once a session spawns. */
 export const loadAcpSdk: () => Promise<AcpSdkModule> = lazyModule(
   () => import("@agentclientprotocol/sdk"),
 );

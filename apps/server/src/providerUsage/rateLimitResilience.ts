@@ -2,7 +2,6 @@ import type { ProviderKind, ServerProviderUsageSnapshot } from "@synara/contract
 
 import { errorSnapshot } from "./parse";
 
-/** Fallback backoff when a 429 carries no usable Retry-After header. */
 export const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
 /** Upper bound on a cooldown so a huge/hostile Retry-After can't freeze usage on stale data for hours. */
 export const MAX_RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
@@ -17,18 +16,12 @@ const MAX_TRACKED_KEYS = 32;
 interface ResilienceEntry {
   lastGoodSnapshot: ServerProviderUsageSnapshot | null;
   cooldownUntilMs: number;
-  /** Note for a cooldown that is not a rate limit (e.g. a CDN block), so it isn't mislabeled. */
   detailOverride: ((retryMins: number) => string) | null;
 }
 
 export interface RateLimitResilience {
-  /** Snapshot to serve while `key` is throttled, or null when no cooldown is active for it. */
   serveDuringCooldown(key: string, nowMs: number): ServerProviderUsageSnapshot | null;
   rememberLastGood(key: string, snapshot: ServerProviderUsageSnapshot, nowMs: number): void;
-  /**
-   * Begin a cooldown for `key` honoring Retry-After (clamped), then return the snapshot to serve.
-   * `detail` replaces the instance's throttle note for this cooldown only.
-   */
   enterCooldown(
     key: string,
     nowMs: number,
@@ -41,7 +34,6 @@ export interface RateLimitResilience {
 export function createRateLimitResilience(options: {
   provider: ProviderKind;
   source: string;
-  /** Builds the throttle note shown on the served snapshot, given the rounded minutes until retry. */
   detail: (retryMins: number) => string;
   defaultCooldownMs?: number;
   maxCooldownMs?: number;
@@ -53,15 +45,11 @@ export function createRateLimitResilience(options: {
   const entryFor = (key: string, nowMs: number): ResilienceEntry => {
     const existing = store.get(key);
     if (existing) {
-      // Re-insert so iteration order tracks write recency for eviction.
       store.delete(key);
       store.set(key, existing);
       return existing;
     }
-    // Prefer the oldest inactive entry, but never discard an account while its cooldown is
-    // active: doing so would resume requests against an endpoint that explicitly throttled us.
-    // The store may temporarily exceed the soft cap when more than 32 accounts are simultaneously
-    // cooling down; later insertions prune expired entries back toward the bound.
+    // Never discard an account while its cooldown is active (requests would resume against a throttling endpoint); the soft cap may be exceeded.
     if (store.size >= MAX_TRACKED_KEYS) {
       for (const [candidateKey, candidate] of store) {
         if (candidate.cooldownUntilMs <= nowMs) {
@@ -84,10 +72,7 @@ export function createRateLimitResilience(options: {
       Math.max(1, Math.ceil((entry.cooldownUntilMs - nowMs) / 60_000)),
     );
 
-  // The last clean fetch with a staleness note when we have it, otherwise an error snapshot that at
-  // least explains the throttle. The last-good note rides on `status: "ok"` so the UI keeps rendering
-  // the limits instead of hiding the section on a non-ok snapshot; `stale: true` (with the original
-  // `updatedAt`) lets consumers tell a re-served snapshot from a fresh read.
+  // Last-good rides status "ok" so the UI keeps rendering limits; stale:true with the original updatedAt marks a re-served snapshot.
   const snapshotForCooldown = (
     entry: ResilienceEntry,
     nowMs: number,

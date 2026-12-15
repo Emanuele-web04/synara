@@ -125,122 +125,35 @@ import { clampTextToLength } from "./utf8Truncation.ts";
 export const COMPUTER_FRAME_QUEUE_LIMIT = 8;
 export const COMPUTER_FRAME_SOCKET_BUDGET_BYTES = 2 * 1024 * 1024;
 
-/**
- * Crash backstop for the desktop lease, not the normal release path.
- *
- * Foreground input, clipboard and complete gestures share one exclusive
- * desktop lease. A backend proving exact background delivery instead owns
- * its application's keyboard/modal state, or one window for pure semantic
- * writes. Unrelated applications can progress between atomic native actions.
- * Ownership is released the moment the owner's turn ends
- * (`releaseDesktopControl`, driven by the provider
- * runtime's terminal turn and session events), because a takeover mid-turn
- * corrupts the owner: its drag is teleported, its typing is retargeted. Idle
- * expiry only covers the case where that signal never arrives — a provider
- * process that died without a terminal event — and so is deliberately long: a
- * model can think for minutes between two tool calls, and expiring under a live
- * turn is the failure this whole mechanism exists to prevent. Five minutes
- * leaves a long-running model's legitimate thinking time undisturbed.
- */
+/** Idle expiry only covers a provider that died without a terminal event, so it is long: a model can think for minutes between tool calls. */
 export const COMPUTER_LEASE_IDLE_MS = 300_000;
 
-/**
- * How long the enable path waits for in-flight stops and the durable
- * preference write before giving up. The write is a local file store and a
- * stop is a bounded native round trip, so anything past this is wedged — and
- * a wedged enable must fail closed (staying disabled) rather than wedge the
- * caller or open authority on an unrecorded preference.
- */
+/** A wedged stop or preference write must fail the enable closed rather than open authority on an unrecorded preference. */
 export const COMPUTER_CONTROL_ENABLE_TIMEOUT_MS = 30_000;
 
-/**
- * How long the desktop is given to settle before the screenshot that rides on
- * an action result is captured. Long enough for a menu to open or a keystroke
- * to paint, short enough not to throttle the action loop the screenshot exists
- * to speed up.
- */
 export const COMPUTER_ACTION_SETTLE_MS = 300;
 
-/**
- * The driver-observed settle that replaces the fixed wait when the backend
- * exposes `waitForSettle`: the AX observer debounces
- * the configured `actionSettleMs` of notification silence after a
- * mutation, bounded by `COMPUTER_ACTION_OBSERVER_SETTLE_TIMEOUT_MS` when the
- * surface keeps churning (a busy indicator, a repeating animation). A
- * settled verdict usually lands faster than the fixed budget; a busy surface
- * waits longer than it — both better than the blind sleep they replace.
- */
 export const COMPUTER_ACTION_OBSERVER_SETTLE_TIMEOUT_MS = 5_000;
 export const COMPUTER_ACTION_OBSERVER_SETTLE_QUIET_MS = COMPUTER_ACTION_SETTLE_MS;
 
-/**
- * How long paste waits before restoring the user's previous clipboard. The
- * target application reads the pasteboard off the keystroke asynchronously, so
- * restoring immediately would hand it the old contents. There is no observable
- * "the app read it" event, so this is a fixed settle like the action-screenshot
- * one above — long enough for the paste to land, short enough that a user who
- * reaches for their own clipboard next is not racing us.
- */
+/** The target app reads the pasteboard asynchronously with no observable read event, so paste restore waits a fixed time. */
 export const COMPUTER_PASTE_RESTORE_MS = 250;
 
-/**
- * Trailing-edge window on the republish that a backend window change triggers.
- *
- * A publish costs one availability read, one window read and one screen-size
- * read per thread, and the window read is itself what reports a change — so a
- * desktop with a ticking window title (a clock, a download percentage, a video
- * player's timer) publishes, observes its own read as a change, and publishes
- * again, once per thread, without ever settling. Coalescing turns that into at
- * most one pass per window, which is the only rate that is bounded by something
- * other than how fast D-Bus answers.
- *
- * The window list itself is not delayed by this: `computer.windows-changed` is
- * emitted immediately from the event, with no backend call at all.
- */
+/** Coalesced because a ticking window title makes each publish observe its own read as a change and republish forever. */
 export const COMPUTER_WINDOWS_PUBLISH_DEBOUNCE_MS = 250;
 
-/**
- * The first vertical scroll into a window whose gearing is unknown is split:
- * this many requested pixels go first as a probe whose travel is measured and
- * learned, and the remainder is delivered pre-corrected. Sized so that even a
- * client gearing pixels up by the largest believable ratio keeps the probe's
- * travel inside the correlator's measurable band, while staying above the
- * store's minimum learnable injection.
- */
+/** Sized so a heavily geared client's probe travel stays in the correlator's measurable band, above the store's minimum learnable injection. */
 export const SCROLL_PROBE_PX = 48;
-/**
- * Requests at or below this skip the probe: they are already probe-sized, and
- * even a heavily geared client keeps their travel measurable. Anything larger
- * into an unmeasured window is split — a 90 px request at 7x already travels
- * past what a window-height capture pair can correlate.
- */
+/** At or below this the request is already probe-sized; 90 px at 7x already travels past what a window-height capture pair can correlate. */
 export const SCROLL_PROBE_TRIGGER_PX = SCROLL_PROBE_PX;
 
-/**
- * How close a leg's measured travel must land to its predicted distance before
- * that measurement itself counts as the settle evidence
- * (`SYNARA_CUA_CONDITIONAL_SETTLE`): the relative slack covers animation and
- * delivery residue on long legs, the floor covers the correlator's row
- * quantization on short ones.
- */
+/** The relative slack covers animation and delivery residue on long legs; the floor covers the correlator's row quantization on short ones. */
 export const SCROLL_SETTLE_ARRIVAL_TOLERANCE = 0.15;
 export const SCROLL_SETTLE_ARRIVAL_MIN_PX = 4;
 
-/**
- * How long recordError waits before republishing the threads it touched, so an
- * outage that fails ten calls in a burst costs one publish, not ten.
- */
 export const COMPUTER_ERROR_REPUBLISH_DEBOUNCE_MS = 250;
 
-/**
- * How long the running-app inventory a denylist window check resolves pids
- * through may be reused. `list_windows` carries an app name and a pid but no
- * bundle id, so a name that does not itself match the denylist is resolved
- * through `list_apps` — the same read `computer_list_apps` makes. Caching it
- * keeps every click and keystroke from paying for a process enumeration;
- * thirty seconds is short enough that a freshly-installed password manager is
- * still refused on essentially the next call.
- */
+/** Cached so each input does not enumerate processes; 30 seconds still refuses a freshly installed password manager on about the next call. */
 const COMPUTER_DENYLIST_APP_CACHE_MS = 30_000;
 
 export type ComputerEventListener = (event: ComputerEvent) => void;
@@ -248,24 +161,13 @@ export type ComputerEventListener = (event: ComputerEvent) => void;
 interface ThreadComputerRuntimeState {
   version: number;
   lastError: string | null;
-  /**
-   * An error reported by a caller (stream attach, device surface), not by
-   * the physical read — `publishNow` owns `lastError` and would erase it.
-   * The next publish carries it in the snapshot's `lastError` slot, then it
-   * is consumed and cleared.
-   */
   reportedError: string | null;
   inputPause?: NonNullable<ThreadComputerState["inputPause"]>;
   windows: readonly ComputerWindow[];
   screenSize: ComputerScreenSize;
   availability: ComputerAvailability;
   cursor?: ComputerPoint;
-  /**
-   * Whether this thread's agent activity has already asked the UI to open the
-   * computer pane. Actions arrive every few seconds, so surfacing is once per
-   * thread: repeating the request would emit an event per click and could yank
-   * a user who deliberately closed the pane back to it.
-   */
+  /** Surface the pane once per thread so repeated requests do not yank back a user who deliberately closed it. */
   paneSurfaced: boolean;
 }
 
@@ -290,31 +192,18 @@ interface BackgroundLease extends DesktopLease {
 export interface ComputerManagerOptions {
   readonly backend: ComputerBackend;
   readonly controlStatePath?: string;
-  /**
-   * Where the mutating-call audit log appends — beside the control state in
-   * the server state dir. Absent means no audit file: tests and in-memory
-   * embeddings get the same behavior the feature had before it existed.
-   */
   readonly auditLogPath?: string;
   readonly transport?: FrameTransport<string, ComputerStreamFrame>;
   readonly now?: () => number;
   readonly leaseIdleMs?: number;
-  /** Injected for tests, so action-screenshot tests do not sleep for real. */
   readonly actionSettleMs?: number;
-  /** Injected for tests, so window-churn tests do not wait out the real window. */
   readonly windowsPublishDebounceMs?: number;
-  /** Injected for tests; decodes and correlates two PNG captures. */
   readonly measureScrollTravel?: (
     before: Uint8Array,
     after: Uint8Array,
   ) => number | undefined | Promise<number | undefined>;
 }
 
-/**
- * A resolved pointer target, plus what the window read taken while resolving it
- * showed covering the point. The covering list rides along so the raise-failure
- * path can decide whether to refuse without paying a second window read.
- */
 interface ResolvedPointTarget {
   readonly point: ComputerPoint;
   readonly windowId?: string;
@@ -322,20 +211,10 @@ interface ResolvedPointTarget {
   readonly semantic?: ComputerResolvedTarget;
 }
 
-/**
- * What the raise/focus step needs. The point is optional because keyboard
- * actions name a window without one, and with no point there is nothing an
- * occlusion check could be about.
- */
 type PreparedTarget = Omit<ResolvedPointTarget, "point"> & {
   readonly point?: ComputerPoint;
 };
 
-/**
- * The click variants `computer_click` folds into one call: which button, and
- * how many presses. The driver exposes left x1-3 and a single right click;
- * every other combination is refused before a target is even resolved.
- */
 export interface ComputerClickGesture {
   readonly count?: 1 | 2 | 3;
   readonly button?: "left" | "right" | "middle";
@@ -350,12 +229,6 @@ export type ComputerActionObservation =
   | ComputerCapturedWindow
   | { readonly targetWindowClosed: true };
 
-/**
- * Refusal raised when another thread owns the desktop. It extends
- * `ComputerBackendError` so every existing catch site keeps classifying it,
- * and explicitly discourages immediate retries: time spent repeating the
- * same refusal cannot free the other conversation's desktop lease.
- */
 export class ComputerLeaseError extends ComputerBackendError {
   readonly code = "computer_controlled_by_other_thread";
 
@@ -373,7 +246,6 @@ export class ComputerLeaseError extends ComputerBackendError {
   }
 }
 
-/** Whether the window found frontmost before an activation was put back. */
 export type ForegroundRestoreStatus =
   | "restored"
   | "restore-missed"
@@ -396,16 +268,7 @@ export class ComputerManager {
   private nextStateVersion = -1;
   private readonly screenshotBytes = new WeakMap<ComputerScreenshot, Uint8Array>();
   private readonly threads = new Map<string, ThreadComputerRuntimeState>();
-  /**
-   * Agent calls in flight, per thread. Deliberately not a field on the thread
-   * runtime record: a thread can drive the desktop without any record existing
-   * — on a visible-desktop backend no pane is ever surfaced, so nothing creates
-   * one until a panel asks for that thread's state, which may be never — and
-   * this count is what stops the desktop lease being taken from a thread whose
-   * drag or keystroke is still running. Entries are deleted as they reach zero,
-   * so nothing accumulates and a removed thread is not resurrected by a late
-   * call.
-   */
+  /** Not on the thread record because a thread can drive the desktop before any record exists, and a late call must not resurrect it. */
   private readonly agentCallsInFlight = new Map<string, number>();
   private readonly backgroundLeases = new Map<string, BackgroundLease>();
   private readonly knownAppNames = new Set<string>();
@@ -424,43 +287,15 @@ export class ComputerManager {
   /** Depth rather than a flag: a lease publish can nest inside a window one. */
   private publishAllDepth = 0;
   private windowsPublishPending = false;
-  /**
-   * Whether this backend answers `waitForSettle`. "unsupported" is sticky —
-   * the driver and the host's tool allowlist are fixed for the backend's
-   * life — but a transient failure (stale target, retired generation,
-   * cancelled call) never flips it: the next action probes again rather than
-   * permanently losing the observer over one bad target.
-   */
+  /** Unsupported is sticky, but a transient failure never flips it so one bad target cannot permanently lose the observer. */
   private observerSettle: "unknown" | "supported" | "unsupported" = "unknown";
   private windowsPublishTimer: ReturnType<typeof setTimeout> | undefined;
   private backendHealth: ComputerHealth;
   private lease: DesktopLease | null = null;
-  /**
-   * Whether anything has yet asked this backend for the desktop itself.
-   *
-   * Until something has, the manager must not: on KWin, the first backend call
-   * connects to the compositor, installs the plugin — building it from source
-   * on a machine that has never had it — and loads it into the running session.
-   * That is the right price for an agent's first tool call, a pane the user
-   * opened, or input they sent; it is the wrong price for rendering a chat,
-   * which is what seeds thread state. So state publishes read the passive probe
-   * until a real use flips this, and behave exactly as they always did after.
-   */
+  /** Until something really uses the backend, publishes use the passive probe because the first KWin call installs, and may build, the plugin. */
   private backendEngaged = false;
-  /**
-   * When the human last drove the desktop through this server's pane-input
-   * paths (`threadId === undefined` on the input methods). The foreground
-   * funnels read it to refuse a raise while the user is actively interacting;
-   * it is deliberately the manager's own clock, not a second activity bus.
-   */
   private lastUserDesktopInputAt: number | undefined;
 
-  /**
-   * Which desktop vocabulary the tool descriptions must speak. See
-   * `ComputerAgentDialect`: the shortcut form, the semantic action names, and
-   * the shape of an application identifier all differ, and describing the wrong
-   * family's answer teaches the model calls this desktop will always refuse.
-   */
   get agentDialect(): ComputerAgentDialect {
     return this.backend.agentDialect ?? "linux";
   }
@@ -485,15 +320,7 @@ export class ComputerManager {
       this.knownAppNames.delete(this.knownAppNames.values().next().value!);
   }
 
-  /**
-   * Read live rather than cached at construction: a backend that re-probes or
-   * provisions may upgrade a capability when its missing piece appears (a
-   * helper installed, a plugin built, an extension enabled), and the call is
-   * synchronous and cheap by the backend contract, so freshness costs a state
-   * publish nothing. A backend that changes its set announces it as
-   * `capabilities-changed`, which is what republishes the thread states that
-   * already read it.
-   */
+  /** Read live because a backend may gain a capability when its missing piece appears; the call is synchronous and cheap. */
   private get backendCapabilities(): ComputerCapabilities {
     return this.backend.capabilities();
   }
@@ -501,25 +328,8 @@ export class ComputerManager {
   readonly cursorActivity: CursorActivity;
   readonly spaceBroker: ComputerSpaceBroker;
   private activity: string | null = null;
-  /**
-   * The window ids the last window read saw, kept so a post-action read can be
-   * diffed against it without paying for a second one.
-   *
-   * Maintained by `readWindows`, which every window read inside this class goes
-   * through, and by the backend's own `windows-changed` events.
-   */
   private lastKnownWindowIds: ReadonlySet<string> | undefined;
-  /**
-   * The same cache keyed the other way, so a window id can be resolved to its
-   * last reported row without a second backend read. Filled on every
-   * `readWindows` and `windows-changed` event.
-   */
   private lastKnownWindows = new Map<string, ComputerWindow>();
-  /**
-   * The window ids that existed when the action now running started. The
-   * baseline for "did this action open a window?", which is the question a
-   * byte-identical post-action screenshot cannot answer on its own.
-   */
   private preActionWindowIds: ReadonlySet<string> | undefined;
   private streamAttached = false;
   private streamDesired = false;
@@ -529,10 +339,6 @@ export class ComputerManager {
   private readonly disabledThreads = new Set<string>();
   private readonly controlState: ComputerControlState;
   private readonly auditLog: ComputerAuditLog;
-  /**
-   * The running-app inventory the denylist's pid resolution reuses; see
-   * `COMPUTER_DENYLIST_APP_CACHE_MS` for the bound.
-   */
   private deniedAppsCache:
     | { readonly at: number; readonly apps: readonly ComputerApp[] }
     | undefined;
@@ -592,17 +398,7 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * One mutating-call record in the local audit log. Called at the seam where
-   * the call's final effect is already known — the gateway, after a result or
-   * a typed refusal — and never awaited by it: a full or broken log must not
-   * delay or fail the action it records.
-   *
-   * The kill switch writes nothing, and that is enforced here rather than
-   * trusted to every caller: a thread whose control is off records no
-   * entries — not even the refusal that stopped it — so disabled state can
-   * never produce evidence rows the feature was already refusing to act on.
-   */
+  /** A thread whose control is off records nothing, not even the refusal that stopped it, enforced here rather than trusted to callers. */
   recordComputerAudit(entry: Omit<ComputerAuditEntry, "ts">): void {
     if (entry.threadId !== undefined && this.controlDisabled(entry.threadId)) return;
     this.auditLog.record(entry);
@@ -612,15 +408,7 @@ export class ComputerManager {
     return this.auditLog.readHistory(input);
   }
 
-  /**
-   * The denylist check for the admission/consent keys, which are the raw
-   * strings a tool call declared — an app name, a bundle id, an executable
-   * path, or the `pid <n>` fallback consent uses when a pid could not be
-   * named. Synchronous by contract: both call sites are consent bookkeeping
-   * that cannot await a process enumeration, so the pid fallback resolves
-   * only against the last cached inventory rather than paying for a fresh
-   * one inside the serialized operation queue.
-   */
+  /** Synchronous because both callers are consent bookkeeping, so a pid fallback resolves only against the cached inventory. */
   private assertDrivenAppAllowed(app: string): void {
     const direct = computerDenylistMatch({ name: app });
     if (direct) throw new ComputerDenylistError(direct.app, direct.matched);
@@ -636,14 +424,7 @@ export class ComputerManager {
     if (resolved) throw new ComputerDenylistError(resolved.app, resolved.matched);
   }
 
-  /**
-   * The running-app inventory a window's pid resolves through. A window row
-   * carries a name and a pid but no bundle id, so a name that does not itself
-   * match is checked against the app's bundle id — how `com.dashlane.*` is
-   * caught when the reported appName is just "Dashlane". The list is cached
-   * briefly rather than enumerated per input; a failed enumeration reuses the
-   * stale copy rather than closing the check open.
-   */
+  /** Window rows carry no bundle id, so it is resolved by pid; a failed enumeration reuses the stale copy rather than failing open. */
   private async runningAppsForDenylist(): Promise<readonly ComputerApp[]> {
     const listApps = this.backend.listApps?.bind(this.backend);
     if (listApps === undefined) return this.deniedAppsCache?.apps ?? [];
@@ -658,7 +439,6 @@ export class ComputerManager {
     return apps;
   }
 
-  /** How a listed window's owning app matches the denylist, or nothing. */
   private async deniedMatchForWindow(
     window: ComputerWindow,
   ): Promise<ReturnType<typeof computerDenylistMatch>> {
@@ -675,15 +455,12 @@ export class ComputerManager {
     });
   }
 
-  /** How a pid-grain target's owning app matches the denylist, or nothing. */
   private async deniedMatchForPid(
     pid: number,
     name: string | undefined,
     bundleId?: string,
   ): Promise<ReturnType<typeof computerDenylistMatch>> {
     const direct = computerDenylistMatch({ name, bundleId });
-    // The app-level menu already resolved this process from a fresh list.
-    // Other pid-grain callers can still recover a missing bundle id by pid.
     if (direct || bundleId) return direct;
     const owner = (await this.runningAppsForDenylist()).find((candidate) => candidate.pid === pid);
     if (owner === undefined) return undefined;
@@ -693,13 +470,7 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Refuse an agent's input bound for a denylisted window. The human's own
-   * pane input is exempt — `threadId` undefined identifies the person at the
-   * keyboard, the same exemption the lease makes — while every agent-driven
-   * path resolves the window's app before a raise, a focus pin, or a dispatch
-   * can touch it.
-   */
+  /** Agent input to a denylisted window is refused; undefined threadId is the human at the pane and is exempt. */
   private async assertWindowInputAllowed(
     threadId: string | undefined,
     windowId: string,
@@ -710,11 +481,6 @@ export class ComputerManager {
     await this.assertWindowInputAllowedWindow(threadId, window);
   }
 
-  /**
-   * The same input check for a window the caller already listed — the
-   * window-grain mutation paths resolve their target before consent, so they
-   * check the row they hold rather than paying for a second enumeration.
-   */
   private async assertWindowInputAllowedWindow(
     threadId: string | undefined,
     window: ComputerWindow,
@@ -740,12 +506,7 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * Refuse a scoped read of a denylisted window — state, element tree, zoomed
-   * capture, verify — for every caller, pane included. The accessibility tree
-   * of a password manager carries field values, so scoping into the window is
-   * refused outright; presence stays visible through `list_windows`.
-   */
+  /** A password manager's accessibility tree carries field values, so scoped reads are refused for every caller including the pane. */
   private async assertWindowContentAllowed(windowId: string): Promise<void> {
     const window = (await this.readWindows()).find((candidate) => candidate.id === windowId);
     if (window === undefined) return;
@@ -753,12 +514,6 @@ export class ComputerManager {
     if (match) throw new ComputerDenylistError(match.app, match.matched);
   }
 
-  /**
-   * The visible denylisted windows, when any are on screen. Unscoped content
-   * reads — a workspace screenshot, a desktop-wide tree on dialects that
-   * answer one — cannot exclude a visible denied surface's pixels or
-   * elements, so they refuse while one is shown.
-   */
   private async deniedVisibleWindows(): Promise<
     ReadonlyArray<{
       readonly window: ComputerWindow;
@@ -798,11 +553,7 @@ export class ComputerManager {
     generation = 0,
     explicitInvocation = false,
   ): Promise<boolean> {
-    // A fresh user invocation can re-arm a stopped task. An invocation queued
-    // before Stop still carries the old generation and cannot revive input.
-    // The guard must read the generation a pending disable will bump to —
-    // the write is serialized asynchronously, so waiting out the in-flight
-    // control write is what keeps a stale invocation from slipping the gap.
+    // Wait for the in-flight control write because a pending disable will bump the generation and a stale invocation could slip through the gap.
     if (explicitInvocation && mode === "request" && this.controlDisabled(threadId)) {
       await this.pendingControlWrites.get(threadId)?.catch(() => undefined);
     }
@@ -816,14 +567,10 @@ export class ComputerManager {
       await this.setControlEnabled(threadId, true);
     }
     const enabled = mode !== "off" && this.canActivateControl(threadId, generation);
-    // Request admission lasts through this turn's tool loop and approval waits.
-    // Only an explicit chat default survives into later turns or goals.
     try {
       await this.controlState.recordChatIntent(threadId, enabled && mode === "chat", generation);
     } catch (error) {
-      // Fail closed and LOUD: a persist failure means durable intent is
-      // unrecorded, so the thread is disabled; without this warning the next
-      // turn's silent canContinue=false looks like a stickiness bug.
+      // Fail closed and warn loudly, otherwise the next turn's silent canContinue=false looks like a stickiness bug.
       console.warn("[computer] admitControl persist failed, disabling thread", {
         threadId,
         mode,
@@ -850,14 +597,9 @@ export class ComputerManager {
     const request = Symbol();
     this.controlRequests.set(threadId, request);
     if (enabled) {
-      // The durable gate stays closed until the new preference is on disk:
-      // `disabledThreads` is held through the write, and a write that hangs
-      // past the timeout throws with the gate still held (fail closed), so
-      // authority can never open on an unrecorded preference.
       await withControlEnableTimeout(this.pendingControlWrites.get(threadId));
       await withControlEnableTimeout(this.pendingStops.get(threadId));
       if (this.controlRequests.get(threadId) === request) {
-        // Hold the in-memory gate closed until the new preference is durable.
         this.disabledThreads.add(threadId);
         const write = this.controlState.set(threadId, false);
         this.pendingControlWrites.set(threadId, write);
@@ -872,13 +614,8 @@ export class ComputerManager {
       this.disabledThreads.add(threadId);
       const runtime = this.threads.get(threadId);
       if (runtime) runtime.paneSurfaced = false;
-      // Increment immediately, before cleanup or persistence can yield. Old
-      // queued requests never regain authority when this thread is re-enabled.
       const write = this.controlState.set(threadId, true);
       this.pendingControlWrites.set(threadId, write);
-      // Bounded like the enable path: the disable itself already holds
-      // (disabledThreads is synchronous), so a wedged stop cannot strand
-      // the RPC — it can only cost the cleanup confirmation.
       const outcomes = await withControlTeardownTimeout(
         Promise.allSettled([write, this.revokeControl(threadId)]),
       );
@@ -889,8 +626,7 @@ export class ComputerManager {
       this.controlRequests.delete(threadId);
       this.pendingControlWrites.delete(threadId);
     }
-    // A thread mid-removal has no pane to update — publishing here would
-    // resurrect a runtime record the removal is trying to delete.
+    // A thread mid-removal has no pane; publishing here would resurrect the runtime record the removal is deleting.
     if (!this.suspendedThreads.has(threadId)) {
       this.threadRuntime(threadId);
       this.publishCached(threadId);
@@ -902,16 +638,13 @@ export class ComputerManager {
   }
 
   private revokeControl(threadId: string): Promise<void> {
-    // Settle pending approval prompts synchronously: a mid-turn Off must not
-    // leave a prompt hanging until the gate's five-minute timeout.
+    // Settle approval prompts synchronously so a mid-turn Off does not leave one hanging until the gate's five-minute timeout.
     computerApprovalGate.cancelThread(threadId);
     const revokeReason = new ComputerBackendError(
       "Computer control was revoked for this conversation; no new input may be dispatched.",
       { controlRevoked: true },
     );
     this.authorityRevocations.get(threadId)?.abort(revokeReason);
-    // Live ops get the same reason, not a bare AbortError: a call cancelled
-    // by an Off must classify as control-revoked, not a retryable abort.
     for (const controller of this.activeAuthorities.get(threadId) ?? [])
       controller.abort(revokeReason);
     const pending = this.pendingStops.get(threadId);
@@ -936,13 +669,6 @@ export class ComputerManager {
     return stop;
   }
 
-  /**
-   * The refusal every admitted input path shares for a thread whose control
-   * was switched off or suspended: it hears it before the lease, the window
-   * gate, or any dispatch. `undefined` is pane input, which belongs to no
-   * thread and is exempt — the human's own kill switch does not lock the
-   * human out.
-   */
   private assertControlAuthority(owner: string | undefined): void {
     if (owner === undefined) return;
     if (!this.controlDisabled(owner) && !this.suspendedThreads.has(owner)) return;
@@ -952,11 +678,6 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * The pause refusal both control wrappers make before the lease or the
-   * backend can engage: a thread the host paused is refused before it can
-   * claim the desktop or dispatch anything.
-   */
   private assertInputNotPaused(owner: string | undefined): void {
     const pausedState = owner ? this.threads.get(owner) : undefined;
     if (pausedState?.inputPause) {
@@ -966,29 +687,7 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * The never-raise gate every foreground excursion passes before it can move
-   * a window in front of the user.
-   *
-   * Two refusals, both `not-dispatched` so the delivery taxonomy stays honest:
-   * the user's own task text never asked to see the app or window
-   * (`foreground_not_requested`), or the user was interacting with the desktop
-   * moments ago (`foreground_user_interaction`). Absent authorization is a
-   * refusal, not a default: the Helium incident is exactly the case where no
-   * layer should be able to infer consent to raise from the approval mode.
-   *
-   * Pane input is exempt: a human driving their own desktop through the pane
-   * is the user, not an agent, and the gate exists to protect them from us.
-   *
-   * The interaction window reads the same clock and queue as the rest of the
-   * manager — the timestamp is stamped by the pane-input paths, and both pane
-   * input and agent work serialize on the desktop queue, so the window only
-   * covers rapid interleaving, never a concurrent dispatch.
-   *
-   * The gate runs inside the queued action (dispatch time), which is what
-   * makes the stamp meaningful for an agent call that waited behind the pane
-   * input the user had just sent.
-   */
+  /** Absent authorization is a refusal, not a default, so no layer can infer consent to raise from the approval mode; pane input is exempt. */
   private assertForegroundAllowed(
     threadId: string | undefined,
     authorization: ComputerForegroundAuthorization | undefined,
@@ -1015,11 +714,6 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * Record an input pause a dispatch reported: the state publishes so panels
-   * show the gate, but only a still-authorized thread's own record is
-   * written — a revoked or disposed thread has nothing to update.
-   */
   private recordInputPause(owner: string | undefined, error: unknown): void {
     if (
       owner &&
@@ -1034,46 +728,22 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * The manager side of the physical Escape interrupt, relayed from the
-   * desktop's monitor route (or invoked directly by tests).
-   *
-   * Momentary by contract: the press aborts every in-flight operation signal
-   * and every admission broadcast, so calls that were live fail with the
-   * stop's own `controlRevoked` classification (the model must not retry
-   * them) and work queued behind them fails at its wait instead of
-   * dispatching after the press. The OS-level held-input release is the
-   * backend's `stopInput`. Nothing latches: once the stop has been delivered
-   * the next admitted action dispatches normally, so there is no re-arm API
-   * and no stopped state that outlives this call.
-   */
   async emergencyStopInput(): Promise<void> {
     if (this.disposed) return;
-    // Announced before the abort so a client hears the interrupt even if the
-    // backend stop wedges; the closing event is delivered with the stop.
     this.emit({ type: "computer.input-stopped", stopped: true });
     const stopReason = new ComputerBackendError(
       "Computer input was stopped with the Escape key; no new input may be dispatched.",
       { controlRevoked: true },
     );
-    // Abort every admission broadcast and every live operation signal: calls
-    // queued behind the operation queue fail at their wait instead of
-    // dispatching after the press, and in-flight native calls get the same
-    // cancellation an ordinary stop delivers.
     for (const authority of this.authorityRevocations.values()) {
       authority.abort(stopReason);
     }
     for (const live of this.activeAuthorities.values()) {
-      // The same reason, not a bare AbortError: a tool call cancelled by the
-      // press must report the stop, not a generic abort the model might retry.
       for (const controller of live) controller.abort(stopReason);
     }
     try {
       await this.backend.stopInput?.();
     } finally {
-      // Momentary: input reopens with the stop's own delivery. No latch and
-      // no epoch survive this point — the next admitted action succeeds
-      // without any re-arm.
       this.emit({ type: "computer.input-stopped", stopped: false });
     }
   }
@@ -1153,12 +823,7 @@ export class ComputerManager {
         } else if (event.type === "capabilities-changed") {
           this.republishAllThreads();
         } else if (event.type === "desktop-interrupted") {
-          // Locked-use resume policy: consent granted before a lock/sleep/
-          // session interruption does not carry across it. The host already
-          // refuses input until a fresh model observation lands; revoking
-          // the standing grants here adds the re-auth half — the next
-          // mutating call republishes its prompt instead of riding the
-          // pre-interruption "Allow Computer for this task" answer.
+          // Consent granted before a lock or sleep does not carry across it, so revoking standing grants makes the next mutating call prompt again.
           computerApprovalGate.revokeTaskGrants();
         }
       });
@@ -1170,17 +835,6 @@ export class ComputerManager {
     return () => this.listeners.delete(listener);
   }
 
-  /**
-   * Marks the desktop as wanted, and repaints every panel once it is.
-   *
-   * Called by every path that is about to use the backend for a real reason —
-   * an agent tool call, a pane attach, pane input — and by nothing else. The
-   * republish is what keeps the pane honest: before this point its snapshot
-   * carries no windows and a placeholder screen size, and the frames that are
-   * about to arrive are letterboxed against exactly that size. It runs detached
-   * because the caller is on its way to the compositor and must not wait for a
-   * window enumeration to finish first.
-   */
   private engageBackend(): void {
     if (this.backendEngaged || this.disposed) return;
     this.backendEngaged = true;
@@ -1192,19 +846,7 @@ export class ComputerManager {
     return await this.backend.availability();
   }
 
-  /**
-   * OS privacy grants the backend lacks *now*, not as of some earlier probe.
-   *
-   * Empty on backends with no permission model and before anything has looked.
-   * This is how a grant that only *degrades* the desktop — Screen Recording,
-   * which leaves it driveable but unseeable — still reaches the user, since
-   * nothing fails and availability stays `available`.
-   *
-   * A probe that fails answers "nothing missing" rather than throwing: the
-   * caller is a tool call that has its own result to return, and a backend that
-   * cannot be asked is a health problem reported through health, not a grant the
-   * user is being told to go and give.
-   */
+  /** A failed probe answers nothing missing instead of throwing; a backend that cannot be asked is a health problem reported through health. */
   async missingPermissions(): Promise<readonly ComputerPermission[]> {
     try {
       return (await this.backend.missingPermissions?.()) ?? [];
@@ -1213,30 +855,13 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * How the backend's build is code-signed, when it knows. Free to read, and
-   * only meaningful next to a missing grant: on an ad-hoc build the grant may be
-   * pinned to a cdhash a rebuild replaced, which is why System Settings can show
-   * the switch on while the backend reports it missing.
-   */
+  /** On an ad-hoc build the grant may be pinned to a cdhash a rebuild replaced, so Settings shows it on while the backend reports it missing. */
   buildSignature(): ComputerBuildSignature | undefined {
     return this.backend.buildSignature?.();
   }
 
-  /**
-   * Thread-independent status for surfaces outside any conversation, such as
-   * the settings screen. A probe failure becomes `backend-unavailable` rather
-   * than an error: the caller is asking whether the desktop works, and "the
-   * probe itself failed" is an answer to that question, not a failure to
-   * answer it.
-   */
   async getStatus(): Promise<ComputerStatusResult> {
-    // Asked by the settings screen. Once something real has engaged the
-    // backend it gets the establishing read, because the screen exists to
-    // report what the desktop really is — but merely opening settings must
-    // not be the thing that installs and loads compositor code on a machine
-    // where nothing has ever used the feature, so before first engagement it
-    // answers from the side-effect-free probe.
+    // Before first engagement answer from the side-effect-free probe so opening settings never installs or loads compositor code.
     let availability: ComputerAvailability;
     try {
       availability = this.backendEngaged
@@ -1257,23 +882,12 @@ export class ComputerManager {
     };
   }
 
-  /**
-   * Set this desktop up, then answer with what it looks like now.
-   *
-   * Engages the backend first: the user pressing "Set up" is exactly the real
-   * reason `engageBackend` exists to wait for, and the establishing reads that
-   * follow have to see an engaged backend or they will answer from the passive
-   * probe the button was pressed to get past.
-   */
   async provision(): Promise<ComputerProvisionResult> {
     this.engageBackend();
     if (!this.backend.provision) {
       throw new Error("This desktop backend has nothing to install.");
     }
-    // Composed from output nothing here controls — a compiler's diagnostics, a
-    // package manager's transcript — so it is clamped before it can either fail
-    // the encode of a provision that actually succeeded or push a build log
-    // into the settings card.
+    // Clamped because compiler and package manager output is uncontrolled and could fail the encode of a successful provision.
     const summary = clampTextToLength(
       await this.backend.provision(),
       COMPUTER_PROVISION_SUMMARY_MAX_LENGTH,
@@ -1281,13 +895,6 @@ export class ComputerManager {
     return { summary, status: await this.getStatus() };
   }
 
-  /**
-   * Every window read this class makes, with the resulting id set remembered.
-   *
-   * The memory is what lets the post-action observer answer "did this action
-   * open a window?" without paying for a read it would otherwise not need: the
-   * baseline is whatever the last read already saw.
-   */
   private async readWindows(options?: {
     readonly fresh?: boolean;
     readonly requireComplete?: boolean;
@@ -1308,23 +915,10 @@ export class ComputerManager {
     return { computerId: this.computerId, windows, availability };
   }
 
-  /**
-   * One perception read, with the accessibility tree and its prose rendering
-   * asked for separately.
-   *
-   * They were one flag, and every caller that wanted the tree — which is every
-   * agent-facing perception read, because the elements list is built from it —
-   * also paid to render the whole desktop to text and then discarded it. The
-   * walk is the expensive part and is still opt-in; the rendering is cheap but
-   * not free, and now happens only for the callers that display it. It lives
-   * here rather than in each backend so both display servers benefit from one
-   * fix and answer with identically formatted text.
-   */
   async getState(
     options: {
       readonly includeScreenshot?: boolean;
       readonly includeText?: boolean;
-      /** Walk the accessibility tree. Defaults to whatever `includeText` asked for. */
       readonly includeTree?: boolean;
       readonly windowId?: string;
       readonly expectedWindowTitle?: string;
@@ -1333,12 +927,6 @@ export class ComputerManager {
     if (options.expectedWindowTitle !== undefined && !options.windowId)
       throw new ComputerBackendError("Verifying a window title requires an exact window ID.");
     this.engageBackend();
-    // A scoped read of a denied window refuses outright — its accessibility
-    // tree carries field values. An unscoped read refuses only what it would
-    // actually contain: a workspace screenshot photographs a visible denied
-    // window on every dialect, while a desktop-wide element tree only exists
-    // on dialects whose backend walks one (macOS answers unscoped reads with
-    // window metadata alone, which is presence — allowed).
     if (options.windowId !== undefined) {
       await this.assertWindowContentAllowed(options.windowId);
     } else if (
@@ -1349,10 +937,7 @@ export class ComputerManager {
       const denied = await this.deniedVisibleWindow();
       if (denied) throw new ComputerDenylistError(denied.match.app, denied.match.matched);
     }
-    // Availability rides alongside, as it already does on the window-list and
-    // screen-size reads. Without it the primary perception tool was the one
-    // result that could not say "the OS is withholding a grant", so the setup
-    // card never fired for the call an agent makes first.
+    // Availability rides along so the primary perception tool can report a withheld OS grant and trigger the setup card.
     const [state, availability] = await Promise.all([
       this.backend.getState({
         ...(options.includeScreenshot !== undefined
@@ -1366,8 +951,6 @@ export class ComputerManager {
       }),
       this.backend.availability(),
     ]);
-    // A fresh, scoped observation is the recovery boundary. Merely capturing
-    // pixels or waiting does not establish that input is possible again.
     if (options.windowId) await this.refreshInputPause(options.windowId, state.windows);
     const inputPause =
       (this.lease ? this.threads.get(this.lease.threadId)?.inputPause : undefined) ??
@@ -1402,14 +985,6 @@ export class ComputerManager {
     return await this.backend.captureScreenshot(request);
   }
 
-  /**
-   * The explicit agent-facing settle wait (`computer_wait` with
-   * `settle:true`): validate the exact window, then let the driver's AX
-   * observer debounce its surface until quiet — or, when this backend cannot
-   * answer `waitForSettle`, fall back to the fixed post-action pause and say
-   * so. The wait never sends input, never raises the window, and a refused or
-   * failed observer reports through `mode` rather than being retried.
-   */
   async waitForSettle(
     windowId: string,
     timeoutMs: number,
@@ -1443,9 +1018,6 @@ export class ComputerManager {
         } catch (error) {
           if (settlePermanentlyUnsupported(error)) this.observerSettle = "unsupported";
           else throw error;
-          // A permanent refusal falls through to the fixed wait; a transient
-          // one propagates — the caller asked for observed settle, and a
-          // guessed quiet window would lie about what was verified.
         }
       }
       const waitedMs = Math.min(timeout, Math.max(0, this.actionSettleMs));
@@ -1456,13 +1028,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Zoomed capture of the window that holds input focus, falling back to the
-   * whole workspace when no visible window with known bounds has it. This is
-   * what a perception request with no explicit target means: "show me where
-   * input is going", at window resolution rather than as a workspace-wide
-   * downscale that loses small text.
-   */
   async captureFocusedWindow(
     maxDimension?: number,
     options: { readonly agentFocusOnly?: boolean } = {},
@@ -1482,8 +1047,6 @@ export class ComputerManager {
         windowId: window.id,
       };
     }
-    // The whole-workspace fallback photographs every visible window, so a
-    // denied one on screen refuses the capture entirely.
     const deniedVisible = await this.deniedVisibleWindow();
     if (deniedVisible)
       throw new ComputerDenylistError(deniedVisible.match.app, deniedVisible.match.matched);
@@ -1502,29 +1065,7 @@ export class ComputerManager {
     };
   }
 
-  /**
-   * Best-effort perception for an action that already happened: wait for the
-   * UI to settle, then capture the window the action affected — the caller's
-   * hint when it named one, otherwise the window under the action's own point,
-   * otherwise the agent's own focus target. Failures return no screenshot
-   * instead of throwing, because the action itself succeeded and a capture
-   * problem must not turn that success into an error.
-   *
-   * A hinted window that has vanished is reported as `targetWindowClosed`,
-   * never replaced by another window. The E2E run that forced this rule ended
-   * with the close-Firefox click's "fallback" screenshot handing the agent
-   * the human's own browser — the focused window is the human's whenever the
-   * agent's target is gone — which both leaked their screen and convinced the
-   * agent its click had landed there. For the same reason the untargeted path
-   * never observes the compositor-active (human's) window as such. The
-   * action-point step honors the same rule from the other direction: the
-   * compositor routes an unscoped pointer action to the topmost window at its
-   * coordinates, so that window is the one the action touched — photographing
-   * it is reporting the action's own outcome, not drifting to someone's focus.
-   * Without it, every untargeted scroll came back as a workspace-wide
-   * downscale too small to read, and the agent scroll-hunted blind (the Codex
-   * OSS form run, 2026-08-22).
-   */
+  /** A vanished hinted window reports targetWindowClosed instead of another window, which once handed the agent the human's own browser. */
   async captureActionScreenshot(
     windowIdHint?: string,
     actionPoint?: ComputerPoint,
@@ -1533,8 +1074,6 @@ export class ComputerManager {
     followOpenedWindow?: (capture: ComputerCapturedWindow) => boolean,
   ): Promise<ComputerActionObservation | undefined> {
     return this.withComputerCall(async () => {
-      // A name only when the call did not already take one: an observed
-      // action keeps its own name on the shared timing line.
       markComputerCall("computer_observe");
       if (!this.backendCapabilities.capture) return undefined;
       this.engageBackend();
@@ -1551,31 +1090,12 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * The `SYNARA_CUA_CONDITIONAL_SETTLE=1` waiver, consulted only when a
-   * settle would otherwise run. True requires positive effect proof — the
-   * action's `verified` effect or its `confirmed` delivery read-back — and
-   * stays false for `dispatched-unknown`, `unconfirmed`, `unverifiable`, or
-   * no verdict at all: those are exactly the surfaces the fixed wait exists
-   * for. The proof is consumed either way, so it can never waive a later
-   * call's settle.
-   */
   private actionEffectAlreadyProven(): boolean {
     if (!cuaConditionalSettleEnabled()) return false;
     const proof = currentComputerCall()?.takeActionProof();
     return proof?.effect === "verified" || proof?.verified === "confirmed";
   }
 
-  /**
-   * One post-action wait. The driver's AX observer is preferred whenever the
-   * call knows the target window and the backend offers `waitForSettle`: a
-   * quiet surface resolves early and a churning one outlasts the fixed
-   * budget. A driver or host that does not know the tool is remembered as
-   * "unsupported" so later actions skip straight to the fixed wait; every
-   * other failure — stale window, retired generation, cancelled call — only
-   * falls back for this action, and none of it can ever be grounds to replay
-   * the action itself.
-   */
   private async settleAfterAction(windowId: string | undefined): Promise<void> {
     if (
       windowId !== undefined &&
@@ -1596,7 +1116,6 @@ export class ComputerManager {
       } catch (error) {
         if (settlePermanentlyUnsupported(error)) this.observerSettle = "unsupported";
         currentComputerCall()?.timing?.count("settle_observer_unavailable");
-        // Fall through to the fixed wait — the action still needs its pause.
       }
     }
     await new Promise<void>((resolve) => {
@@ -1611,9 +1130,7 @@ export class ComputerManager {
     followOpenedWindow: ((capture: ComputerCapturedWindow) => boolean) | undefined,
   ): Promise<ComputerActionObservation | undefined> {
     if (windowIdHint !== undefined) {
-      // An action's own observation must not become a way to photograph a
-      // denied surface: the action already ran, so the miss reports no
-      // screenshot rather than refusing the call.
+      // An action's own observation must not photograph a denied surface; report no screenshot rather than refusing the finished action.
       if (await this.windowIsDenied(windowIdHint)) return undefined;
       try {
         return await this.observeActionCapture(
@@ -1634,9 +1151,7 @@ export class ComputerManager {
             (window) => window.id === windowIdHint,
           );
           if (!stillListed) return { targetWindowClosed: true };
-        } catch {
-          // The listing failed too; report nothing rather than guessing.
-        }
+        } catch {}
         return undefined;
       }
     }
@@ -1658,9 +1173,7 @@ export class ComputerManager {
             followOpenedWindow,
           );
         } catch {
-          // The window vanished between the listing and the capture. It was
-          // never named by the caller, so fall through to the focus path
-          // rather than reporting a close the caller did not ask about.
+          // The window vanished between listing and capture and the caller never named it, so fall through to the focus path.
         }
       }
     }
@@ -1677,37 +1190,15 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * The observation, with one more question asked before an unchanged frame is
-   * reported: did this action open a window the capture could not have shown?
-   *
-   * The observer photographs exactly one window — the one the action named, or
-   * the one under its coordinates — so a click that opens a dialog, a menu, or
-   * a new browser window photographs the *old* window, which very often did not
-   * change a pixel. The result was `screenshotUnchanged` plus a note telling the
-   * agent its action had not landed, at the precise moment the action had landed
-   * hardest. Diffing the window list against what existed before the action
-   * answers it truthfully: a window that was not there before is the outcome,
-   * so photograph that instead.
-   *
-   * The gateway permits this fallback only when the original target matches
-   * its latest delivered frame. A changed or previously unseen target keeps
-   * its own pixels. This is best effort — the action already happened, and a
-   * perception failure must never turn its success into an error.
-   */
   private async observeActionCapture(
     capture: ComputerCapturedWindow,
     _threadId?: string,
     followOpenedWindow?: (capture: ComputerCapturedWindow) => boolean,
   ): Promise<ComputerActionObservation> {
     const observation = capture;
-    // The caller owns delivered-frame comparison; the manager captures the
-    // target once and never guesses whether its pixels were already seen.
     if (followOpenedWindow?.(capture) === false) return observation;
     const appeared = await this.windowOpenedByAction(capture.windowId);
     if (appeared === undefined) return observation;
-    // A denied window the action opened — a password prompt, a security
-    // dialog — is never photographed either; the original capture stands.
     if ((await this.deniedMatchForWindow(appeared)) !== undefined) return observation;
     try {
       return {
@@ -1723,15 +1214,7 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * A capturable window that did not exist when the running action started, or
-   * nothing — including when there is no baseline to compare against, because a
-   * guess here would photograph a window the action had no hand in.
-   *
-   * The topmost such window wins: a click that spawns a dialog over its own
-   * parent produces the dialog on top, and that is the one the agent needs to
-   * see.
-   */
+  /** With no baseline return nothing, since a guess would photograph a window the action had no hand in. */
   private async windowOpenedByAction(
     excludeWindowId: string | undefined,
   ): Promise<ComputerWindow | undefined> {
@@ -1744,8 +1227,6 @@ export class ComputerManager {
       return undefined;
     }
     const owner = windows.find((window) => window.id === excludeWindowId);
-    // A new notification/menu in the person's application is not an outcome
-    // of our action. Never replace the target's image with an unrelated app.
     if (!owner) return undefined;
     return windows
       .filter(
@@ -1766,13 +1247,6 @@ export class ComputerManager {
       )[0];
   }
 
-  /**
-   * The window an unscoped pointer action at `point` was delivered to, by the
-   * same topmost-at-point rule the compositor routes it with — the server's
-   * frame-rect approximation of that rule, which the occlusion refusals
-   * already rely on. Unresolvable stacking returns nothing rather than a
-   * guess; a listing failure does too, because this only feeds perception.
-   */
   private async windowIdAtActionPoint(point: ComputerPoint): Promise<string | undefined> {
     try {
       return topmostWindowAtPoint(await this.readWindows(), point)?.id;
@@ -1781,15 +1255,6 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * The window an untargeted capture should cover: the agent seat's focus
-   * target first, then the window the compositor reports active, then the
-   * topmost visible one. Windows without bounds cannot be captured — a
-   * backend without `windowBounds` has no geometry — so they are skipped
-   * rather than attempted.
-   * `agentFocusOnly` stops after the first step: action observation must not
-   * drift to the human's active window when the agent's focus is nowhere.
-   */
   private async focusedCapturableWindow(
     agentFocusOnly = false,
   ): Promise<ComputerWindow | undefined> {
@@ -1817,14 +1282,6 @@ export class ComputerManager {
     return { computerId: this.computerId, screenSize, availability };
   }
 
-  /**
-   * A verified background backend reserves the launched app; other backends
-   * keep the desktop lease because their launch may use shared input state.
-   *
-   * A background launch must still create a usable window. Hiding an app is
-   * a separate, explicit option; it is not the default for background work.
-   * Readiness is checked separately from LaunchServices accepting the request.
-   */
   async launchApp(
     threadId: string | undefined,
     app: string,
@@ -1931,8 +1388,6 @@ export class ComputerManager {
         );
         if (!candidates.length) return false;
         signal.throwIfAborted();
-        // The driver's launch receipt may echo the requested bundle ID. Confirm
-        // the live owner independently and cross-check the visible window IDs.
         const {
           apps,
           windows: visible,
@@ -1971,7 +1426,6 @@ export class ComputerManager {
     return { computerId: this.computerId, apps, availability };
   }
 
-  /** Match a fresh running-app identity against all observed windows, including off-Space siblings. */
   async resolveBundleWindow(
     bundleId: string,
     windowTitle?: string,
@@ -2049,13 +1503,6 @@ export class ComputerManager {
     return matches[0]!.id;
   }
 
-  /**
-   * The admission half every window-grain mutation shares once the exact
-   * window row is in hand: owning-app consent backstop, then the denylist
-   * input check — in that order, before any dispatch.
-   * `target.appName ?? windowId` is the consent key a nameless window falls
-   * back to, matching the pre-queue resolution the tool layer makes.
-   */
   private async admitWindowTarget(
     threadId: string | undefined,
     target: ComputerWindow,
@@ -2064,12 +1511,6 @@ export class ComputerManager {
     await this.assertWindowInputAllowedWindow(threadId, target);
   }
 
-  /**
-   * The exact-window resolution the window-grain mutations run identically:
-   * a fresh listing proves the id still names a live window, then the shared
-   * admission gate runs. The raise/focus excursion resolves the same row but
-   * keeps its own listing — it diffs the frontmost entry for the restore.
-   */
   private async resolveWindowTarget(
     threadId: string | undefined,
     windowId: string,
@@ -2096,18 +1537,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Invoke a menu-bar path on the app the target names: one exact window
-   * (validated against a fresh listing, with the owning app's consent and
-   * denylist gates exactly as before), or the application-level menu bar of
-   * a running app/pid, which also works for an app without windows. Native
-   * menu execution may activate the app, so both routes require the same
-   * visible-use authorization and restoration as other foreground actions.
-   * An app name resolves to a
-   * live pid through the same process list the visibility tool consults; an
-   * unresolvable name refuses with the list_apps pointer. A named pid rides
-   * through, and the driver's own refusal names an unknown process.
-   */
   async invokeMenu(
     threadId: string | undefined,
     target: ComputerMenuTarget,
@@ -2138,8 +1567,6 @@ export class ComputerManager {
               target.windowId,
             );
           }
-          // Application-level: the denylist keys on the app this target
-          // provably names, the same split set_app_visibility makes.
           const resolved = await timedComputerLeg("resolve", () =>
             this.resolveMenuAppTarget(target),
           );
@@ -2173,14 +1600,6 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * The live process an application-level menu target names. An `app` is
-   * resolved through the same running-app inventory the consent path
-   * consults — exactly one running match by name or bundle id, case-insensitive,
-   * in a complete listing. A `pid` is passed through with whatever name the
-   * inventory has for it, because an unknown pid is the driver's refusal to
-   * make, matching set_app_visibility.
-   */
   private async resolveMenuAppTarget(
     target: Exclude<ComputerMenuTarget, { readonly windowId: string }>,
   ): Promise<Pick<ComputerApp, "pid" | "bundleId"> & { readonly name?: string }> {
@@ -2191,8 +1610,6 @@ export class ComputerManager {
       );
     }
     if ("pid" in target) {
-      // The tool layer already refuses a malformed pid; this is the direct
-      // caller's backstop, matching setAppVisibility's own validation gap.
       if (!Number.isSafeInteger(target.pid) || target.pid <= 0) {
         throw new ComputerTargetError({
           code: "computer_target_invalid",
@@ -2230,12 +1647,6 @@ export class ComputerManager {
     return owner;
   }
 
-  /**
-   * Minimize or restore the exact window without activating it — the
-   * window-grain explicit visibility control. Same lease, window-existence
-   * proof, and owning-app consent as a frame move: nothing here activates or
-   * switches Spaces.
-   */
   async setWindowMinimized(
     threadId: string | undefined,
     windowId: string,
@@ -2258,14 +1669,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Hide or unhide a running app by pid — the app-grain explicit visibility
-   * control, for when the user asks to get an app out of the way or bring it
-   * back. The pid is the target, so consent keys on what the pid resolves to:
-   * the app's name from the process list when it can be resolved, else a
-   * stable pid key — the same split the window-level tools make between an app
-   * name and the window id fallback.
-   */
   async setAppVisibility(
     threadId: string | undefined,
     pid: number,
@@ -2289,13 +1692,7 @@ export class ComputerManager {
       await this.assertSpaceAppMutationAllowed(threadId, pid);
       const result = await timedComputerLeg("dispatch", () => setter(pid, hidden));
       const base = this.actionResult(threadId, "computer_set_app_visibility", undefined, result);
-      // An unhide on an app with no windows shows nothing, and a bare
-      // "confirmed" would read as "there it is". The last window listing —
-      // maintained by every readWindows and by the backend's
-      // windows-changed events — is the cheap evidence: when one exists and
-      // holds no window for this pid, say so with the ways forward instead
-      // of leaving the model to stare at an unchanged screen. No new read is
-      // taken here; an absent listing is not evidence, so it earns no note.
+      // Unhiding an app with no windows shows nothing, so add a note when the last listing holds none for this pid; an absent listing earns none.
       if (hidden || this.lastKnownWindowIds === undefined) return base;
       if ([...this.lastKnownWindows.values()].some((window) => window.pid === pid)) return base;
       return {
@@ -2309,11 +1706,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * The gate every window-scoped read passes identically: the exact id must
-   * still name a live window, and a denylisted surface refuses before any of
-   * its content is read — state, tree, zoom or cursor alike.
-   */
   private async assertScopedWindowReadable(windowId: string): Promise<void> {
     const windows = await this.readWindows();
     if (!windows.some((candidate) => candidate.id === windowId))
@@ -2344,8 +1736,6 @@ export class ComputerManager {
     return this.withBackgroundProcessControl(threadId, windowId, async () => {
       const kill = this.backend.killApp?.bind(this.backend);
       if (!kill) throw new ComputerBackendError("This backend cannot terminate applications.");
-      // The pid gate runs ahead of admission, as it always has: a window
-      // without one reports not-found rather than prompting consent first.
       const windows = await timedComputerLeg("resolve", () => this.readWindows());
       const target = windows.find((candidate) => candidate.id === windowId);
       if (!target?.pid) throw windowNotFoundError(windowId);
@@ -2356,12 +1746,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * The driver's fast desktop inventory — running apps and on-screen
-   * windows — read-only end to end. `windowId` scopes the snapshot to the app
-   * that owns that exact window, so it is validated against a fresh window
-   * read the same way a targeted perception call is.
-   */
   async getAccessibilityTree(windowId?: string): Promise<ComputerAccessibilityTreeResult> {
     this.engageBackend();
     const read = this.backend.getAccessibilityTree?.bind(this.backend);
@@ -2379,13 +1763,6 @@ export class ComputerManager {
     };
   }
 
-  /**
-   * Where the human's pointer sits, in desktop points — a pure read that
-   * never takes the control lease or touches the pointer. `windowId`, when
-   * given, is a scoping read the same way `getAccessibilityTree`'s is: the
-   * window must still exist, and the answer reports whether the point lies
-   * inside its bounds.
-   */
   async getCursorPosition(windowId?: string): Promise<ComputerCursorPosition> {
     this.engageBackend();
     const read = this.backend.getCursorPosition?.bind(this.backend);
@@ -2396,8 +1773,7 @@ export class ComputerManager {
   }
 
   async getThreadState(threadId: string): Promise<ThreadComputerState> {
-    // Registering a record is what seeds the panel — but a suspended thread
-    // is mid-removal, and recreating its record would resurrect it.
+    // A suspended thread is mid-removal, and recreating its record would resurrect it.
     const state = this.suspendedThreads.has(threadId)
       ? (this.threads.get(threadId) ?? this.newThreadRuntime())
       : this.threadRuntime(threadId);
@@ -2405,8 +1781,6 @@ export class ComputerManager {
     return (await this.publish(threadId)) ?? this.threadSnapshot(threadId, state);
   }
 
-  /** A human clicks the live pane in desktop coordinates. Resolve its current
-   * topmost window once, then keep that identity through capture and injection. */
   async withUserPointTarget<A>(
     point: ComputerPoint,
     action: (target: ComputerTarget) => Promise<A>,
@@ -2466,12 +1840,6 @@ export class ComputerManager {
     return await this.click(threadId, target, modifiers, { button: "right" });
   }
 
-  /**
-   * Every click gesture runs one path — they differ only in which backend
-   * method carries them, and the gesture picks that up front. The audit and
-   * timing label is `computer_click` for all of them: the tool surface folds
-   * the old per-gesture actions into it.
-   */
   private async pointerClick(
     threadId: string | undefined,
     target: ComputerTarget,
@@ -2491,14 +1859,10 @@ export class ComputerManager {
         (gesture?.count ?? 1) === 1 &&
         !modifiers?.length &&
         semantic !== undefined &&
-        // The token fast path runs whenever the backend advertises AXPress for
-        // the target. (Formerly also gated on menu-bar/menu-bar-extra; that
-        // menu-bar-only gate is dropped — a live token is the gate.)
         this.backend.supportsAction?.(semantic, "AXPress")
       ) {
         assertDesktopOperationActive();
-        // Select one actuator before dispatch. An uncertain AX press must never
-        // fall through to a coordinate click (toggles could run twice).
+        // An uncertain AX press must never fall through to a coordinate click, since toggles could run twice.
         const nativeAction = this.backend.agentDialect === "macos" ? "AXPress" : "press";
         const result = await timedComputerLeg("dispatch", () =>
           this.backend.performAction(semantic, nativeAction),
@@ -2525,16 +1889,7 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * The backend call behind one click gesture, refused up front when the
-   * driver exposes no such path: a left click repeats up to three times and
-   * a right click exists only once — every other combination is a refusal
-   * before any target resolution, never an approximation. The triple click
-   * is also optional on the backend itself, and its absence is a real
-   * refusal rather than a degradation: three separate clicks are three
-   * carets, not a line selection, so approximating it would answer a request
-   * the application never received.
-   */
+  /** A triple click is refused rather than approximated, because three separate clicks are three carets, not a line selection. */
   private clickInjector(
     gesture: ComputerClickGesture | undefined,
   ): (
@@ -2561,13 +1916,6 @@ export class ComputerManager {
     throw clickGestureUnsupportedError(button, count);
   }
 
-  /**
-   * Bring the target into view and aim the agent's keyboard at it.
-   *
-   * Never-raise default: without the task's explicit visible-use
-   * authorization this refuses before any raise is dispatched. See
-   * {@link assertForegroundAllowed}.
-   */
   async activateWindow(
     threadId: string | undefined,
     windowId: string,
@@ -2603,22 +1951,6 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * Bring `windowId` forward for one approved use, then put the desktop back
-   * the way it was. Called only from the computer_activate_window tool entry,
-   * whose approval covers the whole excursion — including the restore, which
-   * never prompts a second time.
-   *
-   * The steps: record the frontmost window id from the existing topmost-first
-   * window listing (no new native surface; a listing of only hidden windows
-   * records null with a note) → raise and aim via the existing activate path →
-   * run the approved input, if one was given → restore the recorded window via
-   * the same raise path → re-observe the target with a fresh listing.
-   *
-   * A restore that fails is still a successful activation, never a silent one:
-   * the result carries a note naming the window that was not put back, and the
-   * computer.action event carries the same window plus the restore status.
-   */
   async foregroundWithRestore(
     threadId: string | undefined,
     windowId: string,
@@ -2645,9 +1977,6 @@ export class ComputerManager {
         await this.assertWindowInputAllowedWindow(threadId, target);
         if (target.pid !== undefined)
           await this.assertSpaceAppMutationAllowed(threadId, target.pid);
-        // The masked-activation shield arms after admission and before the
-        // raise: an opt-in that cannot shield refuses here rather than
-        // degrading to an unmasked excursion.
         const shieldId = await this.engageActivationShield(threadId, target);
         try {
           await timedComputerLeg("dispatch", async () => {
@@ -2662,8 +1991,6 @@ export class ComputerManager {
               assertDesktopOperationActive();
               await input();
             } catch (error) {
-              // Input that failed after the raise must not leave the desktop
-              // rearranged: restore best-effort, then report the input failure.
               if (previousId !== null && previousId !== windowId) {
                 await raise(previousId).catch(() => undefined);
                 await this.backend.focusWindow?.(previousId)?.catch(() => undefined);
@@ -2704,23 +2031,15 @@ export class ComputerManager {
                 `left with ${JSON.stringify(windowId)} raised.`;
             }
           }
-          // A fresh listing so the next read sees the desktop as it was left. Best
-          // effort: the activation already succeeded, and a stale listing must not
-          // fail it.
           try {
             await this.readWindows();
-          } catch {
-            // Keep the successful result.
-          }
+          } catch {}
           const merged = computerBackendActionResult(this.computerId, "computer_activate_window", {
             windowId,
           });
           this.emitForegroundRestoreAction(threadId, merged, restore, note, shieldId !== undefined);
           return note !== undefined ? { ...merged, note } : merged;
         } finally {
-          // The shield is the last piece of the excursion to come down: the
-          // restore has already landed, so dropping the mask reveals the
-          // desktop the way it was left rather than mid-raise.
           if (shieldId !== undefined) await this.releaseActivationShield(shieldId);
         }
       },
@@ -2728,21 +2047,6 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * Run `action` (already approved for foreground delivery) and put the
-   * desktop back the way it was. Every foreground call is a focus excursion
-   * from the human's point of view — not just computer_activate_window: a
-   * foreground type or click that leaves the agent's target raised has stolen
-   * the user's window for the rest of the session. The restore is covered by
-   * the same approval as the call it wraps and never prompts a second time.
-   *
-   * The frontmost window is recorded from the existing topmost-first listing,
-   * and the raise is skipped when nothing changed (a foreground call whose
-   * target was already frontmost costs two listings and nothing else).
-   * Best-effort like the activate path: a missed restore never fails the call
-   * that already succeeded — it warns, and the caller's own action event
-   * still reports the foreground delivery.
-   */
   async withForegroundRestore<T>(
     threadId: string | undefined,
     action: (previousWindowId: string | null) => Promise<T>,
@@ -2776,9 +2080,7 @@ export class ComputerManager {
               frontmost = undefined;
             }
             if (frontmost === undefined) {
-              // The post-call read failed, so whether the excursion left the
-              // target raised is unknown — the restore cannot run blind, and
-              // a possibly stolen frontmost must not pass without a trace.
+              // The post-call read failed, so the restore cannot run blind; warn so a possibly stolen frontmost leaves a trace.
               console.warn("[computer] foreground call left focus unverified", {
                 previousWindowId: previousId,
               });
@@ -2806,15 +2108,6 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * The computer.action event for a foreground excursion: emitAction's payload
-   * plus which window was put back and whether that succeeded. Kept separate
-   * from emitAction so the existing action path is untouched; the two new
-   * fields ride as extras (with the note in the schema's message) because the
-   * contract's event shape does not name them yet. `masked` records whether
-   * the excursion ran under the activation shield — the disclosure trail for
-   * a delivery the operator could not watch directly.
-   */
   private emitForegroundRestoreAction(
     threadId: string | undefined,
     result: ComputerActionResult,
@@ -2842,19 +2135,7 @@ export class ComputerManager {
     } as ComputerEvent);
   }
 
-  /**
-   * The masked-activation decision for one resolved target. Engages the
-   * Synara-owned shield only when the canary flag is armed, the backend
-   * speaks the macOS dialect, and the target's owning app is on the
-   * `SYNARA_CUA_MASKED_APPS` opt-in list — all three, always. Anything less
-   * returns `undefined` and the call takes the ordinary visible path.
-   *
-   * When the opt-in does name the app, the shield becomes mandatory: a
-   * backend that cannot show it (missing surface, refused engage, lost
-   * reply) fails the activation rather than degrading to an unmasked raise.
-   * The shield id is minted here — not by the backend — so a lost engage
-   * reply still leaves this side holding the release handle.
-   */
+  /** The shield id is minted here so a lost engage reply still leaves this side holding the release handle. */
   private async engageActivationShield(
     threadId: string | undefined,
     target: ComputerWindow,
@@ -2882,8 +2163,7 @@ export class ComputerManager {
         engage({ shieldId, windowId: target.id, frame: target.bounds!, label }),
       );
     } catch (error) {
-      // The reply may be the only thing lost — the shield could still be up.
-      // The minted id makes that reachable: release it before refusing.
+      // The reply may be the only thing lost and the shield could still be up, so release the minted id before refusing.
       await this.releaseActivationShield(shieldId);
       if (error instanceof ComputerBackendError) throw error;
       throw new ComputerBackendError(
@@ -2894,11 +2174,7 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * Drop one shield, best-effort and cancellation-immune: releasing is how
-   * the excursion ends, so it must still land while the operation that
-   * engaged it is being torn down.
-   */
+  /** Release is cancellation-immune because it must still land while the operation that engaged the shield is torn down. */
   private async releaseActivationShield(shieldId: string): Promise<void> {
     const release = this.backend.releaseShield?.bind(this.backend);
     if (!release) return;
@@ -2950,9 +2226,6 @@ export class ComputerManager {
           this.resolvePointTarget(to, threadId),
         ]),
       );
-      // The drag is grabbed by the window it starts in, so that window is the one
-      // raised and focused; the destination only scopes it when the origin names
-      // no window at all.
       const grabbed = resolvedFrom.windowId ? resolvedFrom : resolvedTo;
       await timedComputerLeg("resolve", () => this.prepareResolvedTarget(grabbed, threadId));
       const result = await this.injectScoped("computer_drag", grabbed, () =>
@@ -2968,14 +2241,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * The raw gesture: the deltas given are the deltas injected.
-   *
-   * This is the pane's path, carrying a human's own wheel events. Their gesture
-   * must never be re-geared — they are watching the result and closing the loop
-   * themselves, and a correction applied under their hand would fight them.
-   * Agent scrolls go through `scrollCalibrated` instead.
-   */
   async scroll(
     threadId: string | undefined,
     target: ComputerTarget | null,
@@ -2997,33 +2262,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Scroll, then check what the window did with it — the agent's path.
-   *
-   * A scroll request is in logical pixels, but no Wayland client is obliged to
-   * treat it that way: Qt honors the pixel deltas exactly while GTK-hosted
-   * browsers convert them to their own scroll units and travel several times as
-   * far. Nothing reports that conversion, so the distance is measured from
-   * before/after captures of the affected window, returned to the caller as
-   * `scroll.traveledY`, and remembered per window so the next request to it is
-   * pre-divided by what was learned.
-   *
-   * Measurement is best-effort throughout: a capture that fails, a window that
-   * cannot be identified, or a correlation that will not commit leaves the
-   * scroll delivered and simply unmeasured. The after-capture doubles as the
-   * caller's observation, so the closed loop costs no extra screenshot.
-   *
-   * A large request into a window nobody has measured is split: a small probe
-   * goes first, its travel is measured and learned, and the remainder — the
-   * request minus what the probe already covered — is delivered pre-divided by
-   * the fresh gearing. Without the split, the first scroll into a 7x browser
-   * travels so far that the before and after captures share no content, the
-   * correlation refuses, and nothing is ever learned — the run that exposed
-   * this scrolled to the page bottom, clicked coordinates from a layout that
-   * no longer existed, and typed into nothing (2026-08-22, run 23556dc6). The
-   * probe is sized so that even a heavily geared client keeps its travel
-   * inside the measurable band.
-   */
   async scrollCalibrated(
     threadId: string | undefined,
     target: ComputerTarget | null,
@@ -3031,7 +2269,6 @@ export class ComputerManager {
     deltaY: number,
     options: {
       readonly observe: boolean;
-      /** Held down for every injected leg of this scroll, released after each. */
       readonly modifiers?: readonly ComputerInputModifier[];
     },
   ): Promise<{
@@ -3039,11 +2276,7 @@ export class ComputerManager {
     readonly observation?: ComputerActionObservation;
   }> {
     return this.withBackgroundProcessControl(threadId, target?.windowId, async () => {
-      // An untargeted scroll routes to whatever sits under the agent's cursor
-      // once the pinned focus is cleared — but preparing the target clears that
-      // focus, and it was the only fallback naming the observed window. Read the
-      // candidates that will not survive the clear first: the cursor position
-      // this thread last drove to, and the focus about to be dropped.
+      // Preparing the target clears the pinned focus, so read the cursor position and focus first; they name the observed window.
       const attributed = agentThreadId(threadId);
       const cursorPoint =
         target !== null ? undefined : attributed ? this.threads.get(attributed)?.cursor : undefined;
@@ -3051,11 +2284,6 @@ export class ComputerManager {
       const resolved = await timedComputerLeg("resolve", () =>
         this.prepareScrollTarget(target, threadId),
       );
-      // The window the gesture lands in, by the ladder `captureActionScreenshot`
-      // already climbs: the one targeting named, else the one the compositor
-      // routes an unscoped pointer action to, else the agent's own focus target.
-      // A scroll that lands somewhere else measures no travel and so teaches this
-      // window nothing, which is the right outcome for a guess.
       const observedWindowId =
         resolved?.windowId ??
         (resolved?.point ? await this.windowIdAtActionPoint(resolved.point) : undefined) ??
@@ -3066,11 +2294,7 @@ export class ComputerManager {
         ? undefined
         : await this.captureForMeasurement(observedWindowId);
 
-      // Gearing keys are route-scoped: an AX scroll-bar press and a wheel
-      // gesture move the same window different distances for one request, so
-      // the two never share a learned ratio. The app key is the durable
-      // fallback — a window nobody has measured inherits what its app already
-      // taught an earlier window.
+      // Gearing keys are route-scoped because an AX scroll-bar press and a wheel gesture move the same window different distances.
       const observedWindow =
         observedWindowId === undefined
           ? undefined
@@ -3082,8 +2306,6 @@ export class ComputerManager {
         observedWindowId === undefined ? undefined : `${observedWindowId}|${route}`;
       const durableKey = (route: string) =>
         appKey === undefined ? undefined : `${appKey}|${route}`;
-      // The AX rung only runs for an unmodified vertical scroll at an element
-      // target; every other request is a wheel gesture.
       const plannedRoute = (legDeltaX: number) =>
         resolved?.semantic !== undefined && legDeltaX === 0 && !options.modifiers?.length
           ? "ax"
@@ -3115,8 +2337,6 @@ export class ComputerManager {
       if (
         before !== undefined &&
         observedWindowId !== undefined &&
-        // A retained clipped ref authorizes one vertical gesture. A calibration
-        // probe could otherwise dispatch even the vertical part of a diagonal.
         !observedScrollViewport(target) &&
         !measured(plannedRoute(0)) &&
         Math.abs(deltaY) > SCROLL_PROBE_TRIGGER_PX
@@ -3124,9 +2344,6 @@ export class ComputerManager {
         const probe = Math.sign(deltaY) * SCROLL_PROBE_PX;
         const probeResult = await this.injectScroll(resolved, 0, probe, options.modifiers);
         result = probeResult;
-        // The backend's own account of what went in — macOS quantizes the leg
-        // to whole notches — is what the correlation learned from, not the
-        // pre-quantization request.
         const probeInjected = probeResult?.scrollDelta?.deltaY ?? probe;
         injectedY += probeInjected;
         const probeRoute = legRoute(probeResult, plannedRoute(0));
@@ -3139,17 +2356,11 @@ export class ComputerManager {
           durableKey(probeRoute),
         );
         after = probeLeg.capture;
-        // What the probe already delivered comes off the ask. An unmeasured or
-        // wrong-way measurement deducts only the probe's own request, which is
-        // the strongest claim it can still make.
         const covered =
           probeLeg.traveled !== undefined && Math.sign(probeLeg.traveled) === Math.sign(deltaY)
             ? probeLeg.traveled
             : probeInjected;
         const remainder = Math.abs(covered) >= Math.abs(deltaY) ? 0 : deltaY - covered;
-        // One gearing per window drives both axes: a toolkit's unit conversion is
-        // a property of how it reads scroll events, not of which axis they carry,
-        // and only the vertical travel is measurable from a row correlation.
         const legX = plan(plannedRoute(deltaX), deltaX);
         const legY = plan(plannedRoute(deltaX), remainder);
         if (legX !== 0 || legY !== 0) {
@@ -3167,7 +2378,6 @@ export class ComputerManager {
               windowKey(remainderRoute),
               durableKey(remainderRoute),
             );
-            // The probe frame predates the second input and cannot ground the next action.
             after = remainderLeg.capture;
             traveledY =
               probeLeg.traveled !== undefined && remainderLeg.traveled !== undefined
@@ -3198,9 +2408,6 @@ export class ComputerManager {
           traveledY = leg.traveled;
         }
       }
-      // Report the effective gearing whenever a window was observed: its own
-      // learned ratio, else the app's durable fallback, else pixel-true 1 —
-      // the same shape callers always saw, now honest on macOS too.
       const reportRoute = routes[routes.length - 1];
       if (observedWindowId !== undefined && reportRoute !== undefined) {
         const key = windowKey(reportRoute);
@@ -3241,13 +2448,7 @@ export class ComputerManager {
     return resolved;
   }
 
-  /**
-   * Scroll accepts one control-less target the semantic resolver refuses: a
-   * bare window id, meaning "scroll this window". It resolves to the window's
-   * own point — its node in the accessibility tree when it has one, else the
-   * centre of its reported bounds — rather than entering label matching,
-   * where a query naming no control matches everything in scope.
-   */
+  /** A bare window id scrolls that window, resolved to its own point, because label matching with no control named matches everything in scope. */
   private async resolveScrollPointTarget(
     target: ComputerTarget,
     threadId: string | undefined,
@@ -3306,26 +2507,6 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * One injected leg's perception: settle, recapture, measure against `from`,
-   * and teach the store what the window did with the injection. A capture or
-   * correlation that fails leaves the leg unmeasured, never undelivered.
-   *
-   * `SYNARA_CUA_CONDITIONAL_SETTLE` extends to legs whose route already
-   * carries a learned gearing, because a learned ratio is a prediction of how
-   * far this injection should move the content. The leg is captured before
-   * the wait, and a measurement landing on that prediction is itself the
-   * settle evidence — the content provably arrived, so the fixed sleep is
-   * waived and counted. Everything else keeps the settle and measures on a
-   * settled frame: no capture, a refused correlation, zero travel (the end of
-   * a page), a suppressed wrong-way reading, travel off the prediction (still
-   * animating, or a gearing that drifted), and every leg on a route with
-   * nothing learned — a leg with no predicted distance has no arrival to
-   * prove, which is the probe's whole job. An off-prediction early reading is
-   * dropped, never learned, and the settled capture still measures against
-   * `from`, never against the early frame, whose displacement would only
-   * count the animation's tail.
-   */
   private async settleAndMeasure(
     windowId: string | undefined,
     from: ComputerCapturedWindow,
@@ -3374,14 +2555,7 @@ export class ComputerManager {
     return { capture, ...(traveled === undefined ? {} : { traveled }) };
   }
 
-  /**
-   * The travel one capture pair supports, in logical pixels, or nothing the
-   * caller cannot trust. A travel opposing the injection is the correlator
-   * locking onto the wrong feature — repetitive content aliases — not a page
-   * that scrolled backwards. The store would refuse the sample anyway;
-   * suppressing it here keeps the caller's traveledY from asserting a
-   * direction nothing moved in.
-   */
+  /** A travel opposing the injection is the correlator locking onto repetitive content, not a backward scroll, so it is suppressed. */
   private async measureLegTravel(
     from: ComputerScreenshot,
     to: ComputerScreenshot,
@@ -3408,7 +2582,6 @@ export class ComputerManager {
     }
   }
 
-  /** The agent seat's focus target, when it has one; never the human's. */
   private async agentFocusWindowId(): Promise<string | undefined> {
     try {
       return (await this.focusedCapturableWindow(true))?.id;
@@ -3417,17 +2590,6 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * A capture taken to be measured against another one, and then handed to the
-   * caller as the action's observation. Measurement does not register a
-   * delivered frame: the before-capture is never shown to anyone, so recording
-   * it as the last thing the caller saw would suppress an image never sent.
-   *
-   * With no window to name — no target, no window under the point, no agent
-   * focus — it widens to the same workspace capture the observation path would
-   * take, which is still comparable to itself even though nothing can be
-   * learned from a region that is not one window.
-   */
   private async captureForMeasurement(
     windowId: string | undefined,
   ): Promise<ComputerCapturedWindow | undefined> {
@@ -3454,11 +2616,6 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * Vertical travel in logical pixels, or nothing when the two captures cannot
-   * be compared. Byte equality answers first and for free: pixels that did not
-   * change did not move, which is what the end of a page looks like.
-   */
   private measurementBytes(screenshot: ComputerScreenshot): Uint8Array {
     let bytes = this.screenshotBytes.get(screenshot);
     if (!bytes) {
@@ -3473,9 +2630,6 @@ export class ComputerManager {
     after: ComputerScreenshot,
   ): Promise<number | undefined> {
     if (before.bytesBase64 === after.bytesBase64) return 0;
-    // Without a scale on both captures there is no conversion from capture
-    // pixels to the logical pixels the request was made in, and two different
-    // scales are two different pictures of the window.
     const scale = before.scale;
     if (scale === undefined || scale !== after.scale || scale <= 0) return undefined;
     const traveled = await this.measureScrollTravel(
@@ -3494,13 +2648,7 @@ export class ComputerManager {
       try {
         return await this.typeTextAt(threadId, text, { windowId });
       } catch (error) {
-        // Resolution failed before anything was sent. A rich editor is often
-        // absent from a truncated tree (Notes behind 240 list rows) or sits
-        // beside other fields; the agent then spelled the text out through
-        // computer_press_key, one round trip per character, over this very
-        // transport. Send the whole string through it once instead: the same
-        // exact-window keyboard admission applies, and it lands in the field
-        // the app has focused, exactly as those key presses did.
+        // When resolution fails (a rich editor missing from a truncated tree), send the whole string via typeText, not one key press per character.
         if (!(error instanceof ComputerTargetError) || !error.unresolvedTextControl) throw error;
       }
       return this.withBackgroundProcessControl(threadId, windowId, async () => {
@@ -3612,25 +2760,13 @@ export class ComputerManager {
     return windowId ?? target?.windowId;
   }
 
-  /**
-   * The clipboard is the system one the human shares, and it is optional on the
-   * backend, so a backend without it refuses the call instead of the tool
-   * layer discovering a missing method at dispatch time.
-   *
-   * Reading it takes the lease even though it mutates nothing: the clipboard is
-   * one shared slot that the owning thread is mid-way through using, and a read
-   * from a second thread is either racing that write or reading its private
-   * payload. Uniformity also keeps the rule the model must learn simple —
-   * perception of the screen is free, everything clipboard is not.
-   */
+  /** Reading takes the lease because the clipboard is one shared slot and a read from a second thread would race the owner's write. */
   async readClipboard(threadId: string | undefined): Promise<ComputerActionResult> {
     return this.withDesktopControl(threadId, async () => {
       const read = this.backend.readClipboard?.bind(this.backend);
       if (!read) throw clipboardUnsupportedError();
       const value = await timedComputerLeg("dispatch", read);
-      // `ComputerActionResult.value` is contract-bounded well below the backend's
-      // byte cap, and an oversized read must not slip out through the unvalidated
-      // MCP result path.
+      // value is contract-bounded well below the backend's byte cap, so an oversized read must not escape through the unvalidated MCP result path.
       if (value.length > COMPUTER_TEXT_MAX_LENGTH) {
         throw new ComputerBackendError(
           `The desktop clipboard holds ${value.length} characters of text, more than the ${COMPUTER_TEXT_MAX_LENGTH} this tool returns.`,
@@ -3647,22 +2783,10 @@ export class ComputerManager {
       const write = this.backend.writeClipboard?.bind(this.backend);
       if (!write) throw clipboardUnsupportedError();
       await timedComputerLeg("dispatch", () => write(text));
-      // The text is not echoed back on `value`: the caller already has it, and it
-      // may be far larger than the contract bound on that field.
       return this.actionResult(threadId, "computer_write_clipboard", undefined, undefined);
     });
   }
 
-  /**
-   * Bulk text entry through the shared clipboard: save what the user had,
-   * write the payload, send the paste shortcut, then put their contents back.
-   * One keystroke pastes what hundreds would type, which is why it exists —
-   * but it still goes through the keyboard-target path, so it lands exactly
-   * where computer_type_text would and nowhere else.
-   *
-   * Native preservation retains every representation without returning it to
-   * the model. Restoration must not overwrite a newer human clipboard write.
-   */
   async paste(
     threadId: string | undefined,
     content: string | ComputerClipboardPayload,
@@ -3670,7 +2794,6 @@ export class ComputerManager {
   ): Promise<ComputerActionResult & { readonly clipboardRestored: boolean }> {
     return this.withDesktopControl(threadId, async () => {
       const payload = typeof content === "string" ? { text: content } : content;
-      // Validate the destination before temporarily touching the user's clipboard.
       await timedComputerLeg("resolve", () => this.prepareKeyboardTarget(windowId, threadId));
       const prepare = this.backend.prepareClipboardPaste?.bind(this.backend);
       let restore: () => Promise<boolean>;
@@ -3704,9 +2827,7 @@ export class ComputerManager {
           ),
         );
       } finally {
-        // The restore runs whether or not the shortcut dispatched: the payload
-        // is already on the clipboard either way, and leaving it there leaks
-        // the agent's text into the next paste the human makes.
+        // Restore runs even if the shortcut did not dispatch, otherwise the payload leaks into the human's next paste.
         await withoutDesktopCancellation(async () => {
           await timedComputerLeg(
             "settle",
@@ -3723,7 +2844,6 @@ export class ComputerManager {
       }
       return {
         ...this.actionResult(threadId, "computer_paste", undefined, result, windowId),
-        // False also covers a newer human copy, which must remain untouched.
         clipboardRestored: restored,
       };
     });
@@ -3736,8 +2856,6 @@ export class ComputerManager {
     options?: { readonly exactLabel?: boolean },
   ): Promise<ComputerActionResult> {
     return this.withSemanticControl(threadId, target.windowId, async () => {
-      // Preferred over click-then-type when the target carries a live element
-      // token: one atomic write instead of focus plus keystrokes.
       const resolved = await this.prepareSemanticDispatch(
         target,
         threadId,
@@ -3783,15 +2901,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Exact-range text selection through the accessibility layer — the
-   * `computer_select_text` path. The target is resolved from fresh state so
-   * the backend dispatches on a live element token, never on a stale
-   * caller-supplied one; the backend's native read-back alone decides
-   * `verified`. A `window_id`-only target may resolve to the window's sole
-   * writable text control, the same rule `typeTextAt` applies — an ambiguous
-   * or read-only match is refused rather than guessed.
-   */
   async selectText(
     threadId: string | undefined,
     target: ComputerTarget,
@@ -3812,16 +2921,7 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Runs one agent tool call with this thread counted as driving the desktop.
-   *
-   * The count is kept whether or not this thread has a runtime record, because
-   * the lease's in-flight guard reads it: while it was a field on the record,
-   * every thread on a visible-desktop backend counted as idle from the first
-   * call to the last, and the desktop could be taken from a thread in the
-   * middle of a drag. Publishing the badge still requires a record, since a
-   * thread nobody is watching has no panel to update.
-   */
+  /** Counted without a thread record because the lease's in-flight guard reads it; otherwise the desktop could be taken mid-drag. */
   async withAgentActivity<A>(
     threadId: string,
     action: () => Promise<A>,
@@ -3832,8 +2932,7 @@ export class ComputerManager {
     assertDesktopOperationAdmission();
     let authority = this.authorityRevocations.get(threadId);
     if (authority?.signal.aborted) {
-      // A revoked broadcast must not poison later calls: mint fresh so a
-      // re-armed thread is not stillborn on the previous revocation.
+      // A revoked broadcast must not poison later calls, so mint a fresh one for a re-armed thread.
       authority = undefined;
       this.authorityRevocations.delete(threadId);
     }
@@ -3843,9 +2942,6 @@ export class ComputerManager {
     }
     const admissionSignal = signal ? AbortSignal.any([signal, authority.signal]) : authority.signal;
     const execute = async (): Promise<A> => {
-      // The raw id, not the pane-normalized one: a whitespace thread still
-      // gets its revoked-or-suspended check, the same gate the input
-      // wrappers apply to their resolved owner.
       this.assertControlAuthority(threadId);
       const controller = new AbortController();
       let live = this.activeAuthorities.get(threadId);
@@ -3884,10 +2980,6 @@ export class ComputerManager {
           }
           if (this.lease?.threadId === owner && this.lease.releaseRequested) {
             const requestedTurnId = this.lease.releaseRequestedTurnId;
-            // The deferred release is only valid while the lease still names
-            // the turn it was requested for — and an anonymous request only
-            // while the lease is still anonymous. A renewed lease drops it
-            // rather than letting a dead turn's intent kill live work.
             const stillMatches =
               requestedTurnId === undefined
                 ? this.lease.turnId === undefined
@@ -3909,8 +3001,6 @@ export class ComputerManager {
         }
       }
     };
-    // Entered around the queue handoff so a call's total covers its wait for
-    // the desktop, not just the work after it wins.
     return this.withComputerCall(() =>
       operationKey
         ? this.operations.runScoped(operationKey, execute, admissionSignal)
@@ -3918,25 +3008,10 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * Whether the backend exposes the driver's CDP browser surface. Absent
-   * means "no browser route": the gateway must not advertise the tools at
-   * all, which is also the honest answer a desktop-only backend gives.
-   */
   get supportsBrowser(): boolean {
     return this.backend.browser !== undefined;
   }
 
-  /**
-   * Dispatch one driver browser call for a thread. Browser work shares the
-   * turn's authority revocation and caller signal with desktop work, but not
-   * the desktop lease, the desktop coordinate space, the frame tap, or the
-   * post-unlock observation gate: targets are opaque session-scoped
-   * capabilities minted by the driver, and every result — including a
-   * deliberate `status:"refused"` reply — is driver-produced. Calls for one
-   * thread serialize on a browser lane keyed to the thread so lifecycle
-   * transitions (prepare, navigate, end) cannot interleave mid-flight.
-   */
   async browserCall(
     threadId: string,
     turnId: string | undefined,
@@ -3960,9 +3035,7 @@ export class ComputerManager {
             { retryable: false },
           );
         operationSignal.throwIfAborted();
-        // Authorization can change while the thread's browser lane is busy.
-        // Recheck after admission, then fence the native call against a stop
-        // that arrives while this asynchronous check is still running.
+        // Authorization can change while the browser lane is busy, so recheck after admission and fence the native call against a concurrent stop.
         if (beforeDispatch) await beforeDispatch();
         operationSignal.throwIfAborted();
         if (name === "browser_prepare" && args.windowed === true)
@@ -3975,8 +3048,7 @@ export class ComputerManager {
             mutation: name !== "get_browser_state",
             signal: operationSignal,
           });
-        // Only the gateway's successful visible-use recheck can stamp a
-        // visible launch as authorized. Model arguments alone cannot do so.
+        // Only the gateway's successful visible-use recheck can mark a visible launch as authorized; model arguments alone cannot.
         return beforeDispatch && name === "browser_prepare" && args.windowed === true
           ? withDesktopDeliveryMode("foreground", invoke)
           : invoke();
@@ -3987,14 +3059,6 @@ export class ComputerManager {
     );
   }
 
-  /**
-   * Runs `run` inside a per-call context, creating one only when no enclosing
-   * call already did. Tool calls arrive wrapped by `withAgentActivity`;
-   * direct manager calls — pane input, tests — get one here so their legs
-   * still measure. The context also carries a delivered action's effect proof
-   * to the post-action observer, scoped to the call so no later call can
-   * inherit it. With neither flag set it is a passthrough.
-   */
   private withComputerCall<A>(run: () => Promise<A>): Promise<A> {
     if (currentComputerCall() !== undefined) return run();
     const context = createComputerCallContext();
@@ -4027,7 +3091,6 @@ export class ComputerManager {
       : this.withDesktopControl(threadId, action);
   }
 
-  /** Keep a complete native gesture atomic without reserving unrelated apps for a whole turn. */
   private withBackgroundProcessControl<A>(
     threadId: string | undefined,
     windowId: string | undefined,
@@ -4068,8 +3131,7 @@ export class ComputerManager {
               (name) => name?.toLowerCase() === spelling,
             ),
           ) ?? [];
-        // Never guess which process LaunchServices will choose among several
-        // running instances of the same app.
+        // Never guess which process LaunchServices will choose among several running instances of the same app.
         const running = matches.filter((candidate) => candidate.running && candidate.pid > 0);
         if (running.length > 1) {
           throw new ComputerBackendError(
@@ -4085,9 +3147,6 @@ export class ComputerManager {
       },
       async (target) => {
         const result = await action();
-        // A cold launch now has a process identity. Keep its app reservation
-        // attached to that pid, so another task cannot take its first window
-        // while the launching task is observing it.
         const held = this.backgroundLeases.get(target.key);
         const pid = result.pid ?? result.window?.pid;
         if (held && held.threadId === agentThreadId(threadId) && pid !== undefined && pid > 0) {
@@ -4211,9 +3270,6 @@ export class ComputerManager {
     if (desktopDeliveryMode() === "foreground") return this.withDesktopControl(threadId, action);
     assertDesktopOperationAdmission();
     const owner = agentThreadId(threadId);
-    // Pane input (no owning thread) is the human driving their own desktop:
-    // stamp it so a foreground excursion cannot raise a window into the middle
-    // of their interaction.
     if (owner === undefined) this.lastUserDesktopInputAt = this.now();
     return this.operations.runScoped(windowId, async () => {
       this.assertControlAuthority(owner);
@@ -4235,21 +3291,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Take or renew the exclusive desktop lease for a mutating agent action, or
-   * refuse the action because another conversation holds it.
-   *
-   * Ownership is implicit: the first thread to drive the desktop owns it, and
-   * keeps owning it until its turn ends. There is no explicit acquire tool
-   * because there is nothing sensible for a model to do with one — it would
-   * either forget to release, or treat a refusal to acquire as a different
-   * failure from a refusal to act.
-   *
-   * An undefined (or blank) thread is the human driving through the computer
-   * pane, which the same rule as `emitAction` identifies. The human is not a
-   * competing agent: they are the person the desktop belongs to, so pane input
-   * neither takes the lease nor is ever refused by it.
-   */
   private withDesktopControl<A>(
     threadId: string | undefined,
     action: () => Promise<A>,
@@ -4257,10 +3298,6 @@ export class ComputerManager {
   ): Promise<A> {
     assertDesktopOperationAdmission();
     const owner = agentThreadId(threadId);
-    // Pane input (no owning thread) is the human driving their own desktop:
-    // stamp it so a foreground excursion cannot raise a window into the middle
-    // of their interaction. Stamped before the queue so a queued agent call
-    // sees the interaction that preceded it.
     if (owner === undefined) this.lastUserDesktopInputAt = this.now();
     if (
       owner &&
@@ -4272,14 +3309,9 @@ export class ComputerManager {
     }
     return this.operations.run(async () => {
       this.assertControlAuthority(owner);
-      // Readiness first: a paused thread is refused before it can take the
-      // lease, clear focus, or announce itself — all of which claimDesktopControl
-      // would otherwise do ahead of a refusal that sends nothing.
+      // A paused thread is refused before it can take the lease, clear focus, or announce itself.
       this.assertInputNotPaused(owner);
-      // Admission belongs before the lease claim: even clearFocusWindow and
-      // cursor setup may cold-start a native process. A refused foreground
-      // call must not start it, take the lease, or publish a driving session.
-      // Run inside the queue so recent human input is checked at dispatch.
+      // Admission precedes the lease claim because even clearFocusWindow and cursor setup may cold-start a native process.
       beforeClaim?.();
       await this.claimDesktopControl(threadId);
       assertDesktopOperationActive();
@@ -4318,21 +3350,17 @@ export class ComputerManager {
       threadId,
       state,
       pause: state.inputPause,
-      // The generation this pause was observed under. A disable/re-enable
-      // between the snapshot and the clear must not launder an old pause away.
       generation: this.controlState.get(threadId).generation,
     }));
     try {
       await this.backend.checkInputReady(windowId);
     } catch {
-      return; // Read-only perception remains available while input is paused.
+      return;
     }
     assertDesktopOperationActive();
     for (const { threadId, state, pause, generation } of snapshots) {
       if (this.threads.get(threadId) !== state || state.inputPause !== pause) continue;
-      // The window is ready, but only a still-authorized thread may resume on
-      // that news: a thread revoked (or re-armed to a new generation) while
-      // the readiness probe was in flight keeps its pause.
+      // Only a still-authorized thread may resume; one revoked or re-armed while the readiness probe ran keeps its pause.
       if (!this.canActivateControl(threadId, generation)) continue;
       delete state.inputPause;
       state.lastError = null;
@@ -4341,17 +3369,9 @@ export class ComputerManager {
   }
 
   private async claimDesktopControl(threadId: string | undefined): Promise<void> {
-    // Before the early return, not after it: pane input belongs to no thread and
-    // takes no lease, but it is still the human asking this backend to drive
-    // their desktop, which is exactly what engagement means.
     this.engageBackend();
     const owner = agentThreadId(threadId);
     if (owner === undefined) return;
-    // The window list as it stood before this action, so the observer can tell
-    // "nothing happened" apart from "a window opened that the capture could not
-    // see". Free after the first action: every publish and every targeting read
-    // refreshes the cache, and only a process that has never listed windows pays
-    // for a read here.
     this.preActionWindowIds =
       this.lastKnownWindowIds ?? (await this.readWindows().then(windowIdSet, () => undefined));
     const now = this.now();
@@ -4366,13 +3386,9 @@ export class ComputerManager {
     if (held && held.threadId !== owner && !heldStale) {
       throw new ComputerLeaseError();
     }
-    // A dead lease's turn stamp is dead with it: an anonymous re-claim must
-    // not inherit it, and an evicted owner's entry can never be useful again.
     if (heldStale) {
       this.authorityTurns.delete(held.threadId);
-      // The evicted owner's surfaced surface died with its control period.
-      // Clearing here because its release returns early on the lease-owner
-      // check in releaseDesktopControl, never reaching the reset there.
+      // Clear paneSurfaced here because the evicted owner's release returns early and never reaches the reset.
       const evicted = this.threads.get(held.threadId);
       if (evicted) evicted.paneSurfaced = false;
     }
@@ -4413,7 +3429,6 @@ export class ComputerManager {
     }
   }
 
-  /** Lifecycle evidence contains identities and timing, never input or titles. */
   private recordLeaseLifecycle(
     event: "acquired" | "release-requested" | "released" | "stale-reclaimed",
     lease: DesktopLease,
@@ -4428,11 +3443,6 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Names the thread driving the desktop so a backend that draws an agent
-   * cursor can label it. Best effort: a missing or failed label is a cosmetic
-   * loss, and must never turn into a refused action.
-   */
   private async announceDrivingAgent(threadId: string | null): Promise<void> {
     this.cursorActivity.setOwner(threadId);
     if (!this.backend.setDrivingAgent) return;
@@ -4440,13 +3450,6 @@ export class ComputerManager {
     await this.backend.setDrivingAgent(label).catch(() => undefined);
   }
 
-  /**
-   * The display name for a thread's agent cursor badge. Pushed in by the tool
-   * layer, which is the only place that knows a thread's title, rather than
-   * queried from here — the manager is built without any orchestration
-   * dependency and reading a title on every action would put a database read
-   * inside the lease claim.
-   */
   setThreadLabel(threadId: string, label: string | null): void {
     const owner = agentThreadId(threadId);
     if (owner === undefined) return;
@@ -4464,29 +3467,14 @@ export class ComputerManager {
     } else {
       if (!this.threadLabels.delete(owner)) return;
     }
-    // Only when this thread is the one on screen; every other thread's label is
-    // just recorded for whenever it takes the desktop.
     if (this.lease?.threadId === owner) void this.announceDrivingAgent(owner);
   }
 
-  /**
-   * Release the desktop the moment the owning thread stops being able to drive
-   * it — its turn reached a terminal state, or its provider session exited.
-   * This is the lease's primary release path; idle expiry only covers a runtime
-   * that died without reporting either.
-   *
-   * A terminal event names its turn so a late completion cannot release a lease
-   * already renewed by a newer turn. Session teardown may release the whole
-   * thread by omitting the turn id.
-   */
   async releaseDesktopControl(threadId: string, turnId?: string): Promise<void> {
     const owner = agentThreadId(threadId);
     if (owner === undefined) return;
     this.spaceBroker.release(owner, turnId);
     this.releaseBackgroundControl(owner, turnId);
-    // A normal thread-level completion must keep its queued preview/cursor
-    // cleanup on the observed turn, just like the lease release below. Real
-    // control revocation/removal is thread-wide and also closes older tasks.
     const cleanupTurnId =
       turnId ??
       (!this.controlDisabled(owner) &&
@@ -4494,9 +3482,7 @@ export class ComputerManager {
       this.lease?.threadId === owner
         ? this.lease.turnId
         : this.authorityTurns.get(owner));
-    // Preview teardown must not block lifecycle ingestion or an in-flight
-    // operation's finalizer. In particular, awaiting it on the deferred path
-    // would prevent the operation from draining and leave the lease held.
+    // Preview teardown is not awaited because on the deferred path that would keep the operation from draining and leave the lease held.
     void Promise.resolve()
       .then(() => this.backend.endTask?.(owner, cleanupTurnId))
       .catch((error: unknown) => {
@@ -4520,24 +3506,17 @@ export class ComputerManager {
         this.recordLeaseLifecycle("release-requested", this.lease);
       }
       this.lease.releaseRequested = true;
-      // A thread-level release names no turn: stamp whoever holds the lease
-      // at request time so a newer turn's renewal is not torn down by a
-      // stale deferred release.
       this.lease.releaseRequestedTurnId = turnId ?? this.lease.turnId;
       return;
     }
     const releasedTurnId = this.lease.turnId;
     await this.operations.run(async () => {
       if (this.lease?.threadId !== owner) return;
-      // The queue can admit a newer turn before this release gets its slot.
-      // Even a thread-level teardown belongs to the turn observed above.
+      // The queue can admit a newer turn before this release runs, so even a thread-level teardown belongs to the turn observed above.
       if (this.lease.turnId !== releasedTurnId) return;
       await this.backend.clearFocusWindow?.();
       this.recordLeaseLifecycle("released", this.lease);
       this.lease = null;
-      // The released turn is no longer this thread's authority: a later
-      // turnId-less caller must claim anonymously, not inherit a stale
-      // stamp a duplicate release could still match.
       this.authorityTurns.delete(owner);
       const runtime = this.threads.get(owner);
       if (runtime) runtime.paneSurfaced = false;
@@ -4546,11 +3525,7 @@ export class ComputerManager {
     await this.publishAllThreads();
   }
 
-  /**
-   * Stale only once nothing is in flight: a call that is still running holds
-   * the pointer or the keyboard right now, and elapsed time since it started
-   * says nothing about whether it has finished.
-   */
+  /** A call still running holds the pointer or keyboard, and elapsed time says nothing about whether it has finished. */
   private isLeaseStale(lease: DesktopLease, now: number): boolean {
     if (now - lease.lastActivityMs < this.leaseIdleMs) return false;
     return (this.agentCallsInFlight.get(lease.threadId) ?? 0) === 0;
@@ -4567,8 +3542,6 @@ export class ComputerManager {
   }
 
   subscribeFrames(sink: FrameSink): () => void {
-    // A pane attach is a user asking to watch the desktop, which is a real use:
-    // the stream cannot exist without a connected backend anyway.
     this.engageBackend();
     const unsubscribe = this.transport.subscribe(this.computerId, sink);
     this.streamDesired = true;
@@ -4618,16 +3591,10 @@ export class ComputerManager {
 
   async handleThreadRemoved(threadId: string): Promise<void> {
     this.spaceBroker.release(threadId);
-    // Cancel first, synchronously, before the suspend below can yield: removal
-    // revokes authority, and a prompt admitted a millisecond earlier must
-    // settle now rather than at the gate's timeout.
+    // Cancel synchronously before the suspend can yield, so a prompt admitted just before settles now rather than at the gate's timeout.
     computerApprovalGate.cancelThread(threadId);
     this.suspendedThreads.add(threadId);
-    // A rejected stop (e.g. preview cleanup failing inside the release) must
-    // not skip removal — a removed thread that keeps its lease can reappear
-    // as the desktop's owner until the idle backstop fires.
-    // Bounded: a wedged in-flight op must not stall removal forever — the
-    // suspend and the deletions are already held, only the drain is lost.
+    // A rejected or wedged stop must not skip removal, or the thread could reappear as lease owner until the idle backstop.
     await withControlTeardownTimeout(this.revokeControl(threadId)).catch(() => undefined);
     this.publishChains.delete(threadId);
     this.threads.delete(threadId);
@@ -4635,26 +3602,14 @@ export class ComputerManager {
     this.authorityTurns.delete(threadId);
     this.authorityRevocations.delete(threadId);
     this.activeAuthorities.delete(threadId);
-    // Deleted after the thread state, so the resulting publish cannot recreate
-    // it: a removed thread must not reappear as a lease holder. A rejected
-    // or wedged release must not stall removal either — the idle backstop
-    // owns the lease.
     await withControlTeardownTimeout(this.releaseDesktopControl(threadId)).catch(() => undefined);
-    // Browser sessions are thread-scoped, not lease-scoped: a browser-only
-    // thread may never have held the desktop lease, so teardown cannot ride
-    // the release. Failure is tolerated — the driver's transport-EOF reaper
-    // is the backstop for anything the explicit end could not reach — and a
-    // wedge is bounded like the rest of teardown.
+    // Browser sessions are thread-scoped, so teardown cannot ride the lease release; the driver's transport-EOF reaper backs up a failed end.
     await withControlTeardownTimeout(
       this.backend.browser?.endThread?.(threadId) ?? Promise.resolve(),
     ).catch(() => undefined);
   }
 
   async handleThreadRestored(threadId: string): Promise<void> {
-    // A pending stop's rejection (e.g. preview cleanup that failed during the
-    // release) must not keep a restored thread suspended forever — the
-    // suspension exists to block input while teardown runs, and a rejected
-    // teardown is still a settled teardown.
     await this.pendingStops.get(threadId)?.catch(() => undefined);
     this.suspendedThreads.delete(threadId);
     this.authorityRevocations.delete(threadId);
@@ -4665,15 +3620,9 @@ export class ComputerManager {
     this.disposed = true;
     this.spaceBroker.dispose();
     this.cursorActivity.dispose();
-    // Teardown cannot depend on the host still answering: an unreachable
-    // endpoint means the input path it owned is already gone, so the wait is
-    // bounded like every other teardown leg.
     await withControlTeardownTimeout(this.backend.stopInput?.() ?? Promise.resolve()).catch(
       () => undefined,
     );
-    // close() aborts live work synchronously before its drain awaits, so a
-    // wedged operation can only cost the drain — never the abort or the
-    // teardown that follows.
     await withControlTeardownTimeout(this.operations.close()).catch(() => undefined);
     if (this.windowsPublishTimer !== undefined) clearTimeout(this.windowsPublishTimer);
     this.windowsPublishTimer = undefined;
@@ -4722,24 +3671,11 @@ export class ComputerManager {
     return next;
   }
 
-  /**
-   * Frames travel on the binary transport and nowhere else. A parallel
-   * `computer.frame` notice on the JSON event channel used to be emitted here
-   * too; its only consumer read the header and did nothing with it, so every
-   * still frame paid for a serialized event that told no one anything.
-   */
   private handleFrame(frame: ComputerStreamFrame): void {
     if (this.disposed || (!this.streamDesired && !this.streamAttached)) return;
     this.transport.publish(this.computerId, frame);
   }
 
-  /**
-   * Coordinates plus a window id are a window-scoped click: the point is
-   * resolved exactly as a bare coordinate, and the window id only decides which
-   * window is raised and receives the input. A label or role instead means the
-   * coordinate is at most a hint, so those keep going through AT-SPI
-   * resolution, which owns the final point.
-   */
   private assertTargetCanUseCoordinates(target: ComputerTarget): void {
     if (observedComputerTargetNode(target)) {
       throw new ComputerTargetError({
@@ -4758,12 +3694,7 @@ export class ComputerManager {
       this.spaceBroker.assertTargetBound(agentThreadId(threadId), target.windowId);
       const point = await this.resolveCoordinatePoint(target);
       if (target.windowId === undefined) {
-        // The compositor routes a bare point to whatever is topmost at it, so
-        // the denylist answers the same question the occlusion rules already
-        // ask: which window would actually take this input. When stacking
-        // cannot pick one — several windows cover the point and the list
-        // carries no order — the check closes against every covering window:
-        // the denied surface might be the one input reaches.
+        // When several windows cover the point and the list has no order, check every covering window since the denied one might receive the input.
         const windows = await this.readWindows();
         const topmost = topmostWindowAtPoint(windows, point);
         if (topmost !== undefined) {
@@ -4779,10 +3710,6 @@ export class ComputerManager {
       }
       const occlusion = await this.scopedPointOcclusion(point, target.windowId);
       await this.assertWindowInputAllowed(threadId, target.windowId);
-      // A denied surface sitting over the scoped point can still take the
-      // input — the raise the covering list waits on may fail, and an
-      // unranked window list cannot even prove what covers what — so the
-      // point refuses while any window that could intercept it is denied.
       if (agentThreadId(threadId) !== undefined) {
         const suspects =
           occlusion.covering.length > 0
@@ -4875,17 +3802,6 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * Checks a scoped coordinate against the window it names, and reports the
-   * windows stacked above it that also contain the point.
-   *
-   * A scoped click is refused rather than redirected. Input is routed to the
-   * named window regardless of what covers that coordinate, so a point outside
-   * its bounds would deliver a click to a part of the window that does not
-   * exist — the one failure mode scoping is meant to remove. The covering list
-   * comes from the same window read, so the raise path downstream never has to
-   * repeat it.
-   */
   private async scopedPointOcclusion(
     point: ComputerPoint,
     windowId: string,
@@ -4899,10 +3815,7 @@ export class ComputerManager {
     if (!window) throw windowNotFoundError(windowId);
     const bounds = window.bounds;
     if (!bounds) {
-      // Scoping exists to guarantee the point is inside the named window. A
-      // display server with no geometry cannot answer that, and letting the
-      // click through unchecked would silently drop the guarantee the caller
-      // asked for by passing window_id at all.
+      // A display server with no geometry cannot check the point, and letting the click through would drop the guarantee window_id asked for.
       throw new ComputerTargetError({
         code: "computer_target_offscreen",
         message:
@@ -4927,18 +3840,7 @@ export class ComputerManager {
     };
   }
 
-  /**
-   * Raise before focus: focus alone routes the agent's input to a window that
-   * may still be buried, which leaves the human watching clicks land on pixels
-   * they cannot see. Both calls are optional so a backend that supports neither
-   * keeps working.
-   *
-   * A raise this desktop cannot perform is not by itself a failed action — the
-   * compositor still routes the agent's input to the named window — so it only
-   * refuses when a different window really does cover the point, which is the
-   * one case where proceeding would deliver the click somewhere the caller did
-   * not ask for and could not see coming.
-   */
+  /** A raise this desktop cannot perform refuses only when another window really covers the point; input still reaches the named window. */
   private async prepareResolvedTarget(
     target: PreparedTarget | undefined,
     threadId: string | undefined,
@@ -4956,10 +3858,7 @@ export class ComputerManager {
     await this.backend.focusWindow?.(windowId);
   }
 
-  /** Restack without changing keyboard aim, including on a hover. */
   private async revealTarget(target: PreparedTarget | undefined): Promise<void> {
-    // Cua decides whether exact background delivery is possible. Merely
-    // selecting a target never authorizes persistent foreground promotion.
     if (this.backend.agentDialect === "macos") return;
     const windowId = target?.windowId;
     if (windowId === undefined) return;
@@ -4973,16 +3872,6 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * Points the agent seat's keyboard at a window before a keystroke, or leaves
-   * focus alone when the caller named none.
-   *
-   * Keyboard input carries no coordinate to scope it, so without a window it
-   * lands wherever the seat's focus already is — usually where the last click
-   * put it, which is what a click-then-type sequence depends on. Focus is
-   * therefore never cleared here; only an explicit window moves it, and a stale
-   * id fails before any key is sent rather than typing into another application.
-   */
   private async prepareKeyboardTarget(
     windowId: string | undefined,
     threadId: string | undefined,
@@ -5001,13 +3890,6 @@ export class ComputerManager {
     await this.prepareResolvedTarget({ windowId }, threadId);
   }
 
-  /**
-   * The dispatch every focused-window keyboard action shares: aim the agent
-   * seat's keyboard at the named window (or leave it where the last action
-   * put it), prove the operation is still live, then inject and hand back
-   * the backend's own result. Type, key press, hotkey and paste differ only
-   * in the call each carries.
-   */
   private async runKeyboardDispatch(
     threadId: string | undefined,
     windowId: string | undefined,
@@ -5018,15 +3900,6 @@ export class ComputerManager {
     return timedComputerLeg("dispatch", dispatch);
   }
 
-  /**
-   * The resolve-and-aim every element-grain mutation shares: the target is
-   * resolved from fresh state, or keeps an observed ref's native identity for
-   * the backend to revalidate. The point gets the same focus aim a click would, and the
-   * operation must still be live before anything dispatches. Set-value,
-   * perform-action and select-text differ only in the call each carries
-   * afterward — and in whether a window-only target may name the sole
-   * writable control.
-   */
   private async prepareSemanticDispatch(
     target: ComputerTarget,
     threadId: string | undefined,
@@ -5047,7 +3920,6 @@ export class ComputerManager {
     return resolved;
   }
 
-  /** The restack, or the reason this desktop did not perform one. */
   private async raiseTargetWindow(windowId: string): Promise<string | undefined> {
     const raise = this.backend.raiseWindow?.bind(this.backend);
     if (!raise) return "this backend exposes no stacking control";
@@ -5059,15 +3931,7 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * Runs a pointer injection that named a window, and replaces the desktop's
-   * bare refusal with something the caller can act on.
-   *
-   * The compositor refuses instead of retargeting, so a refusal is the one
-   * failure that guarantees nothing was delivered — worth saying, because the
-   * caller's alternative reading is that the control is broken. It reports only
-   * which call it declined, so the cause has to be supplied here.
-   */
+  /** The compositor refuses instead of retargeting, so a refusal guarantees nothing was delivered; it names only the call it declined. */
   private async injectScoped<T>(
     action: string,
     target: PreparedTarget,
@@ -5075,11 +3939,6 @@ export class ComputerManager {
   ): Promise<T> {
     try {
       assertDesktopOperationActive();
-      // The new-window baseline is taken here — after targeting, immediately
-      // before inject — rather than only at lease claim: the targeting reads
-      // above refreshed the window cache, so diffing against anything older
-      // would report windows this action never opened. The claim-time baseline
-      // stays as the fallback for inputs that never pass through here.
       if (this.lastKnownWindowIds !== undefined) {
         this.preActionWindowIds = this.lastKnownWindowIds;
       }
@@ -5109,10 +3968,6 @@ export class ComputerManager {
     exactLabel = false,
   ): Promise<ComputerResolvedTarget> {
     const unnamedTarget = target.label === undefined && target.role === undefined;
-    // Without a label or role the query matches every control in scope, and
-    // the ambiguity refusal that follows would dump the whole tree at the
-    // caller. Refuse up front, before paying for the accessibility walk, with
-    // what is actually missing.
     if (unnamedTarget && (!allowUniqueTextTarget || !target.windowId)) {
       throw new ComputerTargetError({
         code: "computer_target_invalid",
@@ -5122,12 +3977,7 @@ export class ComputerManager {
           "with the pointer tools. Only computer_scroll takes window_id alone, scrolling that window itself.",
       });
     }
-    // A semantic resolve walks the accessibility tree before any input check
-    // runs, and a denied app's tree is itself refused — ambiguity and
-    // not-found errors otherwise carry its labels back as candidates. macOS
-    // only answers scoped trees, so an unscoped walk there is already empty;
-    // a desktop-wide tree on other dialects refuses while a denied window is
-    // visible.
+    // A denied app's tree is refused before semantic resolve because ambiguity and not-found errors would carry its labels back as candidates.
     if (target.windowId !== undefined) {
       await this.assertWindowContentAllowed(target.windowId);
     } else if (this.agentDialect !== "macos") {
@@ -5142,9 +3992,7 @@ export class ComputerManager {
           message: "The observed element and target name different windows; nothing was sent.",
         });
       }
-      // The backend revalidates this original native token's window ancestry
-      // and freshness at dispatch. Re-resolving a label/ordinal here could
-      // silently give a stale ref the token of a different control.
+      // The backend revalidates the original native token at dispatch; re-resolving a label could give a stale ref another control's token.
       return { target, node: observedNode, point: activationPointForNode(observedNode) };
     }
     let state = await this.backend.getState({
@@ -5171,10 +4019,7 @@ export class ComputerManager {
       return resolve(state.root);
     } catch (error) {
       let targetError: unknown = error;
-      // A tree served from the recent cache can miss a control that only just
-      // appeared. Pay for one fresh walk before declaring it absent; on a
-      // genuinely-missing target the extra walk is a rare error-path cost.
-      // Other failure shapes (ambiguity, bad target) retrying cannot fix.
+      // A tree from the recent cache can miss a control that just appeared, so retry once with a fresh walk before declaring it absent.
       if (
         state.reusedTree &&
         targetError instanceof ComputerTargetError &&
@@ -5190,8 +4035,6 @@ export class ComputerManager {
           if (freshError instanceof ComputerTargetError) targetError = freshError;
         }
       }
-      // A truncated tree may simply not contain the control: name the narrow
-      // query so the miss is recoverable instead of a dead end.
       if (
         targetError instanceof ComputerTargetError &&
         targetError.code === "computer_target_not_found" &&
@@ -5209,11 +4052,6 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * The window id is the one targeting resolved, so the result reports where
-   * input was routed; a backend that reports its own window id wins, being
-   * closer to what actually happened.
-   */
   private actionResult(
     threadId: string | undefined,
     action: string,
@@ -5230,9 +4068,6 @@ export class ComputerManager {
     call?.timing?.setOperation(action);
     call?.recordActionProof(result);
     this.emitAction(threadId, action, merged);
-    // The pane's agent-cursor dot is fed from here, the one funnel every
-    // pointer action passes through: without it the field stayed declared but
-    // never assigned, and the overlay never rendered.
     const attributed = agentThreadId(threadId);
     const state = attributed ? this.threads.get(attributed) : undefined;
     if (attributed && state && merged.point) {
@@ -5242,11 +4077,6 @@ export class ComputerManager {
     return merged;
   }
 
-  /**
-   * Desktop activity is attributed to the thread that drove it so an observer
-   * can tell one agent's work from another's. Pane input carries no thread and
-   * stays unattributed rather than borrowing an unrelated thread id.
-   */
   private emitAction(
     threadId: string | undefined,
     action: string,
@@ -5264,44 +4094,19 @@ export class ComputerManager {
     });
   }
 
-  /**
-   * Put the desktop in front of the user the moment an agent starts driving it.
-   * Emitted before the action event so the pane is already opening when the
-   * first attributed action reaches the store. Mirrors
-   * DeviceManager.requestOpenPane; see paneSurfaced for the once-per-thread
-   * rule. The request is emitted on visible-desktop backends too — the client
-   * gates the actual opening on its auto-open preference, and there the pane
-   * renders stills only.
-   *
-   * The runtime record is still created in that case, before the decision: it
-   * is what carries this thread's activity count and last error, and a thread
-   * that drives the desktop needs one whether or not a pane is opened for it.
-   */
   private surfacePaneForAgent(threadId: string): void {
-    // A removed thread must not resurrect: an action resolving after the
-    // thread's deletion would otherwise recreate its runtime record and emit
-    // pane requests for a thread that no longer exists.
+    // A removed thread must not resurrect: a late action would recreate its runtime record and emit pane requests.
     if (this.suspendedThreads.has(threadId)) return;
     const state = this.threadRuntime(threadId);
     if (state.paneSurfaced) return;
     state.paneSurfaced = true;
-    // Emitted for visible-desktop backends too: the client gates the actual
-    // opening on its auto-open preference, and on a shared display the pane
-    // renders stills only — watching the agent's captured view inside the app
-    // is the point of the preview.
     this.emit({
       type: "computer.open-pane-requested",
       threadId: ThreadId.makeUnsafe(threadId),
     });
   }
 
-  /**
-   * Serializes publishes per thread. Two overlapping publishes read the same
-   * state, each bump `version`, and both emit — the second overwriting the
-   * first with a *newer* version number but identical or older content, which
-   * is how duplicate versions leaked to the pane. Chaining makes each publish
-   * see its predecessor's state.
-   */
+  /** Overlapping publishes each bump version and the second overwrites the first, which leaked duplicate versions to the pane. */
   private publishCached(threadId: string): ThreadComputerState | undefined {
     const state = this.threads.get(threadId);
     if (!state || this.disposed) return undefined;
@@ -5338,8 +4143,6 @@ export class ComputerManager {
       }
       state.lastError = null;
     } catch (error) {
-      // Error text the backend does not control, so it meets the contract's
-      // bound here rather than failing the state payload that carries it.
       state.lastError = clampComputerMessage(
         errorMessage(error),
         "The computer backend reported an error without a message.",
@@ -5348,8 +4151,6 @@ export class ComputerManager {
     if (this.disposed || this.threads.get(threadId) !== state) return undefined;
     state.version = ++this.nextStateVersion;
     const snapshot = this.threadSnapshot(threadId, state);
-    // A reported error lands in exactly one publish — the panel keeps it
-    // until the next refresh supersedes it, not forever.
     state.reportedError = null;
     this.emit({ type: "computer.thread-state", state: snapshot });
     return snapshot;
@@ -5369,12 +4170,7 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * Queue one republish for a window change, coalescing everything that arrives
-   * before it runs — including the changes this pass's own window reads report,
-   * which is the loop that made this necessary. A pass already running never
-   * starts a second one on top of itself; it re-arms the timer on the way out.
-   */
+  /** Coalesce republishes because a pass's own window reads report changes, which looped; a running pass re-arms the timer on exit. */
   private scheduleWindowsPublish(): void {
     if (this.disposed) return;
     if (this.publishAllDepth > 0) {
@@ -5390,13 +4186,7 @@ export class ComputerManager {
     this.windowsPublishTimer.unref?.();
   }
 
-  /**
-   * Republish every thread from cached state. A backend health transition
-   * changes what a panel must show but nothing the backend could tell us, and
-   * querying it from the handler of the supervision loop's own event would put
-   * a D-Bus round trip — and another connect attempt — on every failure the
-   * loop reports, which is how a reconnect turns into a storm.
-   */
+  /** Republish from cached state: asking the backend from its own supervision event would add a D-Bus round trip per failure, a reconnect storm. */
   private republishAllThreads(): void {
     if (this.disposed) return;
     for (const [threadId, state] of this.threads) {
@@ -5408,10 +4198,6 @@ export class ComputerManager {
     }
   }
 
-  /**
-   * A runtime record that is not registered — for reads of a thread that has
-   * no live state, where inserting one would resurrect it.
-   */
   private newThreadRuntime(): ThreadComputerRuntimeState {
     return {
       version: ++this.nextStateVersion,
@@ -5485,19 +4271,8 @@ export class ComputerManager {
     };
   }
 
-  /**
-   * The last availability read, corrected by live backend health. The cached
-   * value is whatever the last successful query said, so without this a panel
-   * keeps being told the desktop is available while the supervision loop is
-   * still trying to get it back. Only a claim of `available` is overridden:
-   * anything already blocked carries its own, better explanation — the platform
-   * it is running on, or the plugin it could not load.
-   */
   private correctedAvailability(availability: ComputerAvailability): ComputerAvailability {
-    // A backend nobody has asked to connect is not disconnected, it is idle, and
-    // health says "unavailable" for both. Correcting against it before the first
-    // real use would report every KDE desktop as broken until someone clicked
-    // something — the exact opposite of what the probe is there to say.
+    // A backend nobody asked to connect is idle, not disconnected; correcting before first use would report every KDE desktop as broken.
     if (!this.backendEngaged) return availability;
     if (this.backendHealth.status === "connected" || availability.kind !== "available") {
       return availability;
@@ -5523,9 +4298,6 @@ export class ComputerManager {
       "The computer backend reported an error without a message.",
     );
     for (const state of this.threads.values()) state.reportedError = message;
-    // Written without a publish, a stream attach failure never reached the
-    // panel it explains. Debounced, because this can fire per frame or per
-    // call during an outage.
     if (this.threads.size === 0) return;
     this.errorRepublishTimer ??= setTimeout(() => {
       this.errorRepublishTimer = undefined;
@@ -5540,19 +4312,11 @@ export class ComputerManager {
     for (const listener of this.listeners) {
       try {
         listener(event);
-      } catch {
-        // One observer cannot stop the remaining observers.
-      }
+      } catch {}
     }
   }
 }
 
-/**
- * The default travel measurement: decode both captures and correlate them. Both
- * halves already answer with undefined for anything they cannot handle, so a
- * capture in a format this does not decode costs the measurement, not the
- * scroll.
- */
 async function measureScrollTravelFromPng(
   before: Uint8Array,
   after: Uint8Array,
@@ -5565,30 +4329,16 @@ async function measureScrollTravelFromPng(
   return estimateVerticalTravel(decodedBefore, decodedAfter);
 }
 
-/** Scroll telemetry is a reading, not a measurement instrument: two decimals is all it means. */
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-/**
- * Whether a `waitForSettle` failure means this backend can never answer it.
- * Only the two name-resolution refusals count: a driver older than the
- * observer revision reports "Unknown tool: …", and a desktop host whose
- * allowlist predates it throws "Unsupported computer host request." Neither
- * can change for the backend's life, so the refusal is cached. Anything else
- * — a stale window id, a retired generation, a transport failure — is a
- * transient miss this one action falls back from and the next may retry.
- */
+/** Only the two name-resolution refusals are permanent; a stale id, retired generation or transport failure is transient and retried. */
 function settlePermanentlyUnsupported(error: unknown): boolean {
   const message = error instanceof Error ? error.message : "";
   return message.startsWith("Unknown tool:") || message === "Unsupported computer host request.";
 }
 
-/**
- * The caller as an agent thread, or undefined for desktop input that belongs to
- * no thread — the human at the computer pane. Attribution and the desktop lease
- * must agree on who that is, so both read it here.
- */
 function windowIdSet(windows: readonly ComputerWindow[]): ReadonlySet<string> {
   return new Set(windows.map((window) => window.id));
 }
@@ -5598,11 +4348,6 @@ function agentThreadId(threadId: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/**
- * Why a healthy-looking availability is being withheld. The failure text comes
- * from the display server, so the whole message is clamped rather than only the
- * part this composes.
- */
 function healthUnavailableMessage(health: ComputerHealth): string {
   const reason =
     health.status === "reconnecting"
@@ -5624,11 +4369,6 @@ function windowNotFoundError(windowId: string): ComputerTargetError {
   });
 }
 
-/**
- * Refusal for an app-named menu target the running inventory does not know.
- * The name may be a bundle id or a display name, so the message names both
- * spellings the caller can check against computer_list_apps.
- */
 function menuAppNotFoundError(app: string): ComputerTargetError {
   return new ComputerTargetError({
     code: "computer_target_not_found",
@@ -5639,12 +4379,6 @@ function menuAppNotFoundError(app: string): ComputerTargetError {
   });
 }
 
-/**
- * The raise/focus target for a control resolved through the accessibility tree.
- * The point comes along so a failed raise is still checked for occlusion:
- * nothing consulted the stacking order while matching the label, and the click
- * that follows is as misroutable as any other.
- */
 function semanticPointTarget(resolved: ComputerResolvedTarget): PreparedTarget {
   return {
     point: resolved.point,
@@ -5652,16 +4386,7 @@ function semanticPointTarget(resolved: ComputerResolvedTarget): PreparedTarget {
   };
 }
 
-/**
- * Refusal for a scoped action whose window is covered at the point and could
- * not be raised out from under the windows covering it.
- *
- * Refusing beats warning. The input would land in another application, and a
- * warning read after the fact cannot undo a click that already fired — the live
- * failure this exists for was a model clicking a buried window repeatedly and
- * concluding the button was broken. The message names what is in the way and
- * both ways out, so the next call is a correct one rather than a retry.
- */
+/** Refuse rather than warn, because a warning cannot undo a click that already landed in another application. */
 function occludedTargetError(
   windowId: string,
   point: ComputerPoint,
@@ -5682,15 +4407,6 @@ function occludedTargetError(
   });
 }
 
-/**
- * Refusal for a scoped pointer action the desktop declined to deliver.
- *
- * A coordinate is validated against the window's frame, which includes the
- * invisible resize and shadow margins around it, so a point can sit inside
- * those bounds and still be outside the region the window accepts input in.
- * The window may equally have closed since it was listed. Either way the
- * remedy is the same, and it is not retrying the identical coordinate.
- */
 function refusedInjectionError(
   action: string,
   windowId: string,
@@ -5715,11 +4431,6 @@ function tripleClickUnsupportedError(): ComputerBackendError {
   );
 }
 
-/**
- * The click combinations the driver has no dispatch for at all — a middle
- * button, or a right button pressed more than once. Named in the refusal so
- * the model can pick a supported gesture instead of retrying.
- */
 function clickGestureUnsupportedError(
   button: "right" | "middle",
   count: 1 | 2 | 3,
@@ -5745,7 +4456,6 @@ function hasCoordinates(target: ComputerTarget): target is ComputerTarget & Comp
   return typeof target.x === "number" && typeof target.y === "number";
 }
 
-/** Fields that only the accessibility tree can resolve. */
 function hasLabelFields(target: ComputerTarget): boolean {
   return target.label !== undefined || target.role !== undefined;
 }
@@ -5761,11 +4471,6 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * Bounds one enable-path wait. Rejects past the timeout while leaving the
- * raced promise alone: the caller throws with the in-memory gate still held,
- * which is the fail-closed outcome the enable path depends on.
- */
 function withControlEnableTimeout<A>(action: Promise<A> | undefined): Promise<A | undefined> {
   if (action === undefined) return Promise.resolve(undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -5784,12 +4489,6 @@ function withControlEnableTimeout<A>(action: Promise<A> | undefined): Promise<A 
   });
 }
 
-/**
- * The disable/removal/dispose side of the same bound: a wedged native call
- * wedges the operation tail, and without a deadline every teardown that
- * waits on it hangs forever — the in-memory gates are already held, so the
- * bounded wait can only lose cleanup confirmation, never authority.
- */
 function withControlTeardownTimeout<A>(action: Promise<A>): Promise<A> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {

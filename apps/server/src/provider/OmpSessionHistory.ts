@@ -22,8 +22,6 @@ function recordValue(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-// Prompts Synara injected while hosting a session carry the harness policy
-// block; imported history should show only the user's text.
 const SYNARA_HOST_CONTEXT_PATTERN = /<synara_host_context>[\s\S]*?<\/synara_host_context>/gu;
 
 function visibleMessageText(content: unknown): string {
@@ -65,7 +63,6 @@ async function findOmpSessionPath(sessionsDir: string, sessionId: string): Promi
   return null;
 }
 
-// Filters tool/result and context rows so imports match the user-visible transcript.
 export async function readOmpSessionHistory(
   agentDir: string,
   sessionId: string,

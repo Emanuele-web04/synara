@@ -124,9 +124,7 @@ export const makeSessionCredentialService = Effect.gen(function* () {
   const authSessions = yield* AuthSessionRepository;
   const signingSecret = yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32);
   const activeConnectionsRef = yield* Ref.make<ActiveConnections>(new Map());
-  // Tickets are an in-memory allowlist, not merely signed bearer claims. A restart
-  // intentionally invalidates every outstanding ticket, so an old signed value
-  // cannot become replayable when the process-local consumption ledger is lost.
+  // Tickets are an in-memory allowlist, so a restart invalidates them all and no old signed value can be replayed.
   const outstandingWebSocketTicketsRef = yield* Ref.make<OutstandingWebSocketTickets>(new Map());
   const activeConnectionsSemaphore = yield* Semaphore.make(1);
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
@@ -635,8 +633,7 @@ export const makeSessionCredentialService = Effect.gen(function* () {
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        // Subscribe before checking durable authorization: a concurrent revoke must
-        // either fail the check or arrive in this queue before work starts.
+        // Subscribe before checking durable authorization: a concurrent revoke must fail the check or arrive in this queue first.
         const changes = yield* PubSub.subscribe(changesPubSub);
         const session = yield* activeConnectionsSemaphore
           .withPermit(loadActiveSession(sessionId))

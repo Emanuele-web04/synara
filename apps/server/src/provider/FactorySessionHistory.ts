@@ -52,14 +52,11 @@ async function findFactorySessionPath(
     const candidate = nodePath.join(sessionsDir, entry.name, `${sessionId}.jsonl`);
     try {
       if ((await fs.stat(candidate)).isFile()) return candidate;
-    } catch {
-      // Continue through the bounded set of workspace session directories.
-    }
+    } catch {}
   }
   return null;
 }
 
-// Filters model-only rows so imports match Droid's user-visible transcript.
 export async function readFactorySessionHistory(
   homeDir: string,
   sessionId: string,

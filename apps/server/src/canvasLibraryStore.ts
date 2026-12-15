@@ -54,8 +54,7 @@ import { requireDesignCanvas } from "./designCanvasAccess";
 import type { DesignLayerEditOptions } from "./designCanvasLayers";
 import { readAuthorizedFileBytes } from "./workspace/readAuthorizedFileBytes";
 
-// Lazily load designCanvasFrames (which brings in parse5, postcss, css-select, css-what)
-// so design-canvas HTML/CSS tooling stays off server cold-start (~82 ms saved on boot).
+// Lazy-load designCanvasFrames (parse5, postcss, css-select, css-what) to keep it off server cold start (~82 ms).
 let designCanvasFramesModulePromise: Promise<typeof import("./designCanvasFrames")> | null = null;
 function loadDesignCanvasFrames(): Promise<typeof import("./designCanvasFrames")> {
   designCanvasFramesModulePromise ??= import("./designCanvasFrames");
@@ -67,13 +66,11 @@ const MAX_PREVIEW_BYTES = 48 * 1024;
 const MAX_ASSETS = 192;
 const MAX_DELTA_BYTES = 64 * 1024;
 const ASSET_FILE = /^[a-f0-9]{64}$/;
-/** How version 2 stored a work: every asset inline as base64. Read, never written. */
 const CanvasWorkV2 = Schema.Struct({
   ...CanvasWorkSchema.fields,
   version: Schema.Literal(2),
   assets: Schema.optional(Schema.Array(CanvasAssetUpload).check(Schema.isMaxLength(MAX_ASSETS))),
 });
-/** Asset bytes by SHA-256 that still have to reach their content-addressed file. */
 type AssetBytes = ReadonlyMap<string, Buffer>;
 type Loaded = { resource: CanvasResource; assets: AssetBytes };
 type ChangeDetail = Pick<
@@ -84,7 +81,6 @@ type Entry = { summary: CanvasWorkSummary | CanvasFolder; chats: CanvasWork["cha
 type Index = { entries: Map<string, Entry>; unavailableIds: string[] };
 type Listener = (event: CanvasStreamEvent) => void;
 type AgentActivityEvent = Extract<CanvasStreamEvent, { type: "activity" }>;
-/** Per thread, the pages it has live activity on, so its turn's end can clear them. */
 type TrackedActivity = Map<
   string,
   Map<string, { workId: string; pageId: string; expiresAt: number }>
@@ -106,7 +102,6 @@ const emptyPage = (id: string, title: string): CanvasPage => ({
 });
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
-/** Restore only the turn's reordered or missing frames, retaining later frames and their order. */
 function restoreTurnFrameOrder(
   frames: DesignFrame[],
   savedOrder: readonly string[],
@@ -151,7 +146,6 @@ function upgradeWork(
   const { assets: inline = [], ...rest } = legacy;
   const assets = new Map<string, Buffer>();
   const metadata: CanvasAsset[] = [];
-  // The dashboard index needs no asset metadata; hashing waits until the work is opened.
   if (hashAssets)
     for (const { data, ...asset } of inline) {
       const bytes = Buffer.from(data, "base64");
@@ -165,7 +159,6 @@ function upgradeWork(
   };
 }
 
-/** A committed change to one work, ordered by its `updatedAt` before and after. */
 const workEvent = (
   committed: CanvasResource,
   previousUpdatedAt?: string,
@@ -179,7 +172,6 @@ const workEvent = (
   ...detail,
 });
 
-/** The work's cover frame while it still exists, else its first frame. */
 function previewFrame(work: CanvasWork): DesignFrame | undefined {
   const cover = work.cover;
   const chosen = cover
@@ -190,10 +182,6 @@ function previewFrame(work: CanvasWork): DesignFrame | undefined {
   return chosen ?? work.pages.flatMap((page) => page.frames).at(0);
 }
 
-/**
- * The assets a preview's markup refers to: images by their `synara-asset:` id, fonts by the
- * family they provide. Only these load in the library, not every asset of every work.
- */
 function previewAssetsOf(assets: readonly CanvasAsset[] | undefined, markup: string) {
   const lower = markup.toLowerCase();
   return (assets ?? []).filter((asset) =>
@@ -241,8 +229,6 @@ function replaceFrame(page: CanvasPage, frame: DesignFrame): CanvasPage {
   };
 }
 
-/** One atomic document per work. The bounded dashboard index is derived, never authoritative. */
-
 /** A frame flag that is off is left out of the document (additive for older readers). */
 function frameFlag(frame: DesignFrame, name: "hidden" | "locked", value: boolean | undefined) {
   if (value === undefined) return frame;
@@ -252,7 +238,6 @@ function frameFlag(frame: DesignFrame, name: "hidden" | "locked", value: boolean
 
 export function makeCanvasLibraryStore(stateDir: string) {
   const directory = path.join(stateDir, "design-canvases", "library");
-  // Content-addressed and shared by every work, so duplicates and repeated fonts cost nothing.
   const assetDirectory = path.join(stateDir, "design-canvases", "assets");
   const history = makeCanvasTurnHistory(stateDir);
   const fileKey = (id: string) =>
@@ -267,7 +252,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
       }
     }
   };
-  /** Reads one asset's bytes from its file, only when they still match their name. */
   const readAssetFile = async (hash: string): Promise<Buffer | null> => {
     if (!ASSET_FILE.test(hash)) return null;
     const root = await realpath(assetDirectory).catch(() => null);
@@ -284,7 +268,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
     if (!ASSET_FILE.test(hash) || sha256(bytes) !== hash) throw new Error("Canvas asset mismatch.");
     const filePath = path.join(assetDirectory, hash);
     if (await Effect.runPromise(createFileStringExclusively({ filePath, contents: bytes }))) return;
-    // Another work already stored these bytes; repair the file only if it was damaged.
     if (await readAssetFile(hash)) return;
     await Effect.runPromise(writeFileStringAtomically({ filePath, contents: bytes }));
   };
@@ -448,7 +431,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
     return decoded;
   };
   const enqueue = async <A>(run: () => Promise<A>): Promise<A> => {
-    // Every write goes through this queue: without Synara Pro the library stays as it is.
     requireDesignCanvas();
     const pending = (writes.get(directory) ?? Promise.resolve()).catch(() => {}).then(run);
     writes.set(directory, pending);
@@ -465,7 +447,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
       result: A;
       pageId?: string;
       detail?: ChangeDetail;
-      /** Bytes of assets this change adds, by SHA-256. */
       assets?: AssetBytes;
     },
     authorize?: () => Promise<void>,
@@ -528,7 +509,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
     if (!frame) throw new Error("Canvas view not found.");
     return frame;
   };
-  /** Sets or clears a work's cover frame: a frame of that work, which must be editable. */
   const withCover = (
     resource: CanvasResource,
     cover: CanvasWorkCover | null,
@@ -553,15 +533,12 @@ export function makeCanvasLibraryStore(stateDir: string) {
         if (listeners.size === 0) changeListeners.delete(directory);
       };
     },
-    /** Ephemeral events (agent badges, render requests); never persisted. */
     publish,
-    /** Publishes what an agent is reading or writing and remembers it until its turn ends. */
     recordAgentActivity(event: Omit<AgentActivityEvent, "type" | "ended">) {
       publish({ type: "activity", ...event });
       let threads = agentActivity.get(directory);
       if (!threads) agentActivity.set(directory, (threads = new Map()));
       const pages = threads.get(event.threadId) ?? new Map();
-      // Most recently active last, so the bound drops the threads idle the longest.
       threads.delete(event.threadId);
       threads.set(event.threadId, pages);
       pages.set(`${event.workId}/${event.pageId}`, {
@@ -571,11 +548,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
       });
       while (threads.size > MAX_ACTIVITY_THREADS) threads.delete(threads.keys().next().value!);
     },
-    /**
-     * The thread's turn ended: one `ended` event per page it still had live activity on, so
-     * clients drop it, without the agent having to say it is done.
-     * Returns how many pages were cleared.
-     */
     endAgentActivity(threadId: ThreadId): number {
       const threads = agentActivity.get(directory);
       const pages = threads?.get(threadId);
@@ -683,7 +655,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
             updatedAt: timestamp,
             archivedAt: null,
           },
-          // A new folder holds nothing yet: only the list changes.
           { authorize, event: () => ({ type: "changed", scope: "library" }) },
         )) as CanvasFolder;
       }),
@@ -780,7 +751,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
             };
             if (operation.type === "create" || operation.type === "add_divider") {
               if (item) {
-                // A retried create is a no-op; an ID already used by the other kind is not.
                 if (item.kind === (operation.type === "create" ? "page" : "divider"))
                   return unchanged;
                 throw new Error("This ID is already used in the page list.");
@@ -1275,7 +1245,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
               if (operation.type === "set_status") return update({ status: operation.status });
               if (operation.type === "move") return update({ x: operation.x, y: operation.y });
               if (operation.type === "mark_read") {
-                // Reading changes nothing anyone else sees; the thread keeps its updatedAt.
                 return {
                   ...page,
                   comments: page.comments.map((item) =>
@@ -1321,7 +1290,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
         )
       ).work,
     turnActivity: (threadId: ThreadId) => history.list(threadId),
-    /** Put every frame the turn touched back to its state before that turn's first write. */
     restoreTurn: (input: CanvasRestoreTurnInput) =>
       enqueue(async () => {
         const entries = await history.entries(input.threadId, input.turnId, input.workId);
@@ -1392,7 +1360,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
           return { work: next, result: undefined };
         });
         await history.markRestored(input.threadId, input.turnId, input.workId);
-        // The work is unchanged since its commit event; this one refreshes the turn cards.
         publish(workEvent(work));
         return work;
       }),

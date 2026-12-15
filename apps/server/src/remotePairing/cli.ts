@@ -24,8 +24,6 @@ import { Schema } from "effect";
 import { discoverServerRuntime, verifyServerRuntime } from "../externalMcp/bridge";
 import { isLoopbackHost } from "../startupAccess";
 
-/** Same owner RPC as Settings, reached only through a verified local runtime.
- * No database side door, mutation replay, or cloud-mediated approval. */
 async function requestLocalOwnerRpc<A>(
   baseDir: string,
   input: {
@@ -42,8 +40,6 @@ async function requestLocalOwnerRpc<A>(
   if (!isLoopbackHost(url.hostname))
     throw new Error("Run remote management on the host's loopback server.");
   await verifyServerRuntime(runtime, globalThis.fetch);
-  // This CLI is a separate process. A locally generated compatibility stamp
-  // belongs to the CLI, not to the running server: negotiate with the verified peer.
   url.pathname = WS_NEGOTIATE_HTTP_PATH;
   const query = new URLSearchParams({
     [WS_NEGOTIATE_QUERY.clientBuild]: controllerProtocol.clientBuild,
@@ -109,8 +105,6 @@ async function requestLocalOwnerRpc<A>(
         const frame = JSON.parse(data.toString());
         if (frame._tag !== "Exit" || String(frame.requestId) !== "1") return;
         if (frame.exit?._tag !== "Success") {
-          // Handoff handlers return user-facing messages. Trust management keeps
-          // its opaque refusal because its causes can contain invitation material.
           const failure =
             input.method === WS_METHODS.remoteThreadHandoff && Array.isArray(frame.exit?.cause)
               ? frame.exit.cause.find((entry: { _tag?: unknown }) => entry._tag === "Fail")?.error
@@ -165,9 +159,7 @@ export async function saveRemoteInvitation(
 
 type RemoteHostState = Extract<RemoteAccessResult, { kind: "host-state" }>;
 
-/** How often `remote code` rereads the host's pairing state while it waits. */
 const PAIRING_POLL_MS = 2_000;
-/** Consecutive failed reads before waiting gives up; the code itself stays valid. */
 const PAIRING_POLL_FAILURE_LIMIT = 3;
 
 function expectHostState(result: RemoteAccessResult): RemoteHostState {
@@ -202,11 +194,6 @@ export function terminalSafeLabel(label: string): string {
   return visible.length > 0 ? visible : "A device";
 }
 
-/**
- * `synara remote code`: the Settings "Connect a device" flow for a host without a screen.
- * Creates a single-use code through the owner RPC, prints it with its link,
- * fingerprint and (on a terminal) a QR code, then waits until a device joins.
- */
 export async function runRemotePairingCode(input: {
   readonly request: (request: RemoteAccessRequest) => Promise<RemoteAccessResult>;
   readonly write: (text: string) => void;
@@ -215,8 +202,6 @@ export async function runRemotePairingCode(input: {
   readonly wait: boolean;
 }): Promise<void> {
   const { request, write, commandPrefix } = input;
-  // A new code withdraws requests still waiting for approval, as in Settings:
-  // make the owner decide on those first.
   const waiting = pendingApprovals(
     expectHostState(await request({ operation: "list" })),
     Date.now(),
@@ -292,8 +277,6 @@ export async function runRemotePairingCode(input: {
           ? `The request expired before it was approved. ${again}`
           : `The pairing code expired before a device used it. ${again}`,
       );
-    // A device signed in to the owner's account is approved in the same step;
-    // keep waiting so that brief state, or an approval from another shell, ends here.
     const approval = pendingApprovals(state, Date.now()).find(
       (candidate) => candidate.inviteId === code.inviteId,
     );

@@ -58,8 +58,6 @@ function commandIntent(command: Command): Record<string, unknown> {
             };
           case "image":
           case "file":
-            // Name, MIME, and size are resolved from the managed server ledger. Only the
-            // attachment identity belongs to the idempotent client command intent.
             return { type: attachment.type, id: attachment.id };
         }
       }),

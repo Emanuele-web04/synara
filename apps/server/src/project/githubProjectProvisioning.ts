@@ -395,9 +395,7 @@ export const makeGitHubProjectProvisioner = Effect.fn(function* (
       return;
     }
 
-    // GitCore.execute owns the spawned process in an Effect Scope. Cancelling the
-    // WebSocket request interrupts this Effect, closes that Scope, and terminates
-    // the fallback `git clone` process just like runProcess does for the gh path.
+    // Cancelling the WebSocket request interrupts this Effect, closing GitCore's Scope and terminating the git clone process.
     yield* git.execute({
       operation: "clone public GitHub project",
       cwd: parent,

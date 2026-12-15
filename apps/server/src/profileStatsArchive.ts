@@ -49,18 +49,10 @@ interface TurnEventRow {
 interface TokenActivityRow {
   readonly totalProcessedTokens: number | bigint | null;
   readonly usedTokens: number | bigint | null;
-  // Per-turn attribution resolved in SQL (turn-start modelSelection); NULL when
-  // the activity has no attributable turn, in which case the thread's own
-  // selection applies as the fallback.
   readonly provider: string | null;
   readonly instanceId?: string | null;
   readonly model: string | null;
-  // Provider whose runtime emitted the counter (payload stamp first). Deltas
-  // are taken per counter provider; NULL falls back to the resolved provider.
   readonly counterProvider?: string | null;
-  // Native/provider session that owns the cumulative counter. Provider
-  // processes can restart or switch native conversations while staying on the
-  // same Synara thread, so each session needs an independent baseline.
   readonly usageSessionId?: string | null;
   readonly dispatchOrigin?: string | null;
   readonly createdAt: string | null;
@@ -231,8 +223,6 @@ function hasProfileStatsContribution(input: {
   );
 }
 
-// Mirrors the per-turn extraction in profileStats.queryTurnInsights: the turn
-// event's own modelSelection wins, otherwise the thread's selection applies.
 export function aggregateThreadTurnSnapshotRows(
   events: ReadonlyArray<TurnEventRow>,
   threadModelSelectionJson: string | null,
@@ -259,9 +249,7 @@ export function aggregateThreadTurnSnapshotRows(
             (payload as { modelSelection?: unknown }).modelSelection,
           );
         }
-      } catch {
-        // Malformed payload rows still count as a turn with the thread fallback.
-      }
+      } catch {}
     }
     const selection = eventSelection ?? threadSelection;
     const provider = selection?.provider ?? null;
@@ -342,15 +330,6 @@ function addTokenSnapshotRow(
   }
 }
 
-// Mirrors the LAG-based delta in profileStats.tokenDeltaCtes: rows must be
-// ordered the same way that query orders them, and the first total of each
-// counter provider counts fully. Deltas are taken per counter provider, and
-// usedTokens rows are counted only for provider/model groups that never emit
-// cumulative totals.
-// Deltas keep the original activity timestamp (raw, unparsed) so read-time
-// DATETIME(created_at, tz) bucketing stays identical to the live query for any
-// client UTC offset, and are keyed by the row's per-turn provider/model (the
-// thread's own selection fills in rows without turn attribution).
 export function aggregateThreadTokenRows(
   rows: ReadonlyArray<TokenActivityRow>,
   fallbackSelection?: {
@@ -359,9 +338,7 @@ export function aggregateThreadTokenRows(
     readonly model: string | null;
   },
 ): ThreadTokenSnapshotRow[] {
-  // Claude's verified turn results are snapshotted separately. Remove its old
-  // context rows before maintaining any delta state, otherwise a large Claude
-  // counter can reset or inflate the next provider's archived delta.
+  // Claude results are snapshotted separately; drop its context rows first or a large counter distorts the next provider delta.
   const nonClaudeRows = rows.filter(
     (row) => resolveTokenProviderModel(row, fallbackSelection).provider !== "claudeAgent",
   );
@@ -456,19 +433,12 @@ export function aggregateThreadTokenRows(
 }
 
 export interface ProfileStatsArchiveShape {
-  /** True while hard deletion would erase unresolved provider delivery evidence. */
   readonly hasThreadPurgeFence: (input: {
     readonly threadId: string;
   }) => Effect.Effect<boolean, unknown>;
-  // Snapshots the thread's stat aggregates and hard-deletes all of its rows in
-  // one transaction. Returns false when the thread row is already gone.
   readonly purgeThreadWithStatsSnapshot: (input: {
     readonly threadId: string;
   }) => Effect.Effect<boolean, unknown>;
-  // Purges every soft-deleted thread that a recorded delete event proves was a
-  // manual delete; legacy retention deletes and unknown provenance are kept.
-  // Catches per-thread failures so one bad thread cannot stall the sweep;
-  // returns how many threads were purged.
   readonly purgeSoftDeletedManualThreads: (input?: {
     readonly beforePurge?: (threadId: string) => Effect.Effect<boolean, unknown>;
   }) => Effect.Effect<number, unknown>;
@@ -591,8 +561,7 @@ const makeProfileStatsArchive = Effect.gen(function* () {
       } satisfies ThreadCheckpointCleanup;
     });
 
-  // Stale/missing workspaces cannot contain reachable refs for us to delete; keep
-  // the DB purge moving, but fail normally once a usable Git repo is confirmed.
+  // Stale or missing workspaces cannot hold reachable refs; keep the DB purge moving, but fail normally once a Git repo is confirmed.
   const deleteCheckpointRefsForPurge = (input: {
     readonly threadId: string;
     readonly cwd: string | null;
@@ -697,10 +666,6 @@ const makeProfileStatsArchive = Effect.gen(function* () {
           AND COALESCE(json_extract(e.payload_json, '$.threadId'), e.stream_id) = ${threadId}
           AND (m.dispatch_origin IS NULL OR m.dispatch_origin = 'user')
       `;
-      // Same counters and per-turn attribution as the live
-      // profileStats.queryTokenActivity: both token counters come back raw so
-      // aggregateThreadTokenRows can split cumulative and used-only fallback
-      // series, and the turn join pins each delta to the selected model.
       const tokenActivityRows = yield* sql<TokenActivityRow>`
         WITH turn_model AS (
           ${turnModelSelectionCte(sql, { threadId })}
@@ -778,8 +743,6 @@ const makeProfileStatsArchive = Effect.gen(function* () {
         instanceId: threadSelection?.instanceId ?? threadSelection?.provider ?? null,
         model: threadSelection?.model ?? null,
       });
-      // Preserve the same verified Claude rows as the live profile before the
-      // retained runtime fallback is purged along with this thread.
       const claudeTokenRows = yield* sql<ThreadTokenSnapshotRow>`
         WITH turn_model AS (${turnModelSelectionCte(sql, { threadId })}),
           ${claudeTokenActivityCtes(sql, { threadId })}
@@ -817,8 +780,6 @@ const makeProfileStatsArchive = Effect.gen(function* () {
         : undefined;
       const agyDigest = agySessionId ? antigravitySessionDigest(agySessionId) : null;
 
-      // Snapshot writes are idempotent per thread so an interrupted purge can
-      // safely re-run: wipe any partial snapshot before inserting the new one.
       yield* sql`DELETE FROM profile_stats_deleted_threads WHERE thread_id = ${threadId}`;
       yield* sql`DELETE FROM profile_stats_deleted_prompts WHERE thread_id = ${threadId}`;
       yield* sql`DELETE FROM profile_stats_deleted_turns WHERE thread_id = ${threadId}`;
@@ -878,8 +839,6 @@ const makeProfileStatsArchive = Effect.gen(function* () {
         );
       }
 
-      // Analytics also tracks background work. Keep its token deltas separately
-      // so Profile and account totals still describe work dispatched by the user.
       yield* sql`DELETE FROM usage_analytics_deleted_tokens WHERE thread_id = ${threadId}`;
       yield* sql`
         WITH ${tokenDeltaCtes(sql, {
@@ -900,14 +859,7 @@ const makeProfileStatsArchive = Effect.gen(function* () {
         GROUP BY r.thread_id, r.created_at, r.dispatch_origin, r.provider, r.model
       `;
 
-      // Hard delete: every table that stores rows for this thread. The delete
-      // receipts stay as tiny idempotency tombstones for command retries after
-      // the bulky event/projection rows are gone.
-      // The event delete mirrors the snapshot scope above (stream id OR
-      // payload threadId, thread aggregate only) so no snapshotted event can
-      // survive the purge.
-      // Settled delivery rows are no longer recovery evidence. Remove them
-      // before their source events; unresolved rows were fenced above.
+      // Delete receipts stay as retry tombstones; the event delete mirrors the snapshot scope so no snapshotted event survives the purge.
       yield* sql`
         DELETE FROM orchestration_event_deliveries
         WHERE consumer_name = ${PROVIDER_COMMAND_REACTOR_CONSUMER}
@@ -919,14 +871,6 @@ const makeProfileStatsArchive = Effect.gen(function* () {
         WHERE thread_id = ${threadId}
           AND state IN ('promoted', 'cancelled')
       `;
-      // Completed/failed/reliably-unstarted gateway operations no longer have
-      // recovery value once their caller is explicitly purged. In-flight rows
-      // retain only deterministic ids and git ownership evidence until startup
-      // or live compensation terminalizes them; repository terminal writes
-      // then delete the caller-purged row atomically.
-      // External MCP task ownership outlives the projection for authorization
-      // and audit. Terminalize it in the same transaction before its projected
-      // turn disappears so durable capacity cannot be stranded by a purge.
       yield* sql`
         UPDATE external_mcp_tasks
         SET status = 'failed', updated_at = ${deletedAt}
@@ -1031,11 +975,7 @@ const makeProfileStatsArchive = Effect.gen(function* () {
     input,
   ) =>
     Effect.gen(function* () {
-      // Classify by the LATEST thread.deleted event's command id, which is the
-      // only delete provenance that survives this purge. Purging is irreversible,
-      // so it requires positive evidence of a manual delete: a soft-deleted thread
-      // with no recorded delete event (legacy import, truncated event log) is kept
-      // rather than guessed at.
+      // Classify by the LATEST thread.deleted command id; purging is irreversible, so it needs positive evidence of a manual delete.
       const candidates = yield* sql<{ readonly threadId: string }>`
           SELECT t.thread_id AS threadId
           FROM projection_threads t

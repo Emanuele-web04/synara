@@ -2,17 +2,7 @@ import { performance } from "node:perf_hooks";
 
 const MAX_TICK_MS = 250;
 
-/**
- * Calls `onExpire` once the event loop has been free to run for `budgetMs`.
- *
- * A plain `setTimeout` cannot bound async I/O across a stall: when the loop
- * unblocks, expired timers run before the poll phase delivers I/O that finished
- * meanwhile, so one multi-second stall expires work that was healthy. Each tick
- * charges at most one tick interval, so a stalled gap costs a single tick while
- * a genuinely hung operation on a responsive loop still expires on time.
- *
- * Returns a function that cancels the deadline.
- */
+/** After a stall, expired timers run before poll-phase I/O, so a plain setTimeout expires healthy work; each tick charges at most one interval. */
 export function startEventLoopDeadline(
   budgetMs: number,
   onExpire: () => void,

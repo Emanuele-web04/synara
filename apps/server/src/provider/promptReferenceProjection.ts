@@ -5,7 +5,6 @@ function referenceLine(reference: ProviderMentionReference): string {
   return `- ${kind}: ${JSON.stringify({ name: reference.name, path: reference.path })}`;
 }
 
-/** Keeps selected plugin/path chips meaningful when ACP accepts text and images only. */
 export function appendProviderReferencesPromptBlock(input: {
   readonly text: string | undefined;
   readonly mentions: ReadonlyArray<ProviderMentionReference> | undefined;

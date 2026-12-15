@@ -13,13 +13,9 @@ type Session = {
   touched: number;
   stallTimer?: ReturnType<typeof setTimeout> | undefined;
 };
-// A request that outlives its deadline is rejected on its own; the worker keeps
-// its parsed project. Only a worker that has answered nothing for this long
-// while work was pending is treated as stuck and replaced.
 const REQUEST_DEADLINE_MS = 15_000;
 const WORKER_STALL_MS = 60_000;
 
-/** One isolated compiler per RPC client/workspace; lazy, bounded and read-only. */
 export class EditorLanguageService {
   private sessions = new Map<string, Session>();
   private nextId = 0;
@@ -113,8 +109,7 @@ export class EditorLanguageService {
     return new Promise((resolve, reject) => {
       const abort = () => {
         const pending = owned.pending.get(id);
-        // Keep the job counted until the worker replies or is closed.
-        // Otherwise cancelled requests could flood the worker's message queue without limit.
+        // Keep the job counted until the worker replies or closes, or cancelled requests could flood its message queue.
         if (pending) pending.reject(new Error("Language request was cancelled."));
       };
       const finish = () => signal?.removeEventListener("abort", abort);

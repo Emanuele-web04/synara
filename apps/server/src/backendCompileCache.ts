@@ -2,13 +2,7 @@ import * as Module from "node:module";
 
 const BACKEND_COMPILE_CACHE_ENV = "SYNARA_BACKEND_COMPILE_CACHE";
 
-/**
- * Node reads NODE_COMPILE_CACHE when the process starts, so removing it afterwards keeps
- * this process's cache while the provider CLIs, MCP servers and terminals it starts stop
- * inheriting it. A compile cache the user configured themselves is left alone.
- *
- * Returns whether this process runs on the desktop's cache.
- */
+/** Node reads NODE_COMPILE_CACHE at start, so removing it keeps this cache while spawned CLIs and terminals stop inheriting it. */
 export function releaseBackendCompileCacheEnvironment(env: NodeJS.ProcessEnv): boolean {
   const owned = env[BACKEND_COMPILE_CACHE_ENV];
   if (owned === undefined) return false;
@@ -27,13 +21,7 @@ interface CompileCacheFlushDependencies {
   readonly schedule: (run: () => void, delayMs: number) => { unref?: () => unknown };
 }
 
-/**
- * Node writes a new compile cache when the process exits, which made the first quit
- * after an app update slower. Writing it once startup has settled moves that cost off
- * the quit path; the exit write then only covers modules loaded later. With a cache
- * that is already on disk there is nothing to write. The timer never keeps the process
- * alive, and a failed write only means the next launch compiles again.
- */
+/** Node writes the compile cache at exit, slowing the first quit after an update; write it once startup has settled instead. */
 export function scheduleBackendCompileCacheFlush(
   ownsCache: boolean,
   dependencies: CompileCacheFlushDependencies = {
@@ -46,9 +34,7 @@ export function scheduleBackendCompileCacheFlush(
   const timer = dependencies.schedule(() => {
     try {
       flush();
-    } catch {
-      // Best effort: Node retries at exit.
-    }
+    } catch {}
   }, BACKEND_COMPILE_CACHE_FLUSH_DELAY_MS);
   timer.unref?.();
   return true;

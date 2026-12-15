@@ -1,22 +1,3 @@
-/**
- * Device frame WebSocket route.
- *
- * Encoded video gets its own upgrade path rather than sharing the JSON RPC
- * socket. Two reasons, both about not hurting the rest of the app:
- *
- * - Send-queue isolation. On one socket a video backlog sits ahead of RPC
- *   responses in the same queue; on its own connection it cannot.
- * - Compression. The RPC path negotiates per-message deflate; H.264 is already
- *   compressed, so running it through zlib would burn CPU for nothing. This
- *   path lands on the uncompressed WebSocket server (see
- *   `upgradePathAllowsCompression`).
- *
- * Backpressure lives in `DeviceFrameTransport`; this module only adapts an
- * Effect `Socket` into the transport's sink, tracking in-flight bytes itself
- * because the Effect socket exposes no `bufferedAmount`.
- *
- * @module device/deviceFrameRoute
- */
 import type { DeviceFrameServerMessage, DeviceGeometry } from "@synara/contracts";
 import {
   DEVICE_FRAME_RESYNC_MESSAGE,
@@ -59,11 +40,6 @@ function isValidCoordinate(value: unknown): value is number {
   );
 }
 
-/**
- * Parse a client message on the frame socket (keyframe resync or live touch).
- * Returns null for anything unrecognized or out of bounds, which the caller
- * ignores rather than treating as a protocol error.
- */
 export function decodeDeviceFrameClientMessage(
   message: string | Uint8Array,
 ): DeviceFrameClientMessage | null {
@@ -101,11 +77,6 @@ export interface DeviceFrameSocketWriter {
   readonly sink: FrameSink;
 }
 
-/**
- * Wrap a raw write function as a transport sink, accounting for bytes handed
- * to the socket but not yet acknowledged as flushed. The transport reads that
- * number to decide whether the client is keeping up.
- */
 export function makeDeviceFrameSink(options: {
   readonly send: (bytes: Uint8Array) => Promise<void> | void;
   readonly isOpen: () => boolean;
@@ -117,7 +88,6 @@ export function makeDeviceFrameSink(options: {
 type LiveTouch = Omit<Extract<DeviceFrameClientMessage, { kind: "touch" }>, "kind">;
 type TouchPoint = Pick<LiveTouch, "x" | "y">;
 
-/** Order contact boundaries across panes and keep at most one queued move per contact. */
 class DeviceFrameTouches {
   connections = 0;
   private tail = Promise.resolve();
@@ -135,7 +105,6 @@ class DeviceFrameTouches {
 
   private async release(point?: TouchPoint): Promise<void> {
     if (!this.contact) return;
-    // Retain an uncertain contact so close or the next down can retry its release.
     this.contact.holding = false;
     await this.deliver({ phase: "up", ...(point ?? this.contact.point) });
     this.contact = null;
@@ -202,16 +171,7 @@ class DeviceFrameTouches {
   }
 }
 
-/**
- * Mount `GET /ws/device-frames?udid=...`. Requests without a device, or on a
- * host with no device engine, are refused before the upgrade.
- */
 export function makeDeviceFrameRouteLayer<R = never, E = never>(options: {
-  /**
-   * Same admission decision as the RPC upgrade. Passed in rather than imported
-   * so this module does not depend on the auth stack, and so tests can mount
-   * the route without one.
-   */
   readonly authorizeUpgrade: (
     request: HttpServerRequest.HttpServerRequest,
   ) => Effect.Effect<boolean, never, R>;
@@ -264,7 +224,6 @@ export function makeDeviceFrameRouteLayer<R = never, E = never>(options: {
             const sink = makeDeviceFrameSink({
               send: (bytes) => {
                 const geometry = manager.frameGeometry(udid);
-                // Announce the helper's point bounds independently of the encoded scale.
                 if (geometry && geometry !== lastGeometry) {
                   lastGeometry = geometry;
                   void sendControl({ type: "device.frame.geometry", geometry });
@@ -288,10 +247,6 @@ export function makeDeviceFrameRouteLayer<R = never, E = never>(options: {
                 if (touches.connections === 0) touchesByDevice.delete(deviceKey);
               }),
             );
-            // Client messages on the uncompressed frame socket carry keyframe
-            // resyncs and low-latency live touch events (`down` / `move` / `up`),
-            // keeping both off the compressed JSON-RPC socket. Anything
-            // unrecognized is ignored so a stray message never kills a stream.
             yield* socket.run((message) => {
               const decoded = decodeDeviceFrameClientMessage(message);
               if (decoded === null) return;

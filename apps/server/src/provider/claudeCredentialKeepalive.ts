@@ -1,26 +1,4 @@
-// Keep the macOS Claude Code OAuth token fresh so long-lived provider sessions
-// don't intermittently report "not logged in" roughly every ~8 hours.
-//
-// Why this exists
-// On macOS, Claude Code stores its OAuth credentials in the login Keychain item
-// "Claude Code-credentials" (accessToken + refreshToken + expiresAt). The access token has
-// an ~8h TTL and is meant to be refreshed via the refresh token. The Claude auth path here
-// (`claudeProcessEnv.ts`) only inspects the FILE `~/.claude/.credentials.json`, which does NOT
-// exist on macOS (creds live in the Keychain), so the expiry is never observed and a refresh
-// is never triggered. A long-lived Claude Agent SDK session then rides a token that lapses
-// after ~8h -> the user sees "not logged in" until they re-login interactively.
-//
-// Fix: periodically invoke the official `claude` CLI, which validates and refreshes its own
-// Keychain token (using its own Keychain ACL, so there is no auth prompt and no risk of this
-// process mishandling refresh-token rotation). This keeps the Keychain token perpetually
-// fresh, so the SDK session always reads a valid token.
-//
-// Every enabled Claude account (provider instance) is kept fresh: each config dir has
-// its own Keychain item, so each account runs `claude auth status` in its own
-// launch environment.
-//
-// Opt in:   SYNARA_CLAUDE_KEEPALIVE=1
-// Tune:     SYNARA_CLAUDE_KEEPALIVE_MINUTES=<n>   (default 30)
+// macOS keeps Claude OAuth in the Keychain, so file-based expiry is never seen; run the claude CLI periodically so it refreshes its own token.
 
 import { execProcessFile } from "@synara/shared/processRuntime";
 import { createHash } from "node:crypto";
@@ -59,7 +37,6 @@ export function isClaudeCredentialKeepaliveEnabled(
   return platform === "darwin" && envFlagEnabled(env.SYNARA_CLAUDE_KEEPALIVE);
 }
 
-// Mirrors the Claude Agent adapter default while honoring persisted custom CLI paths.
 export function resolveClaudeCredentialKeepaliveBinaryPath(binaryPath: string | undefined): string {
   return binaryPath?.trim() || "claude";
 }
@@ -72,14 +49,7 @@ export function resolveClaudeCredentialKeepaliveIntervalMs(env: NodeJS.ProcessEn
   return Math.min(minutes * 60 * 1000, CLAUDE_CREDENTIAL_KEEPALIVE_MAX_INTERVAL_MS);
 }
 
-// `claude auth status` validates the stored OAuth token and refreshes it via the refresh
-// token when at/near expiry, persisting the new token back to the Keychain. It is a cheap,
-// local operation that never consumes inference quota.
-//
-// Held under the shared lock (see claudeAuthStatusLock.ts): the refresh token this probe
-// may redeem is single-use, so it must never race another `claude auth status` invocation
-// (e.g. the provider-health check or a concurrent keepalive tick) started elsewhere in
-// this process. The Claude adapter also calls it to recover a turn that hit an expired token.
+// Held under the shared lock: the refresh token this probe may redeem is single-use and must not race another claude auth status.
 export async function nudgeClaudeTokenRefresh(
   binaryPath: string,
   homeDir: string | undefined,
@@ -137,7 +107,6 @@ export interface ClaudeCredentialKeepaliveHandle {
   readonly stop: () => Promise<void>;
 }
 
-/** A non-default Claude account whose OAuth token is kept fresh too. */
 export interface ClaudeCredentialKeepaliveAccount {
   readonly id: string;
   readonly binaryPath?: string;
@@ -146,7 +115,6 @@ export interface ClaudeCredentialKeepaliveAccount {
 
 export interface ClaudeCredentialKeepaliveController {
   readonly reconcile: (input: {
-    /** Whether the default Claude account is enabled. */
     readonly enabled: boolean;
     readonly binaryPath?: string;
     readonly accounts?: ReadonlyArray<ClaudeCredentialKeepaliveAccount>;
@@ -159,7 +127,6 @@ export function startClaudeCredentialKeepalive(input?: {
   readonly env?: NodeJS.ProcessEnv;
   readonly binaryPath?: string;
   readonly homeDir?: string;
-  /** Account launch environment; the default account derives one from `homeDir`. */
   readonly processEnv?: NodeJS.ProcessEnv;
   readonly accountLabel?: string;
   readonly log?: (message: string) => void;
@@ -184,8 +151,6 @@ export function startClaudeCredentialKeepalive(input?: {
     ((input) =>
       nudgeClaudeTokenRefresh(input.binaryPath, input.homeDir, input.signal, input.processEnv));
 
-  // Only run when explicitly enabled. The check touches Claude Code auth data, so
-  // Synara should not do it as background work merely because the app opened.
   if (!isClaudeCredentialKeepaliveEnabled({ platform, env })) {
     return { stop: async () => {} };
   }
@@ -208,8 +173,6 @@ export function startClaudeCredentialKeepalive(input?: {
     })
       .catch((cause) => {
         if (abortController.signal.aborted) return;
-        // Best-effort: a missing binary, a genuinely logged-out user, or a transient failure
-        // must never crash the server. Keep it quiet since it self-heals on the next tick.
         log(
           `${logPrefix} token refresh nudge failed (non-fatal): ${
             cause instanceof Error ? cause.message : String(cause)
@@ -223,12 +186,9 @@ export function startClaudeCredentialKeepalive(input?: {
   };
 
   const timer = setInterval(() => void tick(), intervalMs);
-  // Never keep the process alive solely for this background timer.
   if (typeof timer.unref === "function") {
     timer.unref();
   }
-  // Run once after opt-in so an already-stale token recovers promptly instead
-  // of waiting for the first interval tick.
   void tick();
   log(`${logPrefix} started (every ${intervalMs / 60_000}m, macOS)`);
   return {
@@ -341,12 +301,6 @@ export function createClaudeCredentialKeepaliveController(input?: {
   };
 }
 
-/**
- * Keepalive targets for every enabled Claude account. The default account keeps
- * the historical launch (ambient environment under `homeDir`) unless it has its
- * own home or environment; every other account runs in the environment its
- * runtime launches with.
- */
 export function claudeCredentialKeepaliveTargets(
   settings: ServerSettings,
   paths: { readonly homeDir?: string | undefined; readonly stateDir?: string | undefined },

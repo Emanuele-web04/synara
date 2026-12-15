@@ -3,7 +3,6 @@ import { ComputerSpaceInventory } from "@synara/contracts";
 
 import { ComputerSpaceError } from "./ComputerSpaceBroker.ts";
 
-/** Decode only the native managed-display inventory; window membership is not a substitute. */
 export function cuaSpaceInventory(value: Record<string, unknown>): ComputerSpaceInventory {
   try {
     if (value.source !== "macos-managed-spaces" || !Array.isArray(value.spaces))

@@ -1,21 +1,3 @@
-/**
- * Declared follow-up dispatch policy for `synara_send_message`.
- *
- * The gateway resolves `auto` to a concrete mode, passes explicit modes through
- * unchanged, and the runtime decides delivery (see the `thread.turn.start`
- * handling in `ProviderCommandReactor`). This module is the one place that
- * declares what each mode means in the tool descriptions agents read:
- *
- * - `auto` (default) never interrupts. It steers a live turn only where the
- *   provider rides it natively, and otherwise behaves like `queue`.
- * - `queue` never interrupts. The message runs after the live turn finishes.
- * - `steer` is an urgent redirect and is allowed to interrupt. Providers with
- *   native turn steering ride the live turn; everywhere else Synara queues the
- *   message at the head and asks the running turn to stop so the follow-up runs
- *   next. With no live turn, `steer` simply starts normally.
- *
- * @module agentGateway/followUpDispatchPolicy
- */
 import type { OrchestrationSession, TurnDispatchMode } from "@synara/contracts";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 
@@ -26,17 +8,6 @@ export const DEFAULT_FOLLOW_UP_MODE: FollowUpMode = "auto";
 export const isFollowUpMode = (value: string): value is FollowUpMode =>
   (FOLLOW_UP_MODES as ReadonlyArray<string>).includes(value);
 
-/**
- * Resolve the requested mode to what the runtime dispatches. `auto` picks
- * `steer` only for a projected live turn on a provider that steers natively,
- * so it can never take the interrupt-and-restart path: when the projection
- * lags a settled turn, the reactor already runs that steer as a normal turn.
- * Hub (and mate) follow-ups to a live worker ride its turn the same way: the
- * worker's slot is already held and the admission settles with the steered
- * turn (see `hubWorkLifecycle`), so adding context never takes another slot or
- * restarts the task. A message a thread sends itself is meant for its next
- * turn, so `auto` queues it.
- */
 export function resolveFollowUpDispatchMode(input: {
   readonly requested: FollowUpMode;
   readonly target: {

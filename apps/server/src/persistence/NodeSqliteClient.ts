@@ -37,13 +37,7 @@ export interface SqliteMemoryClientConfig extends Omit<
   "filename" | "readonly"
 > {}
 
-/**
- * Verify that the current Node.js version includes the `node:sqlite` APIs
- * used by `NodeSqliteClient` — specifically `StatementSync.columns()` (added
- * in Node 22.16.0 / 23.11.0).
- *
- * @see https://github.com/nodejs/node/pull/57490
- */
+/** StatementSync.columns() needs Node 22.16.0 / 23.11.0 (https://github.com/nodejs/node/pull/57490). */
 const checkNodeSqliteCompat = () => {
   const parts = process.versions.node.split(".").map(Number);
   const major = parts[0] ?? 0;
@@ -108,9 +102,7 @@ function createNodeBackend(db: DatabaseSync): SqliteDriverBackend<StatementSync>
   const isTransactionActive = hasNativeIsTransaction
     ? () => db.isTransaction
     : (probeIfNeeded: boolean) => {
-        // Older supported Node versions (e.g. 23.11) lack `db.isTransaction`.
-        // Probe only on failure or cleanup: BEGIN cannot nest, so a successful
-        // probe owns an empty transaction that must be rolled back immediately.
+        // Node 23.11 lacks db.isTransaction; probe only on failure or cleanup, since BEGIN cannot nest and a successful probe must be rolled back.
         if (!probeIfNeeded) return true;
         try {
           db.exec("BEGIN DEFERRED");

@@ -29,9 +29,7 @@ type CanvasLibraryStore = ReturnType<typeof makeCanvasLibraryStore>;
 
 export interface CanvasRpcHandlerDeps {
   readonly stateDir: string;
-  /** Whether the project a work names exists; a missing one refuses the write. */
   readonly projectExists: (projectId: ProjectId) => Effect.Effect<boolean, unknown>;
-  /** Stream admission and live-UI backpressure for `canvas.subscribe` (wsRpc's helpers). */
   readonly guardEventStream: (
     clientId: number,
     stream: Stream.Stream<CanvasStreamEvent>,
@@ -42,7 +40,6 @@ export interface CanvasRpcHandlerDeps {
 export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
   const canvasLibrary = makeCanvasLibraryStore(deps.stateDir);
   const canvasFonts = makeCanvasFontService({ stateDir: deps.stateDir });
-  // Checked when each request runs, so a lapse or renewal applies to the next call.
   const gate = Effect.suspend(() =>
     isDesignCanvasEnabled() ? Effect.void : Effect.fail(designCanvasProRequiredError()),
   );
@@ -54,7 +51,6 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
     );
   const canvasRpc = <A>(run: () => Promise<A>) =>
     canvasEffect(() => Effect.tryPromise({ try: run, catch: (error) => error }));
-  /** A work that names a project is written only while that project exists. */
   const withDesignProject = <A>(projectId: ProjectId | null | undefined, run: () => Promise<A>) =>
     canvasEffect(() =>
       projectId
@@ -73,9 +69,7 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
   const events = Stream.callback<CanvasStreamEvent>((queue) =>
     Effect.gen(function* () {
       const publish = (event: CanvasStreamEvent) => {
-        // Losing Pro silences an open subscription rather than failing it (a failed
-        // stream reconnects the client's whole socket); the client unsubscribes once
-        // its config shows the lock.
+        // Losing Pro silences an open subscription instead of failing it, since a failed stream reconnects the client's whole socket.
         if (!isDesignCanvasEnabled()) return;
         Effect.runFork(Queue.offer(queue, event).pipe(Effect.asVoid));
       };
@@ -91,7 +85,6 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
           releaseRenderer();
         }),
       );
-      // A fresh subscription repairs changes missed while disconnected.
       publish({ type: "changed" });
     }),
   );

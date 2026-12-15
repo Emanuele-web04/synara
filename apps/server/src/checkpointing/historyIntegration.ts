@@ -17,7 +17,6 @@ export function checkpointReflogAnchor(entry: string): string {
 }
 
 export interface CheckpointCommitMetadata {
-  /** HEAD at capture time; null for legacy checkpoints and unborn branches. */
   readonly head: string | null;
   readonly reflogAnchor?: string;
 }
@@ -52,7 +51,6 @@ interface HeadReflogEntry {
   readonly anchor: string;
 }
 
-/** Reject incomplete or ambiguous slices instead of treating dates as provenance. */
 export function checkpointHeadTransitions(
   raw: string,
   from: CheckpointCommitMetadata,
@@ -82,11 +80,9 @@ export interface RawDiffEntry {
   readonly path: string;
   readonly sourceMode: string;
   readonly sourceObject: string;
-  /** Git status letter; "A" means the path did not exist in the source tree. */
   readonly status: string;
 }
 
-/** Parses `git diff --raw -z --no-renames --no-abbrev` output. */
 export function parseRawDiff(stdout: string): RawDiffEntry[] {
   const fields = stdout.split("\0");
   const entries: RawDiffEntry[] = [];
@@ -101,15 +97,11 @@ export function parseRawDiff(stdout: string): RawDiffEntry[] {
   return entries;
 }
 
-/** Parses `git diff --name-only -z` output. */
 export function parseNameOnlyPaths(stdout: string): Set<string> {
   return new Set(stdout.split("\0").filter((entry) => entry.length > 0));
 }
 
-/**
- * Splits repeated argument groups into commands that stay well under the
- * Windows command-line limit (32,767 characters) regardless of path count.
- */
+/** Chunk so each command stays well under the Windows command-line limit of 32,767 characters. */
 export function chunkArgumentGroups(
   groups: ReadonlyArray<ReadonlyArray<string>>,
   maxCharacters = 8_000,

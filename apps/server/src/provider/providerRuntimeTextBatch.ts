@@ -44,7 +44,6 @@ const emptyPlainRecord = (value: unknown) => {
   );
 };
 
-/** Unknown metadata can encode ordering/segmentation semantics: never discard it. */
 export function isBatchableAssistantText(event: ProviderRuntimeEvent): event is TextEvent {
   return (
     event.type === "content.delta" &&
@@ -58,11 +57,6 @@ export function isBatchableAssistantText(event: ProviderRuntimeEvent): event is 
   );
 }
 
-/**
- * Opt in only at an adapter that mints fresh IDs and has already projected all
- * ordering and routing fields. Native logging precedes this boundary. Keep the
- * source tags but avoid journaling a second copy of each mapped text delta.
- */
 export function freshMappedRuntimeEvents(
   stream: Stream.Stream<ProviderRuntimeEvent>,
   diagnosticSource: RuntimeEventRawSource,

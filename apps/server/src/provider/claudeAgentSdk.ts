@@ -2,14 +2,7 @@ import { lazyModule } from "../lazyModule.ts";
 
 export type ClaudeAgentSdkModule = typeof import("@anthropic-ai/claude-agent-sdk");
 
-/**
- * Loads `@anthropic-ai/claude-agent-sdk` on first use. Importing it eagerly
- * costs ~26ms on every server boot, including boots that never touch a Claude
- * session, so every consumer (adapter, health probe, thread import) shares this
- * one loader instead of a top-level import.
- *
- * Types must keep using `import type` — they are erased and cost nothing.
- */
+/** Lazy import: an eager load costs ~26ms on every boot, even boots that never touch Claude. */
 export const loadClaudeAgentSdk: () => Promise<ClaudeAgentSdkModule> = lazyModule(
   () => import("@anthropic-ai/claude-agent-sdk"),
 );

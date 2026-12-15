@@ -128,8 +128,7 @@ function secureOwnedLegacyRoot(legacyWorkspaceRoot: string): boolean {
     const writableByOtherUsers = (openedStat.mode & 0o022) !== 0;
     const hasStickyBit = (openedStat.mode & 0o1000) !== 0;
     if (writableByOtherUsers && !hasStickyBit) {
-      // Keep legacy multi-user access, but prevent other users from replacing
-      // an owned workspace entry between validation and provider startup.
+      // Keep legacy multi-user access but stop other users replacing an owned workspace entry between validation and provider startup.
       fchmodSync(descriptor, (openedStat.mode & 0o7777) | 0o1000);
     }
     const currentStat = lstatSync(legacyWorkspaceRoot);

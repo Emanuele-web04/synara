@@ -47,7 +47,6 @@ export function makeVisualInputs(
                 : artifactId
                   ? "Artifact"
                   : `Visual: ${payload.title}`,
-            // Spelled out: the activity payload is JSON, which has no optional fields.
             payload: {
               ...visual,
               format: visual.format ?? "html",
@@ -63,8 +62,7 @@ export function makeVisualInputs(
         })
         .pipe(
           Effect.asVoid,
-          // An identical retry reuses the command id with a later timestamp. The
-          // first attempt already recorded this visual, so the retry succeeds.
+          // An identical retry reuses the command id with a later timestamp; the first attempt already recorded this visual.
           Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
         );
     },

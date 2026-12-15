@@ -65,8 +65,6 @@ const makeProviderSessionReaper = (options?: ProviderSessionReaperLiveOptions) =
           .pipe(Effect.map(Option.getOrUndefined));
         if (thread?.session?.activeTurnId != null) continue;
 
-        // The sweep and projection can lag behind newly accepted provider work.
-        // Let the session owner revalidate under its lifecycle lock before stopping.
         yield* stopRuntimeSession({
           threadId: binding.threadId,
           onlyIfIdleSince: new Date(now - inactivityThresholdMs).toISOString(),

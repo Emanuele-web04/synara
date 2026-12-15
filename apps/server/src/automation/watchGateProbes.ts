@@ -1,8 +1,3 @@
-// Reads a heartbeat watch gate's current value: a PR through the pull request service,
-// a branch head through the git layer, a public HTTPS URL through the outbound HTTP
-// client. Nothing here runs a command the gate's author chose: git gets fixed argument
-// lists with a validated branch and a configured remote's name, never a URL or option.
-
 import { createHash } from "node:crypto";
 
 import type {
@@ -37,7 +32,6 @@ export interface WatchGateProbeDependencies {
   readonly projectsFor: (
     projectId: ProjectId,
   ) => Effect.Effect<ReadonlyArray<WatchGateProject>, unknown>;
-  /** A PR's detail for a project that owns its repository; absent when PRs are unavailable. */
   readonly readPullRequest?: (input: {
     readonly projectId: ProjectId;
     readonly repository: string;

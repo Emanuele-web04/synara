@@ -4,7 +4,6 @@ import type { Effect, Scope } from "effect";
 export interface ThreadGitMetadataReactorShape {
   readonly start: Effect.Effect<void, never, Scope.Scope>;
 
-  /** Resolves when every captured turn boundary has been reconciled. */
   readonly drain: Effect.Effect<void>;
 }
 

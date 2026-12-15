@@ -1,11 +1,3 @@
-/**
- * ProjectionStateRepository - Projection repository interface for projector cursors.
- *
- * Owns persistence operations for projection cursor state used to resume
- * incremental event projection.
- *
- * @module ProjectionStateRepository
- */
 import { IsoDateTime, NonNegativeInt } from "@synara/contracts";
 import { Option, Schema, ServiceMap } from "effect";
 import type { Effect } from "effect";
@@ -33,11 +25,6 @@ export interface ProjectionStateRepositoryShape {
 
   readonly listAll: () => Effect.Effect<ReadonlyArray<ProjectionState>, ProjectionRepositoryError>;
 
-  /**
-   * Read the minimum applied sequence across all projectors.
-   *
-   * Returns `null` when no projector state rows exist.
-   */
   readonly minLastAppliedSequence: () => Effect.Effect<number | null, ProjectionRepositoryError>;
 }
 

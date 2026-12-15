@@ -39,7 +39,6 @@ export function clampPercent(value: number | undefined): number | undefined {
   return Math.min(100, Math.max(0, value));
 }
 
-/** Convert a fraction (0..1) or an already-percent value (0..100) into a clamped 0..100 percent. */
 export function toUsedPercent(value: number | undefined): number | undefined {
   if (value === undefined || !Number.isFinite(value)) {
     return undefined;

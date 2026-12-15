@@ -32,7 +32,6 @@ export interface HostConnectionsPortDeps {
   readonly setDesired: (hostId: string, desired: boolean) => Promise<void>;
   readonly listPaired: () => Promise<readonly PairedHost[]>;
   readonly listDesired: () => Promise<readonly DesiredHostConnection[]>;
-  /** Desktop-managed SSH hosts: trusted through SSH, not the account directory (ADR 0017). */
   readonly sshHosts?: Pick<
     SshHostRuntime,
     | "isSshHost"
@@ -49,7 +48,6 @@ export interface HostConnectionsPortDeps {
   ) => Promise<(RemoteTlsAnchor & { executionScope: RemoteExecutionScope }) | undefined>;
 }
 
-/** Turns a dial failure into the one sentence the row can show. */
 function describeDialFailure(error: unknown): string {
   if (error instanceof HostDialError) {
     switch (error.detail.stage) {
@@ -73,7 +71,6 @@ export function makeHostConnectionsPort(deps: HostConnectionsPortDeps): HostConn
   const pending = new Map<string, Promise<HostConnection>>();
   const revisions = new Map<string, number>();
   const writes = new Map<string, Promise<void>>();
-  // The host row connect() just read; the dial it starts uses it instead of reading the list again.
   const listedForDial = new Map<string, AccountHost>();
   const setDesired = (hostId: string, desired: boolean) => {
     const previous = writes.get(hostId) ?? Promise.resolve();
@@ -89,7 +86,6 @@ export function makeHostConnectionsPort(deps: HostConnectionsPortDeps): HostConn
       .catch(() => {});
     return next;
   };
-  /** SSH hosts never touch the account directory, trust table or grants (ADR 0017). */
   const connectSsh = async (
     sshHosts: NonNullable<HostConnectionsPortDeps["sshHosts"]>,
     hostId: string,
@@ -121,7 +117,6 @@ export function makeHostConnectionsPort(deps: HostConnectionsPortDeps): HostConn
       host.name,
       (client, signal) =>
         sshHosts.dial(hostId, client, signal, {
-          // Re-dials while connected only refresh the session; the server is already running.
           start: deps.registry.status(hostId).state !== "connected",
           onEntitlementLost: () => deps.registry.remove(hostId),
         }),

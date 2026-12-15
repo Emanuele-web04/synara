@@ -61,8 +61,7 @@ function watchTargetDirectory(targetPath: string): Stream.Stream<void, Workspace
           watcher.on("error", onError);
           watcher.on("close", onClose);
 
-          // Establish the watcher before emitting the initial state. The client
-          // revalidates once after this event, closing the read-before-watch race.
+          // Establish the watcher before emitting the initial state; the client revalidates after this event, closing the read race.
           Queue.offerUnsafe(queue, undefined);
           return { watcher, onError, onClose };
         },

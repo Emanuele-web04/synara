@@ -90,13 +90,11 @@ interface ProjectImportRouteOptions {
   readonly providerService: ProviderServiceShape;
   readonly providerAdapterRegistry: ProviderAdapterRegistryShape;
   readonly serverSettings: ServerSettingsShape;
-  /** Reads one account's newest sessions, at most `limit` (plus `truncated`). */
   readonly discover?: (
     provider: ProjectImportProvider,
     source: ProjectImportSource,
     options: { readonly limit: number },
   ) => Promise<NativeProjectImportCatalog>;
-  /** Finds one native ID in one account without scanning the rest of its store. */
   readonly lookup?: (
     provider: ProjectImportProvider,
     source: ProjectImportSource,
@@ -116,7 +114,6 @@ type ReadModelProject = OrchestrationReadModel["projects"][number];
 
 interface SourceResult {
   readonly source: ProjectImportSource;
-  /** Canonical store path; null when it could not be resolved. */
   readonly home: string | null;
   readonly sharedOwner: ProjectImportSource | null;
   readonly catalog: NativeProjectImportCatalog | null;
@@ -278,8 +275,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     yield* options.repository.saveHistory({ ...state, pending: null, cursor: page.nextCursor });
   });
 
-  // Reading older messages of one imported chat never waits behind a running
-  // batch of native copies; it serializes only with other reads of that chat.
   const loadProjectImportHistory = (input: LoadProjectImportHistoryInput) =>
     imports.withLock(
       `history:${input.threadId}`,
@@ -341,8 +336,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           state = { ...state, pending: page };
           yield* options.repository.saveHistory(state);
         }
-        // Cache display pages independently of live messages. Retrying the same
-        // cursor returns the same page; it never appends history to an active turn.
         yield* saveOlderPageBoundary(state);
         return {
           nextCursor: state.pending!.nextCursor ? String(revision + 1) : null,
@@ -372,13 +365,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     return known;
   });
 
-  /**
-   * Native conversations Synara itself created as import copies, keyed
-   * `provider:nativeId`. The history ledger names each copy; an origin's own
-   * binding names it before its first page was saved. Such a copy is Synara's
-   * continuation, never an import candidate, so discovery hides it while the
-   * original stays listed as imported. An import's original is never a copy.
-   */
+  /** Import copies Synara created are its continuations, never candidates, so discovery hides them; the original stays listed. */
   const readImportCopies = Effect.fn(function* () {
     const origins = yield* options.repository.list();
     const copies = new Set(
@@ -405,7 +392,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     return copies;
   });
 
-  /** Which discovered sessions already have a live Synara copy, and where. */
   const readImportStatus = Effect.fn(function* () {
     const readModel = yield* options.orchestrationEngine.getReadModel();
     const destinations = makeProjectImportDestinations(readModel);
@@ -666,11 +652,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     } satisfies ListProjectImportThreadsResult;
   });
 
-  /**
-   * Finds one native ID across the given accounts. Codex accounts are always
-   * consulted for their declared project roots, so the conversation lands in
-   * the same project a full catalog would put it in.
-   */
+  /** Codex accounts are always consulted for declared project roots so the conversation lands where a full catalog would put it. */
   const lookupSession = Effect.fn(function* (
     externalId: string,
     accounts: ReadonlyArray<ProjectImportSource>,
@@ -763,7 +745,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
       );
       let accounts = scannable;
       if (query.kind === "path") {
-        // A transcript inside a known store is looked up in that store only.
         const physical = yield* projectImportPromise(() =>
           canonicalImportPath(expandImportRoot(query.path)),
         );
@@ -844,11 +825,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     return account;
   });
 
-  /**
-   * The account the copy continues with. An interrupted import keeps the account
-   * its first attempt chose: the native copy's binding names it once the copy
-   * exists, the reserved conversation's model selection before that.
-   */
+  /** An interrupted import keeps its first account, read from the copy's binding or the reserved conversation's model selection. */
   const resolveImportDestination = Effect.fn(function* (input: {
     readonly source: ProjectImportSource;
     readonly requested: ProviderInstanceId | undefined;
@@ -905,11 +882,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     return destination;
   });
 
-  /**
-   * The project and conversation an import names. A cold or expired catalog is
-   * re-resolved from the session reference (one lookup) or, for a bare project
-   * link, one rescan, instead of asking the user to refresh.
-   */
+  /** A cold or expired catalog is re-resolved from the session reference or one rescan instead of asking the user to refresh. */
   const resolveImportSelection = Effect.fn(function* (input: ImportProjectInput) {
     const fresh = <T extends { readonly expiresAt: number }>(entry: T | undefined) =>
       entry && entry.expiresAt >= now() ? entry : undefined;
@@ -966,11 +939,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     return { project, session: selected?.session };
   });
 
-  /**
-   * An explicit destination for one conversation. It must contain the
-   * conversation's working directory (or its worktree's original location), or
-   * be the folder the user relinked to.
-   */
+  /** A destination must contain the conversation's working directory (or its worktree's original location) or be the relinked folder. */
   const resolveExplicitDestination = Effect.fn(function* (input: {
     readonly input: ImportProjectInput;
     readonly model: OrchestrationReadModel;
@@ -1218,8 +1187,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         const workspace = sourceWorkingDirectory
           ? yield* projectImportPromise(() => findImportGitWorkspace(sourceWorkingDirectory))
           : null;
-        // A chosen project that contains the conversation is not a relink: the
-        // conversation keeps its own working directory inside that folder.
         const relinkedWorkspace =
           !destination?.containsSource &&
           !workspaceRootsEqual(workspaceRoot, selection.project.workspaceRoot, {
@@ -1267,11 +1234,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             createdAt: source.createdAt,
           });
         }
-        // Always name the provider: an explicit (possibly empty) entry marks the
-        // launch options as authoritative for the copied continuation. A Claude
-        // copy resumes only when these equal its first turn's launch options, so
-        // they are built like a turn builds them: app-wide Claude settings (such
-        // as the `claude` executable), then the account's own.
+        // An explicit entry marks launch options authoritative; a Claude copy resumes only when they equal its first turn's options.
         const providerOptions: ProviderStartOptions =
           source.provider === "codex"
             ? { codex: copyAccount.providerOptions?.codex ?? {} }
@@ -1285,8 +1248,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
                   )?.claudeAgent ?? {},
               };
         const runtimeCwd = workingDirectory ?? (directoryExists ? workspaceRoot : undefined);
-        // The ledger and native binding survive failures. Retrying the same origin
-        // resumes this frozen copy, while deterministic command IDs prevent replay.
         const importHistory = Effect.gen(function* () {
           const copied = yield* options.providerService.importExternalThread!({
             threadId,
@@ -1319,8 +1280,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
               }),
             ).pipe(Effect.uninterruptible);
           }
-          // The binding already names the copy, so discovery hides it in either
-          // store, and a retry finishes an interrupted move instead of copying again.
           if (movesCopy) {
             yield* projectImportPromise(() =>
               relocateClaudeCopy({
@@ -1356,9 +1315,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             let page = yield* readHistory(historyInput);
             const legacyMessages = yield* options.repository.getLegacyMessages(threadId);
             if (legacyMessages.length > 0) {
-              // Finish the old oldest-first import in its original live transcript.
-              // Mixing its persisted prefix with read-only older pages duplicates
-              // rows and can overwrite full text with Codex summary text.
+              // Finish the old oldest-first import in its live transcript; mixing it with read-only pages duplicates rows and can overwrite full text.
               const pages = [page];
               const cursors = new Set<string>();
               while (page.nextCursor) {
@@ -1414,8 +1371,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           }
           yield* applyInitialHistoryPage(history);
         });
-        // Cleanup failure must be surfaced. It cannot be silently reported as a
-        // successful import with an unproven provider process still attached.
         yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const result = yield* Effect.exit(restore(importHistory));

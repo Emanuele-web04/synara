@@ -48,7 +48,6 @@ function decode(row: Row): RemotePairingRecord {
   };
 }
 
-/** Extends the existing pairing repository; legacy bootstrap never sees this purpose. */
 export function makeRemotePairingQueries(sql: SqlClient): RemotePairingRepositoryShape {
   const query = (scope: RemoteTrustScope, id?: string) =>
     Effect.gen(function* () {

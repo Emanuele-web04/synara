@@ -4,12 +4,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // `turn_id` is the turn the recap covers (one recap per turn); `outcome` how that turn ended.
-  // `needs_you` is 1 when the chat waits on the user (an approval, a question, a plan to
-  // approve). `files_changed` is how many files the turn's diff touched and `duration_ms` how
-  // long the turn ran, each null when unknown. `read_at` is null until the user reads it. The `outcome` check mirrors
-  // `ChatRecapOutcome` in packages/contracts/src/chatRecaps.ts: a new outcome there needs a
-  // migration that rebuilds this table.
+  // The outcome check mirrors ChatRecapOutcome in packages/contracts: a new outcome there needs a migration rebuilding this table.
   yield* sql`
     CREATE TABLE IF NOT EXISTS inbox_chat_recaps (
       recap_id TEXT PRIMARY KEY,

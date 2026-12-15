@@ -51,7 +51,6 @@ export function hasDesktopUpdateProviderWork(
   listRetainedSessions?: ProviderServiceShape["listRetainedSessions"],
 ): Effect.Effect<boolean> {
   return Effect.gen(function* () {
-    // Failed stops are not routable live sessions, but still own unproven process cleanup.
     if (listRetainedSessions && (yield* listRetainedSessions()).length > 0) return true;
     if (
       sessions.some(
@@ -82,7 +81,6 @@ export const CurrentDesktopUpdateAuthority = ServiceMap.Reference<string | undef
   { defaultValue: () => undefined },
 );
 
-// Only the verified Remote gateway's RPC bridge calls this; attachment/resource binding does not.
 export function authorizeRemoteDesktopUpdateSession(sessionId: string): () => void {
   const authority = `remote:${randomUUID()}`;
   approvedRemoteSessions.set(sessionId, authority);
@@ -99,7 +97,6 @@ export function desktopUpdateAuthorityForSession(
   return role === "owner" ? `owner:${sessionId}` : approvedRemoteSessions.get(sessionId);
 }
 
-// Busy reads fail closed, including a provider/session read that cannot establish idleness.
 export function makeDesktopUpdateRpcHandlers<E, R>(readBusy: Effect.Effect<boolean, E, R>) {
   const busy = readBusy.pipe(Effect.catch(() => Effect.succeed(true)));
   const authority = Effect.gen(function* () {

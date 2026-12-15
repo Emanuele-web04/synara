@@ -14,7 +14,6 @@ import {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const AUTH_STATUS_TIMEOUT_MS = 10_000;
-/** GitLab's largest page. One page is enough for a read-only browser; the UI says when more exist. */
 export const GITLAB_ISSUE_LIST_LIMIT = 100;
 const GITLAB_ISSUE_LIST_MAX_BYTES = 16 * 1024 * 1024;
 const MAX_ERROR_LINE_LENGTH = 300;
@@ -132,7 +131,6 @@ function parseList<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
   });
 }
 
-/** Normalize one GitLab API issue object from `glab ... --output json`; null when unusable. */
 export function parseGlabIssue(value: unknown, project: GitLabProjectRef): GitLabIssueData | null {
   const record = asRecord(value);
   if (!record) return null;
@@ -191,14 +189,12 @@ export function parseGlabIssueList(stdout: string, project: GitLabProjectRef): G
   };
 }
 
-/** The stderr of a failed `glab` run, without the command line `runProcess` puts first. */
 function failureOutput(message: string): { readonly stderr: string; readonly timedOut: boolean } {
   const exit = /(failed \(code=[^)]*\)|timed out)\.\s*([\s\S]*)$/.exec(message);
   if (!exit) return { stderr: message, timedOut: false };
   return { stderr: exit[2] ?? "", timedOut: exit[1] === "timed out" };
 }
 
-/** Short reason for the UI: the last stderr line, never the command line. */
 function stderrSummary(stderr: string): string {
   const lines = stderr
     .split(/\r?\n/)

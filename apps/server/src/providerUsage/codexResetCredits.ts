@@ -1,5 +1,3 @@
-// Usage reads and explicitly confirmed reset redemptions use the installed Codex app-server
-// protocol. The CLI owns its authentication lifecycle; no provider turn is started here.
 import type {
   CodexResetCreditOutcome,
   ServerCodexResetCredit,
@@ -84,7 +82,6 @@ export function parseCodexResetCredits(json: unknown): ServerCodexResetCredits |
   return { availableCount: count, credits };
 }
 
-/** Only the ordinary Codex bucket can make a reset worthwhile; other model quotas cannot. */
 export function canUseCodexResetCredit(json: unknown): boolean | undefined {
   const root = asRecord(json);
   const buckets = asRecord(root?.rateLimitsByLimitId);
@@ -144,7 +141,6 @@ async function withAppServer<T>(
         const message = asRecord(JSON.parse(line));
         if (!message) continue;
         if (typeof message.method === "string" && message.id !== undefined) {
-          // Account probes cannot approve tools or service interactive authentication requests.
           void writer
             .write({
               id: message.id,
@@ -167,8 +163,7 @@ async function withAppServer<T>(
       fail(cause);
     }
   });
-  // Only abandon startup. Once an account read starts, the CLI may be
-  // rotating credentials. An explicit reset never receives this signal.
+  // Only abandon startup; once an account read starts, the CLI may be rotating credentials.
   const cancelStartup = () => fail(new Error("Codex usage startup cancelled."));
   startupSignal?.addEventListener("abort", cancelStartup, { once: true });
   const timer = setTimeout(
@@ -200,17 +195,13 @@ async function withAppServer<T>(
     framer.close();
     try {
       signalOwnedChildProcess(child, "SIGTERM");
-    } catch {
-      /* Already exited. */
-    }
+    } catch {}
     // A CLI/shim ignoring SIGTERM must not linger after a short-lived probe.
     const killTimer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) {
         try {
           signalOwnedChildProcess(child, "SIGKILL");
-        } catch {
-          /* Already exited. */
-        }
+        } catch {}
       }
     }, 1_000);
     killTimer.unref();
@@ -223,11 +214,6 @@ export interface CodexAccountUsage {
   readonly rateLimits: unknown;
 }
 
-/**
- * Read the signed-in account and its usage through the installed Codex CLI. The CLI loads,
- * refreshes and persists its own credentials; Synara never touches the tokens. Throws when the
- * CLI is missing, exits, times out or rejects a request.
- */
 export async function readCodexAccountUsage(
   input: CodexResetCreditProbeInput,
 ): Promise<CodexAccountUsage> {
@@ -247,7 +233,6 @@ export async function readCodexAccountUsage(
   );
 }
 
-/** Reset credits belong to one account; never attach them to a snapshot for another account. */
 export function codexResetCreditsForAccount(
   response: unknown,
   expectedAccountId: string | undefined,

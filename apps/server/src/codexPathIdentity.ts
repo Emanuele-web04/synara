@@ -6,7 +6,6 @@ function normalizeIdentity(value: string): string {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-// Resolve symlinks in every existing path component while preserving a missing tail.
 export function resolveCodexPathIdentity(inputPath: string): string {
   return runCodexAuthIoSync(resolveCodexPathIdentityIo(inputPath));
 }

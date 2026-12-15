@@ -19,6 +19,5 @@ export interface NativeProjectImportCatalog {
   readonly sourceHome: string;
   readonly projects: ReadonlyArray<NativeImportProject>;
   readonly sessions: ReadonlyArray<NativeImportSession>;
-  /** Only the newest sessions up to the requested limit were read. */
   readonly truncated?: boolean;
 }

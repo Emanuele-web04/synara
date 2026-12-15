@@ -166,9 +166,7 @@ function terminateCodexChild(
         }),
     });
 
-  // Signal the detached POSIX group directly. ChildProcessHandle.kill waits for
-  // the root exit, which would deadlock the TERM grace path when the root traps
-  // TERM. ESRCH means the group is already gone and is a successful cleanup.
+  // ChildProcessHandle.kill waits for root exit, which would deadlock the TERM grace path if root traps TERM, so signal the group directly.
   return Effect.gen(function* () {
     const termSent = yield* signalGroup("SIGTERM");
     if (!termSent) return;
@@ -411,8 +409,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
       return version;
     });
 
-  // `--config` keys each installed CLI refused, keyed by binary and version, so
-  // only the first request after a Codex update pays for the extra attempts.
   const rejectedCliConfigKeysByCli = new Map<string, ReadonlySet<string>>();
 
   const parsePreparedCodexConfig = (
@@ -548,7 +544,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
     model?: string;
     modelSelection?: BranchNameGenerationInput["modelSelection"];
     providerOptions?: BranchNameGenerationInput["providerOptions"];
-    /** Overrides the Git-writing default effort; only plain effort identifiers are accepted. */
     reasoningEffort?: string | undefined;
   }): Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]> =>
     Effect.scoped(
@@ -665,9 +660,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
         );
 
         const runCodexCommand = Effect.gen(function* () {
-          // The CLI starts in an empty directory with only parsed provider/auth
-          // routing in CODEX_HOME, so user and repository execution surfaces are
-          // absent even on older CLIs without `--ignore-user-config`.
           const env = yield* Effect.try({
             try: () =>
               buildCodexTextGenerationChildEnv({
@@ -695,8 +687,7 @@ const makeCodexTextGeneration = Effect.gen(function* () {
             isolatedCodexHome.workDirectoryPath,
             env,
           );
-          // Written after the version probe, which does not read it, because
-          // some settings are only valid from a given CLI version onward.
+          // Written after the version probe (which does not read it) because some settings are only valid from a given CLI version.
           yield* writePrivateFileString(
             path.join(isolatedCodexHome.homePath, "config.toml"),
             buildCodexTextGenerationRuntimeConfig(
@@ -767,9 +758,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
 
           let rejectedKeys = rejectedCliConfigKeysByCli.get(cliKey) ?? new Set<string>();
           let result = yield* runAttempt(rejectedKeys);
-          // A stricter CLI names one refused key per run. Each key dropped here
-          // is still set in the private config.toml, and every retry removes a
-          // key from a finite list, so the loop ends.
           while (result.exitCode !== 0) {
             const rejectedKey = parseDroppableRejectedCodexConfigKey(result.stderr);
             if (rejectedKey === undefined || rejectedKeys.has(rejectedKey)) break;
@@ -1002,8 +990,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
       ...(input.model ? { model: input.model } : {}),
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
       ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
-      // Predictions run at the effort the caller routed (the selected model's
-      // lowest); other operations keep the Git-writing default.
       reasoningEffort: getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort"),
     }).pipe(
       Effect.map(
@@ -1109,8 +1095,7 @@ function resolveCodexHomePath(
   codexHomePath: string | undefined,
   providerOptions: BranchNameGenerationInput["providerOptions"] | undefined,
 ): string | undefined {
-  // The routed instance home wins: the legacy top-level codexHomePath is the
-  // global default and must not override a selected account's own home.
+  // The routed instance home wins: the legacy top-level codexHomePath is the global default and must not override a selected account's home.
   const resolved = providerOptions?.codex?.homePath?.trim() || codexHomePath?.trim();
   return resolved && resolved.length > 0 ? resolved : undefined;
 }
@@ -1131,8 +1116,7 @@ function resolveCodexAccountId(
 
 const CODEX_REASONING_EFFORT_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/iu;
 
-// The value is interpolated into a TOML string passed on the command line, so
-// anything but a plain effort identifier falls back to the Git-writing default.
+// The value is interpolated into a TOML string on the command line, so only plain effort identifiers are accepted.
 function resolveCodexReasoningEffort(reasoningEffort: string | undefined): string {
   const trimmed = reasoningEffort?.trim();
   return trimmed && CODEX_REASONING_EFFORT_PATTERN.test(trimmed)

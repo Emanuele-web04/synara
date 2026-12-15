@@ -51,18 +51,7 @@ interface PendingRecipientPairing {
   };
 }
 
-/**
- * Confirmations allowed before the pairing is destroyed.
- *
- * A mismatch has two causes and they deserve different treatment: a typo,
- * which is common and harmless, and a code that genuinely differs — which
- * means the wrap being confirmed came from a device other than the one in
- * front of the user, the exact interception this code exists to catch.
- * Retries forgive the first; a cap denies the second an unlimited supply of
- * guesses and, more importantly, forces the user back to a fresh exchange
- * instead of grinding at a suspicious one. Enforced here rather than in the
- * UI: a client-side cap is not a cap.
- */
+/** Retries forgive typos; the cap limits guesses at a genuinely wrong code. Enforced here, not in the UI */
 const MAX_PAIRING_CONFIRMATION_ATTEMPTS = 3;
 
 export class PairingVerificationError extends Error {
@@ -156,7 +145,6 @@ export class HostSecretsCoordinator {
     return { verificationCode };
   }
 
-  /** Consume the single-delivery wrap and show its code, without adopting its key yet. */
   async receiveSyncKey(): Promise<SyncKeyPairingCode> {
     const pending = this.#pendingRecipient;
     if (!pending) throw new Error("Start Sync-Key pairing on this device first");
@@ -173,7 +161,6 @@ export class HostSecretsCoordinator {
     return { verificationCode };
   }
 
-  /** The MITM gate: the user enters the other device's code before unwrap/persist. */
   async confirmSyncKey(input: { readonly verificationCode: string }): Promise<void> {
     const pending = this.#pendingRecipient?.received;
     const keys = this.#pendingRecipient?.keys;
@@ -181,9 +168,7 @@ export class HostSecretsCoordinator {
     if (input.verificationCode !== pending.verificationCode) {
       pending.remainingAttempts -= 1;
       if (pending.remainingAttempts <= 0) {
-        // Burn the whole pairing, not just the attempt: the wrap was already
-        // single-delivery, so there is nothing safe to retry against, and a
-        // fresh exchange is the only way back.
+        // Burn the whole pairing, not just the attempt: the wrap was single-delivery, so nothing is safe to retry against.
         this.#pendingRecipient = undefined;
         throw new PairingVerificationError(
           0,
@@ -240,9 +225,7 @@ export class HostSecretsCoordinator {
       if (target?.revokedAt === null) {
         await this.options.api.revokeDevice(pending.deviceId);
       }
-      // The journal is written only after the target was observed active. If
-      // it is now absent/revoked, the DELETE completed before a prior process
-      // stopped and must not be repeated (the API deliberately returns 404).
+      // The journal is written after the target was seen active; if absent/revoked now, the DELETE already completed (API returns 404).
       pending = { ...pending, revocationCompleted: true };
       await this.#writePendingRotation(oldSyncKey, pending);
     }
@@ -252,9 +235,7 @@ export class HostSecretsCoordinator {
       if (!entry) break;
       const current = (await this.options.api.getHostSecret(entry.hostId)).secret;
       if (!current) {
-        // Host deletion wins. Keeping an entry that can never be uploaded
-        // would wedge this journal forever and block every later device
-        // revocation on the surviving device.
+        // Host deletion wins; keeping an entry that can never be uploaded would wedge this journal and block later device revocations.
         pending = { ...pending, entries: remaining };
         await this.#writePendingRotation(oldSyncKey, pending);
         continue;
@@ -267,9 +248,6 @@ export class HostSecretsCoordinator {
         let expectedVersion = entry.envelope.version - 1;
         let uploadEntry = entry;
         if (current.version !== expectedVersion) {
-          // Another surviving owner device edited this host while the rotation
-          // was paused. Rebase the pending write onto that latest old-key
-          // ciphertext instead of pinning the journal to an obsolete version.
           const secret = await openHostSecret({
             syncKey: oldSyncKey,
             hostId: entry.hostId,
@@ -288,9 +266,7 @@ export class HostSecretsCoordinator {
             }),
           };
           expectedVersion = current.version;
-          // Persist the exact randomized envelope before uploading it. A crash
-          // after the CAS can then recognize the completed write byte-for-byte
-          // instead of trying to decrypt new-key ciphertext with the old key.
+          // Persist the exact randomized envelope before upload so a crash after the CAS recognizes the write instead of using the old key.
           pending = { ...pending, entries: [uploadEntry, ...remaining] };
           await this.#writePendingRotation(oldSyncKey, pending);
         }
@@ -306,10 +282,6 @@ export class HostSecretsCoordinator {
     await this.#writeSyncKey(pending.nextSyncKey);
   }
 
-  /**
-   * Surviving-device removal path (ADR 0015). Crypto is prepared before the
-   * irreversible DELETE, then every write is issued only after revocation.
-   */
   async revokeDevice(deviceId: string): Promise<void> {
     if (deviceId === this.options.deviceId) {
       throw new Error("Revoke this device from another device that is paired so it can rotate");
@@ -324,9 +296,6 @@ export class HostSecretsCoordinator {
       if (!oldSyncKey) throw new Error("The Host Secrets rotation journal has no current key");
       await this.#continueRotation(oldSyncKey, unfinished);
       if (unfinished.deviceId === deviceId) return;
-      // The completed rotation adopted its next key. A different revocation
-      // starts from that newly persisted key instead of the stale handle that
-      // opened the journal.
       oldSyncKey = await this.#readSyncKey();
     }
 

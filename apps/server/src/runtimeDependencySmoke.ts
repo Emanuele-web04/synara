@@ -17,7 +17,6 @@ import { loadAcpSdk } from "./provider/acp/AcpSdk.ts";
 import { loadClaudeAgentSdk } from "./provider/claudeAgentSdk.ts";
 import { resolvePiInstallation } from "./provider/piSdkImports.ts";
 
-// Exercise the actual sibling entry and its owned child, not an in-process import.
 async function verifyOfflineCompactorRuntime(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "synara-compactor-runtime-smoke-"));
   const entry = fileURLToPath(new URL("./compactDatabase.mjs", import.meta.url));
@@ -96,8 +95,7 @@ if (!piOnly) {
   await loadAcpSdk();
   await loadClaudeAgentSdk();
 }
-// An import alone misses Pi's lazy OpenAI client and its transitive peers.
-// Block real traffic even if the SDK stops honoring its supplied fetch.
+// An import alone misses Pi's lazy OpenAI client and its peers; block real traffic even if the SDK ignores its supplied fetch.
 const require = createRequire(import.meta.url);
 const http = require("node:http") as typeof import("node:http");
 const https = require("node:https") as typeof import("node:https");
@@ -115,8 +113,6 @@ const originalTransport = {
 const denyNetwork = (): never => {
   throw new Error("Real network access is forbidden in the Pi runtime smoke.");
 };
-// Both published targets must omit Pi. Exercise the actual resolver without
-// inheriting a runner's installed tools; the separate installed mode uses PATH.
 assert.throws(() => import.meta.resolve("@earendil-works/pi-coding-agent"), {
   code: "ERR_MODULE_NOT_FOUND",
 });
@@ -159,7 +155,6 @@ if (smokeMode !== "pi-installed") {
       authPath,
       modelsPath: null,
       allowModelNetwork: false,
-      // Do not enumerate ambient credentials or refresh any provider on startup.
       refreshOnCreate: false,
     });
     const model = runtime.getModel("openai", "gpt-5.4");
@@ -188,7 +183,6 @@ if (smokeMode !== "pi-installed") {
               request.url === "https://api.openai.com/v1/responses",
               "Unexpected smoke endpoint.",
             );
-            // Boolean assertions cannot include an unexpected credential in a diff.
             assert(
               request.headers.get("authorization") === `Bearer ${token}`,
               "Unexpected smoke auth.",
@@ -229,7 +223,6 @@ if (piOnly) process.exit(0);
 await import("open");
 await import("node-pty");
 await import("@xterm/headless");
-// Connectors load the MCP SDK's OAuth client on first use.
 await import("@modelcontextprotocol/sdk/client/auth.js");
 
 const checkpointFiles = await Effect.runPromise(
@@ -239,8 +232,6 @@ const checkpointFiles = await Effect.runPromise(
 );
 assert.equal(checkpointFiles[0]?.path, "smoke.txt");
 
-// Exercise the bundled OpenCode V2 client offline inside app.asar without
-// relying on @opencode/{protocol,schema} or a nested Effect copy in node_modules.
 {
   const syntheticFetch: typeof fetch = Object.assign(
     async (resource: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {

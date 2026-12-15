@@ -1,21 +1,8 @@
-// Framebuffer capture → H.264 → length-prefixed frames on a Unix socket.
-//
-// The simulator posts display updates via a damage-rectangle callback. Each
-// update is read out of the device IOSurface, encoded by VideoToolbox (hardware
-// where available), and written to the socket in the envelope defined by
-// `@synara/contracts` (see HEADER.md).
-//
-// Backpressure is a hard requirement: the pane must never be the reason RPC
-// traffic stalls. The encoder drops frames while busy, and the writer bounds
-// its queue and interrupts a blocked socket write during teardown.
-
 import CoreVideo
 import Foundation
 import IOSurface
 import VideoToolbox
 
-/// Wire-format constants, mirrored from `packages/contracts/src/device.ts`.
-/// These MUST stay in agreement with the TypeScript decoder.
 enum FrameEnvelope {
   static let magic: UInt16 = 0x5346
   static let version: UInt8 = 1
@@ -24,8 +11,6 @@ enum FrameEnvelope {
   static let headerFixedBytes = 17
   static let maxDeviceIdBytes = 255
 
-  /// Serializes one payload with its 4-byte length prefix and header in a single
-  /// allocation so the socket writer emits one syscall per frame. Little-endian throughout.
   static func encodeLengthPrefixed(
     deviceId: [UInt8],
     sequence: UInt32,
@@ -53,10 +38,6 @@ enum FrameEnvelope {
   }
 }
 
-/// A framed writer over a connected Unix socket.
-///
-/// Each message is `u32 little-endian length` followed by that many bytes, so
-/// the reader can frame without parsing the bitstream.
 final class FrameSocketWriter {
   private let descriptor: Int32
   private let queue = DispatchQueue(label: "dev.synara.device-helper.socket")
@@ -66,9 +47,6 @@ final class FrameSocketWriter {
   private var droppedFrameCount = 0
   private var pendingBytes = 0
 
-  /// Above this backlog the writer sheds frames instead of queueing more. Chosen
-  /// to hold roughly a second of a healthy stream; beyond it the consumer is not
-  /// keeping up and stale frames are worthless anyway.
   private let maxPendingBytes = 4 * 1024 * 1024
 
   init(path: String) throws {
@@ -102,8 +80,7 @@ final class FrameSocketWriter {
       throw SimulatorError.displayUnavailable("cannot connect to \(path): \(message)")
     }
 
-    // SIGPIPE would kill the process when the consumer disconnects; surface it
-    // as a write error instead.
+    // SIGPIPE would kill the process when the consumer disconnects; surface it as a write error instead.
     var noSignal: Int32 = 1
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
 
@@ -117,9 +94,7 @@ final class FrameSocketWriter {
   }
 
   func write(_ payload: Data) {
-    // Reserve before enqueueing. Counting inside the serial queue sees zero at
-    // the start of every job and therefore misses the jobs already waiting
-    // behind a blocked socket write, which allows an unbounded Data backlog.
+    // Reserve before enqueueing; counting inside the serial queue sees zero at each start and allows an unbounded backlog.
     stateLock.lock()
     if closed {
       stateLock.unlock()
@@ -179,8 +154,7 @@ final class FrameSocketWriter {
     stateLock.lock()
     if !closed {
       closed = true
-      // The reader may still be connected but not draining. Wake any blocked
-      // write before joining the queue, while the descriptor is still ours.
+      // The reader may be connected but not draining; wake any blocked write before joining the queue, while the descriptor is ours.
       _ = Darwin.shutdown(descriptor, SHUT_RDWR)
     }
     stateLock.unlock()
@@ -201,7 +175,6 @@ final class FrameSocketWriter {
   }
 }
 
-/// Captures the device framebuffer and emits encoded frames.
 final class FrameStream {
   private let descriptor: NSObject
   private let deviceIdBytes: [UInt8]
@@ -223,9 +196,6 @@ final class FrameStream {
   private var lastKeyframeAt: Double = -.greatestFiniteMagnitude
   private var forceNextKeyframe = false
   private var encodingInFlight = false
-  /// Latest surface received while an encode was already running. Coalesced
-  /// rather than discarded so rapid bursts never lose the final resting frame
-  /// and the encoder stays saturated back-to-back instead of skipping vsyncs.
   private var pendingSurface: Unmanaged<AnyObject>?
   private var streamGeneration: UInt64 = 0
   private var stopped = false
@@ -259,7 +229,6 @@ final class FrameStream {
     self.maxDimension = maxDimension
   }
 
-  /// Compute even target dimensions bounded by `maxDimension` on the longest edge.
   private static func scaledDimensions(width: Int, height: Int, maxDimension: Int) -> (Int, Int) {
     guard maxDimension > 0 else { return (max(2, width & ~1), max(2, height & ~1)) }
     let longest = max(width, height)
@@ -287,8 +256,6 @@ final class FrameStream {
         width: targetW, height: targetH, scaling: targetW != srcW || targetH != srcH)
     }
 
-    // Prime with a first frame so a consumer sees the screen immediately rather
-    // than waiting for the display to change.
     encode(surface: surface)
 
     let damageSelector = NSSelectorFromString("registerCallbackWithUUID:damageRectanglesCallback:")
@@ -305,8 +272,6 @@ final class FrameStream {
       damageRegistered = true
     }
 
-    // The backing IOSurface can be swapped wholesale (rotation, resize); pick up
-    // the new one when that happens.
     let surfaceSelector = NSSelectorFromString("registerCallbackWithUUID:ioSurfacesChangeCallback:")
     typealias SurfaceFn =
       @convention(c) (
@@ -328,8 +293,6 @@ final class FrameStream {
     }
   }
 
-  /// Force an immediate IDR keyframe (with preceding SPS/PPS) on the live
-  /// session without tearing down the socket or VideoToolbox encoder.
   func requestKeyframe() {
     let isRunning = withStateLock { () -> Bool in
       guard !stopped else { return false }
@@ -416,11 +379,7 @@ final class FrameStream {
     VTSessionSetProperty(
       session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
       value: kCFBooleanTrue)
-    // Keyframes come from one place: the forced one in `encodeOnQueue`, whose
-    // timer any keyframe resets. A frame-count limit (120) and a duration limit
-    // equal to the forced interval each added their own keyframe, so they
-    // arrived in pairs ~20 ms apart and the pane rebuilt its decoder twice.
-    // The duration limit stays only as a backstop at twice the interval.
+    // Keyframes come only from the forced one; extra ones arrived ~20 ms apart and made the pane rebuild its decoder twice.
     VTSessionSetProperty(
       session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: 0 as CFNumber)
     VTSessionSetProperty(
@@ -429,8 +388,6 @@ final class FrameStream {
     VTSessionSetProperty(
       session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: 60 as CFNumber)
 
-    // Target a crisp interactive UI bitrate (~6 bits per pixel-second, clamped
-    // to 3–12 Mbps) so keyframes stay sharp without multi-megabyte socket spikes.
     let targetBitRate = max(3_000_000, min(12_000_000, width * height * 6))
     VTSessionSetProperty(
       session, key: kVTCompressionPropertyKey_AverageBitRate, value: targetBitRate as CFNumber)
@@ -468,9 +425,6 @@ final class FrameStream {
     self.session = session
   }
 
-  /// Encodes one surface. When an encode is already in flight, retains the
-  /// newest surface as `pendingSurface` so it runs immediately once the current
-  /// encode finishes instead of silently dropping the latest display update.
   private func encode(surface: IOSurfaceRef) {
     let retained = Unmanaged.passRetained(surface as AnyObject)
     let action = withStateLock { () -> (UInt64?, Unmanaged<AnyObject>?) in
@@ -547,7 +501,6 @@ final class FrameStream {
       return true
     }
     if keyframeDue {
-      // Periodic or on-demand keyframes bound resync recovery and late-joiner wait.
       properties = [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue!]
     }
 
@@ -580,8 +533,6 @@ final class FrameStream {
       }
     }
 
-    // Any keyframe, including one the encoder chose itself, restarts the
-    // forced-keyframe timer, so the next forced one is a full interval away.
     if isKeyframe {
       let presented = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
       if presented.isFinite {
@@ -589,8 +540,7 @@ final class FrameStream {
       }
     }
 
-    // A keyframe is only decodable alongside its parameter sets, so SPS/PPS are
-    // sent as their own codec-config message immediately before it.
+    // A keyframe is only decodable with its parameter sets, so SPS/PPS go as their own codec-config message just before it.
     if isKeyframe, let format = CMSampleBufferGetFormatDescription(sampleBuffer) {
       emitParameterSets(format: format, generation: generation)
     }
@@ -605,8 +555,7 @@ final class FrameStream {
       let pointer, totalLength > 0
     else { return }
 
-    // VideoToolbox emits AVCC (4-byte length prefixes); the browser decoder
-    // wants Annex B, so start codes are substituted in place of the lengths.
+    // VideoToolbox emits AVCC (4-byte length prefixes); the browser decoder wants Annex B, so start codes replace the lengths.
     var annexB = Data(capacity: totalLength)
     let startCode: [UInt8] = [0x00, 0x00, 0x00, 0x01]
     var offset = 0
@@ -663,7 +612,6 @@ final class FrameStream {
   private func send(
     payload: Data, keyframe: Bool, codecConfig: Bool, generation: UInt64
   ) -> Bool {
-    // Sequence wraps rather than saturating, matching the decoder's contract.
     let nextSequence = withStateLock { () -> UInt32? in
       guard acceptsGenerationLocked(generation) else { return nil }
       sequence = sequence &+ 1

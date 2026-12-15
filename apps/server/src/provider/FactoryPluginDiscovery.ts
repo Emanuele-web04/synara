@@ -158,7 +158,6 @@ async function pluginDescriptor(input: {
   };
 }
 
-// Lists locally registered Factory marketplaces without mutating or refreshing them.
 export async function listFactoryPlugins(
   homeDir: string,
   cwd?: string,

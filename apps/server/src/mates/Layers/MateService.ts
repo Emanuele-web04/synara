@@ -178,18 +178,13 @@ const RECENT_DELEGATIONS = 60;
 const TASKS_PER_MATE = 40;
 const RECENT_TASK_MS = 7 * 24 * 60 * 60 * 1000;
 const PENDING_TURN_START_POLL_MS = 100;
-/** How long a recap waits for a PR's checks before it goes without them. */
 const OBSERVED_CHECKS_TIMEOUT_MS = 5_000;
 /** Tighter timeout on the interactive turn-context hot path so GitHub never stalls prompt dispatch. */
 const TURN_CONTEXT_CHECKS_TIMEOUT_MS = 500;
 const PENDING_TURN_START_MAX_POLLS = 100;
-/** How often a host that requires Alto, with SynMate streams open, confirms the access they opened with. */
 const STREAM_ALTO_RECHECK_MS = 5 * 60_000;
-/** The answers that turn a card down without doing anything. */
 const DISMISS_OPTION_IDS = new Set(["dismiss", "not-now"]);
 const INTERRUPTIBLE_ITEM_STATES = new Set(["starting", "working", "waiting"]);
-/** The user stopped the run its worker's chat shows last: the task's `recapSettledAt` is set and
- * no turn was asked of its worker after it. */
 const isStoppedRun = (
   item: HubWorkRecord,
   latestTurn: OrchestrationThreadShell["latestTurn"] | null | undefined,
@@ -197,7 +192,6 @@ const isStoppedRun = (
   item.recapSettledAt !== undefined &&
   (!latestTurn || !(Date.parse(latestTurn.requestedAt) > Date.parse(item.recapSettledAt)));
 const SETTLED_TURN_STOPS_MAX = 1_000;
-/** Saved but never delivered: sent without a start, or still waiting for the user's Start. */
 const relevantTo = (records: readonly MateDelegationRecord[], threadId: ThreadId | undefined) =>
   threadId
     ? records.filter((record) => record.toThreadId === threadId || record.fromThreadId === threadId)
@@ -262,7 +256,6 @@ const mergeSourceMessages = (records: readonly MateDelegationRecord[]) => {
 const nonMainMascot = (mascot: MateMascot): MateMascot =>
   mascot.shape === "synara" ? { ...mascot, shape: "circle" } : mascot;
 
-/** What `refreshMateStatus` compares to decide whether a mate changed since it was published. */
 const statusSignature = (mate: Mate) =>
   `${mate.status}:${mate.revision}:${mate.updatedAt}:${mate.lastSpokeAt ?? ""}`;
 
@@ -313,7 +306,6 @@ const make = Effect.gen(function* () {
     snapshotQuery,
   });
   const lastPublishedStatus = new Map<ProjectId, string>();
-  /** Cached presence of persisted mate profiles so idle sweeps avoid repeated SQLite reads. */
   let knownHasProfiles: boolean | null = null;
   const listProfilesCached = () =>
     Effect.gen(function* () {
@@ -327,17 +319,12 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]),
       );
     });
-  /** Ends each open SynMate stream on a host that requires Alto; one entry per stream. */
   const openStreamRevokers = new Set<() => void>();
   const hasMatesAccess = Effect.suspend(() => {
     if (!isServerMatesEnabled()) return Effect.succeed(false);
     if (!requiresServerAlto()) return Effect.succeed(true);
     return Effect.promise(() => checkServerAltoAccess());
   });
-  /**
-   * SynMate exists on this host. Enough for stopping, cancelling and dismissing: ending work never
-   * needs an entitlement, so a user who signed out or lost Alto can still stop running mates.
-   */
   const requireAvailable = Effect.suspend(() =>
     isServerMatesEnabled()
       ? Effect.void
@@ -393,7 +380,6 @@ const make = Effect.gen(function* () {
       .listActiveDelegations()
       .pipe(Effect.mapError(toServiceError("Could not load delegations.")));
 
-  /** What the target of `record` handed on since it was created. */
   const onwardDelegationsOf = (record: MateDelegationRecord) =>
     repository
       .listDelegationsFromThread({ fromThreadId: record.toThreadId, since: record.createdAt })
@@ -517,7 +503,6 @@ const make = Effect.gen(function* () {
       const rules = yield* repository
         .listRules(profile.projectId)
         .pipe(Effect.orElseSucceed(() => []));
-      // Undefined when it cannot be read: the client then judges from the turn, as before.
       const lastSpokeAt = yield* projectionMessages
         .getLatestSpokenAssistantMessageAt({ threadId: config.value.coordinatorThreadId })
         .pipe(Effect.orElseSucceed(() => undefined));
@@ -599,7 +584,6 @@ const make = Effect.gen(function* () {
       Effect.catch(() => Effect.void),
     );
 
-  /** Republish only when the derived status changed (cheap enough to call on every event). */
   const refreshMateStatus = (projectId: ProjectId) =>
     loadMate(projectId).pipe(
       Effect.flatMap((mate) => {
@@ -612,11 +596,7 @@ const make = Effect.gen(function* () {
       Effect.catch(() => Effect.void),
     );
 
-  /**
-   * Republishes a mate after Synara wrote a message in its chat (an import, which MateReactor does
-   * not republish on), with that message as its latest word: clients outside the chat judge
-   * unread from `lastSpokeAt` and would otherwise never mark it.
-   */
+  /** Republish after an import: clients outside the chat judge unread from lastSpokeAt and would never mark it */
   const publishMateSpoke = (projectId: ProjectId, at: string) =>
     loadMate(projectId).pipe(
       Effect.flatMap((mate) => {
@@ -647,7 +627,6 @@ const make = Effect.gen(function* () {
     readonly summary: string;
     readonly payload: unknown;
     readonly tone?: "info" | "approval" | "error";
-    /** The turn it belongs to; none for SynMate's own cards. */
     readonly turnId?: TurnId | null;
   }) => {
     const createdAt = isoNow();
@@ -669,17 +648,12 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.asVoid,
-        // Deterministic ids make a repeated append a no-op instead of a failure.
         Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
         Effect.mapError(toServiceError("Could not write to the mate thread.")),
       );
   };
 
-  // A thread keeps one pending turn start until the provider turn it asked for is running. A
-  // second start in that window replaces it, so the first turn is attributed to the second
-  // message and the first message never gets a turn. Two hand-offs to one mate in a single turn
-  // hit that window, so a mate's turn start waits until the slot clears (bounded: a start that
-  // never runs must not block the mate forever).
+  // One pending turn start per thread; a second replaces the first, so wait for the slot (bounded)
   const readPendingTurnStart = (threadId: ThreadId) =>
     projectionTurns
       .getPendingTurnStartByThreadId({ threadId })
@@ -862,8 +836,6 @@ const make = Effect.gen(function* () {
       const isEnabled = (provider: ProviderKind) =>
         settings?.providers?.[provider]?.enabled ?? true;
       let statuses = yield* providerHealth.getStatuses;
-      // Right after launch the health probe may not have reported yet. Only mate creation picks
-      // an engine, so probe once in the foreground rather than guess an engine that cannot run.
       if (
         (Object.keys(DEFAULT_MODEL_BY_PROVIDER) as ProviderKind[]).some(
           (provider) =>
@@ -907,7 +879,6 @@ const make = Effect.gen(function* () {
   }) =>
     createLock.withPermits(1)(
       Effect.gen(function* () {
-        // The request id fixes the project id, so a retried create finds the first attempt.
         const projectId = ProjectId.makeUnsafe(
           `mate-${stableGatewayDigest({ requestId: spec.requestId }, 24)}`,
         );
@@ -954,12 +925,10 @@ const make = Effect.gen(function* () {
               projectId,
               coordinatorName: spec.name,
               coordinatorModelSelection: spec.modelSelection,
-              // Tasks edit in their own worktree; the chat itself stays approval-required.
               workerRouting: {
                 ...(spec.taskModelSelection ? { modelSelection: spec.taskModelSelection } : {}),
                 runtimeMode: "full-access",
               },
-              // The shared Parallel tasks setting caps a mate's tasks; its own cap stays at the ceiling.
               limits: {
                 ...DEFAULT_PROJECT_AGENT_LIMITS,
                 maxConcurrentWorkers: MATE_MAX_CONCURRENT_WORKERS,
@@ -1042,10 +1011,6 @@ const make = Effect.gen(function* () {
       });
     });
 
-  /**
-   * The mate's chat runs on its saved engine. Configure moves the chat only when the saved engine
-   * changes, and a failed move is not retried, so a chat left on another engine is moved here.
-   */
   const alignChatEngine = (mateId: ProjectId) =>
     Effect.gen(function* () {
       const config = yield* configOption(mateId);
@@ -1115,8 +1080,6 @@ const make = Effect.gen(function* () {
         yield* projectAgent
           .configure(
             {
-              // What changed is part of the key: two edits made on one revision are two
-              // requests (the second fails on the revision), not one replayed receipt.
               requestId: `mates-update:${input.id}:${config.value.revision}:${stableGatewayDigest(
                 {
                   name: input.name,
@@ -1141,7 +1104,6 @@ const make = Effect.gen(function* () {
               coordinatorColor: mascot.color,
             },
             USER,
-            // A pick in the mate's chat applies at its next turn; it does not spend one now.
             { rebindOnNextTurn: true },
           )
           .pipe(Effect.mapError(toServiceError("Could not update the mate.", "invalid")));
@@ -1194,8 +1156,6 @@ const make = Effect.gen(function* () {
       if (!profile) return;
       if (profile.kind === "main")
         return yield* Effect.fail(fail("SynMate cannot be removed.", "forbidden"));
-      // Its hand-offs end with it: what it handed on stops, and work handed to it fails back to
-      // the asker, who is told. Otherwise they stay open and hold their whole request's recap.
       const removing = yield* loadMate(input.id);
       const name = removing?.name ?? "The mate";
       yield* settleLock.withPermits(1)(
@@ -1235,8 +1195,6 @@ const make = Effect.gen(function* () {
         .deleteProfile(input.id)
         .pipe(Effect.mapError(toServiceError("Could not remove the mate.")));
       knownHasProfiles = null;
-      // Its chat's reactions and read mark go with it; failing to drop them only leaves rows
-      // no mate refers to, which the snapshot already skips.
       if (removedThreadId) {
         declinedTurns.delete(removedThreadId);
         yield* repository
@@ -1245,7 +1203,6 @@ const make = Effect.gen(function* () {
       }
       yield* repository.deleteReadMark(input.id).pipe(Effect.catch(() => Effect.void));
       yield* repository.deleteMemoryCaptureCursor(input.id).pipe(Effect.catch(() => Effect.void));
-      // Its rules go with it, so they can never approve anything again.
       yield* repository.deleteRulesForMate(input.id).pipe(Effect.catch(() => Effect.void));
       forgetRuleRequestsOf(input.id);
       lastPublishedStatus.delete(input.id);
@@ -1396,7 +1353,6 @@ const make = Effect.gen(function* () {
           ],
         };
       }
-      // A Hub wake while this mate works on a delegation keeps that delegation's provenance.
       if (message?.dispatchOrigin === "automation") {
         const candidates = (yield* activeDelegationsOrEmpty()).filter(
           (record) => record.toMateId === mate.id && record.settledAt === null,
@@ -1433,11 +1389,7 @@ const make = Effect.gen(function* () {
       return base;
     });
 
-  /**
-   * The mate whose chat is `threadId`; null for every other thread. This runs for every turn of
-   * every chat, so the cheap mate lookup comes first and only a mate's own chat reaches the Alto
-   * check, which fails with `subscription-required` when the host requires Alto and lacks it.
-   */
+  /** Runs on every turn: do the cheap mate lookup first so only a mate's own chat reaches the Alto check */
   const mateForThread = (threadId: ThreadId) =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return null;
@@ -1460,8 +1412,6 @@ const make = Effect.gen(function* () {
         .getByTurnId({ threadId: input.threadId, turnId: TurnId.makeUnsafe(input.turnId) })
         .pipe(Effect.orElseSucceed(() => Option.none()));
       if (Option.isNone(turn)) return yield* callerFromMessage(mate, input.turnId, null);
-      // The user wrote into a turn Synara started (a check-in, a report, a recap): from then on
-      // the turn acts for what the user wrote, not for the message that started it.
       const messages = yield* threadMessages(input.threadId);
       const pending = messages.find((message) => message.id === turn.value.pendingMessageId);
       const steered =
@@ -1615,14 +1565,11 @@ const make = Effect.gen(function* () {
 
   const formatContextForTurn: MateServiceShape["formatContextForTurn"] = (input) =>
     Effect.gen(function* () {
-      // A locked mate gets no SynMate context; its tools answer why.
       const mate = yield* mateForThread(input.threadId).pipe(Effect.orElseSucceed(() => null));
       if (!mate) return "";
       const caller = yield* callerFromMessage(mate, null, input.messageId);
       const mates = yield* listMates();
       const settings = yield* getSettings();
-      // Never bind a long-lived provider session to a project. A turn gets the current
-      // absolute root only for an unambiguous linked project and keeps its native approvals.
       const linked = yield* projectAgentRepository
         .listLinkedProjectIds(mate.id)
         .pipe(Effect.orElseSucceed(() => [] as ProjectId[]));
@@ -1697,18 +1644,9 @@ const make = Effect.gen(function* () {
 
   const roster: MateServiceShape["roster"] = () => requireEnabled.pipe(Effect.andThen(listMates()));
 
-  /**
-   * Delegations whose first turn start is being dispatched right now. Saved as `sent` with no
-   * start until the dispatch lands, they look like an abandoned delivery; this tells them apart.
-   * In memory on purpose: after a restart nothing is mid-dispatch.
-   */
+  /** In memory on purpose: after a restart nothing is mid-dispatch. */
   const delivering = new Set<string>();
 
-  /**
-   * A delivery that failed and can no longer be retried: saved but never started, not being
-   * dispatched, and its asker is no longer in the turn that could ask again (with no known turn,
-   * no longer in any turn).
-   */
   const isAbandonedDelivery = (
     record: MateDelegationRecord,
     requesterShell: OrchestrationThreadShell | null,
@@ -1764,10 +1702,6 @@ const make = Effect.gen(function* () {
       return next;
     });
 
-  /**
-   * The mate a hand-off goes to: the named one, else the owner of `projectId` (and `paths`) by
-   * the fixed rules; no owner or a tie goes to SynMate, which routes it on.
-   */
   const resolveDelegationTarget = (input: Parameters<MateServiceShape["delegate"]>[0]) =>
     Effect.gen(function* () {
       if (input.targetMateId !== null) {
@@ -1876,11 +1810,6 @@ const make = Effect.gen(function* () {
         },
         24,
       )}`;
-      /**
-       * Tells both mates and starts the target's turn on the brief, or asks the user first. Every
-       * step has a fixed id, so a retry repeats only what did not happen: a delegation whose first
-       * delivery failed after it was saved is delivered when the mate asks again.
-       */
       const deliver = (record: MateDelegationRecord) =>
         Effect.gen(function* () {
           yield* noteHandoff(record, caller.mate, target);
@@ -1923,8 +1852,6 @@ const make = Effect.gen(function* () {
           fail(`At most ${MATE_DELEGATIONS_PER_TURN} delegations per turn.`, "limit"),
         );
       }
-      // A hand-off from a wake or report turn is a step the mate takes on its own: capped per
-      // request like the tasks it starts.
       const selfStartRefused = yield* selfStartRefusal({
         callerThreadId: caller.mate.threadId,
         callerTurnId: caller.turnId,
@@ -1949,7 +1876,6 @@ const make = Effect.gen(function* () {
         toMateId: target.id,
         toThreadId: target.threadId,
         messageId: `${MATE_DELEGATION_MESSAGE_PREFIX}${id}`,
-        // The brief names the project and branch the asker picked, so the target works there.
         brief: briefWithPlacement(
           input.brief.trim(),
           {
@@ -2010,10 +1936,8 @@ const make = Effect.gen(function* () {
       return reply ? reply.text.trim().slice(0, 1_200) : null;
     });
 
-  /** Why Synara did not push a finished task or open its pull request, per task thread. */
   const shipNotes = new Map<string, string>();
 
-  /** An open PR's checks from GitHub (the PR service caches them); null when unknown. */
   const checksFor = (
     shell: OrchestrationThreadShell | null,
     timeoutMs: number = OBSERVED_CHECKS_TIMEOUT_MS,
@@ -2048,10 +1972,6 @@ const make = Effect.gen(function* () {
   const ownSourceOf = (mate: Mate, item: HubWorkRecord) =>
     item.sourceMessages.find((source) => source.threadId === mate.threadId) ?? null;
 
-  /**
-   * Whether a turn of a mate's chat was started by the mate's own machinery (a Hub wake, a watch,
-   * a report) rather than by the user or a delegation, which carry the user's authorization.
-   */
   const isSelfStartedTurn = (
     pendingMessageId: string | null,
     messagesById: ReadonlyMap<string, OrchestrationMessage>,
@@ -2063,10 +1983,6 @@ const make = Effect.gen(function* () {
     return message !== undefined && !isHumanMessage(message);
   };
 
-  /**
-   * Distinct self-started turns of the mate that started a task or handed work off for any of
-   * `sourceMessageIds` (the caller's own turn left out, so a replay or a batch counts once).
-   */
   const selfStepsTaken = (input: {
     readonly mate: Mate;
     readonly sourceMessageIds: ReadonlySet<string>;
@@ -2116,11 +2032,6 @@ const make = Effect.gen(function* () {
       return taken;
     });
 
-  /**
-   * Refusal text when a self-started turn of a mate's chat would start one step too many for the
-   * user's request (HoloBot's roll-up cap); null when the step may start. A user's or a
-   * delegation's own turn is never capped.
-   */
   const selfStartRefusal: MateServiceShape["selfStartRefusal"] = (input) =>
     Effect.gen(function* () {
       if (input.callerTurnId === null || input.sourceMessageIds.length === 0) return null;
@@ -2147,15 +2058,7 @@ const make = Effect.gen(function* () {
       return `You already started ${MATE_SELF_STEPS_PER_REQUEST} steps on your own for this request. Tell the user what is done and what is left, and ask before starting more.`;
     }).pipe(Effect.orElseSucceed(() => null));
 
-  /**
-   * What `userStoppedTurns` found per interrupted turn (`threadId` NUL `turnId`): when the user
-   * pressed Stop, or null when they did not, for the run that ended at `endedAt`. A user's Stop is
-   * projected before the turn it interrupts ends, so the answer holds for as long as the turn
-   * stays ended at that time. Live reconciliation can reopen an interrupted turn, and the user
-   * can then stop it: it ends again at a later time, and that run is read afresh. Remembering it
-   * keeps every sweep and every turn's context from reloading the whole thread for a turn
-   * already looked at. Bounded; a restart reads each turn once more.
-   */
+  /** Remembered per interrupted turn; a Stop is projected before the turn ends, so the answer holds until it ends again later. */
   const settledTurnStops = new Map<string, { endedAt: string; stoppedAt: string | null }>();
   const rememberSettledTurnStop = (key: string, endedAt: string, stoppedAt: string | null) => {
     settledTurnStops.delete(key);
@@ -2166,13 +2069,6 @@ const make = Effect.gen(function* () {
     }
   };
 
-  /**
-   * When the user pressed Stop on each of `turns` (turn id to the time it ended) in `threadId`,
-   * from the thread's projected activities (so it holds after a restart or a replay). Only for
-   * turns that ended interrupted: a turn that ended on its own needs no look, and the answer for
-   * one that was interrupted is remembered for that ending, so its thread is read once. A turn
-   * with no recorded end is read every time.
-   */
   const userStoppedTurns = (threadId: ThreadId, turns: ReadonlyMap<string, string | null>) =>
     Effect.gen(function* () {
       const stopped = new Map<string, string>();
@@ -2188,7 +2084,6 @@ const make = Effect.gen(function* () {
         if (known.stoppedAt !== null) stopped.set(turnId, known.stoppedAt);
       }
       if (unread.size === 0) return stopped;
-      // A failed or empty read remembers nothing: the next call looks again.
       const detail = yield* snapshotQuery
         .getThreadDetailById(threadId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -2210,12 +2105,7 @@ const make = Effect.gen(function* () {
       return stopped;
     });
 
-  /**
-   * Saves that the user stopped a task at `at` (its `recapSettledAt`), the way Stop all marks a
-   * delegation's report as given: its mate never recaps the run that was going then. Leaves
-   * `updatedAt` alone (the recap's age and the merge card read it); a Hub update that lands in
-   * between is re-read and the mark applied over it. Never moves a later mark back.
-   */
+  /** Leaves updatedAt alone because the recap's age and the merge card read it. */
   const settleOwnRecap = (itemId: string, at: string) =>
     Effect.gen(function* () {
       for (let tries = 0; tries < 3; tries += 1) {
@@ -2242,12 +2132,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /**
-   * The mate's own tasks whose latest run the user stopped, so they are never recapped as
-   * finished. Stop and Stop all mark them (`recapSettledAt`), which holds until the worker starts
-   * another run. A Stop pressed in the task's own chat is found on its worker's last turn and
-   * marked the same way, so later sweeps need not look again.
-   */
   const stoppedOwnItems = (
     items: readonly HubWorkRecord[],
     workers: ReadonlyMap<ThreadId, OrchestrationThreadShell>,
@@ -2296,8 +2180,6 @@ const make = Effect.gen(function* () {
           .map(groupKey),
       );
       if (recentGroups.size === 0) return null;
-      // A recent completion can still belong to a group with older siblings. Keep their turn
-      // identities in the recap ID for as long as that group remains eligible.
       const recapItems = items.filter(
         (item) => item.state !== "cancelled" && recentGroups.has(groupKey(item)),
       );
@@ -2394,10 +2276,6 @@ const make = Effect.gen(function* () {
       return { groups, items, turns, messagesById };
     });
 
-  /**
-   * The mate's own task groups it has not spoken about, with the note each gets in the mate's
-   * context. Groups the user declined (stopped their recap turn) are left out: nothing is owed.
-   */
   const ownTaskRecaps = (
     mate: Mate,
     nowMs: number,
@@ -2443,7 +2321,6 @@ const make = Effect.gen(function* () {
           const checks = yield* checksFor(shell, options?.checksTimeoutMs);
           ended.push({
             title: item.title,
-            // An idle worker finished its turn; the Hub has not marked it accepted yet.
             state: item.state === "idle" ? "finished" : item.state,
             resultSummary: yield* taskOutcome(item),
             threadId: item.workerThreadId,
@@ -2576,11 +2453,6 @@ const make = Effect.gen(function* () {
       );
     }).pipe(Effect.catch(() => Effect.void));
 
-  /**
-   * Both recap turns ran and the mate still said nothing the user can see: Synara writes the
-   * message in the mate's chat itself, from what it observed (HoloBot's engine message). Its id
-   * is fixed per set of ended tasks, so it is written once; once written, the set counts as spoken.
-   */
   const writeOwnTaskFallback = (
     mate: Mate,
     entry: {
@@ -2606,16 +2478,9 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Task threads Synara already checked and asked about (once per task). */
   const shipTried = new Set<string>();
-  /** Merge cards already posted (or found posted), so a sweep reads each thread once. */
   const mergeCardsPosted = new Set<string>();
 
-  /**
-   * Whether a finished task's worktree may be pushed and get its pull request now, as git and
-   * the GitHub CLI report it, and why not. Why not, when the mate should know, lands in its
-   * observed facts. Never fails: a worktree git cannot read is a reason, not an error.
-   */
   const shipGitReadiness = (
     mate: Mate,
     shell: OrchestrationThreadShell,
@@ -2685,11 +2550,6 @@ const make = Effect.gen(function* () {
   const shipGitReady = (mate: Mate, shell: OrchestrationThreadShell) =>
     shipGitReadiness(mate, shell).pipe(Effect.map((readiness) => readiness.ready));
 
-  /**
-   * Pushes a finished task's branch and opens its pull request with the existing Git action,
-   * linked to the task's thread. Runs only on Yes on the task's ship card. Returns the pull
-   * request it opened; null when it did not, with why in the task's observed facts.
-   */
   const shipTask = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
     Effect.gen(function* () {
       if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return null;
@@ -2761,7 +2621,6 @@ const make = Effect.gen(function* () {
       lastTurnCompleted: shell.latestTurn?.state === "completed",
     });
 
-  // Automatic sweeps and explicit requests share the same durable question, even on a retry.
   const shipCardLock = yield* Semaphore.make(1);
   const postShipCard = (
     mate: Mate,
@@ -2968,7 +2827,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Yes on a merge card: the merge proof's rule when it is on, else the card's own guard. */
   const mergeFromCard = (pr: MateCardPullRequest) =>
     Effect.gen(function* () {
       const refused = (message: string): MateCardOutcome => ({
@@ -3013,11 +2871,6 @@ const make = Effect.gen(function* () {
       } satisfies MateCardOutcome;
     });
 
-  /**
-   * HoloBot's "task finished" message: when a mate's own tasks ended and the Hub's wake let it
-   * stay silent (or no wake ran), start one recap turn, at most twice per set of ended tasks.
-   * Run by the reactor's sweep; one turn per mate per sweep, never over a running turn.
-   */
   const captureMemory: MateServiceShape["captureMemory"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled() || Option.isNone(textGeneration)) return;
@@ -3121,8 +2974,6 @@ const make = Effect.gen(function* () {
           const shell = yield* workerShell(item);
           tasks.push({
             title: item.title,
-            // An idle worker finished its turn; the Hub has not marked it accepted yet. One the
-            // user stopped did not finish.
             state:
               item.state !== "completed" && isStoppedRun(item, shell?.latestTurn)
                 ? "stopped by the user"
@@ -3163,13 +3014,10 @@ const make = Effect.gen(function* () {
       );
       const shell = yield* snapshotQuery.getThreadShellById(requester.fromThreadId);
       if (Option.isNone(shell)) {
-        // A deleted thread can receive neither a card nor a turn.
         yield* settleLock.withPermits(1)(acknowledge);
         return;
       }
       const fromMate = yield* loadMate(requester.fromMateId);
-      // A paused requester keeps the report owed: its recap turn is the only place the result
-      // shows, so the report is delivered once it resumes (the sweep retries until then).
       if (fromMate?.status === "paused") return;
       const posted = yield* settleLock.withPermits(1)(
         Effect.gen(function* () {
@@ -3194,7 +3042,6 @@ const make = Effect.gen(function* () {
               owed.length === 1 ? "Delegated work finished" : `${owed.length} delegations finished`,
             payload: notice,
           });
-          // A removed requester keeps the card without starting a turn.
           if (!fromMate) {
             yield* acknowledge;
             return [];
@@ -3207,11 +3054,9 @@ const make = Effect.gen(function* () {
       const expiredMessageId = yield* awaitPendingTurnStartCleared(requester.fromThreadId);
       yield* settleLock.withPermits(1)(
         Effect.gen(function* () {
-          // Stop can suppress reports while preparation or the pending-turn wait runs.
           const owed = yield* owedRecords;
           if (owed.length === 0) return;
           const pending = yield* readPendingTurnStart(requester.fromThreadId);
-          // Another sweep may have taken the slot after our wait. Leave the report owed.
           if (Option.isSome(pending) && pending.value.messageId !== expiredMessageId) return;
           const ids = new Set(owed.map((record) => record.id));
           yield* dispatchTurn({
@@ -3224,7 +3069,6 @@ const make = Effect.gen(function* () {
         }),
       );
     }).pipe(
-      // Accepted commands are idempotent. Until acknowledgement, the next sweep can retry.
       Effect.catch((error) =>
         Effect.logWarning("Mates could not deliver a delegation report", { error: error.message }),
       ),
@@ -3267,8 +3111,6 @@ const make = Effect.gen(function* () {
             const createdMs = Date.parse(message.createdAt) || 0;
             if (createdMs < recordStartMs) return false;
             if (activeOnTarget.length === 0) return true;
-            // When multiple delegations run on the same mate, don't claim a wake that names
-            // another delegation's task or arrives while only another delegation owns tasks.
             const namesOtherTask = otherDelegationItems.some(
               (item) => message.text.includes(item.id) || message.text.includes(item.title),
             );
@@ -3278,7 +3120,6 @@ const make = Effect.gen(function* () {
           })
           .map((message) => message.id as string),
       );
-      // Work the target handed on counts as part of this delegation until it is reported back.
       const onward = yield* onwardDelegationsOf(record);
       const result = evaluateDelegationSettlement({
         messageId: record.messageId,
@@ -3325,8 +3166,6 @@ const make = Effect.gen(function* () {
       if (record.state === "awaiting-start" || MATE_DELEGATION_TERMINAL_STATES.has(record.state))
         return record;
       if (isAbandonedDelivery(record, yield* requesterShellOf(record))) {
-        // The asker saw the delivery fail in its turn, so this is not reported again; settling it
-        // stops the sweep re-reading it and the UI showing it as sent.
         const at = isoNow();
         const failed: MateDelegationRecord = {
           ...record,
@@ -3393,13 +3232,7 @@ const make = Effect.gen(function* () {
       return next;
     });
 
-  /**
-   * The settle sweep. It runs every 10 s and on every thread event, so it costs nothing when no
-   * delegation concerns it: the Alto check comes only after that, and outside `settleLock`, so a
-   * slow Account API never holds up Stop or a cancel waiting on the lock. Settling is bookkeeping
-   * and runs without Alto, so work that was running when Alto lapsed still shows how it ended;
-   * delivering a report wakes the asker, which is new work, so only that waits for Alto.
-   */
+  /** Alto check comes after the relevance check and outside settleLock so a slow Account API never blocks Stop or cancel. */
   const evaluateDelegations: MateServiceShape["evaluateDelegations"] = (reason) =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return;
@@ -3454,12 +3287,8 @@ const make = Effect.gen(function* () {
               const requesterShell = yield* requesterShellOf(records[0]!);
               const allSettled = fresh.every(
                 (sibling) =>
-                  sibling.settledAt !== null ||
-                  // An abandoned delivery (settled on its own sweep) can never be retried; it
-                  // must not hold completed siblings back from their recap.
-                  isAbandonedDelivery(sibling, requesterShell),
+                  sibling.settledAt !== null || isAbandonedDelivery(sibling, requesterShell),
               );
-              // One recap per request; a failure is reported at once instead of waiting.
               const now = allSettled
                 ? records
                 : records.filter((record) => record.state === "failed");
@@ -3481,12 +3310,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /**
-   * Ends an open delegation: stops the target's turns for it and its tasks, then records the
-   * end. `cancelled` is the user's Stop (nothing is reported, nobody is woken); `failed` is
-   * reported to the asker like any failure. Callers hold `settleLock`, so a settle sweep that
-   * read the record earlier cannot write it back over the end.
-   */
   const endDelegation = (
     record: MateDelegationRecord,
     end:
@@ -3507,7 +3330,6 @@ const make = Effect.gen(function* () {
                 : yield* assessDelegation(record, Date.now());
             const assessedTurnIds = assessed?.result.turnIds ?? [];
             const active = assessed?.shell.session?.activeTurnId ?? null;
-            // Keep the interrupt bound to this hand-off even if another turn starts next.
             const activeTurnId =
               active !== null && assessedTurnIds.includes(active) ? active : null;
             if (record.state !== "awaiting-start") {
@@ -3529,11 +3351,9 @@ const make = Effect.gen(function* () {
             const next: MateDelegationRecord = {
               ...record,
               state: end.state,
-              // The sweep fills task ids late. Collect work started since its last pass.
               taskIds: [...new Set([...record.taskIds, ...(assessed?.result.itemIds ?? [])])],
               resultSummary: end.state === "failed" ? end.resultSummary : record.resultSummary,
               settledAt: now,
-              // User Stop never reports back or wakes the asker.
               reportedAt: end.state === "cancelled" ? now : null,
               updatedAt: now,
             };
@@ -3572,9 +3392,6 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      // Cancelling an intermediate delegation also cancels open child delegations it handed on,
-      // so downstream mates stop and cannot wake the cancelled mate later. `visited` collects every
-      // delegation ended this way.
       if (end.state === "cancelled" && options.cascade) {
         const onward = yield* onwardDelegationsOf(record);
         for (const child of onward) {
@@ -3585,9 +3402,7 @@ const make = Effect.gen(function* () {
           ) {
             continue;
           }
-          // A child names the turn that handed it on. Only one that does not falls back to its
-          // place in the chain: the same root, exactly one hop further. A deeper child of the
-          // same root came from another branch that passed through this mate.
+          // A child without fromTurnId falls back to chain position (same root, one hop deeper); deeper ones came from another branch.
           const belongsToChain =
             child.fromTurnId !== null
               ? assessedTurnIds.includes(child.fromTurnId)
@@ -3697,10 +3512,6 @@ const make = Effect.gen(function* () {
 
   const mergingCards = new Set<string>();
 
-  /**
-   * Yes on a ship card: checks the task again as it stands now, pushes its branch, opens its
-   * pull request and asks to merge it. Fails (leaving the card open) when it cannot.
-   */
   const shipFromCard = (mateId: ProjectId, task: MateCardTask) =>
     Effect.gen(function* () {
       const mate = yield* requireMate(mateId);
@@ -3741,8 +3552,6 @@ const make = Effect.gen(function* () {
 
   const cardAction: MateServiceShape["cardAction"] = (input) =>
     Effect.gen(function* () {
-      // "Not now" starts nothing, so it needs no entitlement; every other answer starts or
-      // accepts work. Refuse those before reading the card at all.
       const dismissing = DISMISS_OPTION_IDS.has(input.optionId);
       yield* dismissing ? requireAvailable : requireEnabled;
       const { card, resolved } = yield* findCard(input.threadId, input.cardId);
@@ -3750,7 +3559,6 @@ const make = Effect.gen(function* () {
       const option = card.options.find((entry) => entry.id === input.optionId);
       if (!option) return yield* Effect.fail(fail("Unknown answer.", "invalid"));
       if (dismissing && option.tone !== "dismiss") yield* requireEnabled;
-      // A Yes still pushing or merging: no other answer (another window's Not now) may land first.
       if (mergingCards.has(card.id)) {
         return yield* Effect.fail(fail("This card is being answered.", "conflict"));
       }
@@ -3791,7 +3599,6 @@ const make = Effect.gen(function* () {
             yield* git
               .initRepo({ cwd: card.projectPath })
               .pipe(Effect.mapError(toServiceError("Could not create the repository.")));
-            // An empty first commit gives worktrees a base without adding any file (secrets stay untracked).
             yield* git
               .execute({
                 operation: "mates.initialCommit",
@@ -3816,9 +3623,7 @@ const make = Effect.gen(function* () {
             shipNotes.set(card.task.threadId, "the user chose not to push it yet");
             break;
           }
-          // One push per card: held until the answer is recorded below.
           mergingCards.add(card.id);
-          // A failed push leaves the card open, so the user can fix the cause and answer again.
           yield* shipFromCard(card.mateId, card.task).pipe(
             Effect.onError(() => Effect.sync(() => mergingCards.delete(card.id))),
           );
@@ -3826,9 +3631,7 @@ const make = Effect.gen(function* () {
         }
         case "merge-pr": {
           if (option.id !== MERGE_CARD_OPTION_ID || !card.pullRequest) break;
-          // One merge per card: a second Yes while the first runs is refused above.
           mergingCards.add(card.id);
-          // Held until the answer is recorded below; a failed merge frees the card at once.
           outcome = yield* mergeFromCard(card.pullRequest).pipe(
             Effect.onError(() => Effect.sync(() => mergingCards.delete(card.id))),
           );
@@ -3889,12 +3692,6 @@ const make = Effect.gen(function* () {
       return { drafts: scan.drafts };
     });
 
-  /**
-   * Returns `baseId` while it is still open (preserving idempotency), or picks a fresh
-   * suffixed id when an earlier card with that id was already answered. With `freshAfter:
-   * "dismissed"` only a "Not now" frees a new card: an accepted card keeps its id, so asking
-   * again answers with the card that already did the work instead of a second one.
-   */
   const nextCardId = (
     threadId: ThreadId,
     baseId: string,
@@ -3914,7 +3711,6 @@ const make = Effect.gen(function* () {
           const candidate = attempt === 1 ? baseId : `${baseId}:${attempt}`;
           const answer = answers.get(candidate);
           if (!answer) return candidate;
-          // Replaying the same turn must never undo a dismissal. Only a later human request can.
           if (requestedAt && !(Date.parse(requestedAt) > Date.parse(answer.resolvedAt ?? ""))) {
             return candidate;
           }
@@ -3972,8 +3768,6 @@ const make = Effect.gen(function* () {
       const existing = (yield* listMates()).find(
         (mate) => mate.name.trim().toLowerCase() === draftName,
       );
-      // A proposal the user accepted stays answered only while its mate exists: once that mate
-      // is removed, the same draft is a new question and gets a fresh card to answer.
       const cardId = yield* nextCardId(
         input.caller.mate.threadId,
         `mates:card:propose:${stableGatewayDigest({ mate: input.caller.mate.id, draft: input.draft }, 20)}`,
@@ -4087,7 +3881,6 @@ const make = Effect.gen(function* () {
       const project = yield* snapshotQuery.getProjectShellById(projectId);
       if (Option.isNone(project) || !isOrdinary(project.value)) return;
       const profiles = yield* repository.listProfiles();
-      // Without mates there is nothing to link or suggest: skip the Alto check entirely.
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       for (const profile of profiles) {
         if (profile.scope.projects === "all")
@@ -4111,7 +3904,6 @@ const make = Effect.gen(function* () {
       if (!settings.controlWithoutAsking) return null;
       const shell = yield* threadShellOption(input.callerThreadId);
       if (Option.isNone(shell)) return null;
-      // Never let a mate in approval-required mode silently control a full-access target thread.
       const targetShell = yield* threadShellOption(input.targetThreadId);
       if (
         Option.isSome(targetShell) &&
@@ -4138,7 +3930,6 @@ const make = Effect.gen(function* () {
       const profile = yield* repository.getProfile(config.value.projectId);
       if (!profile) return;
       if (!(yield* hasMatesAccess)) return;
-      // A mate steering its own task needs no label; the task card already says whose it is.
       const owned = yield* hubWorkRepository.findByWorker(input.targetThreadId);
       if (owned?.projectId === profile.projectId) return;
       const mateName = config.value.coordinatorName;
@@ -4217,15 +4008,12 @@ const make = Effect.gen(function* () {
         const item = yield* hubWorkRepository
           .get(onlyTaskId)
           .pipe(Effect.mapError(toServiceError("Could not load the task.")));
-        // A task this host doesn't have (or another mate's) is refused, not reported as stopped.
         if (!item || (only !== null && item.projectId !== only)) {
           return yield* Effect.fail(fail("That task was not found.", "not-found"));
         }
-        // A task that already ended needs no stop, and nothing is reported as stopped.
         if (item.workerThreadId && INTERRUPTIBLE_ITEM_STATES.has(item.state)) {
           yield* interruptThread(item.workerThreadId, "stop-all");
           interruptedSet.add(item.workerThreadId);
-          // The user stopped it: it did not finish, so its mate never recaps this run.
           yield* settleOwnRecap(item.id, isoNow());
         } else if (item.state === "queued") {
           yield* hubWork
@@ -4233,8 +4021,6 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(toServiceError("Could not cancel the task.", "conflict")));
           cancelledTaskIds.push(item.id);
         } else if (INTERRUPTIBLE_ITEM_STATES.has(item.state)) {
-          // Its worker is still being created: there is nothing to interrupt yet, and the
-          // creation cannot be called back halfway. Say so instead of reporting a Stop.
           return yield* Effect.fail(
             fail(
               "This task is still starting. Stop it again once its chat has opened.",
@@ -4264,7 +4050,6 @@ const make = Effect.gen(function* () {
                 .getDelegation(record.id)
                 .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
               if (!latest) return;
-              // A sweep may have settled this hand-off since the initial read.
               if (latest.settledAt !== null) {
                 if (latest.reportedAt === null) {
                   const now = isoNow();
@@ -4302,7 +4087,6 @@ const make = Effect.gen(function* () {
                 Effect.orElseSucceed(() => false),
               );
               interruptedSet.add(item.workerThreadId);
-              // The user stopped it: it did not finish, so its mate never recaps this run.
               if (interrupted) yield* settleOwnRecap(item.id, isoNow());
             }
           } else if (item.state === "queued") {
@@ -4312,8 +4096,6 @@ const make = Effect.gen(function* () {
             );
           }
         }
-        // Like the delegation reports above: tasks that ended but were not recapped yet stay
-        // unmentioned, so the next sweep cannot start a recap turn right after the Stop.
         const settledAt = isoNow();
         const own = yield* evaluateOwnRecapGroups(mate, Date.now()).pipe(
           Effect.orElseSucceed(() => null),
@@ -4330,7 +4112,6 @@ const make = Effect.gen(function* () {
       };
     });
 
-  /** The mate whose chat is `threadId`, without the entitlement check of `mateForThread`. */
   const requireMateThread = (threadId: ThreadId) =>
     Effect.gen(function* () {
       const config = yield* projectAgentRepository
@@ -4357,8 +4138,6 @@ const make = Effect.gen(function* () {
         return yield* Effect.fail(fail("This message has as many reactions as it can.", "limit"));
       }
       if (change.kind === "add") {
-        // Only a message the chat really has takes a new reaction; taking one back never
-        // needs the message, so a reaction outlives a message that disappears.
         const messages = yield* threadMessages(input.threadId);
         if (!messages.some((message) => message.id === input.messageId)) {
           return yield* Effect.fail(fail("That message was not found.", "not-found"));
@@ -4431,11 +4210,6 @@ const make = Effect.gen(function* () {
     toServiceError,
   });
 
-  /**
-   * The live SynMate stream. On a host that requires Alto it ends with `subscription-required`
-   * as soon as access is gone: on sign-out or account deletion, when any billing read or check
-   * finds no grant, and at the latest on its own periodic re-check.
-   */
   const streamEvents: MateServiceShape["streamEvents"] = () =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -4446,8 +4220,6 @@ const make = Effect.gen(function* () {
             Effect.fail(new MateServiceError(altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE))),
           );
         if (requiresServerAlto()) {
-          // Listen before the admission check, so a sign-out during it is not missed. The
-          // host's one re-check loop below reaches this stream through the same set.
           const unsubscribe = onServerAltoAccessRevoked(revoke);
           openStreamRevokers.add(revoke);
           yield* Effect.addFinalizer(() =>
@@ -4459,7 +4231,6 @@ const make = Effect.gen(function* () {
         }
         yield* requireEnabled;
         const liveQueue = yield* Queue.bounded<MateStreamEvent, Cause.Done>(256);
-        // Stream.fromPubSub does not deliver under this runtime; subscribe in the stream's scope.
         const subscription = yield* PubSub.subscribe(events);
         yield* Stream.fromSubscription(subscription).pipe(
           Stream.runIntoQueue(liveQueue),
@@ -4473,8 +4244,6 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // One Alto re-check for the whole host while any SynMate stream is open, however many there
-  // are: a lapse found here ends them all.
   if (isServerMatesEnabled()) {
     yield* Effect.gen(function* () {
       for (;;) {
@@ -4552,7 +4321,6 @@ const make = Effect.gen(function* () {
         Effect.flatMap((config) =>
           Option.isSome(config) ? refreshMateStatus(config.value.projectId) : Effect.void,
         ),
-        // Check at session settlement so a fast follow-up need not wait for the next sweep.
         Effect.andThen(() =>
           declinedTurns.has(threadId)
             ? mateForThread(threadId).pipe(

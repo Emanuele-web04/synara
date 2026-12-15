@@ -12,9 +12,7 @@ type Row = Record<string, unknown>;
 interface CodexProjectImportInput {
   homePath?: string;
   env?: NodeJS.ProcessEnv;
-  /** Read only these threads (projects are still read whole). */
   threadIds?: ReadonlyArray<string>;
-  /** Read only the newest threads; a larger store sets `truncated`. */
   limit?: number;
 }
 
@@ -317,7 +315,6 @@ export async function discoverCodexProjects(
     const sqliteHome = await realpathIfPresent(env.CODEX_SQLITE_HOME?.trim() || sourceHome);
     const dbPath = await findStateDatabase(sqliteHome);
     if (dbPath) database = await openDatabase(dbPath);
-    // A read transaction keeps projects, assignments, and thread metadata on one SQLite snapshot.
     database?.exec("BEGIN");
     const tables = new Set(
       database

@@ -3,12 +3,6 @@ import { parse as parseSelector, type Selector } from "css-what";
 import postcss, { type AtRule, type ChildNode, type Declaration, type Rule } from "postcss";
 import type { DesignLayerTree } from "@synara/contracts";
 
-/**
- * Storage keeps one inline style per element. Agent stylesheets are resolved
- * once, on import, into those inline declarations. Rules that only make sense in a live
- * browser (hover, focus, pseudo-elements, unknown media) are dropped and reported back.
- */
-
 type ElementNode = {
   kind: "element";
   tag: string;
@@ -206,7 +200,6 @@ export function parseDeclarations(source: string): Declaration[] {
   return rule.nodes.filter((node): node is Declaration => node.type === "decl");
 }
 
-/** Values are kept faithful except where a host-rendered frame would reach outside itself. */
 export function sanitizeDeclarationValue(
   property: string,
   value: string,
@@ -276,10 +269,6 @@ export function inlineDesignStyles(input: {
   css: string;
   width: number;
   height: number;
-  /**
-   * The tag the HTML used for layers stored under a neutral tag (`time` stored as `span`):
-   * selectors match that tag, as they would in the HTML the design was written in.
-   */
   sourceTags?: ReadonlyMap<string, string>;
 }): InlinedDesign {
   const dropped: string[] = [];
@@ -436,7 +425,6 @@ export function inlineDesignStyles(input: {
       ...fromRules.filter((item) => item.important),
       ...own.filter((item) => item.important),
     ];
-    // Later declarations of the same property win; keep only the effective one.
     const last = new Map<string, CascadedDeclaration>();
     for (const item of ordered) {
       const key = item.property.startsWith("--") ? item.property : item.property.toLowerCase();

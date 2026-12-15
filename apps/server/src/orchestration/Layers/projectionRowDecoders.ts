@@ -46,7 +46,6 @@ const decodeGoalAchievementsJson = Schema.decodeUnknownOption(
   projectionThreadJsonFields.goalAchievements,
 );
 
-// Sentinel distinct from `null` so nullable fields can return `null` without ambiguity.
 export const FAST_DECODE_FALLBACK = Symbol("FAST_DECODE_FALLBACK");
 type FastResult<T> = T | typeof FAST_DECODE_FALLBACK;
 
@@ -90,9 +89,6 @@ function asNullableJson<T>(
   return Option.isSome(decoded) ? decoded.value : FAST_DECODE_FALLBACK;
 }
 
-// Decodes the shared shell columns of a projection_threads row without invoking
-// Effect Schema's AST interpreter on the ~40 mostly-null scalar columns. Returns
-// FAST_DECODE_FALLBACK on any anomaly so the caller delegates to the full Schema.
 export function tryDecodeProjectionThreadShellRowFast(
   raw: unknown,
 ): FastResult<Record<string, unknown>> {
@@ -440,8 +436,6 @@ export function tryDecodeThreadLatestReplyRowFast(raw: unknown): FastResult<{
   };
 }
 
-// Decodes a SQLite result set using the fast path, falling back to Effect Schema
-// only for individual rows that fail fast validation so error messages stay identical.
 export function decodeRowsWithSchemaFallback<A>(
   rawRows: ReadonlyArray<unknown>,
   tryFast: (raw: unknown) => FastResult<unknown>,

@@ -37,33 +37,23 @@ import {
   sanitizeDeclarationValue,
 } from "./designCanvasInline";
 
-/**
- * A part of an inline SVG the import left out for safety: what it was (`<script>`, `onclick on
- * <path>`) and why. Agent imports list it under `dropped`; editor imports refuse instead.
- */
 export type RejectedSvgPart = (part: { what: string; reason: string }) => void;
 
 export const refuseSvgPart: RejectedSvgPart = ({ what, reason }) => {
   throw new Error(`Unsupported SVG: ${what} (${reason}).`);
 };
 
-/** Adds one line to an agent's `dropped` list: each line once, at most 100 lines. */
 export const reportTo =
   (dropped: string[]) =>
   (message: string): void => {
     if (!dropped.includes(message) && dropped.length < 100) dropped.push(message);
   };
 
-/** The agent rule: the part is left out and named under `dropped`, never stored. */
 export const reportSvgPart =
   (dropped: string[]): RejectedSvgPart =>
   ({ what, reason }) =>
     reportTo(dropped)(`Dropped ${what} in an SVG: ${reason}`);
 
-/**
- * HTML tags that are removed with everything inside them: they run, load or embed something,
- * or are document metadata or hidden fallback content that a static frame never shows.
- */
 const REMOVED_HTML_TAGS: Readonly<Record<string, string>> = (() => {
   const groups: Array<[reason: string, tags: string]> = [
     ["scripts never run on the canvas", "script noscript template"],
@@ -82,11 +72,6 @@ const REMOVED_HTML_TAGS: Readonly<Record<string, string>> = (() => {
   );
 })();
 
-/**
- * HTML tags Synara has no layer for that render inertly as a neutral tag, so their content is
- * kept: phrasing tags as `span`, lists as `ul`, raw-text blocks as `pre`, anything else
- * (forms, fieldsets, dialogs, custom elements) as `div`.
- */
 const MAPPED_HTML_TAGS: Readonly<Record<string, string>> = {
   ...Object.fromEntries(
     "abbr acronym bdi bdo big blink cite data del dfn font ins kbd nobr output picture q rp rt ruby samp slot strike time tt var"
@@ -100,10 +85,6 @@ const MAPPED_HTML_TAGS: Readonly<Record<string, string>> = {
   plaintext: "pre",
 };
 
-/**
- * The look of a mapped tag that its neutral tag lacks, as a stylesheet matched against the tag
- * the HTML used. It comes before the design's own rules, so anything the design says wins.
- */
 export const DESIGN_MAPPED_TAG_CSS = [
   "kbd,samp,tt{font-family:monospace}",
   "cite,dfn,var,address{font-style:italic}",
@@ -150,11 +131,6 @@ function isInlineLevel(tag: string, style: string): boolean {
 export type DesignImportAncestor = { tag: string; style: string };
 
 export type DesignImportOptions = {
-  /**
-   * Agent imports: one line per kind of change made to the HTML (tags rewritten or removed,
-   * attributes left out), for `dropped`. Editor imports pass nothing and take the same changes
-   * silently.
-   */
   note?: (message: string) => void;
   sourceTags?: Map<string, string>;
   ancestors?: readonly DesignImportAncestor[];
@@ -219,15 +195,9 @@ const SVG_ELEMENT_REASONS: Readonly<Record<string, string>> = {
   set: "frames are static",
   filter: "SVG filters are not supported; use the CSS filter property",
 };
-// Inert, and written by most SVG exporters: dropped without a report.
 const IGNORED_SVG_ATTRIBUTES = new Set(["version", "baseProfile", "focusable"]);
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
 const XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/";
-/**
- * Removes every DOCTYPE that has an internal subset (entity declarations), in one linear pass:
- * the HTML parser expands no custom entities, and the declarations are never kept. An
- * unterminated subset takes the rest of the source with it.
- */
 function stripDoctypeSubsets(source: string, found: () => void): string {
   const lower = source.toLowerCase();
   let result = "";
@@ -255,7 +225,6 @@ function stripDoctypeSubsets(source: string, found: () => void): string {
 
 type ParsedElement = DefaultTreeAdapterTypes.Element;
 
-/** parse5 nodes in an element's subtree, to refuse an oversized SVG before importing it. */
 function countSubtree(node: DefaultTreeAdapterTypes.ChildNode, limit: number): number {
   let count = 1;
   if ("childNodes" in node)
@@ -271,15 +240,6 @@ const styleOf = (node: DefaultTreeAdapterTypes.Element) =>
 
 type ChildKind = "blank" | "inline" | "block" | "none";
 
-/**
- * HTML is imported once. Identity belongs to the model, never to user-supplied attributes.
- * Inline SVG is kept to the subset in `@synara/shared/designCanvasSvg`; every part outside it
- * goes to `rejected` (strict by default) and is never stored. An HTML tag Synara has no layer
- * for is stored as a neutral tag with its content, unless it runs, loads or embeds something
- * (then it goes with its content); attributes a layer cannot keep are left out. Whitespace-only
- * text is a layer only where it can show: between inline content, inside inline text, and in
- * `pre` or preserved white space. `options.note` hears about every change but whitespace.
- */
 export function importDesignLayers(
   source: string,
   makeId = () => `layer_${randomUUID()}`,
@@ -296,7 +256,6 @@ export function importDesignLayers(
         [],
       )
     : null;
-  // The HTML parser expands no custom entities; the subset that declares them is not kept.
   const cleaned = stripDoctypeSubsets(source, () =>
     rejected({ what: "<!DOCTYPE>", reason: "XML entity declarations are not supported" }),
   );
@@ -309,14 +268,12 @@ export function importDesignLayers(
         `View exceeds its ${DESIGN_CANVAS_MAX_LAYERS.toLocaleString("en-US")}-layer limit.`,
       );
   };
-  /** The attributes an SVG element keeps; the rest are reported, never stored. */
   const svgAttributes = (node: ParsedElement) => {
     const kept: Record<string, string> = {};
     for (const attr of node.attrs) {
       const shown = attr.prefix ? `${attr.prefix}:${attr.name}` : attr.name;
       let name = attr.name;
       if (attr.namespace === XMLNS_NAMESPACE) {
-        // The standard declarations every SVG file carries; any other is a namespace trick.
         if (
           (shown === "xmlns" && attr.value === htmlNamespaces.NS.SVG) ||
           (shown === "xmlns:xlink" && attr.value === XLINK_NAMESPACE)
@@ -356,7 +313,6 @@ export function importDesignLayers(
   ): string | undefined => {
     checkLimits(depth);
     if ("value" in node) {
-      // SVG renders text only in elements Synara does not allow; title and desc keep theirs.
       if (!DESIGN_SVG_TEXT_TAGS.has(parent)) return;
       const id = makeId();
       nodes.push({ id, type: "text", text: node.value });
@@ -414,12 +370,6 @@ export function importDesignLayers(
     if (fate.kind === "unwrap") return "block";
     return isInlineLevel(fate.tag, `${fate.style};${styleOf(node)}`) ? "inline" : "block";
   };
-  /**
-   * Children in order. Whitespace-only text is kept in preserved white space, inside inline
-   * text, and between two inline neighbours; never in flex, grid, table or select parents,
-   * where the browser does not render it. `openEdges`: the list joins siblings this import
-   * does not see (HTML inserted into an element), which count as inline.
-   */
   const copyChildren = (
     parent: { childNodes: DefaultTreeAdapterTypes.ChildNode[] },
     depth: number,
@@ -481,7 +431,6 @@ export function importDesignLayers(
       return [];
     }
     if (node.tagName === "style") {
-      // Stylesheets are not layers: the caller inlines them into element styles.
       styleSheets.push(
         node.childNodes.map((child) => ("value" in child ? child.value : "")).join(""),
       );
@@ -546,7 +495,6 @@ export function importDesignLayers(
   return tree;
 }
 
-/** Refuse mutations the HTML parser would reparent, drop or reinterpret on display. */
 function assertRenderable(tree: DesignLayerTree) {
   type Token = [kind: string, value: string];
   const expected: Token[] = [],
@@ -606,11 +554,6 @@ function singleDeclaration(property: string, key: string, value: string): postcs
   return declaration;
 }
 
-/**
- * Vendor-prefixed properties a style patch may name: the ones the inspector writes (text
- * stroke, line clamp, the backdrop filter fallback). Any other prefixed name is refused as
- * invalid, as before, so nothing like `-webkit-app-region` can be set through a patch.
- */
 const PATCHABLE_PREFIXED_PROPERTIES = new Set([
   "-webkit-text-stroke",
   "-webkit-text-stroke-width",
@@ -624,15 +567,8 @@ const isPatchableProperty = (property: string) =>
   /^(?:--[a-zA-Z_][a-zA-Z0-9_-]*|[a-zA-Z][a-zA-Z0-9-]*)$/.test(property) ||
   PATCHABLE_PREFIXED_PROPERTIES.has(property.toLowerCase());
 
-/** Called for a declaration the sanitizer rejects, instead of refusing the whole patch. */
 export type RejectedDeclaration = (property: string, value: string, reason: string) => void;
 
-/**
- * Patches inline declarations. A value the sanitizer rejects refuses the patch, or, with
- * `rejected`, is left out (the layer keeps what it had for that property) and reported.
- * Input that is not a declaration at all (an invalid property name, several values, broken
- * syntax) always refuses: a rejected value is never stored either way.
- */
 export function patchStyles(
   source: string,
   patch: Readonly<Record<string, string | null>>,
@@ -653,7 +589,6 @@ export function patchStyles(
     const key = property.startsWith("--") ? property : property.toLowerCase();
     let replacement: postcss.Declaration | null = null;
     if (value !== null) {
-      // Malformed input refuses before the sanitizer is asked: it is never "just dropped".
       singleDeclaration(property, key, value);
       const safe = sanitizeDeclarationValue(key, value);
       if ("reason" in safe) {
@@ -689,13 +624,6 @@ type MutableElement = {
 type MutableLayer = MutableElement | { id: string; type: "text"; text: string };
 
 export type DesignLayerEditOptions = {
-  /**
-   * Agent edits (the MCP tools). A declaration the sanitizer rejects (in set_styles,
-   * set_frame_styles or a style attribute) is left out and listed in `dropped` while the rest
-   * of the batch applies, and a refused batch names the operation that stopped it (index,
-   * type, layer). Editor edits keep the strict rule, where such a value refuses the batch,
-   * and the plain messages the editor's error toast shows.
-   */
   agent?: boolean;
 };
 
@@ -811,7 +739,6 @@ function applyDesignLayerOperations(
     drop(id);
     tree.nodes = tree.nodes.filter((node) => nodes.has(node.id));
   };
-  /** The elements a layer would sit in, nearest first, ending with the frame root. */
   const ancestorsOf = (parentId: string | null): DesignImportAncestor[] => {
     const chain: DesignImportAncestor[] = [];
     for (let id = parentId; id !== null; ) {
@@ -851,8 +778,6 @@ function applyDesignLayerOperations(
   operations.forEach((operation, index) => {
     const rejected: RejectedDeclaration | undefined = options.agent
       ? (property, _value, reason) => {
-          // The value itself is left out: the receipt keeps this text, and nothing the
-          // sanitizer rejected is stored anywhere.
           const where =
             "nodeId" in operation ? `on layer ${operation.nodeId}` : "on the frame style";
           dropped.push(`Dropped ${property} ${where} (operations[${index}]): ${reason}`);
@@ -911,7 +836,6 @@ function applyDesignLayerOperations(
           for (const [key, value] of Object.entries(operation.attributes)) {
             if (
               !(value === null && key === "src" && node.tag === "img") &&
-              // Removing an SVG attribute is always safe; its value rules apply to new values.
               !(value === null && DESIGN_SVG_TAGS.has(node.tag)) &&
               !isDesignAttributeAllowed(node.tag, key, value ?? "")
             )
@@ -1088,7 +1012,6 @@ function applyDesignLayerOperations(
   };
 }
 
-/** Operations that can change how the browser would nest the frame's elements. */
 const STRUCTURAL = new Set<DesignLayerEdit["type"]>([
   "insert_html",
   "insert_layers",
@@ -1097,11 +1020,6 @@ const STRUCTURAL = new Set<DesignLayerEdit["type"]>([
   "move",
 ]);
 
-/**
- * Work on a private draft; any invalid operation refuses the entire batch, and the error
- * names it (index, type, layer). `applied` lists the edits as they were applied (resolved
- * styles, created layers), for clients to replay.
- */
 export function editDesignLayers(
   original: DesignLayerTree,
   operations: readonly DesignLayerEdit[],

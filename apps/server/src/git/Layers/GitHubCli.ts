@@ -53,11 +53,7 @@ const GITHUB_HOST = "github.com";
 export const PULL_REQUEST_DETAIL_JSON_FIELDS =
   "number,title,body,url,author,state,isDraft,mergeable,mergeStateStatus,additions,deletions,changedFiles,headRefName,baseRefName,reviewDecision,reviewRequests,reviews,comments,statusCheckRollup,commits,labels,maintainerCanModify,createdAt,updatedAt,mergedAt,closedAt";
 
-/**
- * GitHub's primary ("API rate limit exceeded"), secondary ("secondary rate limit"), and abuse
- * (HTTP 429) limits. Matched on phrases rather than the bare word so a command line echoed into
- * the message, such as a GraphQL document selecting `rateLimit`, cannot trigger it.
- */
+/** Match phrases, not the bare word, so a command line echoed into the message (e.g. a GraphQL `rateLimit` selection) cannot trigger it. */
 export function isGitHubRateLimitMessage(message: string): boolean {
   const lower = message.toLowerCase();
   return (
@@ -138,8 +134,7 @@ function normalizeGitHubCliError(operation: "execute" | "stdout", error: unknown
   });
 }
 
-// GitHub reports MERGEABLE/CONFLICTING/UNKNOWN; UNKNOWN also stands in for the
-// transient window right after a push while GitHub recomputes mergeability.
+// GitHub reports MERGEABLE/CONFLICTING/UNKNOWN; UNKNOWN also covers the transient window after a push while GitHub recomputes.
 function normalizePullRequestMergeability(
   mergeable: string | null | undefined,
 ): "mergeable" | "conflicting" | "unknown" {
@@ -235,10 +230,7 @@ const RawActorSchema = Schema.Struct({
   url: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-// Commit authors are the one GitHub actor shape that may be anonymous. `gh`
-// emits empty or null logins for commits authored with a local git identity;
-// keep that exception local to commits so PR users, reviewers, and comments
-// continue to reject malformed actor payloads.
+// Commit authors may be anonymous (`gh` emits empty or null logins for local git identities); keep that exception local to commits.
 const RawCommitAuthorSchema = Schema.Struct({
   login: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.NullOr(Schema.String)),
@@ -331,8 +323,7 @@ const PULL_REQUEST_REVIEW_COMMENT_LIMIT = 20;
 const PULL_REQUEST_STACK_ENTRY_LIMIT = 100;
 const PULL_REQUEST_ASYNC_MERGE_POLL_LIMIT = 300;
 
-// GraphQL review-threads query: resolved threads are filtered after fetch because GitHub's
-// reviewThreads connection does not expose an unresolved-only argument.
+// Resolved threads are filtered after fetch because GitHub's reviewThreads connection has no unresolved-only argument.
 const PULL_REQUEST_REVIEW_THREADS_QUERY = `query($owner: String!, $repo: String!, $number: Int!, $first: Int!, $after: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
@@ -643,9 +634,7 @@ function normalizeActor(
   return {
     login,
     name: raw.name?.trim() || null,
-    // gh's JSON never includes avatar URLs, so derive the canonical login-addressed one —
-    // but only from a real user login. A team's slug is not a username, and deriving from it
-    // could show an unrelated user who happens to share the name.
+    // gh's JSON has no avatar URLs; derive from a real user login only, since a team slug could show an unrelated user.
     avatarUrl: raw.avatarUrl?.trim() || (rawLogin ? githubAvatarUrlForLogin(rawLogin) : null),
     url: raw.url?.trim() || null,
   };
@@ -695,8 +684,7 @@ function normalizePullRequestListItem(
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     reviewDecision: raw.reviewDecision?.trim() || null,
-    // Only User review requests have a login. A Team slug is not a viewer identity and
-    // comparing it with the current user's login would create false-positive badges.
+    // Only User review requests have a login; comparing a Team slug with the viewer login would give false-positive badges.
     reviewRequestLogins: (raw.reviewRequests ?? []).flatMap((actor) => {
       if (actor.__typename === "Team") return [];
       const login = actor.login?.trim() || null;
@@ -942,14 +930,8 @@ function getPullRequestStackPageInfo(raw: RawPullRequestStackResponse): {
   };
 }
 
-// GitHub inbox: two GraphQL documents per repository and state, sent at the same time: the
-// repository lists, and the viewer's `involves:@me` search. Pinned items beyond the list cap use
-// a separate by-number lookup.
-
 export const GITHUB_INBOX_PAGE_SIZE = 50;
 
-// Stack fields are a progressive enhancement. They are PR node fields, so they ride the same
-// request; if GitHub ever rejects them, the layer retries once without them (see below).
 function githubInboxFragments(options: { readonly includeStacks: boolean }): string {
   return `fragment InboxActorFields on Actor { __typename login avatarUrl url ... on User { name } }
 fragment InboxPullRequestFields on PullRequest {
@@ -993,11 +975,6 @@ export function buildGitHubInboxQuery(options: {
 ${githubInboxFragments(options)}`;
 }
 
-/**
- * Involvement document for one repository and state: the `involves:@me` search with full row
- * fields, so items older than the lists need no second request, and the GraphQL budget. A
- * separate document so it runs in parallel with {@link buildGitHubInboxQuery}.
- */
 export function buildGitHubInboxInvolvementQuery(options: {
   readonly includeStacks: boolean;
 }): string {
@@ -1010,8 +987,6 @@ export function buildGitHubInboxInvolvementQuery(options: {
 ${githubInboxFragments(options)}`;
 }
 
-/** Read specific pull requests or issues by number with the same row fields as the lists. Used
- * for pinned items beyond the list cap. */
 export function buildGitHubInboxItemsQuery(
   numbers: ReadonlyArray<number>,
   options: { readonly includeStacks: boolean },
@@ -1031,8 +1006,7 @@ ${selections}
 ${githubInboxFragments(options)}`;
 }
 
-/** `gh api graphql` variables for {@link buildGitHubInboxInvolvementQuery}. The repository must
- * already be validated, since it is interpolated into GitHub search syntax. */
+/** The repository must already be validated, since it is interpolated into GitHub search syntax. */
 export function githubInboxInvolvementQueryVariables(
   repository: string,
   state: "open" | "closed",
@@ -1041,8 +1015,6 @@ export function githubInboxInvolvementQueryVariables(
   return ["-f", `mineQuery=repo:${repository} is:${state} involves:@me sort:${sort}-desc`];
 }
 
-/** `gh api graphql` variables for {@link buildGitHubInboxQuery}. The repository must already be
- * validated, since it is interpolated into GitHub search syntax. */
 export function githubInboxQueryVariables(repository: string, state: "open" | "closed"): string[] {
   const [owner = "", name = ""] = repository.split("/");
   const statesArgs =
@@ -1057,7 +1029,6 @@ export function githubInboxQueryVariables(repository: string, state: "open" | "c
     ...statesArgs,
     "-f",
     `reviewQuery=repo:${repository} is:pr is:open review-requested:@me`,
-    // Closed and merged pull requests cannot have a pending review request.
     "-F",
     `includeReview=${state === "open" ? "true" : "false"}`,
   ];
@@ -1256,8 +1227,6 @@ function normalizeInboxPullRequest(
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     reviewDecision: raw.reviewDecision?.trim() || null,
-    // Only User review requests have a login. A Team slug is not a viewer identity; team
-    // requests reach the viewer through the review-requested search instead.
     reviewRequestLogins: graphQlNodes(raw.reviewRequests).flatMap((request) => {
       const reviewer = request.requestedReviewer;
       if (!reviewer || reviewer.__typename === "Team") return [];
@@ -1300,8 +1269,6 @@ function normalizeInboxIssue(
   };
 }
 
-/** Decode one search or connection node. Malformed nodes are dropped so one GitHub oddity cannot
- * hide the healthy rows beside it; callers measure truncation from the raw counts. */
 function decodeInboxNode(node: unknown): GitHubInboxRemoteItem | null {
   const typename =
     typeof node === "object" && node !== null && "__typename" in node
@@ -1358,7 +1325,6 @@ function graphQlErrorFailure(
   });
 }
 
-/** True when GitHub rejected the optional stack fields rather than the request itself. */
 export function isGitHubStackFieldUnsupported(error: GitHubCliError): boolean {
   return /\b(stackEntry|stack)\b[^\n]*doesn't exist|doesn't exist on type[^\n]*\b(stackEntry|stack)\b/i.test(
     error.detail,
@@ -1377,10 +1343,6 @@ function graphQlCount(value: number | null | undefined, fallback: number): numbe
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : fallback;
 }
 
-/**
- * Decode + normalize the inbox lists response. Exported so the test fake parses fixtures
- * through the same schema and normalization as the live layer.
- */
 export function decodeRepositoryInboxJson(
   raw: string,
 ): Effect.Effect<GitHubRepositoryInboxLists, GitHubCliError> {
@@ -1426,7 +1388,6 @@ export function decodeRepositoryInboxJson(
         viewer,
         pullRequests: [...pullRequests.values()],
         issues: [...issues.values()],
-        // Measured against the raw node count, before tolerant decoding drops malformed rows.
         truncatedPullRequests:
           graphQlCount(repository.pullRequests?.totalCount, rawPullRequests.length) >
           rawPullRequests.length,
@@ -1448,8 +1409,6 @@ export function decodeRepositoryInboxJson(
   );
 }
 
-/** Decode {@link buildGitHubInboxInvolvementQuery}. Every matched number counts as involvement,
- * even when its node is malformed and dropped from `items`. */
 export function decodeRepositoryInvolvementJson(
   raw: string,
 ): Effect.Effect<GitHubRepositoryInboxInvolvement, GitHubCliError> {
@@ -1493,8 +1452,6 @@ export function decodeRepositoryInvolvementJson(
   );
 }
 
-/** Decode {@link buildGitHubInboxItemsQuery}. Only a NOT_FOUND error whose path names one alias
- * marks that number missing; any other GraphQL error fails the lookup as a whole. */
 export function decodeRepositoryInboxItemsJson(
   raw: string,
   numbers: ReadonlyArray<number>,
@@ -1537,7 +1494,6 @@ export function decodeRepositoryInboxItemsJson(
         } else if (notFound.has(number)) {
           results.set(number, { _tag: "not-found" });
         }
-        // Anything else (a malformed node) is left out: absence is not proof of deletion.
       }
       return Effect.succeed(results);
     }),
@@ -1567,8 +1523,7 @@ const RawIssueDetailResponseSchema = Schema.Struct({
   data: Schema.Struct({ repository: Schema.Struct({ issue: RawIssueDetailSchema }) }),
 });
 
-// Read the connection metadata alongside its first page. `gh issue view --json comments`
-// discards totalCount/pageInfo, so a full page cannot distinguish 100 comments from 101.
+// `gh issue view --json comments` discards totalCount/pageInfo, so a full page cannot distinguish 100 from 101 comments.
 const ISSUE_DETAIL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
@@ -1676,13 +1631,6 @@ function decodeGitHubJson<S extends Schema.Top>(
 
 const decodeRawPullRequestEntry = Schema.decodeUnknownSync(RawGitHubPullRequestSchema);
 
-/**
- * Decode + normalize a `gh pr list --json` payload. Exported so test fakes parse fixtures
- * through the exact same schema/normalization as the live layer instead of re-implementing it.
- *
- * Entries are decoded individually: one malformed PR (a gh quirk or API oddity) must not
- * hide the healthy PRs in the same list. Only a payload that is not a JSON array fails.
- */
 export function decodePullRequestListJson(
   raw: string,
   operation: "listOpenPullRequests" | "listPullRequests" = "listPullRequests",
@@ -1709,9 +1657,7 @@ export function decodePullRequestListJson(
   );
 }
 
-// Git status and thread PR badges are re-read on every file-change/turn invalidation, and each
-// read is a GraphQL-backed `gh` call. A short shared TTL keeps those event storms from draining
-// the account's hourly GitHub budget while staying fresher than any client poll interval.
+// A short shared TTL keeps invalidation storms from draining the account's hourly GitHub budget.
 const PULL_REQUEST_LOOKUP_CACHE_TTL_MS = 20_000;
 const PULL_REQUEST_LOOKUP_CACHE_MAX_ENTRIES = 256;
 
@@ -1730,8 +1676,6 @@ const makeGitHubCli = Effect.gen(function* () {
     maxEntries: PULL_REQUEST_LOOKUP_CACHE_MAX_ENTRIES,
     ttlMs: PULL_REQUEST_LOOKUP_CACHE_TTL_MS,
   });
-  // Mutations can change any cached summary (state, draft, base), so they drop everything rather
-  // than guess which references and head selectors alias the mutated pull request.
   const invalidatePullRequestLookups = Effect.all(
     [pullRequestLookupCache.invalidateAll, pullRequestHeadListCache.invalidateAll],
     { discard: true },
@@ -1739,8 +1683,6 @@ const makeGitHubCli = Effect.gen(function* () {
 
   const readGate = makeGitHubReadGate();
 
-  // Flipped once if GitHub ever rejects the optional stack fields, so later inbox reads skip them
-  // instead of failing and retrying on every poll.
   let inboxStackFieldsSupported = true;
 
   const execute: GitHubCliShape["execute"] = (input) =>
@@ -1750,8 +1692,7 @@ const makeGitHubCli = Effect.gen(function* () {
           cwd: input.cwd,
           timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           signal,
-          // Repository discovery accepts GitHub.com remotes only. Pin the CLI host as well so a
-          // caller-level GH_HOST override cannot redirect commands that lack a --hostname flag.
+          // Repository discovery accepts GitHub.com only; pin GH_HOST so a caller-level override cannot redirect commands lacking --hostname.
           env: { ...process.env, ...input.env, GH_HOST: GITHUB_HOST },
           ...(input.maxBufferBytes !== undefined ? { maxBufferBytes: input.maxBufferBytes } : {}),
           ...(input.outputMode !== undefined ? { outputMode: input.outputMode } : {}),
@@ -1763,15 +1704,13 @@ const makeGitHubCli = Effect.gen(function* () {
           ...(input.onStderrChunk !== undefined ? { onStderrChunk: input.onStderrChunk } : {}),
         }),
       catch: (error) => normalizeGitHubCliError("execute", error),
-      // Every command reports here, mutations included, so a limit hit by any of them pauses reads.
     }).pipe(Effect.tapError((error) => Effect.sync(() => readGate.noteFailure(error))));
 
   const PULL_REQUEST_DIFF_TOO_LARGE_PATTERN = /exceeded the maximum number of files|too_large/i;
   const PULL_REQUEST_DIFF_MISSING_OBJECT_PATTERN =
     /bad object|unknown revision|not a valid object name|no merge base|bad revision/i;
   const PULL_REQUEST_DIFF_NO_MERGE_BASE_PATTERN = /no merge base/i;
-  // Deepen incrementally instead of turning an intentionally shallow checkout into a full clone.
-  // Additional fetched history is bounded to 1,344 generations per oversized-diff recovery.
+  // Deepen incrementally instead of turning a shallow checkout into a full clone; fetched history is bounded to 1,344 generations.
   const PULL_REQUEST_DIFF_INITIAL_DEEPEN = 64;
   const PULL_REQUEST_DIFF_DEEPEN_STEPS = [256, 1_024] as const;
 
@@ -1788,8 +1727,6 @@ const makeGitHubCli = Effect.gen(function* () {
           cwd: gitInput.cwd,
           timeoutMs: gitInput.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           signal,
-          // Never let git block on an interactive credential prompt; fail instead so the
-          // caller can surface the error.
           env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
           ...(gitInput.maxBufferBytes !== undefined
             ? { maxBufferBytes: gitInput.maxBufferBytes }
@@ -1813,10 +1750,7 @@ const makeGitHubCli = Effect.gen(function* () {
     }
   };
 
-  // Prefer the name of a configured remote that already points at the repository. Git resolves its
-  // URL and credentials internally, so an HTTPS token embedded in remote config never enters argv
-  // or process-runner error text. `--` makes the name an operand; suspicious leading-dash names are
-  // ignored entirely and use the anonymous HTTPS fallback instead.
+  // Prefer a configured remote for the repo so Git resolves URL and credentials, keeping tokens out of argv; dash-leading names are ignored.
   const resolvePullRequestFetchSource = (cwd: string, repository: string) =>
     runGit({ cwd, args: ["remote", "-v"] }).pipe(
       Effect.map((result) => {
@@ -1836,10 +1770,6 @@ const makeGitHubCli = Effect.gen(function* () {
       Effect.catch(() => Effect.succeed(`https://github.com/${repository}.git`)),
     );
 
-  // Local fallback for oversized pull request diffs: resolve the PR's base/head commits via
-  // the REST API, diff them with `git diff base...head` (the same merge-base semantics the
-  // GitHub diff uses), and fetch the advertised pull head ref plus the base branch first only
-  // when the commits are not already in the local object database.
   const localPullRequestDiff = (
     cwd: string,
     repository: string,
@@ -1912,8 +1842,6 @@ const makeGitHubCli = Effect.gen(function* () {
         });
       const result = yield* diff.pipe(
         Effect.catch((error) =>
-          // Fetch-and-retry only when the failure means the commits are absent locally;
-          // timeouts, permission errors, or an unrelated git failure must surface as-is.
           !PULL_REQUEST_DIFF_MISSING_OBJECT_PATTERN.test(error.detail)
             ? Effect.fail(error)
             : resolvePullRequestFetchSource(cwd, repository).pipe(
@@ -1962,8 +1890,6 @@ const makeGitHubCli = Effect.gen(function* () {
   };
   const repositorySelector = (repository: string) => `${GITHUB_HOST}/${repository}`;
 
-  // One implementation behind both list methods so the field list, decoding, and
-  // normalization cannot drift between the open-only and any-state lookups.
   const listPullRequestsWithState = (
     input: { readonly cwd: string; readonly headSelector: string; readonly limit?: number },
     options: {
@@ -2034,16 +1960,14 @@ const makeGitHubCli = Effect.gen(function* () {
         cwd: input.cwd,
         args: ["api", "--hostname", GITHUB_HOST, "--method", "PUT", endpoint, "--input", "-"],
         stdin: JSON.stringify({ merge_method: input.mergeMethod, merge_action: "default" }),
-        // A duplicate in-flight request is HTTP 409 but returns the existing UUID, while a
-        // closed/draft PR is HTTP 400 with a terminal `failed` result. Both bodies are useful.
+        // A duplicate in-flight merge is HTTP 409 with the existing UUID and a closed/draft PR is HTTP 400 with a terminal `failed` result.
         allowNonZeroExit: true,
       });
       if (
         submission.code !== 0 &&
         /(?:HTTP\s+404|not found)/i.test(`${submission.stdout}\n${submission.stderr}`)
       ) {
-        // Async merge is a stacked-PR preview API. A repository without the preview returns 404;
-        // its standalone PRs must retain the existing synchronous merge path.
+        // Async merge is a stacked-PR preview API; a repository without it returns 404 and keeps the synchronous merge path.
         return { mergeOutcome: "unavailable" };
       }
       let result = yield* decodeAsyncMergeResult(submission);
@@ -2094,8 +2018,6 @@ const makeGitHubCli = Effect.gen(function* () {
       );
     });
 
-  // Both inbox documents carry the stack fields. The first rejection turns them off for every
-  // later inbox read, and the rejected request is retried once without them.
   const runInboxGraphQl = <A>(
     cwd: string,
     fieldArgs: (includeStacks: boolean) => ReadonlyArray<string>,
@@ -2266,7 +2188,6 @@ const makeGitHubCli = Effect.gen(function* () {
     commentOnIssue: (input) =>
       validateRepository(input.repository, "commentOnIssue").pipe(
         Effect.flatMap((repository) =>
-          // Body travels over stdin, never argv, exactly like pull request comments.
           execute({
             cwd: input.cwd,
             args: [
@@ -2433,10 +2354,7 @@ const makeGitHubCli = Effect.gen(function* () {
               patch: result.stdout,
               truncated: result.stdoutTruncated === true,
             })),
-            // GitHub's diff media type rejects pull requests touching more than 300 files
-            // (HTTP 406 "diff exceeded the maximum number of files" / "too_large"). The
-            // repository is checked out locally, so recover by producing the same merge-base
-            // diff with git itself.
+            // GitHub's diff media type rejects PRs over 300 files (HTTP 406); recover by producing the merge-base diff with local git.
             Effect.catch((error) =>
               PULL_REQUEST_DIFF_TOO_LARGE_PATTERN.test(error.detail)
                 ? localPullRequestDiff(input.cwd, repository, input.number)
@@ -2522,9 +2440,7 @@ const makeGitHubCli = Effect.gen(function* () {
     commentOnPullRequest: (input) =>
       validateRepository(input.repository, "commentOnPullRequest").pipe(
         Effect.flatMap((repository) =>
-          // Body travels over stdin (--body-file -): argv is visible in process listings and
-          // is echoed back inside process-runner failure messages, so it must never carry
-          // user-authored content.
+          // The body goes over stdin because argv is visible in process listings and echoed in process-runner failure messages.
           execute({
             cwd: input.cwd,
             args: [
@@ -2544,9 +2460,7 @@ const makeGitHubCli = Effect.gen(function* () {
     editPullRequestTitle: (input) =>
       validateRepository(input.repository, "editPullRequestTitle").pipe(
         Effect.flatMap((repository) =>
-          // The REST update instead of `gh pr edit --title`: the title is user-authored, and
-          // only `--input -` keeps it on stdin, off argv (visible in process listings and echoed
-          // back inside process-runner failure messages).
+          // Use the REST update: only `--input -` keeps the user-authored title on stdin, off argv.
           execute({
             cwd: input.cwd,
             args: [
@@ -2748,9 +2662,7 @@ const makeGitHubCli = Effect.gen(function* () {
       }).pipe(Effect.asVoid),
   };
 
-  // `listOpenPullRequests` stays uncached and ungated: it backs the create-PR flow, which must
-  // observe the pull request it just created. `listPullRequests` only serves background lookups
-  // (git status, thread metadata), so a cache miss waits for a read slot and honours the pause.
+  // listOpenPullRequests stays uncached and ungated because the create-PR flow must observe the PR it just created.
   return {
     ...service,
     withRead: readGate.withRead,
@@ -2766,8 +2678,6 @@ const makeGitHubCli = Effect.gen(function* () {
         if (!input.background) return yield* lookup;
         const cached = yield* pullRequestLookupCache.getCached(key);
         if (Option.isSome(cached)) return cached.value;
-        // Admission belongs to this polling caller, not the shared remote computation.
-        // A mutation may start or join the actual lookup without waiting for a read slot.
         return yield* readGate.withRead(lookup);
       }),
     runPullRequestAction: (input) =>

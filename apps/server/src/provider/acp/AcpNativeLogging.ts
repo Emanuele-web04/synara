@@ -38,7 +38,6 @@ const SENSITIVE_ENV_NAME_SUFFIXES = [
   "token",
 ] as const;
 
-/** True for environment/credential names (e.g. `AWS_SECRET_ACCESS_KEY`). */
 function isSensitiveEnvName(name: string): boolean {
   if (isSensitiveKey(name)) {
     return true;

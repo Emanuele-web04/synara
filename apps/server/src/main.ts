@@ -17,14 +17,6 @@ import {
   accountProfileSyncUnavailableReason,
   remoteConnectionsUnavailableReason,
 } from "./remoteFeaturePolicy";
-/**
- * CliConfig - CLI/runtime bootstrap service definitions.
- *
- * Defines startup-only service contracts used while resolving process config
- * and constructing server runtime layers.
- *
- * @module CliConfig
- */
 import OS from "node:os";
 import { randomUUID } from "node:crypto";
 import {
@@ -176,9 +168,6 @@ interface CliInput {
   readonly logWebSocketEvents: BooleanFlagInput;
 }
 
-/**
- * CliConfigShape - Startup helpers required while building server layers.
- */
 export interface CliConfigShape {
   readonly cwd: string;
 
@@ -350,24 +339,20 @@ const ServerConfigLive = (input: CliInput) =>
         env.autoBootstrapProjectFromCwd,
         mode === "web",
       );
-      // Provider event NDJSON logging is helpful for debugging, but it is too
-      // expensive to keep enabled on the streaming hot path by default.
+      // Provider event logging is too expensive for the streaming hot path to enable by default
       const logProviderEvents = resolveBooleanConfig(
         input.logProviderEvents,
         env.logProviderEvents,
         false,
       );
-      // Keep websocket payload logging opt-in in dev. Terminal/TUI traffic is
-      // high-volume enough that automatic logging adds noticeable CPU and I/O.
+      // WebSocket payload logging stays opt-in: terminal and TUI traffic is high-volume enough to cost CPU and I/O
       const logWebSocketEvents = resolveBooleanConfig(
         input.logWebSocketEvents,
         env.logWebSocketEvents,
         false,
       );
       const staticDir = devUrl ? undefined : yield* cliConfig.resolveStaticDir;
-      // Omitting Node's host listens on an unspecified address, which exposes
-      // the server beyond the local machine on common platforms. Keep every
-      // mode loopback-only unless remote access is explicit and authenticated.
+      // Omitting Node's host listens on an unspecified address, exposing the server; stay loopback-only unless auth is explicit.
       const host = Option.getOrUndefined(input.host) ?? env.host ?? "127.0.0.1";
       const remotePolicyError = remoteAccessPolicyError({
         host,
@@ -469,14 +454,11 @@ const makeServerProgram = (input: CliInput) =>
     const shouldStartRemoteBillingPolicy =
       config.remoteBillingPolicyRequired === true ||
       (!trustedSshIngress && !remoteConnectionsUnavailableReason(config.stateDir));
-    // Synara Pro (the design canvas): restore the last confirmation for the signed-in account
-    // from disk before serving it, then re-check the subscription in the background.
     const proEntitlement = createProEntitlementMonitor({
       stateDir: accountStateDir,
       ...accountProBillingSource({ baseDir: config.baseDir, devUrl: config.devUrl }),
     });
-    // Restore billing policy and Pro entitlement concurrently before opening HTTP;
-    // keep the account hint applied before startRemoteBillingPolicy starts polling.
+    // Restore billing policy and Pro entitlement concurrently before opening HTTP; apply the account hint before polling starts.
     const [policy] = yield* Effect.promise(() =>
       Promise.all([
         (async () => {
@@ -491,8 +473,6 @@ const makeServerProgram = (input: CliInput) =>
             accountUrl: billingAuthority,
             required: config.remoteBillingPolicyRequired === true,
             remoteSessions,
-            // Without an auth token, a loopback server lets each local request in
-            // only while the policy is off (isLegacyTokenAuthorized), so it keeps polling.
             pollWhileIdle: !config.authToken && isLoopbackHost(config.host) && !config.publicUrl,
           });
         })(),
@@ -510,9 +490,7 @@ const makeServerProgram = (input: CliInput) =>
       }),
     );
     yield* Effect.sync(() => startServerMemoryDiagnostics({ mode: config.mode }));
-    // Usage snapshots read local archives, and live usage reads call the provider, in
-    // promises that no request owns. Stop them on shutdown, and refuse new ones from then
-    // on, so they do not hold the process open after the server has closed.
+    // Usage reads run in promises no request owns; stop them on shutdown and refuse new ones so they do not hold the process open.
     const stopUsage = Effect.sync(() => {
       stopProviderUsageScans();
       stopProviderUsageReads();
@@ -536,7 +514,6 @@ const makeServerProgram = (input: CliInput) =>
 
     yield* start;
     if (trustedSshIngress) {
-      // A desktop-managed SSH host trusts SSH and never links to the account (ADR 0017).
       const { environmentId } = yield* (yield* ServerEnvironment).getDescriptor;
       const stopSshIngress = yield* Effect.tryPromise(() =>
         startSshTrustedIngress({
@@ -549,9 +526,6 @@ const makeServerProgram = (input: CliInput) =>
       );
       yield* Effect.addFinalizer(() => Effect.promise(stopSshIngress));
     } else if (!remoteConnectionsUnavailableReason(config.stateDir)) {
-      // Follows the credentials file for the server's lifetime: signing in and
-      // linking this machine starts managed remote connectivity, and unlinking
-      // stops it, with no restart in between.
       const outboundConnections = yield* HostConnectionRegistryService;
       const stopAccountObserver = observeControllerAccount(
         outboundConnections,
@@ -586,7 +560,6 @@ const makeServerProgram = (input: CliInput) =>
           ),
         ),
       );
-      // A billing read showing remote access granted lets a refused host retry its start.
       registerRemoteAccessGrantedWake(hostConnectivity.wakeAfterRefusal);
       yield* Effect.addFinalizer(() =>
         Effect.promise(() => {
@@ -632,11 +605,7 @@ const makeServerProgram = (input: CliInput) =>
       (stop) => Effect.sync(() => stop?.()),
     );
     const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
-    // Start the retention loop after the server is live so startup can serve
-    // existing history first, then hide inactive threads from the app in the background.
     yield* startThreadRetentionJob(orchestrationEngine, projectionSnapshotQuery);
-    // When an agent's turn ends, its canvas activity (the "agent working" outline and layer
-    // markers) is cleared. Clearing writes nothing, so it runs with or without Synara Pro.
     yield* Effect.forkChild(
       Stream.runForEach(orchestrationEngine.streamDomainEvents, (event) => {
         const threadId = canvasTurnEndedThread(event);
@@ -672,11 +641,6 @@ const makeServerProgram = (input: CliInput) =>
       });
       yield* Effect.addFinalizer(() => Effect.sync(() => activityReporter.stop()));
     }
-    // Event-driven account usage sync: every committed usage-relevant domain
-    // event nudges the reporter, which debounces, recomputes recent per-minute
-    // buckets from the local projections, and pushes absolute values to the
-    // account. Best-effort and fully inert while signed out — like the host
-    // registration above, it must never delay or fail a boot.
     if (!accountProfileSyncUnavailableReason()) {
       const usageReporterSql = yield* SqlClient.SqlClient;
       const accountUsageReporter = createAccountUsageReporter({
@@ -700,14 +664,9 @@ const makeServerProgram = (input: CliInput) =>
       );
     }
     yield* startHostUsageSnapshotJob(config.baseDir);
-    // Remote only: anonymous 24h health counts for diagnostics. The desktop
-    // relays them only while sharing is on; failures never break startup.
     if (process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] === SYNARA_REMOTE_BUNDLE_ID) {
       yield* startBetaUsageSnapshotJob(config.baseDir);
     }
-    // Optional Claude OAuth keepalive. Disabled by default because it touches
-    // Claude Code auth data in the background; users can opt in with
-    // SYNARA_CLAUDE_KEEPALIVE=1.
     const claudeKeepalive = createClaudeCredentialKeepaliveController({
       homeDir: config.homeDir,
       log: (message) => Effect.runFork(Effect.logInfo(message)),
@@ -721,9 +680,7 @@ const makeServerProgram = (input: CliInput) =>
           }),
         ),
       );
-    // Attach before reading the initial snapshot. The settings PubSub does not
-    // replay, so reading first could miss a disable/path update in the small
-    // window before the stream consumer subscribes.
+    // Attach before reading the initial snapshot: the settings PubSub does not replay, so a disable/path update could be missed.
     const claudeKeepaliveSettingsChanges = yield* withoutNewThreadDefaultsOnlyChanges(
       serverSettings.streamChanges,
     ).pipe(Stream.toQueue({ capacity: "unbounded" }));
@@ -770,8 +727,6 @@ const makeServerProgram = (input: CliInput) =>
       );
     }
 
-    // Cancel read-only work alongside the provider drain. The scope finalizer
-    // also covers a startup failure before we reach the stop signal.
     return yield* stopSignal.pipe(Effect.ensuring(stopUsage));
   }).pipe(Effect.scoped, Effect.provide(LayerLive(input)));
 
@@ -845,11 +800,7 @@ const mcpIntegrationFlag = Flag.string("integration").pipe(
   Flag.optional,
 );
 
-// Base `synara` command defined before the MCP subcommands so they can yield
-// its parsed input (notably `--home-dir` / `synaraHome`) via Effect's command
-// context. This avoids a duplicate `--home-dir` flag between the root command
-// and its MCP subcommands, which the Effect CLI assigns to the parent and
-// leaves the subcommand flag unset.
+// Define the base command first: Effect CLI assigns a flag declared on both parent and subcommand to the parent.
 const baseServerCommand = Command.make("synara", {
   mode: modeFlag,
   port: portFlag,
@@ -1011,9 +962,7 @@ const requireAccountUrl = (flag: Option.Option<string>) =>
     return accountUrl;
   });
 
-// `--account-url` lives only on the base `auth` command: the Effect CLI rejects
-// a flag declared on both a parent and its subcommand, so `logout` reads the
-// parsed value out of the parent's context (same shape as `--home-dir` above).
+// --account-url lives only on the base auth command: the Effect CLI rejects a flag declared on both parent and subcommand.
 const baseAuthCommand = Command.make("auth", {
   accountUrl: accountUrlFlag,
   deviceCode: Flag.boolean("device-code").pipe(
@@ -1025,8 +974,6 @@ const authLogoutCommand = Command.make("logout", {}, () =>
   Effect.gen(function* () {
     const root = yield* baseServerCommand;
     const baseDir = resolveExternalMcpBaseDir(Option.getOrUndefined(root.synaraHome));
-    // No `--account-url` gate: logout uses the URL stored at login, so it must
-    // keep working after the ambient env var is unset.
     yield* Effect.tryPromise({
       try: () => runAuthLogout({ baseDir }),
       catch: (cause) => new StartupError({ message: "Sign-out failed.", cause }),
@@ -1056,11 +1003,7 @@ const authCommand = baseAuthCommand.pipe(
         });
         return;
       }
-      // Once a session exists, the URL stored at sign-in wins (as refresh,
-      // status, and logout already do): the stored tokens belong to THAT
-      // service, and a conflicting explicit URL is refused rather than
-      // silently sending them elsewhere. Only with no session does the
-      // explicit flag/env requirement below apply.
+      // A stored session's URL wins so its tokens never go to a different service; a conflicting URL is refused
       const sessionUrl = yield* Effect.tryPromise({
         try: () =>
           resolveAuthLoginAccountUrl({

@@ -1,13 +1,3 @@
-/**
- * providerRuntimeEventPump - Supervised adapter runtime-event ingestion.
- *
- * Owns retry, restart, and health tracking at the ProviderAdapter.streamEvents
- * seam. An event is retried in place until its canonical processing succeeds,
- * so transient persistence failures cannot consume and lose terminal events.
- * Server shutdown gives failed writes a deadline to release adapter backpressure.
- *
- * @module providerRuntimeEventPump
- */
 import type { ProviderKind, ProviderRuntimeEvent, ThreadId } from "@synara/contracts";
 import { Cause, Effect, Stream } from "effect";
 import * as Semaphore from "effect/Semaphore";
@@ -28,12 +18,6 @@ import {
 
 const DEFAULT_RETRY_BASE_DELAY_MS = 25;
 const DEFAULT_RETRY_MAX_DELAY_MS = 2_000;
-// "Degraded" exists to say the pump may be missing events. After this many
-// consecutive successfully processed events since the last quarantine, that
-// claim is no longer supported by evidence, and staying degraded forever has
-// a real cost: reconciliation refuses to settle stale turns for a provider
-// whose pump is not healthy. Heal, and keep the lastQuarantined* fields as
-// the durable forensic record.
 const DEFAULT_DEGRADED_HEAL_AFTER_SUCCESSES = 100;
 
 export interface ProviderRuntimeEventPumpOptions<R> {
@@ -48,12 +32,9 @@ export interface ProviderRuntimeEventPumpOptions<R> {
   ) => Effect.Effect<void, unknown, R>;
   readonly retryBaseDelayMs?: number;
   readonly retryMaxDelayMs?: number;
-  /** Monotonic deadline set by the server when it starts shutting down. */
   readonly shutdownRetryDeadline?: () => number | undefined;
   readonly degradedHealAfterSuccesses?: number;
-  /** Only for an adapter declaring fresh-ids-once delivery, before durable acceptance. */
   readonly batchAssistantText?: boolean;
-  /** Session owner flushes admitted text before retiring its lifecycle generation. */
   readonly onTextBatchFlusher?: (
     flush: ((threadId?: ThreadId) => Effect.Effect<void, never, R>) | undefined,
   ) => void;
@@ -130,13 +111,6 @@ function health(input: {
   };
 }
 
-/**
- * Consume one Adapter stream forever.
- *
- * Per-event failures retry the same event before another queue item is taken.
- * Unexpected stream completion/defect restarts the subscription after backoff.
- * Scope interruption remains the only way this Effect completes.
- */
 export function runProviderRuntimeEventPump<R>(
   options: ProviderRuntimeEventPumpOptions<R>,
 ): Effect.Effect<void, never, R> {
@@ -187,8 +161,6 @@ export function runProviderRuntimeEventPump<R>(
       ),
     );
 
-  // End the subscription if a failed write outlives shutdown's grace period.
-  // That releases publishers blocked on a full adapter event buffer.
   const waitBeforePersistenceRetry = (event: ProviderRuntimeEvent, delayMs: number) =>
     Effect.suspend(() => {
       const deadline = options.shutdownRetryDeadline?.();
@@ -325,15 +297,12 @@ export function runProviderRuntimeEventPump<R>(
         let pendingCount = 0;
         let timerGeneration = 0;
 
-        // Called under the lock. The exact envelope stays pending across uncertain
-        // commits; retry never consumes new input or changes its identity/content.
         const flush = Effect.suspend(() => {
           const current = pending;
           if (current === undefined) return Effect.void;
           return processEventReliably(current).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
-                // Retain only the last envelope for continuity, never the reply text.
                 previous = { ...current, payload: { ...current.payload, delta: "" } };
                 pending = undefined;
                 pendingBytes = 0;
@@ -384,8 +353,6 @@ export function runProviderRuntimeEventPump<R>(
                   pending = event;
                   pendingBytes = bytes;
                   pendingCount = 1;
-                  // The adapter queue already hands us a chunk of ready events.
-                  // Combine those, but never wait for more to show the first text.
                   leading = !previous || !compatibleAssistantText(previous, event);
                   if (!leading) {
                     const generation = ++timerGeneration;
@@ -410,8 +377,6 @@ export function runProviderRuntimeEventPump<R>(
               }),
             ),
           );
-        // End, defect, and graceful scope interruption settle every admitted delta
-        // before subscription restart or producer shutdown. Controls flush inline.
         yield* Stream.runForEachArray(options.stream, (chunk) =>
           Effect.forEach(chunk, (event, index) => accept(event, index === chunk.length - 1), {
             discard: true,

@@ -1,6 +1,4 @@
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da)?sh\s+(?:-[a-z]*c[a-z]*)\s+(['"])([\s\S]*)\1\s*$/i;
-// `gh pr create` at a shell command position: start of the command or after a separator,
-// optionally behind env assignments and simple prefix commands.
 const CREATE_COMMAND =
   /(?:^|[;&|(\n]|&&|\|\|)\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|env|time|nohup|command)\s+)*(?:\S*\/)?gh\s+pr\s+create\b/g;
 const LISTS_PULL_REQUESTS = /\bgh\s+(?:pr\s+(?:list|view|status|checks|diff)|search\s+prs|api)\b/;
@@ -97,7 +95,6 @@ function unwrapShell(command: string): string {
   return match?.[2] ?? command;
 }
 
-// Quoted text and heredoc bodies are arguments (titles, PR bodies), never commands.
 function stripArguments(command: string): string {
   return command
     .replace(/<<-?\s*(['"]?)(\w+)\1[\s\S]*?\n\s*\2\s*(?:\n|$)/g, "\n")
@@ -105,11 +102,6 @@ function stripArguments(command: string): string {
     .replace(/"(?:[^"\\]|\\.)*"/g, '""');
 }
 
-/**
- * URLs of pull requests a finished, successful command item created with `gh pr create`.
- * Returns nothing when the command did not create a PR at a command position, also listed
- * PRs, mentions the URL itself, or printed more PR URLs than it ran create commands.
- */
 export function detectCreatedPullRequestUrls(payload: {
   readonly itemType: string;
   readonly status?: string | undefined;

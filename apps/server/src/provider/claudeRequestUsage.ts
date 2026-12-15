@@ -1,9 +1,6 @@
-// Counts request snapshots within a Claude turn, including later output updates.
-// Retains the last nonempty SDK turn to ignore its already-settled tail.
 export class ClaudeRequestUsage {
   private requests = new Map<string, number>();
   private previousRequests = new Map<string, number>();
-  // Cache reads of the requests counted since the last settle, per response.
   private cacheReads = new Map<string, number>();
 
   settleTurn(): void {
@@ -25,7 +22,6 @@ export class ClaudeRequestUsage {
     return tokens - previous;
   }
 
-  /** Cache reads of the requests counted since the last settle. */
   unsettledCacheReadTokens(): number {
     let total = 0;
     for (const tokens of this.cacheReads.values()) total += tokens;

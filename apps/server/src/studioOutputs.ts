@@ -1,30 +1,16 @@
 import type { StudioOutputEntry } from "@synara/contracts";
 import { Effect, FileSystem, Path } from "effect";
 
-// Managed Studio subtrees that hold inputs or infrastructure, never produced content.
-// Compared case-insensitively so an agent-created "logs"/"TMP" variant is excluded too.
 const EXCLUDED_TOP_LEVEL_DIRECTORY_NAMES = new Set(["tmp", "logs", "inbox", "context", "skills"]);
 
-// Managed provider instruction files live at the workspace root. They are
-// infrastructure even when the self-healing scaffold creates them mid-turn.
 const EXCLUDED_ROOT_FILE_NAMES = new Set(["agents.md", "claude.md"]);
 
-// Never treated as outputs (or descended into) at any depth.
 const EXCLUDED_NESTED_DIRECTORY_NAMES = new Set(["node_modules"]);
 
-// Upper bound on how many distinct files a single request will stat. Checkpoint file
-// lists are deduplicated, so a realistic chat stays far below this; the cap only guards
-// a pathological thread whose turns touched thousands of files. Newest turns are
-// collected first, so when the cap bites it drops the OLDEST outputs.
 export const MAX_THREAD_OUTPUT_FILES = 500;
 
-// How many `stat` calls run concurrently. Bounded so a large output list doesn't open
-// hundreds of file descriptors at once.
 export const STAT_CONCURRENCY = 16;
 
-// Bounds for the per-turn workspace scan: the Studio root is a content folder, not a
-// codebase, so realistic trees stay far below these limits. They only guard pathological
-// content (an agent cloning a repository into the root).
 export const MAX_SCAN_DEPTH = 8;
 export const MAX_SCAN_FILES = 4_000;
 export const MAX_SCAN_ENTRIES = 20_000;
@@ -53,9 +39,7 @@ function isExcludedRootFileName(fileName: string): boolean {
   return EXCLUDED_ROOT_FILE_NAMES.has(fileName.toLowerCase());
 }
 
-// Rejects empty/dot segments so a crafted or malformed path can never escape the
-// workspace root, and skips hidden files (e.g. .DS_Store, .git) plus nested
-// infrastructure folders like node_modules.
+// Reject empty or dot segments so a crafted path cannot escape the workspace root; skip hidden files and infrastructure folders.
 function isSafeVisibleSegments(segments: readonly string[]): boolean {
   return segments.every(
     (segment) =>
@@ -82,7 +66,6 @@ export function isStudioOutputRelativePath(relativePath: string): boolean {
   return isSafeVisibleSegments(segments);
 }
 
-/** Pulls path-shaped fields from one bounded file-change activity payload. */
 function collectActivityPathValues(value: unknown, paths: string[], depth = 0): void {
   if (depth > 6 || value === null || value === undefined) {
     return;
@@ -105,10 +88,6 @@ function collectActivityPathValues(value: unknown, paths: string[], depth = 0): 
   }
 }
 
-/**
- * Extracts newest-first file paths from completed file-change activities. Providers use
- * different nested payload shapes, so only explicit path keys are accepted.
- */
 export function collectFileChangeActivityPathCandidates(
   payloadsNewestFirst: ReadonlyArray<unknown>,
 ): string[] {
@@ -138,11 +117,6 @@ export function collectFileChangeActivityPathCandidates(
   return paths;
 }
 
-/**
- * Checkpoint diff paths are git-style POSIX paths relative to the thread cwd (the Studio
- * root). Keep only safe output paths (excluded/hidden subtrees dropped) and return them
- * relative to the workspace root, newest checkpoint first, deduplicated.
- */
 export function collectThreadOutputRelativePaths(
   checkpoints: ReadonlyArray<CheckpointLike>,
 ): string[] {
@@ -176,12 +150,6 @@ export interface StudioWorkspaceFileStat {
 
 export type StudioWorkspaceScan = ReadonlyMap<string, StudioWorkspaceFileStat>;
 
-/**
- * Bounded walk of the Studio workspace root collecting candidate output files.
- * Managed input/infra subtrees, hidden entries, and symlinked directories are skipped;
- * depth, entry-count, and file-count caps keep a pathological tree from stalling the reactor.
- * Unreadable entries are skipped instead of failing the scan.
- */
 export const scanStudioWorkspaceFiles = Effect.fnUntraced(function* (input: {
   readonly workspaceRoot: string;
 }) {
@@ -223,8 +191,6 @@ export const scanStudioWorkspaceFiles = Effect.fnUntraced(function* (input: {
         if (entryName === undefined) {
           continue;
         }
-        // Count every directory entry, including excluded and unreadable ones. A
-        // file-only cap does not bound a tree containing thousands of directories.
         scannedEntryCount += 1;
         const segments = [...directory.segments, entryName];
         if (!isSafeVisibleSegments([entryName])) {
@@ -250,8 +216,6 @@ export const scanStudioWorkspaceFiles = Effect.fnUntraced(function* (input: {
               if (info.type !== "Directory" || entry.segments.length >= MAX_SCAN_DEPTH) {
                 return Effect.succeed({ ...entry, info, isLinkedDirectory: false });
               }
-              // stat() follows symlinks, so a linked directory reports as
-              // "Directory"; readLink distinguishes it without following it.
               return fileSystem.readLink(entry.entryPath).pipe(
                 Effect.match({
                   onFailure: () => ({ ...entry, info, isLinkedDirectory: false }),
@@ -288,10 +252,6 @@ export const scanStudioWorkspaceFiles = Effect.fnUntraced(function* (input: {
   return files as StudioWorkspaceScan;
 });
 
-/**
- * Files present in `after` that are new or changed since `before`, i.e. the outputs a
- * turn produced. Deletions are ignored: a removed file is no longer a listable output.
- */
 export function diffStudioWorkspaceScans(
   before: StudioWorkspaceScan,
   after: StudioWorkspaceScan,
@@ -306,11 +266,6 @@ export function diffStudioWorkspaceScans(
   return changed;
 }
 
-/**
- * Canonical payload persisted whenever the server attributes workspace files to a
- * Studio turn. Both the turn-boundary scanner and out-of-workspace generated-image
- * capture use this shape so the listing query has one path extraction contract.
- */
 export function studioOutputsCapturedActivityPayload(
   relativePaths: readonly string[],
   options?: {
@@ -329,10 +284,6 @@ export function studioOutputsCapturedActivityPayload(
   };
 }
 
-/**
- * Stats the thread-attributed output files and returns the ones that still exist, most
- * recently modified first. Missing or unreadable files are omitted instead of failing.
- */
 export const listStudioThreadOutputs = Effect.fnUntraced(function* (input: {
   readonly workspaceRoot: string;
   readonly checkpoints: ReadonlyArray<CheckpointLike>;

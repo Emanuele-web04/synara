@@ -20,7 +20,6 @@ export type PullRequestAutoFixDecision =
   | { readonly type: "wait" }
   | { readonly type: "disable"; readonly reason: "pull-request-closed" | "thread-unavailable" }
   | { readonly type: "pause"; readonly reason: PullRequestAutoFixPauseReason }
-  /** Persist a bookkeeping change without starting a turn. */
   | {
       readonly type: "update";
       readonly status: "watching";
@@ -43,14 +42,11 @@ type ThreadActivity = Pick<
   | "interactionMode"
 >;
 
-/** The chat's working tree, read once per poll. `null` when git status could not be read. */
 export interface PullRequestAutoFixCheckout {
   readonly branch: string | null;
   readonly clean: boolean;
 }
 
-// A thread that is working or waiting on the user is left alone: fixes queue behind nothing
-// and never race an approval prompt.
 export function isThreadBusyForAutoFix(thread: ThreadActivity): boolean {
   return (
     threadHasInFlightTurn(thread) ||
@@ -59,8 +55,6 @@ export function isThreadBusyForAutoFix(thread: ThreadActivity): boolean {
   );
 }
 
-// True once a turn requested at or after `since` has finished. Covers the gap between
-// dispatching the fix turn and the session reporting it as running.
 function hasTurnFinishedSince(thread: ThreadActivity, since: string): boolean {
   const turn = thread.latestTurn;
   return turn !== null && turn.requestedAt >= since && turn.state !== "running";
@@ -95,14 +89,12 @@ export function decidePullRequestAutoFix(input: {
     (check) => check.status === "failure" || check.status === "cancelled",
   );
   if (checksSettled && !failed) {
-    // A successful rerun can turn the same commit green without any push.
     return state.status === "fixing" || state.attempts > 0
       ? { type: "update", status: "watching", attempts: 0 }
       : { type: "wait" };
   }
   if (state.status === "fixing" && !pushedSinceLastFix) {
-    // GitHub can briefly report the previous head after a successful push. Keep the
-    // attempt until one poll interval after completion; unresolved CI cannot wait forever.
+    // GitHub can briefly report the previous head after a push; keep the attempt until one poll interval after completion.
     if (!hasTurnFinishedSince(thread, state.updatedAt)) return { type: "wait" };
     const completedAt = thread.latestTurn!.completedAt ?? thread.latestTurn!.requestedAt;
     return input.now - Date.parse(completedAt) <= 60_000
@@ -121,9 +113,6 @@ export function decidePullRequestAutoFix(input: {
     return { type: "pause", reason: "attempt-limit" };
   }
 
-  // A fix edits whatever is checked out. On the PR's own branch it runs as is; on another
-  // branch (e.g. the next PR of a stack) the agent switches over, but only from a clean
-  // working tree so in-progress edits are never carried along or lost.
   if (checkout === null || thread.interactionMode === "plan" || pullRequest.headBranch === null)
     return { type: "wait" };
   const headBranch = pullRequest.headBranch;
@@ -146,8 +135,6 @@ export function decidePullRequestAutoFix(input: {
 
 const inlineCode = (value: string) => `\`${value.replace(/[`\s]+/g, "")}\``;
 
-// A one-line notice, like Claude Code's CI event: the agent reads the failures itself with
-// `gh`, so the message only names the PR and commit, any branch switch, and when to push.
 export function buildPullRequestAutoFixPrompt(input: {
   readonly prNumber: number;
   readonly pullRequestUrl: string;

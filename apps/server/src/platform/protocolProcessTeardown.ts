@@ -15,12 +15,7 @@ import { createWindowsTeardownProcessSnapshotObserver } from "./windowsProcessSn
 const WINDOWS_COLD_CAPTURE_MS = 8_000;
 const WINDOWS_INSPECTION_MS = 1_500;
 
-/**
- * Capture before asking an adapter to disconnect: disconnect may terminate or
- * reparent its children. Retain that snapshot on failure, and memoize only proven
- * cleanup. A retry must never mistake an empty post-exit tree for exit evidence.
- * The caller must bound its protocol request; forced teardown still runs if it fails.
- */
+/** Capture before disconnect, which may terminate or reparent children; keep the snapshot on failure and memoize only proven cleanup. */
 export function createProtocolProcessTeardown(
   child: ProcessExitHandle,
   disconnect: () => Promise<void>,
@@ -36,8 +31,7 @@ export function createProtocolProcessTeardown(
     if (pending) return pending;
     pending = Promise.resolve()
       .then(async () => {
-        // Cold PowerShell/CIM startup needs its own bounded budget. Keep the
-        // observer warm for proof; do not change other runtime owners' deadlines.
+        // Cold PowerShell/CIM startup needs its own budget; keep the observer warm for proof without changing other owners' deadlines.
         const observer =
           platform === "win32"
             ? createWindowsTeardownProcessSnapshotObserver({
@@ -62,7 +56,6 @@ export function createProtocolProcessTeardown(
               errors.push(error);
             }
           } else if (observer && captured) {
-            // Warm a retry's observer, but never replace the original identities.
             await observer.captureWithin(WINDOWS_COLD_CAPTURE_MS);
           }
           if (!disconnected) {

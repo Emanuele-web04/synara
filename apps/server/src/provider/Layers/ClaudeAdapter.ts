@@ -28,14 +28,6 @@ import {
   ambientClaudeConfigDir,
   readClaudeSessionMessagesInEnvironment,
 } from "../claudeSessionStore.ts";
-/**
- * ClaudeAdapterLive - Scoped live implementation for the Claude Agent provider adapter.
- *
- * Wraps `@anthropic-ai/claude-agent-sdk` query sessions behind the generic
- * provider adapter contract and emits canonical runtime events.
- *
- * @module ClaudeAdapterLive
- */
 import { execProcessFile, spawnProcess } from "@synara/shared/processRuntime";
 import type {
   AgentInfo,
@@ -259,19 +251,13 @@ type PromptQueueItem =
       readonly type: "terminate";
     };
 
-/**
- * The native message a completed Synara turn ended at, so "Fork from this
- * turn" can stop the SDK fork there. Synara assistant message ids are not
- * Claude message uuids, so the turn id is the only stable join.
- */
+/** Synara assistant message ids are not Claude message uuids, so the turn id is the only stable join. */
 interface ClaudeTurnBoundary {
   readonly turnId: string;
   readonly sessionId: string;
   readonly assistantUuid: string;
 }
 
-// Bounds the resume cursor; forking from an older turn falls back to the
-// imported transcript.
 const CLAUDE_TURN_BOUNDARY_LIMIT = 64;
 
 function parseClaudeTurnBoundaries(value: unknown): ReadonlyArray<ClaudeTurnBoundary> {
@@ -307,13 +293,8 @@ interface ClaudeTurnState {
   readonly turnId: TurnId;
   readonly startedAt: string;
   readonly interactionMode: ProviderInteractionMode;
-  // True for auto-started turns that wrap assistant output arriving without an
-  // active turn (background agent/subagent responses between user prompts).
-  // Synthetic turns are never steered: a sendTurn auto-closes them, and a
-  // steerTurn falls back to a normal turn dispatch.
   readonly synthetic?: true;
   readonly explicitCompaction?: { readonly nativeSessionId: string; boundaryObserved: boolean };
-  // Set while a "Compacting context" progress row awaits its compact boundary.
   compactionInProgress?: boolean;
   readonly assistantTextBlocks: Map<number, AssistantTextBlockState>;
   readonly reasoningBlocks: Map<
@@ -321,7 +302,6 @@ interface ClaudeTurnState {
     { itemId: string; text: string; completed: boolean; snapshotReceived?: boolean }
   >;
   reasoningMessageId?: string;
-  // Native fork boundaries must belong to this turn, never the prior session message.
   lastAssistantUuid?: string;
   readonly assistantTextBlockOrder: Array<AssistantTextBlockState>;
   readonly capturedProposedPlanKeys: Set<string>;
@@ -333,22 +313,15 @@ interface ClaudeTurnState {
     readonly message: string;
     readonly httpStatus?: number;
   };
-  // Result legs this turn already retried in place (after an edge block or an
-  // expired login). Their result usage is not settled separately, so completion
-  // folds it into the turn.
   readonly retriedLegs?: {
     readonly processedTokens: number;
     readonly cacheReadTokens: number;
-    // The latest failed result; a Stop during the wait settles cost and model usage with it.
     readonly lastResult: SDKResultMessage;
   };
   readonly edgeBlockRetryAttempts?: number;
   readonly authRefreshRetried?: true;
   nextSyntheticAssistantBlockIndex: number;
-  // Offset into assistantTextBlockOrder where the current assistant API
-  // message's blocks begin. A turn spans many API messages (tool-use round
-  // trips; a subagent's whole conversation shares one synthetic turn), while
-  // snapshot backfill aligns by position within a single message.
+  // A turn spans many API messages, while snapshot backfill aligns by position within a single message.
   assistantMessageBlockBase: number;
 }
 
@@ -431,30 +404,16 @@ interface ToolInFlight {
   readonly lastEmittedInputFingerprint?: string;
 }
 
-// One live Task tool spawn. Subagent SDK traffic is keyed by the Task tool_use_id
-// (parent_tool_use_id on forwarded messages); the task_id arrives later via
-// task_started and is what query.stopTask needs.
 interface ClaudeSubagentRun {
   readonly toolUseId: string;
   taskId: string | undefined;
   readonly context: ClaudeSessionContext;
-  // Task tool_use_id of the subagent whose conversation launched this one
-  // (a nested spawn). Absent when the main conversation launched it.
   readonly ownerToolUseId: string | undefined;
-  // The launching Task tool_result returns before this subagent finishes:
-  // run_in_background, a later move to the background, or a resume.
   background: boolean;
-  // The launcher's turn when this run started. Late lifecycle corrections for
-  // the launching tool call stay on that turn instead of the next one.
   launchTurnId: TurnId | undefined;
   launchTool: ToolInFlight | undefined;
   title: string | undefined;
-  // The last brief surfaced on the child thread. A foreground spawn forwards
-  // its prompt as a user message; a background spawn or resume does not, so
-  // the launching call supplies it and a later forwarded copy is skipped.
   lastBrief: string | undefined;
-  // The last resolved model id surfaced for this subagent (from its assistant
-  // messages), so the child thread is updated once per distinct model.
   reportedModel: string | undefined;
 }
 
@@ -462,8 +421,7 @@ type ClaudeTokenUsageState = "current" | "skip-compaction-call" | "awaiting-fres
 
 interface ClaudeSessionContext {
   resultUsageBaseline?: ClaudeResultUsageBaseline;
-  // Claude Code restores a resumed session's saved usage totals into the first
-  // result of a new process. Until a baseline exists, a result is not one turn.
+  // Claude Code restores saved usage totals into the first result of a resumed process, so it is not one turn until a baseline exists.
   resultUsageMayIncludeResumedTotals?: boolean;
   readonly gatewaySessionLease?: AgentGatewaySessionLease;
   session: ProviderSession;
@@ -472,7 +430,6 @@ interface ClaudeSessionContext {
   readonly promptQueue: Queue.Queue<PromptQueueItem>;
   readonly query: ClaudeQueryRuntime;
   readonly artifactsEnabled: boolean;
-  // Tool names from Claude's `init` message, once the first turn has produced it.
   initToolNames?: ReadonlySet<string>;
   readonly commandDiscoveryKey: string;
   readonly accountDiscoveryKey: string;
@@ -487,45 +444,23 @@ interface ClaudeSessionContext {
   streamFiber: Fiber.Fiber<void, Error> | undefined;
   readonly startedAt: string;
   readonly basePermissionMode: PermissionMode | undefined;
-  // The mode the CLI provably spawned in (from queryOptions, or the SDK's
-  // "default" when omitted). This is the ONLY permission mode we can prove the
-  // running CLI is in: `canUseTool` is shadowed under bypassPermissions, so once
-  // any prompt has run the CLI's mode is opaque (a future SDK adding a
-  // mode-changing tool like EnterPlanMode would silently diverge from anything
-  // we tracked). We therefore only skip the redundant first-turn
-  // `setPermissionMode` while this spawn state is still authoritative.
+  // Only the spawn mode is provable: canUseTool is shadowed under bypassPermissions, so after any prompt the CLI's mode is opaque.
   readonly spawnPermissionMode: PermissionMode;
-  // True until the first prompt of the session has been dispatched. While true,
-  // the CLI is provably still in `spawnPermissionMode`; once cleared we can no
-  // longer prove the CLI's mode, so every turn re-sends `setPermissionMode`
-  // unconditionally.
   firstTurnSpawnModeAuthoritative: boolean;
   lastInteractionMode: ProviderInteractionMode | undefined;
   currentApiModelId: string | undefined;
   resumeSessionId: string | undefined;
   readonly pendingApprovals: Map<ApprovalRequestId, PendingApproval>;
-  // Supervised-mode "Always allow this session": later canUseTool prompts
-  // auto-allow for this live session only. Auto must keep routing every SDK
-  // "ask" outcome through its reviewer/user boundary.
   approvalsAlwaysAllowedForSession: boolean;
   readonly pendingUserInputs: Map<ApprovalRequestId, PendingUserInput>;
-  // Completed turn ids only. SDK message bodies (tool results, file reads, edit
-  // inputs) are not retained: nothing live reads them back, and keeping them made
-  // memory grow with every turn of a long session. `readThread` reports each turn
-  // with an empty `items` list; the durable transcript lives in Claude's own
-  // session files and in Synara's runtime event log.
+  // SDK message bodies are not retained: nothing reads them back and keeping them grew memory with every turn.
   readonly turns: Array<{ readonly id: TurnId }>;
   readonly inFlightTools: Map<number, ToolInFlight>;
   readonly trackedTasks: Map<string, ClaudeTrackedTask>;
   turnState: ClaudeTurnState | undefined;
-  // Survives `turnState` being cleared so a terminal result that arrives with no
-  // live turn still names the turn it settles. An id-less `turn.completed` is
-  // dropped by runtime ingestion and leaves the projection running forever.
+  // Survives turnState clearing so a late terminal result still names its turn; an id-less turn.completed is dropped and strands the projection.
   lastTurnId: TurnId | undefined;
   interruptRequestedTurnId: TurnId | undefined;
-  // An in-place retry (edge block or expired login) waiting to re-prompt the idle
-  // CLI. The turn stays open meanwhile; whoever takes this entry first owns (or
-  // cancels) the retry.
   pendingTurnRetry?:
     | {
         readonly turnId: TurnId;
@@ -533,8 +468,6 @@ interface ClaudeSessionContext {
         fiber?: Fiber.Fiber<void>;
       }
     | undefined;
-  // The CLI and account environment `claude auth status` refreshes this
-  // session's login with. Main sessions only; subagent contexts never retry.
   readonly credentialRefresh?: {
     readonly binaryPath: string;
     readonly env: NodeJS.ProcessEnv;
@@ -553,107 +486,53 @@ interface ClaudeSessionContext {
   hasObservedCacheRequest?: boolean;
   tokenUsageState: ClaudeTokenUsageState;
   compactionMessageId: string | undefined;
-  // Assistant snapshots report one API call at a time. Keep their processed-token
-  // accounting separately from the current context size so compaction can clear
-  // the meter without resetting the cumulative processed estimate.
+  // Assistant snapshots report one API call; keep processed-token accounting apart from context size so compaction cannot reset the total.
   processedTokenTotal: number;
   processedTokenTurnBaseline: number;
-  // Native results normally delimit SDK turns. A synthetic UI turn can close
-  // before its result, so every logical completion must advance this baseline.
+  // A synthetic UI turn can close before its result, so every logical completion must advance this baseline.
   processedTokenResultBaseline: number;
   processedTokenBaselineKnown: boolean;
   readonly requestUsage: ClaudeRequestUsage;
   lastResultUuid: string | undefined;
-  // Last effective fast-mode state Claude Code reported, as `state:reason`.
-  // `currentFastMode` is only what was requested; the account can still refuse it.
+  // currentFastMode is only what was requested; the account can still refuse it.
   lastFastModeSignature: string | undefined;
   lastAssistantUuid: string | undefined;
   turnBoundaries: Array<ClaudeTurnBoundary>;
   lastThreadStartedId: string | undefined;
-  // Original API model id the runtime rerouted away from (safeguard refusal
-  // fallback). Tracks the in-flight turn only; turn completion restores the
-  // user-selected model via setModel so the fallback cannot pin later turns.
+  // Turn completion restores the selected model via setModel so the fallback cannot pin later turns.
   rerouteOriginalApiModelId: string | undefined;
-  // Context-size warnings already emitted for this session (once per threshold).
   readonly emittedContextUsageWarnings: Set<string>;
   stopped: boolean;
-  // Unrecognized SDK message kinds already surfaced as a runtime warning. Newer
-  // Claude SDKs stream high-frequency telemetry (e.g. `thinking_tokens`); de-duping
-  // here keeps a single unknown kind from flooding the conversation timeline.
+  // De-dupe unknown SDK kinds so high-frequency telemetry like thinking_tokens cannot flood the timeline.
   readonly warnedUnhandledSdkKinds: Set<string>;
-  // Live Task tool spawns keyed by tool_use_id. Each run owns a scoped context
-  // whose events carry `subagentRefs`, so ingestion routes them to the child thread.
   readonly subagentRuns: Map<string, ClaudeSubagentRun>;
   readonly pendingSubagentSteers: Map<string, Array<string>>;
-  // Stop requests that arrived before task_started mapped the tool_use_id to an
-  // SDK task id; fired via query.stopTask the moment the mapping lands.
   readonly pendingSubagentStops: Set<string>;
-  // Last background-task ids from background_tasks_changed (REPLACE
-  // semantics); diffed so only newly backgrounded work gets announced.
-  // Foreground/terminal patches may evict ids, but background patches never
-  // seed the set because they can race the aggregate snapshot and suppress its
-  // "Moved to background" notice entirely.
+  // Background patches never seed the set: they can race the aggregate snapshot and suppress its "Moved to background" notice.
   readonly knownBackgroundTaskIds: Set<string>;
-  // Turn that was running when each task started. Task messages can arrive
-  // after that turn ended (a stopped turn's subagents report "stopped", a
-  // background task finishes later) and must stay attributed to it rather
-  // than to whatever turn is active by then.
+  // Task messages can arrive after their turn ended and must stay attributed to it, not to whichever turn is active by then.
   readonly taskTurnIds: Map<string, TurnId>;
-  // Task ids with provider-terminal evidence. Agent-scoped human interactions
-  // are cancelled only on this evidence (or whole-session stop), never merely
-  // because their parent foreground turn completed.
   readonly terminalTaskIds: Set<string>;
-  // Root only. Main-conversation tasks registered in the foreground (task id ->
-  // the subagent's Task tool_use_id, if any) that have not published terminal
-  // evidence. A foreground task cannot outlive its turn, but an aborted or
-  // failed turn may never get a terminal task message for it; turn end
-  // publishes that evidence so the task cannot stay live forever.
+  // A foreground task cannot outlive its turn, but an aborted turn may never get a terminal task message; turn end publishes that evidence.
   readonly foregroundTasks: Map<string, string | undefined>;
-  // Root only. Steers queued into a live turn that the CLI has not started
-  // reading yet (command uuid -> steered turn id). The CLI reads a queued
-  // message only when it builds its next model request, so a foreground Bash
-  // call or subagent would hold the steer until it returns, often minutes.
-  // While one is pending, that foreground work moves to the background.
+  // The CLI reads a queued steer only when building its next request, so foreground Bash or a subagent would hold it for minutes.
   readonly pendingSteers: Map<string, TurnId>;
-  // Root only. Foreground tasks settled at turn end. Late progress from the
-  // aborted task is dropped so it cannot mark the task live again.
   readonly turnEndSettledTaskIds: Set<string>;
-  // Final status per tool-use id whose task already settled (terminal
-  // task_updated or task_notification). Late messages still tagged with them
-  // must not resurrect a scoped run: the synthetic turn that would start on
-  // the settled child thread never completes and pins the strip row on
-  // "Running". The status also corrects the Task tool_result's error shape
-  // (a user stop returns an error result that would otherwise read "Failed").
+  // Late messages tagged with a settled task must not resurrect its run, or the synthetic child turn pins the strip row on "Running".
   readonly settledSubagentToolUseIds: Map<string, "completed" | "failed" | "stopped">;
-  // Root only. Tool use id -> the Task tool_use_id of the subagent whose
-  // conversation opened that tool. It routes task lifecycle events (which carry
-  // no parent_tool_use_id) and nested subagents to the child thread that owns them.
   readonly subagentToolOwners: Map<string, string>;
-  // Root only. Live/pinned owners and a bounded window of settled runs: work a
-  // subagent left behind (a background Bash) can still report after it settles.
   readonly subagentRunHistory: Map<string, ClaudeSubagentRun>;
   readonly subagentToolUseIdByTaskId: Map<string, string>;
   readonly subagentToolUseIdAliases: Map<string, string>;
   readonly subagentTaskOwners: Map<string, string>;
-  // Live workflow runs (task_type "local_workflow") by task id. The SDK carries no
-  // parent-task linkage, so agent tasks that start while exactly one workflow is
-  // live get tagged with it (recorded in workflowTaskIdByMemberTaskId); with
-  // concurrent workflows membership is ambiguous and stays untagged.
+  // The SDK has no parent-task linkage, so agent tasks starting while exactly one workflow is live join it; concurrent ones stay ambiguous.
   readonly liveWorkflowTaskIds: Set<string>;
-  // Workflow identity survives a terminal task_updated until task_notification
-  // supplies the authoritative final output file.
   readonly knownWorkflowTaskIds: Set<string>;
   readonly workflowTaskIdByMemberTaskId: Map<string, string>;
-  // Live transcript-directory pollers per workflow task id, plus the agent
-  // labels seen so far (first-seen order from "<phase>: <label>" progress
-  // descriptions) that the poller zips against journal start order.
   readonly workflowRuntimePollers: Map<string, Fiber.Fiber<void>>;
   readonly workflowAgentLabels: Map<string, Array<string>>;
-  // Poller state per workflow task id, kept reachable so settle can backfill
-  // runtime-only fields (effort) into the final output-file snapshots.
+  // Kept so settle can backfill runtime-only fields (effort) into the final output-file snapshots.
   readonly workflowRuntimeStates: Map<string, ClaudeWorkflowRuntimeState>;
-  // Root contexts only: where the CLI writes this session's transcript, and the
-  // read position for Monitor events the SDK stream does not forward.
   readonly claudeConfigDir?: string;
   readonly monitorEventCursor?: ClaudeMonitorEventCursor;
   readonly subagentRefs?: {
@@ -665,9 +544,7 @@ interface ClaudeSessionContext {
 
 interface ClaudeStopSessionOptions {
   readonly emitExitEvent?: boolean;
-  // A terminal SDK message is handled on the stream fiber itself. In that
-  // path, closing the query lets the stream finish naturally; interrupting the
-  // current fiber would abort teardown before the session is removed.
+  // A terminal SDK message is handled on the stream fiber, so close the query instead of interrupting that fiber, which would abort teardown.
   readonly interruptStream?: boolean;
 }
 
@@ -695,12 +572,8 @@ function cancellableClaudeMessageStream(
   queryRuntime: AsyncIterable<SDKMessage>,
   options: { readonly prestart: boolean },
 ): AsyncIterable<SDKMessage> {
-  // Stream interruption awaits the iterator's `return()`, and an SDK query is an async
-  // generator: its `return()` queues behind the pending `next()`, which never settles
-  // while Claude sits idle. Cancellation must win that race, or stopping an idle session
-  // hangs before the process tree is torn down, and quit leaves Claude running.
-  // SDK discovery (Auto mode) waits for a handshake that only starts on the first
-  // iterator read, so `prestart` issues that read now and keeps it for the consumer.
+  // An SDK query's return() queues behind the pending next(), which never settles while Claude is idle, so cancellation must win that race.
+  // SDK discovery waits for a handshake that starts on the first iterator read, so prestart issues it now.
   const iterator = queryRuntime[Symbol.asyncIterator]();
   let firstResult = options.prestart ? iterator.next() : undefined;
   void firstResult?.catch(() => undefined);
@@ -751,11 +624,8 @@ interface ClaudeProcessOwner {
   process?: ClaudeOwnedProcess;
 }
 
-// A prewarmed CLI nobody adopted is reaped after this long, so none stays up at rest.
 const CLAUDE_WARM_LAUNCH_IDLE = Duration.seconds(25);
 
-// Compare the actual process identity, not launch provenance or the generation
-// a draft does not have yet. Key order and absent-versus-undefined never matter.
 function claudeWarmLaunchKey(
   input: Parameters<ClaudeAdapterShape["startSession"]>[0],
   synaraChatIdentity: boolean,
@@ -819,8 +689,6 @@ async function readInstalledClaudeCliVersion(input: {
 
 export interface ClaudeAdapterLiveOptions {
   readonly hasResumeTranscript?: typeof hasClaudeResumeTranscript;
-  // Async because the default implementation lazily imports the Claude Agent
-  // SDK; test doubles may still return a runtime synchronously.
   readonly createQuery?: (input: {
     readonly prompt: AsyncIterable<SDKUserMessage>;
     readonly options: ClaudeQueryOptions;
@@ -836,10 +704,7 @@ export interface ClaudeAdapterLiveOptions {
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
   readonly workflowRuntimePollIntervalMs?: number;
-  // Waits before each automatic retry of an edge-blocked turn. Tests shrink them.
   readonly edgeBlockRetryDelaysMs?: ReadonlyArray<number>;
-  // Refreshes the stored Claude login before an expired-login turn is retried.
-  // Defaults to `claude auth status` under the shared auth-status lock.
   readonly refreshClaudeCredential?: (input: {
     readonly binaryPath: string;
     readonly env: NodeJS.ProcessEnv;
@@ -872,8 +737,7 @@ function resolveClaudeArtifactsState(input: {
   return available ? "available" : "unavailable";
 }
 
-// Claude drops these while the Artifact tool is off, which would leave the composer
-// no row to explain why. Listed only when Claude did not report them itself.
+// Claude drops these while the Artifact tool is off; list them only when Claude did not, so the composer can explain why.
 const CLAUDE_ARTIFACT_COMMANDS = [
   { name: "design", description: "Make a new Design artifact from a brief" },
   { name: "slides", description: "Make a new Slides deck artifact from a brief" },
@@ -1089,12 +953,7 @@ function interruptionMessageFromClaudeCause(cause: Cause.Cause<Error>): string {
   return isClaudeInterruptedMessage(message) ? "Claude runtime interrupted." : message;
 }
 
-// SIGINT (130) and SIGTERM (143) are graceful stop requests, not crashes. When the
-// Claude subprocess receives one from outside our own stop path (an idle reaper, the
-// OS, or a parent process tearing the process group down), the SDK stream throws
-// "Claude Code process exited with code 143". Treat that as a suspend-and-resume,
-// not a hard failure with an error toast. SIGKILL (137) is intentionally excluded:
-// it usually signals an OOM/forced kill that is worth surfacing.
+// SIGINT/SIGTERM exits (130/143) outside our stop path are graceful stops, so suspend and resume; SIGKILL (137) is likely OOM.
 const CLAUDE_BENIGN_TERMINATION_EXIT_CODES = new Set([130, 143]);
 
 const CLAUDE_BENIGN_TERMINATION_MESSAGE =
@@ -1192,8 +1051,7 @@ function claudeEffectiveContextBudget(context: ClaudeSessionContext): number | u
   );
 }
 
-// Safeguard reroutes (e.g. Fable 5 refusal -> Opus fallback) stream as an
-// untyped system message; match it structurally so SDK type drift stays inert.
+// Safeguard reroutes stream as an untyped system message; match it structurally so SDK type drift stays inert.
 interface ClaudeModelRefusalFallback {
   readonly originalModel: string;
   readonly fallbackModel: string;
@@ -1220,8 +1078,7 @@ function readClaudeModelRefusalFallback(message: unknown): ClaudeModelRefusalFal
   if (record.type !== "system" || record.subtype !== "model_refusal_fallback") {
     return undefined;
   }
-  // Claude Agent SDK 0.3.x emits snake_case fields. Accept camelCase too so a
-  // future typed SDK projection cannot silently disable reroute protection.
+  // SDK 0.3.x emits snake_case; accept camelCase too so a typed projection cannot silently disable reroute protection.
   const originalModel =
     readNonEmptyString(record.original_model) ?? readNonEmptyString(record.originalModel);
   const fallbackModel =
@@ -1238,8 +1095,6 @@ function readClaudeModelRefusalFallback(message: unknown): ClaudeModelRefusalFal
   };
 }
 
-// Git and published-change notifications stream as untyped system messages;
-// match structurally so SDK type drift stays inert.
 interface ClaudeVcsStateChange {
   readonly kind?: string;
   readonly cwd?: string;
@@ -1275,8 +1130,6 @@ function readClaudeVcsStateChange(message: unknown): ClaudeVcsStateChange | unde
 }
 
 const DEFAULT_WORKFLOW_RUNTIME_POLL_INTERVAL_MS = 2_000;
-// Synthetic description for poller-emitted task.progress events; consumers key
-// off payload.workflowAgents, not this text.
 const WORKFLOW_AGENTS_PROGRESS_DESCRIPTION = "Workflow agents";
 
 function resolveSelectedClaudeThinkingToggle(
@@ -1294,8 +1147,6 @@ function asCanonicalTurnId(value: TurnId): TurnId {
   return value;
 }
 
-// Task events belong to the turn that started the task, falling back to the
-// active turn for tasks this session never saw start.
 function taskTurnIdField(
   context: Pick<ClaudeSessionContext, "taskTurnIds" | "turnState">,
   taskId: string,
@@ -1323,12 +1174,10 @@ function toPermissionMode(value: unknown): PermissionMode | undefined {
   }
 }
 
-// CLI metadata is authoritative. Keep legacy fallbacks only for fields older CLIs omit.
 function claudeModelCapabilities(model: ModelInfo): ModelCapabilities {
   const base = getModelCapabilities(PROVIDER, model.resolvedModel ?? model.value);
   const apiEfforts = model.supportsEffort === false ? [] : model.supportedEffortLevels;
-  // The CLI lists levels without its default. Keep the catalog default, which an unset
-  // effort resolves to, or menus show the first level while the default is dropped.
+  // The CLI lists levels without its default; keep the catalog default or menus show the first level while the default is dropped.
   const defaultEffort = getDefaultEffort(base);
   const nativeEfforts: EffortOption[] | undefined = apiEfforts?.map((value) => ({
     value,
@@ -1480,8 +1329,6 @@ function syncClaudeCacheResumeCursor(context: ClaudeSessionContext): void {
     string,
     unknown
   >;
-  // Cache observations can precede the first SDK message. Preserve the saved
-  // transcript counters rather than deriving them from unloaded local turns.
   context.session = {
     ...context.session,
     resumeCursor: {
@@ -1507,8 +1354,7 @@ function hasActiveClaudeCompactionWork(context: ClaudeSessionContext): boolean {
   return hasActiveClaudeRuntimeWork(context) || hasUnfinishedClaudeTasks(context.trackedTasks);
 }
 
-// Claude Code stopped offering its own task-list tools to current models; the
-// turn plan now arrives through Synara's gateway tool under the SDK's MCP name.
+// Claude Code stopped offering its task-list tools to current models; the plan arrives through Synara's gateway tool under the SDK's MCP name.
 const CLAUDE_SYNARA_UPDATE_PLAN_TOOL_NAME = `mcp__${SYNARA_MCP_SERVER_NAME}__${SYNARA_UPDATE_PLAN_TOOL_NAME}`;
 
 function classifyToolItemType(toolName: string): CanonicalItemType {
@@ -1516,8 +1362,7 @@ function classifyToolItemType(toolName: string): CanonicalItemType {
     return "plan";
   }
   const normalized = toolName.toLowerCase();
-  // Claude SDK qualifies MCP tools as mcp__<server>__<tool>. Match the exact
-  // terminal tool name before server names and broad edit/image checks interfere.
+  // The SDK qualifies MCP tools as mcp__<server>__<tool>; match the terminal name first so server names do not trip edit/image checks.
   const mcpSeparator = toolName.startsWith("mcp__") ? toolName.indexOf("__", "mcp__".length) : -1;
   const nativeToolName =
     mcpSeparator > "mcp__".length ? toolName.slice(mcpSeparator + 2) : toolName;
@@ -1534,9 +1379,7 @@ function classifyToolItemType(toolName: string): CanonicalItemType {
   ) {
     return "plan";
   }
-  // Subagent launches are Claude's own tools. An MCP tool whose server or name
-  // merely mentions "agent" never carries subagent routing data, so it would
-  // render as an unrouted agent task instead of a plain tool call.
+  // Subagent launches are Claude's own tools; an MCP tool merely mentioning "agent" carries no routing data and must stay a plain tool call.
   const isMcpTool = mcpSeparator > "mcp__".length;
   if (!isMcpTool && normalized.includes("agent")) {
     return "collab_agent_tool_call";
@@ -1593,9 +1436,7 @@ function isReadOnlyToolName(toolName: string): boolean {
 }
 
 function classifyRequestType(toolName: string): CanonicalRequestType {
-  // MCP tools are always generic tool approvals, whatever their names contain
-  // ("search", "create_file", "run_command"): a command or file kind would let
-  // "Always allow this session" on one MCP tool widen the whole session.
+  // MCP tools are always generic approvals: a command or file kind would let "Always allow this session" on one tool widen the whole session.
   if (toolName.startsWith("mcp__")) {
     return "tool_approval";
   }
@@ -1603,10 +1444,7 @@ function classifyRequestType(toolName: string): CanonicalRequestType {
     return "file_read_approval";
   }
   const itemType = classifyToolItemType(toolName);
-  // Everything else — MCP tools, subagent launches, plain built-ins — is a generic
-  // tool approval. This must be the canonical request type, not an item-type string:
-  // the request kind mapping is keyed on approval types, and an unmapped value makes
-  // the approval unrenderable, which hangs the turn with no way to respond.
+  // Must be the canonical request type, not an item-type string: an unmapped value makes the approval unrenderable and hangs the turn.
   return itemType === "command_execution"
     ? "command_execution_approval"
     : itemType === "file_change"
@@ -1622,8 +1460,7 @@ function summarizeToolRequest(
   const commandValue = input.command ?? input.cmd;
   const command = typeof commandValue === "string" ? commandValue : undefined;
   if (command && command.trim().length > 0) {
-    // Truncation can land on a space or newline even after trimming the full
-    // command. Runtime-event display metadata must itself end trimmed.
+    // Truncation can land on whitespace even after trimming; display metadata must end trimmed.
     return `${toolName}: ${command.trim().slice(0, 400).trimEnd()}`;
   }
   if (serializedInput.length <= 400) {
@@ -1632,18 +1469,11 @@ function summarizeToolRequest(
   return `${toolName}: ${serializedInput.slice(0, 397)}...`;
 }
 
-// Tools whose result is surfaced through a dedicated runtime channel — AskUserQuestion
-// via the user-input request flow, ExitPlanMode via the proposed-plan flow — must NOT
-// also emit a generic tool-call lifecycle item, or the timeline shows a redundant
-// "ToolName: {json}" row alongside the real interaction surface.
+// AskUserQuestion and ExitPlanMode surface through their own flows; a generic tool item would duplicate them as a redundant row.
 function isClientSurfacedClaudeTool(toolName: string): boolean {
   return toolName === "AskUserQuestion" || toolName === "ExitPlanMode";
 }
 
-// SDK system subtypes that are Claude's own bookkeeping, footer toasts or
-// housekeeping. Claude Code keeps them out of the transcript (toasts, debug-only
-// lines), so they never become transcript rows here either. Includes subtypes
-// newer CLIs emit that the SDK types do not list yet.
 const QUIET_CLAUDE_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set([
   "notification",
   "memory_recall",
@@ -1658,7 +1488,6 @@ const QUIET_CLAUDE_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set([
   "permission_retry",
 ]);
 
-// SDK events about missing context or session data need a visible warning.
 const CLAUDE_DATA_WARNINGS: ReadonlyMap<string, string> = new Map([
   ["mirror_error", "Claude could not sync part of this session's transcript."],
   ["instruction_size_warning", "Some Claude instructions exceeded the size limit."],
@@ -1670,9 +1499,6 @@ export function isQuietClaudeSystemSubtype(subtype: string): boolean {
   return QUIET_CLAUDE_SYSTEM_SUBTYPES.has(subtype) || subtype.startsWith("ui_");
 }
 
-// Stable per-call identity stamped on every tool lifecycle event's data so the client
-// can collapse started/updated/completed (and dedupe parallel calls) by tool-call id
-// instead of relying on row adjacency. Mirrors the shape other adapters emit (Pi/Grok).
 function toolLifecycleEventData(
   tool: Pick<ToolInFlight, "itemId" | "toolName" | "input">,
   extra?: Record<string, unknown>,
@@ -1747,11 +1573,9 @@ const CLAUDE_SETTING_SOURCES = [
   "local",
 ] as const satisfies ReadonlyArray<SettingSource>;
 const CLAUDE_CONTEXT_USAGE_TIMEOUT_MS = 1_000;
-// The SDK's interrupt resolves only once the CLI acknowledges it; a wedged CLI
-// would otherwise stall the caller (and the provider command reactor) forever.
+// The SDK's interrupt resolves only once the CLI acknowledges it; a wedged CLI would stall the caller forever.
 const CLAUDE_INTERRUPT_TIMEOUT = Duration.seconds(10);
-// Moving foreground work aside for a steer is best effort: the steer is already
-// queued, so a wedged CLI must not hold the stream handler that requested it.
+// Best effort: the steer is already queued, so a wedged CLI must not hold the stream handler that requested it.
 const CLAUDE_STEER_BACKGROUND_TIMEOUT = Duration.seconds(10);
 export const buildEmbeddedClaudeSystemPromptAppend = (
   gatewayControlAvailable: boolean,
@@ -1799,9 +1623,7 @@ function buildClaudeSdkSubagents(): Record<string, AgentDefinition> {
     };
   }
 
-  // Effort-tier worker variants: the Agent tool input has a `model` param but no
-  // effort param, so effort is selected by picking the matching worker type.
-  // Model stays unset (inherit) so the tool's `model` input composes with it.
+  // The Agent tool has a `model` param but no effort param, so effort is chosen by worker type; model stays unset so it composes.
   for (const tier of CLAUDE_WORKER_EFFORT_TIERS) {
     const agentName = `worker-${tier}`;
     if (agents[agentName]) {
@@ -1821,10 +1643,7 @@ function isClaudeCompactionCommand(text: string | undefined): boolean {
   return /^\/compact(?:\s|$)/.test(text?.trim() ?? "");
 }
 
-// `/name` followed by whitespace or end of input. A path such as `/Users/me/x`
-// continues with another slash and stays ordinary model input. When the session
-// reported its commands, `/etc is odd` stays model input too; without that list
-// (startup race, discovery failure) the shape alone decides.
+// A path like `/Users/me/x` continues with another slash and stays model input; without the session's command list the shape alone decides.
 function isClaudeNativeSlashCommand(
   text: string | undefined,
   nativeCommandNames?: ReadonlySet<string>,
@@ -1839,9 +1658,7 @@ function buildPromptText(
   input: ProviderSendTurnInput,
   nativeCommandNames?: ReadonlySet<string>,
 ): string {
-  // Native slash commands (`/compact`, `/design`, plugin commands) must start
-  // the payload, including in Plan mode or with a prompt-based effort option.
-  // A prefix turns them into model input, which the model cannot invoke.
+  // Native slash commands must start the payload; a prefix turns them into model input the model cannot invoke.
   if (isClaudeNativeSlashCommand(input.input, nativeCommandNames)) return input.input!.trim();
   const basePrompt = buildClaudeSubagentPrompt(input.input?.trim() ?? "").prompt;
   const rawEffort =
@@ -2000,7 +1817,6 @@ function nativeProviderRefs(
   };
 }
 
-// True while a steer queued into the live turn has not reached the model.
 function hasPendingSteer(context: ClaudeSessionContext): boolean {
   const liveTurnId = context.turnState?.turnId;
   if (liveTurnId === undefined) return false;
@@ -2095,7 +1911,6 @@ function normalizeClaudeUserVisibleErrorMessage(
   return sanitized;
 }
 
-// Claude Code prefixes API failures with "API Error: <status>"; keep only the status.
 function claudeApiErrorStatus(text: string): number | undefined {
   const status = Number(/\bAPI Error: (\d{3})\b/.exec(text)?.[1]);
   return status >= 100 && status <= 599 ? status : undefined;
@@ -2394,10 +2209,7 @@ function sdkNativeItemId(message: SDKMessage): string | undefined {
   return undefined;
 }
 
-// Claude reports each running main-agent tool's liveness every 30 s as a
-// heartbeat `tool_progress`: its id is the synthetic `<tool id>-heartbeat-<n>`
-// and its parent is the tool itself. It is progress of that tool, not of a
-// child, so it routes and projects under the tool's own id.
+// Heartbeat tool_progress ids are `<tool id>-heartbeat-<n>` with the tool as parent: it is that tool's own progress, not a child's.
 function claudeHeartbeatOwnToolUseId(
   message: Extract<SDKMessage, { type: "tool_progress" }>,
 ): string | undefined {
@@ -2471,9 +2283,7 @@ function isRecognizedSubagentToolUseId(context: ClaudeSessionContext, toolUseId:
   return false;
 }
 
-// Match Codex's 200-entry native child routing window. Only inactive ownership
-// is bounded: live runs, their ancestors and unfinished tasks keep their owners.
-// Projected child history is durable and is never removed by this adapter cache.
+// Matches Codex's 200-entry routing window; only inactive ownership is bounded, live runs and unfinished tasks keep their owners.
 const CLAUDE_SUBAGENT_HISTORY_MAX_ENTRIES = 200;
 
 function pruneSubagentOwnershipHistory(root: ClaudeSessionContext): void {
@@ -2499,7 +2309,6 @@ function pruneSubagentOwnershipHistory(root: ClaudeSessionContext): void {
     const owner = root.subagentToolOwners.get(toolId);
     if (owner !== undefined) pinnedRuns.add(owner);
   }
-  // A live nested child still reports through its settled launching ancestor.
   for (const toolId of pinnedRuns) {
     const owner = root.subagentRunHistory.get(toolId)?.ownerToolUseId;
     if (owner !== undefined) pinnedRuns.add(owner);
@@ -2538,9 +2347,6 @@ function recognizedSubagentParentToolUseId(
   return isRecognizedSubagentToolUseId(context, toolUseId) ? toolUseId : undefined;
 }
 
-// Text a subagent conversation received as a user turn: its brief from the
-// launching agent, or a later message delivered on resume. Tool results are
-// not briefs.
 function subagentUserMessageText(message: SDKMessage): string | undefined {
   if (message.type !== "user") {
     return undefined;
@@ -2636,8 +2442,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     if (isClaudeChatIdentityEnabled()) {
       yield* Effect.logInfo("claude.chat_identity_enabled");
     }
-    // Optional so adapter tests can run without the gateway layer; when
-    // present, every session gets the synara_* MCP tools.
     const agentGatewayCredentials = Option.getOrUndefined(
       yield* Effect.serviceOption(AgentGatewayCredentials),
     );
@@ -2649,8 +2453,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           })
         : undefined);
 
-    // The Claude Agent SDK is imported on first query construction rather than at
-    // module scope, so boots that never open a Claude session never pay for it.
+    // Imported on first query so boots that never open a Claude session skip the cost.
     const createQuery = async (input: {
       readonly prompt: AsyncIterable<SDKUserMessage>;
       readonly options: ClaudeQueryOptions;
@@ -2703,9 +2506,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 toMessage(cause, "unknown discovery error"),
             }),
         }).pipe(
-          // ProviderService gives session startup 60 seconds. Let cold startup
-          // discovery use nearly that budget while retaining cleanup headroom;
-          // live model switches keep their short bound.
+          // ProviderService gives startup 60 seconds; cold discovery uses nearly that while keeping cleanup headroom.
           Effect.timeout(Duration.seconds(input.operation === "startSession" ? 55 : 5)),
           Effect.mapError((cause) =>
             cause instanceof ProviderAdapterValidationError
@@ -3120,10 +2921,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return;
         }
 
-        // Align against only the current API message's blocks: aligning from
-        // position 0 would collide with completed blocks from earlier messages
-        // in the same turn and silently drop this snapshot's text (subagent
-        // conversations arrive as complete messages under one synthetic turn).
+        // Align only the current API message's blocks: from 0 would collide with earlier blocks in the turn and drop this snapshot's text.
         const orderedBlocks = turnState.assistantTextBlockOrder
           .slice(turnState.assistantMessageBlockBase)
           .map((block) => ({
@@ -3327,10 +3125,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           activeTurnId: undefined,
           updatedAt: stamp.createdAt,
         };
-        // Retain bounded, ordered publication after releasing the command. This
-        // producer only owns the captured control turn and never mutates a later
-        // turn or delivers a native prompt. Pending publication blocks another
-        // dispatch/reconfiguration rather than accumulating detached producers.
         const publicationFinished = Deferred.makeUnsafe<void>();
         context.pendingCompactionPublication = publicationFinished;
         context.pendingDispatches = (context.pendingDispatches ?? 0) + 1;
@@ -3363,9 +3157,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
       });
 
-    // Warn once per session per threshold when the logical prompt is large. Cache
-    // reads still count toward context size, but are materially cheaper than fresh
-    // input, so the warning names both instead of equating all tokens with cost.
     const maybeEmitContextUsageWarning = (
       context: ClaudeSessionContext,
       rawUsage: Record<string, unknown>,
@@ -3383,7 +3174,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         for (const warning of [warnings.first, warnings.second]) {
           if (!warning) continue;
           context.emittedContextUsageWarnings.add(warning.key);
-          // How much input missed the cache is a diagnostic, not something to act on.
           if (warning.key === "uncached-ingestion") {
             yield* Effect.logInfo("claude.context.uncached_ingestion", {
               message: warning.message,
@@ -3440,11 +3230,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         });
       });
 
-    // Logs each distinct unrecognized SDK message kind at most once per session.
-    // Kinds the adapter does not model are Claude's own bookkeeping or features
-    // newer than this adapter: Claude Code does not show them either, so they go
-    // to the server log instead of the transcript (where they also split the
-    // streamed reply into segments).
+    // Unrecognized kinds are Claude's bookkeeping or newer features; log them, not the transcript, where they would split the streamed reply.
     const warnUnhandledSdkKind = (
       context: ClaudeSessionContext,
       kind: string,
@@ -3735,10 +3521,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // A foreground task blocks the main conversation's tool call, so it has
-    // ended once the main conversation's turn has. The CLI does not always say
-    // so (a turn failing on a usage limit mid-subagent sends no terminal task
-    // message), and a task left live blocks handoff and the idle stop.
+    // The CLI may send no terminal message for a foreground task (e.g. a usage-limit failure); a task left live blocks handoff and the idle stop.
     const settleForegroundTasksAtTurnEnd = (
       root: ClaudeSessionContext,
       status: ProviderRuntimeTurnStatus,
@@ -3752,7 +3535,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           if (run?.background === true || root.knownBackgroundTaskIds.has(taskId)) {
             continue;
           }
-          // A subagent that already handed back keeps the outcome it settled with.
           const settledStatus =
             (toolUseId !== undefined ? root.settledSubagentToolUseIds.get(toolUseId) : undefined) ??
             turnStatus;
@@ -3786,13 +3568,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       result?: SDKResultMessage,
     ): Effect.Effect<void> =>
       Effect.gen(function* () {
-        // Only the live turn owns steers. One the CLI still holds runs as its
-        // own next turn, where foreground work no longer delays it.
         context.pendingSteers.clear();
-        // A terminal foreground turn cannot retain its root callbacks once the
-        // UI can no longer answer them. Agent callbacks remain actionable until
-        // their own task has provider-terminal evidence or the session stops;
-        // background membership messages may race the callback itself.
+        // Agent callbacks stay actionable until the task has provider-terminal evidence or the session stops; membership messages may race it.
         if (context.turnState) {
           yield* settlePendingHumanInteractions(context, {
             type: "foregroundTurn",
@@ -3800,8 +3577,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
         }
 
-        // The first result after a resume may carry the session's restored
-        // totals, so it only becomes the baseline; the turn keeps its main loop.
+        // The first result after a resume may carry restored totals, so it only becomes the baseline.
         const resultUsageUnattributable =
           result !== undefined &&
           context.resultUsageBaseline === undefined &&
@@ -3833,15 +3609,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           context.lastKnownAutoCompactThreshold = liveAutoCompactThreshold;
         }
 
-        // result.usage settles this turn's main loop, not the context size or
-        // subagents. Successful results may correct provisional block output down.
         const {
           snapshot: accumulatedSnapshot,
           processedTokens: resultProcessedTokens,
           cacheReadTokens: resultCacheReadTokens,
         } = claudeResultLegUsage(context, result);
         const retriedLegs = context.turnState?.retriedLegs;
-        // Settling the retained failed result: the carry already holds its tokens.
         const resultCarried = result !== undefined && result === retriedLegs?.lastResult;
         if (resultProcessedTokens !== undefined && !resultCarried) {
           const reconciledTotal =
@@ -3887,8 +3660,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                     maxTokens,
                   )
                 : accountedAccumulatedSnapshot;
-        // The context merge preserves context size; accounting has its own final
-        // value and must not inherit the merge's monotonic provisional maximum.
+        // The context merge keeps context size; accounting has its own final value and must not inherit the merge's monotonic provisional maximum.
         let usageSnapshot = mergedUsageSnapshot
           ? {
               ...withoutProcessedTokenTotal(mergedUsageSnapshot),
@@ -3904,24 +3676,17 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           context.processedTokenTotal -
             (result ? context.processedTokenResultBaseline : context.processedTokenTurnBaseline),
         );
-        // A completed result settles the main loop exactly; otherwise use the
-        // cache reads of the requests observed since the last settled turn.
         const mainLoopCacheReadTokens = Math.min(
           mainLoopTokens,
           status === "completed" && resultCacheReadTokens !== undefined
             ? resultCacheReadTokens + (retriedLegs?.cacheReadTokens ?? 0)
             : context.requestUsage.unsettledCacheReadTokens(),
         );
-        // A synthetic/background UI turn may be auto-closed before the SDK emits
-        // a result. Its per-request usage is still final for this logical turn;
-        // carry it into the next result baseline and quarantine late snapshots so
-        // a later result cannot replace the cumulative total below these tokens.
+        // A synthetic UI turn may auto-close before its result; carry its usage into the next baseline and quarantine late snapshots.
         context.processedTokenResultBaseline = context.processedTokenTotal;
         context.requestUsage.settleTurn();
 
-        // A safeguard reroute only applies to the turn that just finished.
-        // Restore the user-selected model so subsequent turns do not silently
-        // stay on the (heavier) fallback; the safeguard may reroute again.
+        // Restore the selected model so later turns do not silently stay on the heavier fallback.
         const reroutedFrom = context.rerouteOriginalApiModelId;
         if (reroutedFrom !== undefined) {
           const restoreExit = yield* Effect.exit(
@@ -3968,10 +3733,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             });
           }
 
-          // Runtime ingestion drops a terminal event it cannot attribute to a
-          // turn, which strands the projection in "running". The last turn this
-          // session owned is the only turn this result can belong to, because a
-          // newer one would still have live turn state.
+          // Runtime ingestion drops a terminal event with no turn and strands the projection in "running"; the last owned turn is the only fit.
           const settledTurnId = context.lastTurnId;
           if (settledTurnId === undefined) {
             yield* Effect.logWarning("claude turn result arrived with no attributable turn", {
@@ -4010,9 +3772,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
 
         for (const [index, tool] of context.inFlightTools.entries()) {
-          // A subagent whose launching call is still open when the launcher's
-          // turn is interrupted or fails ends with it: record that outcome on
-          // the call, so it never reads as a finished subagent.
           const abortedSubagentStatus =
             status !== "completed" &&
             (tool.toolName === "Task" || tool.toolName === "Agent") &&
@@ -4056,9 +3815,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             };
           }
           context.inFlightTools.delete(index);
-          // An interrupted or failed launcher turn takes its foreground
-          // subagents with it; close their child turns instead of leaving them
-          // running forever. Background runs outlive the launching turn.
           if (abortedSubagentStatus) {
             const root = subagentRootContext(context);
             const run = root.subagentRuns.get(tool.itemId);
@@ -4068,14 +3824,11 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             }
           }
         }
-        // Clear any remaining stale entries (e.g. from interrupted content blocks)
         context.inFlightTools.clear();
         if (settlesForegroundTasks) {
           yield* settleForegroundTasksAtTurnEnd(context, status);
         }
-        // synara_update_plan tells the model to leave its last step in_progress:
-        // a turn that ends normally checks the plan off, while an interrupted or
-        // failed one keeps the steps it never reached.
+        // synara_update_plan leaves the last step in_progress: a normal end checks the plan off, an interrupted or failed one keeps unreached steps.
         const synaraPlanTasks = turnState.synaraPlanTasks;
         if (
           status === "completed" &&
@@ -4137,14 +3890,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
         }
 
-        // A compaction that ended without its boundary must not leave a spinner row.
         if (turnState.compactionInProgress) {
           yield* emitFailedCompactionProgress(context, turnState);
         }
 
         const stamp = yield* makeEventStamp();
-        // Terminal consumers can immediately dispatch another turn. Settle the
-        // live session and cursor first, with no mutation after publication.
+        // Terminal consumers can immediately dispatch another turn, so settle the live session and cursor first, with no mutation after publication.
         if (context.interruptRequestedTurnId === turnState.turnId) {
           context.interruptRequestedTurnId = undefined;
         }
@@ -4157,8 +3908,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           updatedAt: stamp.createdAt,
           ...(status === "failed" && errorMessage ? { lastError: errorMessage } : {}),
         };
-        // Only a completed turn ends at a self-contained native message; an
-        // interrupted or failed one can stop on a tool_use without its result.
+        // Only a completed turn ends at a self-contained native message; an interrupted one can stop on a tool_use without its result.
         if (status === "completed" && turnState.lastAssistantUuid && context.resumeSessionId) {
           context.turnBoundaries = [
             ...context.turnBoundaries.filter((entry) => entry.turnId !== turnState.turnId),
@@ -4218,15 +3968,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         });
       });
 
-    // A subagent run gets its own scoped context sharing the parent session/query:
-    // the same handlers project its messages, but every event carries subagentRefs
-    // (providerThreadId = Task tool_use_id, providerParentThreadId = parent thread),
-    // so ingestion's provider-ref path routes it to the `subagent:<parent>:<toolUseId>`
-    // child thread and the reactor's interrupt decoding hands the toolUseId back here.
-    //
-    // Runs live flat on the root context. A nested spawn (a subagent launching
-    // another) records its launcher in ownerToolUseId; its child thread still
-    // hangs off the main thread, while its lifecycle reports to the launcher.
     const ensureSubagentRun = (
       context: ClaudeSessionContext,
       toolUseId: string,
@@ -4279,9 +4020,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           startedAt: context.startedAt,
           basePermissionMode: context.basePermissionMode,
           spawnPermissionMode: context.spawnPermissionMode,
-          // Subagent contexts only project events for an already-running CLI;
-          // they never dispatch the first prompt, so spawn state is not theirs
-          // to prove.
           firstTurnSpawnModeAuthoritative: false,
           lastInteractionMode: undefined,
           currentApiModelId: undefined,
@@ -4302,8 +4040,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           currentUltracode: context.currentUltracode,
           currentFastMode: context.currentFastMode,
           lastKnownAutoCompactThreshold: context.lastKnownAutoCompactThreshold,
-          // Session-level context usage controls answer for the main conversation
-          // only; subagent completion must not poll them.
           contextUsageControlEnabled: false,
           lastKnownTokenUsage: undefined,
           tokenUsageState: "current",
@@ -4355,12 +4091,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       return run;
     };
 
-    // Where a task lifecycle event belongs. SDK task messages carry no
-    // parent_tool_use_id, so ownership comes from the spawning tool call:
-    // - a subagent's own task reports to whoever launched it (`run` is set);
-    // - work a subagent started itself (a background Bash, a Monitor) belongs on
-    //   that subagent's child thread;
-    // - everything else stays on the main thread.
     const resolveTaskEventOwner = (
       root: ClaudeSessionContext,
       taskId: string,
@@ -4384,10 +4114,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       return { target: owner?.context ?? root };
     };
 
-    // background_tasks_changed is a level snapshot that usually precedes the
-    // task_started of what it announces. Prefer the explicit parent_task_id
-    // (a subagent's native task id) when present; otherwise match the still-open
-    // tool call that launched it by description or raw Bash command.
     const resolveBackgroundTaskOwner = (
       root: ClaudeSessionContext,
       task: {
@@ -4433,10 +4159,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       return root;
     };
 
-    // Opens a tool item and emits item.started. Streaming turns key the entry
-    // by stream block index; complete-message turns (subagent conversations
-    // arrive without stream events) use synthetic negative keys that stream
-    // deltas can never reference.
+    // Complete-message turns use synthetic negative keys that stream deltas can never reference.
     const openInFlightTool = (
       context: ClaudeSessionContext,
       input: {
@@ -4741,8 +4464,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             return;
           }
           const toolName = block.name;
-          // AskUserQuestion / ExitPlanMode are rendered by their own runtime channels;
-          // emitting a generic tool item here would duplicate them as a raw row.
           if (isClientSurfacedClaudeTool(toolName)) {
             return;
           }
@@ -4807,9 +4528,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           const [index, tool] = toolEntry;
           const itemStatus = toolResult.isError ? "failed" : "completed";
           const isSubagentLaunch = tool.toolName === "Task" || tool.toolName === "Agent";
-          // A user-stopped task returns an error-shaped tool_result; the settled
-          // status stamps a per-agent state so the row reads "Stopped" (or
-          // "Failed"), not whatever the tool_result shape implies.
           const settledStatus = isSubagentLaunch
             ? subagentRoot.settledSubagentToolUseIds.get(tool.itemId)
             : undefined;
@@ -4980,10 +4698,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // The launching Task tool_result is a foreground subagent's hand-back: it
-    // closes the child thread even when no terminal task event arrives.
-    // Background launches (and moves to the background) return early and
-    // settle later through task_notification.
     const handleSubagentLaunchResult = (
       launcher: ClaudeSessionContext,
       tool: ToolInFlight,
@@ -5051,8 +4765,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         });
       });
 
-    // A queued steer is only delivered on the subagent's next tool call. When
-    // the subagent settles first, tell the user instead of dropping it.
     const dropPendingSubagentSteers = (
       root: ClaudeSessionContext,
       run: ClaudeSubagentRun,
@@ -5071,9 +4783,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
       });
 
-    // One terminal path for a subagent run, whatever reported it (terminal
-    // task_updated, task_notification, the foreground hand-back, the launcher's
-    // turn ending, or session stop). Idempotent: only a live run settles.
     const settleSubagentRun = (
       root: ClaudeSessionContext,
       run: ClaudeSubagentRun,
@@ -5086,8 +4795,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
         yield* dropPendingSubagentSteers(root, run);
         root.subagentRuns.delete(run.toolUseId);
-        // Foreground hand-back can settle without a task_notification. Its
-        // native task no longer pins an inactive routing/context cache entry.
         if (run.taskId !== undefined) root.terminalTaskIds.add(run.taskId);
         root.pendingSubagentStops.delete(run.toolUseId);
         root.settledSubagentToolUseIds.set(run.toolUseId, status);
@@ -5096,10 +4803,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // A background subagent's launching tool call completed long before the
-    // subagent did. Re-publish that call with the subagent's final state so a
-    // failed or stopped background run does not keep reading "Completed".
-    // Session stop passes the launcher it resolved before clearing run history.
+    // A background subagent's launching call completed long before it; re-publish it with the final state so failed runs don't read "Completed".
     const emitSubagentFinalState = (
       root: ClaudeSessionContext,
       run: ClaudeSubagentRun,
@@ -5139,9 +4843,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         });
       });
 
-    // Shows the Monitor events that woke the agent into the current turn. The SDK
-    // stream omits them, so they are read back from the session transcript. The
-    // read runs beside the stream so file I/O never reorders stream handling.
+    // The SDK stream omits Monitor events, so they are read from the session transcript beside the stream so file I/O never reorders handling.
     const emitMonitorEvents = (context: ClaudeSessionContext): Effect.Effect<void> =>
       Effect.gen(function* () {
         const cursor = context.monitorEventCursor;
@@ -5184,8 +4886,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }).pipe(Effect.forkIn(adapterScope));
       });
 
-    // Auto-start a synthetic turn for messages that arrive without an active turn
-    // (e.g., background agent/subagent responses between user prompts).
     const ensureSyntheticTurn = (context: ClaudeSessionContext): Effect.Effect<void> =>
       Effect.gen(function* () {
         if (context.turnState) {
@@ -5233,12 +4933,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             payload: {},
           },
         });
-        // A turn without a user prompt may have been started by a Monitor event.
         yield* emitMonitorEvents(context);
       });
 
-    // Transcript marker on the child thread, emitted only at actual delivery
-    // (the PreToolUse hook fired inside the subagent), never on enqueue.
     const emitSubagentSteerDelivered = (
       run: ClaudeSubagentRun,
       message: string,
@@ -5311,8 +5008,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           };
         }
         if (message.error === "rate_limit" && context.turnState && "api_error_params" in message) {
-          // The SDK can throttle unchanged rate_limit_event frames; a typed refusal
-          // still carries its current structured limit info on the assistant error.
+          // The SDK can throttle unchanged rate_limit_event frames; a typed refusal still carries its structured limit info.
           const windows = claudeUsageLimitWindows(
             context.turnState.usageLimitWindows,
             message.api_error_params,
@@ -5343,12 +5039,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               typeof toolUse.name === "string" &&
               !isClientSurfacedClaudeTool(toolUse.name)
             ) {
-              // Subagent conversations are forwarded as complete messages only
-              // (no stream events), so this snapshot is the sole chance to open
-              // their tool items. The parent thread always streams and opens
-              // tools from content_block_start — which can arrive after this
-              // snapshot, so registering here for the parent would duplicate
-              // the item. Dedupe by tool-use id in case a subagent ever streams.
+              // Subagents arrive as complete messages, so this is the only chance to open their tools; the parent streams content_block_start instead.
               const toolUseId = toolUse.id;
               const alreadyOpen = Array.from(context.inFlightTools.values()).some(
                 (tool) => tool.itemId === toolUseId,
@@ -5408,9 +5099,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             for (const [index, block] of content.entries()) {
               if (block.type !== "thinking" || typeof block.thinking !== "string") continue;
               const messageId = message.message.id ?? message.uuid;
-              // Singleton snapshots omit the stream index. Reconcile them in
-              // streamed block order, including blocks that have already stopped.
-              // A repeated snapshot then matches its already-reconciled text.
               const candidates = Array.from(context.turnState.reasoningBlocks.entries()).filter(
                 ([key]) => key.startsWith(`${messageId}:`),
               );
@@ -5430,9 +5118,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               });
             }
           }
-          // The CLI's "Failed to authenticate" text for an edge block, or for an
-          // expired login about to be refreshed and retried, is not Claude's
-          // reply; the retry or the turn error reports it instead.
+          // The "Failed to authenticate" text for an edge block or a refreshing login is not Claude's reply; the retry or turn error reports it.
           if (!edgeBlocked && !expiredLoginRetry) {
             yield* backfillAssistantTextBlocksFromSnapshot(context, message);
           }
@@ -5521,8 +5207,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         yield* updateResumeCursor(context);
       });
 
-    // Keeps a failed turn open and re-prompts the idle CLI once `waitBeforeRetry`
-    // ends. False when the turn cannot be retried in place.
     const retryTurnInPlace = (
       context: ClaudeSessionContext,
       result: SDKResultMessage,
@@ -5544,8 +5228,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return false;
         }
 
-        // Settle the failed leg like a failed turn would, but carry it in the
-        // turn instead of advancing the result baseline past it.
         const leg = claudeResultLegUsage(context, result);
         const retried = turnState.retriedLegs;
         context.processedTokenTotal = Math.max(
@@ -5597,8 +5279,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return true;
       });
 
-    // An edge block leaves the CLI idle with a healthy login. Keep the turn open
-    // and re-prompt the CLI after a backoff; false once the retry budget is spent.
     const edgeBlockRetryDelaysMs =
       options?.edgeBlockRetryDelaysMs ?? CLAUDE_EDGE_BLOCK_RETRY_DELAYS_MS;
     const retryEdgeBlockedTurn = (
@@ -5627,9 +5307,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return true;
       });
 
-    // An expired login: `claude auth status` refreshes the stored token, then the
-    // CLI is re-prompted and re-reads it after its 401. Once per turn; a second
-    // failure fails the turn and retires the process like any login failure.
+    // `claude auth status` refreshes the stored token, then the CLI is re-prompted; once per turn, a second failure fails the turn.
     const refreshClaudeCredential =
       options?.refreshClaudeCredential ??
       ((input) => nudgeClaudeTokenRefresh(input.binaryPath, undefined, input.signal, input.env));
@@ -5669,11 +5347,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return retrying;
       });
 
-    // Moves foreground work (a Bash call or a subagent) to the background so the
-    // CLI reaches its next model request, where it reads the queued steer. The
-    // work keeps running and reports through task_notification. Without a tool
-    // use id every foreground task moves (the CLI's Ctrl+B). Forked: the steer
-    // is already queued, and a failure only means it waits for the work instead.
+    // Moves foreground work to background so the CLI reaches its next request and reads the queued steer; a failure only means the steer waits.
     const releaseForegroundWorkForSteer = (
       context: ClaudeSessionContext,
       toolUseId?: string,
@@ -5692,8 +5366,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         Effect.asVoid,
       );
 
-    // Cancels a waiting in-place retry, optionally only for one turn. True
-    // when a retry was waiting: the idle CLI then owes that turn no result.
     const cancelPendingTurnRetry = (
       context: ClaudeSessionContext,
       turnId?: TurnId,
@@ -5756,8 +5428,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
 
         if (status === "failed") {
-          // The terminal failure carries quota evidence atomically with recovery admission.
-          // A preliminary session failure would let completion push outrun that decision.
+          // The terminal failure carries quota evidence atomically with recovery admission; a preliminary failure would let completion push outrun it.
           if (assistantError?.code === "rate_limit") {
             yield* emitRuntimeWarning(context, errorMessage ?? "Claude turn failed.", {
               errorCode: assistantError.code,
@@ -5779,9 +5450,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
         yield* completeTurn(context, status, errorMessage, message);
 
-        // Results carry the fast-mode state that actually served the turn. Publish
-        // it when it moves (cooldown after a rate limit, a toggle between turns) so
-        // the composer stops showing a requested speed the account did not get.
+        // Publish fast-mode state when it moves so the composer stops showing a requested speed the account did not get.
         const fastModeSignature = claudeFastModeSignature(message);
         if (
           fastModeSignature !== undefined &&
@@ -5807,11 +5476,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
         }
 
-        // Claude Code caches account credentials in the live SDK process. An
-        // auth/account failure cannot be recovered by reusing that query after
-        // the user logs in, so retire it after publishing the failed turn. The
-        // ProviderService keeps the refreshed resume cursor from turn.completed
-        // and starts a fresh process for the next message.
+        // Claude Code caches credentials in the live process, so retire it after publishing the failed turn; the next message starts fresh.
         if (assistantError && claudeAssistantErrorRequiresProcessRestart(assistantError.code)) {
           yield* stopSessionInternal(context, {
             emitExitEvent: true,
@@ -5820,9 +5485,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // Task usage totals belong to the agent that spent them: subagent tasks feed the
-    // child thread's token meter, everything else feeds the parent as before. This
-    // also keeps per-task totals off the parent's context-window snapshot.
+    // Task usage belongs to the agent that spent it, which keeps per-task totals off the parent's context-window snapshot.
     const emitTaskUsageSnapshot = (
       context: ClaudeSessionContext,
       message: Extract<SDKMessage, { subtype: "task_progress" | "task_notification" }>,
@@ -5832,8 +5495,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return;
         }
         const run = subagentRunForTask(context, message.tool_use_id, message.task_id);
-        // Usage of work a subagent started (its background Bash) is that
-        // subagent's, never the main conversation's.
         const owner = resolveTaskEventOwner(context, message.task_id, message.tool_use_id);
         const target = run?.context ?? owner.run?.context ?? owner.target;
         if (target.tokenUsageState !== "current") {
@@ -5868,9 +5529,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         });
       });
 
-    // Workflow scripts arrive inline: task_started.prompt carries the full text,
-    // with the Workflow tool input (`script`, or a resume-style `scriptPath` read
-    // best-effort) as fallback. Absence just means no parsed meta on the event.
     const resolveWorkflowScriptText = (
       context: ClaudeSessionContext,
       message: Extract<SDKMessage, { subtype: "task_started" }>,
@@ -5899,10 +5557,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       options?.workflowRuntimePollIntervalMs ?? DEFAULT_WORKFLOW_RUNTIME_POLL_INTERVAL_MS,
     );
 
-    // Polls a live workflow's transcript directory (journal.jsonl + per-agent
-    // transcripts) and emits task.progress events carrying per-agent runtime
-    // snapshots. Runs detached like streamFiber; exits when the workflow
-    // settles or the session stops, and is interrupted eagerly on both.
     const startWorkflowRuntimePoller = (
       context: ClaudeSessionContext,
       taskId: string,
@@ -5965,9 +5619,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     ): Effect.Effect<void> =>
       Effect.gen(function* () {
         context.workflowAgentLabels.delete(taskId);
-        // workflowRuntimeStates survives poller teardown: a terminal
-        // task_updated stops the poller before task_notification backfills
-        // effort into the final snapshots; the state is dropped there instead.
+        // A terminal task_updated stops the poller before task_notification backfills effort, so state survives teardown and is dropped there.
         const fiber = context.workflowRuntimePollers.get(taskId);
         if (!fiber) {
           return;
@@ -5985,10 +5637,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return;
         }
 
-        // Benign high-frequency telemetry we intentionally don't project. `thinking_tokens`
-        // streams on every reasoning tick while extended thinking is active. Short-circuit
-        // before allocating an event stamp so it can't flood the timeline (or churn
-        // allocations) with "Runtime warning" entries.
+        // thinking_tokens streams every reasoning tick; short-circuit before allocating a stamp so it cannot flood the timeline.
         if (message.subtype === "thinking_tokens") {
           return;
         }
@@ -6017,10 +5666,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             return;
         }
 
-        // `task_updated` is an incremental task patch. Status transitions surface as
-        // `task.updated` on the parent thread (workflow panels track pause/kill through
-        // them); tracked subagent runs additionally keep the child thread truthful via
-        // `session.state.changed`. Non-status patches stay dropped.
+        // Status transitions surface as task.updated on the parent; tracked runs also update the child via session.state.changed.
         if (message.subtype === "task_updated") {
           const patch = message.patch;
           const status = patch?.status;
@@ -6037,14 +5683,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             context.terminalTaskIds.add(message.task_id);
             yield* settlePendingHumanInteractionsForAgent(context, message.task_id);
           }
-          // Terminal or backgrounded work no longer ends with its turn.
           if (isTerminalStatus || isBackgrounded === true) {
             context.foregroundTasks.delete(message.task_id);
           }
-          // A foreground/terminal patch can safely evict an id from the last
-          // background snapshot. Do not add on `true`: that patch may arrive
-          // before the aggregate snapshot whose newly-backgrounded notice we
-          // still need to emit.
+          // Do not add on `true`: that patch may arrive before the aggregate snapshot whose newly-backgrounded notice we still need to emit.
           if (isTerminalStatus || isBackgrounded === false) {
             context.knownBackgroundTaskIds.delete(message.task_id);
           }
@@ -6160,9 +5802,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 raw: base.raw,
               };
 
-        // Safeguard reroute (e.g. Fable 5 refusal -> Opus fallback). Track the
-        // fallback for the in-flight turn only; turn completion restores the
-        // user-selected model so one refusal cannot pin later turns to Opus.
         const refusalFallback = readClaudeModelRefusalFallback(message);
         if (refusalFallback) {
           context.rerouteOriginalApiModelId ??= refusalFallback.originalModel;
@@ -6187,8 +5826,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return;
         }
 
-        // VCS transitions let the thread git metadata reactor refresh the durable
-        // branch/PR projection mid-turn instead of waiting for the turn boundary.
         const vcsStateChange = readClaudeVcsStateChange(message);
         if (vcsStateChange) {
           yield* offerRuntimeEvent(context, {
@@ -6214,9 +5851,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             });
             return;
           case "api_retry": {
-            // Claude Code shows retries as a passing status line and names the
-            // error only from the third attempt. The first ones usually recover
-            // unnoticed; rate limits are worth knowing about right away.
+            // Claude Code names the error only from the third attempt; early retries usually recover unnoticed, rate limits are worth showing at once.
             if (
               message.attempt < Math.min(3, message.max_retries) &&
               message.error !== "rate_limit"
@@ -6229,7 +5864,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 : message.error_status === null
                   ? "connection error"
                   : `HTTP ${message.error_status}`;
-            // One stable line per cause, so repeated attempts collapse into one row.
             yield* emitRuntimeWarning(context, `Claude API error (${reason}), retrying.`, {
               ...message,
               willRetry: true,
@@ -6237,8 +5871,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             return;
           }
           case "informational": {
-            // Claude Code shows `info` lines only in its verbose transcript view, and
-            // a Stop hook's "Stop says:" feedback only when it blocked the turn.
+            // Claude Code shows `info` lines only in its verbose view, and a Stop hook's feedback only when it blocked the turn.
             const content = message.content.trim();
             if (message.level === "info" || content.length === 0) return;
             if (/^stop says:/i.test(content) && message.prevent_continuation !== true) return;
@@ -6246,8 +5879,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             return;
           }
           case "model_refusal_no_fallback": {
-            // Nothing was retried: the reply ends here and the user has to rephrase
-            // or pick another model, so say why.
             const content = message.content.trim();
             if (content.length > 0) yield* emitRuntimeWarning(context, content, message);
             return;
@@ -6338,9 +5969,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             if (context.turnState && !context.taskTurnIds.has(message.task_id)) {
               context.taskTurnIds.set(message.task_id, asCanonicalTurnId(context.turnState.turnId));
             }
-            // Resuming an existing agent (SendMessage) restarts its task id under
-            // the new tool call. Alias that call to the original Task tool_use_id
-            // so the resumed run reuses its child thread instead of a new one.
+            // A resume restarts its task id under the new tool call; alias it to the original Task tool_use_id so the run reuses its child thread.
             const knownSubagentToolUseId = context.subagentToolUseIdByTaskId.get(message.task_id);
             if (
               knownSubagentToolUseId !== undefined &&
@@ -6360,9 +5989,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             ) {
               context.subagentToolUseIdAliases.set(message.tool_use_id, knownSubagentToolUseId);
             }
-            // Once an old context expired, explicit local-agent metadata plus
-            // SendMessage's native task id safely recovers a child identity.
-            // Never borrow the unrelated SendMessage call's identity/title.
+            // Once the old context expired, local-agent metadata plus SendMessage's native task id recovers identity; never borrow SendMessage's own.
             const resumeOwner = message.tool_use_id
               ? context.subagentToolOwners.get(message.tool_use_id)
               : undefined;
@@ -6390,8 +6017,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             const startedToolUseId = message.tool_use_id
               ? resolveSubagentToolUseId(context, message.tool_use_id)
               : undefined;
-            // Subagent tasks get a run entry so later task_progress/notification and
-            // stopTask can be keyed by the Task tool_use_id ingestion routes on.
             if (
               startedToolUseId &&
               (message.subagent_type !== undefined ||
@@ -6412,9 +6037,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               if (resumed) {
                 run.launchTurnId = subagentLauncherContext(context, run).turnState?.turnId;
               }
-              // Background spawns and resumes do not forward what the subagent
-              // was told; take it from the launching call (Agent prompt, or the
-              // SendMessage message on resume).
+              // Background spawns and resumes do not forward what the subagent was told; take it from the launching call.
               if (message.is_backgrounded === true || resumed) {
                 const launchInput = resumed
                   ? findInFlightTool(
@@ -6454,10 +6077,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               message.task_id,
               message.tool_use_id,
             );
-            // Only the main conversation's own foreground work ends with its
-            // turn; a background subagent's foreground Bash keeps running.
-            // `is_backgrounded` is set only for agents and shells: other task
-            // types (Monitor, workflows) can outlive the turn.
+            // `is_backgrounded` is set only for agents and shells: other task types (Monitor, workflows) can outlive the turn.
             if (
               message.is_backgrounded === false &&
               startedOwner.target === context &&
@@ -6466,7 +6086,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               context.turnState !== undefined
             ) {
               context.foregroundTasks.set(message.task_id, startedOwner.run?.toolUseId);
-              // Work that started after a steer would otherwise hold it until it returns.
               if (hasPendingSteer(context) && typeof message.tool_use_id === "string") {
                 yield* releaseForegroundWorkForSteer(context, message.tool_use_id);
               }
@@ -6476,14 +6095,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               context.knownWorkflowTaskIds.add(message.task_id);
             } else if (
               context.liveWorkflowTaskIds.size === 1 &&
-              // Ambient housekeeping tasks (each Bash call an agent makes
-              // surfaces as its own local_bash task) are not workflow members;
-              // tagging them floods the run panel with pseudo-agent rows.
+              // Each Bash call surfaces as its own local_bash task; tagging them floods the run panel with pseudo-agent rows.
               message.task_type !== "local_bash" &&
               message.skip_transcript !== true &&
-              // Task-tool subagent spawns already surface in the subagent
-              // strip via their collab item; tagging them too would list the
-              // same agent twice (strip row + workflow member row).
               !(message.tool_use_id !== undefined && message.subagent_type !== undefined)
             ) {
               const [workflowTaskId] = context.liveWorkflowTaskIds;
@@ -6553,8 +6167,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             }
             const workflowTaskId = context.workflowTaskIdByMemberTaskId.get(message.task_id);
             const lastToolName = nonEmptyTrimmed(message.last_tool_name);
-            // A subagent's own progress reports to its launcher, attributed to
-            // that subagent (it is not the launcher's reasoning).
             const progressOwner = resolveTaskEventOwner(
               context,
               message.task_id,
@@ -6590,8 +6202,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             yield* settlePendingHumanInteractionsForAgent(context, message.task_id);
             context.knownBackgroundTaskIds.delete(message.task_id);
             const workflowTaskId = context.workflowTaskIdByMemberTaskId.get(message.task_id);
-            // Settled workflows: the output file's workflowProgress carries the
-            // final per-agent states/models the live stream never surfaced.
             const workflowOutputText =
               context.knownWorkflowTaskIds.has(message.task_id) &&
               typeof message.output_file === "string" &&
@@ -6601,8 +6211,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             const parsedWorkflowAgents = workflowOutputText
               ? parseClaudeWorkflowProgressAgents(workflowOutputText)
               : undefined;
-            // The output file carries no reasoning effort; the live poller saw
-            // it on the transcripts, so carry it over by agent id at settle.
+            // The output file carries no reasoning effort; the live poller saw it on the transcripts, so carry it over by agent id at settle.
             const runtimeEffortByAgentId = new Map(
               Array.from(
                 context.workflowRuntimeStates.get(message.task_id)?.agents.values() ?? [],
@@ -6683,20 +6292,14 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               context.knownBackgroundTaskIds.add(task.task_id);
               context.foregroundTasks.delete(task.task_id);
             }
-            // Ambient tasks are Claude's own housekeeping, which Claude Code keeps
-            // out of the transcript. They stay tracked above (turn-end settling
-            // reads the known set) but are never announced or listed.
+            // Ambient tasks stay tracked for turn-end settling but are never announced or listed, since Claude Code keeps them out of the transcript.
             const announced = added.filter((task) => task.ambient !== true);
             if (announced.length === 0) {
               return;
             }
-            // Each notice lands on the thread that owns the work: a subagent's
-            // background Bash belongs on its child thread, not the main one.
             const ownerByTaskId = new Map(
               tasks.map((task) => {
                 const owner = resolveBackgroundTaskOwner(context, task);
-                // Remember non-subagent child ownership before task_started arrives
-                // so a stop or task_updated racing the notice settles on the child thread.
                 if (
                   owner !== context &&
                   task.task_type !== "local_agent" &&
@@ -6729,10 +6332,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             return;
           }
           case "commands_changed":
-            // The full slash-command list after a mid-session change (skills found as the
-            // agent works in a subdirectory). The SDK already serves it from
-            // `supportedCommands()`, which `listCommands` reads for a live session, and Claude
-            // Code shows nothing for it: bookkeeping for the `/` menu, not transcript content.
+            // The SDK already serves the command list via `supportedCommands()` and Claude Code shows nothing for it, so it is not transcript content.
             return;
           default:
             yield* warnUnhandledSdkKind(
@@ -6830,8 +6430,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // The SDK resolves a subagent's model from its agent definition, env or the
-    // Agent tool input; the assistant messages carry the id that actually ran.
     const reportSubagentResolvedModel = (
       run: ClaudeSubagentRun,
       message: Extract<SDKMessage, { type: "assistant" }>,
@@ -6868,12 +6466,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       Effect.gen(function* () {
         yield* logNativeSdkMessage(context, message);
 
-        // Claude also sets parent_tool_use_id on async Bash progress, so route only
-        // ids already recognized as Task/Agent tools onto child threads.
+        // Claude also sets parent_tool_use_id on async Bash progress, so route only ids already recognized as Task/Agent tools onto child threads.
         const subagentToolUseId = recognizedSubagentParentToolUseId(context, message);
         if (subagentToolUseId !== undefined) {
-          // A settled task's zombie tail (messages already in flight when the
-          // stop landed) is dropped, not projected onto the settled child.
+          // Messages already in flight when a task was stopped are dropped, not projected onto the settled child.
           if (context.settledSubagentToolUseIds.has(subagentToolUseId)) {
             return;
           }
@@ -6896,8 +6492,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }
         }
 
-        // Progress of a tool a subagent opened (async Bash progress carries the
-        // Bash id, not the Task id) belongs on that subagent's child thread.
         if (message.type === "tool_progress") {
           const progressToolUseId = toolProgressToolUseId(message);
           const ownerToolUseId =
@@ -6915,8 +6509,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             }
             return;
           }
-          // A heartbeat only beats while its call runs: one that lands after the
-          // call finished is stale and must not reopen its row.
           if (
             !findInFlightTool(context, progressToolUseId) &&
             (claudeHeartbeatOwnToolUseId(message) !== undefined ||
@@ -7025,10 +6617,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               );
             }
           } else if (isClaudeBenignTerminationCause(exit.cause)) {
-            // External SIGTERM/SIGINT: a graceful stop, not a crash. Suspend the turn
-            // without an error toast so the session resumes on the next message.
-            // Marker for how often the expensive path fires: the next message on
-            // this thread pays a full resume replay of the conversation.
+            // External SIGTERM/SIGINT is a graceful stop, not a crash; the next message on this thread pays a full resume replay, so log it.
             yield* Effect.logInfo("claude.session.benign_termination", {
               threadId: context.session.threadId,
               hadActiveTurn: context.turnState !== undefined,
@@ -7043,21 +6632,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               "Claude runtime stream failed.",
             );
             if (isClaudeMissingResumeConversationCause(exit.cause)) {
-              // The SDK can accept a resumed query and report the missing
-              // native conversation only after the prompt is queued. Drop the
-              // dead native ids so the cursor `updateResumeCursor` stamps in
-              // `completeTurn` carries no `resume`. That clean cursor alone
-              // cannot heal the persisted binding — this context leaves the
-              // session registry before the event pump captures it — so the
-              // provider command reactor also clears the persisted cursor
-              // when this terminal event lands and marks the thread for a
-              // fresh, transcript-bootstrapped session instead of replaying
-              // the same broken id forever.
+              // The SDK can accept a resumed query and report the missing conversation only after queueing; drop dead ids so the cursor has no `resume`.
               context.resumeSessionId = undefined;
               context.lastAssistantUuid = undefined;
-              // The map is the source for `turn.tasks.updated`, so clearing it
-              // silently would strand the turn's task chips: the next dispatch
-              // sees an empty map and emits no correction.
               if (context.trackedTasks.size > 0) {
                 context.trackedTasks.clear();
                 yield* emitTrackedTasksUpdated(context, {
@@ -7100,11 +6677,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             yield* completeTurn(run.context, "interrupted", "Session stopped.");
           }
         }
-        // The stopped completions below are published after this bookkeeping is
-        // cleared. Keep each live task's launching tool call and owning thread, as
-        // its own task_notification would carry, or the parent/child card never
-        // sees it end. A live run can be in neither task set: async_launched drops
-        // it from the foreground before background_tasks_changed lists it.
+        // Keep each live task's launching tool call and owner for the stopped completions; async_launched drops it from foreground early.
         const retiredTasks = new Map<
           string,
           { readonly target: ClaudeSessionContext; readonly toolUseId: string | undefined }
@@ -7118,9 +6691,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         ])) {
           const owner = resolveTaskEventOwner(context, taskId);
           retiredTasks.set(taskId, {
-            // Subagent runs retire on the root (preserving their toolUseId); work
-            // a subagent launched itself (e.g. background Bash) retires on the
-            // child thread where its background notice and start were recorded.
             target: owner.run ? context : owner.target,
             toolUseId: owner.run?.toolUseId ?? context.foregroundTasks.get(taskId),
           });
@@ -7165,19 +6735,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         } catch (cause) {
           yield* emitRuntimeError(context, "Failed to close Claude runtime query.", cause);
         }
-        // Do not release session ownership until teardown proves the old
-        // process tree exited. The stopped context remains non-routable and
-        // prevents a replacement process from being spawned concurrently.
         yield* teardownClaudeProcess(context.session.threadId, context.processOwner);
 
-        // Retired background tasks cannot report their own SDK notification.
-        // Publish terminal evidence only after the owned process has exited so
-        // replaying this thread in a replacement session cannot resurrect them.
-        // Foreground tasks a stale synthetic turn left open retire with them.
-        // Tasks that already ended (the root turn's own end settled them, or a
-        // lagging snapshot re-listed a notified task) keep their own outcome.
-        // The live sets still count: a message mid-handling may register a
-        // task after the snapshot.
+        // Publish terminal evidence only after the process exited so a replacement session cannot resurrect retired tasks.
         for (const taskId of new Set([
           ...retiredTasks.keys(),
           ...context.knownBackgroundTaskIds,
@@ -7319,8 +6879,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // Only slash-shaped input pays for the lookup; the SDK serves it from the
-    // cached initialize response. No answer means the input shape decides.
     const resolveNativeCommandNames = (
       context: ClaudeSessionContext,
       text: string | undefined,
@@ -7339,7 +6897,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           )
         : Effect.succeed(undefined);
 
-    // Keep version/binary validation ahead of retirement for permission Auto.
     const resolveClaudeStartPreflight = (
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
     ) =>
@@ -7411,8 +6968,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           const context = sessions.get(input.threadId);
           if (!context) return undefined;
           const preflight = yield* resolveClaudeStartPreflight(input).pipe(
-            // Only preflight is reversible. Never abandon process retirement
-            // under a deadline while its persisted binding still claims ownership.
+            // Only preflight is reversible; never abandon process retirement under a deadline while the persisted binding still claims ownership.
             Effect.timeoutOrElse({
               duration: Duration.seconds(60),
               onTimeout: () =>
@@ -7436,7 +6992,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           );
           yield* assertSessionReplaceable(input.threadId);
           const session = context.session;
-          // The service keeps this generation current until retirement succeeds.
           yield* stopSessionInternal(context, { emitExitEvent: false });
           return {
             previousSession: session,
@@ -7449,9 +7004,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }),
       );
 
-    // The warm slot: at most one prewarmed CLI, for a draft that has typed input,
-    // held until that draft's first turn adopts it. It is empty at rest; the
-    // reaper fiber exists only while the slot is occupied.
     type ClaudeLaunch = Effect.Success<ReturnType<typeof launchClaudeSession>>;
     interface ClaudeWarmLaunch {
       readonly threadId: ThreadId;
@@ -7469,9 +7021,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }),
         ),
       );
-    // Launches displaced by a turn or a newer prewarm. Each is already closed and
-    // holds no credential; only the proof that its process tree exited is still
-    // running, so the turn that displaced it does not wait on that proof.
     interface RetiringWarmProcess {
       readonly threadId: ThreadId;
       readonly owner: ClaudeProcessOwner;
@@ -7511,7 +7060,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           Effect.forkDetach,
         );
       });
-    // Emptying the slot is synchronous, so a turn and the reaper can never both own a launch.
     const takeWarmLaunch = (threadId?: ThreadId) =>
       Effect.suspend(() => {
         const slot = warmLaunch;
@@ -7545,7 +7093,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
         if (previous) yield* Fiber.interrupt(previous);
       });
-    // A turn adopts the launch only when it would have spawned the very same process.
     const claimWarmLaunch = (
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
       synaraChatIdentity: boolean,
@@ -7588,16 +7135,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             yield* armWarmLaunchReaper(current);
             return false;
           }
-          // Not interruptible from the spawn to the slot: a cancelled request (a dropped
-          // socket) would otherwise leave a CLI that nothing owns. It lands in the slot
-          // and is released or reaped like any other.
+          // Not interruptible from spawn to slot: a cancelled request (a dropped socket) would otherwise leave a CLI that nothing owns.
           return yield* Effect.uninterruptible(
             Effect.gen(function* () {
-              // The replaced launch is closed here and its exit proven in the background,
-              // so a send right after a model or draft switch is not held behind it.
+              // The replaced launch is closed here and its exit proven in the background, so a send after a model or draft switch is not held behind it.
               yield* retireWarmLaunch();
               const launch = yield* launchClaudeSession(input, route);
-              // Another draft may have filled the slot while this one spawned.
               yield* retireWarmLaunch();
               const slot: ClaudeWarmLaunch = {
                 threadId: input.threadId,
@@ -7613,8 +7156,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }),
       );
 
-    // A draft release or failed start must preserve the caller's result. Failed
-    // teardown is logged and still owned for retry. Shutdown reports that failure.
     const discardWarmLaunch = (threadId: ThreadId) => drainWarmLaunch(threadId).pipe(Effect.ignore);
 
     const startSessionUnlocked = (
@@ -7622,20 +7163,15 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       preflight?: ClaudePreflight,
     ): ReturnType<ClaudeAdapterShape["startSession"]> =>
       Effect.gen(function* () {
-        // The route is needed to claim the warm launch. If it cannot be resolved
-        // (a failure, a defect or an interrupt), this start ends here, so the launch
-        // it would have adopted is closed with it.
         const route = yield* resolveChatLaunch(input, preflight).pipe(
           Effect.onError(() => discardWarmLaunch(input.threadId)),
         );
         let retiredAfterReconnectFailure = false;
-        // Claim and register cleanup atomically, before reconnect can be interrupted.
         return yield* Effect.acquireUseRelease(
           claimWarmLaunch(input, route.synaraChatIdentity),
           (warm) =>
             Effect.gen(function* () {
-              // The gateway cannot serve a draft until its thread exists. If it
-              // still cannot connect, revoke the warm credential and start cold.
+              // The gateway cannot serve a draft until its thread exists; if it still cannot connect, revoke the warm credential and start cold.
               const adopted = warm
                 ? yield* warm.reconnectGateway.pipe(
                     Effect.as(warm),
@@ -7670,9 +7206,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
       });
 
-    // Spawns the CLI and returns the step that installs it as the thread's session.
-    // A turn runs both back to back; a draft prewarm holds the launch in the warm
-    // slot until its first turn installs it or the slot is reaped.
     const launchClaudeSession = (
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
       { preflight, synaraChatIdentity }: Effect.Success<ReturnType<typeof resolveChatLaunch>>,
@@ -7686,10 +7219,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
         }
 
-        // A warm launch learns its ownership generation only when a turn installs it.
         let lifecycleGeneration = input.lifecycleGeneration;
-        // Ownership generations and native session IDs may be reused. This ID
-        // belongs only to this query and never comes from persisted resume state.
+        // Ownership generations and native session IDs may be reused, so this ID belongs only to this query and never comes from resume state.
         const cacheProcessId = crypto.randomUUID();
         const { claudeSdkEnv, snapshotSupported } =
           preflight ?? (yield* resolveClaudeStartPreflight(input));
@@ -7700,8 +7231,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           const found = yield* Effect.tryPromise(() =>
             (options?.hasResumeTranscript ?? hasClaudeResumeTranscript)(sessionId, configDir),
           ).pipe(Effect.orElseSucceed(() => true));
-          // Returning a fresh cursor lets ProviderService mark the retained transcript
-          // for bootstrap before the original prompt is dispatched.
+          // Returning a fresh cursor lets ProviderService mark the retained transcript for bootstrap before the original prompt is dispatched.
           if (!found) resumeState = undefined;
         }
         const threadId = input.threadId;
@@ -7730,8 +7260,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
 
         const contextRef = yield* Ref.make<ClaudeSessionContext | undefined>(undefined);
-        // Auto initialization can run hooks before contextRef is installed.
-        // Keep one observation in this start's closure, never a global buffer.
+        // Auto initialization can run hooks before contextRef is installed, so keep one observation in this start's closure, not a global buffer.
         let startupCacheObservation: ClaudeCacheObservation | undefined;
         const sessionStartHook = async (
           hookInput: HookInput,
@@ -7816,11 +7345,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               settlementStarted: false,
             };
 
-            // Stamp before registering ownership so terminal settlement cannot
-            // publish a resolution before its request while the clock yields.
+            // Stamp before registering ownership so terminal settlement cannot publish a resolution before its request while the clock yields.
             const requestedStamp = yield* makeEventStamp();
             pendingUserInputs.set(requestId, pendingInput);
-            // Emit user-input.requested so the UI can present the questions.
             yield* offerRuntimeEvent(context, {
               type: "user-input.requested",
               eventId: requestedStamp.eventId,
@@ -7852,7 +7379,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               });
             }
 
-            // Handle abort (e.g. turn interrupted while waiting for user input).
             const onAbort = () => {
               Effect.runFork(
                 settlePendingUserInput(context, requestId, pendingInput, {
@@ -7862,10 +7388,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               );
             };
             callbackOptions.signal.addEventListener("abort", onAbort, { once: true });
-            // Abort may have happened during event publication, before registration.
             if (callbackOptions.signal.aborted) onAbort();
 
-            // Block until the user provides answers.
             const result = yield* Deferred.await(resultDeferred).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
@@ -7890,11 +7414,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             } satisfies PermissionResult;
           });
 
-        // Host-side PreToolUse hook: the only SDK channel that reaches a RUNNING
-        // subagent (inbound messages with parent_tool_use_id become main-thread
-        // turns). Hook input `agent_id` equals the run's task_id. It fires on
-        // every tool call, so the no-steer path must stay trivial; queued
-        // messages are drained on the subagent's next tool call.
+        // PreToolUse is the only SDK channel that reaches a RUNNING subagent (inbound messages with parent_tool_use_id become main-thread turns).
+        // It fires on every tool call, so the no-steer path must stay trivial.
         const subagentSteerHook = async (hookInput: HookInput): Promise<HookJSONOutput> => {
           const agentId = "agent_id" in hookInput ? hookInput.agent_id : undefined;
           if (pendingSubagentSteers.size === 0 || typeof agentId !== "string") {
@@ -7941,9 +7462,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 } satisfies PermissionResult;
               }
 
-              // Handle AskUserQuestion: surface clarifying questions to the
-              // user via the user-input runtime event channel, regardless of
-              // runtime mode (plan mode relies on this heavily).
               if (toolName === "AskUserQuestion") {
                 return yield* handleAskUserQuestion(context, toolInput, callbackOptions);
               }
@@ -7990,11 +7508,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   updatedInput: toolInput,
                 } satisfies PermissionResult;
               }
-              // A group coordinator (and any other gateway-only principal the
-              // orchestrator trusts) must not stall its turn on interactive
-              // approval for its own Synara group tools — the gateway already
-              // scopes and authorizes them server-side. File edits, shell, and
-              // every non-Synara tool keep the ordinary permission path.
+              // A gateway-only principal like a group coordinator must not stall on approval for its own Synara tools; the gateway authorizes them.
               if (
                 input.autoApproveSynaraTools === true &&
                 context.gatewaySessionLease !== undefined &&
@@ -8012,11 +7526,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 } satisfies PermissionResult;
               }
 
-              // In native Auto mode the SDK calls canUseTool only for the
-              // classifier's interactive "ask" outcome. Auto-allowed calls
-              // bypass this hook, while auto-denied calls arrive as
-              // permission_denied stream messages. Keep this prompt so risky
-              // calls still reach the user instead of becoming unrestricted.
+              // In native Auto mode canUseTool fires only for the classifier's "ask" outcome; keep this prompt so risky calls still reach the user.
               const requestId = ApprovalRequestId.makeUnsafe(yield* Random.nextUUIDv4);
               const requestType = classifyRequestType(toolName);
               const detail = summarizeToolRequest(
@@ -8108,9 +7618,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               );
 
               if (decision === "accept" || decision === "acceptForSession") {
-                // Only command and file prompts widen the whole session. A tool
-                // grant stays scoped to that tool through the SDK's permission
-                // suggestions below, so the next Bash or Edit still prompts.
+                // Only command and file prompts widen the whole session; a tool grant stays scoped to that tool via the SDK's permission suggestions.
                 const requestKind = approvalRequestKindFromRequestType(requestType);
                 if (
                   decision === "acceptForSession" &&
@@ -8118,10 +7626,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   requestKind !== null &&
                   approvalSessionGrantWidensSessionPolicy(requestKind)
                 ) {
-                  // The SDK's permission suggestions only cover some requests;
-                  // supervised mode preserves its live "always allow" fallback.
-                  // Auto stays reviewer-gated and applies only SDK-provided
-                  // permission suggestions below.
+                  // The SDK's permission suggestions cover only some requests; supervised mode keeps its "always allow" fallback, Auto stays reviewer-gated.
                   context.approvalsAlwaysAllowedForSession = true;
                 }
                 return {
@@ -8191,9 +7696,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
         const effectiveEffort = getEffectiveClaudeCodeEffort(effort);
         const ultracode = effort === "ultracode" && hasEffortLevel(caps, "xhigh");
-        // "Ask for approval" pins `default`: with the option omitted, Claude Code starts in
-        // the settings' `permissions.defaultMode` (or `auto` where that is the default), so
-        // a user/project setting could silently stop the prompts this mode promises.
+        // With the option omitted, Claude Code uses settings' `permissions.defaultMode` (maybe `auto`), silently dropping this mode's prompts.
         const permissionMode =
           input.runtimeMode === "auto"
             ? "auto"
@@ -8204,22 +7707,17 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   ? "default"
                   : undefined));
         const settings = {
-          // Non-SDK entrypoints can enable Artifacts by default. Keep the
-          // user's opt-in authoritative even when that default changes.
+          // Non-SDK entrypoints can enable Artifacts by default; keep the user's opt-in authoritative.
           ...(synaraChatIdentity && !providerOptions?.enableArtifacts
             ? { enableArtifact: false }
             : {}),
-          // SDK entrypoints never run background memory consolidation. Keep
-          // it off so the identity adds no requests the user did not send.
+          // SDK entrypoints never run background memory consolidation; keep it off so the identity adds no requests the user did not send.
           ...(synaraChatIdentity ? { autoDreamEnabled: false } : {}),
           ...(requestedAutoCompactWindowTokens !== undefined
             ? { autoCompactWindow: requestedAutoCompactWindowTokens }
             : {}),
           ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
-          // Non-max effort lives in the flag-settings layer so later selection
-          // changes apply live via applyFlagSettings instead of a restart-and-
-          // resume replay. `max` has no Settings equivalent (effortLevel caps
-          // at xhigh) and stays a spawn-time query option below.
+          // Non-max effort lives in flag settings so it applies live; `max` has no Settings equivalent (effortLevel caps at xhigh).
           ...(effectiveEffort && effectiveEffort !== "max" ? { effortLevel: effectiveEffort } : {}),
           ...(fastMode ? { fastMode: true } : {}),
           ...(ultracode ? { ultracode: true } : {}),
@@ -8227,12 +7725,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const claudeSubagents = buildClaudeSdkSubagents();
         const failedStartupProcessOwner = failedStartupProcessOwners.get(threadId);
         if (failedStartupProcessOwner) {
-          // A prior createQuery failure may have happened after spawning. Do
-          // not create another runtime until that orphan's exit is proven.
           yield* teardownFailedStartupProcess(threadId, failedStartupProcessOwner);
         }
         for (const retiring of retiringWarmProcesses) {
-          // Same rule for a displaced prewarm whose background exit proof failed.
           if (retiring.unproven && retiring.threadId === threadId) {
             yield* proveRetiringWarmProcess(retiring);
           }
@@ -8240,8 +7735,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const existing = sessions.get(threadId);
         if (existing) {
           yield* assertSessionReplaceable(threadId);
-          // Retire and prove the old process tree before spawning its replacement.
-          // A replacement spawn failure is truthfully a stopped session, never two runtimes.
           yield* stopSessionInternal(existing, { emitExitEvent: false });
         }
         const processOwner: ClaudeProcessOwner = {};
@@ -8266,16 +7759,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               agentGatewayCredentials !== undefined,
               input.enableComputerControl === true,
             ),
-            // Strip per-user dynamic sections (working directory, auto-memory
-            // path) into the first user message so the cached system-prompt
-            // prefix stays static across sessions and users. Tradeoff: that
-            // context steers marginally less authoritatively from a user turn.
+            // Per-user dynamic sections move into the first user message so the cached system-prompt prefix stays static.
             excludeDynamicSections: true,
             ...(snapshotSupported ? { snapshot: true } : {}),
           },
           ...(Object.keys(claudeSubagents).length > 0 ? { agents: claudeSubagents } : {}),
-          // Only `max` effort is spawn-fixed; every other level rides in
-          // `settings.effortLevel` so it can change live mid-session.
+          // Only `max` effort is spawn-fixed; other levels ride in `settings.effortLevel` so they can change live.
           ...(effectiveEffort === "max" ? { effort: "max" as const } : {}),
           ...(permissionMode ? { permissionMode } : {}),
           ...(permissionMode === "bypassPermissions"
@@ -8288,8 +7777,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(existingResumeSessionId ? { resume: existingResumeSessionId } : {}),
           ...(newSessionId ? { sessionId: newSessionId } : {}),
           includePartialMessages: true,
-          // Forward full subagent conversations (text + thinking) tagged with
-          // parent_tool_use_id so child threads can stream live.
           forwardSubagentText: true,
           hooks: {
             SessionStart: [{ hooks: [sessionStartHook] }],
@@ -8359,7 +7846,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         let installationComplete = false;
         let installationCleanupStarted = false;
 
-        // Revokes the credential and closes the runtime without waiting for its exit.
         const retire = Effect.gen(function* () {
           gatewaySessionLease?.release();
           yield* Queue.shutdown(promptQueue);
@@ -8377,7 +7863,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ),
         );
 
-        // Both the claim and installation own this cleanup until installation succeeds.
         const cleanupIncompleteInstallation = Effect.suspend(() => {
           if (installationComplete || installationCleanupStarted) return Effect.void;
           installationCleanupStarted = true;
@@ -8415,9 +7900,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   cached: false,
                 });
               })
-              .catch(() => {
-                /* ignore discovery failures */
-              });
+              .catch(() => {});
           }
 
           const processedTokenBaselineKnown =
@@ -8481,14 +7964,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             streamFiber: undefined,
             startedAt,
             basePermissionMode: permissionMode,
-            // A fresh CLI starts in `permissionMode` when queryOptions provides one.
-            // Only an unset runtime mode omits it; that spawn mode is then the CLI's own
-            // choice, tracked as "default" so the first plan turn still sends its switch.
             spawnPermissionMode: permissionMode ?? "default",
             firstTurnSpawnModeAuthoritative: true,
             lastInteractionMode: undefined,
             currentApiModelId: apiModelId,
-            // A generated id is only a launch option until Claude emits conversation output.
             resumeSessionId: existingResumeSessionId,
             pendingApprovals,
             approvalsAlwaysAllowedForSession: false,
@@ -8672,15 +8151,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     > = (threadId) =>
       Effect.gen(function* () {
         const context = yield* requireSession(threadId);
-        // A brand-new session with no resumed native session, no prior turns,
-        // and no SessionStart cache metadata has no prompt cache to inspect.
-        // Skipping `getContextUsage` avoids blocking the first turn on the CLI
-        // init + MCP handshake roundtrip.
+        // A fresh session with no cache metadata has no prompt cache; skipping `getContextUsage` avoids blocking the first turn on the CLI handshake.
         if (!context.resumeSessionId && context.turns.length === 0 && !context.cacheObservation) {
           return undefined;
         }
-        // This control request initializes the native protocol but does not
-        // deliver a user prompt. Older runtimes may omit SessionStart metadata.
         const usage = yield* readClaudeContextUsage(context);
         if (context.stopped || sessions.get(threadId) !== context) return undefined;
         const observedAt = yield* nowIso;
@@ -8688,9 +8162,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const contextTokens =
           (usage ? claudeCacheContextTokens(usage) : undefined) ?? previous?.contextTokens;
         if (!previous && contextTokens === undefined) return undefined;
-        // SessionStart can report cache size/warmth without a model. Bind that
-        // evidence to the current runtime before preflight compares a requested
-        // switch; retain an explicit old-model prefix until a request refreshes it.
+        // SessionStart can report cache size without a model; bind it to the current runtime before preflight compares a requested switch.
         const model = previous?.model ?? context.currentApiModelId;
         const observation: ClaudeCacheObservation = {
           ...(previous ?? {
@@ -8713,16 +8185,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return context.cacheObservation;
       });
 
-    // Apply interaction mode on every turn so sticky SDK permission state
-    // cannot leak plan mode across service/recovery paths that omit it. The
-    // desired mode is computed exactly as before. We skip the control request
-    // in exactly one provable case: the first turn of a session whose desired
-    // mode equals the mode the CLI spawned in — sending it there would be
-    // redundant AND would block that first turn on the CLI's init handshake.
-    // In every other case we send unconditionally, because once any prompt has
-    // run the CLI's mode is opaque (`canUseTool` is shadowed under
-    // bypassPermissions, so a future mode-changing tool could diverge from
-    // anything we tracked); only the pre-first-prompt state is provable.
+    // Skip the mode switch only on the first turn at the spawn mode; later the CLI mode is opaque (canUseTool is shadowed in bypass).
     const applyInteractionModePermission = (
       context: ClaudeSessionContext,
       threadId: ThreadId,
@@ -8769,8 +8232,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         if (isCompaction) {
           const commands = yield* Effect.tryPromise({
             try: () => context.query.supportedCommands(),
-            // Discovery is read-only and precedes prompt enqueue. A failed
-            // lookup proves that this compaction request was never dispatched.
             catch: (cause) =>
               new ProviderAdapterValidationError({
                 provider: PROVIDER,
@@ -8778,9 +8239,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 issue: `Could not discover native compaction support: ${toMessage(cause, "Command discovery failed.")}`,
               }),
           }).pipe(
-            // SDK initialization can outlive the context-meter deadline. Keep
-            // this dispatch wait short; the same runtime can finish initializing
-            // before a retry, without holding the ordered delivery source for a minute.
+            // SDK initialization can outlive the context-meter deadline; keep this wait short so the ordered delivery source is not held for a minute.
             Effect.raceFirst(
               Deferred.await(context.stoppedSignal).pipe(
                 Effect.andThen(
@@ -8848,9 +8307,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             issue: "Claude's native session identity is unavailable for compaction.",
           });
         }
-        // A native control operates on the established context. Selection
-        // changes belong to the next ordinary prompt, without mutating this
-        // compaction's model or waiting on SDK settings controls.
         const modelSelection =
           !isCompaction && input.modelSelection?.provider === "claudeAgent"
             ? input.modelSelection
@@ -8862,8 +8318,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
 
         if (context.turnState) {
-          // Auto-close a stale synthetic turn (from background agent responses
-          // between user prompts) to prevent blocking the user's next turn.
           yield* completeTurn(context, "completed");
         }
 
@@ -8902,8 +8356,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           yield* updateResumeCursor(context);
         }
 
-        // Re-announce model switches, but do not label a catalog capacity as
-        // the effective auto window. Claude settings and runtime tuning own it.
         if (modelSelection && apiModelChanged) {
           context.emittedContextUsageWarnings.delete("near-window");
           context.emittedContextUsageWarnings.delete("large-prompt");
@@ -8928,8 +8380,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const cachedAccountModels = modelSelection
           ? discoveredModelsByKey.get(context.accountDiscoveryKey)
           : undefined;
-        // A fresh session with unchanged defaults can use its spawn settings.
-        // Explicit options must be checked against this CLI before dispatch.
         const useSpawnDefaults =
           modelSelection !== undefined &&
           !apiModelChanged &&
@@ -8964,8 +8414,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           turnModelResolution?.status === "matched" ? turnModelResolution.model : undefined;
         const turnCaps = nativeTurnModel ? claudeModelCapabilities(nativeTurnModel) : undefined;
 
-        // The thinking toggle mirrors the spawn-time `alwaysThinkingEnabled`
-        // setting; flipping it live avoids a restart-and-resume replay.
         const requestedThinking = resolveSelectedClaudeThinkingToggle(
           modelSelection?.model,
           modelSelection?.options?.thinking,
@@ -8982,10 +8430,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           context.currentAlwaysThinkingEnabled = requestedThinking;
         }
 
-        // Effort, fast mode, and ultracode are Settings keys too, so selection
-        // changes apply live instead of forcing a restart-and-resume replay.
-        // `max` effort has no Settings equivalent; transitions involving it
-        // restart upstream (claudeSelectionRequiresRestart) before this runs.
+        // Effort, fast mode and ultracode are Settings keys so they apply live; `max` has none and restarts upstream (claudeSelectionRequiresRestart).
         if (modelSelection) {
           const selectedCaps =
             turnCaps ?? getModelCapabilities("claudeAgent", modelSelection.model);
@@ -9066,8 +8511,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         };
 
         const updatedAt = yield* nowIso;
-        // Native events can arrive while local preparation awaits controls or
-        // cursor updates. Reserve only after one final synchronous idle check.
         if (
           isCompaction &&
           (context.stopped ||
@@ -9151,13 +8594,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const message = yield* buildUserMessageEffect(input, {
           fileSystem,
           attachmentsDir: serverConfig.attachmentsDir,
-          // Compaction already validated these commands before turn admission.
           nativeCommandNames:
             nativeCommandNames ?? (yield* resolveNativeCommandNames(context, input.input)),
         });
 
-        // The prompt queue is unbounded. Check cancellation and admit native
-        // compaction synchronously so cooperative yielding cannot split them.
         const enqueued = isCompaction
           ? yield* Effect.sync(
               () =>
@@ -9178,8 +8618,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
         }
 
-        // The first prompt has been dispatched; the CLI's spawn mode is no longer
-        // provably its current mode, so subsequent turns re-send unconditionally.
         context.firstTurnSpawnModeAuthoritative = false;
 
         return {
@@ -9191,8 +8629,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         };
       });
 
-    // Reserve dispatch before asynchronous controls so replacement cannot retire
-    // a session that has accepted a send but has not installed its turn yet.
     const withPendingDispatch = (
       input: ProviderSendTurnInput,
       dispatch: (cancelled?: Deferred.Deferred<void>) => ReturnType<ClaudeAdapterShape["sendTurn"]>,
@@ -9280,14 +8716,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // A steer rides the live SDK agent loop: the message is pushed into the
-    // session's streaming prompt input and the work continues as the same
-    // turn — no interrupt, no new turn boundary. The CLI delivers it when it
-    // builds the next API request, so a steer parked behind long-running
-    // tools is read only once they return (inherent to the agent loop; the
-    // interactive Claude Code CLI behaves the same). Only a real user turn
-    // can be steered; with no live turn (or only a synthetic one wrapping
-    // background agent output) the message dispatches as a normal turn.
+    // The CLI reads a steer only when it builds the next API request, so one parked behind long tools waits for them.
     const steerTurn: ClaudeAdapterShape["steerTurn"] = (input, options) => {
       if (isClaudeCompactionCommand(input.input)) return sendTurn(input, options);
       return withPendingDispatch(input, () =>
@@ -9298,8 +8727,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             return yield* sendTurn(input);
           }
 
-          // Controls and attachment preparation can outlive this turn. A late
-          // steer must not resurrect its state or enter a replacement runtime.
           const originalTurn = () => {
             const current = context.turnState;
             return context.stopped ||
@@ -9322,9 +8749,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
 
           const message = yield* Effect.gen(function* () {
-            // Steering across an interaction-mode change (e.g. a plan follow-up
-            // that starts implementing) must flip the CLI's permission mode even
-            // though no new turn starts.
             const effectiveInteractionMode = yield* applyInteractionModePermission(
               context,
               input.threadId,
@@ -9346,8 +8770,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               nativeCommandNames: yield* resolveNativeCommandNames(context, input.input),
             });
           }).pipe(
-            // A rejected preparation also belongs to its original turn. Keep
-            // the original failure only while that ownership is still current.
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.failCause(cause)
@@ -9356,8 +8778,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           );
           const commandUuid = yield* Random.nextUUIDv4;
           const steerMessage = { ...message, uuid: commandUuid } as SDKUserMessage;
-          // The queue is unbounded. Keep ownership validation and admission in
-          // one callback so cooperative yielding cannot admit this steer to T2.
           const admission = yield* Effect.sync(() => {
             if (!originalTurn()) return "stale";
             const pending = context.pendingTurnRetry;
@@ -9382,12 +8802,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               "turn/steer",
               new Error("Claude's prompt queue is closed."),
             );
-          // A steer can replace an edge-block backoff immediately. An auth
-          // refresh must finish before the CLI reads the queued input.
           yield* cancelPendingTurnRetry(context, liveTurnState.turnId, {
             preserveCredentialRefresh: true,
           });
-          // Foreground work already running would hold the steer until it returns.
           if (context.foregroundTasks.size > 0) {
             yield* releaseForegroundWorkForSteer(context);
           }
@@ -9426,13 +8843,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       Effect.gen(function* () {
         const context = yield* requireSession(threadId);
 
-        // A subagent provider thread id targets one Task tool spawn: stop that task
-        // instead of interrupting the whole turn. Before task_started maps the tool
-        // use to a task id there is nothing to stop yet, so queue the request and
-        // fire it the moment the mapping lands (backgrounding is not stopping).
         if (providerThreadId !== undefined) {
-          // Already settled: nothing to stop, and queueing would leak a stop
-          // that could fire on an unrelated future task.
           if (context.settledSubagentToolUseIds.has(providerThreadId)) {
             return;
           }
@@ -9446,13 +8857,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   try: () => context.query.stopTask(taskId),
                   catch: (cause) => toRequestError(threadId, "turn/interrupt", cause),
                 });
-          // Claude subagents share the parent query's MCP transport. Their
-          // browser calls are consequently registered under the active parent
-          // turn, not the Task tool id. Tombstone and drain that gateway turn
-          // while stopping only the requested task; the parent query remains
-          // alive, but gateway tools stay closed until its next turn. Revoke
-          // the shared bearer before either asynchronous stop can yield so a
-          // delayed request cannot inherit authority from the following turn.
+          // Subagents share the parent's MCP transport, so their browser calls register under the parent turn.
+          // Revoke the shared bearer before either async stop can yield so a delayed request cannot inherit authority from the next turn.
           yield* withAgentGatewayTurnCancellation(
             context.gatewaySessionLease,
             context.turnState?.turnId,
@@ -9461,12 +8867,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return;
         }
 
-        // Only a different live turn makes a Stop stale: an old Stop must not
-        // abort a newer prompt. With no live turn the requested one already
-        // settled here (its terminal event can still be in flight, so the
-        // binding still names it), yet the CLI may keep emitting output the
-        // adapter holds no turn for. Interrupting is then still the user's
-        // intent, and an idle CLI acknowledges it immediately.
+        // Only a different live turn makes a Stop stale; with no live turn the CLI may still emit output, and an idle CLI acks an interrupt at once.
         if (
           turnId !== undefined &&
           context.turnState !== undefined &&
@@ -9493,8 +8894,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             catch: (cause) => toRequestError(threadId, "turn/interrupt", cause),
           }).pipe(Effect.timeoutOption(CLAUDE_INTERRUPT_TIMEOUT)),
         );
-        // Before an in-place retry the CLI is idle and emits no result for
-        // this Stop, so the adapter settles the turn itself.
         if (cancelledTurnRetry && context.turnState?.turnId === activeTurnId) {
           yield* completeTurn(
             context,
@@ -9514,8 +8913,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // Stops one background task by its SDK task id (workflow runs and their member
-    // agents included); the SDK answers with a task_notification status "stopped".
     const stopTask: ClaudeAdapterShape["stopTask"] = (threadId, taskId) =>
       Effect.gen(function* () {
         const context = yield* requireSession(threadId);
@@ -9581,13 +8978,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
     const forkThread: NonNullable<ClaudeAdapterShape["forkThread"]> = (input) =>
       Effect.gen(function* () {
-        // Prefer the live session's cursor: the persisted binding may lag the
-        // runtime by a turn.
         const liveSource = sessions.get(input.sourceThreadId);
-        // Mid-turn `lastAssistantUuid` can point at a tool_use without its
-        // result yet, so a fork now would cut the transcript in an incomplete
-        // state. Let the retained-transcript fallback handle busy sources. A
-        // fork through an earlier turn cuts at that turn's completed boundary.
         if (liveSource?.turnState !== undefined && input.throughTurnId === undefined) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
@@ -9607,10 +8998,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           (storeInstanceId !== undefined && storeInstanceId !== "claudeAgent") ||
           claudeOptions?.homePath !== undefined ||
           claudeOptions?.environment !== undefined;
-        // An external import reads, copies and re-dates inside the source
-        // account's own store. The SDK only reads process.env, so a store other
-        // than the server's is reached through a short-lived child process with
-        // that account's environment. Ordinary forks keep the refusal below.
+        // The SDK only reads process.env, so another account's store is reached through a short-lived child process with that account's environment.
         const importSessionStore =
           !liveSource && requiresScopedSessionStore && input.requireCompletedSource
             ? claudeAccountSessionStore(
@@ -9643,8 +9031,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
         let upToMessageId = liveSource?.lastAssistantUuid ?? sourceState?.resumeSessionAt;
         if (input.throughTurnId !== undefined) {
-          // "Fork from this turn": never fall back to the latest point, which
-          // would hand the model turns the forked transcript does not show.
           const boundary = (
             liveSource?.turnBoundaries ??
             sourceState?.turnBoundaries ??
@@ -9741,8 +9127,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 content.every((block) => block?.type === "text")));
           const hasPendingToolUse =
             Array.isArray(content) && content.some((block) => block?.type === "tool_use");
-          // Missing legacy metadata is different from an explicit unfinished
-          // stream (null) or tool-use boundary. Token exhaustion is terminal too.
           if (
             lastMessage?.type !== "assistant" ||
             hasPendingToolUse ||
@@ -9758,8 +9142,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 "Wait for the source Claude conversation to finish its turn before importing it.",
             });
           }
-          // Freeze the boundary before the SDK copies the file: new messages
-          // appended concurrently by Claude must not enter the imported copy.
           upToMessageId = lastMessage.uuid;
           importedSourceMessages = completedMessages;
         }
@@ -9778,10 +9160,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   }),
                 catch: copyError,
               }));
-        // The SDK fork remaps every message uuid, so the source's resume pin
-        // (`resumeSessionAt`) and tracked tasks must not carry into the fork.
-        // A live context restarts `turns` at [] on resume, so its length can
-        // undercount the cumulative persisted total — keep the larger of the two.
+        // The SDK fork remaps every message uuid, so resumeSessionAt and tracked tasks must not carry over.
+        // A live context restarts `turns` at [] on resume, so keep the larger count.
         const resumeCursor = {
           threadId: input.threadId,
           resume: forked.sessionId,
@@ -9878,20 +9258,15 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return context !== undefined && !context.stopped;
       });
 
-    // Native discovery caches — avoid spawning a process per query.
     let commandsCache: {
       result: ProviderListCommandsResult;
       key: string;
       enableArtifacts: boolean;
     } | null = null;
-    // Keyed by everything the spawned process depends on, so a lookup never joins
-    // (and then caches) a discovery started for another instance, workspace, or
-    // Artifact opt-in.
+    // Keyed by everything the process depends on so a lookup never joins a discovery for another instance, workspace or Artifact opt-in.
     const pendingCommandDiscoveries = new Map<string, Promise<ProviderListCommandsResult>>();
     let commandDiscoveryTail: Promise<unknown> = Promise.resolve();
 
-    // A cancelled RPC stops waiting for the SDK, but its discovery process
-    // still belongs to the adapter until the finally block proves exit.
     const activeDiscoveries = new Map<AbortController, Promise<void>>();
     const stopDiscoveries = () =>
       Effect.promise(async () => {
@@ -9911,23 +9286,17 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       const done = Promise.withResolvers<void>();
       activeDiscoveries.set(controller, done.promise);
 
-      // Spawn a lightweight Claude Code process for native discovery. SDK
-      // capability methods await an initialization promise that only resolves
-      // when the async generator is iterated (driving the subprocess handshake).
+      // SDK capability methods await an initialization promise that resolves only once the async generator is iterated (the subprocess handshake).
       const processOwner: ClaudeProcessOwner = {};
       let tempQuery: ClaudeQueryRuntime | undefined;
 
       try {
-        // Register before waiting so shutdown also cancels queued command lookups.
         if (previous) {
           await previous.catch(() => undefined);
           controller.signal.throwIfAborted();
         }
-        // Reap unproven process trees before launching a new discovery.
         await Effect.runPromise(teardownFailedDiscoveryProcesses());
         controller.signal.throwIfAborted();
-        // Query construction itself may invoke the spawn callback before
-        // throwing, so it belongs inside the same ownership boundary.
         tempQuery = await createQuery({
           prompt: neverResolvingUserMessageStream(),
           options: {
@@ -9944,16 +9313,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         controller.signal.throwIfAborted();
         const queryRuntime = tempQuery;
 
-        // Drive the iterator so the subprocess completes its init handshake.
-        // This runs in the background; close() in the finally block stops it.
         void (async () => {
           for await (const message of queryRuntime) {
             void message;
           }
         })().catch(() => undefined);
 
-        // The SDK can leave initialization pending after an abort. Enter the
-        // supervised cleanup path without waiting for its internal timeout.
         const cancelled = new Promise<never>((_, reject) => {
           controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
             once: true,
@@ -10013,12 +9378,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       Effect.gen(function* () {
         const enableArtifacts = input.enableArtifacts === true;
         const discoveryKey = claudeDiscoveryKey(input);
-        // 1. Try an active session first (cheapest path).
-        // A thread's own session is the truth for that thread. Without one, only
-        // borrow a session spawned with the same Artifact opt-in a new session
-        // would get, or its command list would misreport `/design` and `/slides`.
-        // The thread's own session only answers for the same account; its cwd may
-        // legitimately differ from the discovery request's.
+        // A thread's own session answers only for the same account; others are borrowed with the same Artifact opt-in or `/design` misreports.
         const ownContext = input.threadId
           ? sessions.get(ThreadId.makeUnsafe(input.threadId))
           : undefined;
@@ -10050,13 +9410,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               initToolNames: context.initToolNames,
             }),
           );
-          // Cache under the flag this process was spawned with, not the current
-          // setting, so a pre-toggle session cannot poison fresh discovery.
           commandsCache = { result, key: discoveryKey, enableArtifacts: context.artifactsEnabled };
           return result;
         }
 
-        // 2. Return from cache if valid and not force-reloading.
         if (
           commandsCache &&
           commandsCache.key === discoveryKey &&
@@ -10075,8 +9432,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const pendingKey = JSON.stringify([discoveryKey, enableArtifacts]);
         let discoveryPromise = pendingCommandDiscoveries.get(pendingKey);
         if (!discoveryPromise) {
-          // Distinct lookups queue behind each other: still one temporary Claude
-          // process at a time, as when every caller shared a single promise.
           const started = discoverCommandsViaTemporaryProcess(
             input.cwd,
             withClaudeArtifactOptIn(claudeSdkEnv, enableArtifacts),
@@ -10158,9 +9513,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
     const listModels: NonNullable<ClaudeAdapterShape["listModels"]> = (input) =>
       Effect.gen(function* () {
-        // ProviderDiscoveryService owns caching and single-flight. The SDK's
-        // supportedModels() returns initialization metadata, so an existing
-        // session cannot discover models added by a CLI update.
+        // The SDK's supportedModels() returns initialization metadata, so an existing session cannot discover models added by a CLI update.
         const claudeSdkEnv = yield* resolveClaudeSdkEnv(
           input.homePath,
           input.environment,
@@ -10269,7 +9622,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       listModels,
       listAgents,
       streamEvents: Stream.fromQueue(runtimeEventQueue),
-      // makeEventStamp mints a fresh local UUID; this queue has no replay.
       runtimeEventDelivery: "fresh-ids-once",
     } satisfies ClaudeAdapterShape;
   });

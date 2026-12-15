@@ -41,16 +41,9 @@ export interface ExternalClientPrincipal {
 export type AgentGatewayPrincipal = ProviderSessionPrincipal | ExternalClientPrincipal;
 
 export interface ToolContext {
-  /** Authenticated peer delegation; never populated from MCP arguments. */
   readonly remoteCaller?: RemoteAgentCallerPolicy;
   readonly principal: ProviderSessionPrincipal;
   readonly callerThreadId: string;
-  /**
-   * The caller thread as a human would name it, for surfaces the human sees -
-   * today the agent cursor's badge on the desktop. Null when the thread has no
-   * title yet, which is not an error: the surface falls back to a generic
-   * label rather than showing a thread id.
-   */
   readonly callerThreadLabel: string | null;
   readonly callerSessionKey: string;
   readonly callerProvider: ProviderKind;
@@ -70,25 +63,10 @@ export interface ToolEntry {
   readonly handler: ToolHandler;
   readonly requiredCapability: AgentGatewayCapability;
   readonly requiresActiveTurn?: boolean;
-  /**
-   * Callable by exact name but withheld from `tools/list`: the advertised
-   * catalog stays small while a tool the model already knows — or finds
-   * through computer_help — still dispatches. Discovery-only is not a
-   * permission: capability checks, approval and audit all apply unchanged.
-   */
   readonly discoveryOnly?: boolean;
-  /**
-   * Advertise in `tools/list` only to callers this predicate accepts (for example SynMate tools
-   * to mate chats). Like `discoveryOnly`, it is not a permission: handlers still check.
-   */
   readonly advertisedTo?: (
     context: Omit<ToolContext, "jsonRpcRequestId">,
   ) => Effect.Effect<boolean>;
-  /**
-   * An entitlement the host can gain or lose while it runs (Synara Pro for the canvas
-   * tools). Read on every `tools/list` and `tools/call`: a non-null error keeps the tool
-   * out of the list and answers a call by name with that error, before the handler runs.
-   */
   readonly unavailable?: () => GatewayToolError | null;
 }
 
@@ -101,16 +79,6 @@ export interface McpToolEntry<Context, Capability extends string> {
   readonly requiredCapability: Capability;
 }
 
-/**
- * Narrow a tool catalog to what one caller may actually invoke.
- *
- * Both MCP surfaces build their catalog once and gate per call, so without
- * this a `tools/list` advertises tools whose every invocation is denied — the
- * caller pays prompt tokens for them and learns they are unusable only by
- * failing. Capabilities are fixed when a credential is issued (granting or
- * revoking one restarts the session), so a filtered list can never go stale
- * mid-session and no `listChanged` notification is owed.
- */
 export function filterToolsByCapability<
   Capability extends string,
   Tool extends { readonly requiredCapability: Capability },

@@ -90,7 +90,6 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
     workspacePaths,
     markReadByCreator,
   } = input;
-  // Bookkeeping only: a failure leaves delivery as it was and never fails the read.
   const recordReadByCreator = (
     context: ToolContext,
     childThreadIds: ReadonlyArray<string>,
@@ -421,7 +420,6 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
             }),
           ),
         );
-        // Only the default read returns the final response; a page or a slice may not.
         if (cursor === undefined && messageIndex === undefined) {
           yield* recordReadByCreator(context, [threadId], true);
         }
@@ -514,8 +512,6 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
               const pendingMessageId =
                 runId === null ? (target.pendingMessageId ?? snapshot.pendingMessageId) : null;
               targets[index] = { ...target, turnId: runId, pendingMessageId };
-              // A pending request that disappeared without creating its own turn
-              // was cancelled or superseded. Do not switch to unrelated work.
               const unresolvedState =
                 runId !== null ? "pending" : pendingMessageId !== null ? "interrupted" : "idle";
               const state = snapshot.state ?? unresolvedState;
@@ -588,7 +584,6 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
         );
         yield* recordReadByCreator(
           context,
-          // A result returned without its summary was not read; delivery still owes it.
           finalResults
             .filter(
               (result) => result.terminal && (result.summary !== null || result.error !== null),

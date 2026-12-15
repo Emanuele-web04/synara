@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 
-/** Private account builds; these are whole lineages, not interchangeable aliases. */
 export const ACCOUNT_MIGRATION_LINEAGES = [
   {
     // Private remote builds after ProjectionThreadsForkSourceMessage used 135–139,
@@ -83,7 +82,6 @@ export function classifyAccountMigrationLineage(
       const id = index + 1;
       const expected =
         id <= lineage.prefix ? canonical.get(id) : lineage.tail[id - lineage.prefix - 1];
-      // The two supported legacy metadata repairs are normalized only for comparison.
       const name =
         id === 32 &&
         rows
@@ -106,7 +104,6 @@ export function classifyAccountMigrationLineage(
   throw new Error("Unrecognized private account migration lineage; no tracker changes were made.");
 }
 
-/** Shared by live migration and backup inspection. */
 export function validateAccountMigrationSchema(
   columns: readonly Record<string, unknown>[],
   rows: readonly Record<string, unknown>[],

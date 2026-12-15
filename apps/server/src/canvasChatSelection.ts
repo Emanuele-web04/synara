@@ -3,7 +3,6 @@ import type { CanvasChatSelectionInput, CanvasWork, ThreadId } from "@synara/con
 const SELECTION_TTL_MS = 30 * 60 * 1000;
 const selections = new Map<string, CanvasChatSelectionInput & { updatedAt: number }>();
 
-/** Ephemeral: the canvas selection a chat's composer shows as a chip. Never persisted. */
 export function setCanvasChatSelection(input: CanvasChatSelectionInput): void {
   if (input.items.length === 0) selections.delete(input.threadId);
   else selections.set(input.threadId, { ...input, updatedAt: Date.now() });
@@ -21,10 +20,7 @@ export function readCanvasChatSelection(threadId: ThreadId) {
 
 export type CanvasSelectedItem = { frameId: string; layerId: string | null; tag: string | null };
 
-/**
- * The selection's items that still exist in `work`, reduced to IDs and element tags: names
- * and text inside designs are untrusted and never leave through here.
- */
+/** Reduce to IDs and element tags: names and text inside designs are untrusted and never leave through here. */
 export function canvasSelectedItems(
   work: CanvasWork | null,
   selection: Pick<CanvasChatSelectionInput, "pageId" | "items">,

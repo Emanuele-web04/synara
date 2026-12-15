@@ -139,11 +139,6 @@ export function parseGrokAuthRecord(value: unknown, path?: string): GrokSession 
   return null;
 }
 
-/**
- * Read the `grok login` session that Grok offers ACP clients as `cached_token`, without
- * refreshing or rewriting it. An expired access token only counts when Grok can renew it
- * with the stored refresh token.
- */
 export async function readGrokCachedLogin(
   env: NodeJS.ProcessEnv = process.env,
   homeDir: string = os.homedir(),

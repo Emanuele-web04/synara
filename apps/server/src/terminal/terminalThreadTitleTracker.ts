@@ -22,7 +22,6 @@ export class TerminalThreadTitleTracker {
     }
   }
 
-  // Returns a safe title only when a submitted command should rename a generic thread.
   consumeWrite(input: {
     currentTitle: string | null | undefined;
     data: string;

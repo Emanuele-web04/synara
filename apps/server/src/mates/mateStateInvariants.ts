@@ -6,14 +6,9 @@ import {
 
 export type MateSteerOutcome = "steered" | "refused" | "indeterminate";
 
-/** Follow-up action after a steer attempt; interrupt-and-reprompt is never returned. */
 export type MateSteerFollowUp = "done" | "queue" | "halt-ambiguous";
 
-/**
- * Only an explicitly `refused` steer may be queued behind the running turn.
- * `indeterminate` (e.g. transport dropped mid-send) must never be replayed automatically
- * so user instructions cannot execute twice.
- */
+/** Only a refused steer may be queued; an indeterminate one (transport dropped mid-send) is never replayed. */
 export function decideMateSteerFollowUp(outcome: MateSteerOutcome): MateSteerFollowUp {
   switch (outcome) {
     case "steered":
@@ -32,11 +27,6 @@ export interface MateRestartEligibilityInput {
   readonly maxReruns?: number;
 }
 
-/**
- * Whether an interrupted mate turn may be automatically rerun after a server restart.
- * A turn that already produced outward side effects (pushed, opened a PR, called an
- * external connector/payment/message) or spawned child work fails instead of rerunning.
- */
 export function canAutoRerunAfterRestart(input: MateRestartEligibilityInput): boolean {
   const maxReruns = input.maxReruns ?? 1;
   if (input.alreadyActedOutward || input.hasSpawnedChildren) return false;

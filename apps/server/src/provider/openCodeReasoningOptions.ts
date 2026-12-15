@@ -19,12 +19,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/**
- * Reads the effort-shaped entries from models.dev's `reasoning_options` field.
- * Toggle and budget entries are intentionally ignored because the OpenCode
- * picker can only dispatch discrete effort variants through its `variant`
- * option. A null effort value is OpenCode's documented spelling for `none`.
- */
+/** Toggle and budget entries are ignored since the picker only dispatches discrete efforts; null effort is OpenCode's spelling for none. */
 export function parseOpenCodeReasoningOptions(
   value: unknown,
 ): ReadonlyArray<OpenCodeReasoningDescriptor> {

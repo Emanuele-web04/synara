@@ -1,4 +1,3 @@
-/** Startup failed before a turn could be sent, and process cleanup completed. */
 export class CodexSessionStartError extends Error {
   override readonly name = "CodexSessionStartError";
 }

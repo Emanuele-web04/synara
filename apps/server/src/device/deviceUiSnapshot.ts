@@ -1,19 +1,3 @@
-/**
- * The agent's view of a screen: a short, line-per-element snapshot of what is
- * visible and actionable, plus the fingerprint that decides whether the screen
- * is still changing.
- *
- * The raw accessibility tree is the wrong thing to hand a model after every
- * action. It is nested, repeats geometry the model does not need, and lists
- * rows scrolled far off screen. Agents doing E2E work read the screen after
- * each step, so this is the format that step pays for: one line per visible
- * element, with the identifier, value, state, and the point a tap would use.
- *
- * Everything quoted here is the app's own text, which makes it data about the
- * screen rather than instructions; the header says so.
- *
- * @module device/deviceUiSnapshot
- */
 import type { DeviceUiNode } from "@synara/contracts";
 import { flattenUiTree, uiTreeActivationPoint } from "@synara/shared/uiTreeTargeting";
 
@@ -25,7 +9,6 @@ const MAX_VALUE_LENGTH = 60;
 
 const childrenOf = (node: DeviceUiNode): readonly DeviceUiNode[] => node.children;
 
-/** Roles that are scaffolding unless they carry their own text or identifier. */
 const CONTAINER_ROLES = new Set(["Group", "ScrollArea", "Window", "Application", "Unknown"]);
 
 function isReportable(node: DeviceUiNode): boolean {
@@ -76,13 +59,6 @@ function formatNode(node: DeviceUiNode): string {
   return `- ${parts.join(" ")}`;
 }
 
-/**
- * A screen as the agent reads it.
- *
- * Off-screen elements are counted, not listed: they cannot be tapped until
- * scrolled to, and listing a long virtualized list would dwarf what is
- * actually visible. A few of their names are kept as scroll targets.
- */
 export function formatUiSnapshot(
   root: DeviceUiNode,
   options: { readonly maxElements?: number } = {},
@@ -138,12 +114,6 @@ export function formatUiSnapshot(
   return lines.join("\n");
 }
 
-/**
- * What changes when the screen changes: every visible element's identity,
- * state, and rounded position. Rounded to the point so subpixel jitter in a
- * finished layout does not read as motion, while an animation moving content
- * does.
- */
 export function uiFingerprint(root: DeviceUiNode): string {
   return flattenUiTree(root, childrenOf)
     .filter((node) => isTargetable(node) && isOnScreen(node, root))
@@ -170,7 +140,6 @@ export function findFocusedNode(root: DeviceUiNode): DeviceUiNode | null {
   return flattenUiTree(root, childrenOf).find((node) => node.focused === true) ?? null;
 }
 
-/** Secure fields report a masked value, so typed text cannot be read back. */
 export function isSecureField(node: DeviceUiNode): boolean {
   return /secure/iu.test(node.role) || /secure/iu.test(node.subrole ?? "");
 }

@@ -82,7 +82,6 @@ export const makeAutomationSchedulerLive = (options?: AutomationSchedulerLiveOpt
             while (true) {
               yield* runPassSafely;
               const delayMs = yield* nextDelayMs();
-              // Definition changes can create a nearer one-shot run while we are sleeping.
               yield* Effect.sleep(Duration.millis(delayMs)).pipe(
                 Effect.raceFirst(Queue.take(wakeups)),
                 Effect.asVoid,

@@ -43,11 +43,7 @@ function invariantError(commandType: string, detail: string): OrchestrationComma
 
 export { threadHasInFlightTurn };
 
-/**
- * True when a Stop, or a stop of the idle session, cancelled `turnId`. Work Synara
- * would start on its own to follow that turn must not run. The field predates this
- * use and keeps its usage-limit name.
- */
+/** A Stop cancelled this turn, so work Synara would start to follow it must not run; the field keeps its old usage-limit name. */
 export function threadTurnWasStopped(
   thread: { readonly usageLimitRecoveryCancelledTurnId?: TurnId | null | undefined },
   turnId: string,
@@ -146,9 +142,7 @@ export function requireSpaceAbsent(input: {
   readonly command: OrchestrationCommand;
   readonly spaceId: SpaceId;
 }): Effect.Effect<void, OrchestrationCommandInvariantError> {
-  // Aggregate ids are durable event-stream identities, not recyclable row ids. A deleted
-  // Space remains in the read model as a tombstone; recreating it would append a second
-  // `space.created` lifecycle to the same aggregate and make replay semantics ambiguous.
+  // Aggregate ids are durable stream identities; recreating a tombstoned Space would append a second space.created and confuse replay.
   if (!findSpaceById(input.readModel, input.spaceId)) {
     return Effect.void;
   }
@@ -191,14 +185,7 @@ export interface SpaceAssignmentWorkspacePaths {
   readonly chatWorkspaceRoot: string;
 }
 
-/**
- * Server half of the web's `isOrdinarySpaceProject` membership rule. Managed chat and
- * Studio containers are excluded by kind alone, but legacy Home chat containers kept
- * `kind: "project"` — they are recognizable by the reserved home/chat workspace root plus
- * their canonical "Home" title. Those containers are reachable from every Space, so they
- * must never belong to one. The decider rejects renaming this legacy row so the signal cannot
- * drift through supported commands.
- */
+/** Legacy Home chat containers kept kind project; recognize them by reserved root plus Home title and keep them out of Spaces. */
 export function isLegacyHomeChatContainerRow(input: {
   readonly projectTitle: string;
   readonly projectWorkspaceRoot: string;
@@ -215,11 +202,6 @@ export function isLegacyHomeChatContainerRow(input: {
   });
 }
 
-/**
- * Server half of the web's project partitioning: ordinary projects are the user-visible
- * ones. Managed chat, Studio, and group containers are excluded by kind alone; the legacy
- * Home chat container kept `kind: "project"` and is recognized by its row shape instead.
- */
 export function isOrdinaryProjectRow(input: {
   readonly projectKind: ProjectKind | undefined;
   readonly projectTitle: string;
@@ -317,10 +299,6 @@ export function requireProjectAbsent(input: {
   );
 }
 
-/**
- * A project's folder set (primary plus extra folders) must stay distinct and un-nested, and
- * only ordinary projects may span several folders. A single-folder set always passes.
- */
 export function requireValidProjectFolders(input: {
   readonly command: OrchestrationCommand;
   readonly kind: ProjectKind;
@@ -346,8 +324,6 @@ export function requireProjectWorkspaceRootAvailable(input: {
   readonly excludeProjectId?: ProjectId;
   readonly kinds?: ReadonlySet<ProjectKind>;
 }): Effect.Effect<void, OrchestrationCommandInvariantError> {
-  // Skip the excluded project BEFORE picking, not after: if corrupt state ever leaves two
-  // active owners on one root, the project being updated must not mask the other owner.
   const existingProject = listActiveProjectsByWorkspaceRoot(
     input.readModel,
     input.workspaceRoot,
@@ -490,21 +466,11 @@ export type ThreadResumePreconditionViolation =
   | "turn-stopped";
 
 export interface ThreadResumePrecondition {
-  /** Turn in flight when the chat was recorded; null while the provider was still connecting. */
   readonly recordedTurnId: TurnId | null;
   readonly recordedAt: string;
 }
 
-/**
- * Shared by the boot-time quit-resume planner and the decider: a chat remembered
- * at quit is continued only while the thread is not archived, has nothing in
- * flight, and no turn finished on its own since the record was taken — neither
- * the recorded turn (it was running then, so it can only have completed later)
- * nor any newer one. A different turn requested after the record, or started
- * after it while replacing a known turn, supersedes the recorded continuation
- * even if the replacement ends in error or is interrupted. A chat recorded
- * while connecting can still belong to its earlier request.
- */
+/** Resume only while unarchived, idle, and no turn finished since the record; a different turn supersedes the recorded one. */
 export function threadResumePreconditionViolation(
   thread: {
     readonly archivedAt?: string | null | undefined;
@@ -542,8 +508,6 @@ export function threadResumePreconditionViolation(
     latestTurn !== null &&
     latestTurn.state === "completed" &&
     (latestTurn.turnId === precondition.recordedTurnId ||
-      // A completed turn without a completion time is unknowable; stay on the
-      // side of not sending an unwanted message.
       latestTurn.completedAt === null ||
       latestTurn.completedAt >= precondition.recordedAt)
   ) {

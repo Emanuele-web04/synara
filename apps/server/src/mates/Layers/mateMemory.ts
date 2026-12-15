@@ -57,10 +57,6 @@ export interface MateMemoryDeps {
 const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 
 export function makeMateMemory(deps: MateMemoryDeps) {
-  /**
-   * The shared project notes for `mate`: Hub work of every mate in the repository projects its
-   * scope covers. A mate's own Hub is not a repository and never gets notes.
-   */
   const projectNotesFor = (mate: Mate, mates: readonly Mate[], nowMs: number) =>
     Effect.gen(function* () {
       const hubIds = new Set<string>(mates.map((entry) => entry.id));
@@ -133,15 +129,9 @@ export function makeMateMemory(deps: MateMemoryDeps) {
       });
     }).pipe(Effect.orElseSucceed(() => [] as ProjectNotes[]));
 
-  /** Mates whose review is running, and when a failed one may try again. */
   const capturing = new Set<string>();
   const retryAfter = new Map<string, number>();
 
-  /**
-   * One memory review of `mate`'s chat when it is due: the user's new messages go to the text
-   * model with the memory index, and each note that quotes the user is saved. Returns the number
-   * of notes saved. Never runs twice at once for one mate.
-   */
   const captureFor = (mate: Pick<Mate, "id" | "threadId" | "status">, nowMs: number) =>
     Effect.suspend(() => {
       if (capturing.has(mate.id) || nowMs < (retryAfter.get(mate.id) ?? 0)) {
@@ -194,7 +184,6 @@ export function makeMateMemory(deps: MateMemoryDeps) {
         const excluded = new Set(
           messages.filter((m) => m.turnId && denied.has(m.turnId)).map((m) => String(m.id)),
         );
-        // A busy batch must not pass a message whose tool approval is still undecided.
         const active =
           shell?.session?.activeTurnId ??
           (shell?.latestTurn?.state === "running" ? shell.latestTurn.turnId : null);
@@ -238,7 +227,6 @@ export function makeMateMemory(deps: MateMemoryDeps) {
         });
         for (const note of notes) {
           const body = captureNoteBody(note.note, note.quote);
-          // Keyed by the note, so a review replayed after a crash saves nothing twice.
           const digest = createHash("sha256").update(body).digest("hex").slice(0, 24);
           yield* deps.projectAgent.remember(
             {

@@ -120,11 +120,6 @@ export interface ProviderStartupPhaseDurations {
   readonly byPhase: Readonly<Record<string, number>>;
 }
 
-/**
- * Collapses a startup snapshot's transition timestamps into per-phase and
- * total durations so a slow provider start is attributable from the
- * `provider.session.started` log alone, without reproducing it.
- */
 export function startupPhaseDurations(
   snapshot: ProviderStartupSnapshot,
 ): ProviderStartupPhaseDurations {
@@ -167,12 +162,7 @@ export function classifyProviderStartupFailure(cause: unknown): ProviderStartupF
   return "ProtocolFailure";
 }
 
-/**
- * Bounds an adapter start with the orchestration deadline and records the outcome
- * on the lifecycle. The deadline is applied *inside* the interruption hook so an
- * expired timeout is recorded as `HandshakeTimeout`, and only an external
- * interruption of the start itself is recorded as `Cancelled`.
- */
+/** Apply the deadline inside the interruption hook so an expired timeout is HandshakeTimeout and only external interruption is Cancelled. */
 export const observeProviderStartup = <A, E, R>(
   start: Effect.Effect<A, E, R>,
   input: {

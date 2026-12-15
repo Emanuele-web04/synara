@@ -1,16 +1,3 @@
-// Usage analytics for Settings → Usage → Analytics from Synara's local
-// projection DB: token deltas, turns, and cost at API rates as UTC-hour rows by
-// provider, model, project, and origin. Cost is the provider's own figure when it
-// reports one (Claude's SDK, Cursor, OpenCode); otherwise (Codex) the tokens are
-// priced at API list prices (usagePricing.ts). The "This Mac" scope reads Claude
-// Code and Codex from their own session files instead (transcriptUsage.ts), so
-// sessions run outside Synara count too, and adds the agy conversations Synara did
-// not start. Antigravity reports only its context size to Synara, so both scopes take
-// each of its threads' tokens from agy's own record of that conversation when this
-// machine has it. The client buckets the rows into its own local days and hours.
-// Shares the token SQL with profileStats.ts and the model naming with recapStats.ts.
-// Available in all builds.
-
 import {
   type ProviderKind,
   STATS_USAGE_ANALYTICS_MAX_WINDOW_MS,
@@ -76,7 +63,6 @@ interface TokenHourRow {
   readonly title: string | null;
   readonly tokens: number;
   readonly cacheTokens: number;
-  /** Tokens whose output part is known, and that part's cache reads. */
   readonly splitTokens: number;
   readonly reported: number;
   readonly promptTokens: number | null;
@@ -139,10 +125,7 @@ function analyticsOrigin(value: string | null): StatsUsageAnalyticsOrigin {
   return value === "automation" || value === "agent" ? value : "user";
 }
 
-/**
- * Rows are bucketed by UTC quarter hour: every time zone's offset is a multiple
- * of 15 minutes, so a client in UTC+5:30 can still split them at its own midnight.
- */
+/** Rows are bucketed by UTC quarter hour: every time zone offset is a multiple of 15 minutes, so UTC+5:30 can split at its midnight. */
 const QUARTER_HOUR = (column: string) =>
   `substr(${column}, 1, 14) || printf('%02d', (CAST(substr(${column}, 15, 2) AS INTEGER) / 15) * 15)`;
 
@@ -165,10 +148,6 @@ function mergeInto<Row>(
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
-/**
- * API list-price cost of one token row. Only tokens with a known output part
- * are priced: without it, output (the dearest part) would be priced as input.
- */
 export function estimateCost(
   prices: PriceTable,
   model: string,
@@ -206,8 +185,6 @@ export function estimateCost(
   };
 }
 
-// Keep the total authoritative. Older multi-model turns have only one amount,
-// so never invent a split from token shares or today's rates.
 function reportedModelCosts(row: CostHourRow, fallback: string) {
   if (row.modelUsage) {
     const models = Object.entries(
@@ -265,8 +242,6 @@ export function buildUsageAnalytics(input: {
       },
     );
 
-  // Providers read from session files are left out of Synara's rows, which
-  // would count the same sessions again.
   const fromFiles = new Set<string>(files?.providers ?? []);
 
   const tokens = new Map<string, Mutable<StatsUsageAnalyticsTokenRow>>();
@@ -329,8 +304,6 @@ export function buildUsageAnalytics(input: {
     if (!hour || count <= 0) continue;
     const { provider, model } = identity(row.provider, row.model);
     if (fromFiles.has(provider)) continue;
-    // Only a completed turn proves that a provider reports no usage: a running
-    // turn has none yet, and one that failed early may never have emitted any.
     if (provider !== "unknown" && num(row.completedTurns) > 0) {
       providersWithCompletedTurns.add(provider);
     }
@@ -408,7 +381,6 @@ function repoDirectory(cwd: string): string {
   return index > 0 ? cwd.slice(0, index) : cwd;
 }
 
-/** The project a session's directory belongs to, else its own folder as a project. */
 function projectForDirectory(
   cwd: string,
   roots: ReadonlyArray<ProjectRoot>,
@@ -416,13 +388,11 @@ function projectForDirectory(
   if (!cwd) return null;
   let best: ProjectRoot | null = null;
   for (const root of roots) {
-    // A chat container can sit at the home folder, so only its own folder is a chat.
     const inside =
       cwd === root.path || (root.project !== null && cwd.startsWith(`${root.path}${nodePath.sep}`));
     if (inside && (!best || root.path.length > best.path.length)) best = root;
   }
   if (best) return best.project;
-  // Clones and worktrees of one repo share its folder name, so they count as one.
   const name = nodePath.basename(repoDirectory(cwd));
   return name ? { projectId: `folder:${name}`, title: name } : null;
 }
@@ -432,7 +402,6 @@ function utcHour(timestampMs: number): string {
   return new Date(Math.floor(timestampMs / quarter) * quarter).toISOString();
 }
 
-/** The Synara thread a session file belongs to. */
 export interface SessionFileContext {
   readonly project: StatsUsageAnalyticsProject | null;
   readonly origin: StatsUsageAnalyticsOrigin;
@@ -471,9 +440,7 @@ export function buildTranscriptRows(input: {
   readonly window: AnalyticsWindow;
   readonly prices: PriceTable;
   readonly projectRoots: ReadonlyArray<ProjectRoot>;
-  /** Per file, the thread it belongs to; such a file's project and origin are its thread's. */
   readonly fileContexts?: ReadonlyArray<SessionFileContext | undefined>;
-  /** Providers whose session files add to Synara's rows instead of replacing them. */
   readonly additive?: ReadonlySet<ProviderKind>;
 }): SessionFileRows {
   const fromMs = Date.parse(input.window.from);
@@ -485,7 +452,6 @@ export function buildTranscriptRows(input: {
     for (const row of file) {
       if (row.kind !== "usage" || row.dedupeKey === null) continue;
       if (row.provider === "claudeAgent") {
-        // Streamed blocks are cumulative and may be repeated after resume.
         const first = claudeResponses.get(row.dedupeKey);
         claudeResponses.set(row.dedupeKey, first ? mergeClaudeResponse(first, row) : row);
       } else if (row.provider === "codex" && row.codexTurnId) {
@@ -531,7 +497,6 @@ export function buildTranscriptRows(input: {
     }
     const projectOf = (cwd: string) =>
       context ? (context.project?.projectId ?? null) : projectIdFor(cwd);
-    // A Claude prompt names no model; it takes the model of the response after it.
     type ClaudeTurn = {
       hour: string;
       cwd: string;
@@ -648,9 +613,7 @@ export function buildTranscriptRows(input: {
     if (waiting.length > 0) settle(lastModel);
   }
 
-  // An error can land in an hour whose prompt was in the hour before.
   for (const row of turns.values()) row.turns = Math.max(row.turns, row.failedTurns);
-  // Prompts alone do not prove a readable usage history.
   const listed = new Set<ProviderKind>();
   for (const row of tokens.values()) {
     if (row.provider !== "unknown") listed.add(row.provider);
@@ -682,11 +645,6 @@ export function antigravityConversationIds(
   return ids;
 }
 
-/**
- * The "Synara" scope with agy's own counts: rows of Antigravity threads whose
- * conversation this machine has are replaced by that conversation's usage, under the
- * thread's project and its most used origin. Turns stay Synara's own.
- */
 export function replaceAntigravityRows(input: {
   readonly tokenRows: ReadonlyArray<TokenHourRow>;
   readonly conversations: ReadonlyMap<string, ReadonlyArray<TranscriptRecord>>;
@@ -696,8 +654,6 @@ export function replaceAntigravityRows(input: {
   readonly tokenRows: ReadonlyArray<TokenHourRow>;
   readonly sessionFiles: SessionFileRows;
 } {
-  // A file has no Synara turn ids. Keep a conversation with a reported cost
-  // intact instead of estimating the same requests a second time.
   const reported = antigravityConversationIds(input.tokenRows.filter((row) => row.reported));
   const from = Date.parse(input.window.from);
   const to = Date.parse(input.window.to);
@@ -781,8 +737,6 @@ export class UsageAnalyticsQuery extends ServiceMap.Service<
   UsageAnalyticsQueryShape
 >()("synara/usageAnalyticsStats/UsageAnalyticsQuery") {}
 
-// agy's conversations add to Synara's rows: an account with its own home folder keeps its
-// conversations where they are not read, so its chats keep Synara's figure.
 const ADDITIVE_SESSION_FILES: ReadonlySet<ProviderKind> = new Set(["antigravity"]);
 
 const NOT_NEEDED: PriceTable = { table: new Map(), status: "unavailable", fetchedAt: null };
@@ -844,7 +798,6 @@ export const makeUsageAnalyticsQuery = (
           THEN json_extract(th.model_selection_json, '$.model') END
       )
     `);
-    // Only real projects get a row; per-chat and Studio containers do not rank.
     const realProjectJoin = (projectIdColumn: string) =>
       sql.literal(`
         LEFT JOIN projection_projects p
@@ -853,11 +806,6 @@ export const makeUsageAnalyticsQuery = (
          AND p.deleted_at IS NULL
       `);
 
-    // Deltas need each thread's full history (see tokenDeltaCtes), so the scope is
-    // every thread with token activity in the window and the time filter applies to
-    // the computed delta rows. Purged threads count from the deletion archive.
-    // Both branches share the turn attribution and Claude resume checks.
-    // A non-null costUsd discriminates the reported-cost rows.
     const queryUsage = (window: AnalyticsWindow) => sql<TokenHourRow | CostHourRow>`
       WITH analytics_threads AS (
         SELECT DISTINCT thread_id
@@ -1079,8 +1027,6 @@ export const makeUsageAnalyticsQuery = (
       WHERE c.created_at >= ${window.from} AND c.created_at < ${window.to} AND c.cost > 0
     `;
 
-    // Turns requested in the window. Subagent (provider-native child) threads are
-    // left out: their parent turn already covers that work.
     const queryTurns = (window: AnalyticsWindow) => sql<TurnHourRow>`
       WITH turn_model AS (
         ${turnModelSelectionCte(sql, {
@@ -1148,7 +1094,6 @@ export const makeUsageAnalyticsQuery = (
             new WsRpcError({ message: window.error, code: "INVALID_INPUT", retryable: false }),
           );
         }
-        // One transaction so every part reads the same snapshot.
         const rows = yield* sql.withTransaction(
           Effect.all({
             usage: queryUsage(window),
@@ -1173,8 +1118,6 @@ export const makeUsageAnalyticsQuery = (
             ? yield* Effect.promise(() => readConversations(conversationIds))
             : new Map<string, ReadonlyArray<TranscriptRecord>>();
 
-        // The price list is only needed, and only downloaded, when something
-        // without a reported cost has tokens to price.
         const prices =
           tokenRows.some((row) => !row.reported && row.splitTokens > 0) ||
           (scan !== null && scanNeedsPrices(scan)) ||
@@ -1202,13 +1145,9 @@ export const makeUsageAnalyticsQuery = (
             : null;
         let files = replaced?.sessionFiles;
         if (scan) {
-          // On this Mac, agy adds the conversations Synara did not start; its own chats
-          // are counted above, with Synara's figure where agy has no record of them.
           const archivedDigests = new Set(
             tokenRows.map((row) => row.archivedAntigravityDigest).filter(Boolean),
           );
-          // A legacy archive has no session association. In that window keep
-          // Synara's historical counts instead of guessing which files overlap.
           const hasLegacyArchive = tokenRows.some((row) => row.hasLegacyAntigravityArchive === 1);
           const others = scan.files.filter((_, index) => {
             const id = scan.sessionIds?.[index];

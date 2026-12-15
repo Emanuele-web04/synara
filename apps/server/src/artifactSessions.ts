@@ -2,8 +2,7 @@ import { Effect, ServiceMap } from "effect";
 import { artifactAccess, artifactOwner } from "./artifacts";
 import { currentAccountIdentity } from "./proEntitlementRegistry";
 
-// Only the verified Remote bridge can bind a device. A QR bearer, page script
-// or RPC payload cannot grant account authority. Keep owner RPCs unchanged.
+// Only the verified Remote bridge can bind a device; a QR bearer, page script or RPC payload cannot grant account authority.
 const leases = new Map<string, () => boolean>();
 export const CurrentArtifactDevice = ServiceMap.Reference<(() => boolean) | undefined>(
   "synara/ws/ArtifactDevice",

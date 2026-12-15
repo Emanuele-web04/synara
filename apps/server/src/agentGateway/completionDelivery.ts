@@ -15,12 +15,7 @@ interface CompletionDeliveryDependencies {
   readonly orchestrationEngine: OrchestrationEngineShape;
 }
 
-/**
- * How long a session that ended before the initial run's provider turn started stays
- * unsettled. A provider session can close during startup and be resumed for the same
- * request within a few seconds; reporting the end at once froze a run that went on to
- * complete as "interrupted".
- */
+/** A provider session can close during startup and resume for the same request within seconds, so an early end is not settled at once. */
 const PRE_START_FAILURE_SETTLE_MS = 30_000;
 
 const GOAL_RUN_NOTE =
@@ -50,7 +45,6 @@ const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
         let resultJson = row.resultJson;
         if (resultJson === null) {
           const turns = yield* projectionTurns.listByThreadId({ threadId: childThreadId });
-          // The initial message owns the run, never whichever turn is latest at poll time.
           const turn = turns.find(
             (entry) => entry.pendingMessageId === row.initialMessageId && entry.turnId !== null,
           );
@@ -198,7 +192,6 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
         const parent = Option.getOrUndefined(yield* snapshotQuery.getThreadShellById(threadId));
         const latestTurn = parent?.latestTurn ?? null;
         if (
-          // The creator read or received every result itself; there is nothing to resume for.
           wave.every((entry) => entry.allConsumed === 1) ||
           parent === undefined ||
           latestTurn === null ||
@@ -214,9 +207,6 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
           yield* finishWave(waveOperationIds);
           return;
         }
-        // Waves of one turn wait for each other only while the others are working. A child
-        // blocked on an approval or a question may stay so indefinitely; its wave resumes
-        // the creator on its own once it finishes.
         let siblingsWorking = false;
         for (const childId of new Set(
           wave.flatMap((entry) => JSON.parse(entry.unfinishedSiblingChildIdsJson) as string[]),
@@ -245,9 +235,6 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
           latestTurn.turnId !== pin.sourceTurnId ||
           (parent.latestUserMessageAt ?? null) !== pin.latestUserMessageAt
         ) {
-          // The creator took a newer turn or message while the wave ran. That does not
-          // cancel the results: follow the turn it is idle on now. Stopping the turn the
-          // wake followed still cancels it, and a wake that already ran is never repeated.
           const turns = yield* projectionTurns.listByThreadId({ threadId });
           const wakeMessageId = gatewayWakeMessageId(wake.operationId);
           const followed = turns.find((turn) => turn.turnId === pin.sourceTurnId);
@@ -262,7 +249,6 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
           pin = {
             sourceTurnId: latestTurn.turnId,
             latestUserMessageAt: parent.latestUserMessageAt ?? null,
-            // The follow-up must sort after the turn it now follows.
             createdAt: new Date().toISOString(),
           };
           yield* repository.repinWake(wake.operationId, pin);
@@ -274,9 +260,7 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
         // only replay this one command, never start a second follow-up.
         yield* finishWave(waveOperationIds.slice(1));
         const commandId = CommandId.makeUnsafe(gatewayWakeCommandId(wake.operationId));
-        // The durable command is admitted before provider work starts, with a CAS
-        // against the turn the wake follows. Only IDs enter the follow-up command;
-        // the provider send appends the stored results as untrusted reference data.
+        // Admit the durable command before provider work starts, with a CAS on the followed turn; only IDs enter the command.
         yield* orchestrationEngine
           .dispatch({
             type: "thread.turn.start",
@@ -305,7 +289,6 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
             Effect.catchTags({
               OrchestrationCommandInvariantError: () => Effect.void,
               OrchestrationCommandPreviouslyRejectedError: () => Effect.void,
-              // Already admitted under an earlier pin.
               OrchestrationCommandIdentityCollisionError: () => Effect.void,
             }),
           );
@@ -322,7 +305,6 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
     return pendingWakes.length > 0;
   });
 
-/** Re-read durable state on every pass; no in-memory terminal-event ownership. */
 export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDependencies) =>
   Effect.gen(function* () {
     const hadPendingCompletions = yield* recordCompletions(dependencies);

@@ -1,18 +1,3 @@
-/**
- * The TCP socket under an upgraded frame WebSocket, as a `FrameByteStream`.
- *
- * Effect's WebSocket writer resolves as soon as `ws.send` queues the frame, so
- * the frame transports could not tell a client that stopped reading from one
- * keeping up: a stalled viewer made the server buffer megabytes with nothing
- * dropped. The `ws` library writes straight to the request's socket (no
- * compression on the frame paths), so that socket's write queue is the real
- * backlog.
- *
- * Returns undefined when the request is not a Node request (a runtime whose
- * HTTP server is not `node:http`), which keeps the previous accounting.
- *
- * @module frameSocketByteStream
- */
 import type { Socket } from "node:net";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -32,8 +17,7 @@ function frameSocketByteStream(
   if (!socket || typeof socket.writableLength !== "number" || typeof socket.on !== "function") {
     return undefined;
   }
-  // Disable Nagle's algorithm so small H.264 delta frames and live touch
-  // events flush immediately instead of waiting on delayed-ACK coalescing.
+  // Disable Nagle so small H.264 delta frames and touch events flush instead of waiting on delayed ACKs.
   if (typeof socket.setNoDelay === "function") {
     socket.setNoDelay(true);
   }

@@ -1,12 +1,3 @@
-// Computes the anonymous last-24h usage snapshot for Synara Remote.
-//
-// The desktop main process cannot reach the projection database, so the server
-// writes counts to <home>/diagnostics/usage-snapshot.json and the main
-// process relays them as one `usage.daily` diagnostics event per UTC day.
-// Only fixed health counts are written. Model/effort/token usage belongs to the
-// product-consent pipeline in hostUsageSnapshot.ts. Never thread titles,
-// paths, prompts, or provider payloads.
-
 import { Effect, Path } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -20,7 +11,6 @@ interface CountRow {
   readonly n: number;
 }
 
-/** Writes one snapshot. Fails the returned Effect on error; callers catch. */
 export const writeBetaUsageSnapshot = (homeDir: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -45,10 +35,6 @@ export const writeBetaUsageSnapshot = (homeDir: string) =>
     });
   });
 
-/**
- * Snapshot at call time, then every 6h. Each write failure is logged and the
- * loop keeps going — diagnostics must never affect server startup or uptime.
- */
 export const startBetaUsageSnapshotJob = (homeDir: string) =>
   Effect.gen(function* () {
     while (true) {

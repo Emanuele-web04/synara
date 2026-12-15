@@ -55,10 +55,7 @@ export function canonicalRequestTypeFromAcpKind(kind: string | "unknown"): AcpCa
     case "move":
       return "file_change_approval";
     default:
-      // ACP tool kinds also include search/fetch/think/other, and permission
-      // requests for them still need an answer. "unknown" maps to no request
-      // kind, so the approval never renders and the turn hangs — treat the
-      // remainder as generic tool approvals.
+      // "unknown" maps to no request kind so the approval never renders and the turn hangs; treat the rest as generic tool approvals.
       return "tool_approval";
   }
 }
@@ -155,8 +152,6 @@ export function makeAcpRequestResolvedEvent(input: {
   };
 }
 
-// The tool call a permission request gates, so a declined approval can be tied
-// to the tool row the agent reports for the same `toolCallId`.
 function acpPermissionToolCallId(permissionRequest: AcpPermissionRequest): {
   readonly toolCallId?: string;
 } {
@@ -385,7 +380,6 @@ export function makeAcpSessionEvents<
       const { toolCallId, status, detail } = toolCall;
       const tasks = ctx.nestedTaskLifecycleByToolCallId;
       const previous = tasks.get(toolCallId);
-      // A late progress update cannot make a finished task extend the idle budget again.
       if (previous === "completed") return;
       const terminal = status === "completed" || status === "failed";
       if (!terminal && previous === "active") return;

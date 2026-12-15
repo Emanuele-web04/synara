@@ -60,8 +60,6 @@ export function importDesignFrameSource(input: {
   height: number;
 }) {
   const sheets = input.css ? [input.css] : [];
-  // Frames are put by agents only, so SVG parts outside the subset are reported, not refused,
-  // and every change the import makes to the HTML is reported too.
   const svgDropped: string[] = [];
   const sourceTags = new Map<string, string>();
   const parsed = importDesignLayers(

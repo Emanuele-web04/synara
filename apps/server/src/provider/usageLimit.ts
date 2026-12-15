@@ -1,4 +1,3 @@
-// Provider-owned quota evidence. Unknown or stale reset times stay manual.
 export interface UsageLimitWindows {
   readonly windows: Readonly<Record<string, string | null>>;
   readonly codexCredits?: { readonly hasCredits?: boolean; readonly unlimited?: boolean };
@@ -91,7 +90,6 @@ export function codexUsageLimitWindows(
     : "rateLimits" in root
       ? record(root.rateLimits)
       : root;
-  // Other buckets do not update this account's canonical Codex quota.
   if (byId && !("codex" in byId)) return previous;
   if (!snapshot) return undefined;
   if (snapshot.limitId !== undefined && snapshot.limitId !== "codex") return previous;
@@ -116,7 +114,6 @@ export function codexUsageLimitWindows(
         windows[name] =
           "resetsAt" in window ? resetAt(window.resetsAt, nowMs) : (windows[name] ?? null);
     } else if ("usedPercent" in window) {
-      // A malformed replacement cannot turn an existing exhausted window into allowance.
       if (name in windows) windows[name] = null;
     } else if ("resetsAt" in window && name in windows) {
       windows[name] = resetAt(window.resetsAt, nowMs);
@@ -154,8 +151,6 @@ export function claudeUsageLimitWindows(
   const root = record(value);
   const info = record(root?.rate_limit_info) ?? root;
   if (!info) return previous;
-  // Actual overage bypass is account-wide. A named allowed window only clears
-  // that window: its five-hour refill cannot erase a rejected weekly allowance.
   if (
     info.overageStatus === "allowed" ||
     info.overageStatus === "allowed_warning" ||

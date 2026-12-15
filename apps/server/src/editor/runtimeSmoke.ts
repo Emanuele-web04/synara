@@ -8,8 +8,6 @@ export async function verifyEditorLanguageRuntime(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "synara-editor-runtime-smoke-"));
   const service = new EditorLanguageService();
   try {
-    // The valid chain needs Array, Number and String declarations. The final,
-    // deliberate error also proves the worker evaluated the supplied document.
     const contents =
       'export const rounded: string = [1, 2].map(value => value.toFixed(1)).join(",");\nrounded.synaraMissingMember();\n';
     await writeFile(

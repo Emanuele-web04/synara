@@ -1,8 +1,3 @@
-// The desktop's own record of each SSH host it manages. SSH hosts have no account row
-// (ADR 0017), so this file per host is their identity on this desktop: alias and
-// route, the host's environment id, label, and whether to reconnect on startup.
-// Records are scoped to the signed-in account so another account never sees them.
-
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -33,7 +28,6 @@ export type SshHostRecord = typeof SshHostRecord.Type;
 
 const SSH_HOST_ID_PREFIX = "ssh:";
 
-/** Host ids for SSH hosts never collide with account host ids (UUIDs). */
 export function sshHostId(environmentId: string): string {
   return `${SSH_HOST_ID_PREFIX}${environmentId}`;
 }
@@ -64,7 +58,6 @@ async function readRecordFile(file: string): Promise<SshHostRecord | undefined> 
   }
 }
 
-/** Records written by earlier builds (no environment or binding) are ignored, not migrated. */
 export async function listSshHostRecords(
   baseDir: string,
   binding: RemoteAccountBinding,
@@ -118,11 +111,6 @@ export function mutateSshHostRecord(
   });
 }
 
-/**
- * SSH hosts appear in the same host list as account hosts so the existing connection,
- * workspace and settings code works unchanged. They are always the signed-in user's own,
- * linked (trusted through SSH) and never shared with the workspace.
- */
 export function sshHostAsAccountHost(record: SshHostRecord): AccountHost {
   return {
     id: sshHostId(record.environmentId),

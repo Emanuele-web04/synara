@@ -22,14 +22,7 @@ import type {
 import type { ProcessRunResult } from "../../processRunner";
 import type { GitHubCliError } from "../Errors.ts";
 
-/**
- * Field list for `gh pr view/list --json` calls that decode into
- * {@link GitHubPullRequestSummary} — one source so call sites and tests cannot drift.
- *
- * Note: `mergeable` is computed lazily by GitHub (it answers UNKNOWN while recomputing),
- * so list calls may pay a small extra API cost for it. The remote-status cache bounds
- * that cost; if status polling ever feels slow, this field is the first suspect.
- */
+/** `mergeable` is computed lazily (UNKNOWN while recomputing), so list calls pay extra API cost; first suspect if status polling is slow. */
 export const PULL_REQUEST_SUMMARY_JSON_FIELDS =
   "number,title,url,baseRefName,headRefName,state,mergedAt,isDraft,mergeable,additions,deletions,changedFiles,isCrossRepository,headRepository,headRepositoryOwner,updatedAt";
 
@@ -82,8 +75,6 @@ export interface GitHubPullRequestListItem {
   readonly stack: PullRequestStackSummary | null;
 }
 
-/** A pull request row as the inbox query returns it: the list item plus fields GraphQL includes
- * at no extra cost. */
 export interface GitHubInboxPullRequest extends GitHubPullRequestListItem {
   readonly commentCount: number;
   readonly assignees: ReadonlyArray<PullRequestActor>;
@@ -108,48 +99,34 @@ export type GitHubInboxRemoteItem =
   | { readonly kind: "pullRequest"; readonly item: GitHubInboxPullRequest }
   | { readonly kind: "issue"; readonly item: GitHubInboxIssue };
 
-/** GitHub's GraphQL budget as reported by the `rateLimit` field of the same request. */
 export interface GitHubGraphQlRateLimit {
   readonly cost: number;
   readonly remaining: number;
   readonly resetAt: string;
 }
 
-/**
- * Everything the inbox needs from one repository and state: `listRepositoryInbox` and
- * `listRepositoryInboxInvolvement` merged by the snapshot store. Items that involve the viewer
- * but fall outside the 50 most recently updated come from the involvement search, so
- * `pullRequests`/`issues` may hold more than 50 rows.
- */
 export interface GitHubRepositoryInboxSnapshot {
   readonly viewer: string;
   readonly pullRequests: ReadonlyArray<GitHubInboxPullRequest>;
   readonly issues: ReadonlyArray<GitHubInboxIssue>;
   readonly truncatedPullRequests: boolean;
   readonly truncatedIssues: boolean;
-  /** GitHub's own counts for the state, which can exceed the rows returned. */
   readonly totalPullRequests: number;
   readonly totalIssues: number;
   readonly involvedNumbers: ReadonlyArray<number>;
-  /** Open pull requests where GitHub's search matches `review-requested:@me`, teams included.
-   * Capped at the search page size; `reviewRequestedCount` is the uncapped total. */
   readonly reviewRequestedNumbers: ReadonlyArray<number>;
   readonly reviewRequestedCount: number;
   readonly rateLimit: GitHubGraphQlRateLimit | null;
 }
 
-/** The lists document alone, before the involvement search is merged in. */
 export type GitHubRepositoryInboxLists = Omit<GitHubRepositoryInboxSnapshot, "involvedNumbers">;
 
 export interface GitHubRepositoryInboxInvolvement {
   readonly items: ReadonlyArray<GitHubInboxRemoteItem>;
-  /** Every matched number, including any whose node could not be decoded into `items`. */
   readonly involvedNumbers: ReadonlyArray<number>;
   readonly rateLimit: GitHubGraphQlRateLimit | null;
 }
 
-/** Result of the conditional REST request that tells whether a repository's issues or pull
- * requests changed since `etag` was taken. A 304 costs no rate-limit quota. */
 export type GitHubRepositoryChangeProbe =
   | { readonly changed: false }
   | { readonly changed: true; readonly etag: string | null };
@@ -194,18 +171,10 @@ export interface GitHubPullRequestDetailData {
 }
 
 export interface GitHubCliShape {
-  /**
-   * Run a background read through the server-wide GitHub read queue. Fails fast with a
-   * `rate-limited` error while GitHub is limiting the account. User-initiated mutations and the
-   * reads they depend on call the methods below directly instead.
-   */
   readonly withRead: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | GitHubCliError, R>;
 
-  /**
-   * Execute a GitHub CLI command and return full process output.
-   */
   readonly execute: (input: {
     readonly cwd: string;
     readonly args: ReadonlyArray<string>;
@@ -213,7 +182,6 @@ export interface GitHubCliShape {
     readonly maxBufferBytes?: number;
     readonly outputMode?: "error" | "truncate";
     readonly allowNonZeroExit?: boolean;
-    /** Piped to the child's stdin — for payloads that must never appear in argv. */
     readonly stdin?: string;
     readonly env?: NodeJS.ProcessEnv;
     readonly onStdoutChunk?: (chunk: string) => void;
@@ -224,11 +192,6 @@ export interface GitHubCliShape {
     readonly cwd: string;
   }) => Effect.Effect<string, GitHubCliError>;
 
-  /**
-   * Read a repository's first 50 pull requests and issues for one state and sort, the
-   * review-requested numbers and count, and the GraphQL budget in one `gh api graphql` call.
-   * A full inbox read sends it together with `listRepositoryInboxInvolvement`.
-   */
   readonly listRepositoryInbox: (input: {
     readonly cwd: string;
     readonly repository: string;
@@ -243,21 +206,12 @@ export interface GitHubCliShape {
     readonly sort?: GitHubInboxSort;
   }) => Effect.Effect<GitHubRepositoryInboxInvolvement, GitHubCliError>;
 
-  /**
-   * Conditional REST request for the repository's most recently updated issue or pull request.
-   * Pass the ETag of a previous probe; with no ETag it always reports a change and returns one.
-   */
   readonly probeRepositoryInboxChanges: (input: {
     readonly cwd: string;
     readonly repository: string;
     readonly etag: string | null;
   }) => Effect.Effect<GitHubRepositoryChangeProbe, GitHubCliError>;
 
-  /**
-   * Read specific pull requests or issues by number in one GraphQL call. Used to restore pinned
-   * items that fall outside the capped inbox lists. Only GitHub's per-number NOT_FOUND answer
-   * becomes `not-found`; any other failure fails the whole call.
-   */
   readonly getRepositoryInboxItems: (input: {
     readonly cwd: string;
     readonly repository: string;
@@ -283,7 +237,6 @@ export interface GitHubCliShape {
     readonly number: number;
   }) => Effect.Effect<GitHubPullRequestDetailData, GitHubCliError>;
 
-  /** Read the selected PR's full GitHub stack, or null for a standalone pull request. */
   readonly getPullRequestStack: (input: {
     readonly cwd: string;
     readonly repository: string;
@@ -335,10 +288,6 @@ export interface GitHubCliShape {
     readonly limit?: number;
   }) => Effect.Effect<ReadonlyArray<GitHubPullRequestSummary>, GitHubCliError>;
 
-  /**
-   * List pull requests for a head branch in any state (open, closed, merged).
-   * Used to resolve the branch's most relevant PR when no open PR exists.
-   */
   readonly listPullRequests: (input: {
     readonly cwd: string;
     readonly headSelector: string;
@@ -348,14 +297,9 @@ export interface GitHubCliShape {
   readonly getPullRequest: (input: {
     readonly cwd: string;
     readonly reference: string;
-    /** Gate cache misses for polling; mutation-required lookups remain ungated. */
     readonly background?: boolean;
   }) => Effect.Effect<GitHubPullRequestSummary, GitHubCliError>;
 
-  /**
-   * Resolve a pull request together with its CI checks (check runs + commit statuses)
-   * in a single `gh pr view` call, so snapshot polling pays one process/API round trip.
-   */
   readonly getPullRequestWithChecks: (input: {
     readonly cwd: string;
     readonly reference: string;
@@ -363,17 +307,11 @@ export interface GitHubCliShape {
     {
       readonly summary: GitHubPullRequestSummary;
       readonly checks: ReadonlyArray<GitPullRequestCheck>;
-      /** Commit the checks ran against; null when `gh` did not report it. */
       readonly headSha: string | null;
     },
     GitHubCliError
   >;
 
-  /**
-   * List the root comments of unresolved review threads for a pull request.
-   * Owner/repo are passed explicitly (parsed from the PR URL) so fork checkouts whose
-   * remotes point at a different repository still query the repo that owns the PR.
-   */
   readonly getPullRequestReviewComments: (input: {
     readonly cwd: string;
     readonly host: string;
@@ -396,9 +334,6 @@ export interface GitHubCliShape {
     readonly draft?: boolean;
   }) => Effect.Effect<void, GitHubCliError>;
 
-  /**
-   * Resolve repository default branch through GitHub metadata.
-   */
   readonly getDefaultBranch: (input: {
     readonly cwd: string;
   }) => Effect.Effect<string | null, GitHubCliError>;

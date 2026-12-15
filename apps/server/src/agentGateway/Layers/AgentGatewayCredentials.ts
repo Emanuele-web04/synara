@@ -1,12 +1,3 @@
-/**
- * AgentGatewayCredentialsLive - Live layer for agent gateway credentials.
- *
- * Issues opaque in-memory credentials. Tokens live for the provider session,
- * can be revoked independently, and intentionally do not survive a Synara
- * restart.
- *
- * @module agentGateway/Layers/AgentGatewayCredentials
- */
 import { randomUUID } from "node:crypto";
 
 import type { ProviderKind } from "@synara/contracts";
@@ -86,7 +77,6 @@ export function makeAgentGatewayConnectorRegistry(input: {
     set: (next: ReadonlyArray<AgentGatewayConnectorRegistration>) => {
       registrations = [...next];
     },
-    /** The connectors a new bearer receives; Pi and Devin get none. */
     grant: (
       token: string,
       provider: ProviderKind,
@@ -105,9 +95,7 @@ export function makeAgentGatewayConnectorRegistry(input: {
   };
 }
 
-// Providers run as local child processes, so they must target a host the HTTP
-// server actually listens on. Wildcard binds cover loopback; an explicit host
-// (e.g. `::1` or a LAN address) does not, so reuse it verbatim.
+// Providers are local children: wildcard binds cover loopback but an explicit host (`::1`, LAN) does not.
 export function resolveAgentGatewayEndpointHost(configHost: string | undefined): string {
   if (configHost === undefined || isWildcardHost(configHost)) {
     return "127.0.0.1";
@@ -187,8 +175,7 @@ export const makeAgentGatewayCredentials = Effect.gen(function* () {
   const retireSessionTurn: AgentGatewayCredentialsShape["retireSessionTurn"] = (token, turnId) => {
     const session = sessionRegistry.verify(token);
     if (!session) return Promise.resolve();
-    // Retire synchronously before exposing the asynchronous drain barrier.
-    // Requests racing the terminal event can no longer bind this bearer to B.
+    // Retire synchronously before the async drain so racing requests cannot bind this bearer to the next turn.
     sessionRegistry.retireWriteAuthority(token, turnId);
     return inFlightRequests.cancelTurn(session.sessionKey, turnId).settled;
   };
@@ -237,6 +224,4 @@ export const AgentGatewayCredentialsLive = Layer.effect(
   makeAgentGatewayCredentials,
 ).pipe(Layer.provide(AgentGatewaySessionRegistryLive));
 
-// Single shared composition so every consumer (HTTP gateway, provider
-// adapters) reuses the same memoized in-memory session registry.
 export const AgentGatewayCredentialsWithSecretsLive = AgentGatewayCredentialsLive.pipe(Layer.orDie);

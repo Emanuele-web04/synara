@@ -1,5 +1,3 @@
-// Resolves project-owned image files for the favicon route without following
-// repository declarations or symlinks outside the canonical project root.
 import { isSupportedLocalImagePath } from "@synara/shared/localPreviewFiles";
 import { Effect, FileSystem, Layer, Path } from "effect";
 
@@ -140,9 +138,7 @@ export const makeProjectFaviconResolver = Effect.gen(function* () {
       }
     }
 
-    // Some repositories keep the web app one directory below the project root.
-    // Limit discovery to app-like first-level folders so a sidebar refresh does
-    // not scan unrelated source trees or dependency directories.
+    // Limit to app-like first-level folders so a sidebar refresh does not scan unrelated source or dependency directories.
     const children = yield* fileSystem
       .readDirectory(cwd)
       .pipe(Effect.catch(() => Effect.succeed([] as string[])));

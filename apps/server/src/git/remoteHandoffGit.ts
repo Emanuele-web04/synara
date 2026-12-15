@@ -1,6 +1,4 @@
-// Copies a Git checkout between paired computers using a pack relative to a
-// verified destination commit. Snapshot objects and checkout run in a private
-// repository so local Git configuration never executes handoff filters or hooks.
+// Snapshot objects and checkout run in a private repo so local Git config never executes handoff filters or hooks
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
@@ -192,8 +190,7 @@ export const describeRemoteHandoffGitDestination = ({ cwd }: { readonly cwd: str
     return { baseCommit: repo.head, baseCandidates };
   });
 
-// Worktree names are validated before any file access and before checkout.
-// Portable validation also catches case and Unicode collisions on the receiver.
+// Validated before any file access; portable checks also catch case and Unicode collisions on the receiver
 function validatePaths(cwd: string, files: ReadonlyArray<string>) {
   const segments = new Map<string, { name: string; leaf: boolean }>();
   if (files.length > MAX_FILES) throw fail(cwd, "The Git worktree has too many files to hand off.");
@@ -251,8 +248,7 @@ function requirePaths(cwd: string, files: ReadonlyArray<string>) {
   });
 }
 
-// Put new objects in an empty repository and take existing immutable objects
-// via an alternate. Source index, refs and object storage are never written.
+// New objects go in an empty repository and existing immutable objects come via an alternate; the source is never written.
 function quarantine(repo: Repository) {
   return Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
@@ -405,8 +401,7 @@ function readIndex(repo: Repository) {
   });
 }
 
-// Read directory entries without following any leading symlink. A tracked file
-// below a directory replaced by a symlink is missing from the working tree.
+// Read directory entries without following a leading symlink; a tracked file below a directory replaced by a symlink is missing.
 async function describeFiles(root: string, names: ReadonlyArray<string>, signal: AbortSignal) {
   const directories = new Map<string, boolean>();
   async function isDirectory(dir: string): Promise<boolean> {
@@ -483,8 +478,6 @@ const rawGit = [
   "core.symlinks=true",
 ];
 
-// Reuse Git's source index stat cache for unchanged checkouts. Conversion or
-// an unreadable split-index falls through to a raw working-tree capture.
 function cleanWorkingTree(repo: Repository, temp: Quarantine) {
   return Effect.gen(function* () {
     const autocrlf = yield* runGit(
@@ -760,8 +753,7 @@ function targetPath(repo: Repository, requested: string) {
   });
 }
 
-// Include ignored additions and literal file bytes so cleanup cannot remove a
-// worktree that someone has touched since installation.
+// Includes ignored additions and file bytes so cleanup cannot remove a worktree touched since installation
 function installedSignature(repo: Repository, target: string, gitDir: string) {
   return disk(
     repo.root,
@@ -817,8 +809,6 @@ const readMarker = (repo: Repository, gitDir: string) =>
 
 const reservationFile = (file: string) => file + ".install";
 
-// A reservation is valid only for the exact directory the operation created.
-// Once the completed marker exists, its stronger content signature takes over.
 const readReservation = (
   repo: Repository,
   target: string,
@@ -903,8 +893,7 @@ const rollbackReservation = (repo: Repository, target: string, hooks: string) =>
       );
   });
 
-// Verify object IDs and exact synthetic parentage in quarantine before adding
-// any objects or worktree metadata to the destination repository.
+// Verify object IDs and synthetic parentage in quarantine before touching the destination repository
 function verifyPack(
   repo: Repository,
   temp: Quarantine,
@@ -1069,8 +1058,6 @@ export const restoreRemoteHandoffGit = (input: {
           const verified = yield* verifyPack(repo, temp, pack, artifact);
           yield* disableConversion(repo, temp);
 
-          // Index verified content under its own Git pack name. No destination
-          // branch or working-tree index is updated by this operation.
           yield* runGit(
             temp.privateRepo,
             "Could not store the verified Git handoff objects.",
@@ -1097,8 +1084,7 @@ export const restoreRemoteHandoffGit = (input: {
             );
           }
 
-          // Reserve exclusively before Git sees the path. On failure check the
-          // Git backlink and directory identity before removing anything.
+          // Reserve exclusively before Git sees the path; on failure check the Git backlink and directory identity before removing anything.
           return yield* Effect.acquireUseRelease(
             disk(
               repo.root,

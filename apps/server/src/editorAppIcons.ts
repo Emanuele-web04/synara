@@ -23,14 +23,9 @@ const execFileAsync = promisify(execFile);
 const MAX_DESKTOP_FILES_TO_SCAN = 1_500;
 const MAX_ICON_FILES_TO_SCAN = 8_000;
 const MAX_WINDOWS_PACKAGE_ICON_FILES_TO_SCAN = 1_200;
-// Editors installed as CLI-only (no app bundle / desktop icon) never resolve a
-// native icon. Cache that "structural" miss long enough to avoid re-running the
-// subprocess + filesystem scans on every menu open, while still picking up a
-// freshly installed editor within a few minutes.
-const NEGATIVE_ICON_CACHE_TTL_MS = 300_000; // 5 min
-// Editor rows render at ~14px. Cap the cached raster so a 512-1024px .icns is not
-// served (and re-decoded) at full resolution on every menu open; 128px stays crisp
-// on hi-dpi while shrinking payloads by one to two orders of magnitude.
+// Cache the CLI-only editor icon miss for 5 minutes to avoid rerunning subprocess and filesystem scans on every menu open.
+const NEGATIVE_ICON_CACHE_TTL_MS = 300_000;
+// Editor rows render at about 14px; 128px stays crisp on hi-dpi without decoding 512-1024px .icns on every menu open.
 const ICON_MAX_DIMENSION_PX = 128;
 
 export interface CachedEditorIcon {
@@ -297,9 +292,6 @@ function editorCommandCandidates(editor: EditorDefinition): ReadonlySet<string> 
   );
 }
 
-// An identity value names the editor itself when it equals a candidate outright
-// or its last reverse-DNS segment does (`dev.zed.Zed`). Shared namespace tokens
-// (`dev.zed.Delta`) only count as a partial match.
 function identityValueExactlyMatchesCandidate(
   value: string,
   candidates: readonly string[],
@@ -367,8 +359,6 @@ function desktopFileMatchesEditor(
     : null;
 }
 
-// Returns the first exact match, else the first partial match, so an entry that
-// only shares a namespace token with the editor never shadows the editor itself.
 async function findDesktopFile(
   editor: EditorDefinition,
   env: NodeJS.ProcessEnv,
@@ -629,18 +619,14 @@ async function materializeCachedIcon(input: {
 }): Promise<void> {
   await fs.mkdir(path.dirname(input.outputPath), { recursive: true });
 
-  // Build into a unique temp file, then atomically rename into place. This keeps
-  // HTTP readers and concurrent resolvers (distinct env keys can map to the same
-  // source/output) from ever observing a half-written icon file.
+  // Write to a unique temp file then rename, so HTTP readers and concurrent resolvers never see a half-written icon.
   const tempPath = `${input.outputPath}.${crypto.randomUUID()}.tmp`;
   try {
     await writeIconArtifact({ source: input.source, outputPath: tempPath });
     await fs.rename(tempPath, input.outputPath);
   } catch (error) {
     await fs.rm(tempPath, { force: true }).catch(() => {});
-    // A concurrent resolver may have won the rename race (notably on Windows,
-    // where renaming onto an existing file throws). If the output now exists,
-    // the icon is materialized regardless of who wrote it.
+    // A concurrent resolver may have won the rename race (on Windows renaming onto an existing file throws); an existing output is fine.
     if (await fileExists(input.outputPath)) return;
     throw error;
   }
@@ -656,7 +642,6 @@ async function writeIconArtifact(input: {
   }
 
   if (input.source.transform === "sips-icns") {
-    // Convert .icns -> png and downscale to the display cap in a single pass.
     await execFileAsync("sips", [
       "-s",
       "format",
@@ -681,9 +666,7 @@ async function writeIconArtifact(input: {
     "$bitmap.Dispose()",
     "$icon.Dispose()",
   ].join("; ");
-  // Route through the shared process boundary: it resolves the interpreter and
-  // keeps its console window hidden, so icon extraction cannot flash a
-  // PowerShell window on Windows.
+  // Go through the shared process boundary so the interpreter resolves and no PowerShell window flashes on Windows.
   await new Promise<void>((resolve, reject) => {
     execProcessFile(
       "powershell.exe",

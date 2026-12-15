@@ -30,9 +30,7 @@ async function readPiManifest(packageDir: string): Promise<string | undefined> {
     if (manifest.name === PI_AGENT_PACKAGE && typeof manifest.bin?.pi === "string") {
       return resolve(packageDir, manifest.bin.pi);
     }
-  } catch {
-    // This candidate directory is not the selected Pi package.
-  }
+  } catch {}
   return undefined;
 }
 
@@ -71,8 +69,6 @@ async function readBunShimTarget(binaryPath: string): Promise<string | undefined
   return resolve(dirname(binaryPath), "..", target);
 }
 
-// The official POSIX launcher selects a release through current-version.
-// Read that same metadata without running a wrapper or guessing an SDK root.
 async function findManagedPiPackageDir(launcher: string): Promise<string | undefined> {
   const installDir = join(dirname(dirname(launcher)), "install");
   const marker = JSON.parse(await readFile(join(installDir, "managed-install.json"), "utf8")) as {
@@ -94,7 +90,6 @@ async function findManagedPiPackageDir(launcher: string): Promise<string | undef
   }
 
   const current = await readFile(join(installDir, "current-version"), "utf8");
-  // The installer's release metadata requires a version, not an arbitrary path.
   const version = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\n/u.exec(current)?.[1];
   if (!version) return undefined;
   const modules = join(installDir, "releases", version, "node_modules");
@@ -151,7 +146,6 @@ async function findPiPackageDir(binaryPath: string): Promise<string | undefined>
   return undefined;
 }
 
-/** No Pi executable was found, as opposed to one that is present but unusable. */
 export class PiNotInstalledError extends Error {
   override readonly name = "PiNotInstalledError";
 }
@@ -176,8 +170,6 @@ export async function resolvePiInstallation(
       PI_AGENT_PACKAGE,
       pathToFileURL(join(packageDir, "package.json")).href,
     );
-    // Resolve Pi AI from the coding agent, so it can have a private dependency.
-    // Health checks use the same graph without evaluating any SDK modules.
     await Promise.all(
       [
         agentEntry,

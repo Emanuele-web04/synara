@@ -5,34 +5,10 @@ import {
 } from "@synara/shared/account";
 import { lazyModule } from "./lazyModule.ts";
 
-/**
- * How long an idle account-API connection is kept for reuse. Node's fetch
- * keeps one for 4 s, but every account poll is at least 10 s and at most 60 s
- * apart, so each poll paid a new TCP and TLS handshake (about 150-250 ms
- * instead of about 70 ms, measured against the account API). This outlasts
- * the slowest poll; the account API's edge keeps idle connections longer.
- */
+/** Node's fetch keeps idle sockets 4 s but polls are 10-60 s apart, so each poll paid a new TCP and TLS handshake. */
 export const ACCOUNT_KEEP_ALIVE_MS = 65_000;
 
-/**
- * Loads `undici` and creates its keep-alive dispatcher on first account request
- * rather than at server boot (~44 ms saved on cold start when no account call
- * runs during startup).
- *
- * It must be the maintained undici, the pin `apps/desktop/src/httpRuntime.ts`
- * uses for the same reason: the undici 7 bundled in Electron's Node (and the
- * 7.x that `@effect/platform-node` resolves) calls `socket.setTypeOfService`
- * unguarded on every HTTP/1 write. macOS can reject that on a socket the peer
- * has just closed, which throws outside the fetch promise and takes the
- * process down. Reusing idle sockets makes a write on a just-closed socket
- * more likely, so the kept-alive agent has to be the guarded one. undici 8
- * agents speak a newer handler interface than Node's bundled fetch;
- * `Dispatcher1Wrapper` is undici's own adapter for it.
- *
- * `undefined` under Bun (development): its `undici` is a built-in shim
- * without the adapter, and its fetch pools connections itself and ignores
- * dispatchers.
- */
+/** Use the maintained undici: Electron's bundled 7.x calls `setTypeOfService` unguarded and can crash on a closed socket. */
 const loadAccountDispatcher: () => Promise<object | undefined> = lazyModule(async () => {
   const undiciModule = await import("undici");
   const undici =

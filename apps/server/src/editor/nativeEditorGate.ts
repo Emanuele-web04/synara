@@ -7,7 +7,6 @@ import { SERVER_DESKTOP_FLAVOR } from "../betaFeatureGate";
 
 export const NATIVE_EDITOR_UNAVAILABLE_CODE = "NATIVE_EDITOR_UNAVAILABLE";
 
-/** The refusal for a host flavor that does not ship the native editor, or null when it does. */
 export function nativeEditorUnavailableError(
   flavor: SynaraDesktopFlavor | "unknown",
 ): WsRpcError | null {
@@ -20,7 +19,6 @@ export function nativeEditorUnavailableError(
 }
 
 const refusal = nativeEditorUnavailableError(SERVER_DESKTOP_FLAVOR);
-/** Fails an editor RPC on hosts that do not ship the native editor. */
 export const requireNativeEditor: Effect.Effect<void, WsRpcError> = refusal
   ? Effect.fail(refusal)
   : Effect.void;

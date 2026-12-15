@@ -115,10 +115,6 @@ export function makeMateMergeAndApply(deps: MateMergeAndApplyDeps) {
       Effect.map(({ proof }) => proof),
     );
 
-  /**
-   * The merge proof's merge. `expected` pins it to the pull request a merge card asked about:
-   * a task relinked to another pull request (or retargeted) since is refused, never merged.
-   */
   const mergeWithProof = (
     input: MatesMergeInput,
     expected?: {
@@ -191,10 +187,6 @@ export function makeMateMergeAndApply(deps: MateMergeAndApplyDeps) {
       return (yield* computeProof(input.threadId)).proof;
     });
 
-  // A task on a project without a pull request (no remote, local-only work) still owes the
-  // user a way into the checkout. The merge runs in the main checkout, never the worktree,
-  // and refuses anything ambiguous — a dirty tree, a running turn, conflicts — instead of
-  // improvising around the user's uncommitted state.
   const applyLocal: MateServiceShape["applyLocal"] = (input) =>
     Effect.gen(function* () {
       yield* requireEnabled;
@@ -249,7 +241,6 @@ export function makeMateMergeAndApply(deps: MateMergeAndApplyDeps) {
       if (merged.code === 0) {
         return { outcome: "merged" as const };
       }
-      // Leave the checkout exactly as found: a conflicted merge in progress is worse than none.
       const conflicts = yield* run(
         "mates.applyLocal.conflicts",
         ["diff", "--name-only", "--diff-filter=U"],

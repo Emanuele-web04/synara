@@ -1,8 +1,3 @@
-// A stable, anonymous id for the physical computer this server runs on, so a phone can tell
-// that two pairings (a reinstall, a development build next to the app) are the same Mac while
-// two Macs that share a name stay apart. The platform's hardware id is salted and hashed: the
-// raw value never leaves the machine. Unreadable ids are omitted, never invented.
-
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -57,7 +52,6 @@ async function readRawMachineId(): Promise<string | undefined> {
   }
 }
 
-/** This computer's machine id, or undefined when the platform will not say. Never rejects. */
 export async function readMachineId(): Promise<string | undefined> {
   try {
     const raw = await readRawMachineId();

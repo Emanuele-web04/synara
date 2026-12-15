@@ -64,7 +64,6 @@ export type SetAutomationDefinitionNextRunAtInput =
 
 export const SetAutomationWatchGateStateInput = Schema.Struct({
   id: AutomationId,
-  /** The gate the state was observed for; a gate changed since then is left alone. */
   gate: Schema.fromJsonString(AutomationWatchGate),
   state: Schema.fromJsonString(AutomationWatchGateState),
 });
@@ -180,7 +179,6 @@ export const MarkAutomationRunStartedInput = Schema.Struct({
   threadCreateCommandId: Schema.NullOr(CommandId),
   turnStartCommandId: CommandId,
   startedAt: Schema.String,
-  /** Coordinator wakes resolve chat permissions at dispatch, after any queue wait. */
   permissionSnapshot: Schema.optional(AutomationPermissionSnapshot),
 });
 export type MarkAutomationRunStartedInput = typeof MarkAutomationRunStartedInput.Type;
@@ -326,8 +324,7 @@ export type RecordAutomationDefinitionRunFailureInput =
   typeof RecordAutomationDefinitionRunFailureInput.Type;
 
 export const RecordAutomationDefinitionRunFailureResult = Schema.Struct({
-  // Not the contract field: that one is optional with a decoding default for stale
-  // client caches, while a RETURNING row always carries the incremented count.
+  // Not the contract field: that one is optional with a decoding default for stale caches; a RETURNING row always has the count.
   consecutiveFailureCount: NonNegativeInt,
   autoDisabled: Schema.Boolean,
 });
@@ -374,18 +371,9 @@ export interface AutomationRepositoryShape {
   readonly setDefinitionNextRunAt: (
     input: SetAutomationDefinitionNextRunAtInput,
   ) => Effect.Effect<void, AutomationRepositoryError>;
-  /**
-   * Record what a watch gate saw. Leaves updated_at alone (it is the definition's edit version)
-   * and writes nothing when the stored gate is no longer the observed one.
-   */
   readonly setWatchGateState: (
     input: SetAutomationWatchGateStateInput,
   ) => Effect.Effect<void, AutomationRepositoryError>;
-  /**
-   * Claim the thread a dedicated automation owns from now on. Succeeds only while the
-   * definition still has no continuation thread, so two concurrent first runs can never
-   * leave the automation pointing at the loser's thread.
-   */
   readonly attachDefinitionThread: (
     input: AttachAutomationDefinitionThreadInput,
   ) => Effect.Effect<boolean, AutomationRepositoryError>;
@@ -405,10 +393,6 @@ export interface AutomationRepositoryShape {
       readonly disable: boolean;
       readonly expectedDefinitionUpdatedAt: string;
       readonly consumeIteration?: boolean;
-      /**
-       * A changed watch gate value this run delivers. Written in the claim's transaction and
-       * only when the run is newly inserted, so the value is never recorded without its run.
-       */
       readonly watchGateState?: AutomationWatchGateStateWrite;
     },
   ) => Effect.Effect<Option.Option<AutomationRun>, AutomationRepositoryError>;
@@ -433,10 +417,6 @@ export interface AutomationRepositoryShape {
   readonly markRunStarted: (
     input: MarkAutomationRunStartedInput,
   ) => Effect.Effect<AutomationRun, AutomationRepositoryError>;
-  /**
-   * Atomically assigns a deferred heartbeat to its target thread when no other
-   * active automation run currently owns that thread.
-   */
   readonly reserveDeferredRun: (
     input: ReserveDeferredAutomationRunInput,
   ) => Effect.Effect<boolean, AutomationRepositoryError>;
@@ -452,12 +432,7 @@ export interface AutomationRepositoryShape {
   readonly markRunResult: (
     input: MarkAutomationRunResultInput,
   ) => Effect.Effect<AutomationRun, AutomationRepositoryError>;
-  /**
-   * Like {@link markRunResult}, but preserves the run's triage fields
-   * (`archivedAt`/`unread`) from the current row instead of from the supplied
-   * result. Background result updates must not clobber a concurrent user
-   * archive/mark-read, so this write merges those fields atomically in SQL.
-   */
+  /** Background result updates must not clobber a concurrent user archive or mark-read, so those fields are merged atomically in SQL. */
   readonly markRunResultPreservingTriage: (
     input: MarkAutomationRunResultInput,
   ) => Effect.Effect<AutomationRun, AutomationRepositoryError>;
@@ -470,7 +445,6 @@ export interface AutomationRepositoryShape {
   readonly cancelRun: (
     input: AutomationCancelRunInput & { readonly now: string },
   ) => Effect.Effect<AutomationRun, AutomationRepositoryError>;
-  /** Returns the newest active run for a thread; terminal history rows are intentionally ignored. */
   readonly getRunByThreadId: (
     input: GetAutomationRunByThreadInput,
   ) => Effect.Effect<Option.Option<AutomationRun>, AutomationRepositoryError>;

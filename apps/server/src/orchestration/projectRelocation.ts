@@ -16,7 +16,6 @@ type ProjectUpdatedEvent = Omit<
   "sequence"
 >;
 
-/** The engine persists the returned batch together; no intermediate root/thread split. */
 export const withProjectRelocationEvents = Effect.fn("withProjectRelocationEvents")(
   function* (input: {
     readonly event: ProjectUpdatedEvent;
@@ -45,8 +44,7 @@ export const withProjectRelocationEvents = Effect.fn("withProjectRelocationEvent
             "Stop active turns and wait for checkpoint restores before changing the project path.",
         });
       }
-      // Moving a linked worktree also requires repairing Git's gitdir/common-dir
-      // links. A string replacement is not a safe substitute for git worktree repair.
+      // Moving a linked worktree also needs git worktree repair of gitdir/common-dir links; string replacement is not safe.
       for (const worktree of [thread.worktreePath, thread.associatedWorktreePath]) {
         if (relocateProjectPath(worktree, previousProject.workspaceRoot, nextRoot) !== worktree) {
           return yield* new OrchestrationCommandInvariantError({

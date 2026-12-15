@@ -2,9 +2,7 @@ import type { ThreadId, TurnId } from "@synara/contracts";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 import type { Fragment } from "effect/unstable/sql/Statement";
 
-// Capture identities in the rewind transaction before the projections delete
-// them. A delta can precede turn.started, so include message-only turns.
-// Keep the retained set aligned with retainProjectionTurnsAfterRevert.
+// A delta can precede turn.started, so include message-only turns; keep aligned with retainProjectionTurnsAfterRevert.
 export const selectRevertedTurnIds = (
   sql: SqlClient.SqlClient,
   { threadId, turnCount }: { threadId: ThreadId; turnCount: number },
@@ -19,8 +17,7 @@ export const selectRevertedTurnIds = (
   WHERE thread_id = ${threadId} AND checkpoint_turn_count <= ${turnCount}
 `;
 
-// As in the history revision query, +aggregate_kind selects the
-// (event_type, stream_id) index instead of walking the whole transcript.
+// +aggregate_kind selects the (event_type, stream_id) index instead of walking the whole transcript.
 export const selectTurnRemoval = (
   sql: SqlClient.SqlClient,
   threadId: ThreadId | Fragment,

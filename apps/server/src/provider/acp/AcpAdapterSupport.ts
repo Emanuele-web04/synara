@@ -15,10 +15,7 @@ import {
   shouldAllowSynaraComputerProviderTool,
 } from "../../agentGateway/computerToolPermission.ts";
 
-// Synara-internal ACP tool kind for provider-native subagent runs. ACP's ToolKind has
-// no subagent variant (Cursor sends `kind: "other"` + `rawInput._toolName: "task"`), so
-// the runtime model tags detected subagent calls with this kind to reach the shared
-// collab_agent_tool_call presentation (agent icon, prompt preview, subagent live meta).
+// ACP ToolKind has no subagent variant (Cursor sends "other" + _toolName "task"); this kind reaches subagent presentation.
 export const ACP_SUBAGENT_TOOL_KIND = "agent";
 
 // ACP has no image-generation kind; keep this inferred presentation separate from permissions.
@@ -125,14 +122,10 @@ export function selectAcpPermissionOptionId(
 export function selectAcpFullAccessPermissionOptionId(
   options: ReadonlyArray<AcpPermissionOptionLike>,
 ): string | undefined {
-  // Prefer a request-scoped grant, but Full Access must remain operational for
-  // ACP agents that expose only the protocol's persistent allow option. Every
-  // supported adapter re-applies its native interaction mode before a turn, and
-  // Plan-mode reverse requests are still rejected by resolveAcpPermissionPolicy.
+  // Full Access must work for agents exposing only the persistent allow option; Plan-mode requests are still rejected.
   return selectAcpPermissionOptionId("accept", options);
 }
 
-/** Full access never blocks on a human prompt, even if an agent offers no allow option. */
 export function resolveAcpFullAccessPermissionOutcome(
   options: ReadonlyArray<AcpPermissionOptionLike>,
 ): AcpPermissionPolicyOutcome {
@@ -140,14 +133,6 @@ export function resolveAcpFullAccessPermissionOutcome(
   return optionId === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId };
 }
 
-/**
- * Applies Synara's turn-scoped permission precedence to ACP reverse requests.
- *
- * `interactionMode: undefined` means that no turn owns the request. Those
- * requests are cancelled so replay or late provider activity cannot inherit a
- * previous Plan turn or a future Full Access turn. Active adapters normalize
- * an omitted turn mode to `default` before dispatching the prompt.
- */
 export function resolveAcpPermissionPolicy(input: {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode | undefined;
@@ -188,12 +173,7 @@ export function resolveAcpPermissionPolicy(input: {
     if (optionId) return { outcome: "selected", optionId };
   }
 
-  // Coordinator threads pre-approve the Synara gateway catalog: a gateway tool
-  // call is Synara's own orchestration surface, so prompting the user for it
-  // would deadlock the coordinator on its own permission request. The name
-  // must match the catalog exactly (never the composed title), and an
-  // execute-kind request can never claim a gateway tool — a shell command
-  // named like one keeps the normal prompt path.
+  // Coordinators pre-approve gateway tools or they deadlock on their own permission prompt; execute-kind requests never claim a gateway tool.
   if (
     input.autoApproveSynaraTools === true &&
     input.gatewaySessionActive === true &&
@@ -218,7 +198,6 @@ type AcpToolCallLike = {
   readonly title?: string | null;
 };
 
-// Converts provider-specific failed tool payloads into a stable turn failure message.
 export function readAcpFailedToolDetail(toolCall: AcpToolCallLike): string | undefined {
   if (toolCall.status !== "failed") {
     return undefined;

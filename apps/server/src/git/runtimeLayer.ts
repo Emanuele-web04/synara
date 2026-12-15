@@ -28,8 +28,7 @@ const textGenerationProviderLayers = Effect.gen(function* () {
 }).pipe(Effect.provide(ProviderCredentialsLive.pipe(Layer.orDie)), Layer.unwrap);
 
 export const TextGenerationLayerLive = ProviderTextGenerationLive.pipe(
-  // The same ProviderHealthLive reference as the server graph, so Claude text
-  // generation reads the one shared account snapshot and starts no extra probe.
+  // Same ProviderHealthLive reference as the server graph, so Claude text generation reads one shared account snapshot.
   Layer.provide(ClaudeTextGenerationServiceLive.pipe(Layer.provide(ProviderHealthLive))),
   Layer.provide(CodexTextGenerationServiceLive),
   Layer.provide(CursorTextGenerationServiceLive),

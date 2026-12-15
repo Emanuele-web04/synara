@@ -31,25 +31,16 @@ export function fixPath(
 
   const env = options.env ?? process.env;
 
-  // Startup blocks here: the server does not begin listening until the probe returns,
-  // and `-ilc` sources the user's whole interactive rc (~1s). When the desktop shell
-  // already ran it and handed us the resulting PATH, repeating it buys nothing and
-  // doubles cold start. The marker — not merely a populated PATH — is what proves it.
+  // The -ilc probe sources the whole rc (about 1s) and blocks startup; skip it when the marker proves the desktop shell already ran it.
   if (isShellEnvironmentHydrated(env)) return;
 
   const logWarning = options.logWarning ?? logPathHydrationWarning;
 
   try {
-    // launchctl stays a last resort, never a fast path: `launchctl getenv PATH` is a
-    // launchd-session value that something published once (often a login-item plist with a
-    // hardcoded string), so it can be arbitrarily stale, while the login-shell probe is the
-    // PATH the user actually has in their terminal. With the probe cached below, preferring
-    // launchctl would trade a sub-millisecond file read for a wrong PATH — and a spawn.
+    // launchctl getenv PATH can be arbitrarily stale, so it stays a last resort behind the login-shell probe.
     const readLaunchctlFallbackPath = (): string | undefined =>
       platform === "darwin" ? (options.readLaunchctlPath ?? readPathFromLaunchctl)() : undefined;
 
-    // Cached by default: the probe result is persisted under the Synara home and reused
-    // until the shell, the user, or any of its startup files changes.
     const readPath = options.readPath ?? createCachedLoginShellPathReader({ env, platform });
 
     let shellPath: string | undefined;

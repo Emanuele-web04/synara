@@ -93,11 +93,6 @@ function includeChildActivity(
   };
 }
 
-/**
- * Walk the process tree below `parentPid` using a pre-captured children map.
- * Pure and synchronous, so a single captured snapshot can be reused across many
- * polled terminals without re-scanning the system per terminal.
- */
 export function inspectSubprocessActivity(
   parentPid: number,
   childrenByParentPid: ProcessChildrenMap,
@@ -111,16 +106,9 @@ export function inspectSubprocessActivity(
   return activity;
 }
 
-/**
- * Capture the whole-system process tree as a children-by-ppid map with a single
- * `ps` invocation. Returns null when `ps` is unavailable or fails. Sharing one
- * snapshot across all polled terminals turns an O(running-terminals) burst of
- * full-system scans per poll cycle into a single scan.
- */
 export async function captureProcessChildrenMap(): Promise<ProcessChildrenMap | null> {
   try {
-    // Use the runner's bounded 8 MiB budget: ordinary process tables with long
-    // command lines exceed 256 KiB. Incomplete snapshots still fail closed.
+    // Use the runner's bounded 8 MiB budget: process tables with long command lines exceed 256 KiB; incomplete snapshots fail closed.
     const psResult = await runProcess("ps", ["-eo", "pid=,ppid=,command="], {
       timeoutMs: 1_000,
       allowNonZeroExit: true,
@@ -173,8 +161,6 @@ async function checkPosixSubprocessActivityByTreeWalk(
 ): Promise<TerminalSubprocessActivity> {
   let visited = 0;
 
-  // Fallback for hosts where `ps -eo` was unavailable/truncated. It is slower,
-  // but bounded and only used when the shared snapshot cannot be trusted.
   const inspectPid = async (parentPid: number): Promise<TerminalSubprocessActivity> => {
     if (visited >= POSIX_SUBPROCESS_TREE_WALK_MAX_VISITED) {
       return {
@@ -204,7 +190,6 @@ async function checkPosixSubprocessActivityByTreeWalk(
 async function checkPosixSubprocessActivity(
   terminalPid: number,
 ): Promise<TerminalSubprocessActivity> {
-  // Cheap fast path: skip the full process scan when the shell has no children.
   try {
     const pgrepResult = await runProcess("pgrep", ["-P", String(terminalPid)], {
       timeoutMs: 1_000,
@@ -216,9 +201,7 @@ async function checkPosixSubprocessActivity(
     if (pgrepResult.code === 0 && pgrepResult.stdout.trim().length === 0) {
       return emptySubprocessActivity();
     }
-  } catch {
-    // Fall back to ps when pgrep is unavailable.
-  }
+  } catch {}
 
   const childrenByParentPid = await captureProcessChildrenMap();
   if (childrenByParentPid === null) return checkPosixSubprocessActivityByTreeWalk(terminalPid);
@@ -254,9 +237,7 @@ function isVanishedProcessError(error: unknown): boolean {
 }
 
 function parseLinuxProcStat(pid: number, raw: string): LinuxProcStat | null {
-  // `comm` sits inside parentheses and may itself contain spaces or
-  // parentheses, so split around the last ')'. The field after it is the state,
-  // then the parent pid.
+  // `comm` sits in parentheses and may contain spaces or parentheses, so split at the last ')'; the state and parent pid follow.
   const commStart = raw.indexOf("(");
   const commEnd = raw.lastIndexOf(")");
   if (commStart === -1 || commEnd < commStart) return null;
@@ -276,9 +257,6 @@ async function readLinuxProcTree(
   fileSystem: LinuxProcFileSystem,
   signal: AbortSignal,
 ): Promise<ProcessChildrenMap | null> {
-  // Returns null for a process that exited mid-scan; any other error aborts the
-  // whole capture so the caller can fall back to `ps` instead of trusting a
-  // partial tree.
   const readProcFile = async (pid: number, file: "cmdline" | "stat"): Promise<string | null> => {
     try {
       return await fileSystem.readFile(path.join(procRoot, String(pid), file), signal);
@@ -315,8 +293,6 @@ async function readLinuxProcTree(
     else childPidsByParent.set(stat.ppid, [stat.pid]);
   }
 
-  // Pass 2: full command lines, only for processes below the polled terminals.
-  // Provider detection needs arguments (`node …/codex.js`), which `comm` lacks.
   const descendantPids: number[] = [];
   const seen = new Set<number>(rootPids);
   const queue = [...rootPids];
@@ -353,13 +329,6 @@ async function readLinuxProcTree(
   return childrenByParentPid;
 }
 
-/**
- * Build the process children map below `rootPids` from Linux `/proc` without
- * spawning `ps`. Only for activity polling: it returns null on any read error
- * other than a process exiting mid-scan, or when the deadline passes, so the
- * caller falls back to `ps`. Destructive guards must keep using
- * `captureProcessChildrenMap`.
- */
 export async function captureLinuxProcChildrenMap(
   rootPids: ReadonlyArray<number>,
   options: LinuxProcCaptureOptions = {},
@@ -387,7 +356,6 @@ export async function captureLinuxProcChildrenMap(
     return null;
   } finally {
     clearTimeout(deadlineTimer);
-    // Stop workers that are still queued after an error or the deadline.
     controller.abort();
   }
 }

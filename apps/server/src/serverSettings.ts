@@ -1,10 +1,3 @@
-/**
- * ServerSettings - Server-authoritative settings persistence.
- *
- * Owns settings that affect server-side behavior. The web app can continue to
- * keep UI-only preferences in local storage while these values become durable
- * and process-authoritative on the server.
- */
 import { isDeepStrictEqual } from "node:util";
 
 import {
@@ -136,10 +129,6 @@ function migrateSettings(settings: ServerSettings, migrationVersion: number): Se
   };
 }
 
-/**
- * `changes` without the ones that only touched the shared new-chat defaults,
- * which change with every composer pick and never affect server-side work.
- */
 export function withoutNewThreadDefaultsOnlyChanges<E, R>(
   changes: Stream.Stream<ServerSettings, E, R>,
   initial: ServerSettings | null = null,
@@ -240,18 +229,12 @@ export class ServerSettingsService extends ServiceMap.Service<
     );
 }
 
-/**
- * Providers on the pre-release list (BETA_ONLY_FEATURES) read as disabled on
- * Stable, projected at the read boundary only — the persisted file and
- * `settingsRef` keep the user's own value so it is never lost.
- */
+/** Beta-only providers read as disabled on Stable at the read boundary only; the persisted value is kept so it is never lost. */
 export function gateBetaOnlyProviders(
   settings: ServerSettings,
   isEnabled: (feature: string) => boolean = isServerBetaFeatureEnabled,
 ): ServerSettings {
   let changed = false;
-  // A Record view for the write: the fixed Struct keys each keep their own
-  // settings shape at runtime, which index assignment cannot express.
   const providers = { ...settings.providers } as Record<
     ProviderKind,
     ServerSettings["providers"][ProviderKind]
@@ -262,8 +245,6 @@ export function gateBetaOnlyProviders(
     providers[provider] = { ...current, enabled: false };
     changed = true;
   }
-  // Custom provider instances carry their own enabled flag, so a gated
-  // driver must be gated on every instance, not just its built-in entry.
   let instancesChanged = false;
   const providerInstances = Object.fromEntries(
     Object.entries(settings.providerInstances).map(([instanceId, instance]) => {
@@ -547,8 +528,7 @@ function prepareLegacyProviderImport(
   const missingProviders = Object.fromEntries(
     Object.entries(legacyProviders ?? {}).filter(([kind]) => {
       const provider = kind as ProviderKind;
-      // A configured provider owns the whole record. In particular, importing
-      // a URL and password separately can send a current secret to an old host.
+      // A configured provider owns the whole record; importing a URL and password separately could send a current secret to an old host.
       return (
         !providerKinds.has(kind) &&
         isDeepStrictEqual(current.providers[provider], DEFAULT_SERVER_SETTINGS.providers[provider])
@@ -635,9 +615,7 @@ function omitProviderPasswords(patch: ServerUpdateSettingsInput): ServerUpdateSe
   };
 }
 
-// Migrate only portable Kilo state. Its model/options shape and enabled flag
-// remain meaningful, but Kilo binary paths, endpoints, and credentials are not
-// compatible with the OpenCode process protocol and must not be copied.
+// Migrate only portable Kilo state; binary paths, endpoints and credentials are incompatible with the OpenCode protocol.
 function migrateRemovedKiloSettings(settings: unknown): unknown {
   if (settings === null || typeof settings !== "object" || Array.isArray(settings)) {
     return settings;
@@ -836,10 +814,7 @@ const makeServerSettings = Effect.gen(function* () {
       };
     });
 
-  // Obsolete-secret removals that failed (e.g. transient secret-store errors)
-  // would never be re-enqueued by later persists — the old instance/variable
-  // is gone from settings by then — so failed names are kept here and retried
-  // on every subsequent cleanup until removal succeeds.
+  // Failed obsolete-secret removals are kept here and retried on every cleanup; later persists cannot re-enqueue them.
   const pendingObsoleteSecretNames = new Set<string>();
 
   type ProviderSecretSnapshots = Map<string, Uint8Array | null>;
@@ -933,12 +908,7 @@ const makeServerSettings = Effect.gen(function* () {
     }
   };
 
-  // Secret writes must land before the settings file references them (a crash
-  // after the file write must still materialize), while removals are returned
-  // as obsolete names the caller cleans up best-effort only after the settings
-  // write succeeded and was applied — otherwise a failed write leaves a
-  // settings file whose redacted markers point at secrets that no longer
-  // exist, and a failed removal would fail an update that already landed.
+  // Write secrets before the settings file references them; return removals for best-effort cleanup after the write lands.
   const persistProviderEnvironmentSecrets = (
     current: ServerSettings,
     next: ServerSettings,
@@ -1084,12 +1054,6 @@ const makeServerSettings = Effect.gen(function* () {
       ),
     );
 
-  // Obsolete-secret removal is post-write cleanup: by the time it runs, the
-  // new settings are already durable and applied, so it must never fail the
-  // settings operation that already landed. Failed removals are remembered in
-  // pendingObsoleteSecretNames and retried on every later cleanup — later
-  // persists cannot re-enqueue them because the old instance/variable is no
-  // longer part of the settings.
   const runObsoleteSecretCleanup = (
     obsoleteSecretNames: ReadonlySet<string>,
   ): Effect.Effect<void> =>
@@ -1209,9 +1173,7 @@ const makeServerSettings = Effect.gen(function* () {
           replaceTrackedProviderPassword(passwordSnapshots, provider, password),
         { discard: true },
       );
-      // Materialize every existing redacted secret before startup persists a
-      // plaintext-secret discovery. Otherwise an empty redacted marker could be
-      // mistaken for a cleared value and remove the still-referenced secret.
+      // Materialize redacted secrets before startup persists a discovery, or an empty marker reads as cleared and drops the secret.
       const materializedSettings = yield* materializeProviderEnvironmentSecrets(
         yield* withCredentialState(migrateSettings(decoded.value, decoded.migrationVersion)),
       );

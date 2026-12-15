@@ -36,7 +36,6 @@ import {
 
 /** Matches the Environment panel's own PR poll, so auto-fix adds no extra GitHub cadence. */
 const PULL_REQUEST_AUTO_FIX_POLL_INTERVAL = Duration.seconds(60);
-/** Chats polled side by side; GitHub reads still go through the shared read queue. */
 const PULL_REQUEST_AUTO_FIX_THREAD_CONCURRENCY = 4;
 
 const PAUSE_SUMMARIES: Record<PullRequestAutoFixPauseReason, string> = {
@@ -143,7 +142,6 @@ const make = Effect.gen(function* () {
       if (!cwd) {
         return yield* fail("This thread has no workspace to fix the pull request in.");
       }
-      // Confirms the PR exists and is open from the thread's own checkout before watching it.
       const { summary } = yield* gitHubCli.getPullRequestWithChecks({
         cwd,
         reference: input.pullRequestUrl,
@@ -242,8 +240,6 @@ const make = Effect.gen(function* () {
       lastHandledHeadSha: decision.headSha,
       updatedAt: now,
     };
-    // The deterministic receipt ties this durable attempt to exactly one dispatch.
-    // An interrupted pre-dispatch attempt pauses at restart instead of silently waiting forever.
     yield* repository.upsert(fixing);
     yield* orchestrationEngine
       .dispatch({
@@ -264,8 +260,6 @@ const make = Effect.gen(function* () {
         },
         dispatchMode: "queue",
         dispatchOrigin: "automation",
-        // The thread's own modes: an unattended fix turn never gets more access than the
-        // user already gave this thread.
         runtimeMode: input.thread.runtimeMode,
         interactionMode: input.thread.interactionMode,
         createdAt: now,
@@ -409,14 +403,11 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // Every watched PR of a chat is checked each poll, but a chat runs one turn at a time:
-  // once a fix starts, the rest wait for the next poll (the chat is busy until it ends).
   const pollThread = Effect.fnUntraced(function* (
     threadId: ThreadId,
     states: ReadonlyArray<PullRequestAutoFixState>,
   ) {
     const thread = Option.getOrNull(yield* snapshotQuery.getThreadShellById(threadId));
-    // A busy chat is skipped before touching git or GitHub: nothing can start until it idles.
     if (
       thread &&
       thread.archivedAt == null &&

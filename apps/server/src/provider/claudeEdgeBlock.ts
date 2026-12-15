@@ -4,7 +4,6 @@ import { isProviderEdgeBlockedText, PROVIDER_EDGE_BLOCKED_ERROR_CODE } from "./e
 
 export const CLAUDE_EDGE_BLOCKED_ERROR_CODE = PROVIDER_EDGE_BLOCKED_ERROR_CODE;
 
-// Waits before each automatic retry; the block usually clears within seconds.
 export const CLAUDE_EDGE_BLOCK_RETRY_DELAYS_MS: ReadonlyArray<number> = [5_000, 15_000, 45_000];
 
 // Sent as a synthetic prompt: Claude Code drops its API-error message from the

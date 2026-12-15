@@ -102,7 +102,6 @@ class NodePtyProcess implements PtyProcess {
   }
 }
 
-// Creates the adapter layer with an injectable loader so startup/lazy-load behavior is testable.
 export const makeNodePtyLayer = (loadNodePtyModule: NodePtyLoader = () => import("node-pty")) =>
   Layer.effect(
     PtyAdapter,

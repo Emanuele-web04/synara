@@ -39,11 +39,6 @@ export interface ProviderSessionRuntimeRepositoryShape {
     input: GetProviderSessionRuntimeInput,
   ) => Effect.Effect<Option.Option<ProviderSessionRuntime>, ProviderSessionRuntimeRepositoryError>;
 
-  /**
-   * List provider runtime rows, optionally excluding stopped sessions.
-   *
-   * Returned in ascending last-seen order.
-   */
   readonly list: (options?: {
     readonly excludeStopped?: boolean;
   }) => Effect.Effect<ReadonlyArray<ProviderSessionRuntime>, ProviderSessionRuntimeRepositoryError>;

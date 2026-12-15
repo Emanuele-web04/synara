@@ -53,7 +53,6 @@ export interface ProjectAgentConfigSummaryRow {
   readonly archivedAt: string | null;
   readonly memberThreadIds: ReadonlyArray<ThreadId>;
   readonly linkedProjectIds: ReadonlyArray<ProjectId>;
-  /** Head content hash of instructions.md, when the document exists. */
   readonly instructionsHash: string | null;
 }
 
@@ -160,7 +159,6 @@ export interface ProjectAgentRepositoryShape {
     readonly diskHash?: string | null;
     readonly conflictPending?: boolean;
   }) => Effect.Effect<ProjectDocumentRevision, ProjectAgentRepositoryError>;
-  /** Update only the head row's disk-sync marker after the mirror write lands. */
   readonly markDocumentDiskSynced: (input: {
     readonly projectId: ProjectId;
     readonly logicalPath: string;
@@ -170,10 +168,6 @@ export interface ProjectAgentRepositoryShape {
     readonly projectId: ProjectId;
     readonly logicalPath: string;
   }) => Effect.Effect<void, ProjectAgentRepositoryError>;
-  /** Remove every project-agent row for a project (config, goals, tasks,
-   *  evidence, documents, activity, digests, inbox, cursors, index, receipts).
-   *  Used when a group is deleted; the orchestration project.delete command
-   *  still runs afterwards for the projection layer. */
   readonly deleteProjectData: (
     projectId: ProjectId,
   ) => Effect.Effect<void, ProjectAgentRepositoryError>;
@@ -282,11 +276,6 @@ export interface ProjectAgentRepositoryShape {
   readonly upsertManagedWorker: (
     worker: ProjectManagedWorker,
   ) => Effect.Effect<ProjectManagedWorker, ProjectAgentRepositoryError>;
-  /**
-   * Compare-and-set write of the monitor-owned worker columns guarded by the
-   * row's `updated_at` — a stale read cannot revert a concurrent settle.
-   * `applied: false` on a guard miss; the caller re-reads or drops the write.
-   */
   readonly saveManagedWorkerMonitor: (input: {
     readonly worker: ProjectManagedWorker;
     readonly expectedUpdatedAt: IsoDateTime;
@@ -312,9 +301,7 @@ export class ProjectAgentRepository extends ServiceMap.Service<
   ProjectAgentRepositoryShape
 >()("synara/persistence/Services/ProjectAgentRepository") {}
 
-// Digest errors are raw provider/CLI output (ANSI colour codes, multi-KB
-// banners). The contract caps `lastError` at 2,000 characters; an oversize
-// row would fail to decode and take the whole group overview down with it.
+// Digest errors are raw CLI output; lastError is capped at 2,000 chars in the contract, and an oversize row breaks the group overview.
 const DIGEST_ERROR_MAX_LENGTH = 2_000;
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE_PATTERN = /\u001b\[[0-9;]*[A-Za-z]/g;

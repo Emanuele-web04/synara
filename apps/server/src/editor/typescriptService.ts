@@ -15,7 +15,6 @@ const MAX_RESULT_ITEMS = 2_000;
 const display = (parts: readonly ts.SymbolDisplayPart[] | undefined) =>
   ts.displayPartsToString(parts ? [...parts] : undefined);
 
-/** Runs only in the compiler worker. No tsserver plugins, emit, shell, or disk writes. */
 export function createTypeScriptService(workspaceRoot: string) {
   const root = ts.sys.realpath?.(workspaceRoot) ?? path.resolve(workspaceRoot);
   const require = createRequire(import.meta.url);
@@ -84,7 +83,6 @@ export function createTypeScriptService(workspaceRoot: string) {
       : [];
 
   const refreshConfig = (requestedFile: string) => {
-    // Honor the nearest package configuration, not just a monorepo's root config.
     let directory = path.dirname(requestedFile);
     let configFile: string | undefined;
     while (isPathInside(root, directory)) {
@@ -95,15 +93,10 @@ export function createTypeScriptService(workspaceRoot: string) {
       if (configFile || directory === root) break;
       directory = path.dirname(directory);
     }
-    // The stamp names the configuration only, so alternating .ts/.js requests in one
-    // project keep its program and semantic cache warm.
     const stamp = `${configFile ?? "inferred"}:${configFile ? ts.sys.getModifiedTime?.(configFile)?.getTime() : 0}`;
-    // Refresh inherited configs/file lists periodically without scanning a project on every keystroke.
     if (stamp !== configStamp || Date.now() - lastConfigRefresh >= 2_000)
       parseConfig(configFile, stamp);
-    // TS-only configurations reject JavaScript even when it is an open root.
-    // Use an inferred project for those requests without enabling JS or changing
-    // strictness in the configured TS project. Switching back restores its options.
+    // TS-only configurations reject JavaScript, so use an inferred project for JS requests without changing the configured TS options.
     inferredJavaScript = /\.[cm]?jsx?$/i.test(requestedFile) && !configuredOptions.allowJs;
     files = inferredJavaScript ? [] : configuredFiles;
     options = inferredJavaScript ? inferredOptions : configuredOptions;
@@ -407,9 +400,7 @@ export function createTypeScriptService(workspaceRoot: string) {
             });
             changes.set(item.fileName, edits);
           }
-          // Identifier characters alone do not make a valid binding name (for
-          // example `class`). Parse the actual edits so reserved property names
-          // and contextual keywords remain legal in their original context.
+          // Identifier characters alone do not make a valid binding name (`class`); parse the actual edits so reserved names stay legal in context.
           const renamedFiles = fileEdits(
             [...changes].map(([fileName, textChanges]) => ({ fileName, textChanges })),
           );
@@ -439,9 +430,7 @@ export function createTypeScriptService(workspaceRoot: string) {
                 directoryExists: () => false,
                 getDirectories: () => [],
               });
-              // Some invalid names (`let` in a const declaration, `yield` in a
-              // module) are context diagnostics, not parser errors. Compare
-              // both versions in the same isolated, disk-free environment.
+              // Some invalid names (`let` in const, `yield` in a module) are context diagnostics, not parser errors, so compare both versions.
               return [
                 ...program.getSyntacticDiagnostics(source),
                 ...program.getSemanticDiagnostics(source),
@@ -478,7 +467,6 @@ export function createTypeScriptService(workspaceRoot: string) {
               });
             item.childItems?.forEach((child) => visit(child, item.text));
           };
-          // The root is the script, or the quoted module name of an ES module; neither is a symbol.
           service.getNavigationTree(file).childItems?.forEach((child) => visit(child, ""));
           return { ...base, symbols: symbols.slice(0, MAX_RESULT_ITEMS) };
         }
@@ -527,9 +515,7 @@ export function createTypeScriptService(workspaceRoot: string) {
                 kind: "quickfix",
                 edits: fileEdits(fix.changes),
               });
-            } catch {
-              /* Unsafe or file-creating fixes are not advertised. */
-            }
+            } catch {}
           }
           for (const refactor of service.getApplicableRefactors(
             file,
@@ -553,9 +539,7 @@ export function createTypeScriptService(workspaceRoot: string) {
                     kind: "refactor",
                     edits: fileEdits(result.edits),
                   });
-              } catch {
-                /* Only edits representable by the native document transaction are offered. */
-              }
+              } catch {}
             }
           }
           return { ...base, actions };

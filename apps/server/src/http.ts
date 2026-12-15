@@ -157,8 +157,6 @@ interface HttpPayload {
   readonly body: string | Uint8Array;
 }
 
-// Shared by the Effect route and the legacy request listener so editor-icon
-// behavior cannot drift between the two HTTP stacks.
 const resolveEditorIconHttpPayload = Effect.fn(function* (input: {
   readonly url: URL;
   readonly serverConfig: ServerConfigShape;
@@ -292,12 +290,7 @@ export function makeDesktopShutdownEffectRouteLayer(shutdownController: ServerSh
   );
 }
 
-/**
- * The desktop relays physical Escape presses here after its local host latch
- * has already engaged. The manager-side latch is what keeps queued work from
- * dispatching once the desktop side is dead or restarting; both sides fail
- * closed independently rather than trusting a single transport.
- */
+/** Manager-side latch keeps queued work from dispatching once the desktop side is dead or restarting */
 export function makeDesktopComputerEmergencyStopRouteLayer() {
   return HttpRouter.add(
     "POST",
@@ -355,11 +348,7 @@ export function makeHealthEffectRouteLayer(readiness: ServerReadiness) {
           keybindingsReady: snapshot.keybindingsReady,
           terminalSubscriptionsReady: snapshot.terminalSubscriptionsReady,
           orchestrationSubscriptionsReady: snapshot.orchestrationSubscriptionsReady,
-          // /health is unauthenticated, so only shape-level diagnostics may
-          // leave the process. lastFailure carries pretty-printed causes whose
-          // schema-decode issues can embed raw event payloads (user prompts);
-          // it stays server-side — the log line that recorded the failure is
-          // where operators read the detail.
+          // /health is unauthenticated; lastFailure can embed raw event payloads (user prompts), so it stays server-side
           projection: {
             state: projection.state,
             inFlight: projection.inFlight,
@@ -438,7 +427,6 @@ export function isLegacyTokenAuthorized(input: {
   return !input.config.authToken || legacyToken === input.config.authToken;
 }
 
-/** The live registry is mandatory: default-off compatibility is a policy, not missing DI. */
 const isLocalHttpRequest = (config: ServerConfigShape, url: URL) =>
   Effect.gen(function* () {
     const remoteSessions = yield* RemoteSessionRegistryService;
@@ -572,9 +560,7 @@ export const authEffectRouteLayer = HttpRouter.add(
         },
       });
       if (config.mode === "desktop") {
-        // A browser sends cookies from every app on this loopback host. A
-        // port-scoped name identifies an older build, but only this install's
-        // signing key and session store can prove the cookie belongs to it.
+        // A browser sends cookies from every app on this loopback host; only this install's signing key and session store prove ownership.
         for (const [name, token] of Object.entries(request.cookies)) {
           if (!token || name === sessions.cookieName || !isLegacyDesktopSessionCookieName(name))
             continue;
@@ -745,8 +731,6 @@ export const projectFaviconEffectRouteLayer = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = HttpServerRequest.toURL(request);
     if (!url) return HttpServerResponse.text("Bad Request", { status: 400 });
-    // Desktop image requests carry the local startup token in the URL, just
-    // like site favicons and attachment previews; remote servers require a session.
     const config = yield* ServerConfig;
     if (!(yield* isLocalHttpRequest(config, url))) {
       yield* requireAuthenticatedRequest;
@@ -756,7 +740,6 @@ export const projectFaviconEffectRouteLayer = HttpRouter.add(
     const resolver = yield* ProjectFaviconResolver;
     const faviconPath = yield* resolver.resolvePath(projectCwd);
     if (!faviconPath) {
-      // Cached like a found logo, so each new glyph does not rescan the folder.
       if (url.searchParams.get("fallback") === "none")
         return HttpServerResponse.empty({
           status: 204,
@@ -778,25 +761,20 @@ export const projectFaviconEffectRouteLayer = HttpRouter.add(
     if (!fileInfo || fileInfo.type !== "File") {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
-    // Reuse local-image/attachment streaming: the desktop route stack does not
-    // supply the extra HttpPlatform service used by HttpServerResponse.file.
+    // Reuse local-image streaming: the desktop route stack lacks the HttpPlatform service that HttpServerResponse.file needs.
     return streamedFileResponse({
       stream: (offset, length) => fileSystem.stream(faviconPath, { offset, bytesToRead: length }),
       path: faviconPath,
       sizeBytes: Number(fileInfo.size),
       headers: {
         "Cache-Control": PROJECT_FAVICON_CACHE_CONTROL,
-        // Repository-controlled bytes must stay inert even on direct navigation
-        // or when the file contents do not match their image extension.
+        // Repository-controlled bytes must stay inert even on direct navigation or when contents do not match their image extension.
         ...SVG_DOCUMENT_SECURITY_HEADERS,
       },
     });
   }).pipe(Effect.catchTag("AuthError", (error) => Effect.succeed(authErrorResponse(error)))),
 );
 
-// Resolves a real website favicon by domain (cached server-side, deduped by host)
-// so the UI can replace generic globe icons. Mirrors project-favicon's auth +
-// SVG-fallback shape; the actual fetch/cache logic lives in siteFaviconCache.ts.
 const siteFaviconEffectRouteLayer = HttpRouter.add(
   "GET",
   "/api/site-favicon",
@@ -805,9 +783,7 @@ const siteFaviconEffectRouteLayer = HttpRouter.add(
     const url = HttpServerRequest.toURL(request);
     if (!url) return HttpServerResponse.text("Bad Request", { status: 400 });
 
-    // Loaded via <img> tags, which cannot attach Authorization headers — accept the
-    // same startup-token rule the local-image/attachments routes use so favicons
-    // load in local dev without a session cookie.
+    // Loaded via img tags, which cannot send Authorization headers, so accept the startup-token rule
     const config = yield* ServerConfig;
     if (!(yield* isLocalHttpRequest(config, url))) {
       yield* requireAuthenticatedRequest;
@@ -842,10 +818,6 @@ const siteFaviconEffectRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("AuthError", (error) => Effect.succeed(authErrorResponse(error)))),
 );
 
-// Builds a ZIP export of a single thread (thread.json + transcript.md) and streams
-// it back as a download. Loads only the requested thread detail so the export cost
-// scales with that thread rather than the whole projection; mirrors the auth shape
-// of the other binary GET routes (favicon/attachments).
 const threadExportEffectRouteLayer = HttpRouter.add(
   "GET",
   "/api/thread-export",
@@ -859,9 +831,7 @@ const threadExportEffectRouteLayer = HttpRouter.add(
       yield* requireAuthenticatedRequest;
     }
 
-    // Error responses need the trusted-origin CORS headers too: the desktop
-    // app fetches cross-origin (synara://app), and without them the browser masks
-    // a 400/404/409 body as an opaque network failure.
+    // Error responses need the trusted-origin CORS headers: cross-origin desktop fetches (synara://app) otherwise see an opaque failure.
     const corsHeaders = localPreviewCorsHeaders({ config, request, url });
 
     const threadIdParam = url.searchParams.get("threadId")?.trim();
@@ -924,18 +894,13 @@ export const editorIconEffectRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("AuthError", (error) => Effect.succeed(authErrorResponse(error)))),
 );
 
-// Node rejects header values outside Latin-1 (ERR_INVALID_CHAR) inside the
-// platform's writeHead, which leaves the response hanging. Printable ASCII names
-// keep the quoted form. Anything else goes only in the RFC 5987 `filename*` form,
-// because browserDownload.ts reads only `filename=` and would prefer a lossy
-// ASCII fallback over the full name the web client already has.
+// Node rejects non-Latin-1 header values and hangs the response; non-ASCII names use only RFC 5987 filename*
 function attachmentContentDisposition(fileName: string): string {
   const safeFileName = fileName.replaceAll('"', "");
   if (/^[\x20-\x7e]*$/.test(safeFileName)) {
     return `attachment; filename="${safeFileName}"`;
   }
-  // encodeURIComponent throws on lone surrogates and leaves `'()*` bare, which
-  // RFC 5987 does not allow unencoded.
+  // encodeURIComponent throws on lone surrogates and leaves '()* bare, which RFC 5987 does not allow unencoded.
   const encoded = encodeURIComponent(safeFileName.replace(/\p{Cs}/gu, "\uFFFD")).replace(
     /['()*]/g,
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -943,12 +908,7 @@ function attachmentContentDisposition(fileName: string): string {
   return `attachment; filename*=UTF-8''${encoded}`;
 }
 
-// Streams a disk file as the response body instead of buffering it in memory:
-// preview files can be large (PDFs especially), and a full-file buffer per
-// request is an easy way to balloon server memory under concurrent loads.
-// Callers must have stat'ed the file already — an unreadable file after that
-// point aborts the connection mid-stream, which clients surface as a failed
-// load (the same outcome the buffered 404 produced, minus the status code).
+// Stream instead of buffering: large previews such as PDFs would balloon server memory under concurrent load
 function streamedFileResponse(input: {
   readonly path: string;
   readonly sizeBytes: number;
@@ -1004,10 +964,6 @@ export const localImageEffectRouteLayer = HttpRouter.add(
       yield* requireAuthenticatedRequest;
     }
 
-    // Dedicated per-account Codex homes anchor their own generated-image roots;
-    // resolve them from settings when the service can be read so those images
-    // stay servable. When settings are unavailable, configured roots cannot be
-    // trusted, but auth-fresh live session homes remain eligible.
     const settingsService = yield* Effect.serviceOption(ServerSettingsService);
     const codexSettingsScope = Option.isSome(settingsService)
       ? yield* settingsService.value.getSettings.pipe(
@@ -1064,8 +1020,7 @@ export const localImageEffectRouteLayer = HttpRouter.add(
     const isDownload = url.searchParams.get("download") === "1";
     const isSvg = nodePath.extname(previewFile.path).toLowerCase() === ".svg";
     const { videoEtag } = previewFile;
-    // If-Range requires a strong match. A stale validator gets the complete
-    // current representation and no Content-Range, so it cannot be spliced in.
+    // If-Range requires a strong match; a stale validator gets the full current representation and no Content-Range.
     const ifRange = request.headers["if-range"];
     const range =
       videoEtag === undefined || ifRange === undefined || ifRange === videoEtag
@@ -1090,13 +1045,9 @@ export const localImageEffectRouteLayer = HttpRouter.add(
               ETag: videoEtag,
               "Access-Control-Expose-Headers": "ETag, Accept-Ranges, Content-Range",
             }),
-        // The PDF viewer fetches bytes from either the desktop app origin or
-        // the configured Vite dev origin. Reflect only those trusted origins:
-        // auth-token-less local servers must not expose workspace files to any
-        // random web page that can guess path/cwd query params.
+        // Reflect only trusted origins: token-less local servers must not expose workspace files to any page that can guess path/cwd params.
         ...localPreviewCorsHeaders({ config, request, url }),
-        // PDFs render in an unsandboxed same-origin iframe; never let the
-        // browser second-guess the declared content type.
+        // PDFs render in an unsandboxed same-origin iframe; never let the browser second-guess the declared content type.
         "X-Content-Type-Options": "nosniff",
         ...(isSvg ? SVG_DOCUMENT_SECURITY_HEADERS : {}),
         ...(isDownload
@@ -1282,8 +1233,6 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
       );
     }
     return yield* Effect.gen(function* () {
-      // Library writes are owner-only: a non-owner session gets read access
-      // through the RPC surface but cannot mutate the library over HTTP.
       if (mutationSession !== null && mutationSession.role !== "owner") {
         return yield* new LibraryError({
           message: "Owner authorization is required for this operation.",
@@ -1319,8 +1268,7 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
       }
       const bytes = yield* readEffectBinary(request, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
       const git = yield* GitCore;
-      // The root resolves inside the project lock so a configure-time move
-      // cannot have an upload land in the pre-move directory.
+      // The root resolves inside the project lock so a configure-time move cannot make an upload land in the pre-move directory.
       return yield* withLibraryRootLock(
         projectId,
         Effect.gen(function* () {
@@ -1382,8 +1330,7 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
       Effect.map((entry) =>
         HttpServerResponse.jsonUnsafe(entry, { status: 201, headers: corsHeaders }),
       ),
-      // Errors become responses here (not in the outer catch) so they keep
-      // the CORS headers every other branch of this handler returns.
+      // Errors become responses here, not in the outer catch, so they keep the CORS headers every other branch returns.
       Effect.catch((cause) =>
         Effect.succeed(
           HttpServerResponse.jsonUnsafe(
@@ -1504,8 +1451,6 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
                     : 500,
               },
             );
-      // Browser clients need the original error body, including authentication
-      // and provider failures. Never reflect an untrusted origin here.
       return HttpServerResponse.setHeaders(response, headers ?? {});
     }),
   ),
@@ -1528,8 +1473,7 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
     if (!url) return HttpServerResponse.text("Bad Request", { status: 400 });
 
     const config = yield* ServerConfig;
-    // Desktop image tags cannot attach Authorization headers; preserve the same
-    // startup token rule that the WebSocket route already accepts.
+    // Desktop image tags cannot attach Authorization headers; keep the startup token rule the WebSocket route already accepts.
     if (!(yield* isLocalHttpRequest(config, url))) {
       yield* requireAuthenticatedRequest;
     }
@@ -1542,9 +1486,7 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
     if (
       normalizedRelativePath.startsWith("objects/") ||
       normalizedRelativePath.startsWith(".staging/") ||
-      // Agent-authored visual HTML must never load from the app origin; clients
-      // fetch it over the authenticated socket and run it in a sandboxed frame.
-      // Case-insensitive: the attachments root may sit on a case-insensitive volume.
+      // Agent-authored visual HTML must never load from the app origin; match case-insensitively as the root may be on such a volume.
       normalizedRelativePath.toLowerCase().startsWith(`${INLINE_VISUALS_DIRECTORY}/`)
     ) {
       return HttpServerResponse.text("Not Found", { status: 404 });
@@ -1595,13 +1537,9 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
-    // Attachment access is session/token gated and attachments are mutable
-    // lifecycle resources: deletion or session revocation must take effect on
-    // the next request, including when a shared proxy is present.
+    // Attachments are mutable lifecycle resources: deletion or session revocation must take effect on the next request, even via proxy.
     const lifecycleHeaders = { "Cache-Control": "private, no-store", Pragma: "no-cache" };
 
-    // Transcript thumbnails ask for the small sidecar; an image without one
-    // (older messages, clients that never upload one) falls back to the original.
     if (
       Option.isSome(managedBlob) &&
       managedBlob.value.kind === "image" &&
@@ -1617,8 +1555,6 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
       }
     }
 
-    // Mirror local-image serving instead of using HttpServerResponse.file; the Effect
-    // route stack used by the desktop server can miss that helper's file services.
     return streamedFileResponse({
       path: filePath,
       sizeBytes: Number(fileInfo.size),
@@ -1733,8 +1669,7 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
       candidate === staticRoot ||
       candidate.startsWith(staticRoot.endsWith(path.sep) ? staticRoot : `${staticRoot}${path.sep}`);
 
-    // Resolve the root and the file for each request. A symlinked build can be
-    // replaced while the server is still running, including when assets are cached.
+    // Resolve the root and file per request: a symlinked build can be replaced while the server runs, including when assets are cached.
     const canonicalStaticRoot = yield* fileSystem
       .realPath(staticRoot)
       .pipe(Effect.orElseSucceed(() => staticRoot));
@@ -1779,8 +1714,6 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
       const respond = Effect.fn(function* (servedPath: string, encoding?: string) {
         const real = yield* resolveStaticFile(servedPath);
         if (real === null) return null;
-        // Include the representation URL so aliases with different MIME types
-        // never share cached headers even when they resolve to the same file.
         const cacheKey = isImmutableAsset ? `${canonicalStaticRoot}\0${servedPath}\0${real}` : null;
         if (cacheKey !== null) {
           const cached = getCachedImmutableStaticAsset(cacheKey);
@@ -1810,9 +1743,6 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
         return HttpServerResponse.uint8Array(data, { status: 200, contentType, headers });
       });
       const preference = negotiateStaticEncodingPreference(request.headers["accept-encoding"]);
-      // Candidates are ranked by client weight with identity (null) in its own
-      // ranked position, so a client preferring identity over a coding is not
-      // handed a sidecar it ranked lower.
       for (const candidate of preference.candidates) {
         if (candidate === null) {
           const identityResponse = yield* respond(resolvedPath);
@@ -1820,14 +1750,10 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
           continue;
         }
         const sidecarPath = `${resolvedPath}${candidate.sidecarExtension}`;
-        // Sidecars share the traversal guard with their source file: appending
-        // an extension cannot escape the root, but keep the invariant explicit.
         if (!isWithinStaticRoot(sidecarPath)) continue;
         const sidecarResponse = yield* respond(sidecarPath, candidate.encoding);
         if (sidecarResponse) return sidecarResponse;
       }
-      // Nothing acceptable was servable. With identity excluded that is a 406
-      // per RFC 9110 §12.5.3; otherwise the file itself is missing.
       if (!preference.identityAcceptable) {
         return HttpServerResponse.text("Not Acceptable", {
           status: 406,

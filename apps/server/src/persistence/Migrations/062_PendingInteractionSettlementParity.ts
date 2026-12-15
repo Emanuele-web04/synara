@@ -5,10 +5,7 @@ import { tableExists } from "./schemaHelpers.ts";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // The consolidation consumes projection_pending_approvals, so its absence is
-  // the post-state marker. Replaying the rebuild would rename a freshly created
-  // staging table over the live projection_pending_interactions table and lose
-  // every user-input interaction recorded since the consolidation.
+  // Absence of projection_pending_approvals marks the post-state; replaying would rename a fresh staging table over the live interactions table.
   if (!(yield* tableExists(sql, "projection_pending_approvals"))) {
     return;
   }

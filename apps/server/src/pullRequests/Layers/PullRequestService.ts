@@ -38,8 +38,6 @@ export const makePullRequestService = (
       PullRequestDetail["mergeCapabilities"],
       unknown
     >({ maxEntries: PULL_REQUEST_MERGE_CAPABILITIES_CACHE_MAX_ENTRIES, ttlMs: 5 * 60_000 });
-    // Keyed by repository, number, then project, so a mutation can drop one pull request (or a
-    // whole repository after a stacked merge) across every project that shows it.
     const detailCache = yield* makeKeyedSingleFlightCache<PullRequestDetail, unknown>({
       maxEntries: PULL_REQUEST_DETAIL_CACHE_MAX_ENTRIES,
       ttlMs: GITHUB_ITEM_DETAIL_CACHE_TTL_MS,

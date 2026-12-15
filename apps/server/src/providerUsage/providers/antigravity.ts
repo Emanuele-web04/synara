@@ -20,8 +20,7 @@ import type { ProviderUsageFetcher } from "../types";
 const PROVIDER = "antigravity";
 const SOURCE = "antigravity-cli";
 const MINIMUM_NATIVE_USAGE_VERSION = "1.1.11";
-// `agy usage` reads the quota without a model turn. Signed out, it says so and exits, where
-// `--print /usage` starts a Google sign-in.
+// `agy usage` reads quota without a model turn; signed out it says so and exits, whereas `--print /usage` starts a Google sign-in.
 const USAGE_COMMAND_VERSION = "1.5.22";
 const VERSION_PROBE_TIMEOUT_MS = 3_000;
 const SIGN_IN_PROMPT = "Authentication required. Please visit the URL to log in";
@@ -45,15 +44,12 @@ function readLimit(value: unknown, groupName: string): ServerProviderUsageLimit 
     window: label,
     usedPercent: Math.min(100, Math.max(0, (1 - fraction) * 100)),
     ...(resetsAt ? { resetsAt } : {}),
-    // The usage panel normalizes standard durations to bare labels, so retain the names of other pools.
     ...(primary && (rawWindow === "5h" || rawWindow === "weekly")
       ? { windowDurationMins: WINDOW_MINUTES[rawWindow] }
       : {}),
   };
 }
 
-// Only accept the CLI-owned command result. A model response is never a quota report; only
-// print mode can run one, and `agy usage` reports no turn count.
 function readLimits(stdout: string, printMode: boolean): ServerProviderUsageLimit[] | undefined {
   const report = asRecord(JSON.parse(stdout));
   const command = asRecord(report?.command);
@@ -81,7 +77,6 @@ function readLimits(stdout: string, printMode: boolean): ServerProviderUsageLimi
 
 export const antigravityUsageFetcher: ProviderUsageFetcher = {
   provider: PROVIDER,
-  // The native login can change without the profile launch context changing.
   retainSnapshot: false,
   async fetch(ctx) {
     const unavailable = () =>

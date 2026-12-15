@@ -331,9 +331,7 @@ function writeFileIfChanged(filePath: string, content: string, mode: number): vo
   }
   try {
     fs.chmodSync(filePath, mode);
-  } catch {
-    // Best effort.
-  }
+  } catch {}
 }
 
 function readProviderProfileManifest(rootDir: string): string[] {
@@ -433,8 +431,6 @@ fi
 
 function ensureManagedZshWrappers(zshDir: string): void {
   ensurePrivateDirectorySync(zshDir);
-  // Only the interactive startup stages still need Synara's wrapper directory.
-  // Carry any change made by user code forward, and let zsh use it after .zshrc.
   const continueToManagedRc = `if [[ -o interactive && -o rcs ]]; then
   if [[ -v ZDOTDIR ]]; then
     _synara_user_zdotdir="$ZDOTDIR"

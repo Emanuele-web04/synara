@@ -44,9 +44,7 @@ export default Effect.gen(function* () {
       parseJson(row.modelSelectionJson),
       parseJson(row.providerOptionsJson),
     );
-    // No settings snapshot is available inside a SQL migration. Fail closed
-    // rather than let a legacy home/env/server override fall back to the
-    // provider's default account after provider_options_json is removed.
+    // No settings snapshot exists inside a SQL migration; fail closed so legacy overrides do not fall back to the default account.
     yield* sql`
       UPDATE automation_definitions
       SET enabled = 0,

@@ -1,9 +1,3 @@
-// Build a ZIP archive that exports a single Synara thread so a user
-// can download the conversation as a portable, compressed package —
-// mirroring the `/export` affordance of agent CLIs.
-// The export-eligibility guard lives in @synara/shared/threadExport so the
-// web composer and the HTTP route share one predicate.
-
 import zlib from "node:zlib";
 
 import type { OrchestrationMessage, OrchestrationThread } from "@synara/contracts";
@@ -33,9 +27,7 @@ interface DeflatedEntryData {
   readonly uncompressedSize: number;
 }
 
-// Streams entry chunks through a raw deflater while keeping a running CRC-32,
-// so only the compressed bytes are retained (needed up front: the ZIP local
-// header stores the compressed size and CRC before the payload).
+// The ZIP local header stores compressed size and CRC before the payload, so deflate fully while tracking CRC-32.
 async function deflateEntryChunks(chunks: Iterable<string>): Promise<DeflatedEntryData> {
   const deflater = zlib.createDeflateRaw();
   const compressedChunks: Buffer[] = [];
@@ -66,10 +58,7 @@ interface ZipEntryRecord {
   readonly centralRecord: (offset: number) => Buffer;
 }
 
-// Zeroed DOS time/date (1980-01-01 00:00) keeps exports deterministic without
-// adding date conversion code to the archive writer. Entries are always
-// deflated: text transcripts compress well, and tiny entries stay valid ZIP
-// even when deflate adds a few bytes.
+// Zeroed DOS time keeps exports deterministic; entries are always deflated, since text compresses well.
 async function buildZipEntry(entry: ThreadArchiveEntry): Promise<ZipEntryRecord> {
   const nameBuffer = Buffer.from(entry.name, "utf8");
   const { compressed, crc, uncompressedSize } = await deflateEntryChunks(entry.chunks);
@@ -122,7 +111,6 @@ const MESSAGE_ROLE_HEADING: Record<string, string> = {
   system: "System",
 };
 
-// One chunk for the header, then one chunk per message; nothing accumulates.
 function* transcriptMarkdownChunks(thread: OrchestrationThread): Generator<string> {
   yield `# ${thread.title}\n\n> Exported from Synara.\n`;
   for (const message of thread.messages) {
@@ -137,9 +125,6 @@ function exportMessageProjection(message: OrchestrationMessage): Record<string, 
     role: message.role,
     text: message.text,
     source: message.source,
-    // Attachment/skill/mention references are part of the user's input for a
-    // turn; keep them in the structured export (metadata only — the archive
-    // does not bundle the referenced files).
     ...(message.attachments?.length ? { attachments: message.attachments } : {}),
     ...(message.skills?.length ? { skills: message.skills } : {}),
     ...(message.mentions?.length ? { mentions: message.mentions } : {}),
@@ -148,9 +133,6 @@ function exportMessageProjection(message: OrchestrationMessage): Record<string, 
   };
 }
 
-// Emits the thread metadata object once, then appends the messages array one
-// serialized message at a time so the full JSON document never exists as a
-// single string.
 function* threadJsonChunks(thread: OrchestrationThread): Generator<string> {
   const metadata = JSON.stringify(
     {

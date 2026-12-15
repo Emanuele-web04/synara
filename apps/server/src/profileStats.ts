@@ -1,9 +1,3 @@
-// Compute Profile-page stats from Synara's local projection DB only.
-// The share card never reads provider archives or cloud services for metrics.
-// Stats are lifetime numbers: deleting a thread purges its rows but snapshots
-// the aggregates into profile_stats_deleted_* first (profileStatsArchive.ts),
-// and every query here merges live projections with those archived aggregates.
-
 import nodePath from "node:path";
 
 import {
@@ -224,8 +218,7 @@ function extractTextSkillNames(text: string | null): string[] {
     const leadingBoundary = match[1] ?? "";
     const prefix = match[2] ?? "";
     const rawName = match[3] ?? "";
-    // Serialized prompt blocks end with XML-style tags like </pasted_text>.
-    // Those slashes are structural delimiters, not user-invoked slash skills.
+    // Serialized prompt blocks end with XML-style tags like </pasted_text>; those slashes are delimiters, not slash skills.
     if (leadingBoundary === "<" && prefix === "/") {
       continue;
     }
@@ -239,8 +232,6 @@ function extractTextSkillNames(text: string | null): string[] {
       : rawName;
     const name = normalizeUsageName(normalizedRawName);
     if (name) {
-      // `$...` also appears in shell snippets and prices. Keep the legacy
-      // text backfill, but avoid the most common non-skill dollar tokens.
       if (prefix === "$" && !hasExplicitSkillPrefix && isObviousNonSkillDollarToken(name)) {
         continue;
       }
@@ -250,9 +241,6 @@ function extractTextSkillNames(text: string | null): string[] {
   return names;
 }
 
-// Builds profile skill rows from every stored Synara user message, plus the
-// pre-aggregated counts snapshotted from purged threads. Structured references
-// stay authoritative, while text tokens backfill older or partial rows.
 export function aggregateProfileSkillUsageRows(
   rows: ReadonlyArray<SkillUsageMessageRow>,
   archivedRows: ReadonlyArray<ArchivedSkillUsageRow> = [],
@@ -305,8 +293,6 @@ export function aggregateProfileSkillUsageRows(
     }
 
     for (const usage of messageSkillCounts.values()) {
-      // Selected skills can appear both as structured refs and visible text.
-      // Count repeated user tokens, but do not double-count the structured echo.
       const increment = Math.max(usage.structuredCount, usage.textCount);
       if (increment <= 0) {
         continue;
@@ -497,8 +483,6 @@ function computeStreaks(
     previous = day;
   }
 
-  // Keep the streak alive through the current local day: if yesterday was active
-  // but today is still empty, the user still has today to extend it.
   let anchor: string | null = set.has(todayKey)
     ? todayKey
     : set.has(addDaysIso(todayKey, -1))
@@ -573,12 +557,6 @@ function buildMostWorkedProject(row: MostWorkedProjectRow | undefined): MostWork
   };
 }
 
-// Maps every turn to the provider/model selected when it was started: turn-start
-// events carry the pending messageId, which projection_turns links back to the
-// turn_id that token activities reference. Shared by the live token stats query
-// and the delete-time archive snapshot so both attribute token deltas the same
-// way. Pass `scope` to restrict the CTE to one thread (archive path) or to a set
-// of threads (recap path).
 export function turnModelSelectionCte(sql: SqlClient.SqlClient, scope?: TokenStatsThreadScope) {
   const turnThreadMatch =
     scope && "threadId" in scope
@@ -615,14 +593,6 @@ export function turnModelSelectionCte(sql: SqlClient.SqlClient, scope?: TokenSta
   `;
 }
 
-/**
- * The prompts the user sent (native messages that no automation or agent
- * dispatched) plus the archived prompts of purged threads, as
- * `(thread_id, project_id, created_at)` rows, optionally limited to a range.
- * The thread join (no deleted_at filter) keeps archived and not-yet-purged rows
- * counting while excluding orphan message rows of purged threads, which are
- * already counted from the archive tables.
- */
 export function userPromptEventsQuery(
   sql: SqlClient.SqlClient,
   range?: { readonly from: string; readonly to: string },
@@ -648,37 +618,8 @@ export function userPromptEventsQuery(
   `;
 }
 
-// Positive per-step token deltas for every provider and dispatch origin.
-// Defines `turn_model`, the Claude CTEs, and `token_delta_rows(thread_id, turn_id, created_at,
-// provider, instanceId, model, dispatch_origin, tokens, cache_tokens, output_tokens,
-// cache_write_tokens)`, where cache_tokens is the part of tokens read from the
-// prompt cache, when known, and output_tokens / cache_write_tokens are the output
-// and cache-write parts when the provider reports session totals (else NULL), with
-// split_cache_tokens the cache reads that go with that split;
-// callers pick origins and bucket `created_at` themselves. Deltas always need a
-// thread's full ordered history, so filter token_delta_rows by time, never the
-// scope: the first row inside a time window would otherwise count its whole
-// cumulative total.
-//
-// Claude uses versioned turn results (including subagents once), with retained
-// main-loop results as a partial historical fallback; see claudeTokenStats.ts.
-// Other providers' token usage comes straight from Synara's own DB (no external
-// ~/.codex/~/.claude archives, so it is provider-agnostic AND per-instance). Each
-// `context-window.updated` activity carries a running token counter; the
-// positive delta is the tokens processed in that step. Deltas are attributed to
-// the provider/model selected for the turn that processed them (activity turn_id
-// → turn's pending message → turn-start modelSelection); the thread's current
-// selection is only a fallback for legacy rows, so switching models mid-thread
-// keeps history accurate.
-// Counters are per provider: each provider's runtime keeps its own running
-// total, so deltas are taken within (thread, emitting provider). A thread that
-// goes Codex → OpenCode → Codex must not subtract OpenCode's counter from
-// Codex's. Native usage session ids separate independent counters; resuming
-// the same id preserves its baseline. Legacy rows without an id keep their
-// existing provider-wide series.
-// Counter scale: totalProcessedTokens is the preferred cumulative counter.
-// Some provider/model groups only emit usedTokens; keep those as separate
-// fallback series so a mixed-provider thread does not drop their tokens.
+// Filter token_delta_rows by time, never the scope: the first row in a window would count its whole cumulative total.
+// Counters are per provider, so Codex to OpenCode to Codex must not subtract OpenCode's counter.
 export function tokenDeltaCtes(sql: SqlClient.SqlClient, scope?: TokenStatsThreadScope) {
   const deltaOrder = sql.literal(`
     ORDER BY
@@ -1117,9 +1058,7 @@ const makeProfileStatsQuery = Effect.gen(function* () {
     return /\bno such column\b/iu.test(profileStatsErrorMessage(error));
   }
 
-  // Imported legacy databases can briefly miss columns added after their original
-  // lineage. Only that compatibility case degrades; real SQL failures should reach
-  // the UI retry path instead of producing believable zero-stats.
+  // Imported legacy databases can miss columns; only that case degrades, real SQL failures must reach the UI retry path.
   const legacyCompatibleQuery = <T>(
     operation: string,
     query: Effect.Effect<ReadonlyArray<T>, unknown>,
@@ -1132,12 +1071,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
         }).pipe(Effect.as([] as ReadonlyArray<T>)),
       ),
     );
-
-  // Profile history counts all work ever done. Active and archived thread rows
-  // feed these queries directly; explicit deletes purge the thread's rows AFTER
-  // snapshotting the aggregates that matter into the profile_stats_deleted_*
-  // tables (see profileStatsArchive.ts), so every query below merges current
-  // projections with those deleted-thread aggregates.
 
   const queryPromptActivity = (tz: string) =>
     legacyCompatibleQuery(
@@ -1154,7 +1087,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
       `,
     );
 
-  // Token history per local day for user-dispatched work; see tokenDeltaCtes.
   const queryTokenActivity = (tz: string) =>
     legacyCompatibleQuery(
       "profileStats.tokenActivity",
@@ -1530,8 +1462,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
       });
 
       const providerTurnCounts = new Map<ProviderKind, number>();
-      // Turn-based ranking: the token-based one lives on ProfileTokenStats so the
-      // heavy token query runs once, and clients prefer it when available.
       for (const row of providerModelRows) {
         const provider = normalizeProviderKind(row.provider, row.model);
         if (provider === "unknown") {
@@ -1564,7 +1494,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
       const totalReasonedSelections = reasoningRows.reduce((sum, row) => sum + num(row.count), 0);
       const topReasoningRow = reasoningRows[0];
       const topReasoning = topReasoningRow?.reasoning ?? null;
-      // Denominator excludes null reasoning values; those turns had no reasoning option set.
       const topReasoningPercent =
         topReasoningRow && totalReasonedSelections > 0
           ? percent1(num(topReasoningRow.count), totalReasonedSelections)
@@ -1636,9 +1565,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
         .map(([provider]) => provider);
       const available = lifetime > 0;
 
-      // Providers the user actually ran turns with but whose adapters never emit
-      // token telemetry — they cannot participate in token-based rankings, and the
-      // UI uses this list to say so instead of silently under-reporting them.
       const providersWithTurns = new Set<ProviderKind>();
       for (const row of turnInsightRows) {
         const provider = normalizeProviderKind(row.provider, row.model);
@@ -1650,8 +1576,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
         .filter((provider) => !tokensByProvider.has(provider))
         .toSorted();
 
-      // "Most used provider" by tokens processed: one heavy turn is more work than
-      // many tiny ones. Percent is the share among providers with token telemetry.
       const totalProviderTokens = [...tokensByProvider.values()].reduce(
         (sum, tokens) => sum + tokens,
         0,
@@ -1662,9 +1586,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
           ? percent1(tokensByProvider.get(topProvider) ?? 0, totalProviderTokens)
           : null;
 
-      // Token-based model mix, same shape/cap as the turn-based providerModels.
-      // Percent is the share of ALL counted tokens (lifetime), unknowns included,
-      // so the list always sums to ~100%.
       const models = [...tokensByProviderModel.values()]
         .filter((row) => row.tokens > 0)
         .toSorted(

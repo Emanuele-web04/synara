@@ -58,10 +58,7 @@ export default Effect.gen(function* () {
         migratedSnapshot = makeUnresolvedAutomationPermissionSnapshot(snapshot, row.createdAt);
       }
     } else {
-      // Unsafe and malformed rows become a valid redacted tombstone. Keeping
-      // the opaque payload here would preserve both secrets and a repository
-      // decode failure; keeping the default model selection would falsely
-      // attribute historical work to the provider's default account.
+      // Unsafe or malformed rows become a redacted tombstone; keeping the payload would preserve secrets and a decode failure.
       migratedSnapshot = makeUnresolvedAutomationPermissionSnapshot(snapshot, row.createdAt);
     }
     yield* sql`

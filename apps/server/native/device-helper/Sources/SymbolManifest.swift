@@ -1,54 +1,21 @@
-// The single source of truth for every private symbol the helper resolves at
-// runtime.
-//
-// Nothing here is linked at build time: classes come from `NSClassFromString`,
-// protocols from `NSProtocolFromString`, and the Indigo HID entry points from
-// `dlsym`. That makes the helper relocatable across Xcode installs, but it also
-// means a symbol Apple renamed fails at the point of use, deep inside a capture
-// or an input event, with no indication of which name went missing.
-//
-// Collecting the strings here instead lets `--probe` walk the table and name the
-// exact symbol and the Xcode build it is missing from, so a broken capability
-// reports "AXPTranslator missing on Xcode 26.4" rather than a dead pane.
-//
-// When adding a runtime lookup anywhere in the helper, add it here too and use
-// the constant. The probe is only as honest as this table is complete.
-
 import Foundation
 
-/// The helper capability a symbol belongs to. A missing symbol degrades exactly
-/// one capability; the rest keep working.
 enum HelperCapability: String, CaseIterable {
-  /// Reading the device framebuffer (CoreSimulator display + IOSurface).
   case framebuffer
-  /// Injecting touch, key and button events (SimulatorKit Indigo HID).
   case hid
-  /// Reading the accessibility tree (AXPTranslator).
   case accessibility
-  /// Hardware H.264 encoding (VideoToolbox).
   case encoder
 }
 
-/// How a symbol is resolved, which determines how the probe checks for it.
 enum SymbolKind {
-  /// An Objective-C class, via `NSClassFromString`.
   case objcClass
-  /// An Objective-C protocol, via `NSProtocolFromString`.
   case objcProtocol
-  /// A C function in SimulatorKit, via `dlsym`.
   case simulatorKitFunction
-  /// A C function already loaded in this process (libxpc), via
-  /// `dlsym(RTLD_DEFAULT)`.
   case processFunction
-  /// A selector that must exist on a resolved class.
   case selector(onClass: String)
-  /// A selector declared by a protocol. The concrete display classes are
-  /// ROCK proxies generated per boot, so there is no class to check it on;
-  /// the protocol's own method list is the stable thing to verify.
   case protocolSelector(onProtocol: String)
 }
 
-/// The HID path a symbol belongs to; see `DTUHIDTransport.h`.
 enum HIDTransportKind {
   case indigo
   case dtuhid
@@ -58,20 +25,11 @@ struct RuntimeSymbol {
   let name: String
   let kind: SymbolKind
   let capability: HelperCapability
-  /// Why the helper needs it, surfaced in diagnostics.
   let purpose: String
-  /// Set for a HID symbol only one transport uses. A toolchain needs the
-  /// symbols of the transport it selects, not both: Xcode 27 still ships the
-  /// Indigo builders, and passing a probe on them is how input looked healthy
-  /// while every event was dropped.
+  /// Xcode 27 still ships the Indigo builders; passing a probe on them is how input looked healthy while every event was dropped.
   var transport: HIDTransportKind? = nil
 }
 
-/// Every runtime-resolved symbol, grouped by the capability it supports.
-///
-/// Selectors are deliberately sparse: only the ones whose absence is silent and
-/// fatal are listed. A selector the helper already guards with
-/// `respondsToSelector:` degrades on its own and does not need to fail a probe.
 enum SymbolManifest {
   static let all: [RuntimeSymbol] = [
     RuntimeSymbol(
@@ -145,18 +103,14 @@ enum SymbolManifest {
   }
 }
 
-/// The name of a symbol the probe could not resolve.
 struct MissingSymbol {
   let name: String
   let purpose: String
 }
 
-/// The outcome of probing one capability.
 struct CapabilityReport {
   let capability: HelperCapability
   let missing: [MissingSymbol]
-  /// Set when the capability failed for a reason other than a missing symbol
-  /// (a framework that would not load, a session that would not start).
   let failure: String?
 
   var ok: Bool { missing.isEmpty && failure == nil }
@@ -165,8 +119,6 @@ struct CapabilityReport {
     if ok { return "ok" }
     var payload: [String: Any] = [:]
     if let first = missing.first {
-      // `missingSymbol` names one symbol so a caller can render a short
-      // sentence; `missingSymbols` carries the rest for diagnostics.
       payload["missingSymbol"] = first.name
       payload["purpose"] = first.purpose
     }

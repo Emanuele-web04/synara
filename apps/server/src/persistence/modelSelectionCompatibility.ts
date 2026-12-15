@@ -48,11 +48,9 @@ function readTrimmedString(record: Record<string, unknown>, key: string): string
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-// Imported instance ids may be runtime names rather than Synara provider literals.
 function inferProviderFromLabel(label: string): ModelProviderKind | undefined {
   const lowerLabel = label.toLowerCase();
-  // OMP must win over the `pi` token check: "Oh My Pi" and "OMP" labels would
-  // otherwise attribute to Pi.
+  // OMP must win over the `pi` token check, or "Oh My Pi" labels attribute to Pi.
   if (
     /(^|[^a-z0-9])omp([^a-z0-9]|$)/u.test(lowerLabel) ||
     lowerLabel.includes("oh-my-pi") ||
@@ -94,8 +92,7 @@ function inferProviderFromLabel(label: string): ModelProviderKind | undefined {
   if (lowerLabel.includes("droid") || lowerLabel.includes("factory")) {
     return "droid";
   }
-  // Word-boundary match only: a bare substring would also catch unrelated
-  // labels like "speech recognition".
+  // Word-boundary match only: a bare substring would also catch labels like "speech recognition".
   if (/(^|[^a-z0-9])cognition([^a-z0-9]|$)/u.test(lowerLabel)) {
     return "devin";
   }
@@ -137,8 +134,6 @@ function inferLegacyModelProvider(provider: unknown, model: string): ModelProvid
 
 function inferSpecificModelProvider(model: string): ModelProviderKind | undefined {
   const lowerModel = model.toLowerCase();
-  // Shared Claude/Gemini/OpenAI slugs remain ambiguous without an instance label;
-  // only Factory-exclusive built-ins are safe to attribute to Droid.
   if (DROID_ONLY_MODEL_SLUGS.has(lowerModel)) {
     return "droid";
   }
@@ -165,8 +160,7 @@ function readLegacyProviderOptions(
   if (!isRecord(options)) {
     return options;
   }
-  // Selections migrated from a renamed provider (e.g. kilo → opencode) keep
-  // their options scoped under the original provider key.
+  // Selections migrated from a renamed provider (kilo to opencode) keep their options under the original provider key.
   const providerScopedOptions =
     options[provider] ?? (legacyProvider === undefined ? undefined : options[legacyProvider]);
   return providerScopedOptions === undefined ? options : providerScopedOptions;

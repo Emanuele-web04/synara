@@ -1,9 +1,6 @@
 import type { HubWorkState } from "@synara/contracts";
 
-/**
- * After the target mate's tasks finish, its Hub wakes it once to roll them up. Waiting this long
- * after the last activity lets that wake start before the delegation is reported.
- */
+/** After the target's tasks finish its Hub wakes it once to roll them up; this wait lets that wake start before reporting. */
 export const DELEGATION_SETTLE_GRACE_MS = 60_000;
 
 export interface SettleTurn {
@@ -25,7 +22,6 @@ export interface SettleItem {
 export interface SettleOnward {
   readonly fromTurnId: string | null;
   readonly reportMessageId: string | null;
-  /** When it was reported back, or stopped by the user (then without a report message). */
   readonly reportedAt: string | null;
 }
 
@@ -37,7 +33,6 @@ export interface SettleResult {
   readonly lastAssistantMessageId: string | null;
 }
 
-/** Hub work states of a task that is still running (or about to). */
 export const ACTIVE_ITEM_STATES: ReadonlySet<HubWorkState> = new Set([
   "queued",
   "starting",
@@ -52,11 +47,6 @@ export function evaluateDelegationSettlement(input: {
   readonly turns: readonly SettleTurn[];
   readonly attributableMessageIds: ReadonlySet<string>;
   readonly items: readonly SettleItem[];
-  /**
-   * Delegations the target handed on from its thread. Work handed on during the delegation is
-   * part of it: the delegation stays open until each such hand-off is reported back and the
-   * turn its report wakes has answered, so the asker hears the end of the chain, not its middle.
-   */
   readonly onward?: readonly SettleOnward[];
   readonly sessionActiveTurnId: string | null;
   readonly nowMs: number;
@@ -80,8 +70,6 @@ export function evaluateDelegationSettlement(input: {
   let delegated = input.turns.filter(belongs);
   let turnIdSet = new Set(delegated.flatMap((turn) => (turn.turnId ? [turn.turnId] : [])));
   let onward: readonly SettleOnward[] = [];
-  // A hand-off's report wakes the target in a turn of its own, which may hand work on again:
-  // follow the reports until no new turn joins.
   for (;;) {
     onward = (input.onward ?? []).filter(
       (child) => child.fromTurnId !== null && turnIdSet.has(child.fromTurnId),
@@ -105,9 +93,6 @@ export function evaluateDelegationSettlement(input: {
         turn.turnId === input.sessionActiveTurnId &&
         (turn.state === "running" || turn.state === "pending"),
     );
-  // Still owed: not reported yet, or reported while the turn its report wakes has not shown up
-  // (a report queued behind another running turn keeps holding until that turn finishes; once
-  // idle, a report that never wakes anyone stops holding the delegation after the grace window).
   const onwardOpen = onward.some(
     (child) =>
       child.reportedAt === null ||
@@ -136,9 +121,6 @@ export function evaluateDelegationSettlement(input: {
   }
   if (items.length > 0) {
     const lastItemUpdatedAt = Math.max(...items.map((item) => time(item.updatedAt)));
-    // Once a Hub wake turn has already rolled up the finished tasks, settle without waiting
-    // out the full 60s grace window. Only the Hub's own wakes roll tasks up; a turn woken by an
-    // onward report is not one.
     const rolledUpAfterTasks = delegated.some(
       (turn) =>
         turn.pendingMessageId !== null &&
@@ -161,7 +143,6 @@ export function evaluateDelegationSettlement(input: {
     .filter((turn) => turn.pendingMessageId !== null && reportIds.has(turn.pendingMessageId))
     .toSorted((left, right) => time(left.requestedAt) - time(right.requestedAt))
     .at(-1);
-  // A failed report wake fails the delegation unless a later turn of it went on and completed.
   const onwardWakeFailed =
     latestOnwardWake !== undefined &&
     (latestOnwardWake.state === "error" || latestOnwardWake.state === "interrupted") &&

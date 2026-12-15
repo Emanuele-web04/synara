@@ -14,7 +14,6 @@ export const DESIGN_TREE_DEFAULT_DEPTH = 6;
 export const DESIGN_TREE_MAX_DEPTH = 20;
 export const DESIGN_TREE_MAX_LINES = 400;
 
-/** One line of design text: whitespace collapsed, quoted and escaped, never a line break. */
 const preview = (text: string, length = PREVIEW_CHARS) => {
   const flat = text.replace(/\s+/g, " ").trim();
   return JSON.stringify(flat.length > length ? `${flat.slice(0, length - 1)}…` : flat);
@@ -55,7 +54,6 @@ export type DesignLayerTreePlan = {
   parentId: string | null;
   depth: number;
   lines: TreeLine[];
-  /** Layers below the start that the line limit left out. */
   omitted: number;
   elementIds: string[];
 };
@@ -91,7 +89,6 @@ export function planDesignLayerTree(
       lines.push({ kind: "text", level, node });
       return;
     }
-    // An inline SVG is one layer, as on the canvas; reading it by layerId lists its inside.
     if (node.tag === "svg" && id !== rootLayerId) {
       lines.push({
         kind: "element",
@@ -142,11 +139,6 @@ export function planDesignLayerTree(
 const sizeText = (size: Size | undefined) =>
   size ? `${Math.round(size.width)}×${Math.round(size.height)}` : "?";
 
-/**
- * The compact tree: tag, layer name, layer ID, measured size (`?` when no window measured
- * it), a short text preview with the text layer ID that set_text targets, and a child count
- * where the depth limit stopped. Text and names are quoted design content.
- */
 export function formatDesignLayerTree(
   plan: DesignLayerTreePlan,
   sizes: ReadonlyMap<string, Size> | null,
@@ -231,10 +223,6 @@ export type DesignLayerMatch = {
   path: string;
 };
 
-/**
- * Element layers whose tag, layer name (`data-name`) and directly held text match every
- * given criterion, in document order. `scope` limits the search to one frame or subtree.
- */
 export function findDesignLayers(
   frames: readonly Pick<DesignFrame, "id" | "layers">[],
   query: DesignLayerQuery,
@@ -297,8 +285,6 @@ export function findDesignLayers(
             path: pathOf(node.id),
           });
       }
-      // An inline SVG and a rich text block are one layer each: their inside is found through
-      // them, not on its own.
       const leaf =
         (node.tag === "svg" || designTextBlockKind(nodes, id) === "rich") &&
         node.id !== options.layerId;

@@ -48,8 +48,7 @@ async function ensurePrivateDirectory(directoryPath: string): Promise<void> {
       throw new Error(`Atomic write parent is not a real directory: ${missingDirectory}`);
     }
     if (created && supportsPosixPermissions()) {
-      // This exact entry was atomically created by this call, so repairing the
-      // umask-filtered mode cannot follow a pre-existing final symlink.
+      // This entry was atomically created by this call, so repairing the umask-filtered mode cannot follow a pre-existing symlink.
       await fs.chmod(missingDirectory, PRIVATE_DIRECTORY_MODE);
     } else if (supportsPosixPermissions() && (stat.mode & 0o022) !== 0) {
       throw new Error(`Atomic write parent directory is group/other writable: ${missingDirectory}`);
@@ -141,7 +140,6 @@ export const writeFileStringAtomically = (input: {
   readonly filePath: string;
   readonly contents: string | Uint8Array;
   readonly mode?: number;
-  /** Revalidate mutation authority after preparing the file, immediately before publication. */
   readonly beforeCommit?: () => Promise<void>;
 }) => {
   const directoryPath = path.dirname(input.filePath);
@@ -155,15 +153,6 @@ export const writeFileStringAtomically = (input: {
   });
 };
 
-/**
- * Like {@link writeFileStringAtomically}, but only ever CREATES the file: the
- * fully written temp file is hard-linked into place, which fails when the
- * path already exists instead of replacing it. Resolves `true` when this call
- * created the file and `false` when another writer got there first — the
- * caller must then read the winner's contents. Because the link happens after
- * the temp file is complete, a concurrent reader never observes a partial
- * file either way.
- */
 export const createFileStringExclusively = (input: {
   readonly filePath: string;
   readonly contents: string | Uint8Array;

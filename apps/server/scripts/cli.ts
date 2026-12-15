@@ -20,8 +20,6 @@ class CliError extends Data.TaggedError("CliError")<{
   readonly cause?: unknown;
 }> {}
 
-// Some desktop builds do not expose workspace metadata in the root package.json.
-// Publish prep only needs the catalog map when it exists.
 function resolveRootWorkspaceCatalog(): Record<string, unknown> {
   const rootWorkspaces =
     typeof rootPackageJson === "object" &&
@@ -138,10 +136,7 @@ const buildCmd = Command.make(
         })`bun tsdown`,
       );
 
-      // The device backend compiles this helper against the user's installed
-      // Xcode on first attach. tsdown bundles JavaScript only, and desktop/CLI
-      // packaging stage only `dist`, so leaving the sources under `native`
-      // makes the feature work in development but fail in every packaged app.
+      // tsdown bundles JavaScript only and packaging stages only `dist`; sources left under `native` work in dev but fail in every packaged app.
       const deviceHelperSource = path.join(serverDir, "native/device-helper");
       const deviceHelperTarget = path.join(serverDir, "dist/device-helper");
       yield* fs.copy(deviceHelperSource, deviceHelperTarget);

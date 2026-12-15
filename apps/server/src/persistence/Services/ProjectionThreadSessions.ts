@@ -21,9 +21,7 @@ export const ProjectionThreadSession = Schema.Struct({
   activeTurnId: Schema.NullOr(TurnId),
   lastError: Schema.NullOr(Schema.String),
   lastActivityAt: Schema.NullOr(IsoDateTime),
-  /** Durable last-PROGRESS timestamp: only work-producing events (agent
-   * output, tool lifecycle, turn boundaries) — a steer/nudge echo does not
-   * count, so the recovery ladder can't be cleared by its own nudge. */
+  /** A steer or nudge echo must not count as progress, so the recovery ladder cannot be cleared by its own nudge. */
   lastProgressAt: Schema.NullOr(IsoDateTime),
   updatedAt: IsoDateTime,
 });
@@ -43,8 +41,6 @@ export type DeleteProjectionThreadSessionInput = typeof DeleteProjectionThreadSe
 export const TouchLastActivityInput = Schema.Struct({
   threadId: ThreadId,
   activityAt: IsoDateTime,
-  /** When true the event produced real work and `lastProgressAt` advances
-   * alongside `lastActivityAt`. */
   isProgress: Schema.optional(Schema.Boolean),
 });
 export type TouchLastActivityInput = typeof TouchLastActivityInput.Type;
@@ -66,8 +62,6 @@ export type MarkToolFinishedInput = typeof MarkToolFinishedInput.Type;
 
 export const ClearActiveToolsInput = Schema.Struct({
   threadId: ThreadId,
-  /** When set, only rows for OTHER turns are removed (a new turn starting
-   * clears stragglers from the previous one). Omit to drop every row. */
   exceptTurnId: Schema.optional(Schema.NullOr(TurnId)),
 });
 export type ClearActiveToolsInput = typeof ClearActiveToolsInput.Type;
@@ -95,18 +89,10 @@ export interface ProjectionThreadSessionRepositoryShape {
     input: DeleteProjectionThreadSessionInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Advance `lastActivityAt` monotonically — never regresses the stored
-   * timestamp, so callers may pass event time unconditionally.
-   */
   readonly touchLastActivity: (
     input: TouchLastActivityInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Record a tool call starting (idempotent per thread+item — safe across
-   * the startup open-turn replay).
-   */
   readonly markToolStarted: (
     input: MarkToolStartedInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
@@ -115,10 +101,6 @@ export interface ProjectionThreadSessionRepositoryShape {
     input: MarkToolFinishedInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Clear in-flight tool rows — all of a thread's, or all but one turn's
-   * (when a new turn starts).
-   */
   readonly clearActiveTools: (
     input: ClearActiveToolsInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;

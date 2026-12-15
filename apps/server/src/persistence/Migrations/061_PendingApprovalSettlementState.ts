@@ -5,8 +5,7 @@ import { columnExists, tableExists } from "./schemaHelpers.ts";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // Migration 62 retires this table; on a replay of the 54.. range the settled
-  // state already lives on projection_pending_interactions.
+  // Migration 62 retires this table; on a replay the settled state already lives on projection_pending_interactions.
   if (!(yield* tableExists(sql, "projection_pending_approvals"))) {
     return;
   }
@@ -22,8 +21,6 @@ export default Effect.gen(function* () {
       ADD COLUMN response_requested_at TEXT
     `;
   }
-  // Naturally re-runnable: the rename is a one-way status projection and no row
-  // is left in the 'resolved' state once it has been applied.
   yield* sql`
     UPDATE projection_pending_approvals
     SET status = 'confirmed'

@@ -15,29 +15,16 @@ export const MATES_UNAVAILABLE_MESSAGE = "Mates aren't available on this host.";
 export const MATES_SUBSCRIPTION_REQUIRED_MESSAGE =
   "Mates require an active Synara Alto (Pro) subscription.";
 
-/** Mates run on Hubs, so they need both their own gate and the Hubs gate. */
 export const isServerMatesEnabled = (): boolean =>
   isServerBetaFeatureEnabled(MATES_BETA_FEATURE) && isServerGroupsEnabled();
 
-/**
- * The flavors where Mates and chat recaps are free. Everything else, "unknown" included, requires
- * Alto: a host opts out only by naming one of these (the dev runner and the scenario harness use
- * the Dev flavor), never by leaving the flavor unset.
- */
+/** A host opts out of Alto only by naming one of these flavors; an unset or unknown flavor requires Alto. */
 const ALTO_FREE_FLAVORS: ReadonlySet<string> = new Set(["canary", "development"]);
 
-/** Whether this host enforces Synara Alto (Pro) server-side; fails closed for unknown hosts. */
 export const requiresServerAlto = (): boolean => !ALTO_FREE_FLAVORS.has(SERVER_DESKTOP_FLAVOR);
 
-/** How long a check waits for a billing read already in flight before answering. */
 const ALTO_SETTLE_TIMEOUT_MS = 10_000;
 
-/**
- * Whether this host holds Alto right now, as the shared Pro monitor decides. Waits (bounded) for
- * a billing read already in flight, so a status the app just read (a checkout, a cancellation)
- * reaches the very next request; never starts a read itself, so a check costs the Account API
- * nothing. With no monitor registered (a test layer, a CLI command) the answer is no.
- */
 export async function checkServerAltoDecision(): Promise<AltoDecision> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const settled = await Promise.race([
@@ -56,7 +43,6 @@ export async function checkServerAltoAccess(): Promise<boolean> {
   return (await checkServerAltoDecision()) === "pro";
 }
 
-// Only a verified absence of a plan should invite the user to buy one.
 export function altoRefusal(
   requiredMessage: string,
   reason: AltoDecision = currentProEntitlement().reason,
@@ -76,11 +62,6 @@ export function altoRefusal(
   }
 }
 
-/**
- * Calls `listener` whenever the shared Pro decision changes and is locked: sign-out, a billing
- * read that finds no subscription, or a confirmation past its paid period and grace. Open Mates
- * and chat recap streams use it to end. Returns the unsubscribe.
- */
 export function onServerAltoAccessRevoked(listener: () => void): () => void {
   return onProEntitlementChange(() => {
     if (!currentProEntitlement().pro) listener();

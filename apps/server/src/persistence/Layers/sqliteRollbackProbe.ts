@@ -6,7 +6,6 @@ import type { SqlError } from "effect/unstable/sql/SqlError";
 
 import { makeSqlitePersistenceLive } from "./Sqlite.ts";
 
-// Run the same failure scenarios against the real, file-backed layer in both runtimes.
 export function runSqliteRollbackProbe(dbPath: string) {
   return Effect.runPromise(
     Effect.gen(function* () {
@@ -22,8 +21,6 @@ export function runSqliteRollbackProbe(dbPath: string) {
         yield* sql.withTransaction(sql`SELECT 1`).pipe(Effect.timeout("1 second"));
       }
 
-      // Maintain a backlog through several compactions. Each handoff must
-      // preserve enqueue order even when the previous owner immediately returns.
       const queued: number[] = [];
       const served: number[] = [];
       let ticket = 0;
@@ -45,10 +42,7 @@ export function runSqliteRollbackProbe(dbPath: string) {
         {
           concurrency: "unbounded",
         },
-      ).pipe(
-        // Only yield at the explicit handoff, never between ticketing and enqueue.
-        Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.MAX_SAFE_INTEGER),
-      );
+      ).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.MAX_SAFE_INTEGER));
       assert.deepEqual(served, queued);
 
       yield* sql`CREATE TABLE columns_probe(id INTEGER PRIMARY KEY, detail TEXT)`;
@@ -118,7 +112,6 @@ export function runSqliteRollbackProbe(dbPath: string) {
         assert.equal(error, first);
       }
 
-      // Uncaught errors must survive cleanup, and a caught rollback cannot become a success.
       for (const body of [Effect.asVoid(duplicate), Effect.ignore(duplicate)]) {
         const error = yield* sql.withTransaction(body).pipe(Effect.flip);
         assert.match(String(error.cause), /UNIQUE constraint failed/);
@@ -142,7 +135,6 @@ export function runSqliteRollbackProbe(dbPath: string) {
         .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 8), Effect.flip);
       assert.match(String(concurrent.cause), /UNIQUE constraint failed/);
 
-      // A regular constraint error rolls back only the savepoint.
       yield* sql.withTransaction(
         Effect.gen(function* () {
           yield* sql`INSERT INTO probe(id) VALUES(5)`;

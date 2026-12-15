@@ -24,7 +24,6 @@ export class McpConnectorError extends Data.TaggedError("McpConnectorError")<{
 }> {}
 
 export interface McpConnectorsShape {
-  /** When disabled, management refuses and the routes answer 404. */
   readonly enabled: boolean;
   readonly list: () => Effect.Effect<ReadonlyArray<McpConnector>, McpConnectorError>;
   readonly connect: (
@@ -54,16 +53,13 @@ export interface McpConnectorsShape {
     input: McpConnectorResolveProposalInput,
     options?: McpConnectorApprovalOptions,
   ) => Effect.Effect<McpConnectorResolveProposalResult, McpConnectorError>;
-  /** What a user's own OAuth app needs, such as its redirect URL. */
   readonly setup: () => Effect.Effect<McpConnectorSetup, McpConnectorError>;
-  /** The OAuth redirect target; never fails, the outcome is rendered as a page. */
   readonly completeAuthorization: (query: {
     readonly state: string | undefined;
     readonly code: string | undefined;
     readonly error: string | undefined;
     readonly errorDescription: string | undefined;
   }) => Effect.Effect<McpConnectorCallbackOutcome>;
-  /** Proxies one MCP exchange; failures come back as JSON-RPC errors. */
   readonly forward: (
     connectorId: string,
     request: McpConnectorForwardRequest,

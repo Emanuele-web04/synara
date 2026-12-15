@@ -5,7 +5,6 @@ import { Schema } from "effect";
 import { SessionExpiredError } from "../accountAuth";
 import { HostDialError } from "./dialer";
 
-/** A changed or absent durable trust relationship requires an explicit owner action. */
 export class RemoteHostTrustError extends Error {}
 
 export function classifyConnectionFailure(error: unknown): HostConnectionState {
@@ -45,6 +44,5 @@ export function classifyConnectionFailure(error: unknown): HostConnectionState {
     }
     value = value instanceof Error ? value.cause : undefined;
   }
-  // Published routes can disappear temporarily while the host or connector restarts.
   return "reconnecting";
 }

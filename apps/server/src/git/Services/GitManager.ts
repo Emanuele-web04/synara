@@ -37,18 +37,10 @@ export interface GitRunStackedActionOptions {
 }
 
 export interface GitManagerShape {
-  /**
-   * Read current repository Git status plus open PR metadata when available.
-   */
   readonly status: (
     input: GitStatusInput,
   ) => Effect.Effect<GitStatusResult, GitManagerServiceError>;
 
-  /**
-   * Resolve the most relevant pull request for an already-captured branch.
-   * Unlike status(), lookup failures remain typed failures so callers can distinguish
-   * “no PR exists” from “GitHub is temporarily unavailable”.
-   */
   readonly pullRequestForBranch: (input: {
     readonly cwd: string;
     readonly branch: string;
@@ -67,9 +59,6 @@ export interface GitManagerShape {
     input: GitReadFileAtRevInput,
   ) => Effect.Effect<GitReadFileAtRevResult, GitManagerServiceError>;
 
-  /**
-   * Count the lines a scope's patch changes without returning the patch text.
-   */
   readonly readWorkingTreeDiffStats: (
     input: GitReadWorkingTreeDiffInput,
   ) => Effect.Effect<GitWorkingTreeDiffStatsResult, GitManagerServiceError>;
@@ -91,17 +80,10 @@ export interface GitManagerShape {
     input: GitPreparePullRequestThreadInput,
   ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
 
-  /**
-   * Move a thread between Local and Worktree while preserving recoverable Git state.
-   */
   readonly handoffThread: (
     input: Omit<GitHandoffThreadInput, "commandId" | "threadId">,
   ) => Effect.Effect<GitHandoffThreadResult, GitManagerServiceError>;
 
-  /**
-   * Run a Git action (`commit`, `push`, `create_pr`, `commit_push`, `commit_push_pr`).
-   * When `featureBranch` is set, creates and checks out a feature branch first.
-   */
   readonly runStackedAction: (
     input: GitRunStackedActionInput,
     options?: GitRunStackedActionOptions,

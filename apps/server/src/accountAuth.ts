@@ -1,14 +1,3 @@
-/**
- * accountAuth - the credential file, token refresh, host linking, and the
- * `synara auth` (host link) / `synara status` CLI flows. Sign-in itself is
- * app-only.
- *
- * Plain async functions so the CLI handlers stay thin and the flows are
- * testable without a network or an Effect runtime. Every collaborator the
- * flows touch (account client, stdout, platform, hostname) is injectable.
- *
- * @module accountAuth
- */
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import OS from "node:os";
@@ -50,8 +39,6 @@ import { isLoopbackHost, isWildcardHost } from "./startupAccess";
 import { resolveTailscaleEndpoint } from "./tailscaleEndpoint";
 import serverPackageJson from "../package.json" with { type: "json" };
 
-// Re-exported so CLI wiring keeps naming the variable through the module that
-// owns the auth flows; the value itself lives with the client that reads it.
 export { ACCOUNT_URL_ENV_NAME };
 
 const CREDENTIALS_FILE_NAME = "account-credentials.json";
@@ -60,59 +47,31 @@ export function accountApiIssuer(accountUrl: string): string {
   return `${accountUrl.replace(/\/+$/, "")}/api/v1`;
 }
 
-/** What the user sees when a rotated refresh token can no longer be redeemed. */
 export const SESSION_EXPIRED_MESSAGE = "Session expired — sign in again from the Synara app.";
 
-/** What the user sees when the workspace they signed in to is no longer theirs. */
 export const WORKSPACE_CHANGED_MESSAGE =
   "Your workspace access changed — sign in again from the Synara app.";
 
-/**
- * The stored account file. The user session and the public-key host link have
- * independent lifetimes: an expired user session leaves the host link intact.
- * The private host key lives separately under the private secrets directory.
- *
- * `organizationId` is part of the session, not an extra: hosts belong to
- * organizations, and every refresh must name the same one or the renewed token
- * comes back unable to reach anything.
- */
 export interface StoredAccountFile {
   readonly accountUrl: string;
   readonly workosClientId: string;
   readonly workosApiUrl: string;
   readonly organizationId?: string;
-  /**
-   * The signed-in user's id, recorded so machine-local state keyed to the
-   * session (the usage reporter's watermark identity) can tell two users of
-   * the same workspace apart. Optional: files written before it existed lack
-   * it, and the next sign-in or token rotation backfills it.
-   */
   readonly userId?: string;
   readonly accessToken?: string;
   readonly refreshToken?: string;
-  /**
-   * Legacy: released versions wrote this before every refresh and refused to
-   * renew while it matched the stored token. It is still parsed so their files
-   * load, but nothing writes or reads it any more; the next rotation drops it.
-   */
   readonly refreshPendingTokenHash?: string | undefined;
   readonly deviceId?: string;
   readonly deviceJkt?: string;
   readonly hostId?: string;
   readonly hostOwnerUserId?: string;
   readonly hostKeyGeneration?: number;
-  /** Last authenticated commercial policy, never a cached paid-access grant. */
   readonly remoteBillingPolicy?: {
     readonly apiIssuer: string;
     readonly hostId: string;
     readonly ownerUserId: string;
     readonly enforced: boolean;
   };
-  /**
-   * Owner answers to the discoverability consent prompt, keyed by host id.
-   * This is machine-local for now; a future slice may move it to the account
-   * service so another owner device knows the question was already answered.
-   */
   readonly discoverabilityAcknowledgedByHostId?: Readonly<Record<string, true>>;
 }
 
@@ -128,12 +87,9 @@ const defaultStdout: Stdout = (text) => {
   process.stdout.write(text);
 };
 
-/** Runs an Effect that only needs the Node path service (no scope, no filesystem layer). */
 const runWithPath = <A, E>(effect: Effect.Effect<A, E, Path.Path>): Promise<A> =>
   Effect.runPromise(effect.pipe(Effect.provide(Path.layer)));
 
-/** Account credentials follow the installation whose environment and keys they name.
- * Production keeps its existing location; dev never adopts that live identity. */
 export function accountStateDirectory(baseDir: string, devUrl?: URL): string {
   return devUrl === undefined ? baseDir : path.join(baseDir, "dev");
 }
@@ -142,23 +98,6 @@ export function accountCredentialsPath(baseDir: string): string {
   return path.join(baseDir, CREDENTIALS_FILE_NAME);
 }
 
-/**
- * Reads the stored account file. A missing, unreadable, or malformed file is
- * reported as absent rather than an error: the CLI must always be able to
- * recover by running `synara auth` again.
- *
- * Absence and "we could not read it" are not the same answer to a status
- * read, though: the first is a machine that never signed in, the second is a
- * stored session the app just could not see. Status reads can surface that
- * I/O failure while recovery callers still treat it as absent. Unparseable
- * files stay recoverable by signing in again. The failures are logged without
- * exposing credential contents.
- *
- * A pre-WorkOS file (identified by its `deviceToken`) is also treated as
- * absent, deliberately and silently. Those tokens were minted by an endpoint
- * that no longer exists, so there is nothing to migrate — re-authenticating is
- * the only path forward.
- */
 export async function readAccountFile(
   baseDir: string,
   options?: { readonly throwOnReadError?: boolean },
@@ -271,16 +210,7 @@ export async function readAccountFile(
   }
 }
 
-/**
- * The stored file, but only when it carries a redeemable user session.
- *
- * A v2 file — tokens but no `organizationId` — is deliberately not one. Its
- * refresh token is still live, but every renewal from it would produce an
- * org-less token the account refuses, so the user would see failures with no
- * hint that the file is the problem. Treating it as signed out sends them
- * through `synara auth`, which is the only thing that fixes it. The host
- * fields survive, exactly as they do after an ordinary session expiry.
- */
+/** A v2 file without `organizationId` counts as signed out; renewing it gives org-less tokens the account refuses. */
 export async function readAccountCredentials(
   baseDir: string,
   options?: Parameters<typeof readAccountFile>[1],
@@ -318,11 +248,6 @@ export interface UnlinkLocalAccountHostOptions {
   readonly client?: AccountClient;
 }
 
-/**
- * Unlinks only this machine's host key while preserving the signed-in user
- * session. The remote mutation and local credential rewrite share the same
- * lock so a concurrent refresh or re-link cannot restore the old host fields.
- */
 export async function unlinkLocalAccountHost(
   options: UnlinkLocalAccountHostOptions,
 ): Promise<void> {
@@ -378,14 +303,7 @@ async function deleteAccountCredentialsIfPresent(baseDir: string): Promise<boole
   }
 }
 
-/**
- * The account service the CLI was pointed at, or `undefined` when it was
- * pointed at none. The CLI deliberately does not fall back to
- * `DEFAULT_ACCOUNT_URL`: `synara status` must be able to say "account features
- * are not configured" rather than report on a hosted service the operator
- * never opted into. The in-app flow, which the user reaches by clicking sign
- * in, does take the default.
- */
+/** No fallback to DEFAULT_ACCOUNT_URL, so `synara status` can report that account features are not configured. */
 export function resolveAccountUrl(input: {
   readonly flag?: string | undefined;
   readonly env?: NodeJS.ProcessEnv;
@@ -393,18 +311,7 @@ export function resolveAccountUrl(input: {
   return resolveConfiguredAccountUrl(input);
 }
 
-/**
- * Resolves the environment id the server persists at
- * `<stateDir>/environment-id`, generating and persisting it in the same format
- * when the server has never started. Registering a host under a different id
- * would leave the account with a phantom host once the server does start.
- *
- * Creation is exclusive, not last-writer-wins: `synara auth` and a starting
- * server can both find the file missing and generate different UUIDs, and the
- * loser of a plain overwrite would register a host under an id nobody
- * persisted. Whoever creates the file first wins; everyone else reads the
- * winner's id back.
- */
+/** Create exclusively: `synara auth` and a starting server can race, and an overwrite registers an unpersisted id. */
 export async function resolveEnvironmentId(
   baseDir: string,
   devUrl?: URL | undefined,
@@ -427,7 +334,6 @@ export async function resolveEnvironmentId(
     createFileStringExclusively({ filePath: environmentIdPath, contents: `${generated}\n` }),
   );
   if (created) return generated;
-  // Lost the creation race: the other writer's id is the persisted identity.
   const winner = await readPersisted();
   if (winner !== undefined) return winner;
   // The file exists but is empty/unreadable — a truncated write from a
@@ -447,12 +353,7 @@ export function toAccountHostPlatform(
   return SUPPORTED_PLATFORMS[platform];
 }
 
-/**
- * Derives this machine's reachable LAN endpoint from a running server's
- * persisted runtime state. Loopback and wildcard binds are not reachable from
- * another device, so they yield no endpoint at all rather than a URL that
- * silently fails for every other host on the account.
- */
+/** Loopback and wildcard binds are unreachable from other devices, so they yield no endpoint. */
 export async function resolveLanEndpoints(
   baseDir: string,
   devUrl?: URL | undefined,
@@ -499,10 +400,6 @@ function clientFor(accountUrl: string, injected: AccountClient | undefined): Acc
   return injected ?? createServerAccountClient(accountUrl);
 }
 
-/**
- * Thrown when the stored session can no longer be renewed. Distinct from a
- * transient failure: the only cure is signing in again.
- */
 export class SessionExpiredError extends Error {
   constructor() {
     super(SESSION_EXPIRED_MESSAGE);
@@ -510,13 +407,6 @@ export class SessionExpiredError extends Error {
   }
 }
 
-/**
- * Thrown when the account stops accepting the workspace this machine signed in
- * to — the membership was revoked, or the organization was removed. The stored
- * refresh token may well still be good, so this is not an expiry; what is
- * stale is the organization choice, and only a fresh `synara auth` can make a
- * new one.
- */
 export class WorkspaceAccessChangedError extends Error {
   constructor() {
     super(WORKSPACE_CHANGED_MESSAGE);
@@ -527,7 +417,6 @@ export class WorkspaceAccessChangedError extends Error {
 function isUnauthorized(error: unknown): boolean {
   if (!(error instanceof AccountApiError)) return false;
   if (error.status === 401) return error.code !== "bad_proof";
-  // These denials are decided after authentication; a fresh token cannot fix them.
   return (
     error.status === 403 &&
     error.code !== "subscription_required" &&
@@ -541,36 +430,20 @@ function isGrantRejected(error: unknown): boolean {
   return error instanceof AccountApiError && error.status === 401 && error.code === "unauthorized";
 }
 
-/**
- * Why this machine dropped, stopped trusting, or could not renew its stored
- * session — or how long each step of a sign-in took.
- */
 export type AccountSessionLogReason =
   | "refresh_rejected"
   | "workspace_refused"
   | "identity_fence"
-  /** `/me` still answered 401 after renewal; status reports signed out. */
   | "status_unauthorized"
-  /** The stored credential file exists but could not be read, parsed, or understood. */
   | "credentials_unreadable"
-  /** A renewal series ended without a new pair; the session is kept. */
   | "refresh_failed"
   | "sign_in_timing";
 
 type AccountSessionLogDetail = Readonly<Record<string, string | number | boolean>>;
 
 const SESSION_LOG_REPEAT_MS = 10 * 60_000;
-/** When each distinct line was last written, per credential directory (monotonic). */
 const sessionLogWrittenAt = new Map<string, number>();
 
-/**
- * One server log line for each way this machine's account session is lost, so
- * a report of an unexpected sign-out says which path fired. `detail` must stay
- * non-secret: HTTP statuses, account error codes, field names, counts and
- * durations — never tokens, emails, user or organization ids, or response
- * bodies. The same line for the same credential directory is written at most
- * once per {@link SESSION_LOG_REPEAT_MS}, so pollers cannot flood the log.
- */
 export function logAccountSession(
   baseDir: string,
   reason: AccountSessionLogReason,
@@ -586,7 +459,6 @@ export function logAccountSession(
   console.warn(`[account] session ${reason}`, detail);
 }
 
-/** The non-secret shape of a failed account call: status and code, or the error class. */
 function failureDetail(error: unknown): AccountSessionLogDetail {
   if (error instanceof AccountApiError) return { status: error.status, code: error.code };
   return { failure: error instanceof Error ? error.name : typeof error };
@@ -612,7 +484,6 @@ export interface WithFreshAccessTokenOptions {
   readonly baseDir: string;
   readonly client: AccountClient;
   readonly credentials?: AccountCredentials;
-  /** Pin an operation to its captured authority/user/workspace/host before sending a token. */
   readonly expectedIdentity?: Pick<
     StoredAccountFile,
     "accountUrl" | "userId" | "organizationId" | "hostId"
@@ -631,17 +502,10 @@ function withoutSession(credentials: StoredAccountFile): StoredAccountFile {
   return rest;
 }
 
-/**
- * Runs `fn` under the credential-file lock (see accountCredentialLock.ts).
- * Every read-modify-write of the stored file goes through here so concurrent
- * operations — this process's or another's — cannot interleave between the
- * read and the write.
- */
 export function withLockedAccountFile<A>(baseDir: string, fn: () => Promise<A>): Promise<A> {
   return withCredentialFileLock(accountCredentialsPath(baseDir), fn);
 }
 
-/** Merge only a policy response for the still-current host; never replace session tokens. */
 export async function recordRemoteBillingPolicy(
   baseDir: string,
   expected: { readonly accountUrl: string; readonly hostId: string; readonly ownerUserId: string },
@@ -671,7 +535,6 @@ export async function recordRemoteBillingPolicy(
   });
 }
 
-/** Every host-link key writer shares the credential lock with the final CAS. */
 function generateHostIdentityForLink(
   baseDir: string,
   hostIdentityPath: string,
@@ -691,22 +554,7 @@ function generateHostIdentityForLink(
   });
 }
 
-/**
- * Drops the session half of the stored file, keeping the host registration —
- * but only if the on-disk refresh token is still `consumedRefreshToken`.
- *
- * The compare-and-swap is what makes a concurrent rotation safe: a caller
- * that decided "this session is dead" from a stale snapshot must not clear
- * the fresh pair another caller has stored since. If the token on disk has
- * moved on, the clear is silently skipped — the on-disk session is not the
- * one that was rejected.
- *
- * The registration is kept because it is still real, and keeping it lets a
- * later `synara auth` re-link this machine instead of stranding a phantom
- * host on the account. The organization goes with the session: it was chosen
- * for that sign-in, and carrying it into the next one would silently re-pick
- * a workspace the user may no longer have.
- */
+/** Clear only if the disk token is still the rejected one; a stale caller must not wipe a freshly rotated pair. */
 async function clearStoredSessionIfCurrent(
   baseDir: string,
   consumedRefreshToken: string,
@@ -719,37 +567,17 @@ async function clearStoredSessionIfCurrent(
   });
 }
 
-/** What renewing the session produced: a usable token, or a dead session. */
 type SessionRenewal =
   | { kind: "renewed"; accessToken: string; refreshToken: string; userId: string | undefined }
   | { kind: "expired" };
 
-/**
- * Presenting the same refresh token again is how a failed renewal recovers.
- * WorkOS answers a replay inside its 30-second grace with the pair it already
- * rotated to, a token whose exchange never reached it is simply still valid,
- * and a replay after the grace is a terminal `invalid_grant` — no worse than
- * the sign-in an abandoned token would force anyway.
- * https://workos.com/docs/authkit/session-resilience
- *
- * A renewal therefore makes up to {@link RENEWAL_ATTEMPTS} attempts, spaced
- * 1s, 2s, 4s (jittered), and starts a retry only while it fits inside
- * {@link RENEWAL_RETRY_WINDOW_MS} of the first one: the series runs under the
- * credential-file lock, so it must stay short for everyone queued behind it.
- */
+/** WorkOS answers a replay within its 30 s grace with the rotated pair, so retrying the same token recovers. */
 const RENEWAL_ATTEMPTS = 4;
 const RENEWAL_RETRY_BASE_MS = 1_000;
 const RENEWAL_RETRY_MAX_MS = 4_000;
-// This limits replay dispatch. An in-flight replay still gets its own deadline.
 const RENEWAL_RETRY_WINDOW_MS = 28_000;
 
-/**
- * After a series fails, later renewals of the same token wait before trying
- * again: 5s, doubling per failed series up to a minute, jittered. Without it
- * every poller that finds the token expired would run its own series against
- * an account service that is down. When the service was unreachable, the
- * first caller it answers again may run one series before the wait is over.
- */
+/** After a failed series later renewals wait (5 s doubling to 1 min), so pollers do not hammer a downed service. */
 const RENEWAL_COOLDOWN_BASE_MS = 5_000;
 const RENEWAL_COOLDOWN_MAX_MS = 60_000;
 
@@ -758,31 +586,17 @@ type RenewalCooldown = {
   readonly failedSeries: number;
   readonly until: number;
   readonly error: unknown;
-  /** The failure's logged shape, so an unchanged outage is not logged on every series. */
   readonly signature: string;
-  /** The series failed without an answer from the account service itself. */
   readonly serviceUnreachable: boolean;
-  /** This cooldown's one early series was already spent. */
   readonly probed: boolean;
 };
 
-/** Per credential directory: the last failed renewal series of one refresh token (monotonic clock). */
 const renewalCooldowns = new Map<string, RenewalCooldown>();
 
-/** A failure that says the account service could not be reached, not that it refused. */
 function isAccountServiceUnreachable(error: unknown): boolean {
   return !(error instanceof AccountApiError) || error.status === 408 || error.status === 503;
 }
 
-/**
- * How a failed refresh call bears on the stored session. Only the endpoint's
- * `401 unauthorized` (WorkOS `invalid_grant`) ends it. A transport error,
- * timeout (408), rate answer (429) or server fault (5xx) proves nothing about
- * the token, so it is retried; `refresh_not_attempted` proves the token never
- * left the account API, so it waits for the next renewal. Any other answer is
- * a refusal this caller cannot fix by retrying, but it does not end the
- * session either.
- */
 function classifyRefreshFailure(
   error: unknown,
 ): "rejected" | "transient" | "not-attempted" | "refused" {
@@ -793,39 +607,16 @@ function classifyRefreshFailure(
   return "refused";
 }
 
-/**
- * Renews the stored session after `consumed` was rejected, serialized under
- * the credential-file lock and committed compare-and-swap.
- *
- * Inside the lock the file is re-read first: if the refresh token on disk no
- * longer equals the one this caller consumed, another caller already
- * refreshed — the loser of that race must use the winner's stored pair, not
- * spend a token of its own (WorkOS refresh tokens are single-use, so a
- * second redemption would be refused and, without this check, would clear
- * the winner's perfectly valid session).
- *
- * A failure that is not a terminal refusal keeps the stored pair and reaches
- * the caller as itself — never as an expired session — after the bounded
- * retries above. A crash or lost reply mid-exchange is recovered the same
- * way: the next renewal presents the same token. The rotated pair is
- * persisted while still inside the lock and *before* the caller retries, and
- * the write merges into the re-read file, not the caller's snapshot, so host
- * fields stored concurrently survive.
- */
+/** Re-read inside the lock: refresh tokens are single-use, so the loser of a race must use the winner's pair. */
 async function renewSession(
   baseDir: string,
   client: AccountClient,
   consumed: AccountCredentials,
-  /** The cooldown already in force when this caller got an answer from the service. */
   answeredDuring: RenewalCooldown | undefined,
 ): Promise<SessionRenewal> {
   return withLockedAccountFile(baseDir, async (): Promise<SessionRenewal> => {
     const current = await readAccountFile(baseDir, { throwOnReadError: true });
-    // Signed out (or the file vanished) while this caller was in flight:
-    // there is no session left to renew.
     if (!current?.refreshToken || !current.organizationId) return { kind: "expired" };
-    // A replacement account is not a token rotation. A legacy user may only be
-    // backfilled here while the unchanged refresh token still proves its lineage.
     if (
       current.accountUrl !== consumed.accountUrl ||
       current.organizationId !== consumed.organizationId ||
@@ -862,9 +653,7 @@ async function renewSession(
     const cooldown = renewalCooldowns.get(baseDir);
     const previous = cooldown?.tokenHash === tokenHash ? cooldown : undefined;
     const coolingDown = previous !== undefined && performance.now() < previous.until;
-    // A cooldown that began because the service was unreachable ends early,
-    // once, for a caller the service has just answered: the outage may be
-    // over, and failing that caller with the old error would outlast it.
+    // A cooldown from an unreachable service ends early once for a caller the service just answered.
     const probing =
       coolingDown && previous === answeredDuring && previous.serviceUnreachable && !previous.probed;
     if (coolingDown && !probing) throw previous.error;
@@ -880,7 +669,6 @@ async function renewSession(
         if (failure === "rejected") {
           renewalCooldowns.delete(baseDir);
           reportReliabilityIssue("account.refresh_rejected");
-          // `attempt` above 1 means the refusal answered a replay after a transient failure.
           logAccountSession(baseDir, "refresh_rejected", {
             ...failureDetail(refreshError),
             attempt,
@@ -921,8 +709,6 @@ async function renewSession(
           serviceUnreachable: isAccountServiceUnreachable(refreshError),
           probed: probing,
         });
-        // A long outage logs its 1st, 2nd, 4th, 8th… series, and any series
-        // that fails differently from the one before.
         if ((failedSeries & (failedSeries - 1)) === 0 || previous?.signature !== signature)
           logAccountSession(baseDir, "refresh_failed", {
             ...detail,
@@ -948,8 +734,6 @@ async function renewSession(
       ...stored,
       accessToken: refreshed.accessToken,
       refreshToken: refreshed.refreshToken,
-      // Backfills files written before userId existed; on current files this
-      // rewrites the same id.
       userId: refreshed.user.id,
     });
     return {
@@ -961,30 +745,6 @@ async function renewSession(
   });
 }
 
-/**
- * Runs `fn` with the stored access token, renewing it once if the account
- * rejects it, or before sending it once this process has seen it outlive its
- * own lifetime. WorkOS access tokens live about five minutes, so any CLI
- * command run more than a few minutes after `synara auth` needs this.
- *
- * Credentials are re-read per call rather than captured by the caller: a
- * rotation performed for one call must be visible to the next one, and the
- * spent refresh token must never be presented twice. Renewal itself runs
- * under the credential-file lock with compare-and-swap semantics — see
- * {@link renewSession} — so concurrent expired-token operations cannot
- * double-spend the single-use refresh token or clobber each other's writes.
- *
- * The early renewal trusts no wall clock: it compares the token's own lifetime
- * (`exp - iat`) with how long this process has held it on its monotonic clock.
- * A token first seen after a restart, a token without those claims, or a clock
- * that runs ahead therefore falls back to the rejected-call path, so it never
- * renews more often than a 401 would have.
- *
- * Only a terminal refusal of the refresh token signs the session out. Any
- * other renewal failure — including an early renewal attempted while this
- * machine is offline — rejects with that failure and leaves the stored pair
- * for the next call to renew.
- */
 export async function withFreshAccessToken<A>(
   options: WithFreshAccessTokenOptions,
   fn: (accessToken: string, userId: string | undefined) => Promise<A>,
@@ -1022,7 +782,6 @@ export async function withFreshAccessToken<A>(
     }
   };
   let answeredDuring: RenewalCooldown | undefined;
-  // A token held for its whole lifetime would only come back 401; renew before sending it.
   if (!accessTokenOutlived(baseDir, credentials.accessToken)) {
     try {
       return await send(credentials.accessToken, credentials.refreshToken, credentials.userId);
@@ -1036,8 +795,6 @@ export async function withFreshAccessToken<A>(
   if (renewal.kind === "expired") throw new SessionExpiredError();
   const current = await readAccountCredentials(baseDir, { throwOnReadError: true });
   if (!current) throw new SessionExpiredError();
-  // Renewal's verified user includes the permitted legacy backfill. Host metadata
-  // may change independently; explicit background identity fences still apply below.
   if (
     current.accountUrl !== credentials.accountUrl ||
     current.organizationId !== credentials.organizationId ||
@@ -1062,14 +819,8 @@ export async function withFreshAccessToken<A>(
   return send(renewal.accessToken, renewal.refreshToken, renewal.userId);
 }
 
-/** When this process first held each credential directory's current access token (monotonic). */
 const accessTokenFirstSeen = new Map<string, { readonly tokenHash: string; readonly at: number }>();
 
-/**
- * Whether this process has held the token at least its own lifetime. First
- * sight comes after issuance, so a true answer means the account API would
- * already refuse it; the claims only avoid a doomed request, never authorize.
- */
 function accessTokenOutlived(baseDir: string, accessToken: string): boolean {
   const claims = decodeJwtClaims(accessToken);
   const exp = claims?.exp;
@@ -1084,13 +835,6 @@ function accessTokenOutlived(baseDir: string, accessToken: string): boolean {
   return performance.now() - seen.at >= (exp - iat) * 1_000;
 }
 
-/**
- * Resolves which workspace to use, fail-closed. V1 is personal-org-only:
- * one organization answers itself; several are refused with a classified
- * error rather than silently taking whichever the provider listed first
- * (membership order is not a tenant-selection contract). None means the
- * account is unusable until a workspace exists.
- */
 export async function selectOrganization(
   organizations: readonly OrganizationSummary[],
 ): Promise<OrganizationSummary> {
@@ -1110,15 +854,7 @@ export async function selectOrganization(
   return first;
 }
 
-/**
- * Links this machine against the stored session and records the host fields,
- * leaving the session half of the file exactly as it found it.
- *
- * The credentials are re-read from disk after the call rather than merged into
- * a captured copy: `withFreshAccessToken` may have rotated and persisted a new
- * token pair on the way through, and writing a stale pair back over it would
- * spend the user's session for nothing.
- */
+/** Re-read credentials after the link; writing back a stale pair over a rotated one would spend the session. */
 async function linkThisHost(
   options: AccountFlowOptions,
   client: AccountClient,
@@ -1146,11 +882,9 @@ async function linkThisHost(
         accountStateDirectory(options.baseDir, options.devUrl),
       );
       if (!current) throw new SessionExpiredError();
-      // The passed client was selected before this locked read; never lend it another issuer's token.
       if (current.accountUrl !== options.accountUrl) throw new WorkspaceAccessChangedError();
       if (!current.userId || !current.hostOwnerUserId || current.hostOwnerUserId === current.userId)
         return current;
-      // Repair an older mismatched file before a network failure can leave it serving.
       const {
         hostId: _hostId,
         hostOwnerUserId: _hostOwnerUserId,
@@ -1185,8 +919,7 @@ async function linkThisHost(
           kind: "local",
         }),
     );
-    // Every link attempt is a key rotation. Persist before completing so the
-    // account can never accept a public key this process did not durably keep.
+    // Persist the key before completing so the account never accepts a public key this process did not keep.
     const identity = await generateHostIdentityForLink(
       accountStateDirectory(options.baseDir, options.devUrl),
       hostIdentityPath,
@@ -1217,7 +950,6 @@ async function linkThisHost(
     async () => {
       const current = await readAccountFile(accountStateDirectory(options.baseDir, options.devUrl));
       if (!current) return "missing" as const;
-      // A completed link must not restore an old owner's authority after sign-in changed.
       if (
         current.accountUrl !== expected.accountUrl ||
         current.organizationId !== expected.organizationId ||
@@ -1267,10 +999,7 @@ async function linkThisHost(
         });
         await client.replaceHostEndpoints(hostProof, linked.host.id, endpoints);
       }
-    } catch {
-      // Endpoint reporting is startup-refreshed and must not invalidate a
-      // successfully persisted link.
-    }
+    } catch {}
   }
 
   stdout(
@@ -1285,12 +1014,6 @@ async function linkThisHost(
   );
 }
 
-/**
- * ADR 0015's primary Desktop path: link the bundled local host when the
- * signed-in session does not already have a complete, usable local link.
- * `linkThisHost` deliberately leaves sign-in usable when the account service
- * is unavailable; a later status read retries this idempotent guard.
- */
 export async function ensureLocalAccountHostLinked(options: AccountFlowOptions): Promise<void> {
   const existing = await readAccountCredentials(
     accountStateDirectory(options.baseDir, options.devUrl),
@@ -1315,20 +1038,6 @@ export async function ensureLocalAccountHostLinked(options: AccountFlowOptions):
   );
 }
 
-/**
- * Which account URL `synara auth` must register the host against.
- *
- * Once a session exists, the URL persisted at sign-in wins — exactly as
- * refresh, status, and logout resolve theirs — because the stored tokens were
- * minted by THAT service and registering through any other URL would send
- * them somewhere they do not belong. An explicit `--account-url`/env value
- * that CONTRADICTS the stored one is refused loudly rather than silently
- * overridden in either direction: the user asked for a service the session
- * does not belong to, and only signing out resolves that.
- *
- * With no session stored, the explicit value (possibly `undefined`) is
- * returned unchanged — the caller keeps its configured-URL requirement.
- */
 export async function resolveAuthLoginAccountUrl(options: {
   readonly baseDir: string;
   readonly explicitUrl: string | undefined;
@@ -1346,12 +1055,6 @@ export async function resolveAuthLoginAccountUrl(options: {
   return stored.accountUrl;
 }
 
-/**
- * `synara auth` — links this machine as a host using the app's signed-in
- * session. Sign-in itself is app-only (email OTP or SSO in the Synara UI);
- * the CLI and the app share the credentials file, so once the app has signed
- * in, this command has a session to register the host with.
- */
 export async function runAuthLogin(options: AccountFlowOptions): Promise<void> {
   const stdout = options.stdout ?? defaultStdout;
   const existing = await readAccountCredentials(
@@ -1461,17 +1164,9 @@ export interface ScopedSessionTokens {
 
 export interface ScopeTokenToWorkspaceOptions {
   readonly client: AccountClient;
-  /**
-   * Resolves the workspace from the account's list. Both callers — the CLI
-   * and the in-app flow — fail closed on more than one workspace in V1
-   * (personal-org-only); the seam stays injected so a future workspace
-   * picker slots in without touching probing, refreshing, or how the token
-   * is spent.
-   */
   readonly chooseOrganization: (
     organizations: readonly OrganizationSummary[],
   ) => Promise<OrganizationSummary>;
-  /** Told which workspace was chosen, once, after the scoped token is minted. */
   readonly onOrganizationChosen?: (organization: OrganizationSummary) => void;
   readonly measure?: <A>(
     step: "workspace_probe" | "workspace_refresh",
@@ -1479,16 +1174,7 @@ export interface ScopeTokenToWorkspaceOptions {
   ) => Promise<A>;
 }
 
-/**
- * Turns an org-less token a sign-in grant returns into one scoped to a
- * workspace.
- *
- * The probe is a real `/me` call rather than an assumption: WorkOS mints
- * sign-in tokens without `org_id`, so the account answers 403 with the
- * memberships to choose from — and, on a first-ever sign-in, provisions the
- * personal workspace as a side effect of being asked. A token that already
- * carries a workspace skips the whole dance.
- */
+/** WorkOS sign-in tokens lack `org_id`, so the `/me` probe 403s with memberships (and provisions a first workspace). */
 export async function scopeTokenToWorkspace(
   token: { accessToken: string; refreshToken: string },
   options: ScopeTokenToWorkspaceOptions,
@@ -1511,9 +1197,7 @@ export async function scopeTokenToWorkspace(
   }
 
   const organization = await chooseOrganization(organizations);
-  // Redeeming the refresh token here spends it, so the rotated pair this
-  // returns is the only usable one — the caller must persist it, not the
-  // pair it started with.
+  // Redeeming the refresh token spends it; persist the rotated pair, not the one passed in.
   const refreshed = await measure("workspace_refresh", () =>
     client.refreshAccessToken({
       refreshToken: token.refreshToken,
@@ -1538,14 +1222,6 @@ export interface RefreshHostRegistrationOptions {
   readonly appVersion?: string;
 }
 
-/**
- * Re-advertises this machine's current build and reachable endpoints.
- *
- * Called once per server start, best effort: a host that was linked before
- * ever starting the server registered with no endpoints at all, and
- * nothing else would ever fix that. Failure is silent by design — the account
- * is an optional add-on and must never be able to hold up or fail a boot.
- */
 export async function refreshHostRegistration(
   options: RefreshHostRegistrationOptions,
 ): Promise<void> {
@@ -1575,11 +1251,7 @@ export async function refreshHostRegistration(
   );
 }
 
-/**
- * Sign-out talks to the account the credentials were minted against, never an
- * ambient one: unsetting `SYNARA_ACCOUNT_URL` after signing in must not strand
- * a user with credentials they cannot revoke.
- */
+/** Sign-out uses the account the credentials were minted against, never an ambient `SYNARA_ACCOUNT_URL`. */
 export interface LogoutOptions {
   readonly baseDir: string;
   readonly devUrl?: URL | undefined;
@@ -1589,29 +1261,12 @@ export interface LogoutOptions {
 
 export async function runAuthLogout(options: LogoutOptions): Promise<void> {
   const stdout = options.stdout ?? defaultStdout;
-  // The whole logout — read, remote host teardown, file deletion — runs
-  // under the credential-file lock. Deleting the file without it lets a
-  // concurrent slow refresh (or a host-registration save) that read the file
-  // before the deletion write its result afterwards, silently recreating the
-  // credentials logout just reported deleted. Ordering inside the lock
-  // matters too: the host link is re-read and the remote host unlinked
-  // *inside* the critical section, so the host torn down is the one on disk
-  // at that moment (a racing registration or rotation commits either before
-  // this section — and its result is what gets torn down — or after the file
-  // is gone, where every writer's own locked re-read makes it bail). The
-  // remote call is bounded by the client's request timeout, far inside the
-  // lock's stale threshold, so holding the lock across it is safe.
+  // Whole logout runs under the credential lock so a slow refresh cannot recreate the file after deletion.
   await withLockedAccountFile(accountStateDirectory(options.baseDir, options.devUrl), async () => {
-    // Deliberately the raw file, not a live session: a user whose session
-    // expired still has a host registration to tear down and a file to delete.
     const credentials = await readAccountFile(
       accountStateDirectory(options.baseDir, options.devUrl),
     );
     if (!credentials) {
-      // A file that exists but does not parse as v2 is a leftover from a
-      // previous version or a corrupt write. Deleting it is the whole point of
-      // logout, and leaving it behind would also keep `synara auth` from ever
-      // reporting a clean "Not signed in".
       const stale = await deleteAccountCredentialsIfPresent(
         accountStateDirectory(options.baseDir, options.devUrl),
       );
@@ -1623,9 +1278,7 @@ export async function runAuthLogout(options: LogoutOptions): Promise<void> {
       return;
     }
 
-    // Every remote call here is best effort: local credentials must be dropped
-    // even when the account server is unreachable, otherwise a user with a dead
-    // network can never sign out.
+    // Remote calls are best effort so local credentials are dropped even when the network is down.
     const client = clientFor(credentials.accountUrl, options.client);
 
     if (credentials.hostId && credentials.hostKeyGeneration !== undefined) {
@@ -1651,9 +1304,6 @@ export async function runAuthLogout(options: LogoutOptions): Promise<void> {
       }
     }
 
-    // The account service no longer brokers session listing or revocation —
-    // WorkOS owns sessions, and the access token is short-lived. Dropping the
-    // local credentials is what sign-out means here.
     await deleteAccountCredentials(accountStateDirectory(options.baseDir, options.devUrl));
     const { hostIdentityPath } = await runWithPath(
       deriveServerPaths(options.baseDir, options.devUrl),
@@ -1732,8 +1382,6 @@ export async function runStatus(options: StatusOptions): Promise<void> {
   let me;
   try {
     me = await withToken((accessToken) => client.me(accessToken));
-    // Use the rotated token for the next call, allowing only the user /me just verified
-    // to backfill a legacy file. Host enrollment metadata does not change this identity.
     const current = await readAccountCredentials(
       accountStateDirectory(options.baseDir, options.devUrl),
     );
@@ -1759,8 +1407,6 @@ export async function runStatus(options: StatusOptions): Promise<void> {
       stdout(`${WORKSPACE_CHANGED_MESSAGE}\n`);
       return;
     }
-    // Only a rejected token is worth telling the user to sign in again for;
-    // an unreachable server would make that advice actively wrong.
     const rejected =
       error instanceof AccountApiError && (error.status === 401 || error.status === 403);
     stdout(

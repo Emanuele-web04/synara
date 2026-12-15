@@ -174,7 +174,6 @@ function coerceElicitationAnswer(
   return value;
 }
 
-// Preserves the ACP property's primitive type instead of returning every UI answer as text.
 export function elicitationResponseFromAnswers(
   request: FormElicitationRequest,
   answers: ProviderUserInputAnswers,
@@ -199,8 +198,6 @@ export function elicitationResponseFromAnswers(
       const customValues = values.filter(
         (value) => !knownValues.has(value) && value.trim().length > 0,
       );
-      // Older clients may still show the companion as a separate input. Its text
-      // applies only when Other was selected, not to a stale hidden answer.
       const customText =
         customValues.join("\n") ||
         ((usesOtherSentinel && values.includes("other")) || values.length === 0

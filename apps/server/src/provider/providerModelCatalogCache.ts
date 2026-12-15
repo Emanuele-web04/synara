@@ -1,14 +1,3 @@
-/**
- * Durable provider model catalog cache.
- *
- * The in-memory discovery cache (providerModelDiscoveryCache.ts) forgets
- * everything on restart, so the first picker open after boot paid full CLI/ACP
- * discovery again. Persisting catalog snapshots to `stateDir` lets a restart
- * serve last-known models instantly while stale-while-revalidate refreshes
- * them in the background. The file is never authoritative over fresh probes.
- *
- * @module providerModelCatalogCache
- */
 import { ProviderListModelsResult } from "@synara/contracts";
 import { Cause, Effect, FileSystem, Schema } from "effect";
 import * as path from "node:path";
@@ -49,8 +38,6 @@ export function resolveProviderModelCatalogCachePath(input: { readonly stateDir:
   return path.join(input.stateDir, "provider-models", "catalogs.json");
 }
 
-// Ignore unreadable or malformed snapshots so the server still boots and falls
-// back to fresh discovery.
 export const readProviderModelCatalogCache = (filePath: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -66,9 +53,7 @@ export const readProviderModelCatalogCache = (filePath: string) =>
     }
 
     return yield* decodePersistedModelCatalogs(trimmed).pipe(
-      // V1 did not distinguish complete catalogs from fallbacks. V2 could
-      // retain Pi catalogs captured before extension auth settled. Retire those
-      // snapshots once; normal lookups rediscover lazily with backoff.
+      // V1 snapshots did not mark fallbacks and V2 could keep Pi catalogs from before extension auth settled; retire them once.
       Effect.map((persisted) => {
         if (persisted.version === 3) return persisted.entries;
         if (persisted.version === 2) {
