@@ -17,10 +17,8 @@ const unavailableMethods = new Set<string>([
   WS_METHODS.serverGetMcpConnectorSetup,
 ]);
 
-// A paired phone resolves connector proposals itself: it catches the OAuth redirect
-// on its own loopback and relays it with server.completeMcpConnectorAuthorization,
-// and the host still refuses to let it accept a stdio connector. The controller UI
-// keeps refusing, since its browser cannot reach the execution computer's loopback.
+// A paired phone catches the OAuth redirect on its own loopback and relays it; the host still refuses accepting a stdio connector.
+// The controller UI keeps refusing: its browser cannot reach the execution computer's loopback.
 const hostAdmittedMethods = new Set<string>([WS_METHODS.serverResolveMcpConnectorProposal]);
 
 export function remoteMethodUnavailable(method: string): boolean {

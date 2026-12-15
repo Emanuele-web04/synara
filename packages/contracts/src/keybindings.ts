@@ -7,12 +7,7 @@ export const MAX_WHEN_EXPRESSION_DEPTH = 64;
 export const MAX_SCRIPT_ID_LENGTH = 24;
 export const MAX_KEYBINDINGS_COUNT = 256;
 
-/**
- * Key value marking a command as intentionally left without a shortcut. A rule carrying
- * it keeps the command "configured", so neither the server's default backfill nor the
- * web fallback table re-adds a binding the user removed, and it can never match a key
- * event because no key reports this name.
- */
+/** A rule carrying it keeps the command configured, so default backfill and the web fallback never re-add a binding the user removed. */
 export const UNASSIGNED_KEYBINDING_KEY = "unassigned";
 
 export const STATIC_KEYBINDING_COMMANDS = [
@@ -133,8 +128,6 @@ export const THREAD_JUMP_KEYBINDING_COMMANDS = [
 ] as const;
 export type ThreadJumpKeybindingCommand = (typeof THREAD_JUMP_KEYBINDING_COMMANDS)[number];
 
-// Shared list of numbered space-jump commands used by the web shortcut UI. Index 0 is
-// the first tab in the space strip (Void), matching the visual order of the switcher.
 export const SPACE_JUMP_KEYBINDING_COMMANDS = [
   "space.jump.1",
   "space.jump.2",
@@ -148,8 +141,6 @@ export const SPACE_JUMP_KEYBINDING_COMMANDS = [
 ] as const;
 export type SpaceJumpKeybindingCommand = (typeof SPACE_JUMP_KEYBINDING_COMMANDS)[number];
 
-// Shared list of numbered open-thread-tab jumps used by the web shortcut UI. Index 0 is
-// the leftmost tab in the chat header's tab strip. They ship without default bindings.
 export const THREAD_TAB_JUMP_KEYBINDING_COMMANDS = [
   "threadTab.jump.1",
   "threadTab.jump.2",
@@ -242,9 +233,7 @@ export const ResolvedKeybindingRule = Schema.Struct({
 }).annotate({ parseOptions: { onExcessProperty: "ignore" } });
 export type ResolvedKeybindingRule = typeof ResolvedKeybindingRule.Type;
 
-// Runtime snapshots include missing shipped defaults alongside the persisted rules.
-// Reserve the built-in inventory's space without lowering the 256-rule user budget; a
-// command may ship one rule per platform (macOS and the rest), so allow two each.
+// A command may ship one rule per platform, so allow two per built-in command on top of the 256-rule user budget.
 export const MAX_RESOLVED_KEYBINDINGS_COUNT =
   MAX_KEYBINDINGS_COUNT + 2 * STATIC_KEYBINDING_COMMANDS.length;
 

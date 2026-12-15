@@ -14,8 +14,7 @@ export function stripTrailingToolExitCode(value: string): {
   output: string | null;
   exitCode?: number;
 } {
-  // Match only the final marker. Searching from every whitespace position in
-  // the output makes a missing suffix quadratic on whitespace-heavy results.
+  // Match only the final marker: searching from every whitespace position is quadratic when the suffix is missing.
   const markerIndex = value.lastIndexOf("<");
   const match =
     markerIndex < 0 ? null : /^<exited with exit code (\d+)>\s*$/i.exec(value.slice(markerIndex));

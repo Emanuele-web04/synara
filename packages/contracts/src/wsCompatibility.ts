@@ -5,11 +5,7 @@ import { Schema } from "effect";
 import { NonNegativeInt } from "./baseSchemas";
 
 export const WS_PROTOCOL_EPOCH = 1;
-// Revision 2 changes PullRequestCommit.authors to permit name-only authors.
-// Revision 3 replaces pullRequests.list and pullRequests.reviewRequestCount with
-// githubInbox.list and adds the "rate-limited" PullRequestsUnavailableError reason.
-// Keep older revisions out of the compatibility range: a revision-2 client would
-// call methods this server no longer serves and could not decode the new error.
+// Revision 3 replaced pullRequests.list with githubInbox.list; a revision-2 client would call methods this server no longer serves.
 export const WS_PROTOCOL_MIN_REVISION = 3;
 export const WS_PROTOCOL_MAX_REVISION = 3;
 export const WS_BOOTSTRAP_METHOD = "bootstrap.negotiate";
@@ -17,9 +13,6 @@ export const WS_BOOTSTRAP_PATH = "/ws/bootstrap";
 export const WS_NEGOTIATE_HTTP_PATH = "/ws/negotiate";
 export const WS_FEATURE_PATH = "/ws";
 
-// These are protocol budgets, not server implementation details. Keeping the
-// browser's desired lease set and server admission on the same values prevents
-// prewarming from creating subscriptions the connection can never admit.
 export const WS_STREAM_LIMITS = {
   totalPerClient: 28,
   threadPerClient: 8,
@@ -32,13 +25,7 @@ export const WS_COMPATIBILITY_QUERY = {
   serverInstanceId: "x-synara-server-instance",
 } as const;
 
-/**
- * Feature-socket query flag by which a client declares it sits next to the backend (the
- * desktop app on the backend it spawned) and wants no permessage-deflate: compressing a
- * multi-megabyte snapshot only adds latency over loopback. It can only remove
- * compression; authentication, admission and payload limits do not read it. Servers
- * that predate it ignore it, and clients that omit it keep compression.
- */
+/** Compressing multi-megabyte snapshots over loopback only adds latency, so a co-located client opts out of permessage-deflate. */
 export const WS_FEATURE_UNCOMPRESSED_QUERY = {
   name: "x-synara-uncompressed",
   value: "1",
@@ -65,27 +52,20 @@ export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
 export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 export const WS_HUB_WORKSPACE_CAPABILITY = "projectAgent.hubs-v1";
-// The host knows the `mates.*` methods. A host built before SynMate answers an unknown method with a
-// connection-wide RPC defect, so clients only send `mates.*` to hosts that advertise this.
+// A host built before SynMate answers an unknown method with a connection-wide RPC defect, so only send `mates.*` to hosts advertising this.
 export const WS_MATES_CAPABILITY = "mates.synmate";
 export const WS_INBOX_CHAT_RECAPS_CAPABILITY = "inbox.chat-recaps";
-/** Paired devices may read and resolve connector proposals and relay OAuth redirects. */
 export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
 export const WS_SHELL_RESUME_CAPABILITY = "orchestration.shell-resume";
 export const WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY =
   "orchestration.thread-progressive-snapshot";
 
-// Capabilities the current client refuses to run without. Kept separate from
-// the advertised server list so a newer client can still negotiate with an
-// older server (over the legacy bootstrap socket) during a rollout window.
+// Kept apart from the advertised server list so a newer client can still negotiate with an older server during rollout.
 export const WS_CLIENT_REQUIRED_CAPABILITIES = [
   "orchestration.cursor-safe-streams",
   "orchestration.thread-detail-snapshot",
   "rpc.typed-errors",
-  // git.createDetachedWorktree is a streaming RPC on this client; an older
-  // server would answer it unary and the worktree-setup card would never
-  // advance, so require the capability and fail negotiation with a clear
-  // "update-server" instead.
+  // git.createDetachedWorktree streams here; an older server answers unary and the setup card never advances, so require the capability.
   "git.worktree-setup-progress",
 ] as const;
 
@@ -93,8 +73,6 @@ export const WS_SERVER_CAPABILITIES = [
   REMOTE_AGENT_GATEWAY_CAPABILITY,
   REMOTE_THREAD_HANDOFF_CAPABILITY,
   ...WS_CLIENT_REQUIRED_CAPABILITIES,
-  // Optional feature capability: older servers may omit it without making the
-  // rest of a newer client unusable during a staggered rollout.
   WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY,
   WS_GITHUB_PROJECT_PROVISIONING_CAPABILITY,
   WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,
@@ -112,8 +90,6 @@ export const WS_SERVER_CAPABILITIES = [
   WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY,
   WS_SHELL_RESUME_CAPABILITY,
   WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY,
-  // Single-handshake connect: negotiation is available over plain HTTP at
-  // WS_NEGOTIATE_HTTP_PATH, so a connect costs exactly one WebSocket upgrade.
   "transport.http-negotiate",
 ] as const;
 
@@ -130,7 +106,6 @@ export const WsBootstrapNegotiateInput = Schema.Struct({
 export type WsBootstrapNegotiateInput = typeof WsBootstrapNegotiateInput.Type;
 
 export const WsBootstrapNegotiateResult = Schema.Struct({
-  /** Controller reservation for a single remote renderer stream; never a credential. */
   remoteAttachmentId: Schema.optional(Schema.String),
   protocolEpoch: Schema.Int,
   negotiatedRevision: NonNegativeInt,

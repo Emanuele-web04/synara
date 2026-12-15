@@ -49,7 +49,6 @@ export const ServerDesktopUpdateInput = Schema.Struct({
   action: Schema.Literals(["check", "download", "install"]),
   confirmRestart: Schema.optional(Schema.Literal(true)),
   expectedVersion: Schema.optional(Version),
-  // A second request bearing this one-use token acknowledges receipt of the first response.
   restartToken: Schema.optional(boundedTrimmedNonEmptyString(128)),
 });
 export type ServerDesktopUpdateInput = typeof ServerDesktopUpdateInput.Type;

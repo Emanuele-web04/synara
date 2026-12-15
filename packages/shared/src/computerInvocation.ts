@@ -4,8 +4,7 @@ export const COMPUTER_USE_SLASH_COMMAND = "computer-use";
 
 export function parseComputerInvocation(text: string | undefined): { prompt: string } | null {
   if (!text) return null;
-  // Four spaces or a tab are Markdown code indentation, not a command. Quotes,
-  // fenced code, attachment blocks and mentions elsewhere never match.
+  // Four spaces or a tab are Markdown code indentation, not a command.
   const match = /^ {0,3}\/computer-use(?:[ \t\r\n]+([\s\S]*))?$/i.exec(text);
   return match ? { prompt: (match[1] ?? "").trim() } : null;
 }

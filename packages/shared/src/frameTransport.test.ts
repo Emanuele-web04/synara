@@ -307,7 +307,6 @@ describe("frame sink over a slow socket", () => {
   it("counts bytes still queued on the socket, which a settled send hides", async () => {
     const socket = slowSocket();
     const sink = makeFrameSink({
-      // Resolves at once, like Effect's WebSocket writer after `ws.send`.
       send: async (bytes) => socket.write(bytes.byteLength),
       isOpen: () => true,
       byteStream: socket.byteStream,

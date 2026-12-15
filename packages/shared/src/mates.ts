@@ -53,7 +53,6 @@ export const MATE_TEMPLATES: readonly MateTemplate[] = [
   },
 ];
 
-/** The coding crew created in one click: the ones that do not exist yet. */
 export const MATE_CREW = ["Frontend", "Backend", "QA"] as const;
 
 const PALETTE_SHAPES: readonly Exclude<MateMascotShape, "synara">[] = [
@@ -68,7 +67,6 @@ const PALETTE_SHAPES: readonly Exclude<MateMascotShape, "synara">[] = [
   "pill",
 ];
 
-/** The n-th mascot of the palette, cycling shapes and colors independently. */
 export function mascotForIndex(index: number): MateMascot {
   const safe = Math.max(0, Math.floor(index));
   return {
@@ -94,17 +92,14 @@ export const MATE_SCAN_SKIPPED_FOLDERS: ReadonlySet<string> = new Set([
 export interface MateProjectScanInput {
   readonly projectId: ProjectId;
   readonly projectName: string;
-  /** Names of the project's top-level folders (no hidden folders, no build output). */
   readonly topFolders: readonly string[];
   readonly appsFolders: readonly string[];
   readonly hasGitHubWorkflows: boolean;
-  /** Names of the mates that exist, to avoid duplicates. */
   readonly takenNames: readonly string[];
 }
 
 export interface MateProjectScan {
   readonly drafts: readonly MateDraft[];
-  /** The folders the drafts are about; empty when the draft covers the whole project. */
   readonly found: readonly string[];
   readonly message: string;
 }
@@ -230,7 +225,6 @@ function compileGlob(glob: string): RegExp {
   return compiled;
 }
 
-/** True when `path` (repository-relative, `/`-separated) is inside any of `globs`. */
 export function mateScopePathMatches(path: string, globs: readonly string[]): boolean {
   if (globs.length === 0) return true;
   const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -245,7 +239,6 @@ export function mateScopePathMatches(path: string, globs: readonly string[]): bo
   });
 }
 
-/** The changed files a task touched outside its mate's path scope (empty scope: none). */
 export function filesOutsideMateScope(
   files: readonly string[],
   globs: readonly string[],
@@ -254,10 +247,6 @@ export function filesOutsideMateScope(
   return files.filter((file) => !mateScopePathMatches(file, globs));
 }
 
-/**
- * The model a new mate starts on: its provider's economy model when the provider has one in
- * `availableSlugs`, else `null` (keep the user's choice). Never upgrades a choice silently.
- */
 export function economyModelSlug(
   provider: string,
   availableSlugs: readonly string[],

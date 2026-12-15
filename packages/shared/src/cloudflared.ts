@@ -27,7 +27,6 @@ export const CLOUDFLARED_ASSETS: Readonly<Record<string, { name: string; sha256:
   },
 };
 
-/** Build/CLI installation, never an administrative Cloudflare API call. */
 export async function installCloudflared(
   directory: string,
   platform = process.platform,

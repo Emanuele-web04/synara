@@ -280,11 +280,9 @@ describe("release download assets", () => {
 
     expect(mergeMirrorReleaseDownloads(githubV17, mirrorV17, fallback)).toEqual(mirrorV17);
 
-    // GitHub moved ahead to v1.7.1 while R2 still serves v1.7.0 -> serve GitHub immediately.
     const githubV171 = { ...githubV17, version: "v1.7.1" };
     expect(mergeMirrorReleaseDownloads(githubV171, mirrorV17, fallback)).toEqual(githubV171);
 
-    // GitHub API unavailable -> serve fresh R2 mirror instead of stale snapshot.
     expect(mergeMirrorReleaseDownloads(null, mirrorV17, fallback)).toEqual(mirrorV17);
 
     expect(mergeMirrorReleaseDownloads(null, null, fallback)).toEqual(fallback);

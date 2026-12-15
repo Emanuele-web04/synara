@@ -1,12 +1,8 @@
 export const HEATMAP_WINDOW_DAYS = 274;
 
-/** Non-empty intensity levels (1-4); 0 is an empty day. */
 const HEATMAP_LEVELS = 4;
 
-/**
- * Ranks a day against the other active days. Percent-of-max would collapse on token counts:
- * one spike day flattens the rest of the grid to level 1.
- */
+/** Percent-of-max collapses on token counts: one spike day flattens the rest of the grid to level 1. */
 export function heatmapIntensity(count: number, sortedActiveCounts: readonly number[]): number {
   if (count <= 0 || sortedActiveCounts.length === 0) {
     return 0;

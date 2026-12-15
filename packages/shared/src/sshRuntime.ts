@@ -8,7 +8,6 @@ export const SSH_RUNTIME_MAX_BYTES = 512 * 1024 * 1024;
 
 const RELEASE_REPOSITORY = "Emanuele-web04/synara";
 
-/** Map `uname -m` to a runtime architecture, or undefined when none is published. */
 export function sshRuntimeArch(machine: string): SshRuntimeArch | undefined {
   switch (machine.trim()) {
     case "x86_64":

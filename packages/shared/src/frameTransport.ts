@@ -152,12 +152,7 @@ export const classifyByFrameFlags = (frame: FrameClassification): FrameClassific
 
 export interface FrameTransportOptions<TStreamId extends string, TFrame> {
   readonly encode: (streamId: TStreamId, frame: TFrame) => Uint8Array;
-  /**
-   * Keyframe/codec-config classification, supplied by the owner of `TFrame`.
-   * Reading the flags off an unconstrained generic at runtime treats a missing
-   * field as `false`, so a frame type that spells them differently would leave
-   * every subscriber waiting for a keyframe that never comes.
-   */
+  /** A missing flag on an unconstrained generic reads false, leaving subscribers waiting for a keyframe that never comes. */
   readonly classify: (frame: TFrame) => FrameClassification;
   readonly queueLimit?: number;
   readonly socketBudgetBytes?: number;
@@ -178,13 +173,6 @@ interface Subscriber<TStreamId extends string> {
   flushing?: boolean;
 }
 
-/**
- * Bounded, keyframe-aware fan-out for any encoded frame stream.
- *
- * The transport retains only the latest codec-config and keyframe for late
- * subscribers. Slow subscribers drop their backlog and wait for a clean
- * keyframe rather than receiving undecodable delta frames.
- */
 export class FrameTransport<TStreamId extends string, TFrame> {
   private readonly subscribers = new Map<string, Subscriber<TStreamId>>();
   private readonly subscribersByStream = new Map<string, Set<Subscriber<TStreamId>>>();
@@ -258,9 +246,7 @@ export class FrameTransport<TStreamId extends string, TFrame> {
 
     if (isCodecConfig) {
       this.codecConfig.set(streamId, encoded);
-      // The cached keyframe belongs to the previous config and cannot be decoded
-      // under this one, so a subscriber arriving before the next keyframe must
-      // not be primed with it.
+      // The cached keyframe belongs to the previous config and cannot be decoded under this one.
       this.latestKeyframe.delete(streamId);
     } else if (isKeyframe) this.latestKeyframe.set(streamId, encoded);
 
@@ -310,11 +296,7 @@ export class FrameTransport<TStreamId extends string, TFrame> {
   private deliver(
     subscriber: Subscriber<TStreamId>,
     encoded: Uint8Array,
-    /**
-     * Codec config is never dropped outright (nothing decodes without it), but
-     * it does not ride past the caps either: a stalled subscriber keeps exactly
-     * one, the latest, in place of whatever backlog preceded it.
-     */
+    /** Codec config is never dropped (nothing decodes without it) but does not ride past the caps: a stalled subscriber keeps only the latest. */
     essential = false,
   ): void {
     if (!subscriber.sink.isOpen()) {
@@ -339,10 +321,7 @@ export class FrameTransport<TStreamId extends string, TFrame> {
     }
 
     if (essential) {
-      // A new config makes the queued frames moot: they belong to the old
-      // config, and the decoder needs the keyframe that follows the new one.
-      // Replacing the backlog also bounds a stall that sees config after
-      // config, which would otherwise grow the queue without limit.
+      // A new config makes queued frames moot, and replacing the backlog bounds a stall that sees config after config.
       subscriber.dropped += subscriber.queue.length;
       subscriber.queue.length = 0;
       subscriber.queue.push(encoded);
@@ -358,9 +337,7 @@ export class FrameTransport<TStreamId extends string, TFrame> {
       return;
     }
 
-    // The count cap alone let a backlog of huge keyframes grow unbounded
-    // (eight frames x whatever a frame weighs), so the queue is bounded in
-    // bytes too: whichever ceiling trips first drops the backlog.
+    // A count cap alone let a backlog of huge keyframes grow unbounded, so the queue is bounded in bytes too.
     if (
       subscriber.queue.length >= this.queueLimit ||
       subscriber.queuedBytes + encoded.byteLength > this.socketBudgetBytes
@@ -437,12 +414,7 @@ export const decodeFrameResyncRequest = (
   }
 };
 
-/**
- * The byte stream under a frame socket, when the caller can see it. A WebSocket
- * `send` returns as soon as the frame is queued on the TCP socket, so counting
- * bytes until `send` settles measures nothing; the socket's own write queue is
- * where a client that stopped reading actually shows up.
- */
+/** A WebSocket `send` returns once the frame is queued on the TCP socket; only the socket's write queue shows a client that stopped reading. */
 export interface FrameByteStream {
   readonly pendingBytes: () => number;
   readonly onDrain: (listener: () => void) => () => void;
@@ -486,9 +458,7 @@ export const makeFrameSink = (options: {
     isOpen: () => !failed && options.isOpen(),
     onWritable: (listener) => {
       listeners.add(listener);
-      // Queued frames are flushed when the socket drains, not only when a send
-      // settles: with a slow client the settle happens long before the bytes
-      // leave, and nothing else would wake the queue up.
+      // Flush on socket drain too: with a slow client `send` settles long before bytes leave, and nothing else wakes the queue.
       stopDrain ??= options.byteStream?.onDrain(notify) ?? null;
       return () => {
         listeners.delete(listener);

@@ -22,7 +22,6 @@ describe("parseGitLabRemoteUrl", () => {
       "https://gitlab.example.com/group/sub/app.git/",
       { host: "gitlab.example.com", path: "group/sub/app" },
     ],
-    // SSH ports are not web ports; HTTP(S) ports are.
     [
       "ssh://git@gitlab.example.com:2222/group/sub/app.git",
       { host: "gitlab.example.com", path: "group/sub/app" },

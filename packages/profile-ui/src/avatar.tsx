@@ -1,7 +1,3 @@
-// Single source of truth for the profile avatar — renders the user's photo when
-// set, otherwise the accent-colored circle with initials. Shared by the Profile header,
-// the Edit dialog, the shareable card, and the public profile page so they never drift.
-
 import { cn } from "./cn";
 
 interface ProfileAvatarProps {

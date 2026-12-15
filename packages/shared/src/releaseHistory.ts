@@ -1,5 +1,3 @@
-// Historical notes published verbatim on both surfaces. Each surface owns
-// its release list, ordering and any platform-specific copy.
 export interface ChangelogFeature {
   readonly id: string;
   readonly title: string;
@@ -4725,7 +4723,6 @@ export function archivedRelease(version: keyof typeof archive): ChangelogEntry {
   return { version, ...archive[version] };
 }
 
-// Older releases with different highlights on each surface still share some entries.
 const highlights = {
   "cursor-launch-fallbacks": {
     title: "Cursor launch fallback is much sturdier",

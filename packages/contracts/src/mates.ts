@@ -1,8 +1,3 @@
-// Wire contracts for Mates (Beta): mates, the main SynMate, delegations between mates,
-// interactive cards in mate threads, merge proof, and the `mates.*` stream.
-// Notes: A mate is a Hub (project kind "group") plus a mate profile. `Mate.id` is that Hub's
-// project id and `Mate.threadId` its coordinator thread. See docs/mates.md.
-
 import { Schema } from "effect";
 
 import {
@@ -21,20 +16,14 @@ import { PullRequestMergeMethod } from "./pullRequests";
 
 export const MATES_MAIN_MATE_NAME = "SynMate";
 
-/** Orchestration caps (HoloBot defaults). Tunable later; enforced on the server. */
 export const MATE_DELEGATION_MAX_DEPTH = 3;
 export const MATE_DELEGATIONS_PER_TURN = 4;
-/** Steps a mate may start on its own (from a wake or report turn, not a user message) for one
- * user request: HoloBot's roll-up cap. A user message resets nothing; it is its own request. */
 export const MATE_SELF_STEPS_PER_REQUEST = 2;
-/** Settings → Mates → Parallel tasks: tasks that run at once across every mate. Mates exist to
- * delegate, so the default fills a typical plan in one wave; the ceiling bounds real resources
- * (one provider session and usually one worktree per task). */
+/** The ceiling bounds real resources: one provider session and usually one worktree per task. */
 export const MATE_PARALLEL_TASKS_MIN = 1;
 export const MATE_PARALLEL_TASKS_MAX = 12;
 export const MATE_PARALLEL_TASKS_DEFAULT = 8;
-/** A mate's own Hub cap. It equals the ceiling so the shared Parallel tasks setting is the
- * one knob that decides how many of a mate's tasks run at once. */
+/** Equals the ceiling so the shared Parallel tasks setting is the one knob for how many of a mate's tasks run at once. */
 export const MATE_MAX_CONCURRENT_WORKERS = MATE_PARALLEL_TASKS_MAX;
 
 export const MATE_NAME_MAX_LENGTH = 80;
@@ -82,11 +71,9 @@ export type MateMascot = typeof MateMascot.Type;
 export const MateKind = Schema.Literals(["main", "mate"]);
 export type MateKind = typeof MateKind.Type;
 
-/** `auto`: delegated work starts on its own. `ask`: a Start / Not now card waits for the user. */
 export const MateAutonomy = Schema.Literals(["auto", "ask"]);
 export type MateAutonomy = typeof MateAutonomy.Type;
 
-/** A repository-relative glob such as `apps/web/**`. Guidance and warnings only, never a sandbox. */
 export const MatePathGlob = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 export type MatePathGlob = typeof MatePathGlob.Type;
 
@@ -109,28 +96,16 @@ const MatePinnedSkills = Schema.Array(MatePinnedSkill).check(
   Schema.isMaxLength(MATE_PINNED_SKILLS_MAX),
 );
 
-/**
- * A rule answers one kind of provider approval: command execution, and nothing else (never file
- * writes, network, MCP or tool calls).
- */
 export const MateApprovalRuleKind = Schema.Literals(["command"]);
 export type MateApprovalRuleKind = typeof MateApprovalRuleKind.Type;
 
-/** Longer commands are never offered as a rule. */
 export const MATE_RULE_COMMAND_MAX_LENGTH = 4_000;
 export const MATE_RULES_MAX = 200;
 
-/**
- * The providers whose command approvals carry the exact command, so a rule can match them.
- * Every other provider's approvals always ask.
- */
+/** Only these providers' command approvals carry the exact command, so a rule can match them; others always ask. */
 export const MATE_RULE_PROVIDERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
 
-/**
- * "Always allow for <mate>": a later request of exactly `command` (trimmed, nothing else) in the
- * mate's chat or its task threads is approved once without asking. Made only by the user on an
- * approval card; removed from the mate's sheet.
- */
+/** Always allow: a later request of exactly this command (trimmed) is approved once without asking; made only by the user on an approval card. */
 export const MateApprovalRule = Schema.Struct({
   kind: MateApprovalRuleKind,
   command: TrimmedNonEmptyString.check(Schema.isMaxLength(MATE_RULE_COMMAND_MAX_LENGTH)),
@@ -138,7 +113,6 @@ export const MateApprovalRule = Schema.Struct({
 });
 export type MateApprovalRule = typeof MateApprovalRule.Type;
 
-/** Derived: waiting (needs the user) wins over working, which wins over idle. */
 export const MateStatus = Schema.Literals(["idle", "working", "waiting", "paused"]);
 export type MateStatus = typeof MateStatus.Type;
 
@@ -151,7 +125,6 @@ export const Mate = Schema.Struct({
   instructions: MateInstructions,
   scope: MateScope,
   modelSelection: ModelSelection,
-  /** The engine its tasks start on; absent means the chat's. */
   taskModelSelection: Schema.optional(ModelSelection),
   autonomy: MateAutonomy,
   pinnedSkills: MatePinnedSkills,
@@ -161,17 +134,9 @@ export const Mate = Schema.Struct({
   revision: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
-  /** When the user last read this mate's chat; absent when never read (or an older host). */
   readAt: Schema.optional(IsoDateTime),
-  /** The user marked the chat unread after reading it. */
   markedUnread: Schema.optional(Schema.Boolean),
-  /**
-   * When the mate last said something in its chat: its newest finished reply that is not a
-   * silent check-in (`SILENT`). Null when it has said nothing yet; absent from hosts that
-   * predate it.
-   */
   lastSpokeAt: Schema.optional(Schema.NullOr(IsoDateTime)),
-  /** Its approval rules, oldest first; absent from hosts that predate them. */
   rules: Schema.optional(Schema.Array(MateApprovalRule)),
 });
 export type Mate = typeof Mate.Type;
@@ -190,9 +155,7 @@ export type MateRecapMode = typeof MateRecapMode.Type;
 
 export const MateSettings = Schema.Struct({
   recapMode: MateRecapMode,
-  /** Mates may write to and stop any chat without asking when the user started the turn. */
   controlWithoutAsking: Schema.Boolean,
-  /** Shows the merge proof card and its Merge button. Off by default: merging is sensitive. */
   mergeProofEnabled: Schema.Boolean,
   maxParallelTasks: PositiveInt.check(
     Schema.isGreaterThanOrEqualTo(MATE_PARALLEL_TASKS_MIN),
@@ -208,11 +171,6 @@ export const DEFAULT_MATE_SETTINGS: MateSettings = {
   maxParallelTasks: MATE_PARALLEL_TASKS_DEFAULT,
 };
 
-/**
- * `awaiting-start`: the target mate asks before starting (autonomy "ask").
- * `sent` → `working` → `completed` | `failed` | `cancelled`. `waiting` means a task of the
- * delegation is waiting on the user.
- */
 export const MateDelegationState = Schema.Literals([
   "awaiting-start",
   "sent",
@@ -239,13 +197,11 @@ export const MateDelegation = Schema.Struct({
   depth: PositiveInt,
   fromMateId: ProjectId,
   fromThreadId: ThreadId,
-  /** The requester's turn that handed this out; null when unknown, absent from older hosts. */
   fromTurnId: Schema.optional(Schema.NullOr(TurnId)),
   toMateId: ProjectId,
   toThreadId: ThreadId,
   brief: TrimmedNonEmptyString.check(Schema.isMaxLength(MATE_BRIEF_MAX_LENGTH)),
   state: MateDelegationState,
-  /** True when the chain started from a human message (it may drive other chats). */
   humanRooted: Schema.Boolean,
   resultSummary: MateResultSummary,
   taskIds: Schema.Array(TrimmedNonEmptyString),
@@ -260,7 +216,6 @@ export const MATE_CARD_RESOLVED_ACTIVITY_KIND = "mates.card.resolved";
 export const MATE_DELEGATION_ACTIVITY_KIND = "mates.delegation";
 export const MATE_REPORT_ACTIVITY_KIND = "mates.report";
 export const MATE_CONTROL_ACTIVITY_KIND = "mates.control";
-/** A command a mate's rule approved without asking (a plain line in the thread). */
 export const MATE_RULE_ALLOWED_ACTIVITY_KIND = "mate-rule.allowed";
 
 export const MATE_DELEGATION_MESSAGE_PREFIX = "mates:delegation:";
@@ -286,7 +241,6 @@ export type MateCardOption = typeof MateCardOption.Type;
 export const MATE_CARD_TITLE_MAX_LENGTH = 400;
 export const MATE_CARD_BODY_MAX_LENGTH = 4_000;
 
-/** The pull request a `merge-pr` card asks about, as it stood when the card was posted. */
 export const MateCardPullRequest = Schema.Struct({
   threadId: ThreadId,
   number: PositiveInt,
@@ -297,17 +251,14 @@ export const MateCardPullRequest = Schema.Struct({
 });
 export type MateCardPullRequest = typeof MateCardPullRequest.Type;
 
-/** The finished task a `ship-pr` card asks about: nothing is pushed until the user says Yes. */
 export const MateCardTask = Schema.Struct({
   id: TrimmedNonEmptyString,
   threadId: ThreadId,
   branch: TrimmedNonEmptyString,
-  /** The project the branch belongs to, so the question names where it pushes. */
   projectName: Schema.optional(TrimmedNonEmptyString),
 });
 export type MateCardTask = typeof MateCardTask.Type;
 
-/** What an answer did beyond being recorded: a `merge-pr` card's merge, or why it did not. */
 export const MateCardOutcome = Schema.Struct({
   kind: Schema.Literals(["merged", "enqueued", "refused"]),
   message: Schema.optional(Schema.String.check(Schema.isMaxLength(400))),
@@ -339,11 +290,6 @@ export const MateCardResolution = Schema.Struct({
 });
 export type MateCardResolution = typeof MateCardResolution.Type;
 
-/**
- * Payload of a `mates.delegation` activity. Appended to the requester's thread ("→ Frontend is
- * on it") and to the target mate's thread ("Message from SynMate"); live state comes from the
- * `mates.*` stream by `delegationId`.
- */
 export const MateDelegationNotice = Schema.Struct({
   delegationId: TrimmedNonEmptyString,
   fromMateId: ProjectId,
@@ -353,12 +299,7 @@ export const MateDelegationNotice = Schema.Struct({
 });
 export type MateDelegationNotice = typeof MateDelegationNotice.Type;
 
-/**
- * Payload of a `mates.report` activity in the requester's thread. The report itself is the
- * user-role message `messageId` (prefix `mates:report:`) that wakes the requester; clients hide
- * that message and draw this card instead.
- */
-/** A delegation as it stood when its report was sent; kept so old cards outlive the snapshot. */
+/** The report is the user-role message messageId (prefix mates:report:) that wakes the requester; clients hide it and draw this card. */
 export const MateReportEntry = Schema.Struct({
   delegationId: TrimmedNonEmptyString,
   toMateId: ProjectId,
@@ -413,17 +354,14 @@ export const MateMergeProof = Schema.Struct({
   headSha: TrimmedNonEmptyString,
   baseBranch: TrimmedNonEmptyString,
   state: Schema.Literals(["open", "closed", "merged"]),
-  /** Required checks on the current head: all green, some pending, or some failed. */
   checks: Schema.Literals(["passing", "pending", "failing", "none"]),
   failingChecks: Schema.Array(TrimmedNonEmptyString),
-  /** The PR is behind its base and needs an update before the proof is fresh. */
   behind: Schema.Boolean,
   conflicts: Schema.Boolean,
   redFlags: Schema.Array(MateMergeRedFlag),
   additions: NonNegativeInt,
   deletions: NonNegativeInt,
   changedFiles: NonNegativeInt,
-  /** Merge is enabled only when this is true. */
   ready: Schema.Boolean,
   checkedAt: IsoDateTime,
 });
@@ -443,7 +381,6 @@ export type MateMessageReactions = typeof MateMessageReactions.Type;
 export const MatesSnapshot = Schema.Struct({
   mates: Schema.Array(Mate),
   settings: MateSettings,
-  /** Host ceiling for settings.maxParallelTasks; absent on older hosts. */
   parallelTasksMaximum: Schema.optional(PositiveInt),
   delegations: Schema.Array(MateDelegation),
   tasks: Schema.Array(
@@ -452,7 +389,6 @@ export const MatesSnapshot = Schema.Struct({
       task: HubWorkItem,
     }),
   ),
-  /** The user's reactions in mate chats; absent from hosts that predate them. */
   reactions: Schema.optional(Schema.Array(MateMessageReactions)),
 });
 export type MatesSnapshot = typeof MatesSnapshot.Type;
@@ -461,7 +397,6 @@ export const MatesListInput = Schema.Struct({});
 export type MatesListInput = typeof MatesListInput.Type;
 
 export const MatesEnsureMainInput = Schema.Struct({
-  /** Engine for SynMate's chat when it is created; ignored afterwards. */
   modelSelection: Schema.optional(ModelSelection),
 });
 export type MatesEnsureMainInput = typeof MatesEnsureMainInput.Type;
@@ -490,7 +425,6 @@ export const MatesUpdateInput = Schema.Struct({
   instructions: Schema.optional(MateInstructions),
   scope: Schema.optional(MateScope),
   modelSelection: Schema.optional(ModelSelection),
-  /** `null` clears it (tasks follow the chat's engine). */
   taskModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   autonomy: Schema.optional(MateAutonomy),
   pinnedSkills: Schema.optional(MatePinnedSkills),
@@ -519,9 +453,7 @@ export type MatesCardActionInput = typeof MatesCardActionInput.Type;
 export const MatesCardActionResult = Schema.Struct({
   cardId: TrimmedNonEmptyString,
   optionId: TrimmedNonEmptyString,
-  /** Mates created by this answer, when the card created any. */
   createdMateIds: Schema.Array(ProjectId),
-  /** What the answer did, when it did more than record itself (a merge). */
   outcome: Schema.optional(MateCardOutcome),
 });
 export type MatesCardActionResult = typeof MatesCardActionResult.Type;
@@ -555,11 +487,7 @@ export type MatesMergeResult = typeof MatesMergeResult.Type;
 export const MatesUpdateBranchInput = Schema.Struct({ threadId: ThreadId });
 export type MatesUpdateBranchInput = typeof MatesUpdateBranchInput.Type;
 
-/**
- * Local apply: a task whose project has no pull request (no remote, local-only work) still
- * needs a way into the project checkout. The server merges the task's branch in the main
- * checkout, refusing a dirty tree or conflicts instead of improvising around them.
- */
+/** A task with no pull request still needs a way into the checkout: merge its branch, refusing a dirty tree or conflicts. */
 export const MatesApplyLocalInput = Schema.Struct({ threadId: ThreadId });
 export type MatesApplyLocalInput = typeof MatesApplyLocalInput.Type;
 
@@ -591,18 +519,13 @@ export const MatesReactInput = Schema.Struct({
 });
 export type MatesReactInput = typeof MatesReactInput.Type;
 
-/** Marks a mate's chat read now; with `unread` the user marks it unread instead. */
 export const MatesMarkReadInput = Schema.Struct({
   mateId: ProjectId,
   unread: Schema.Boolean,
 });
 export type MatesMarkReadInput = typeof MatesMarkReadInput.Type;
 
-/**
- * "Always allow for <mate>" on the pending command approval `requestId` of `threadId` (the mate's
- * chat or one of its task threads). The server reads the exact command from the request itself;
- * the client never sends it.
- */
+/** The server reads the exact command from the request itself; the client never sends it. */
 export const MatesAddRuleInput = Schema.Struct({
   threadId: ThreadId,
   requestId: ApprovalRequestId,

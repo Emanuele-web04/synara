@@ -13,8 +13,6 @@ describe("heatmapIntensity", () => {
   });
 
   it("spreads skewed token counts across all levels instead of collapsing to level 1", () => {
-    // One spike day plus many small days: percent-of-max bucketing would put every
-    // day except the spike at level 1.
     const counts = [1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 7_000, 4_000_000];
     const levels = counts.map((count) => heatmapIntensity(count, sorted(counts)));
     expect(levels).toEqual([1, 1, 2, 2, 3, 3, 4, 4]);

@@ -217,7 +217,6 @@ export const AGENT_MENTION_ALIASES_BY_PROVIDER: Record<
   omp: {},
 } as const satisfies Record<ProviderKind, Record<string, AgentAliasDefinition>>;
 
-// Backward compatibility for legacy call sites that still expect a flat alias table.
 export const AGENT_MENTION_ALIASES: Record<string, AgentAliasDefinition> = Object.assign(
   {},
   ...Object.values(AGENT_MENTION_ALIASES_BY_PROVIDER),
@@ -242,10 +241,6 @@ function mapAgentEntries(input: Record<string, AgentAliasDefinition>): ResolvedA
     .toSorted((a, b) => a.alias.localeCompare(b.alias));
 }
 
-/**
- * Get all available agent aliases for a provider. When no provider is passed,
- * returns the global union for parsing and validation helpers.
- */
 export function getAgentMentionAliases(provider?: ProviderKind): ResolvedAgentAlias[] {
   if (provider) {
     return mapAgentEntries(AGENT_MENTION_ALIASES_BY_PROVIDER[provider]);
@@ -267,9 +262,6 @@ export function getAgentMentionAutocompleteAliases(provider: ProviderKind): Reso
   });
 }
 
-/**
- * Resolve an agent alias. When a provider is passed, only provider-specific aliases are considered.
- */
 export function resolveAgentAlias(
   alias: string,
   provider?: ProviderKind,

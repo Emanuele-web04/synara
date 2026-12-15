@@ -33,7 +33,6 @@ type FunctionName = keyof typeof FUNCTIONS;
 const isFunctionName = (name: string): name is FunctionName => Object.hasOwn(FUNCTIONS, name);
 
 export interface InlineVisualFormula {
-  /** NaN when the result is not a finite number (division by zero, sqrt of a negative). */
   readonly evaluate: (values: Readonly<Record<string, number>>) => number;
 }
 
@@ -60,7 +59,6 @@ function tokenize(source: string): string[] | string {
   return tokens;
 }
 
-/** Compiles once; unknown names and syntax errors are reported, never evaluated. */
 export function compileInlineVisualFormula(
   source: string,
   variables: ReadonlySet<string>,

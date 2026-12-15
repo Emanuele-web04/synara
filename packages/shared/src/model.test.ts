@@ -144,7 +144,6 @@ describe("normalizeModelSlug", () => {
   });
 
   it("uses provider-specific aliases", () => {
-    // Bare aliases match Claude Code 2.1.335's `resolvedModel` for each alias.
     expect(normalizeModelSlug("fable", "claudeAgent")).toBe("claude-fable-5-2");
     expect(normalizeModelSlug("fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
     expect(normalizeModelSlug("claude-fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
@@ -264,7 +263,6 @@ describe("resolveSelectableModel", () => {
   });
 
   it("prefers an alias discovery resolved over the static alias table", () => {
-    // Claude Code resolves `fable` to its newest release; the static table can lag.
     const options = [
       { slug: "claude-fable-5-3", name: "Claude Fable 5.3", aliases: ["fable"] },
       { slug: "claude-fable-5-2", name: "Claude Fable 5.2" },

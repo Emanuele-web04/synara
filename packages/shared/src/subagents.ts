@@ -40,8 +40,7 @@ export interface ParsedSubagentIdentityDirectory {
   readonly byAgentId: ReadonlyMap<string, ParsedSubagentIdentityHint>;
 }
 
-// Internal agent definitions that only exist to carry effort (already surfaced
-// separately); they must never render as a subagent role/nickname suffix.
+// Worker-tier agent types only carry effort (shown elsewhere), so they never render as a subagent role or nickname suffix.
 const WORKER_TIER_ROLE_PATTERN = /^worker-(?:low|medium|high|xhigh)$/i;
 
 export function isWorkerTierSubagentRole(role: string | null | undefined): boolean {

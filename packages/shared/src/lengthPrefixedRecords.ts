@@ -1,18 +1,8 @@
-/**
- * Splitting `u32 little-endian length` + payload records out of a byte stream.
- *
- * A native helper that pushes binary payloads at the server — the iOS device
- * helper over a unix socket today — frames them this way, because a pipe or
- * socket delivers arbitrary chunks and the envelope inside is not
- * self-delimiting. The payload is passed through
- * untouched: it is already a frame envelope, and decoding it here would
- * duplicate the codec that owns that job.
- */
+/** Payload passed through untouched: it is already a frame envelope, and decoding here would duplicate the codec. */
 
 import { ByteAccumulator } from "./byteAccumulator";
 
 export const LENGTH_PREFIX_BYTES = 4;
-/** Default ceiling on one record, past which the stream is treated as desynced. */
 export const DEFAULT_MAX_RECORD_BYTES = 8 * 1024 * 1024;
 
 export class LengthPrefixedRecordError extends Error {
@@ -27,14 +17,7 @@ export class LengthPrefixedRecordError extends Error {
   }
 }
 
-/**
- * Accumulates chunks and yields whole records.
- *
- * A record larger than the limit throws rather than being skipped: the length is
- * read from the same bytes that would have to be trusted to find the next
- * record, so an implausible length means the reader has lost the framing and
- * cannot resynchronize. The caller drops the connection.
- */
+/** Oversize throws rather than skips: the length comes from the same bytes needed to find the next record, so framing is lost. */
 export class LengthPrefixedRecordParser {
   private readonly pending = new ByteAccumulator();
 

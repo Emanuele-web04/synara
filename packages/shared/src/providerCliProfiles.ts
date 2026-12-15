@@ -57,10 +57,7 @@ export function providerCliCommandName(input: {
   )}`;
 }
 
-// Login entry points verified against each CLI's authentication documentation.
-// Pi-family /login is a TUI command: never pass it as a model prompt argument.
-// `flow` says how much of the login Synara can guide: a "browser" login prints a link and
-// finishes in the browser, an "interactive" one asks questions in the terminal itself.
+// Pi-family `/login` is a TUI command: never pass it as a model prompt argument.
 export const PROVIDER_AUTHENTICATION = {
   codex: {
     flow: "browser",

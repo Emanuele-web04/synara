@@ -9,19 +9,6 @@ import {
   parseCuaShieldArgs,
 } from "./cuaDriverProtocol";
 
-/**
- * The macOS cua-driver tool inventory at the pinned release (driver 0.28.2,
- * Synara native patch, embedded serve). `platform-macos` `tools::register_all`
- * registers the platform and core tools; the cua-driver binary adds
- * `check_for_update` and — only under the upstream preview admission the
- * embedded host never grants — `history_status`/`history_query`.
- *
- * The classification of every row lives in
- * `docs/computer-use-cua/v2-parity-matrix.md`. The allowlists below are the
- * whole server→host boundary: a name absent from both is refused by the
- * desktop host before a daemon even starts, so a new driver tool is
- * unreachable by default and adding one here is the audited act.
- */
 const REGISTERED_MACOS_TOOLS = [
   "list_windows",
   "list_spaces",
@@ -49,14 +36,9 @@ const REGISTERED_MACOS_TOOLS = [
   "invoke_menu",
   "set_window_frame",
   "kill_app",
-  // Rev 17 hidden-workspace lifecycle; verified live against hidden and
-  // minimized windows. Reachability is decided by the allowlists.
   "set_app_visibility",
   "set_window_minimized",
-  // Rev 18 read-only AX observer settle; allowlisted for backend-internal
-  // post-action observation and the explicit computer_wait settle path.
   "wait_for_settle",
-  // Surfaced through `click` arguments rather than dispatched by name.
   "double_click",
   "right_click",
   "check_permissions",
@@ -68,7 +50,6 @@ const REGISTERED_MACOS_TOOLS = [
   "get_session",
   "list_sessions",
   "get_session_state",
-  // Host-internal cursor ownership; posture is set at spawn and bootstrap.
   "set_agent_cursor_enabled",
   "set_agent_cursor_motion",
   "set_agent_cursor_theme",
@@ -101,8 +82,6 @@ const AGENT_UNREACHABLE_TOOLS = REGISTERED_MACOS_TOOLS.filter(
 
 describe("cuaDriverProtocol tool boundary", () => {
   it("allowlists exactly the audited tool set", () => {
-    // The two sets together are the complete server→host vocabulary — both
-    // directions pinned so an allowlist edit is a deliberate audit event.
     expect([...CUA_READ_TOOLS].sort()).toEqual(
       [
         "check_input_ready",
@@ -146,9 +125,6 @@ describe("cuaDriverProtocol tool boundary", () => {
   });
 
   it("keeps every host-internal and browser-family driver tool unreachable", () => {
-    // Every registered name not in the allowlists must stay out: the audit
-    // classifies each one as host-internal or browser-owned, and this list
-    // exists so a stray allowlist entry cannot quietly reopen them.
     expect(AGENT_UNREACHABLE_TOOLS.sort()).toEqual(
       [
         "double_click",
@@ -188,10 +164,6 @@ describe("cuaDriverProtocol tool boundary", () => {
   });
 
   it("admits the browser family only through its own tool set", () => {
-    // Browser calls ride CDP on session-scoped target_id/tab_id capabilities,
-    // never the desktop frame/pixel machinery — the family membership is
-    // pinned so a stray entry cannot smuggle a browser name into the desktop
-    // allowlists or an unregistered name into the family.
     expect([...CUA_BROWSER_TOOLS].sort()).toEqual(
       [
         "get_browser_state",
@@ -215,8 +187,6 @@ describe("cuaDriverProtocol tool boundary", () => {
   });
 
   it("admits only names the macOS driver actually registers", () => {
-    // A typo'd allowlist entry would pass both sets above while naming
-    // nothing the driver has — keep the allowlist inside the real registry.
     const registered = new Set<string>(REGISTERED_MACOS_TOOLS);
     for (const name of [...CUA_READ_TOOLS, ...CUA_ACTION_TOOLS, ...CUA_BROWSER_TOOLS]) {
       expect(registered.has(name), name).toBe(true);
@@ -225,9 +195,6 @@ describe("cuaDriverProtocol tool boundary", () => {
 });
 
 describe("cuaCleanupAcknowledged", () => {
-  // The retirement gate is deliberately strict: every field must read exactly
-  // as the protocol documents before a generation may be killed or replaced —
-  // anything less leaves held OS input unprovable and closes admission instead.
   const PID = 4242;
   const complete = {
     pid: PID,
@@ -326,8 +293,6 @@ describe("parseCuaShieldArgs", () => {
       shieldId: "shield-1",
     });
     expect(parseCuaShieldArgs({ action: "release_all" })).toEqual({ action: "release_all" });
-    // release_all stays minimal: it must work even for a caller that cannot
-    // name the shields it is dropping.
     expect(parseCuaShieldArgs({ action: "release_all", shield_id: 42 })).toEqual({
       action: "release_all",
     });

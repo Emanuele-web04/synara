@@ -67,9 +67,7 @@ function isActivityOrderStable(activities: ReadonlyArray<OrderableActivity>): bo
   return true;
 }
 
-// Store activity arrays are immutable and appended in order, so the common case is already
-// sorted; a linear pre-check plus a per-array cache avoids re-copying and re-sorting the full
-// list on every summary recomputation (this runs per store flush while a thread streams).
+// Store arrays are append-ordered so usually sorted: a linear pre-check plus per-array cache avoids re-sorting on every flush while streaming.
 function orderedActivities<TActivity extends OrderableActivity>(
   activities: ReadonlyArray<TActivity>,
 ): ReadonlyArray<TActivity> {
@@ -105,10 +103,7 @@ export function approvalRequestKindFromRequestType(
       return "permissions";
     case "tool_approval":
       return "tool";
-    // Adapters historically classified generic/MCP tool approvals by item type
-    // instead of the canonical "tool_approval". A request.opened is always an
-    // approval, and an approval without a kind is unrenderable — the turn hangs
-    // with no way to respond — so map the legacy value rather than dropping it.
+    // Adapters classified generic/MCP tool approvals by item type; an approval without a kind is unrenderable and hangs the turn, so map it.
     case "dynamic_tool_call":
       return "tool";
     default:
@@ -238,10 +233,7 @@ export function derivePendingThreadRequestIds(input: {
     >
   >;
 }): PendingThreadRequestIds {
-  // A present settlement projection is authoritative for every interaction
-  // kind, including an empty array and terminal-but-unconfirmed rows such as
-  // `uncertain`. Only snapshots that omit the projection entirely fall back to
-  // activity replay for legacy/imported compatibility.
+  // A present settlement projection is authoritative, even empty; only snapshots that omit it fall back to activity replay (legacy/imported).
   const projectedOpenApprovals = new Map<string, string>();
   const projectedOpenUserInputs = new Map<string, string>();
   for (const interaction of input.pendingInteractions ?? []) {

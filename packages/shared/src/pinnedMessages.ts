@@ -5,7 +5,6 @@ import {
   type PinnedMessage,
 } from "@synara/contracts";
 
-// Preserve no-op references while keeping mutation helpers typed as mutable-array outputs.
 function keepExistingPins(pins: readonly PinnedMessage[]): PinnedMessage[] {
   return pins as PinnedMessage[];
 }

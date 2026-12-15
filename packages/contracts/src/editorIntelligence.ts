@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas";
 
-/** UTF-16 offsets, relative paths, and immutable snapshots. Services never save files. */
 const EditorPath = TrimmedNonEmptyString.check(Schema.isMaxLength(4_096));
 const EditorText = Schema.String.check(Schema.isMaxLength(2_000_000));
 export const EditorDocument = Schema.Struct({

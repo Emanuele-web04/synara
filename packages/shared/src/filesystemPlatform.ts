@@ -28,10 +28,7 @@ export async function syncDirectoryEntry(
   }
 }
 
-/**
- * Flushes a regular file created by Synara. Windows FlushFileBuffers requires
- * write access; POSIX additionally retains no-follow protection.
- */
+/** Windows FlushFileBuffers requires write access; POSIX additionally keeps no-follow protection. */
 export async function syncRegularFile(
   filePath: string,
   platform: NodeJS.Platform = process.platform,
@@ -56,11 +53,7 @@ export function sameFileIdentity(
   return !supportsPosixPermissions(platform) || (left.dev === right.dev && left.ino === right.ino);
 }
 
-/**
- * macOS launches an `.app` directory when it is opened, so actions that
- * promise to show one in Finder must reveal it like a file. Other dotted
- * folder names (`next.js`, `v1.2`) are plain folders and still open.
- */
+/** macOS launches an `.app` directory when opened, so reveal it like a file; dotted names like `next.js` are plain folders. */
 export function isMacAppBundlePath(
   directoryPath: string,
   platform: NodeJS.Platform = process.platform,

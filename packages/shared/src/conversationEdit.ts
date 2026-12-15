@@ -32,17 +32,12 @@ export type TailUserMessageEditTarget =
         | "spans-multiple-turns";
     };
 
-/** The turn a tail prompt started when that turn settled without assistant output. */
 export type FailedTailTurnHint = {
   readonly turnId: string;
   readonly pendingMessageId: string;
 };
 
-// A turn can fail after it starts (model unavailable, provider error) before it
-// produces any assistant message. The user message it was started from keeps
-// `turnId: null`, so message-only tail resolution reports `missing-turn-metadata`
-// even though the turn exists and can be rolled back. Derive that missing link
-// from the settled turn so edit-and-resend can replay the prompt instead.
+// A turn failing before any assistant message leaves the user message's turnId null; derive the link from the settled turn.
 export function failedTailTurnHintFor(
   turn:
     | {
@@ -95,7 +90,6 @@ function findLatestConversationUserMessageIndex(
 ): number {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    // Structured replies are not editable, but still close the preceding prompt tail.
     if (
       message?.role === "user" &&
       (isNativeEditableSource(message.source) || message.source === "async-user-input")

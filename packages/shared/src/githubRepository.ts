@@ -1,4 +1,3 @@
-/** Conservative validation for the `owner/repository` form accepted by GitHub CLI. */
 export function isValidGitHubRepositoryNameWithOwner(repository: string): boolean {
   const normalized = repository.trim();
   const separator = normalized.indexOf("/");
@@ -13,10 +12,6 @@ export function isValidGitHubRepositoryNameWithOwner(repository: string): boolea
   );
 }
 
-/**
- * Parse the deliberately small input surface used when provisioning a GitHub project.
- * Accepts `owner/repository` or a credential-free GitHub.com HTTPS repository root.
- */
 export function parseGitHubRepositoryInput(input: string | null | undefined): string | null {
   const trimmed = input?.trim() ?? "";
   if (isValidGitHubRepositoryNameWithOwner(trimmed)) return trimmed;
@@ -28,7 +23,6 @@ export function parseGitHubRepositoryInput(input: string | null | undefined): st
     : null;
 }
 
-/** Normalize a supported GitHub remote URL into its `owner/repository` identity. */
 export function parseGitHubRepositoryNameWithOwnerFromRemoteUrl(
   url: string | null | undefined,
 ): string | null {
@@ -45,7 +39,6 @@ export function parseGitHubRepositoryNameWithOwnerFromRemoteUrl(
     : null;
 }
 
-/** Extract the `owner/repository` identity from a GitHub pull-request web URL. */
 export function parseGitHubRepositoryNameWithOwnerFromPullRequestUrl(
   url: string | null | undefined,
 ): string | null {
@@ -67,9 +60,7 @@ export function normalizeGitHubPullRequestUrl(input: string | null | undefined):
     : null;
 }
 
-// Repository-level pull-request identity and local-project association helpers live in their own
-// module, but are exposed through this established GitHub subpath so dev servers do not need a
-// restart when the helper set grows.
+// Exposed through this established subpath so dev servers need no restart when the helper set grows.
 export {
   coalescePullRequestListEntries,
   pullRequestListEntryHasProject,

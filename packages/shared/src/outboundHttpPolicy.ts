@@ -21,8 +21,7 @@ const blockedAddresses = new Net.BlockList();
 const ipv4MappedAddresses = new Net.BlockList();
 ipv4MappedAddresses.addSubnet("0.0.0.0", 0, "ipv4");
 
-// RFC 2544 benchmarking. Fake-ip DNS modes (Clash/Mihomo, Surge) answer lookups
-// with addresses from this range; the issuing proxy intercepts the connection.
+// RFC 2544 range: fake-ip DNS modes (Clash/Mihomo, Surge) answer lookups from it and the issuing proxy intercepts the connection.
 const benchmarkAddresses = new Net.BlockList();
 benchmarkAddresses.addSubnet("198.18.0.0", 15, "ipv4");
 
@@ -93,12 +92,7 @@ export function assertExactLoopbackIpAddress(address: string, allowIpv4Subnet = 
   }
 }
 
-/**
- * Whether an IPv4 address sits in the RFC 2544 benchmarking range
- * (198.18.0.0/15). It stays on the shared blocklist; callers pinned to
- * hard-coded origins can opt in per request because the only listener on these
- * addresses is the fake-ip proxy that issued them.
- */
+/** Stays on the shared blocklist; callers pinned to hard-coded origins can opt in per request since only the fake-ip proxy listens there. */
 export function isBenchmarkIpAddress(address: string): boolean {
   return Net.isIP(address) === 4 && benchmarkAddresses.check(address, "ipv4");
 }

@@ -283,7 +283,6 @@ export function terminalCliKindFromValue(value: string | null | undefined): Term
     : null;
 }
 
-// Prefer the actual spawned process name over shell aliases when attributing terminal providers.
 export function deriveTerminalProcessIdentity(
   command: string | null | undefined,
 ): TerminalCommandIdentity | null {
@@ -377,12 +376,10 @@ export function deriveTerminalCommandIdentity(command: string): TerminalCommandI
     : null;
 }
 
-// Keep the legacy string-only helper for thread-title renames and narrow call sites.
 export function deriveTerminalTitleFromCommand(command: string): string | null {
   return deriveTerminalCommandIdentity(command)?.title ?? null;
 }
 
-// Consume terminal input incrementally and emit terminal identity only when Enter submits a command.
 export function consumeTerminalIdentityInput(
   buffer: string,
   data: string,
@@ -422,7 +419,6 @@ export function consumeTerminalIdentityInput(
   };
 }
 
-// Preserve the older title-only input API for server thread-title tracking.
 export function consumeTerminalTitleInput(
   buffer: string,
   data: string,

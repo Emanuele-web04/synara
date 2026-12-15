@@ -10,10 +10,6 @@ const MODEL_TOKEN_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   xhigh: "XHigh",
 };
 
-// First tokens that mark a provider-supplied label as a model-family name
-// worth normalizing: the brand tokens plus families whose casing is already
-// title-case. Anything else (custom names like "MyModel", "K2P6") keeps its
-// original casing untouched.
 const MODEL_FAMILY_TOKENS: ReadonlySet<string> = new Set([
   ...Object.keys(MODEL_TOKEN_DISPLAY_NAMES),
   "adaptive",
@@ -40,10 +36,6 @@ function humanizeModelToken(token: string): string {
 
 const MODEL_DATE_OR_BUILD_TOKEN_PATTERN = /^\d{8}$/u;
 
-// Rejoins version fragments split on "-"/"_": a pure-digit token merges onto a
-// preceding token that already ends in a digit, so "swe-1-6" reads as 1.6,
-// "claude-opus-4-8" as 4.8, and "kimi-k2-6" as K2.6. Zero-prefixed tokens and
-// eight-digit provider date/build stamps stay separate, never version minors.
 function joinModelVersionTokens(tokens: string[]): string[] {
   const merged: string[] = [];
   for (const token of tokens) {
@@ -67,10 +59,6 @@ function restoreModelNameSeparators(name: string): string {
   return name.replace(/\bGPT (\d)/gu, "GPT-$1");
 }
 
-// Turns a raw model slug into a readable label when no built-in name exists.
-// Provider-scoped custom ids ("vendor/model") stay verbatim; everything else is
-// tokenized on -/_, version fragments rejoined with ".", known model-family
-// brands restored to their canonical casing, and GPT versions rehyphenated.
 export function humanizeModelSlug(slug: string): string {
   if (slug.includes("/")) {
     return slug;
@@ -79,14 +67,6 @@ export function humanizeModelSlug(slug: string): string {
   return restoreModelNameSeparators(tokens.join(" "));
 }
 
-/**
- * Normalizes a provider-supplied display name to Synara's canonical casing:
- * known brand tokens are re-cased ("Swe" → "SWE", "Deepseek" → "DeepSeek"),
- * slug separators become spaces ("GLM-5.3-Flash" → "GLM 5.3 Flash"), digit
- * fragments rejoin as versions, and GPT versions keep their hyphen. Gated on a
- * known family first token so freeform names keep their casing; non-brand
- * tokens and a parenthesized tail pass through unchanged.
- */
 export function normalizeModelDisplayName(name: string): string {
   const trimmed = name.trim();
   const parenIndex = trimmed.indexOf("(");

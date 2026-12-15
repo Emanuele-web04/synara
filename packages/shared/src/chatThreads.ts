@@ -14,9 +14,6 @@ const GENERIC_GENERATED_THREAD_TITLES = new Set([
   "thread",
   "untitled",
 ]);
-// Single source for the title word cap. Exported so the server-side title prompt
-// (textGenerationShared.buildThreadTitlePrompt) derives its wording and fallback
-// limits from the same number the sanitizers enforce here.
 export const MAX_CHAT_THREAD_TITLE_WORDS = 6;
 
 function normalizeTitleWhitespace(value: string): string {
@@ -144,7 +141,6 @@ export function truncateChatThreadTitle(
   return `${trimmed.slice(0, maxLength)}...`;
 }
 
-// Build the deterministic title used by chat drafts and when title generation is unavailable.
 export function buildPromptThreadTitleFallback(
   message: string,
   maxWords = MAX_CHAT_THREAD_TITLE_WORDS,
@@ -156,7 +152,6 @@ export function buildPromptThreadTitleFallback(
   return truncateChatThreadTitle(words.join(" "));
 }
 
-// Keep generated titles compact so the sidebar never renders sentence-length prompts.
 export function sanitizeGeneratedThreadTitle(
   raw: string,
   maxWords = MAX_CHAT_THREAD_TITLE_WORDS,

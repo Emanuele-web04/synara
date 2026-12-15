@@ -108,8 +108,6 @@ export const ProjectSearchEntriesResult = Schema.Struct({
 });
 export type ProjectSearchEntriesResult = typeof ProjectSearchEntriesResult.Type;
 
-// Exported so server and web enforce the same bounds the schema validates —
-// a drifted local copy turns into schema-decode failures instead of graceful UI.
 export const PROJECT_SEARCH_CONTENT_MAX_LIMIT = 100;
 export const PROJECT_SEARCH_CONTENT_MIN_QUERY_LENGTH = 2;
 export const PROJECT_SEARCH_CONTENT_MAX_LINE_LENGTH = 1024;
@@ -138,9 +136,6 @@ export const ProjectSearchContentResult = Schema.Struct({
 });
 export type ProjectSearchContentResult = typeof ProjectSearchContentResult.Type;
 
-// Fire-and-forget warm-up of the server's workspace search index. The search
-// palette calls this when it opens so the first keystroke's query doesn't pay
-// for the index build; the response returns before the build completes.
 export const ProjectPrewarmSearchIndexInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
 });
@@ -250,12 +245,6 @@ export const ProjectResolveWorkspaceFileReferencesResult = Schema.Struct({
 export type ProjectResolveWorkspaceFileReferencesResult =
   typeof ProjectResolveWorkspaceFileReferencesResult.Type;
 
-// Locates a chat file reference that failed to read inside the workspace root:
-// the server retries the workspace-relative path against ancestor directories
-// of the root (bounded to the user's home directory) and returns the absolute
-// path of the real file, or null when no candidate exists. Reading the located
-// file still goes through the preview-grant flow — this method never returns
-// file contents.
 export const ProjectResolveOutOfRootFileReferenceInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_READ_FILE_PATH_MAX_LENGTH)),
@@ -269,9 +258,6 @@ export const ProjectResolveOutOfRootFileReferenceResult = Schema.Struct({
 export type ProjectResolveOutOfRootFileReferenceResult =
   typeof ProjectResolveOutOfRootFileReferenceResult.Type;
 
-// Resolves the kind of an existing chat reference before the dock decides
-// between Explorer, the file preview, and an external editor. Absolute paths
-// are probed directly; relative paths resolve against cwd.
 export const ProjectResolveEntryInput = Schema.Struct({
   path: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_READ_FILE_PATH_MAX_LENGTH)),
   cwd: Schema.optional(TrimmedNonEmptyString),
@@ -283,8 +269,6 @@ export const ProjectResolveEntryResult = Schema.Struct({
 });
 export type ProjectResolveEntryResult = typeof ProjectResolveEntryResult.Type;
 
-// Relative Markdown references are resolved on the host, never against the
-// client filesystem. A supplied thread owns cwd; cwd is the legacy fallback.
 export const ProjectCreateLocalFilePreviewGrantInput = Schema.Struct({
   path: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_READ_FILE_PATH_MAX_LENGTH)),
   cwd: Schema.optional(TrimmedNonEmptyString),
@@ -296,15 +280,10 @@ export type ProjectCreateLocalFilePreviewGrantInput =
 export const ProjectCreateLocalFilePreviewGrantResult = Schema.Struct({
   grant: TrimmedNonEmptyString,
   expiresAt: TrimmedNonEmptyString,
-  // Optional on the wire for older hosts; new hosts bind the grant to this path.
   canonicalPath: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProjectCreateLocalFilePreviewGrantResult =
   typeof ProjectCreateLocalFilePreviewGrantResult.Type;
-// Dev servers are first-class background processes owned by the server and
-// keyed by project id, fully decoupled from chat threads. The server tracks
-// their lifecycle and broadcasts changes over the `project.devServerEvent`
-// push channel so every client stays in sync across reconnects.
 
 export const ProjectDevServerStatus = Schema.Literals(["starting", "running"]);
 export type ProjectDevServerStatus = typeof ProjectDevServerStatus.Type;

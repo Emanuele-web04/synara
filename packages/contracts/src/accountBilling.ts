@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 import { OtpAuthenticateRequest } from "./account";
 
-/** Admission failures for subscriptions to host features that require Alto. */
 export const ALTO_ACCESS_ERROR_CODES = {
   "subscription-required": "SUBSCRIPTION_REQUIRED",
   "sign-in-required": "SIGN_IN_REQUIRED",
@@ -23,7 +22,6 @@ export const AccountWebCheckoutRequest = Schema.Struct({
 });
 export const AccountBillingPlan = Schema.Struct({
   interval: AccountBillingInterval,
-  /** Integer in the currency's smallest unit; never a formatted display price. */
   amountMinor: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
 });

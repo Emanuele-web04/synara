@@ -1,8 +1,3 @@
-// Shared kanban vocabulary and v2 column derivation (Draft / In Progress /
-// Awaiting you / Done), one derivation serving both the web board and the
-// server read tool. Staleness consults an injected epoch-ms `now`; no
-// wall-clock calls here.
-
 import type { OrchestrationSessionStatus } from "@synara/contracts";
 
 export type KanbanColumnV2Key = "draft" | "inProgress" | "awaitingYou" | "done";
@@ -29,10 +24,6 @@ export const KANBAN_ATTENTION_LABELS: Record<KanbanAttentionFlag, string> = {
   "needs-review": "Needs review",
 };
 
-/**
- * Structural view a thread must expose for the derivation — deliberately not
- * either surface's native type, so both project into it at their adapter.
- */
 export interface KanbanThreadDerivationInput {
   latestTurn: {
     state: "running" | "interrupted" | "completed" | "error";
@@ -44,45 +35,25 @@ export interface KanbanThreadDerivationInput {
     updatedAt: string;
     lastError?: string | null;
   } | null;
-  /**
-   * Thread-level activity stamps; the heartbeat is the latest of these and
-   * `session.updatedAt`, so a busy-but-quiet turn never reads as stale even
-   * when a summary projection freezes `updatedAt` on streaming deltas.
-   */
+  /** Heartbeat is the latest of these and session.updatedAt, so a quiet turn never reads stale when a projection freezes updatedAt. */
   threadUpdatedAt?: string | null;
-  /** Epoch-ms durable last-activity stamp (fresher still; optional). */
   lastActivityTimestampMs?: number | null;
   hasPendingApprovals?: boolean;
   hasPendingUserInput?: boolean;
   hasLiveTailWork?: boolean;
 }
 
-/** Default warn threshold for a stale session heartbeat (20 min). */
 export const KANBAN_STUCK_WARN_MS = 20 * 60_000;
-/** Default hard threshold for a definite stuck session (40 min). */
 export const KANBAN_STUCK_HARD_MS = 40 * 60_000;
 
 export type KanbanAwaitingYouReason = "pending-approval" | "pending-input" | "failed" | "stuck";
 
-/**
- * Statuses in which a session can no longer receive an answer to a pending
- * approval/input request. Mirrors the web classic dead set (`"closed"`/`"error"`
- * in `canSessionAnswerPendingRequests`), written against the orchestrator's real
- * status vocabulary: `OrchestrationSessionStatus` has no `"closed"` literal —
- * the session-lifecycle terminal states are `stopped` (user/manual stop) and
- * `error` (provider failure). `idle` is a live-but-unstarted session that can
- * still receive the answer, unlike the legacy web phase it mapped through.
- */
+/** OrchestrationSessionStatus has no "closed": stopped and error are terminal, while idle is live but unstarted and can still answer. */
 const SESSION_ANSWER_UNANSWERABLE: ReadonlySet<OrchestrationSessionStatus> = new Set([
   "stopped",
   "error",
 ]);
 
-/**
- * Pending requests die with their session: once it is stopped or errored the
- * request can never be answered, so the card must stop reading as awaiting
- * action. No session yet keeps the request actionable (flag may arrive first).
- */
 function canSessionAnswerPendingRequests(session: KanbanThreadDerivationInput["session"]): boolean {
   if (!session) {
     return true;
@@ -112,7 +83,6 @@ export function isKanbanTurnSettled(
   return true;
 }
 
-/** Live latest turn; null/unstarted turns are handled by hasKanbanLiveWork branches. */
 export function hasKanbanLiveLatestTurn(
   t: Pick<KanbanThreadDerivationInput, "latestTurn" | "session">,
 ): boolean {
@@ -130,7 +100,6 @@ export function hasKanbanLiveWork(t: KanbanThreadDerivationInput): boolean {
   if (t.hasLiveTailWork === true) {
     return true;
   }
-  // A requested turn that has not produced startedAt yet is still live work.
   if (t.latestTurn?.state === "running") {
     return true;
   }
@@ -144,7 +113,6 @@ export function hasKanbanLiveWork(t: KanbanThreadDerivationInput): boolean {
   return false;
 }
 
-/** Effective heartbeat (epoch ms): the latest of the three activity stamps, null if none parses. */
 export function kanbanHeartbeatTimestampMs(
   t: Pick<KanbanThreadDerivationInput, "session" | "threadUpdatedAt" | "lastActivityTimestampMs">,
 ): number | null {
@@ -167,36 +135,26 @@ type HeartbeatInput = Pick<
   "session" | "threadUpdatedAt" | "lastActivityTimestampMs"
 >;
 
-/** Seconds-aware staleness: heartbeat age floored at 0 (never negative). */
 function heartbeatAgeMs(t: HeartbeatInput, opts: { now: number }): number | null {
   const heartbeat = kanbanHeartbeatTimestampMs(t);
   return heartbeat !== null ? Math.max(0, opts.now - heartbeat) : null;
 }
 
-/** Whether the effective heartbeat is stale past-or-at the hard stuck threshold. */
 function isHardStuck(t: HeartbeatInput, opts: { now: number }): boolean {
   const ageMs = heartbeatAgeMs(t, opts);
   return ageMs !== null && ageMs >= KANBAN_STUCK_HARD_MS;
 }
 
-/** Whether the effective heartbeat is stale past-or-at the warn stuck threshold. */
 function isWarnStuck(t: HeartbeatInput, opts: { now: number }): boolean {
   const ageMs = heartbeatAgeMs(t, opts);
   return ageMs !== null && ageMs >= KANBAN_STUCK_WARN_MS;
 }
 
-/**
- * Why the human is the binding constraint: failed > pending approval/input >
- * stuck (live work with a heartbeat past the hard threshold). A dead session's
- * pending flags fall through to the underlying live/done state.
- */
 export function deriveKanbanAwaitingYouReason(
   t: KanbanThreadDerivationInput,
   opts: { now: number },
 ): KanbanAwaitingYouReason | null {
-  // Failed wins precedence over actionable pending: an errored turn/session is
-  // the agent's terminal state, so a pending flag on top of it must not read as
-  // "awaiting your approval" — it reads as "this failed".
+  // Failed beats actionable pending: a pending flag on an errored turn or session must read as failed, not awaiting approval.
   if (t.latestTurn?.state === "error") {
     return "failed";
   }
@@ -218,10 +176,6 @@ export function deriveKanbanAwaitingYouReason(
   return null;
 }
 
-/**
- * Column classification: awaitingYou wins over live work; then inProgress,
- * draft (never ran a turn), done (settled).
- */
 export function deriveKanbanColumnV2(
   t: KanbanThreadDerivationInput,
   opts?: { now?: number },
@@ -241,10 +195,6 @@ export function deriveKanbanColumnV2(
   return "done";
 }
 
-/**
- * Card attention flags: the awaiting-you reason as a pill, plus "stuck" on a
- * warn-stale heartbeat while still In Progress, plus needs-review per caller.
- */
 export function deriveKanbanAttention(
   t: KanbanThreadDerivationInput,
   opts: { now: number; needsReview?: boolean },
@@ -260,9 +210,7 @@ export function deriveKanbanAttention(
   } else if (reason === "stuck") {
     flags.push("stuck");
   }
-  // A warn-stale heartbeat earns the "stuck" pill while the card is still In
-  // Progress; once the hard threshold hoists it to Awaiting you the reason flag
-  // already carries "stuck", so do not double-push it.
+  // Hard-stuck is already carried by the awaiting-you reason flag, so do not push "stuck" twice.
   if (hasKanbanLiveWork(t) && isWarnStuck(t, opts) && reason !== "stuck") {
     flags.push("stuck");
   }

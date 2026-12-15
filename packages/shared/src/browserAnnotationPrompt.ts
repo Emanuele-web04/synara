@@ -40,7 +40,6 @@ const FIELD_LIMITS = {
 export interface BrowserAnnotationDraft extends BrowserAnnotation {
   ordinal: number;
   tabId: string;
-  /** Local-only exact-page affinity. It is persisted but never sent to providers. */
   documentKey?: string;
 }
 

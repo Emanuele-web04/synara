@@ -91,8 +91,7 @@ const GitResolvedPullRequest = Schema.Struct({
   state: GitPullRequestState,
   isDraft: Schema.Boolean,
   mergeability: GitPullRequestMergeability,
-  // Null when `gh` did not report diff sizes, so the UI can hide the stat instead of
-  // rendering a misleading "+0 −0".
+  // Null when gh did not report diff sizes, so the UI hides the stat instead of rendering a misleading "+0 -0".
   additions: Schema.NullOr(NonNegativeInt),
   deletions: Schema.NullOr(NonNegativeInt),
   changedFiles: Schema.NullOr(NonNegativeInt),
@@ -138,8 +137,7 @@ export type GitHubRepositoryInput = typeof GitHubRepositoryInput.Type;
 
 const GIT_REV_MAX_LENGTH = 256;
 
-// A revision names a commit, never a flag: rejecting option-like values here
-// keeps client-supplied revisions from being parsed as git options.
+// Option-like values are rejected so client-supplied revisions cannot be parsed as git options.
 const GitRevisionArgumentSchema = TrimmedNonEmptyStringSchema.check(
   Schema.isMaxLength(GIT_REV_MAX_LENGTH),
   Schema.isPattern(/^[^-]/),
@@ -151,7 +149,6 @@ export const GitReadWorkingTreeDiffInput = Schema.Struct({
     Schema.Literals(["workingTree", "unstaged", "staged", "branch", "ref"]),
   ).pipe(Schema.withConstructorDefault(() => Option.some("workingTree" as const))),
   compareRef: Schema.optional(GitRevisionArgumentSchema),
-  /** Limit a workingTree patch to one exact workspace-relative file. */
   filePath: Schema.optional(TrimmedNonEmptyStringSchema),
 });
 export type GitReadWorkingTreeDiffInput = typeof GitReadWorkingTreeDiffInput.Type;
@@ -161,7 +158,6 @@ export const GitBlameLineInput = Schema.Struct({
   filePath: TrimmedNonEmptyStringSchema,
   line: PositiveInt,
   rev: Schema.optional(GitRevisionArgumentSchema),
-  /** Blame at the branch diff's base (upstream or fallback merge base) instead of `rev`. */
   base: Schema.optional(Schema.Literal("branch")),
 });
 export type GitBlameLineInput = typeof GitBlameLineInput.Type;
@@ -195,7 +191,6 @@ export const GitReadFileAtRevResult = Schema.Struct({
 });
 export type GitReadFileAtRevResult = typeof GitReadFileAtRevResult.Type;
 
-// Read-only diff summary requests reuse the shared git text-generation model settings.
 export const GitSummarizeDiffInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   scope: Schema.optional(Schema.Literals(["workingTree", "unstaged", "staged", "branch"])).pipe(
@@ -212,23 +207,17 @@ export type GitSummarizeDiffInput = typeof GitSummarizeDiffInput.Type;
 
 export const GitRunStackedActionInput = Schema.Struct({
   actionId: TrimmedNonEmptyStringSchema,
-  // Only recovery-aware clients opt into work that survives observer loss.
   recoverable: Schema.optional(Schema.Boolean),
   // Reattach only: never start a missing action after a lost acknowledgement.
   resume: Schema.optional(Schema.Boolean),
   cwd: TrimmedNonEmptyStringSchema,
   action: GitStackedAction,
-  // Thread the action runs for: the server links the PR it creates, or the open PR it pushes
-  // to, to this thread. Omitted by callers outside a thread (and by older clients).
   threadId: Schema.optional(ThreadId),
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
   featureBranch: Schema.optional(Schema.Boolean),
-  // PR content overrides for create_pr/commit_push_pr; missing fields are generated.
   prTitle: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(300))),
   prBody: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(60_000))),
   prDraft: Schema.optional(Schema.Boolean),
-  // The user explicitly chose to leave working-tree changes out of a push/create_pr,
-  // so the dirty-tree safety guard must not reject the action.
   allowDirtyWorkingTree: Schema.optional(Schema.Boolean),
   filePaths: Schema.optional(
     Schema.Array(TrimmedNonEmptyStringSchema).check(Schema.isMinLength(1)),
@@ -248,8 +237,7 @@ export const GitListBranchesInput = Schema.Struct({
 export type GitListBranchesInput = typeof GitListBranchesInput.Type;
 
 export const DEFAULT_GIT_RECENT_COMMIT_LIMIT = 20;
-// The compare-with picker shows at most a handful of rows; a hard ceiling keeps
-// an untrusted client from asking `git log` for an unbounded history.
+// A hard ceiling keeps an untrusted client from asking git log for an unbounded history.
 export const MAX_GIT_RECENT_COMMIT_LIMIT = 50;
 
 export const GitListRecentCommitsInput = Schema.Struct({
@@ -273,14 +261,8 @@ export const GitCreateDetachedWorktreeInput = Schema.Struct({
   ref: TrimmedNonEmptyStringSchema,
   path: Schema.NullOr(TrimmedNonEmptyStringSchema),
   copyChangesFrom: Schema.optional(TrimmedNonEmptyStringSchema),
-  // When set, the worktree is created on this new branch (pinned at `ref`)
-  // instead of a detached HEAD, so threads get a branch attached from birth.
   newBranch: Schema.optional(TrimmedNonEmptyStringSchema),
-  // Caller-chosen correlation id echoed on every setup progress event, so
-  // concurrent creations can be told apart by progress subscribers.
   progressId: Schema.optional(TrimmedNonEmptyStringSchema),
-  // Opt in to cloning the source checkout's dependency trees after creation.
-  // Only clients that understand the "dependencies" setup phase send it.
   seedDependencies: Schema.optional(Schema.Boolean),
 });
 export type GitCreateDetachedWorktreeInput = typeof GitCreateDetachedWorktreeInput.Type;
@@ -324,18 +306,14 @@ export const GitRemoveWorktreeInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   path: TrimmedNonEmptyStringSchema,
   force: Schema.optional(Schema.Boolean),
-  // Automatic archive cleanup must revalidate the exact archived event on the
-  // server before removing a checkout. Manual removals leave this unset.
+  // Automatic archive cleanup must revalidate the exact archived event on the server before removing a checkout.
   archiveCleanup: Schema.optional(
     Schema.Struct({
       threadId: ThreadId,
       archiveSequence: NonNegativeInt,
     }),
   ),
-  // Managed worktrees are born on temporary synara/* branches. When set, a
-  // removal also deletes that branch so retiring the worktree cannot strand it;
-  // user-named branches are never touched. Handoff flows leave this unset
-  // because they re-home the branch into the root checkout instead.
+  // User-named branches are never touched; handoff flows leave this unset because they re-home the branch into the root checkout.
   reclaimTemporaryBranch: Schema.optional(Schema.Boolean),
 });
 export type GitRemoveWorktreeInput = typeof GitRemoveWorktreeInput.Type;
@@ -493,14 +471,7 @@ export const GitBlameLineResult = Schema.Struct({
 });
 export type GitBlameLineResult = typeof GitBlameLineResult.Type;
 
-/**
- * Line counts for a scope's patch, without the patch itself.
- *
- * The `+N/-M` badge surfaces only ever needed these three numbers, and a working tree with a
- * large diff makes the patch text megabytes — sending it so the renderer can re-derive them
- * costs bandwidth and main-thread parse time proportional to the diff. `null` totals mean the
- * scope is clean.
- */
+/** A large diff makes megabytes of patch text; sending it only to re-derive three numbers costs bandwidth and main-thread parse time. */
 export const GitWorkingTreeDiffStatsResult = Schema.Struct({
   additions: NonNegativeInt,
   deletions: NonNegativeInt,
@@ -538,9 +509,6 @@ export const GitCreateDetachedWorktreeResult = Schema.Struct({
 });
 export type GitCreateDetachedWorktreeResult = typeof GitCreateDetachedWorktreeResult.Type;
 
-// Real phases of detached-worktree creation, in execution order: create the
-// branch, materialize the checkout, copy local changes (when requested), then
-// clone the checkout's dependency trees (macOS, only when a clone actually starts).
 export const GitWorktreeSetupPhase = Schema.Literals([
   "branch",
   "worktree",

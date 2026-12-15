@@ -76,10 +76,6 @@ export function compareLinkedPullRequests(
   return linkedAtMs(right) - linkedAtMs(left);
 }
 
-/**
- * The thread's current PR: an open link beats a settled one, and among equals the most
- * recently linked wins (the top of a stack is linked after its base). Tombstones never count.
- */
 export function resolveCurrentPullRequestLink(
   links: PullRequestLinks | null | undefined,
 ): OrchestrationThreadPullRequestLink | null {
@@ -107,7 +103,6 @@ export function resolveCurrentPullRequest(
   return resolveCurrentPullRequestLink(links)?.pullRequest ?? null;
 }
 
-/** The visible branch-managed (`discovered` / `legacy`) PR, which branch observations replace. */
 export function resolveBranchManagedPullRequest(
   links: PullRequestLinks | null | undefined,
 ): OrchestrationThreadPullRequest | null {
@@ -123,11 +118,6 @@ export function legacyPullRequestLinks(
   return pullRequest ? [{ pullRequest, source: "legacy", linkedAt }] : [];
 }
 
-/**
- * Link list carried by a `thread.created` / `thread.meta-updated` payload. Events written before
- * links existed only carry `lastKnownPr`, which then replaced the thread's single PR slot.
- * Returns `undefined` when the event does not touch PRs.
- */
 export function pullRequestLinksFromEventPayload(
   payload: {
     readonly pullRequests?: PullRequestLinks | undefined;
@@ -197,7 +187,6 @@ export function linkPullRequest(
   });
 }
 
-/** Tombstones a visible link. Returns `null` when the PR is not currently linked. */
 export function unlinkPullRequest(
   links: PullRequestLinks | null | undefined,
   url: string,
@@ -210,11 +199,6 @@ export function unlinkPullRequest(
   return replaceLinkAt(current, index, { ...existing, dismissedAt });
 }
 
-/**
- * Applies a branch observation. Branch-managed links (`discovered`, `legacy`) for other PRs are
- * dropped, matching the old single-slot replacement; `null` drops them all. Explicit links and
- * tombstones are left alone, so a PR the user unlinked is not re-added by its branch.
- */
 export function syncDiscoveredPullRequest(
   links: PullRequestLinks | null | undefined,
   pullRequest: OrchestrationThreadPullRequest | null,
@@ -240,7 +224,6 @@ export function syncDiscoveredPullRequest(
   return replaceLinkAt(kept, index, { ...existing, pullRequest });
 }
 
-/** Refreshes the stored state of PRs that are already linked; never adds or revives links. */
 export function refreshPullRequestSnapshots(
   links: PullRequestLinks | null | undefined,
   pullRequests: ReadonlyArray<OrchestrationThreadPullRequest>,

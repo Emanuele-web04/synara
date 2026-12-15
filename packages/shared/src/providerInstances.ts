@@ -343,16 +343,11 @@ function conflictsWithDerivedCodexAccountIdentity(
     }
   }
 
-  // Legacy Codex account rows do not carry an instance-specific environment.
-  // Adding one at the same deterministic id could replace credential or home
-  // routing while leaving the migrated model selection apparently unchanged.
+  // Legacy Codex account rows have no instance environment; adding one at the same id could replace credential or home routing.
   return (explicit.environment?.length ?? 0) > 0;
 }
 
-// Explicit entries for derived ids (built-in defaults, legacy Codex accounts)
-// override key-by-key instead of replacing the derived entry wholesale, so an
-// entry that only stores customModels keeps following the live legacy launch
-// settings (binary paths, homes, server URLs) instead of freezing a copy.
+// Explicit entries override key-by-key so one that only stores customModels keeps following live legacy launch settings.
 function mergeDerivedProviderInstanceConfig(
   derived: ProviderInstanceConfig,
   explicit: ProviderInstanceConfig,
@@ -383,14 +378,11 @@ export function deriveProviderInstanceConfigMap(
       (provider) => defaultInstanceIdForProvider(provider) === instanceId,
     );
     if (builtInDriver !== undefined && explicit.driver !== builtInDriver) {
-      // Canonical built-in ids are routing authorities throughout the server.
-      // Never let an explicit entry retarget one to another driver's runtime.
+      // Canonical built-in ids are routing authorities: never let an explicit entry retarget one to another driver's runtime.
       continue;
     }
     if (derived && conflictsWithDerivedCodexAccountIdentity(derived, explicit)) {
-      // A deterministic legacy-account id must never be retargeted. Removing the
-      // ambiguous route makes every resolver fail closed until settings use a
-      // distinct explicit id or restore the matching legacy account identity.
+      // A deterministic legacy-account id must never be retargeted: removing the ambiguous route makes resolvers fail closed.
       delete merged[instanceId];
       continue;
     }
@@ -532,13 +524,7 @@ export function providerStartOptionsFromInstance(
     case "codex": {
       const homePath = trimString(config.homePath) || profileDir;
       const shadowHomePath = trimString(config.shadowHomePath);
-      // A non-default Codex instance must never run against the default
-      // account's overlay/auth: seed the instance id as a stable account
-      // discriminator so it gets its own managed overlay. This includes
-      // home-only instances — without a discriminator their overlay path can
-      // collide with the default instance's overlay (e.g. under SYNARA_HOME).
-      // A shadow home already yields its own overlay segment, so it keeps its
-      // established overlay identity.
+      // A non-default Codex instance must never use the default account's overlay/auth, so seed its id as a discriminator; shadow homes keep theirs.
       const accountId =
         trimString(config.accountId) ||
         (instance.isDefault || shadowHomePath ? "" : String(instance.instanceId));

@@ -54,7 +54,6 @@ export const LiveActivitySource = Schema.Struct({
   hostId: Schema.String.check(Schema.isUUID(4)),
   threadId: Id,
   turnId: Id,
-  // The phone's namespaced identifier, for deep linking only. Never a title/path.
   displayId: DisplayId,
 });
 export type LiveActivitySource = typeof LiveActivitySource.Type;
@@ -99,8 +98,7 @@ export const LiveActivityHostSnapshot = Schema.Struct({
 });
 export type LiveActivityHostSnapshot = typeof LiveActivityHostSnapshot.Type;
 
-// Ordinary alert tokens are distinct from ActivityKit tokens. A subscription
-// owns one exact turn and survives phone suspension until delivery or expiry.
+// Alert tokens differ from ActivityKit tokens; a subscription owns one exact turn and survives phone suspension until delivery or expiry.
 export const RegisterTurnNotification = Schema.Struct({
   notificationId: PushWatchId,
   deviceJkt: DeviceJkt,

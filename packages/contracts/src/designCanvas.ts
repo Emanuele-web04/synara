@@ -2,14 +2,9 @@ import { Schema } from "effect";
 import { TrimmedNonEmptyString } from "./baseSchemas";
 
 export const DESIGN_CANVAS_MAX_FRAMES = 48;
-/** Serialized inline-styled HTML of one frame. Inline styles cost more bytes than classes. */
 export const DESIGN_CANVAS_MAX_SOURCE_BYTES = 192 * 1024;
 export const DESIGN_CANVAS_MAX_LAYERS = 3000;
 export const DESIGN_CANVAS_MAX_DEPTH = 64;
-/**
- * Layers one inline SVG may hold (its root, shapes, definitions and title text). They count
- * toward the frame's layer, depth and source limits too; this keeps one icon from taking them.
- */
 export const DESIGN_CANVAS_MAX_SVG_LAYERS = 1000;
 export const DESIGN_FRAME_MIN_SIZE = 16;
 export const DESIGN_FRAME_MAX_WIDTH = 4096;
@@ -65,7 +60,6 @@ export const DesignLayerEditReceipt = Schema.Struct({
   mutationId: DesignFrameId,
   fingerprint: Schema.String,
   createdNodeIds: Schema.Array(DesignLayerId),
-  /** Present when the edit duplicated layers. */
   duplicates: Schema.optional(Schema.Array(DesignLayerDuplicate).check(Schema.isMaxLength(100))),
   dropped: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(100))),
 });
@@ -81,16 +75,10 @@ export const DesignFrame = Schema.Struct({
   style: Schema.optional(DesignFrameStyle),
   layers: DesignLayerTree,
   lastLayerEdit: Schema.optional(DesignLayerEditReceipt),
-  /** Hidden from the canvas (the frame's eye in the layers panel). Absent means shown. */
   hidden: Schema.optional(Schema.Boolean),
-  /** Not selectable or editable on the canvas (the frame's lock). Absent means unlocked. */
   locked: Schema.optional(Schema.Boolean),
 });
 export type DesignFrame = typeof DesignFrame.Type;
-/**
- * Zero creates; an existing view requires its current revision. HTML may carry <style>
- * blocks and `css` adds a stylesheet: both are inlined into layer styles on import.
- */
 export const DesignFramePutInput = Schema.Struct({
   id: DesignFrameId,
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
@@ -116,7 +104,6 @@ const SetAttributesEdit = Schema.Struct({
   nodeId: DesignLayerId,
   attributes: Schema.Record(Schema.String, Schema.NullOr(LayerString)),
 });
-/** Re-inserts known layers with their IDs, e.g. to undo a delete. IDs must be unused. */
 const InsertLayersEdit = Schema.Struct({
   type: Schema.Literal("insert_layers"),
   parentId: Schema.NullOr(DesignLayerId),
@@ -141,16 +128,11 @@ export const DesignLayerEdit = Schema.Union([
     beforeId: Schema.optional(DesignLayerId),
     html: LayerString,
     css: Schema.optional(LayerString),
-    /** Reject an empty sanitized insert when it is replacing existing content. */
     requireContent: Schema.optional(Schema.Boolean),
   }),
   InsertLayersEdit,
   MoveEdit,
   DeleteEdit,
-  /**
-   * Copies a layer and its subtree with new IDs. Without parentId the copy goes right after
-   * the original; with it (null is the frame root) before beforeId or at the end.
-   */
   Schema.Struct({
     type: Schema.Literal("duplicate"),
     nodeId: DesignLayerId,
@@ -165,12 +147,6 @@ export const DesignLayerEdit = Schema.Union([
   }),
 ]);
 export type DesignLayerEdit = typeof DesignLayerEdit.Type;
-/**
- * An edit as the server applied it, so a client can replay it without parsing HTML or CSS:
- * set_styles becomes the resulting style attribute, insert_html and duplicate the layers they
- * created, replace_html those layers followed by the delete. Frame styles travel separately
- * as the frame's resulting style.
- */
 export const DesignLayerAppliedEdit = Schema.Union([
   SetTextEdit,
   SetAttributesEdit,
@@ -179,11 +155,6 @@ export const DesignLayerAppliedEdit = Schema.Union([
   DeleteEdit,
 ]);
 export type DesignLayerAppliedEdit = typeof DesignLayerAppliedEdit.Type;
-/**
- * `expectedRevision` is optional for editor and agent edits alike: without it, the batch
- * merges onto the latest revision and fails only when a target layer no longer exists.
- * With it, a stale revision refuses the batch.
- */
 export const DesignLayersEditInput = Schema.Struct({
   frameId: DesignFrameId,
   expectedRevision: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),

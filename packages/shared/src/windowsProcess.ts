@@ -73,9 +73,7 @@ export function buildWindowsBatchCommandArgs(
   command: string,
   args: ReadonlyArray<string>,
 ): string[] {
-  // Keep cmd.exe's semantic command line together so quote-bearing arguments
-  // are encoded for cmd instead of independently escaped as C-runtime argv.
-  // The call prefix also keeps /s from stripping the executable's outer quotes.
+  // Keep cmd.exe's command line together so quote-bearing args are encoded for cmd; the `call` prefix keeps /s from stripping outer quotes.
   const commandLine = [
     "call",
     quoteWindowsBatchToken(command, "command"),

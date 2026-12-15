@@ -44,10 +44,7 @@ function loadJose(): Promise<JoseModule> {
   return josePromise;
 }
 
-/**
- * WebCrypto generation parameters. Exported so a platform keystore that mints
- * the key itself (Secure Enclave, TPM) can be checked against the same curve.
- */
+/** Exported so a platform keystore that mints the key itself (Secure Enclave, TPM) can be checked against the same curve. */
 export const DEVICE_KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" } as const;
 export const DEVICE_KEY_JWS_ALGORITHM = "ES256" as const;
 
@@ -55,10 +52,6 @@ export function hostAudience(environmentId: string): string {
   return `synara-host:${environmentId}`;
 }
 
-/**
- * A device key is used only for signing, so callers may hand over either the
- * generated pair or just the private half (a keystore handle, for instance).
- */
 export type DeviceSigningKey = CryptoKey | CryptoKeyPair;
 
 function privateKeyOf(key: DeviceSigningKey): CryptoKey {
@@ -69,21 +62,8 @@ function publicKeyOf(key: CryptoKey | CryptoKeyPair): CryptoKey {
   return "publicKey" in key ? key.publicKey : key;
 }
 
-/**
- * Generate the device keypair.
- *
- * By default, `extractable: false` applies to the private key only — WebCrypto always
- * leaves the public half exportable, which is what {@link exportPublicJwk}
- * needs. A non-extractable private key cannot be read back out of the browser
- * or copied to another device, which is the whole point: possession of the key
- * *is* the device's identity.
- */
+/** `extractable: false` covers the private key only; the public half stays exportable, and the private key can't be copied off. */
 export interface GenerateDeviceKeyOptions {
-  /**
-   * Private-key extractability is opt-in. A file-backed platform keystore may
-   * export once into its owner-only durable format, then re-import the runtime
-   * handle as non-extractable; browser callers keep the secure default.
-   */
   readonly extractable?: boolean;
 }
 
@@ -97,15 +77,7 @@ export async function generateDeviceKey(
   )) as CryptoKeyPair;
 }
 
-/**
- * The public JWK exactly as `DeviceRegisterClaims.publicKeyJwk` expects it.
- *
- * WebCrypto's export carries `ext`, `key_ops` and `alg` alongside the key
- * material. Those are stripped: the API persists this object verbatim and
- * thumbprints it, and an RFC 7638 thumbprint is only defined over the required
- * members — carrying the extras invites a JWK that hashes one way here and
- * another way somewhere that normalized first.
- */
+/** Strip `ext`, `key_ops` and `alg`: the API stores and RFC 7638-thumbprints this object verbatim, so extras could hash differently. */
 export async function exportPublicJwk(key: CryptoKey | CryptoKeyPair): Promise<Es256PublicKeyJwk> {
   const jwk = await globalThis.crypto.subtle.exportKey("jwk", publicKeyOf(key));
   if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y) {
@@ -114,15 +86,7 @@ export async function exportPublicJwk(key: CryptoKey | CryptoKeyPair): Promise<E
   return { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y };
 }
 
-/**
- * RFC 7638 JWK thumbprint (SHA-256, base64url) — the `jkt` the account API
- * stores, the grant's `cnf.jkt`, and the identifier a host matches a mint
- * request against.
- *
- * Delegated to jose rather than reimplemented: `apps/api` derives its `jkt`
- * with the very same call, and two hand-rolled canonicalizations that disagree
- * on one byte would reject every grant with an error that points nowhere.
- */
+/** Delegated to jose: apps/api derives its `jkt` with the same call, and a one-byte canonicalization mismatch rejects every grant. */
 export async function deviceThumbprint(jwk: DevicePublicKeyJwk): Promise<string> {
   const { calculateJwkThumbprint } = await loadJose();
   return calculateJwkThumbprint(jwk as JWK, "sha256");
@@ -132,12 +96,7 @@ function jwsAlgorithmFor(jwk: DevicePublicKeyJwk): string {
   return jwk.kty === "EC" ? DEVICE_KEY_JWS_ALGORITHM : "EdDSA";
 }
 
-/**
- * UUIDv4 for the `jti` claim. `crypto.randomUUID` is absent in insecure
- * browser contexts; `getRandomValues` is guaranteed wherever `subtle` is, so
- * the fallback costs nothing and removes a whole class of "works everywhere
- * except this one embed" bug.
- */
+/** `crypto.randomUUID` is absent in insecure browser contexts; `getRandomValues` exists wherever `subtle` does. */
 function newJti(): string {
   if (typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID();
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -147,15 +106,7 @@ function newJti(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/**
- * Timing knobs shared by every proof.
- *
- * `lifetimeSeconds` is clamped to the contract's cap rather than validated:
- * a client that mints a proof one second over the cap gets a token every
- * verifier rejects, and the failure surfaces as an opaque 401 long after the
- * mistake. Clamping keeps the proof valid and the caller's intent ("as long as
- * allowed") satisfied.
- */
+/** Clamp the lifetime to the contract cap: a proof one second over gets an opaque 401 from every verifier long after the mistake. */
 export interface ProofTiming {
   readonly nowSeconds?: number;
   readonly lifetimeSeconds?: number;
@@ -182,13 +133,6 @@ export interface DeviceRegistrationInput extends ProofTiming {
   readonly audience: string;
 }
 
-/**
- * `synara-device-register+jwt` — proof of possession for `POST /devices`.
- *
- * Trust-on-first-use: the API has never seen this key, so the proof carries
- * the public JWK and is verified against it, then thumbprinted into the `jkt`
- * the device is known by from then on.
- */
 export async function signDeviceRegistration(input: DeviceRegistrationInput): Promise<string> {
   const { SignJWT } = await loadJose();
   const { iat, exp } = proofWindow(input, DEVICE_REGISTER_MAX_AGE_SECONDS);
@@ -210,19 +154,12 @@ export async function signDeviceRegistration(input: DeviceRegistrationInput): Pr
     .sign(privateKeyOf(input.key));
 }
 
-/**
- * RFC 9449 `htu`: the target URI with query and fragment removed.
- *
- * Built from protocol + host + path rather than `URL.origin` because the
- * relay is dialed over `wss:` and `origin` is only reliably a tuple for the
- * http(s) schemes.
- */
+/** Built from protocol+host+path because the relay is dialed over `wss:` and `URL.origin` is only reliable for http(s). */
 export function dpopHttpUri(url: string): string {
   const parsed = new URL(url);
   return `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
 }
 
-/** base64url(SHA-256(credential)) — RFC 9449's `ath` claim. */
 export async function credentialHash(credential: string): Promise<string> {
   const [{ base64url }, digest] = await Promise.all([
     loadJose(),
@@ -236,22 +173,10 @@ export interface DpopProofInput extends Pick<ProofTiming, "nowSeconds"> {
   readonly publicJwk: DevicePublicKeyJwk;
   readonly method: string;
   readonly url: string;
-  /**
-   * The session credential this proof is presented with. Omit it only for the
-   * one handshake that has no credential yet (the mint request); note that
-   * `DpopProofClaims` requires `ath`, so a proof minted without one is
-   * deliberately outside that schema.
-   */
   readonly accessToken?: string;
 }
 
-/**
- * RFC 9449 DPoP proof.
- *
- * No `exp`: DPoP proofs are bounded by `iat` plus the verifier's acceptance
- * window, and the public key travels in the `jwk` header parameter, which is
- * what binds the proof to the credential's `cnf.jkt`.
- */
+/** No `exp`: DPoP proofs are bounded by `iat` plus the verifier's window, and the `jwk` header binds the proof to `cnf.jkt`. */
 export async function signDpopProof(input: DpopProofInput): Promise<string> {
   const { SignJWT } = await loadJose();
   const iat = Math.floor(input.nowSeconds ?? Date.now() / 1000);
@@ -277,19 +202,11 @@ export interface MintRequestInput extends ProofTiming {
   readonly key: DeviceSigningKey;
   readonly publicJwk: DevicePublicKeyJwk;
   readonly userId: string;
-  /** The API-issued `synara-grant+jwt`, echoed whole. */
   readonly grant: string;
   readonly environmentId: string;
 }
 
-/**
- * `synara-mint-request+jwt` — asks a host to mint a session credential.
- *
- * The grant is echoed verbatim rather than summarized: the host verifies the
- * grant's own signature against the API's JWKS, so anything this client says
- * about it is untrusted. What the request adds is proof that the device
- * holding the grant's `cnf.jkt` is the one asking.
- */
+/** The grant is echoed verbatim: the host verifies its signature against the API's JWKS, so client claims about it are untrusted. */
 export async function signMintRequest(input: MintRequestInput): Promise<string> {
   const { SignJWT } = await loadJose();
   const { iat, exp } = proofWindow(input, MINT_REQUEST_MAX_AGE_SECONDS);

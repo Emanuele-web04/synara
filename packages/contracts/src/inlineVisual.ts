@@ -2,14 +2,6 @@ import { Schema } from "effect";
 
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
 
-/**
- * Inline visuals: what an agent publishes into its own thread with the
- * `synara_show_visual` gateway tool. Usually a component spec (see
- * inlineVisualSpec.ts) that clients draw with their own components; for a view
- * the spec cannot express, a self-contained HTML document that clients run in a
- * sandboxed desktop frame. The server stores the source and records a
- * small `visual.shown` activity; clients fetch the source by id.
- */
 export const INLINE_VISUAL_TOOL_NAME = "synara_show_visual";
 export const INLINE_VISUAL_ACTIVITY_KIND = "visual.shown";
 
@@ -28,15 +20,12 @@ export type InlineVisualFormat = typeof InlineVisualFormat.Type;
 
 export const InlineVisualActivityPayload = Schema.Struct({
   visualId: InlineVisualId,
-  /** Absent on visuals recorded before component specs existed, which are all HTML. */
   format: Schema.optional(InlineVisualFormat),
   artifactId: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))),
-  /** Opaque selector for private revisions. This is not an authorization token. */
   artifactOwnerScope: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
   shareRequested: Schema.optional(Schema.Boolean),
   converted: Schema.optional(Schema.Boolean),
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(INLINE_VISUAL_MAX_TITLE_LENGTH)),
-  /** The agent's expected height, reserved until the page reports its own. */
   height: Schema.Int.check(
     Schema.isBetween({ minimum: INLINE_VISUAL_MIN_HEIGHT, maximum: INLINE_VISUAL_MAX_HEIGHT }),
   ),

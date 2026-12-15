@@ -576,7 +576,6 @@ export const WS_METHODS = {
   todoDelete: "todo.delete",
   subscribeTodoEvents: "todo.subscribe",
 
-  // Agent secret requests (the value never enters thread history)
   secretRequestAnswer: "secretRequest.answer",
   projectAgentGetOverview: "projectAgent.getOverview",
   projectAgentListSummaries: "projectAgent.listSummaries",
@@ -747,7 +746,6 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.filesystemBrowse, FilesystemBrowseInput),
   tagRequestBody(WS_METHODS.filesystemCreateFolder, FilesystemCreateFolderInput),
 
-  // Device pane (macOS only; the server refuses these off darwin)
   tagRequestBody(DEVICE_WS_METHODS.list, DeviceListInput),
   tagRequestBody(DEVICE_WS_METHODS.boot, DeviceBootInput),
   tagRequestBody(DEVICE_WS_METHODS.shutdown, DeviceShutdownInput),

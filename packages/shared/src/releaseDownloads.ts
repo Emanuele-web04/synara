@@ -10,7 +10,6 @@ export interface GitHubReleaseAssets {
 }
 
 export interface ReleaseDownloads {
-  /** Tag for the latest release (for example "v1.5.1"), or null when unknown. */
   readonly version: string | null;
   readonly releasesUrl: string;
   readonly mac: { readonly arm64: string; readonly x64: string };
@@ -18,11 +17,7 @@ export interface ReleaseDownloads {
   readonly linux: { readonly x64: string; readonly arm64: string };
 }
 
-/**
- * Asset-name patterns per target. Linux AppImages are named by architecture
- * (`Synara-<version>-x86_64.AppImage`, `Synara-<version>-arm64.AppImage`), so the
- * Intel pattern must not match the ARM build or vice versa.
- */
+/** Linux AppImages are named by architecture, so the Intel pattern must not match the ARM build or vice versa. */
 export const RELEASE_ASSET_PATTERNS = {
   macArm64: /arm64\.dmg$/i,
   macX64: /x64\.dmg$/i,
@@ -93,11 +88,7 @@ export function buildMirrorReleaseDownloads(
   };
 }
 
-/**
- * Prefers the R2 mirror when it matches the latest GitHub release version (or when
- * GitHub is unavailable), while falling back immediately to GitHub during the brief
- * post-release mirror upload window so newly published versions are never delayed.
- */
+/** Prefer the R2 mirror when it matches GitHub's latest version or GitHub is down; in the post-release upload window serve GitHub at once. */
 export function mergeMirrorReleaseDownloads(
   github: ReleaseDownloads | null,
   mirror: ReleaseDownloads | null,
@@ -154,11 +145,7 @@ export function mapReleaseAssets(
   };
 }
 
-/**
- * Narrows a stored offline snapshot. Older snapshots stored `linux` as a single
- * URL string and predate the arm64 build; those are rejected rather than
- * rendered as an install page with a missing architecture link.
- */
+/** Older snapshots stored `linux` as a single URL string and predate arm64; reject them rather than render a missing architecture link. */
 export function parseReleaseDownloadsSnapshot(value: unknown): ReleaseDownloads | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<Omit<ReleaseDownloads, "linux">> & {

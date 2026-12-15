@@ -15,7 +15,6 @@ export const BROWSER_ANNOTATION_MAX_MARKERS = 32;
 
 export interface BrowserAnnotationDocument {
   token: string;
-  /** Stable one-way identity of the exact live URL, computed by the trusted main process. */
   key: string;
   url: string;
 }
@@ -26,7 +25,6 @@ export interface BrowserAnnotationSource {
 }
 
 export interface BrowserAnnotation {
-  /** Proposed by the guest and validated by the main process before publication. */
   id: string;
   source: BrowserAnnotationSource;
   selector: string;
@@ -48,13 +46,7 @@ export interface BrowserAnnotationMarker {
   fingerprint: string;
 }
 
-/**
- * Resolved Synara colors used by the isolated annotation guest.
- *
- * The guest cannot inherit CSS custom properties from the desktop renderer,
- * so the renderer resolves the active composer theme to bounded, numeric CSS
- * color values before starting a session.
- */
+/** The isolated guest cannot inherit CSS custom properties, so the renderer resolves the theme to numeric CSS colors. */
 export interface BrowserAnnotationTheme {
   mode: "light" | "dark";
   accent: string;
@@ -81,7 +73,6 @@ export interface BrowserAnnotationCancelInput {
 export interface BrowserAnnotationSyncMarkersInput {
   threadId: ThreadId;
   tabId: string;
-  /** Monotonic renderer-owned full-projection version. Stale projections are ignored. */
   version: number;
   markers: readonly BrowserAnnotationMarker[];
 }

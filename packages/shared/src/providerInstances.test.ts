@@ -217,9 +217,6 @@ describe("provider instance resolution", () => {
   });
 
   it("keeps derived default instances following live legacy launch settings", () => {
-    // An explicit entry that only stores custom models must not freeze a copy
-    // of the launch settings: later edits to the legacy provider settings keep
-    // flowing into the derived default instance.
     const resolved = resolveProviderInstance(
       {
         ...DEFAULT_SERVER_SETTINGS,

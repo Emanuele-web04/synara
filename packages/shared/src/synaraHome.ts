@@ -14,19 +14,12 @@ export function expandHomePath(input: string, homeDirectory: string = OS.homedir
   return input;
 }
 
-/**
- * Resolves the Synara base directory the same way for every process in the install.
- *
- * Deliberately plain Node: the Electron main process needs this before Effect (or even
- * `app.whenReady()`) is available, and the login-shell environment cache has to land in
- * the same place whichever process wrote it first.
- */
+/** Plain Node: the Electron main process needs this before Effect or `app.whenReady()`, and every process must agree on the location. */
 export function resolveSynaraHomeDirectory(
   options: {
     readonly configuredHome?: string | undefined;
     readonly env?: NodeJS.ProcessEnv;
     readonly homeDirectory?: string;
-    /** Flavor-specific default (`.synara-canary`), used only when nothing is configured. */
     readonly directoryName?: string;
   } = {},
 ): string {

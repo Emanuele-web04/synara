@@ -6,7 +6,6 @@ import type {
 
 type RemoteHostState = Extract<RemoteAccessResult, { kind: "host-state" }>;
 
-/** A short-lived invitation, never an account credential or an authorization grant. */
 export function remotePairingLink(
   authority: string | undefined,
   invitation: { code: string; rootFingerprint: string; expiresAt: string },
@@ -45,7 +44,6 @@ export function fingerprintGroups(
   return groups;
 }
 
-/** Requests from devices that still need a manual owner approval (no account grant). */
 export type PendingApproval = RemotePairingStatus & { readonly pendingDevice: RemotePairingDevice };
 
 export function pendingApprovals(

@@ -2,14 +2,7 @@ import type { DesignLayerTree } from "@synara/contracts";
 
 export const DESIGN_SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
-/**
- * Every element an SVG layer may contain, its `svg` root included. Names are case-sensitive, as
- * in SVG. Shapes, groups, gradients, clip paths and masks only: nothing that runs script, embeds
- * HTML, loads or references other content (`use`, `image`, `a`), animates, or styles by sheet.
- * `mask` holds the same shapes as `clipPath` and is reached only through the SVG's own scoped
- * IDs, so it can paint nothing a clip path could not. `title` and `desc` are the accessible name
- * and description; they hold text only.
- */
+/** SVG layers allow no script, embedded HTML, external references (`use`, `image`, `a`), animation or style sheets. */
 export const DESIGN_SVG_TAGS: ReadonlySet<string> = new Set([
   "svg",
   "g",
@@ -30,19 +23,14 @@ export const DESIGN_SVG_TAGS: ReadonlySet<string> = new Set([
   "desc",
 ]);
 
-/** SVG elements that hold text (and only text). Text anywhere else in an SVG is not kept. */
 export const DESIGN_SVG_TEXT_TAGS: ReadonlySet<string> = new Set(["title", "desc"]);
 
 const GRADIENT_TAGS = new Set(["linearGradient", "radialGradient"]);
 
-/**
- * Rendered SVG IDs start with this. It holds a dot, which no layer ID can, so `sc.<svg layer
- * ID>.<id>` is unique to one SVG layer of a frame; HTML IDs with this prefix are not rendered.
- */
+/** The prefix holds a dot, which no layer ID can, so `sc.<layer>.<id>` is unique to one SVG layer. */
 export const DESIGN_SVG_ID_PREFIX = "sc.";
 
 const SVG_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,79}$/;
-/** `url(#id)`: the only reference an SVG may make, to an element of the same SVG. */
 const FRAGMENT_URL = /url\(\s*(["']?)#([A-Za-z_][A-Za-z0-9_-]{0,79})\1\s*\)/g;
 const ANY_URL = /url\s*\(/i;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -102,7 +90,6 @@ const transform = (value: string) =>
 
 type Rule = (value: string, tag: string) => string | null;
 
-/** Each allowed SVG attribute and the check its value must pass (case-sensitive names). */
 const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
   id: (value) => (SVG_ID.test(value) ? null : "must be a plain identifier"),
   class: () => null,
@@ -177,7 +164,6 @@ const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
   visibility: keywords("visible", "hidden", "collapse", "inherit"),
   display: keywords("none", "inline", "block", "inline-block", "inherit"),
   overflow: keywords("visible", "hidden", "auto", "scroll", "clip", "inherit"),
-  // References: only to an element of the same SVG (scoped when rendered).
   "clip-path": (value) =>
     value.trim() === "none" ||
     /^url\(\s*(["']?)#[A-Za-z_][A-Za-z0-9_-]{0,79}\1\s*\)$/.test(value.trim())
@@ -188,7 +174,6 @@ const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
     /^url\(\s*(["']?)#[A-Za-z_][A-Za-z0-9_-]{0,79}\1\s*\)$/.test(value.trim())
       ? null
       : "may only reference an element of its own SVG",
-  // A gradient may inherit the stops of another gradient of the same SVG.
   href: (value, tag) =>
     GRADIENT_TAGS.has(tag) && /^#[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(value.trim())
       ? null
@@ -200,10 +185,6 @@ const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
   spreadMethod: keywords("pad", "reflect", "repeat"),
 };
 
-/**
- * Why `name="value"` is refused on the SVG element `tag`, or null when it is allowed as written.
- * Data attributes are allowed (the layer's name, hidden and locked flags among them).
- */
 export function designSvgAttributeProblem(tag: string, name: string, value: string): string | null {
   if (/^data-[a-z0-9_.:-]+$/.test(name)) return null;
   if (/^on/i.test(name)) return "event handlers never run on the canvas";
@@ -216,12 +197,7 @@ export function designSvgAttributeProblem(tag: string, name: string, value: stri
 export const designSvgScopedId = (svgLayerId: string, id: string) =>
   `${DESIGN_SVG_ID_PREFIX}${svgLayerId}.${id}`;
 
-/**
- * An allowed SVG attribute value with its `id`, and every `url(#id)` or gradient `href`, moved
- * into one SVG's own scope (`scoped` maps a stored ID to the ID it gets there). Rendered with
- * `designSvgScopedId`, one SVG can never reach or shadow the definitions of another SVG, an
- * HTML layer or another frame.
- */
+/** Scoping ids and references keeps one SVG from reaching or shadowing another SVG's, an HTML layer's or another frame's definitions. */
 export function scopeDesignSvgAttribute(
   scoped: (id: string) => string,
   name: string,
@@ -237,7 +213,6 @@ export function scopeDesignSvgAttribute(
   return value;
 }
 
-/** Whether an SVG layer paints with `currentColor`, so its `color` sets the icon's colour. */
 export function designSvgUsesCurrentColor(tree: DesignLayerTree, svgLayerId: string): boolean {
   const nodes = new Map(tree.nodes.map((node) => [node.id, node]));
   const seen = new Set<string>();

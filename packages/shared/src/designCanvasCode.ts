@@ -8,7 +8,6 @@ export type CanvasCodeFlavor = "css" | "tailwind";
 type ElementLayer = Extract<DesignLayer, { type: "element" }>;
 type Styles = Map<string, string>;
 type Layout = "flex" | "block" | "inline";
-/** `svg`: the ID scope of the inline SVG the children sit in; `parent` their element's tag. */
 type ChildContext = { preserve: boolean; layout: Layout; svg?: string | null; parent?: string };
 
 const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined =>
@@ -17,7 +16,6 @@ const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined 
 const LITERAL_ESCAPED = /[\\'"\p{Cc}\u2028\u2029\ud800-\udfff]/gu;
 const ATTRIBUTE_UNSAFE = /["\\&\p{Cc}\u2028\u2029\ud800-\udfff]/u;
 const TEXT_UNSAFE = /^\s|\s$|[{}<>&\p{Cc}\u2028\u2029\ud800-\udfff]|\/[/*]/u;
-// Inside one line, between tags, JSX keeps spaces: only these need a string literal there.
 const INLINE_TEXT_UNSAFE = /[{}<>&\p{Cc}\u2028\u2029\ud800-\udfff]|\/[/*]/u;
 const SHORT_ESCAPES: Readonly<Record<string, string>> = {
   "\\": "\\\\",
@@ -50,7 +48,6 @@ function declarations(style: string | undefined): [string, string][] {
   });
 }
 
-// Longhands a shorthand resets, where its name alone doesn't say.
 const COVERED: Readonly<Record<string, RegExp>> = {
   inset: /^(?:top|right|bottom|left|inset-.+)$/,
   gap: /^(?:row|column)-gap$/,
@@ -85,7 +82,6 @@ function covers(shorthand: string, longhand: string): boolean {
   );
 }
 
-/** Last declaration wins, and a shorthand drops the longhands declared before it. */
 function cascade(entries: Iterable<readonly [string, string]>): Styles {
   const styles: Styles = new Map();
   for (const [property, value] of entries) {
@@ -96,7 +92,6 @@ function cascade(entries: Iterable<readonly [string, string]>): Styles {
   return styles;
 }
 
-// React appends `px` to bare numbers except on these.
 const UNITLESS = new Set(
   "animation-iteration-count aspect-ratio column-count columns flex flex-grow flex-shrink font-weight grid-area grid-column grid-column-end grid-column-start grid-row grid-row-end grid-row-start line-clamp -webkit-line-clamp line-height opacity order orphans scale tab-size widows z-index zoom fill-opacity flood-opacity stop-opacity stroke-miterlimit stroke-opacity stroke-width".split(
     " ",
@@ -106,7 +101,6 @@ const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/;
 
 const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
-/** `font-size` → `fontSize`, `-webkit-x` → `WebkitX`, `-ms-x` → `msX`, `--x` → `'--x'`. */
 function reactKey(property: string): string {
   if (property.startsWith("--")) return jsString(property, "'");
   const vendor = property.startsWith("-");
@@ -127,10 +121,7 @@ const compareKeys = (a: string, b: string) => {
   return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0;
 };
 
-/**
- * Keys are alphabetical, except that a shorthand always comes before the longhands declared
- * after it: React applies them in key order, so `inset` after `bottom` would undo `bottom`.
- */
+/** A shorthand precedes later longhands: React applies keys in order, so `inset` after `bottom` would undo `bottom`. */
 function styleObject(styles: ReadonlyMap<string, string>): string {
   const keys = new Map([...styles.keys()].map((property) => [property, reactKey(property)]));
   const sorted = [...keys.keys()].toSorted((a, b) => compareKeys(keys.get(a)!, keys.get(b)!));
@@ -165,7 +156,6 @@ function splitValue(value: string): string[] {
   return parts;
 }
 
-/** `[value]` with spaces as `_`, or null when it can't be one safe class token. */
 function arbitrary(value: string): string | null {
   if (/[_[\]]/.test(value) || value.startsWith("--")) return null;
   const token = value
@@ -334,7 +324,6 @@ const RADIUS: Sides = [
   "rounded-bl",
 ];
 
-/** CSS 1–4 value box shorthands (top, right, bottom, left; or corners from top-left). */
 function sides(
   value: string,
   [all, y, x, ...edges]: Sides,
@@ -377,10 +366,7 @@ const radius = (prefix: string, value: string) =>
 const borderWidth = (prefix: string, value: string) =>
   value === "0" || value === "0px" ? `${prefix}-0` : prefixed(prefix, arbitrary(value));
 
-/**
- * `1px solid #e5e5e5` → width, style and color classes. Tailwind's preflight zeroes widths
- * and styles, so the declaration converts only with an explicit width and style.
- */
+/** Tailwind's preflight zeroes widths and styles, so a border converts only with an explicit width and style. */
 function border(prefix: string, value: string): string[] | null {
   if (/^(?:none|0|0px)$/i.test(value)) return [`${prefix}-0`];
   let width: string | null = null;
@@ -446,7 +432,6 @@ function growShrink(name: "grow" | "shrink", value: string): string | null {
   return NUMBER.test(value) ? `${name}-[${value}]` : null;
 }
 
-/** Tailwind (v4) classes for one declaration, or null to keep it as an inline style. */
 function tailwindClasses(property: string, value: string): readonly string[] | null {
   const keywordTable = own(KEYWORD_CLASSES, property);
   if (keywordTable) return one(own(keywordTable, value.toLowerCase()) ?? null);
@@ -532,10 +517,7 @@ function tailwindClasses(property: string, value: string): readonly string[] | n
   }
 }
 
-/**
- * Classes in declaration order. A declaration that doesn't convert stays inline, and so do the
- * longhands declared after it: an inline shorthand would otherwise beat their classes.
- */
+/** An unconverted declaration stays inline, and so do later longhands: an inline shorthand would otherwise beat their classes. */
 function tailwind(styles: Styles): { classes: string[]; inline: Styles } {
   const classes = new Set<string>();
   const inline: Styles = new Map();
@@ -566,7 +548,6 @@ const INHERITED = new Set(
 const LAYER_ROOT_POSITIONING = /^(?:position|top|right|bottom|left|inset(?:-.+)?|z-index)$/;
 
 const SKIPPED_ATTRIBUTE = /^(?:style|class|data-name|data-hidden|data-locked|data-synara-.*)$/;
-// Valid JSX in every toolchain: no namespaces (`a:b`) or dots.
 const JSX_ATTRIBUTE_NAME = /^[A-Za-z_][\w-]*$/;
 const REACT_RESERVED = /^(?:on|(?:ref|key|children|dangerouslysetinnerhtml)$)/i;
 const REACT_ATTRIBUTE_NAMES: Readonly<Record<string, string>> = {
@@ -588,7 +569,7 @@ const REACT_ATTRIBUTE_NAMES: Readonly<Record<string, string>> = {
   accesskey: "accessKey",
   datetime: "dateTime",
 };
-// A static export of a form control: React warns about `value`/`checked` without a handler.
+// React warns about `value`/`checked` without a handler on a static export.
 const UNCONTROLLED: Readonly<Record<string, string>> = {
   value: "defaultValue",
   checked: "defaultChecked",
@@ -599,7 +580,6 @@ const BOOLEAN_ATTRIBUTES = new Set(
   ),
 );
 
-// SVG attributes React knows by a camelCase name; the rest are written as stored.
 const REACT_SVG_NAMES = new Set(
   "clip-path clip-rule color-interpolation fill-opacity fill-rule paint-order shape-rendering stop-color stop-opacity stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity stroke-width vector-effect".split(
     " ",
@@ -639,7 +619,6 @@ function jsxAttributes(
       name;
     if (BOOLEAN_ATTRIBUTES.has(lower)) result.push(reactName);
     else {
-      // Base64 ignores whitespace; dropping it keeps image data on one line.
       const value = lower === "src" && raw.startsWith("data:") ? raw.replace(/\s+/g, "") : raw;
       result.push(`${reactName}=${jsxAttributeValue(value)}`);
     }
@@ -654,7 +633,6 @@ function layoutOf(tag: string, styles: ReadonlyMap<string, string>): Layout {
   return display === "inline" || display === "contents" ? "inline" : "block";
 }
 
-/** Whitespace next to a block-level box is never rendered. */
 function isBlockLevel(tag: string, styles: ReadonlyMap<string, string>): boolean {
   const display = styles.get("display")?.toLowerCase();
   if (!display) return BLOCK_TAGS.has(tag);
@@ -683,20 +661,14 @@ function rootExtras(styles: Styles, hasText: boolean): void {
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 
-/** One comment line: nothing in a title can end the comment or start a new line. */
 const commentText = (text: string) =>
   text
     .replace(/[\s\p{Cc}]+/gu, " ")
     .trim()
     .replaceAll("*/", "*\\/");
 
-/**
- * "Copy as React" for a frame or one layer: a component whose JSX reproduces the
- * canvas rendering, with styles inline (`css`) or as Tailwind classes with an inline fallback.
- */
 export function canvasNodeToReact(input: {
   frame: Pick<DesignFrame, "width" | "height" | "style" | "layers">;
-  /** null exports the whole frame (root = frame div); otherwise that layer's subtree. */
   layerId: string | null;
   flavor: CanvasCodeFlavor;
   title: string;
@@ -725,13 +697,11 @@ export function canvasNodeToReact(input: {
       if (!node || seen.has(id)) return false;
       seen.add(id);
       if (node.type === "text") return node.text.trim() !== "";
-      // An SVG's title and description are not text on the page.
       return visible(node) && node.tag !== "svg" && node.children.some(visit);
     };
     return ids.some(visit);
   };
 
-  /** An element's opening tag, without its closing `>`. */
   const opening = (
     tag: string,
     attributes: Readonly<Record<string, string>>,
@@ -788,14 +758,12 @@ export function canvasNodeToReact(input: {
 
   const children = (ids: readonly string[], context: ChildContext, depth: number): string[] => {
     if (depth > DESIGN_CANVAS_MAX_DEPTH) return [];
-    // Adjacent text runs merge, as hidden layers between them don't render.
     const items: (ElementLayer | string)[] = [];
     for (const id of ids) {
       const node = nodes.get(id);
       if (!node || visited.has(id)) continue;
       visited.add(id);
       const last = items.at(-1);
-      // Inside an SVG only its title and description hold text.
       if (node.type === "text" && context.svg && !DESIGN_SVG_TEXT_TAGS.has(context.parent ?? ""))
         continue;
       if (node.type === "text") {
@@ -810,12 +778,6 @@ export function canvasNodeToReact(input: {
     );
   };
 
-  /**
-   * A text with styled spans (`@synara/shared/designCanvasText`) reads as one line of JSX, as
-   * the sentence it is: `Ship <span style={…}>twice as fast</span> today`. Spaces between
-   * tags stay as written; text at the line's edges that starts or ends with one, or holds what
-   * JSX would read as markup, becomes a string literal.
-   */
   const richText = (node: ElementLayer, preserve: boolean): string | null => {
     if (designTextBlockKind(nodes, node.id) !== "rich") return null;
     const collapse = (value: string) => (preserve ? value : value.replace(/[ \t\n\r\f]+/g, " "));
@@ -853,7 +815,6 @@ export function canvasNodeToReact(input: {
         return [inner ? `${open}>${literal(inner, false, false)}</${item.tag}>` : `${open} />`];
       }
       let value = collapse(item);
-      // A block's own edges render no space, as the browser lays it out.
       if (!preserve && first) value = value.replace(/^ /, "");
       if (!preserve && end) value = value.replace(/ $/, "");
       return value ? [literal(value, first, end)] : [];
@@ -870,7 +831,6 @@ export function canvasNodeToReact(input: {
     depth: number,
     svg: string | null = null,
   ): string[] => {
-    // An inline SVG's IDs are scoped to it, as on the canvas; its descendants share its scope.
     const scope = svg ?? (node.tag === "svg" ? node.id : null);
     const context = {
       preserve: preserves(node.tag, styles, inheritedPreserve),
@@ -926,9 +886,7 @@ export function canvasNodeToReact(input: {
       ancestors.unshift(parent);
       id = parents.get(id);
     }
-    // Children, not the layer itself: an explicitly copied hidden layer is still exported.
     const subtreeHasText = hasText(node.children);
-    // Pasted elsewhere, the layer no longer inherits the frame's text styles, so carry them.
     const inherited = subtreeHasText
       ? [frameDeclarations, ...ancestors.map(declarationsOf)]
           .flat()

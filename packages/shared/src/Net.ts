@@ -21,9 +21,7 @@ function isErrnoExceptionWithCode(cause: unknown): cause is {
 const closeServer = (server: Net.Server) => {
   try {
     server.close();
-  } catch {
-    // Ignore close failures during cleanup.
-  }
+  } catch {}
 };
 
 const tryReservePort = (port: number): Effect.Effect<number, NetError> =>
@@ -62,7 +60,6 @@ const tryReservePort = (port: number): Effect.Effect<number, NetError> =>
 
 type PortReservation = (port: number) => Effect.Effect<number, NetError>;
 
-/** Prefer the requested port and ask the OS for an ephemeral fallback on bind failure. */
 export function resolveAvailablePort(
   preferred: number,
   reservePort: PortReservation = tryReservePort,
@@ -71,9 +68,6 @@ export function resolveAvailablePort(
 }
 
 export interface NetServiceShape {
-  /**
-   * Returns true when a TCP server can bind to {host, port}.
-   */
   readonly canListenOnHost: (port: number, host: string) => Effect.Effect<boolean>;
 
   readonly isPortAvailableOnLoopback: (port: number) => Effect.Effect<boolean>;
@@ -87,11 +81,7 @@ export class NetService extends ServiceMap.Service<NetService, NetServiceShape>(
   "@synara/shared/Net/NetService",
 ) {
   static readonly layer = Layer.sync(NetService, () => {
-    /**
-     * Returns true when a TCP server can bind to {host, port}.
-     * `EADDRNOTAVAIL` is treated as available so IPv6-absent hosts don't fail
-     * loopback availability checks.
-     */
+    /** EADDRNOTAVAIL counts as available so IPv6-absent hosts don't fail loopback availability checks. */
     const canListenOnHost = (port: number, host: string): Effect.Effect<boolean> =>
       Effect.callback<boolean>((resume) => {
         const server = Net.createServer();
@@ -126,10 +116,6 @@ export class NetService extends ServiceMap.Service<NetService, NetServiceShape>(
         });
       });
 
-    /**
-     * Reserve an ephemeral loopback port and release it immediately.
-     * Returns the reserved port number.
-     */
     const reserveLoopbackPort = (host = "127.0.0.1"): Effect.Effect<number, NetError> =>
       Effect.callback<number, NetError>((resume) => {
         const probe = Net.createServer();

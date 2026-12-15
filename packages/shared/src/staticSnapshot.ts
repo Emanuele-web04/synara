@@ -3,12 +3,6 @@ import path from "node:path";
 
 const ASAR_SUFFIX = ".asar";
 
-/**
- * Returns the path of the containing `.asar` archive when `candidatePath` points
- * inside one (`…/app.asar/apps/server/dist/client` → `…/app.asar`), or the path
- * itself when it IS an archive. Null for plain-directory paths, which need no
- * snapshot: real files are already immune to archive swaps.
- */
 export function findAsarArchivePath(candidatePath: string): string | null {
   const segments = candidatePath.split(/[/\\]/);
   const archiveIndex = segments.findIndex((segment) => segment.endsWith(ASAR_SUFFIX));
@@ -18,16 +12,13 @@ export function findAsarArchivePath(candidatePath: string): string | null {
   return segments.slice(0, archiveIndex + 1).join(path.sep);
 }
 
-/** Turns an archive signature into a filesystem-safe snapshot directory name. */
 export function snapshotDirectoryName(signature: string): string {
   return signature.replace(/[^a-zA-Z0-9._-]/g, "_");
 }
 
 export interface StaticSnapshotInput {
-  /** Directory whose contents must survive archive swaps (may live inside an asar). */
   readonly sourceDir: string;
   readonly cacheRoot: string;
-  /** Identity of the source archive; a new signature forces a fresh snapshot. */
   readonly signature: string;
   readonly sentinelFile?: string;
 }
@@ -38,9 +29,7 @@ export interface StaticSnapshotResult {
 }
 
 function copyDirectoryRecursive(sourceDir: string, targetDir: string): void {
-  // Manual walk instead of fs.cpSync: reads go through Electron's asar-patched
-  // fs, which supports readdir/readFile/stat inside archives but not the copyFile
-  // fast path cpSync prefers.
+  // Manual walk instead of fs.cpSync: Electron's asar-patched fs supports readdir/readFile/stat in archives but not cpSync's copyFile path.
   fs.mkdirSync(targetDir, { recursive: true });
   for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
     const sourcePath = path.join(sourceDir, entry.name);
@@ -71,14 +60,7 @@ function pruneStaleSnapshots(cacheRoot: string, keepName: string): void {
   }
 }
 
-/**
- * Ensures a complete real-disk copy of `sourceDir` exists for `signature` and
- * returns its path. Reuses an existing snapshot when the sentinel file is present;
- * otherwise copies into a temp directory and atomically renames it into place, so
- * a crash mid-copy can never yield a half-snapshot that looks complete, and a
- * concurrent process racing the same signature safely loses the rename and reuses
- * the winner's copy. Throws on failure — callers fall back to serving `sourceDir`.
- */
+/** Copy into a temp dir and rename atomically so a crash never leaves a half-snapshot that looks complete. */
 export function ensureStaticSnapshot(input: StaticSnapshotInput): StaticSnapshotResult {
   const sentinelFile = input.sentinelFile ?? "index.html";
   const snapshotName = snapshotDirectoryName(input.signature);
@@ -101,8 +83,7 @@ export function ensureStaticSnapshot(input: StaticSnapshotInput): StaticSnapshot
     fs.renameSync(stagingDir, snapshotDir);
   } catch (error) {
     fs.rmSync(stagingDir, { recursive: true, force: true });
-    // Lost the rename race to a concurrent process: its completed copy is
-    // equivalent, so serve that instead of failing startup.
+    // Lost the rename race to a concurrent process: its completed copy is equivalent, so serve it.
     if (fs.existsSync(path.join(snapshotDir, sentinelFile))) {
       return { dir: snapshotDir, reused: true };
     }

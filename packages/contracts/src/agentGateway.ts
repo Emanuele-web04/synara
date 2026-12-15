@@ -1,10 +1,3 @@
-/**
- * Public contracts for the Synara agent-control gateway.
- *
- * New gateway tools decode these schemas before doing any work. Keeping the
- * limits here ensures the MCP surface, server implementation, and tests share
- * the same definition of an exact creation/wait plan.
- */
 import { Schema } from "effect";
 
 import { EnvironmentId, ProjectId, ThreadId, TurnId } from "./baseSchemas";
@@ -81,21 +74,14 @@ export const SynaraCreateThreadSpec = Schema.Struct({
   projectId: Schema.optional(ProjectId),
   environment: Schema.optional(Schema.Literals(["local", "worktree"])),
   baseRef: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
-  // Legacy inputs remain decodable for replay/backward compatibility, but the
-  // MCP catalog no longer advertises branch-backed worktree creation.
+  // Legacy inputs stay decodable for replay compatibility; the MCP catalog no longer advertises them.
   baseBranch: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
   branchName: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
   runtimeMode: Schema.optional(Schema.Literals(["approval-required", "full-access"])),
-  // External integrations need the "computer:control" scope; provider sessions
-  // cannot delegate computer control to created threads.
+  // External integrations need the "computer:control" scope; provider sessions cannot delegate computer control to created threads.
   enableComputerControl: Schema.optional(Schema.Boolean),
-  // Proposed identity of one task inside a Hub request. The coordinator may
-  // propose it; the Hub routing service freezes the normalized key at the first
-  // persisted decision, so a retry reuses the same worker instead of creating a
-  // second one. Ignored outside Hubs.
+  // The Hub routing service freezes the normalized key at the first decision, so a retry reuses the same worker.
   taskKey: Schema.optional(Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(128))),
-  // Short reason recorded with the routing decision and shown on the task card.
-  // It authorizes nothing and is not part of task identity.
   routingReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
 });
 export type SynaraCreateThreadSpec = typeof SynaraCreateThreadSpec.Type;
@@ -128,9 +114,6 @@ export const SynaraProviderCatalog = Schema.Struct({
   instanceId: Schema.optional(ProviderInstanceId),
   defaultModel: Schema.NullOr(Schema.String),
   models: Schema.Array(ProviderModelDescriptor),
-  // Optional for older MCP clients that decode a capability response from a
-  // server predating provider-instance discovery. Current servers always emit
-  // the field, including an empty array when no extra instances are configured.
   instances: Schema.optional(Schema.Array(SynaraProviderInstanceCatalog)),
   enabled: Schema.Boolean,
   available: Schema.Boolean,
@@ -207,8 +190,6 @@ export const SynaraCreateThreadsResult = Schema.Struct({
   createdCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   threadIds: Schema.Array(ThreadId),
   threads: Schema.Array(SynaraCreatedThreadResult),
-  // How the creating thread gets the results. Absent for Hub work, external
-  // integrations, and servers that predate default resume.
   completion: Schema.optional(
     Schema.Struct({ resumesCreator: Schema.Boolean, next: Schema.String }),
   ),

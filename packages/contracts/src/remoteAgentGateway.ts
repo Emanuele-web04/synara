@@ -1,4 +1,3 @@
-/** Agent delegation over an already paired execution connection. No bearer tokens cross hosts. */
 import { Schema } from "effect";
 import { EnvironmentId, ProjectId, ThreadId, TurnId, TrimmedNonEmptyString } from "./baseSchemas";
 import { ProviderKind, RuntimeMode } from "./orchestration";

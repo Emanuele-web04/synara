@@ -12,7 +12,6 @@ const threadId = ThreadId.makeUnsafe("thread-automation");
 
 describe("automationMode", () => {
   it("groups every thread-continuing mode together", () => {
-    // Adding a mode without deciding this is the bug these predicates exist to prevent.
     expect(AutomationMode.literals.filter(automationContinuesThread)).toEqual([
       "heartbeat",
       "dedicated",
@@ -29,7 +28,6 @@ describe("automationMode", () => {
       threadId,
     );
     expect(automationContinuationThreadId({ mode: "dedicated", targetThreadId: null })).toBeNull();
-    // A stale target thread on a standalone automation must never resurrect continuation.
     expect(
       automationContinuationThreadId({ mode: "standalone", targetThreadId: threadId }),
     ).toBeNull();

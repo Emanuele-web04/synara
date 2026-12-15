@@ -3,7 +3,6 @@ import { TrimmedNonEmptyString } from "./baseSchemas";
 import type { ProviderKind } from "./orchestration";
 
 export const CODEX_REASONING_EFFORT_OPTIONS = ["low", "medium", "high", "xhigh"] as const;
-// Codex app-server can add model-specific efforts through runtime discovery.
 export type CodexReasoningEffort = string;
 export const CLAUDE_API_EFFORT_OPTIONS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type ClaudeApiEffort = (typeof CLAUDE_API_EFFORT_OPTIONS)[number];
@@ -27,9 +26,7 @@ export const PI_THINKING_LEVEL_OPTIONS = [
   "max",
 ] as const;
 export type PiThinkingLevel = (typeof PI_THINKING_LEVEL_OPTIONS)[number];
-// `auto` is an OMP thinking sentinel (not an effort level): it maps to the
-// `thinking` config option's Auto choice, which no model catalog emits as an
-// effort but role selectors (`model:auto`) may pin.
+// `auto` is an OMP thinking sentinel, not an effort level; no catalog emits it but role selectors (`model:auto`) may pin it.
 export const OMP_THINKING_LEVEL_OPTIONS = [
   "off",
   "auto",
@@ -41,8 +38,6 @@ export const OMP_THINKING_LEVEL_OPTIONS = [
   "max",
 ] as const;
 export type OmpThinkingLevel = (typeof OMP_THINKING_LEVEL_OPTIONS)[number];
-// Union of every Grok CLI ladder. Per-model capabilities pick a subset:
-// grok-build keeps none/low/medium/high, Grok 4.5 drops none, Grok 4.6 adds xhigh.
 export const GROK_REASONING_EFFORT_OPTIONS = ["none", "low", "medium", "high", "xhigh"] as const;
 export type GrokReasoningEffort = (typeof GROK_REASONING_EFFORT_OPTIONS)[number];
 export const DROID_REASONING_EFFORT_OPTIONS = [
@@ -55,8 +50,6 @@ export const DROID_REASONING_EFFORT_OPTIONS = [
   "xhigh",
   "max",
 ] as const;
-// Droid exposes effort values dynamically over ACP; keep the static list only
-// as an offline fallback so newly added values survive transport and drafts.
 export type DroidReasoningEffort = string;
 export type ProviderReasoningEffort =
   | CodexReasoningEffort
@@ -111,7 +104,6 @@ export const ProviderOptionSelections = Schema.Array(ProviderOptionSelection);
 export type ProviderOptionSelections = typeof ProviderOptionSelections.Type;
 
 export const CodexModelOptions = Schema.Struct({
-  // Codex runtime discovery can expose early-access effort values outside the built-in enum.
   reasoningEffort: Schema.optional(TrimmedNonEmptyString),
   fastMode: Schema.optional(Schema.Boolean),
   serviceTier: Schema.optional(Schema.Literal("ultrafast")),
@@ -123,7 +115,6 @@ export const ClaudeModelOptions = Schema.Struct({
   effort: Schema.optional(Schema.Literals(CLAUDE_CODE_EFFORT_OPTIONS)),
   fastMode: Schema.optional(Schema.Boolean),
   autoCompactWindow: Schema.optional(Schema.String),
-  // Legacy persisted field. Normalization migrates this to autoCompactWindow.
   contextWindow: Schema.optional(Schema.String),
 });
 export type ClaudeModelOptions = typeof ClaudeModelOptions.Type;
@@ -171,9 +162,7 @@ export const DevinModelOptions = Schema.Struct({
   fastMode: Schema.optional(Schema.Boolean),
   thinking: Schema.optional(Schema.Boolean),
   contextWindow: Schema.optional(TrimmedNonEmptyString),
-  // Devin's ACP command accepts a concrete model UID at process start. This
-  // is populated from runtime discovery when an abstract effort/context
-  // selection needs to resolve to a specific variant.
+  // Devin's ACP command takes a concrete model UID at process start, filled from runtime discovery.
   modelVariant: Schema.optional(TrimmedNonEmptyString),
 });
 export type DevinModelOptions = typeof DevinModelOptions.Type;
@@ -257,8 +246,6 @@ const CODEX_GPT_5_5_CAPABILITIES: ModelCapabilities = {
   ],
 };
 
-// GPT-6 Astra is the Codex app-server default. Its ladder extends past xhigh with
-// max/ultra and defaults to medium, mirroring `model/list`.
 const CODEX_GPT_6_CAPABILITIES: ModelCapabilities = {
   ...CODEX_GPT_5_CAPABILITIES,
   reasoningEffortLevels: [
@@ -327,10 +314,6 @@ const GROK_4_6_CAPABILITIES = grokCapabilities([
   grokCliEffortOption("xhigh"),
 ]);
 
-// Cursor's live catalog is discovered per session (see CursorAdapter.listModels);
-// these entries are the cold-start fallback and mirror the base model ids the
-// `cursor-agent` ACP session advertises, with fast/effort/thinking expressed as
-// per-model controls rather than the CLI's expanded `-fast`/`-high` slugs.
 const CURSOR_EFFORT_LABELS = {
   none: "None",
   minimal: "Minimal",
@@ -487,9 +470,6 @@ const DROID_CORE_HIGH_ONLY_CAPABILITIES: ModelCapabilities = {
   contextWindowOptions: [],
 };
 
-// Shared Claude building blocks. Capability shapes repeat across Claude
-// generations, so declare them once and let each model entry override only the
-// fields that genuinely differ (mirrors the CODEX_GPT_5_* pattern above).
 const CLAUDE_AUTO_COMPACT_WINDOWS: readonly ContextWindowOption[] = [
   { value: "auto", label: "Auto (Claude Code)", isDefault: true },
   { value: "200k", label: "200k" },
@@ -518,8 +498,6 @@ function claudeCodeModeOption(
   return { value, label, description, apiEffortValue, controlSource: "provider-setting" };
 }
 
-// No-fast xhigh ladder: newer Claude Code models with xhigh/max API efforts and
-// the ultracode mode setting, but no ultrathink prompt mode or fast mode.
 const CLAUDE_NO_FAST_XHIGH_CAPABILITIES: ModelCapabilities = {
   reasoningEffortLevels: [
     claudeApiEffortOption("low", "Low"),
@@ -539,14 +517,11 @@ const CLAUDE_NO_FAST_XHIGH_CAPABILITIES: ModelCapabilities = {
 
 const CLAUDE_FABLE_CAPABILITIES: ModelCapabilities = CLAUDE_NO_FAST_XHIGH_CAPABILITIES;
 
-// Fable 5.2 keeps that ladder and adds the fast-mode lane Claude Code reports for it.
 const CLAUDE_FABLE_5_2_CAPABILITIES: ModelCapabilities = {
   ...CLAUDE_FABLE_CAPABILITIES,
   supportsFastMode: true,
 };
 
-// Opus 5 and 5.5 keep the Claude 5 ladder (thinking is adaptive, so no ultrathink prompt
-// mode) but stays on the Opus fast-mode lane that Fable and Sonnet lack.
 const CLAUDE_OPUS_5_CAPABILITIES: ModelCapabilities = {
   ...CLAUDE_NO_FAST_XHIGH_CAPABILITIES,
   supportsFastMode: true,
@@ -570,7 +545,6 @@ const CLAUDE_FLAGSHIP_CAPABILITIES: ModelCapabilities = {
   contextWindowTokens: 1_000_000,
 };
 
-// Reasoning ladder before xhigh/ultracode landed (Opus 4.6, Sonnet 4.6).
 const CLAUDE_EXTENDED_THINKING_CAPABILITIES: ModelCapabilities = {
   ...CLAUDE_FLAGSHIP_CAPABILITIES,
   reasoningEffortLevels: [
@@ -582,8 +556,6 @@ const CLAUDE_EXTENDED_THINKING_CAPABILITIES: ModelCapabilities = {
   ],
 };
 
-// Sonnet 5 adds xhigh for long agentic work, while staying in the Sonnet no-fast-mode lane.
-// Sonnet 5.5 and Haiku 5.5 run the same ladder.
 const CLAUDE_SONNET_5_CAPABILITIES: ModelCapabilities = CLAUDE_NO_FAST_XHIGH_CAPABILITIES;
 
 type ModelDefinition = {
@@ -592,8 +564,6 @@ type ModelDefinition = {
   readonly capabilities: ModelCapabilities;
 };
 
-// Static catalog entries that rely on live CLI discovery advertise no
-// capabilities of their own.
 const EMPTY_MODEL_CAPABILITIES: ModelCapabilities = {
   reasoningEffortLevels: [],
   supportsFastMode: false,
@@ -747,8 +717,6 @@ export const MODEL_OPTIONS_BY_PROVIDER = {
       },
     },
   ],
-  // Antigravity owns its model catalog. The web app populates this provider from
-  // `agy models` so CLI updates appear without a Synara release.
   antigravity: [],
   grok: [
     {
@@ -759,8 +727,6 @@ export const MODEL_OPTIONS_BY_PROVIDER = {
   ],
   droid: [
     {
-      // Factory routes to a model automatically at its lowest (1x) token rate.
-      // Reasoning effort follows the routed model's default, so no picker.
       slug: "auto",
       name: "Auto Model",
       capabilities: droidCapabilities([]),
@@ -953,7 +919,6 @@ export const MODEL_OPTIONS_BY_PROVIDER = {
       capabilities: EMPTY_MODEL_CAPABILITIES,
     },
   ],
-  // Pi discovery owns the live catalog, including auth-gated Anthropic models.
   pi: [],
   cursor: [
     {
@@ -1153,9 +1118,6 @@ export const MODEL_OPTIONS_BY_PROVIDER = {
       capabilities: cursorCapabilities({ efforts: ["high", "max"] }),
     },
   ],
-  // Devin selects its model at process start via `devin acp --model`; the ACP
-  // session does not expose a live model list. This list is a static fallback
-  // for when the CLI is unreachable.
   devin: [
     {
       slug: "adaptive",
@@ -1205,7 +1167,6 @@ export const DEFAULT_MODEL_BY_PROVIDER: Record<ProviderWithDefaultModel, ModelSl
   opencode: "openai/gpt-5",
 };
 
-// Backward compatibility for existing Codex-only call sites.
 export const DEFAULT_MODEL = DEFAULT_MODEL_BY_PROVIDER.codex;
 export const DEFAULT_GIT_TEXT_GENERATION_MODEL = "gpt-6-luna" as const;
 export const DEFAULT_GIT_TEXT_GENERATION_REASONING_EFFORT = "high" as const;
@@ -1235,9 +1196,6 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Record<ProviderKind, Record<string,
     "gpt-5.3-spark": "gpt-5.3-codex-spark",
   },
   claudeAgent: {
-    // Bare aliases follow what Claude Code resolves them to (`resolvedModel` in
-    // model discovery). Clients prefer discovery for a stored alias; this table
-    // is the fallback before discovery answers.
     fable: "claude-fable-5-2",
     "fable-5.2": "claude-fable-5-2",
     "claude-fable-5.2": "claude-fable-5-2",
@@ -1282,8 +1240,7 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Record<ProviderKind, Record<string,
     "claude-haiku-4.5": "claude-haiku-4-5",
     "claude-haiku-4-5-20251001": "claude-haiku-4-5",
   },
-  // Retired Cursor slugs are remapped, not dropped: the agent answers -32602 for
-  // ids it no longer serves, so persisted selections must migrate to live ones.
+  // Retired Cursor slugs are remapped, not dropped: the agent answers -32602 for ids it no longer serves.
   cursor: {
     auto: "auto",
     default: "auto",

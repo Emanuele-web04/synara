@@ -1,9 +1,3 @@
-// Single source for translating a stop clause to the saved completion policy shape.
-//
-// Completion policies are deliberately independent of AutomationMode: a stop clause
-// describes when an automation retires, while the mode describes where its runs
-// execute. Every mode supports "ai-evaluated".
-
 import {
   DEFAULT_AUTOMATION_STOP_CONFIDENCE_THRESHOLD,
   type AutomationCompletionPolicy,
