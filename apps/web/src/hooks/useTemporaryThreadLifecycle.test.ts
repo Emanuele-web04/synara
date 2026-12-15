@@ -227,6 +227,41 @@ describe("useTemporaryThreadLifecycle", () => {
     });
   });
 
+  it("never treats a persisted draft flag as a delete receipt after restart", async () => {
+    useComposerDraftStore.getState().markDraftThreadPromoting(threadId);
+    renderThread(threadId);
+    renderThread(nextThreadId);
+    await vi.waitFor(() =>
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)).toBeNull(),
+    );
+    expect(api.orchestration.dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not close or remove a thread in a different project", () => {
+    useStore
+      .getState()
+      .syncServerShellSnapshot(
+        makeShellSnapshot(
+          makeReadModelThread({ id: threadId, projectId: ProjectId.makeUnsafe("other-project") }),
+        ),
+      );
+    renderThread(threadId);
+    renderThread(nextThreadId);
+    expect(api.terminal.close).not.toHaveBeenCalled();
+    expect(api.orchestration.dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not delete a chat on a new server when an old terminal finishes closing", async () => {
+    restorePersistedTemporaryThread();
+    const finishClose = gateTerminalClose();
+    renderThread(threadId);
+    renderThread(nextThreadId);
+    resetThreadCreateReceipts();
+    await finishClose();
+    expect(api.orchestration.dispatchCommand).not.toHaveBeenCalled();
+    expect(getThreadFromState(useStore.getState(), threadId)).toBeDefined();
+  });
+
   it("preserves an unpromoted draft reopened while the terminal closes", async () => {
     const finishClose = gateTerminalClose();
     renderThread(threadId);

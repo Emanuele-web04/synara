@@ -17,7 +17,8 @@ import { applyShellEvent } from "../storeProjection";
 import { hasThreadCreateReceiptAfter, resetThreadCreateReceipts } from "../threadCreateReceipts";
 import { getThreadFromState } from "../threadDerivation";
 import { makeReadModelThread, makeShellSnapshot } from "../storeTestFixtures";
-import { promoteThreadCreate } from "./threadCreatePromotion";
+import { deferred } from "./pullRequestReactQuery.testUtils";
+import { promoteThreadCreate, readPendingThreadCreate } from "./threadCreatePromotion";
 
 const initialStoreState = useStore.getState();
 const initialComposerDraftState = useComposerDraftStore.getState();
@@ -108,6 +109,26 @@ describe("threadCreatePromotion", () => {
     expect(restore()).toBeNull();
   });
 
+  it("reuses an acknowledged create when a retry beats the sidebar", async () => {
+    const command = makeThreadCreateCommand("retry-before-shell");
+    useComposerDraftStore.getState().setProjectDraftThreadId(command.projectId, command.threadId);
+    const dispatchCommand = vi.fn().mockResolvedValue({ sequence: 12 });
+    const api = makeApi({ dispatchCommand });
+    await expect(promoteThreadCreate(command, api)).resolves.toBe("created");
+    await expect(
+      promoteThreadCreate({ ...command, commandId: CommandId.makeUnsafe("retry") }, api),
+    ).resolves.toBe("exists");
+    expect(dispatchCommand).toHaveBeenCalledOnce();
+    const moved = ProjectId.makeUnsafe("another-project");
+    useComposerDraftStore.getState().setDraftThreadContext(command.threadId, { projectId: moved });
+    expect(
+      collectRestorableChatDraftProjects(useComposerDraftStore.getState().draftThreadsByThreadId, {
+        shellSequence: 0,
+        deletedThreadIds: undefined,
+      }).has(command.threadId),
+    ).toBe(false);
+  });
+
   it("retires a create acknowledgement when the shell catches up through events", async () => {
     const command = makeThreadCreateCommand("promoted-before-removal");
     const { threadId, projectId } = command;
@@ -119,9 +140,9 @@ describe("threadCreatePromotion", () => {
     const remove = (sequence: number) =>
       applyShellEvent(useStore.getState(), { kind: "thread-removed", threadId, sequence });
     remove(3);
-    expect(hasThreadCreateReceiptAfter(threadId, 1)).toBe(true);
+    expect(hasThreadCreateReceiptAfter(threadId, projectId, 1)).toBe(true);
     remove(5);
-    expect(hasThreadCreateReceiptAfter(threadId, 1)).toBe(false);
+    expect(hasThreadCreateReceiptAfter(threadId, projectId, 1)).toBe(false);
   });
 
   it("joins concurrent promotions for the same thread id", async () => {
@@ -158,8 +179,50 @@ describe("threadCreatePromotion", () => {
     const create = promoteThreadCreate(command, makeApi({ dispatchCommand: vi.fn(() => promise) }));
     resetThreadCreateReceipts();
     resolve({ sequence: 4 });
-    await create;
-    expect(hasThreadCreateReceiptAfter(command.threadId, 1)).toBe(false);
+    await expect(create).rejects.toThrow();
+    expect(
+      useComposerDraftStore.getState().getDraftThread(command.threadId)?.promotedTo,
+    ).toBeUndefined();
+    expect(hasThreadCreateReceiptAfter(command.threadId, command.projectId, 1)).toBe(false);
+  });
+
+  it("does not join a create on a previous server or let its reply clear a newer request", async () => {
+    const command = makeThreadCreateCommand("new-server-create");
+    const oldAck = deferred<{ sequence: number }>();
+    const nextAck = deferred<{ sequence: number }>();
+    const old = promoteThreadCreate(
+      command,
+      makeApi({ dispatchCommand: vi.fn(() => oldAck.promise) }),
+    );
+    resetThreadCreateReceipts();
+    const dispatchCommand = vi.fn(() => nextAck.promise);
+    const next = promoteThreadCreate(command, makeApi({ dispatchCommand }));
+    oldAck.resolve({ sequence: 98 });
+    const previous = await Promise.allSettled([old]);
+    const pending = readPendingThreadCreate(command.threadId);
+    nextAck.resolve({ sequence: 1 });
+    await expect(next).resolves.toBe("created");
+    expect(previous[0]?.status).toBe("rejected");
+    expect(dispatchCommand).toHaveBeenCalledOnce();
+    expect(pending).toBeDefined();
+  });
+
+  it("discards a duplicate lookup from a previous server before applying the snapshot", async () => {
+    const command = makeThreadCreateCommand("late-duplicate");
+    const { threadId, projectId } = command;
+    const snapshot = makeShellSnapshot(makeReadModelThread({ id: threadId, projectId }));
+    const error = new Error(
+      `Orchestration command invariant failed (thread.create): Thread '${threadId}' already exists and cannot be created twice.`,
+    );
+    const api = makeApi({
+      dispatchCommand: vi.fn().mockRejectedValue(error),
+      getShellSnapshot: vi.fn(async () => {
+        resetThreadCreateReceipts();
+        return snapshot;
+      }),
+    });
+    await expect(promoteThreadCreate(command, api)).rejects.toBe(error);
+    expect(getThreadFromState(useStore.getState(), threadId)).toBeUndefined();
   });
 
   it("marks the draft as promoted when the thread already exists locally", async () => {
@@ -296,12 +359,18 @@ describe("threadCreatePromotion", () => {
     expect(getThreadFromState(useStore.getState(), threadId)?.id).toBe(threadId);
   });
 
-  it.each(["stale", "deleted"])(
+  it.each(["stale", "deleted", "in another project"])(
     "leaves a draft retryable when the duplicate is %s",
     async (reason) => {
       const command = makeThreadCreateCommand("thread-duplicate-rejected");
       const { threadId, projectId } = command;
-      const snapshot = makeShellSnapshot(makeReadModelThread({ id: threadId, projectId }));
+      const snapshot = makeShellSnapshot(
+        makeReadModelThread({
+          id: threadId,
+          projectId:
+            reason === "in another project" ? ProjectId.makeUnsafe("other-project") : projectId,
+        }),
+      );
       const error = new Error(
         `Orchestration command invariant failed (thread.create): Thread '${threadId}' already exists and cannot be created twice.`,
       );
@@ -309,7 +378,9 @@ describe("threadCreatePromotion", () => {
       useStore.setState(
         reason === "stale"
           ? { shellSnapshotSequence: snapshot.snapshotSequence + 1 }
-          : { deletedThreadIdsById: { [threadId]: snapshot.snapshotSequence } },
+          : reason === "deleted"
+            ? { deletedThreadIdsById: { [threadId]: snapshot.snapshotSequence } }
+            : {},
       );
       const api = makeApi({
         dispatchCommand: vi.fn().mockRejectedValue(error),

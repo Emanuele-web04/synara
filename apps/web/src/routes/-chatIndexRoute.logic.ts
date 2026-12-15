@@ -48,7 +48,7 @@ export function collectRestorableChatDraftProjects(
       projects.set(threadId, draft.projectId);
     } else if (
       input.deletedThreadIds?.[draft.promotedTo] === undefined &&
-      hasThreadCreateReceiptAfter(draft.promotedTo, input.shellSequence)
+      hasThreadCreateReceiptAfter(draft.promotedTo, draft.projectId, input.shellSequence)
     ) {
       projects.set(draft.promotedTo, draft.projectId);
     }

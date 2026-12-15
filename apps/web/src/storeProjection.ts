@@ -13,11 +13,7 @@ import {
 } from "@synara/contracts";
 import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
 
-import {
-  resetThreadCreateReceipts,
-  retireThreadCreateReceipt,
-  retireThreadCreateReceipts,
-} from "./threadCreateReceipts";
+import { retireThreadCreateReceipt, retireThreadCreateReceipts } from "./threadCreateReceipts";
 import {
   clearThreadDetailResumeCursor,
   getThreadDetailResumeCursor,
@@ -1590,6 +1586,8 @@ export function syncServerThreadDetailHotPath(
 }
 
 export function applyShellEvent(state: AppState, event: OrchestrationShellStreamEvent): AppState {
+  // A duplicate-create lookup can advance the store ahead of the live stream.
+  if (isStaleSnapshot(state, event.sequence)) return state;
   switch (event.kind) {
     case "space-upserted":
       return upsertSpace(state, event.space);
@@ -1687,7 +1685,7 @@ export function syncServerReadModel(state: AppState, readModel: OrchestrationRea
   // contain. No cursor survives — the next subscribe takes a snapshot and
   // re-establishes one that matches what is actually cached.
   resetThreadDetailResumeCursors();
-  resetThreadCreateReceipts();
+  retireThreadCreateReceipts(readModel.snapshotSequence);
   let normalizedState: AppState = {
     ...state,
     threadIds: reuseThreadIdRegistry(state.threadIds, nextThreadIds),

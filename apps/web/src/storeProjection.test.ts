@@ -1805,6 +1805,22 @@ describe("store projection", () => {
       expect(hasThreadDetailResumeCursor(threadId)).toBe(false);
     });
 
+    it("ignores buffered changes older than a duplicate-create lookup", () => {
+      const state = syncServerShellSnapshot(makeState(makeThread()), {
+        ...shell,
+        snapshotSequence: 8,
+        threads: [thread],
+      });
+      expect(applyShellEvent(state, { kind: "thread-removed", sequence: 7, threadId })).toBe(state);
+      expect(
+        applyShellEvent(state, {
+          kind: "thread-upserted",
+          sequence: 7,
+          thread: shell.threads[0]!,
+        }),
+      ).toBe(state);
+    });
+
     it("accepts a session clear at the detail sequence", () => {
       const next = syncServerShellSnapshot(promoteDraft(), {
         ...shell,

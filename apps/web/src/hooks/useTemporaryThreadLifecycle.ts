@@ -15,6 +15,7 @@ import { useSplitViewStore } from "../splitViewStore";
 import { useStore } from "../store";
 import { useTemporaryThreadStore } from "../temporaryThreadStore";
 import { useTerminalStateStore } from "../terminalStateStore";
+import { getThreadCreateLifetime, hasThreadCreateReceiptAfter } from "../threadCreateReceipts";
 import { getThreadFromState } from "../threadDerivation";
 
 export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): void {
@@ -113,15 +114,35 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
   let ownsCleanup = true;
   try {
     const api = readNativeApi();
+    const lifetime = getThreadCreateLifetime();
     const readDraft = () => useComposerDraftStore.getState().getDraftThread(threadId);
     const readServerThread = () => getThreadFromState(useStore.getState(), threadId);
     // A restored draft may be the only record that this chat is temporary.
     // Promotion can retire the draft while cleanup is waiting.
     if (readDraft()?.isTemporary) useTemporaryThreadStore.getState().markTemporaryThread(threadId);
-    const canDispose = () =>
-      !input.isThreadActive() &&
-      useTemporaryThreadStore.getState().temporaryThreadIds[threadId] === true;
-    let confirmed = readDraft()?.promotedTo === threadId;
+    const projectId = readDraft()?.projectId ?? readServerThread()?.projectId;
+    const canDispose = () => {
+      if (
+        lifetime.aborted ||
+        input.isThreadActive() ||
+        !useTemporaryThreadStore.getState().temporaryThreadIds[threadId]
+      )
+        return false;
+      const thread = readServerThread();
+      const draft = readDraft();
+      return (
+        (!thread || thread.projectId === projectId) && (!draft || draft.projectId === projectId)
+      );
+    };
+    // A persisted promotedTo can outlive the server that acknowledged it.
+    const hasReceipt = () =>
+      projectId !== undefined &&
+      hasThreadCreateReceiptAfter(
+        threadId,
+        projectId,
+        useStore.getState().shellSnapshotSequence ?? 0,
+      );
+    let confirmed = false;
 
     // The terminal can finish closing during a replacement send. Follow each
     // create to its own acknowledgement, even before the shell lists the chat.
@@ -150,7 +171,7 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
     if (readPendingThreadCreate(threadId) && !(await waitForCreates())) return;
     if (!canDispose()) return;
     const serverThread = readServerThread();
-    if (!api && (serverThread || confirmed)) return;
+    if (!api && (serverThread || confirmed || hasReceipt())) return;
     if (api) {
       if (serverThread?.session && serverThread.session.status !== "closed") {
         await api.orchestration
@@ -167,7 +188,7 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
       if (readPendingThreadCreate(threadId) && !(await waitForCreates())) return;
       if (!canDispose()) return;
 
-      if (confirmed || readDraft()?.promotedTo === threadId || readServerThread()) {
+      if (confirmed || hasReceipt() || readServerThread()) {
         const deleted = await settleWithin(
           api.orchestration
             .dispatchCommand({
@@ -181,6 +202,7 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
             ),
           false,
         );
+        if (lifetime.aborted) return;
         if (!deleted) {
           if (!canDispose()) return;
           input.clearDraftThread(threadId);
@@ -198,6 +220,7 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
         });
       }
     }
+    if (lifetime.aborted) return;
     input.clearDraftThread(threadId);
     input.clearTerminalState(threadId);
     input.removeThreadFromSplitViews(threadId);

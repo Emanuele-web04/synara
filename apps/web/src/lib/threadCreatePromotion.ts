@@ -8,7 +8,8 @@ import { markPromotedDraftThreads, useComposerDraftStore } from "../composerDraf
 import { readNativeApi } from "../nativeApi";
 import { useStore } from "../store";
 import {
-  getThreadCreateReceiptGeneration,
+  getThreadCreateLifetime,
+  hasThreadCreateReceiptAfter,
   recordThreadCreateReceipt,
 } from "../threadCreateReceipts";
 import { getThreadFromState } from "../threadDerivation";
@@ -21,12 +22,20 @@ interface PromoteThreadCreateOptions {
   readonly force?: boolean;
 }
 
-const inFlightThreadCreateById = new Map<ThreadId, Promise<PromoteThreadCreateResult>>();
+const inFlightThreadCreateById = new Map<
+  ThreadId,
+  {
+    lifetime: AbortSignal;
+    projectId: ThreadCreateCommand["projectId"];
+    promise: Promise<PromoteThreadCreateResult>;
+  }
+>();
 
 export function readPendingThreadCreate(
   threadId: ThreadId,
 ): Promise<PromoteThreadCreateResult> | undefined {
-  return inFlightThreadCreateById.get(threadId);
+  const pending = inFlightThreadCreateById.get(threadId);
+  return pending?.lifetime.aborted ? undefined : pending?.promise;
 }
 
 function isDuplicateThreadCreateError(error: unknown, threadId: ThreadId): boolean {
@@ -46,12 +55,14 @@ function isDuplicateThreadCreateError(error: unknown, threadId: ThreadId): boole
 
 async function recoverPromotedThreadFromShellSnapshot(
   api: NativeApi,
-  threadId: ThreadId,
+  { threadId, projectId }: ThreadCreateCommand,
+  lifetime: AbortSignal,
 ): Promise<boolean> {
   const snapshot = await api.orchestration.getShellSnapshot();
+  lifetime.throwIfAborted();
   useStore.getState().syncServerShellSnapshot(snapshot);
   // The store may reject a stale snapshot or filter a deleted thread.
-  if (!getThreadFromState(useStore.getState(), threadId)) return false;
+  if (getThreadFromState(useStore.getState(), threadId)?.projectId !== projectId) return false;
   markPromotedDraftThreads(new Set([threadId]));
   return true;
 }
@@ -59,16 +70,32 @@ async function recoverPromotedThreadFromShellSnapshot(
 async function dispatchPromoteThreadCreate(
   api: NativeApi,
   command: ThreadCreateCommand,
-  options: PromoteThreadCreateOptions = {},
+  options: PromoteThreadCreateOptions,
+  lifetime: AbortSignal,
 ): Promise<PromoteThreadCreateResult> {
-  if (!options.force && getThreadFromState(useStore.getState(), command.threadId)) {
+  const stateBeforeCreate = useStore.getState();
+  const existing = getThreadFromState(stateBeforeCreate, command.threadId);
+  const draft = useComposerDraftStore.getState().draftThreadsByThreadId[command.threadId];
+  if (
+    !options.force &&
+    (existing?.projectId === command.projectId ||
+      (!existing &&
+        draft?.projectId === command.projectId &&
+        draft.promotedTo === command.threadId &&
+        stateBeforeCreate.deletedThreadIdsById?.[command.threadId] === undefined &&
+        hasThreadCreateReceiptAfter(
+          command.threadId,
+          command.projectId,
+          stateBeforeCreate.shellSnapshotSequence ?? 0,
+        )))
+  ) {
     markPromotedDraftThreads(new Set([command.threadId]));
     return "exists";
   }
 
   try {
-    const generation = getThreadCreateReceiptGeneration();
     const receipt = await api.orchestration.dispatchCommand(command);
+    lifetime.throwIfAborted();
     const state = useStore.getState();
     if (
       receipt?.sequence !== undefined &&
@@ -77,16 +104,16 @@ async function dispatchPromoteThreadCreate(
       !state.threadShellById?.[command.threadId] &&
       state.deletedThreadIdsById?.[command.threadId] === undefined
     ) {
-      recordThreadCreateReceipt(command.threadId, receipt.sequence, generation);
+      recordThreadCreateReceipt(command.threadId, command.projectId, receipt.sequence);
     }
     markPromotedDraftThreads(new Set([command.threadId]));
     return "created";
   } catch (error) {
-    if (!isDuplicateThreadCreateError(error, command.threadId)) {
+    if (lifetime.aborted || !isDuplicateThreadCreateError(error, command.threadId)) {
       throw error;
     }
     try {
-      if (await recoverPromotedThreadFromShellSnapshot(api, command.threadId)) {
+      if (await recoverPromotedThreadFromShellSnapshot(api, command, lifetime)) {
         return "exists";
       }
     } catch {
@@ -105,14 +132,24 @@ export async function promoteThreadCreate(
     return "unavailable";
   }
   const existing = inFlightThreadCreateById.get(command.threadId);
-  if (existing) {
-    await existing;
-    return "exists";
+  const lifetime = getThreadCreateLifetime();
+  if (existing && !existing.lifetime.aborted) {
+    await existing.promise;
+    lifetime.throwIfAborted();
+    if (existing.projectId === command.projectId) return "exists";
+    // Let the server decide a conflicting project instead of adopting its chat.
+    return promoteThreadCreate(command, api, options);
   }
 
-  const promise = dispatchPromoteThreadCreate(api, command, options).finally(() => {
-    inFlightThreadCreateById.delete(command.threadId);
+  const promise = dispatchPromoteThreadCreate(api, command, options, lifetime).finally(() => {
+    if (inFlightThreadCreateById.get(command.threadId)?.promise === promise) {
+      inFlightThreadCreateById.delete(command.threadId);
+    }
   });
-  inFlightThreadCreateById.set(command.threadId, promise);
+  inFlightThreadCreateById.set(command.threadId, {
+    lifetime,
+    projectId: command.projectId,
+    promise,
+  });
   return promise;
 }

@@ -10,7 +10,6 @@ import {
   type OrchestrationEvent,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
-  type OrchestrationThread,
   type ServerConfig,
   type ServerProviderStatus,
   type ServerSettingsView,
@@ -321,28 +320,23 @@ type ActiveProviderUpdateToast =
       readonly toastId: ProviderUpdateToastId;
     };
 
-function shellThreadHasStarted(thread: OrchestrationShellSnapshot["threads"][number]): boolean {
-  return thread.latestTurn !== null || thread.session !== null;
-}
-
-function detailThreadHasStarted(thread: OrchestrationThread): boolean {
-  return shellThreadHasStarted(thread) || thread.messages.length > 0;
-}
-
-function reconcilePromotedDraftsFromShellThreads(
-  threads: ReadonlyArray<OrchestrationShellSnapshot["threads"][number]>,
-): void {
-  markPromotedDraftThreads(new Set(threads.map((thread) => thread.id)));
-  finalizePromotedDraftThreads(
-    new Set(threads.filter((thread) => shellThreadHasStarted(thread)).map((thread) => thread.id)),
-  );
-}
-
-function reconcilePromotedDraftFromThreadDetail(thread: OrchestrationThread): void {
-  markPromotedDraftThreads(new Set([thread.id]));
-  if (detailThreadHasStarted(thread)) {
-    finalizePromotedDraftThreads(new Set([thread.id]));
+function reconcilePromotedDrafts(threads: readonly { id: ThreadId }[]): void {
+  // The projection may discard a stale or deleted row, or retain newer detail.
+  // Only the accepted state can retire the local draft.
+  const state = useStore.getState();
+  const drafts = useComposerDraftStore.getState().draftThreadsByThreadId;
+  const promoted = new Set<ThreadId>();
+  const started = new Set<ThreadId>();
+  for (const { id } of threads) {
+    const draft = drafts[id];
+    if (!draft) continue;
+    const thread = getThreadFromState(state, id);
+    if (!thread || thread.projectId !== draft.projectId) continue;
+    promoted.add(id);
+    if (thread.latestTurn || thread.session || thread.messages.length > 0) started.add(id);
   }
+  if (promoted.size) markPromotedDraftThreads(promoted);
+  if (started.size) finalizePromotedDraftThreads(started);
 }
 
 export const Route = createRootRouteWithContext<{
@@ -1817,6 +1811,11 @@ function EventRouter() {
       }
     };
 
+    const applyShellUpdate = (event: OrchestrationShellStreamEvent) => {
+      applyShellEvent(event);
+      if (event.kind === "thread-upserted") reconcilePromotedDrafts([event.thread]);
+    };
+
     const flushShellBuffer = (snapshotSequence: number) => {
       const nextPending = pendingShellEvents
         .filter((event) => event.sequence > snapshotSequence)
@@ -1824,7 +1823,7 @@ function EventRouter() {
       pendingShellEvents = [];
       for (const event of nextPending) {
         shellSnapshotSequence = Math.max(shellSnapshotSequence, event.sequence);
-        applyShellEvent(event);
+        applyShellUpdate(event);
       }
     };
 
@@ -2009,7 +2008,7 @@ function EventRouter() {
       const promotedDraftThreadIds = collectSubscribedDraftsInShell(snapshot.threads);
       shellSnapshotSequence = snapshot.snapshotSequence;
       syncServerShellSnapshot(snapshot);
-      reconcilePromotedDraftsFromShellThreads(snapshot.threads);
+      reconcilePromotedDrafts(snapshot.threads);
       flushShellBuffer(snapshot.snapshotSequence);
       removeOrphanedTerminalsForCurrentState();
       reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
@@ -2648,7 +2647,7 @@ function EventRouter() {
           snapshot.historyRevisionSequence,
         );
         threadStates.clear(threadId, "resumeSeedSequence");
-        reconcilePromotedDraftFromThreadDetail(snapshot.thread);
+        reconcilePromotedDrafts([snapshot.thread]);
         flushThreadBuffer(threadId, snapshot.snapshotSequence);
         projectionConfirmed = true;
         catchupEntryBeforeApply.lastProjectionReconciledAt = Date.now();
@@ -2775,13 +2774,7 @@ function EventRouter() {
       if (item.kind === "snapshot") {
         toastManager.close("stream-overflow:shell");
         shellSnapshotReceivedGeneration = shellSubscriptionGeneration;
-        const promotedDraftThreadIds = collectSubscribedDraftsInShell(item.snapshot.threads);
-        shellSnapshotSequence = item.snapshot.snapshotSequence;
-        syncServerShellSnapshot(item.snapshot);
-        reconcilePromotedDraftsFromShellThreads(item.snapshot.threads);
-        flushShellBuffer(item.snapshot.snapshotSequence);
-        removeOrphanedTerminalsForCurrentState();
-        reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
+        if (!applyAuthoritativeShellSnapshot(item.snapshot)) return;
         // When cold-booting onto `/`, kick off the remembered-thread route
         // transition in the same tick as shell+thread hydration so React mounts
         // Sidebar and ChatView in one commit instead of rendering `/` first.
@@ -2853,7 +2846,7 @@ function EventRouter() {
             continue;
           }
           shellSnapshotSequence = event.sequence;
-          applyShellEvent(event);
+          applyShellUpdate(event);
         }
         if (item.highWaterSequence > shellSnapshotSequence) {
           shellSnapshotSequence = item.highWaterSequence;
@@ -2874,10 +2867,7 @@ function EventRouter() {
         item.kind === "thread-upserted"
           ? (useStore.getState().threadSessionById?.[item.thread.id]?.status ?? null)
           : null;
-      applyShellEvent(item);
-      if (item.kind === "thread-upserted") {
-        reconcilePromotedDraftsFromShellThreads([item.thread]);
-      }
+      applyShellUpdate(item);
       if (
         item.kind === "thread-removed" ||
         item.kind === "project-removed" ||
@@ -3038,7 +3028,7 @@ function EventRouter() {
           "nextProjectionReconcileAt",
           Date.now() + THREAD_DETAIL_PROJECTION_RECONCILE_INTERVAL_MS,
         );
-        reconcilePromotedDraftFromThreadDetail(item.snapshot.thread);
+        reconcilePromotedDrafts([item.snapshot.thread]);
         flushThreadBuffer(threadId, item.snapshot.snapshotSequence);
         return;
       }
