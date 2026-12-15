@@ -16817,6 +16817,13 @@ describe("ChatView transcript geometry (full app)", () => {
       initialEntry: `/${THREAD_ID}?view=editor&editorFilePath=sample.ts`,
     });
     try {
+      // The native editor mounts only after its lazy module and grammar load.
+      // Keep cold Vite transforms outside the keyboard ownership check.
+      const [{ ensureEditorLanguage }] = await Promise.all([
+        import("./codeEditor/editorHighlighting"),
+        import("./codeEditor/MonacoEditorSurface"),
+      ]);
+      await ensureEditorLanguage("typescript");
       await page.getByRole("button", { name: "Edit file", exact: true }).click();
       const editorInput = await waitForElement<HTMLTextAreaElement>(
         () => document.querySelector(".monaco-editor textarea"),
