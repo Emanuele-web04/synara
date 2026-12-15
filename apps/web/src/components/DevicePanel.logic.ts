@@ -16,8 +16,6 @@ import type {
 
 import { DEVICE_CAPABILITY_LABELS } from "@synara/contracts";
 
-// ── Frame gating ─────────────────────────────────────────────────────
-//
 // A WebCodecs VideoDecoder must be configured from a codec-config frame (SPS/PPS)
 // before it accepts any sample, and after configuring it must receive a keyframe
 // before any delta frame or it errors out. The stream is lossy by design (the

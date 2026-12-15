@@ -1579,8 +1579,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
     });
   });
 
-  // ── checkCodexProviderStatus tests ────────────────────────────────
-  //
   // These tests control CODEX_HOME to ensure the custom-provider detection
   // in checkCodexProviderStatus does not interfere with the auth-probe
   // path being tested.

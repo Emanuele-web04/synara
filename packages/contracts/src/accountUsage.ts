@@ -8,8 +8,6 @@ import {
 
 import { boundedTrimmedNonEmptyString, EnvironmentId, NonNegativeInt } from "./baseSchemas";
 
-// ── Account usage sync ───────────────────────────────────────────────
-//
 // The account-side mirror of the local profile stats: per-minute counters
 // keyed by every dimension the local dashboard can attribute — provider,
 // model, reasoning effort, and (separately) skill runs — with NO content.
@@ -195,8 +193,6 @@ export const PublicProfile = Schema.Struct({
 });
 export type PublicProfile = typeof PublicProfile.Type;
 
-// ── Owner usage summary (authenticated) ──────────────────────────────
-//
 // The account-wide view of the same buckets, for the signed-in owner's
 // usage tab — the "Account" side of the device/account toggle. Unlike the
 // public profile it includes skill runs (owner-only data) and localizes

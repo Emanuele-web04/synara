@@ -1,9 +1,6 @@
-// FILE: antigravityConversationUsage.ts
-// Purpose: Reads the usage agy keeps for every request in its own conversation databases
+// Reads the usage agy keeps for every request in its own conversation databases
 // (~/.gemini/antigravity-cli/conversations/<id>.db), so Usage → Analytics counts what
 // Antigravity really processed instead of how much its context grew.
-// Layer: server usage reading (read-only SQLite). Rows become TranscriptRecords.
-// Exports: readAntigravityConversation, antigravityConversationsDirectory, antigravityRateModel
 //
 // The databases are agy's own and undocumented: rows hold protobuf messages. The field map,
 // the model ID table and the rate-model rules follow t3code's antigravityUsageReader

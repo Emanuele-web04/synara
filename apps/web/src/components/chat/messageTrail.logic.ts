@@ -246,14 +246,12 @@ export function createActiveTrailStore(): ActiveTrailStore {
   };
 }
 
-// ---------------------------------------------------------------------------
 // macOS-Dock-style magnification math
 //
 // The rail magnifies the tick nearest the pointer and tapers neighbours off with
 // a Gaussian falloff. Everything here is pure and finite-safe so the same formula
 // works for 1 message or 1000: the component just feeds it measured geometry and
 // the pointer position. Each function is unit-tested in messageTrail.logic.test.ts.
-// ---------------------------------------------------------------------------
 
 export function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) {

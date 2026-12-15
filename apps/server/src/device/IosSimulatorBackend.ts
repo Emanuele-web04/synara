@@ -799,8 +799,6 @@ export class IosSimulatorBackend implements DeviceBackend {
     }
   }
 
-  // ── Helper-backed capabilities ─────────────────────────────────────
-  //
   // Each operation asserts only the capability it actually needs, so a symbol
   // Apple moved in one area cannot disable the others. Screenshots and screen
   // recordings are absent from this list on purpose: both run on public

@@ -389,7 +389,6 @@ export function weekdayLabel(value: number): string {
   return WEEKDAY_LABEL_FORMAT.format(new Date(Date.UTC(2026, 9, 4 + day)));
 }
 
-// --- Thread automation lookups ---------------------------------------------
 // Automations that continue a thread are the only kind bound to one; both the
 // Environment panel and the sidebar surface them keyed by that thread, whether the
 // user chose it (heartbeat) or the automation created it for itself (dedicated).
@@ -428,7 +427,6 @@ export function groupAutomationsByContinuedThread(
   return byThreadId;
 }
 
-// --- Interval presets --------------------------------------------------------
 // Single preset list for every interval picker (creation dialog and detail page)
 // so cadence options and labels never diverge between surfaces.
 

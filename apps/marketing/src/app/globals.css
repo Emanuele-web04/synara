@@ -126,13 +126,13 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
-/* ============================================================
+/*
  * Fumadocs → Synara theme override.
  * One warm surface, hairline dividers, orange accent, no shadows —
  * the docs must read as pages of the same site, not a second app.
  * Rules here are unlayered on purpose so they win over the Tailwind
  * utility classes fumadocs-ui ships on its components.
- * ============================================================ */
+ */
 :root {
   --color-fd-background: var(--page-bg);
   --color-fd-foreground: var(--text-primary);
@@ -193,8 +193,8 @@
   background: var(--page-bg);
 }
 
-/* ---- Sidebar: flat shadcn-style list — no chevrons, no rails,
-   active page gets a soft ink pill via bg-fd-primary/10. ---- */
+/* Sidebar: flat shadcn-style list — no chevrons, no rails,
+   active page gets a soft ink pill via bg-fd-primary/10. */
 :is(#nd-sidebar, #nd-sidebar-mobile) :is(a, button) {
   font-size: 0.8125rem;
   border-radius: 0.625rem;
@@ -239,8 +239,8 @@
   margin-top: 0.5rem;
 }
 
-/* ---- Table of contents: plain text list, no rail, no icons.
-   Same treatment for the mobile TOC popover content. ---- */
+/* Table of contents: plain text list, no rail, no icons.
+   Same treatment for the mobile TOC popover content. */
 #nd-toc svg,
 [data-toc-popover-content] svg {
   display: none;
@@ -258,7 +258,7 @@
   font-weight: 500;
 }
 
-/* ---- Article ----
+/* Article
    fumadocs ships the article as `py-6 gap-4 xl:pt-14` with an `mb-8` on the
    description — that scatter of big gaps is what made pages feel randomly
    spaced. Fixed rem rhythm instead: tight title block, 14px prose, and one
@@ -352,9 +352,9 @@
   box-shadow: none;
 }
 
-/* ---- Steps (components/docs/steps.tsx): prose spacing inside a step.
+/* Steps (components/docs/steps.tsx): prose spacing inside a step.
    These live here because unlayered site CSS outranks Tailwind utilities,
-   so the component's own classes could not undo the .prose rhythm above. ---- */
+   so the component's own classes could not undo the .prose rhythm above. */
 #nd-docs-layout .prose .docs-step > :first-child {
   margin-top: 0;
 }

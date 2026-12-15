@@ -1,6 +1,6 @@
-// Purpose: Backfills creationSource = "automation_run" onto per-run threads that standalone
-//          automations created before the marker existed, so the sidebar visibility setting
-//          applies to legacy runs too.
+// Backfills creationSource = "automation_run" onto per-run threads that standalone
+// automations created before the marker existed, so the sidebar visibility setting
+// applies to legacy runs too.
 //
 // Scope: automation-run thread ids (`automation:automation-run:<uuid>:thread`) that are NOT
 // any automation definition's dedicated target thread (including archived definitions').

@@ -4,12 +4,10 @@ import {
   COMPOSER_EDITOR_TEXT_CLASS_NAME,
 } from "./chat/composerPickerStyles";
 
-// ── Shared spacing ────────────────────────────────────────────────────
 // One gap token for block sides (vs plain text) and icon→label inside the block.
 export const COMPOSER_INLINE_CHIP_SIDE_GAP_CLASS_NAME = "mx-0.5";
 export const COMPOSER_INLINE_CHIP_ICON_LABEL_GAP_CLASS_NAME = "mr-1";
 
-// ── Shared base ───────────────────────────────────────────────────────
 // Plain inline flow (not inline-flex) so parsed tokens share the same line box /
 // caret strut as typed text. Icons are inline-block at 1em beside an inline label.
 export const COMPOSER_INLINE_CHIP_BASE_CLASS_NAME = cn(
@@ -22,7 +20,6 @@ export const COMPOSER_INLINE_CHIP_BASE_CLASS_NAME = cn(
 /** Lexical inline-decorator host — no extra layout; the nested chip owns typography. */
 export const COMPOSER_INLINE_DECORATOR_HOST_CLASS_NAME = "inline";
 
-// ── Variants ──────────────────────────────────────────────────────────
 // `plain`  → in-composer look: no background, sits inline with typed text.
 // `soft`   → tinted pill used when a token is echoed inside a sent message.
 export type ComposerInlineChipFill = "plain" | "soft";
@@ -116,7 +113,6 @@ export function resolveAgentChipColor(color: string | undefined): AgentChipColor
   return (color ? AGENT_CHIP_COLOR_BY_NAME[color] : undefined) ?? DEFAULT_AGENT_CHIP_COLOR;
 }
 
-// ── Sent-message echoes (timeline) ────────────────────────────────────
 // Mirror the in-composer chip exactly (plain, accent color, no fill) so a sent
 // skill/file/folder token reads identically to how it looked while typing.
 export const COMPOSER_INLINE_SKILL_CHIP_CLASS_NAME = COMPOSER_EDITOR_INLINE_CHIP_CLASS_NAME;

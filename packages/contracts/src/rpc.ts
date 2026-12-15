@@ -950,7 +950,6 @@ export const WsFilesystemCreateFolderRpc = Rpc.make(WS_METHODS.filesystemCreateF
   error: WsRpcError,
 });
 
-// ── Device pane ──────────────────────────────────────────────────────
 // Grouped separately from WsFeatureRpcGroup: the device engine is macOS-only,
 // so the server merges this group in only where a backend can exist.
 
@@ -1098,7 +1097,6 @@ export const WsDeviceRpcGroup = RpcGroup.make(
   WsSubscribeDeviceEventsRpc,
 );
 
-// ── Computer control ────────────────────────────────────────────────
 // Two callers, two gates. The agent reaches these methods through the MCP
 // gateway only, gated on the session's `computer:control` capability lease;
 // the human pane reaches them through its own authenticated WebSocket with no

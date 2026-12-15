@@ -301,8 +301,6 @@ export const ProjectCreateLocalFilePreviewGrantResult = Schema.Struct({
 });
 export type ProjectCreateLocalFilePreviewGrantResult =
   typeof ProjectCreateLocalFilePreviewGrantResult.Type;
-// ── Dev Server Process Manager ───────────────────────────────────────
-//
 // Dev servers are first-class background processes owned by the server and
 // keyed by project id, fully decoupled from chat threads. The server tracks
 // their lifecycle and broadcasts changes over the `project.devServerEvent`

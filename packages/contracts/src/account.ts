@@ -7,8 +7,6 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas";
 
-// ── Request field bounds ─────────────────────────────────────────────
-//
 // Every externally-supplied string and array in a request contract carries an
 // explicit maximum: an unbounded field on an unauthenticated (or merely
 // authenticated) route lets a caller inflate database rows, responses, and
@@ -411,8 +409,6 @@ export const OrganizationRequiredBody = Schema.Struct({
 });
 export type OrganizationRequiredBody = typeof OrganizationRequiredBody.Type;
 
-// ── Email OTP authentication (WorkOS Magic Auth) ─────────────────────
-//
 // Email sign-in happens inside the app: the user types their address, WorkOS
 // emails them a 6-digit code, and redeeming it yields a session. Sign-in and
 // sign-up are one path — WorkOS provisions the user on first successful
@@ -462,8 +458,6 @@ export const OtpAuthenticateRequest = Schema.Struct({
 });
 export type OtpAuthenticateRequest = typeof OtpAuthenticateRequest.Type;
 
-// ── SSO via authorization code + PKCE (desktop/app path) ─────────────
-//
 // "Continue with Google/Apple/GitHub" takes the authorization-code grant
 // with PKCE and a loopback redirect: the server starts a one-shot listener
 // on 127.0.0.1, asks the account service for the provider's authorize URL
@@ -553,8 +547,6 @@ export const RefreshTokenResponse = Schema.Struct({
 });
 export type RefreshTokenResponse = typeof RefreshTokenResponse.Type;
 
-// ── In-app account session (server-brokered, not the CLI) ────────────
-//
 // The app never holds account *session* credentials: the server owns the
 // stored credential file and every WorkOS round trip, and the schemas below
 // are what it reports over the WebSocket RPC.

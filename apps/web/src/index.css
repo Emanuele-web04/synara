@@ -319,7 +319,7 @@
     background: var(--app-content-surface, var(--color-background-surface));
   }
 
-  /* ─── Content seam (sidebar ↔ route divider) ──────────────────────────────────
+  /* Content seam (sidebar ↔ route divider)
      Chat, settings, kanban, automations, and the other route surfaces share one
      square content edge. The visible seam belongs to the content surface; the
      SidebarRail remains only the resize hit-area so a second line is never drawn. */
@@ -435,7 +435,7 @@
     background: var(--app-sidebar-chip-surface);
   }
 
-  /* ─── Chat-surface header hairline (horizontal counterpart of the seam) ───────────
+  /* Chat-surface header hairline (horizontal counterpart of the seam)
      Bottom divider for every chat-surface chrome bar (chat/dock/diff headers),
      same color as the vertical seam via --app-surface-divider. Painted as a 1px
      background gradient, NOT a CSS border or a positioned pseudo-element: a border would
@@ -3983,7 +3983,7 @@ diffs-container {
   background: var(--popover);
 }
 
-/* ─── Raised chrome on a whole-window glass shell ─────────────────────────────────
+/* Raised chrome on a whole-window glass shell
    The window's fill is the body's translucent coat, and the desktop behind it is blurred
    natively. Raised surfaces therefore take one denser tint (`--app-glass-raised-surface`,
    theme.logic) and NO backdrop-filter: Chromium paints the filtered backdrop over the
@@ -4046,7 +4046,7 @@ diffs-container {
     var(--app-glass-raised-surface);
 }
 
-/* ─── Floating overlays ───────────────────────────────────────────────────────────
+/* Floating overlays
    Menus, pickers, popovers, tooltips, and toasts share the composer's material
    (`--app-overlay-surface`, theme.logic). What keeps the content behind them from
    reading through depends on the window:

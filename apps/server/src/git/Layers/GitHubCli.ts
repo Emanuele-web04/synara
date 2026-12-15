@@ -942,11 +942,9 @@ function getPullRequestStackPageInfo(raw: RawPullRequestStackResponse): {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
 // GitHub inbox: two GraphQL documents per repository and state, sent at the same time: the
 // repository lists, and the viewer's `involves:@me` search. Pinned items beyond the list cap use
 // a separate by-number lookup.
-// ---------------------------------------------------------------------------------------------
 
 export const GITHUB_INBOX_PAGE_SIZE = 50;
 

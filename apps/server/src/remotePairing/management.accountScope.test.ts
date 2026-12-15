@@ -1,4 +1,4 @@
-// Purpose: Keep pairing redemption's first bearer bound to its captured account authority.
+// Keep pairing redemption's first bearer bound to its captured account authority.
 // Uses the public management entry point, real account helper/client, and an inert fetch observer.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

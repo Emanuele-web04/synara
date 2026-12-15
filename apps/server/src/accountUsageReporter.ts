@@ -506,8 +506,6 @@ export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string)
       ORDER BY m.created_at ASC, m.message_id ASC
     `,
 
-    // ── Archived (purged-thread) aggregates ────────────────────────────
-    //
     // Threads deleted BEFORE their history was ever synced live only in the
     // profile_stats_deleted_* tables (profileStatsArchive.ts) and are
     // invisible to every projection query above. The local dashboard folds

@@ -604,7 +604,6 @@ export const EraserIcon = createHugeicon("EraserIcon", [
   { d: "M10 22L21 22", round: true },
 ]);
 
-// ── Design canvas ─────────────────────────────────────────────────────────
 // The canvas editor, its library and page icons, and the canvas entry points. Shared concepts
 // (folder, plus, more, expand/collapse, the side-panel glyphs) reuse the entries above.
 

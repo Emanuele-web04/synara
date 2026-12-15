@@ -375,8 +375,6 @@ export const PACKAGE_MANAGED_PROVIDER_UPDATES: Partial<
   },
 };
 
-// ── Pure helpers ────────────────────────────────────────────────────
-//
 // Generic CLI-output parsing lives in ../providerCliOutput; Claude auth-status
 // interpretation lives in ../claudeAuthStatus.
 
@@ -389,8 +387,6 @@ function resolveVoiceTranscriptionAvailability(
   return authMethod === "chatgpt" || authMethod === "chatgptAuthTokens";
 }
 
-// ── Subscription type detection ─────────────────────────────────────
-//
 // Walks arbitrary JSON output from `<provider> auth status` looking for a
 // subscription/plan identifier. Used as a best-effort first pass; the SDK
 // probe below is the reliable source when available.
@@ -555,8 +551,6 @@ function extractCodexAccountTypeFromOutput(
   return undefined;
 }
 
-// ── Claude SDK capability probe ─────────────────────────────────────
-//
 // Spawns a lightweight Claude Agent SDK session and reads the
 // initialization result. The prompt is a never-yielding AsyncIterable so
 // no user message reaches the Anthropic API — we get account metadata

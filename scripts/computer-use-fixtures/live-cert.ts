@@ -760,7 +760,7 @@ end repeat`,
       );
   }
 
-  // ── hidden-launch-default (manager seam: absent hidden → invisible) ──
+  // hidden-launch-default (manager seam: absent hidden → invisible)
   // Drives the real product path — ComputerManager.launchApp with no
   // options → CuaComputerBackend → driver launch_app — and asserts the
   // produced window is off-screen with the operator front unchanged.
@@ -841,7 +841,7 @@ end repeat`,
     }
   }
 
-  // ── chromium-semantic (Electron-class real app) ──
+  // chromium-semantic (Electron-class real app)
   // Real Google Chrome: hidden launch → Chromium self-unhides on startup →
   // set_app_visibility re-asserts hidden → get_window_state must return a
   // populated AX tree with NO external enablement (the driver flips
@@ -989,7 +989,7 @@ end repeat`,
     }
   }
 
-  // ── grant-lifecycle (durable per-app always-allow) ──
+  // grant-lifecycle (durable per-app always-allow)
   // The real product seam: manager.admitDrivenApp — the same call
   // computerTools.ts:1881 makes — hits the second-app boundary. First app
   // records free; the second fires the wired approval handler, which mints
@@ -1478,7 +1478,6 @@ end repeat`,
     } else row("screenshot-fresh", "skipped", "no visible window", undefined, Date.now() - t);
   }
 
-  // ── hidden-screenshot ──
   // A never-rendered (hidden) window has a live backing store: screenshots
   // must track content. Assert shot-A ≠ shot-B across a large semantic
   // write — byte-level change detection, no decoder needed — plus
@@ -1744,7 +1743,7 @@ end repeat`,
     }
   }
 
-  // ── escape-kill-switch (synthetic immunity + latch/refuse/rearm) ──
+  // escape-kill-switch (synthetic immunity + latch/refuse/rearm)
   // Physical hardware Escape cannot be produced from user space on this VM —
   // the monitor's pid==0 filter rejects every postable event by design. What
   // IS certifiable live: (a) synthetic Escape does NOT latch (anti-self-kill),

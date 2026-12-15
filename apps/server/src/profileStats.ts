@@ -1138,7 +1138,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
   // snapshotting the aggregates that matter into the profile_stats_deleted_*
   // tables (see profileStatsArchive.ts), so every query below merges current
   // projections with those deleted-thread aggregates.
-  // ── SQL helpers ──────────────────────────────────────────────────────
 
   const queryPromptActivity = (tz: string) =>
     legacyCompatibleQuery(

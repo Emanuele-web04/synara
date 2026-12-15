@@ -133,9 +133,7 @@ const composerInsetBottomPx = composerOverlay
 
 installCostToggleStyles();
 
-// ---------------------------------------------------------------------------
 // Metrics collection (module-level so the driver and the component share it)
-// ---------------------------------------------------------------------------
 
 const metrics = {
   reactCommits: 0,

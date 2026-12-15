@@ -440,8 +440,6 @@ export function parseCursorCliModelList(stdout: string): ReadonlyArray<ProviderM
   return models;
 }
 
-// ── ACP parameterized model discovery (cursor/list_available_models) ───
-//
 // The headless `cursor-agent models` CLI list pins every model to a single
 // context window, so it can't surface the 300k/1m (etc.) choice the native TUI
 // exposes. The richer per-model matrix lives behind the ACP extension method

@@ -123,7 +123,6 @@ function cutoutRectWithin(element: HTMLElement, box: DOMRect): CutoutRect {
   };
 }
 
-// ─── In-page overlays ────────────────────────────────────────────────────────────
 // A raised surface that floats over content from inside the page (a floating side panel, the
 // PR composer) cannot be cut out of the root: the hole would take the surface with it. Its
 // wrapper registers here instead, and the content next to it (the wrapper's siblings) gets

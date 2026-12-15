@@ -440,7 +440,6 @@ function claudeCredentialsCacheKey(
   return credentials.map((creds) => claudeCredentialCacheKey(ctx, creds)).join("|");
 }
 
-// --- CLI-delegated token refresh ------------------------------------------------------------------
 // `claude auth status` validates the stored OAuth token and, when it is at/near expiry, redeems the
 // refresh token and persists the rotated pair back to its own store (file or keychain, with the
 // CLI's own keychain ACL). Serialized through the shared lock so it can never race the credential
@@ -597,7 +596,6 @@ export function parseClaudeUsage(input: { json: unknown; nowMs: number; planName
   });
 }
 
-// --- Rate-limit resilience ------------------------------------------------------------------------
 // Anthropic throttles the usage endpoint for heavy Claude Code users; a bare 429 (or a transient
 // blip) must not blank the usage panel. The shared helper remembers the last clean fetch per account
 // and keeps serving it — with a staleness note — while backing off. Keyed by a credential fingerprint

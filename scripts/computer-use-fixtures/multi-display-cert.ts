@@ -503,7 +503,6 @@ async function main(): Promise<number> {
     return exitCode;
   };
 
-  // ── Phase 0: display enumeration + graceful refusal ────────────────
   // Helpers and reports live under implementationDir; on a fresh cert machine
   // nothing has created it yet, and clang/swiftc will not create the output
   // directory for their -o path either.
@@ -608,7 +607,6 @@ async function main(): Promise<number> {
     if (!screenRecording)
       console.log("note: no Screen Recording grant — screenshot/pixel rungs will skip honestly.");
 
-    // ── Phase 2: targets, one per display ────────────────────────────
     // The focus probe is a plain clang build like display-ctl; build it only
     // when it is the default path (a custom --focus-probe location is the
     // operator's to provide). --no-focus-probe skips this entirely.

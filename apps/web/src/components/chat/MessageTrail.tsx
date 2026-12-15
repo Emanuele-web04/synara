@@ -418,7 +418,6 @@ export function MessageTrail({
     }
   };
 
-  // --- Gutter visibility: rail only shows when the pane is wide enough --------
   // Width-only ResizeObserver; the tick layout is count-driven (see `geometry`),
   // so observing size never feeds back into the layout.
   useEffect(() => {

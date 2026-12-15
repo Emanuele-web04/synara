@@ -89,7 +89,6 @@ if (!existsSync(BASE_HOME)) {
   process.exit(1);
 }
 
-// --- in-page probes ------------------------------------------------------------------
 // From the pointerdown on a sidebar row: first new message row, bottom reached, layout
 // settled (no scroll/height change for 700 ms) and long tasks in that window.
 const OPEN_PROBE = (scrollerSelector, rowSelector) =>
