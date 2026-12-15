@@ -62,6 +62,7 @@ function openCodeExport(input: unknown) {
     const legacy = Predicate.isObject(item.info) ? item.info : undefined;
     const role = legacy ? legacy.role : item.type;
     if (role !== "user" && role !== "assistant") continue;
+    if (role === "assistant" && (legacy ?? item).summary === true) continue;
     const time = (legacy ?? item).time;
     if (!Predicate.isObject(time) || typeof time.created !== "number") throw new Error();
     const text = visibleText(legacy ? item.parts : role === "user" ? item.text : item.content);

@@ -82,12 +82,19 @@ function cachedLookup<T>(lookup: (value: string) => Promise<T>): (value: string)
 
 // A stale or inaccessible native cwd must not hide other providers' projects.
 // Keep unexpected filesystem failures visible instead of treating them as missing paths.
-async function availableImportEntry<T>(lookup: () => Promise<T>): Promise<T | undefined> {
+export async function availableImportEntry<T>(lookup: () => Promise<T>): Promise<T | undefined> {
   try {
     return await lookup();
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EACCES" || code === "EPERM" || code === "EISDIR" || code === "ENOTDIR")
+    if (
+      code === "EACCES" ||
+      code === "EPERM" ||
+      code === "EISDIR" ||
+      code === "ENOTDIR" ||
+      code === "ELOOP" ||
+      code === "ENAMETOOLONG"
+    )
       return undefined;
     throw error;
   }
@@ -195,9 +202,9 @@ export async function buildProjectImportCatalog(
           hasUnavailableRoot = true;
           continue;
         }
-        // Claude has no native project IDs: its discovery groups are cwd hints.
+        // Claude and Devin group by cwd. Use the same root for the group and its chats.
         const root =
-          provider === "claudeAgent"
+          provider !== "codex"
             ? await availableImportEntry(() => derivedWorkspace(physicalRoot))
             : physicalRoot;
         if (!root) {
@@ -207,9 +214,7 @@ export async function buildProjectImportCatalog(
         const project = await availableImportEntry(() =>
           ensureProject(
             root,
-            provider === "claudeAgent"
-              ? path.basename(root) || sourceProject.title
-              : sourceProject.title,
+            provider !== "codex" ? path.basename(root) || sourceProject.title : sourceProject.title,
             provider,
           ),
         );

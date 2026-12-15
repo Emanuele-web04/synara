@@ -77,7 +77,9 @@ Sync is one-way and limited to the chats you select. **Import & sync** turns on
 **Settings → Chats → Sync imported transcripts**. The server checks at startup and every
 five minutes. It appends messages only when the saved transcript still matches the beginning
 of the source. A rewritten or truncated source cannot overwrite the copy. Replying in Synara
-or archiving the chat stops updates. Turning the setting off pauses sync and keeps the messages.
+stops updates. Archiving pauses them until you restore the chat. Turning the setting off pauses
+sync and keeps the messages. If OpenCode marks a reply as in progress, Synara waits for
+the reply to finish before importing it.
 
 New conversations still need selection. Repeating an import returns the existing chat and
 does not change its original import mode. Neither importing nor syncing sends a model turn.
@@ -135,9 +137,9 @@ Search by project name or folder. You can also paste a conversation ID, `claude 
 | All      | Default. Projects older than 30 days appear under an **Older** divider |
 | Archived | Includes archived conversations                                        |
 
-Projects are sorted by most recent activity. Recommended projects are preselected: active in the
-last 30 days and holding at least one conversation not yet in Synara. All others are listed
-unselected.
+Projects are sorted by most recent activity. Synara preselects projects active in the last
+30 days with at least one unarchived conversation still to import from an enabled account.
+You can select archived conversations in the **Archived** view.
 
 Each project row shows one status:
 
@@ -162,7 +164,9 @@ stays listed and is marked as imported.
 The footer shows the selection count and offers **Cancel**, a one-time import and **Import & sync**.
 
 While running, the footer shows **Importing X of Y** and **Stop after current**. The dialog cannot
-be dismissed mid-import. Afterwards, failures are listed and **Retry failed (n)** retries only those.
+be dismissed mid-import. Afterwards, **Retry failed (n)** retries just the failed conversations.
+If you stop a retry, the remaining failures stay on the list. If a project cannot be fully listed,
+refresh and reselect it to retry the whole project.
 The list rescans after each batch.
 
 ## Import one chat

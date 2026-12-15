@@ -485,9 +485,22 @@ it("follows a transcript after the command cache is refreshed and respects opt-o
       ...DEFAULT_SERVER_SETTINGS,
       syncImportedTranscripts: enabled,
     }));
+    let archiveDuringSync = false;
     const imports = makeProjectImportHandlers({
       repository,
-      orchestrationEngine: engine,
+      orchestrationEngine: {
+        ...engine,
+        dispatch: (command) =>
+          archiveDuringSync && command.type === "thread.messages.import"
+            ? engine
+                .dispatch({
+                  type: "thread.archive",
+                  threadId: command.threadId,
+                  commandId: CommandId.makeUnsafe(crypto.randomUUID()),
+                })
+                .pipe(Effect.flatMap(() => engine.dispatch(command)))
+            : engine.dispatch(command),
+      },
       stateDir,
       providerService: {} as ProviderServiceShape,
       providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
@@ -516,6 +529,19 @@ it("follows a transcript after the command cache is refreshed and respects opt-o
     await runtime.runPromise(imports.syncTranscripts());
     expect(await texts()).toEqual(["first"]);
     enabled = true;
+    // The rejected sync command leaves a durable receipt. Unarchiving must
+    // allow the next pass to append the same batch without replaying that rejection.
+    archiveDuringSync = true;
+    await runtime.runPromise(imports.syncTranscripts());
+    expect(await texts()).toEqual(["first"]);
+    archiveDuringSync = false;
+    await runtime.runPromise(
+      engine.dispatch({
+        type: "thread.unarchive",
+        threadId: threadId!,
+        commandId: CommandId.makeUnsafe(crypto.randomUUID()),
+      }),
+    );
     await runtime.runPromise(imports.syncTranscripts());
     expect(await texts()).toEqual(["first", "second"]);
     // Span multiple batches with identical timestamps, then reload the command

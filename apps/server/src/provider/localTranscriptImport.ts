@@ -368,6 +368,7 @@ export async function readLocalTranscript(input: {
   nativeId: string;
   threadId: string;
   transcriptFile: string;
+  unassigned?: boolean | undefined;
 }) {
   const { provider, sourceHome, sourceCwd, nativeId, threadId, transcriptFile } = input;
   try {
@@ -380,6 +381,9 @@ export async function readLocalTranscript(input: {
       provider === "opencode"
         ? await readOpenCodeStore(sourceHome, nativeId)
         : await parseStoreFile(provider, sourceHome, transcriptFile, input.sourceCreatedAt);
+    // Only a chat imported without a workspace may omit its folder on reread.
+    // A replacement file with the same name must not inherit an old assignment.
+    if (data.cwd ? !path.isAbsolute(data.cwd) : !input.unassigned) throw new Error();
     const cwd = data.cwd
       ? await realpath(data.cwd).catch(() => path.normalize(data.cwd))
       : sourceCwd;

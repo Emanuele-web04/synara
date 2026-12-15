@@ -62,6 +62,7 @@ import type { ProviderAdapterRegistryShape } from "../provider/Services/Provider
 import type { ProviderServiceShape } from "../provider/Services/ProviderService";
 import type { ServerSettingsShape } from "../serverSettings";
 import {
+  availableImportEntry,
   buildProjectImportCatalog,
   compareImportThreads,
   type ResolvedImportProject,
@@ -636,6 +637,9 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     const toThread = threadView(accountLabelsOf(importSources), statusOf);
     const nowMs = now();
     const perAccount = new Map<string, { sessions: number; projects: Set<string> }>();
+    const enabledAccounts = new Set(
+      importSources.filter((source) => source.enabled).map((source) => source.instanceId),
+    );
     const projectViews = candidates.map((project) => {
       const threads = project.threads.map(toThread);
       for (const thread of threads) {
@@ -683,7 +687,12 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           archived,
         })),
         worktreeCount: project.worktreeCount,
-        recommended: isRecommendedProjectImport(summary, nowMs),
+        // The default queue (including onboarding) excludes archived chats and disabled accounts.
+        recommended:
+          isRecommendedProjectImport(summary, nowMs) &&
+          [...pending].some(
+            ([account, counts]) => enabledAccounts.has(account) && counts.active > 0,
+          ),
         suggestedWorkspaceRoot: project.suggestedWorkspaceRoot,
       };
     });
@@ -1228,8 +1237,10 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           projectImportPromise(async () => {
             for (const entry of model.projects) {
               if ((entry.kind ?? "project") !== "project" || entry.deletedAt !== null) continue;
-              const root = await canonicalImportPath(entry.workspaceRoot);
-              if (workspaceRootsEqual(root, workspaceRoot, { platform: process.platform }))
+              const root = await availableImportEntry(() =>
+                canonicalImportPath(entry.workspaceRoot),
+              );
+              if (root && workspaceRootsEqual(root, workspaceRoot, { platform: process.platform }))
                 return entry;
             }
             return undefined;
@@ -1282,6 +1293,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             ? yield* readHistory({
                 sync,
                 transcriptFile,
+                unassigned: source.unassigned,
                 provider: source.provider,
                 threadId: plannedId,
                 nativeId: source.id,
@@ -1672,12 +1684,16 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     if (!settings.syncImportedTranscripts) return;
     const sources = resolveProjectImportSources(settings, IMPORT_PROVIDERS, sourcePaths);
     const model = yield* options.orchestrationEngine.getReadModel();
+    const liveProjects = new Set(
+      model.projects.filter((project) => project.deletedAt === null).map((project) => project.id),
+    );
     const byId = new Map(model.threads.map((thread) => [thread.id, thread]));
     for (const origin of yield* options.repository.list()) {
       if (origin.status !== "completed" || !settings.providers[origin.provider]?.enabled) continue;
       const thread = byId.get(origin.threadId);
       if (
         !thread ||
+        !liveProjects.has(thread.projectId) ||
         thread.archivedAt ||
         thread.deletedAt ||
         thread.latestTurn ||
@@ -1719,6 +1735,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         if ((yield* options.serverSettings.getSnapshot).revision !== revision) return;
         const { messages } = yield* readHistory({
           transcriptFile: state.transcriptFile,
+          unassigned: state.sourceCwd === unassignedRoot(source),
           sync: state.sync,
           claudeEnvironment: source.claudeEnvironment,
           provider: state.provider,
@@ -1748,7 +1765,9 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           if ((yield* options.serverSettings.getSnapshot).revision !== revision) return;
           yield* options.orchestrationEngine.dispatch({
             type: "thread.messages.import",
-            commandId: CommandId.makeUnsafe(`project-sync:${thread.id}:${offset}:${batch.length}`),
+            // Rejected commands also have permanent receipts. Give each pass a
+            // fresh attempt and let the expected tail guard against duplicate writes.
+            commandId: CommandId.makeUnsafe(`project-sync:${thread.id}:${crypto.randomUUID()}`),
             threadId: thread.id,
             expectedLastMessageId: messages[offset - 1]!.messageId,
             messages: batch,

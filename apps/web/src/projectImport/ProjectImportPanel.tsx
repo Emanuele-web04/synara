@@ -99,6 +99,7 @@ export function ProjectImportPanel(props: {
     error: string | null;
   } | null>(null);
   const mountedRef = useRef(true);
+  const scanRequest = useRef(0);
   const knownSourcesRef = useRef<ReadonlySet<string> | null>(null);
   const scannedProjectsRef = useRef(new Map<string, ProjectImportProject>());
   const exactHitsRef = useRef(new Map<string, ProjectImportSessionHit>());
@@ -113,6 +114,7 @@ export function ProjectImportPanel(props: {
   }, []);
 
   const scan = useCallback(async () => {
+    const request = ++scanRequest.current;
     setScanning(true);
     setScanError(null);
     try {
@@ -120,7 +122,7 @@ export function ProjectImportPanel(props: {
         providers: [...IMPORT_PROVIDERS],
         threadLimit: PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || request !== scanRequest.current) return;
       const enabled = result.sources.filter((source) => source.enabled);
       const known = knownSourcesRef.current;
       setCheckedSources((current) => {
@@ -155,10 +157,10 @@ export function ProjectImportPanel(props: {
       setPages(new Map());
       setScannedAt(new Date().toISOString());
     } catch (caught) {
-      if (mountedRef.current)
+      if (mountedRef.current && request === scanRequest.current)
         setScanError(errorText(caught, t("workspace:couldNotFindLocalProjects")));
     } finally {
-      if (mountedRef.current) setScanning(false);
+      if (mountedRef.current && request === scanRequest.current) setScanning(false);
     }
   }, [initialProviders, t]);
 
@@ -218,6 +220,7 @@ export function ProjectImportPanel(props: {
     incompleteScan(project)?.remaining ?? 0;
 
   const showMore = async (project: ProjectImportProject) => {
+    const generation = scannedProjectsRef.current;
     const key = pageKey(project.key);
     const current = pages.get(key);
     const loaded = loadedThreads(project);
@@ -246,7 +249,7 @@ export function ProjectImportPanel(props: {
               ),
             },
       );
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || generation !== scannedProjectsRef.current) return;
       update({
         threads: current?.cursor ? [...current.threads, ...result.threads] : result.threads,
         cursor: result.nextCursor,
@@ -254,7 +257,7 @@ export function ProjectImportPanel(props: {
         error: null,
       });
     } catch (caught) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || generation !== scannedProjectsRef.current) return;
       update({
         threads: current?.threads ?? [],
         cursor: current?.cursor ?? null,

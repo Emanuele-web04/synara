@@ -68,6 +68,28 @@ afterEach(async () => {
 });
 
 describe("buildProjectImportCatalog", () => {
+  it("groups Devin cwd hints with their worktree chats without empty folder projects", async () => {
+    const home = await fixtureDirectory();
+    const { root, worktree } = await worktreeFixture(home);
+    const folders = [path.join(root, "client"), path.join(worktree, "server")];
+    for (const folder of folders) await fs.mkdir(folder);
+    const projects = await buildProjectImportCatalog(
+      [
+        source(
+          "devin",
+          home,
+          folders.map((cwd) => session(cwd, cwd, cwd)),
+          folders.map((cwd) => ({ id: cwd, title: path.basename(cwd), roots: [cwd] })),
+        ),
+      ],
+      [],
+    );
+    expect(projects).toMatchObject([
+      { workspaceRoot: root, title: "repository", worktreeCount: 1 },
+    ]);
+    expect(projects[0]!.threads.map((chat) => chat.cwd).toSorted()).toEqual(folders.toSorted());
+  });
+
   it("merges two providers at one physical root and keeps their native identities distinct", async () => {
     const home = await fixtureDirectory();
     const root = path.join(home, "repo");
@@ -367,6 +389,8 @@ describe("buildProjectImportCatalog", () => {
     const claudeRoot = path.join(home, "claude-repo");
     const missingRoot = path.join(home, "deleted-repo");
     const deniedRoot = path.join(home, "denied-repo");
+    const looping = path.join(home, "loop");
+    const tooLong = path.join(home, "too-long");
     const deniedGitRoot = path.join(home, "denied-git-repo");
     const deniedStatRoot = path.join(home, "denied-stat-repo");
     await Promise.all([fs.mkdir(codexRoot), fs.mkdir(claudeRoot)]);
@@ -375,7 +399,13 @@ describe("buildProjectImportCatalog", () => {
     const gitWorkspace = paths.findImportGitWorkspace;
     const directoryExists = paths.importDirectoryExists;
     vi.spyOn(paths, "canonicalImportPath").mockImplementation((value) =>
-      value === deniedRoot ? Promise.reject(unavailableImportPath("EPERM")) : canonical(value),
+      value === looping
+        ? Promise.reject(unavailableImportPath("ELOOP"))
+        : value === tooLong
+          ? Promise.reject(unavailableImportPath("ENAMETOOLONG"))
+          : value === deniedRoot
+            ? Promise.reject(unavailableImportPath("EPERM"))
+            : canonical(value),
     );
     vi.spyOn(paths, "findImportGitWorkspace").mockImplementation((value) =>
       value === deniedGitRoot
@@ -397,6 +427,8 @@ describe("buildProjectImportCatalog", () => {
             session("codex-good", codexRoot, "native"),
             session("codex-missing", missingRoot),
             session("codex-denied", deniedRoot),
+            session("loop", looping),
+            session("long", tooLong),
             session("codex-denied-git", deniedGitRoot),
             session("codex-denied-stat", deniedStatRoot),
           ],

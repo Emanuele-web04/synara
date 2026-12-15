@@ -15,6 +15,16 @@ type Row = Record<string, unknown>;
 const sessionSelect = `SELECT id, directory, title, time_created, time_updated, time_archived
   FROM session WHERE parent_id IS NULL AND revert IS NULL`;
 
+// A user summary contains file diffs. Only an assistant summary is hidden.
+// A provisional answer can be rewritten in place, which would permanently
+// break prefix matching on the next sync. Older rows may lack timing metadata.
+const settledAssistant = `json_extract(m.data,'$.summary') IS NOT 1 AND (
+  json_extract(m.data,'$.time.created') IS NULL OR
+  json_extract(m.data,'$.time.completed') IS NOT NULL OR
+  json_extract(m.data,'$.finish') IS NOT NULL OR
+  json_extract(m.data,'$.error') IS NOT NULL
+)`;
+
 async function snapshot<T>(file: string, read: (db: ReadonlyDatabase) => T) {
   const db = await openReadOnlyDatabase(file);
   try {
@@ -86,8 +96,10 @@ export async function readOpenCodeStore(file: string, session: string) {
     ).get()
       ? transcriptRows(
           db,
-          `SELECT type,data,time_created FROM session_message
-        WHERE session_id=? AND type IN ('user','assistant','location-switched') ORDER BY seq LIMIT 10001`,
+          `SELECT type,data,time_created FROM session_message m
+        WHERE session_id=? AND type IN ('user','assistant','location-switched')
+          AND (type != 'assistant' OR (${settledAssistant}))
+        ORDER BY seq LIMIT 10001`,
           session,
           "data",
         )
@@ -113,7 +125,7 @@ export async function readOpenCodeStore(file: string, session: string) {
         FROM message m JOIN part p ON p.message_id=m.id AND p.session_id=m.session_id
         WHERE m.session_id=? AND json_extract(p.data,'$.type')='text'
           AND json_extract(m.data,'$.role') IN ('user','assistant')
-          AND coalesce(json_extract(m.data,'$.summary'),0)=0
+          AND (json_extract(m.data,'$.role')='user' OR (${settledAssistant}))
         ORDER BY m.time_created,m.id,p.id LIMIT 10001`,
         session,
         "data",

@@ -456,6 +456,27 @@ describe("project import routes", () => {
     expect(test.lookup.mock.calls.map(([driver]) => driver).sort()).toEqual(["codex", "opencode"]);
   });
 
+  it("recognizes OpenCode sessions resumed with a string cursor", async () => {
+    const { root } = await workspace();
+    const project = existingProject(root);
+    const test = harness({ root, providers: ["opencode"], projects: [project] });
+    const threadId = ThreadId.makeUnsafe("current");
+    test.threads.push({ id: threadId, projectId: project.id, deletedAt: null });
+    test.bindings.push({
+      threadId,
+      projectId: project.id,
+      provider: "opencode",
+      providerInstanceId: "opencode",
+      cursor: JSON.stringify("opencode-original"),
+    });
+    const request = await test.request();
+    expect(await Effect.runPromise(test.importProject(request))).toMatchObject({
+      status: "already-present",
+      threadId,
+    });
+    expect(test.commands).toEqual([]);
+  });
+
   it("rejects an empty transcript before creating a destination", async () => {
     const { root } = await workspace();
     const test = harness({ root, providers: ["devin"] });
@@ -804,6 +825,72 @@ describe("project import routes", () => {
     },
   );
 
+  it.each(["message", "session_message"])(
+    "keeps OpenCode user summaries and waits for settled replies in %s",
+    async (layout) => {
+      const { directory, root } = await workspace();
+      const file = path.join(directory, "server-home/.local/share/opencode/opencode.db");
+      vi.stubEnv("OPENCODE_DB", undefined);
+      vi.stubEnv("XDG_DATA_HOME", undefined);
+      await mkdir(path.dirname(file), { recursive: true });
+      const db = new DatabaseSync(file);
+      try {
+        db.exec(`CREATE TABLE session (id TEXT,directory TEXT,title TEXT,parent_id TEXT,revert TEXT,time_archived INTEGER,time_created INTEGER,time_updated INTEGER);
+        CREATE TABLE message (session_id TEXT,id TEXT,data TEXT,time_created INTEGER);
+        CREATE TABLE part (session_id TEXT,message_id TEXT,id TEXT,data TEXT);
+        CREATE TABLE session_message (session_id TEXT,type TEXT,data TEXT,time_created INTEGER,seq INTEGER);`);
+        db.prepare("INSERT INTO session VALUES ('ses_test',?,'Test',NULL,NULL,NULL,1,2)").run(root);
+        const write = (complete: boolean) => {
+          db.exec("DELETE FROM message; DELETE FROM part; DELETE FROM session_message");
+          for (const [index, role, text, extras] of [
+            [1, "user", "original", { summary: { diffs: [] } }],
+            [2, "assistant", "hidden", { summary: true, finish: "stop" }],
+            [
+              3,
+              "assistant",
+              complete ? "finished reply" : "partial",
+              complete ? { finish: "stop" } : {},
+            ],
+          ] as const) {
+            const part = { type: "text", text };
+            const info = { role, time: { created: index }, ...extras };
+            if (layout === "message") {
+              db.prepare("INSERT INTO message VALUES ('ses_test',?,?,?)").run(
+                index,
+                JSON.stringify(info),
+                index,
+              );
+              db.prepare("INSERT INTO part VALUES ('ses_test',?,'p',?)").run(
+                index,
+                JSON.stringify(part),
+              );
+            } else {
+              db.prepare("INSERT INTO session_message VALUES ('ses_test',?,?,?,?)").run(
+                role,
+                JSON.stringify({ ...info, text, content: [part] }),
+                index,
+                index,
+              );
+            }
+          }
+        };
+        write(false);
+        const test = harness({ root, providers: ["opencode"], useProviderStore: true, sync: true });
+        const result = await Effect.runPromise(
+          test.importProject({ ...(await test.request()), sync: true }),
+        );
+        const contents = () =>
+          test.importedMessages.get(result.threadId!)?.map((message) => message.text);
+        expect(contents()).toEqual(["original"]);
+        write(true);
+        await Effect.runPromise(test.restart().syncTranscripts());
+        expect(contents()).toEqual(["original", "finished reply"]);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
   it("preserves undated messages across atomic replacements and refuses a changed project", async () => {
     const { root, directory } = await workspace();
     vi.stubEnv("CURSOR_CONFIG_DIR", undefined);
@@ -829,10 +916,28 @@ describe("project import routes", () => {
     await write(root, "start", "second");
     await Effect.runPromise(test.restart().syncTranscripts());
     expect(texts()).toEqual(["start", "second"]);
+    await write("", "start", "second", "lost the original workspace");
+    await Effect.runPromise(test.restart().syncTranscripts());
+    expect(texts()).toEqual(["start", "second"]);
     await write(directory, "start", "second", "another project");
     await Effect.runPromise(test.restart().syncTranscripts());
     expect(texts()).toEqual(["start", "second"]);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "skips a broken existing project when importing a healthy one",
+    async () => {
+      const { root, directory } = await workspace();
+      const loop = path.join(directory, "cycle");
+      await symlink(loop, loop);
+      const test = harness({ root, projects: [existingProject(loop)] });
+      const result = await Effect.runPromise(test.importProject(await test.request()));
+      expect(result.status).toBe("imported");
+      expect(test.projects.find((project) => project.id === result.projectId)?.workspaceRoot).toBe(
+        root,
+      );
+    },
+  );
 
   it("maps a linked project folder to its real directory for transcript import", async () => {
     const { root, directory } = await workspace();
@@ -856,47 +961,52 @@ describe("project import routes", () => {
     expect(test.projects[0]?.workspaceRoot).toBe(root);
   });
 
-  it("keeps pathless Cursor history in a dedicated workspace and only follows explicit selections", async () => {
-    const { root, directory } = await workspace();
-    const home = path.join(directory, "server-home");
-    vi.stubEnv("CURSOR_CONFIG_DIR", undefined);
-    vi.stubEnv("CURSOR_DATA_DIR", undefined);
-    const folder = path.join(home, ".cursor/projects/ambiguous-slug/agent-transcripts");
-    await mkdir(folder, { recursive: true });
-    const file = path.join(folder, "pathless.jsonl");
-    const write = (texts: string[]) =>
-      writeFile(
-        file,
-        texts
-          .map((text) =>
-            JSON.stringify({
-              role: "user",
-              message: { content: [{ type: "text", text }] },
-              timestamp: CREATED_AT,
-            }),
-          )
-          .join("\n"),
+  it.each([false, true])(
+    "keeps pathless Cursor history in a dedicated workspace with sync=%s",
+    async (sync) => {
+      const { root, directory } = await workspace();
+      const home = path.join(directory, "server-home");
+      vi.stubEnv("CURSOR_CONFIG_DIR", undefined);
+      vi.stubEnv("CURSOR_DATA_DIR", undefined);
+      const folder = path.join(home, ".cursor/projects/ambiguous-slug/agent-transcripts");
+      await mkdir(folder, { recursive: true });
+      const file = path.join(folder, "pathless.jsonl");
+      const write = (texts: string[]) =>
+        writeFile(
+          file,
+          texts
+            .map((text) =>
+              JSON.stringify({
+                role: "user",
+                message: { content: [{ type: "text", text }] },
+                timestamp: CREATED_AT,
+              }),
+            )
+            .join("\n"),
+        );
+      await write(["first"]);
+      const test = harness({
+        root,
+        projects: [existingProject(directory)],
+        providers: ["cursor"],
+        sync: true,
+        useProviderStore: true,
+      });
+      const project = (await test.preview()).projects[0]!;
+      expect(project.emptyWorkspace).toBe(true);
+      expect(project.workspaceRoot).toBe(
+        path.join(directory, "server-state/import-workspaces/cursor/Cursor chats"),
       );
-    await write(["first"]);
-    const test = harness({
-      root,
-      projects: [existingProject(directory)],
-      providers: ["cursor"],
-      sync: true,
-      useProviderStore: true,
-    });
-    const project = (await test.preview()).projects[0]!;
-    expect(project.emptyWorkspace).toBe(true);
-    expect(project.workspaceRoot).toBe(
-      path.join(directory, "server-state/import-workspaces/cursor/Cursor chats"),
-    );
-    const request = await test.request();
-    const result = await Effect.runPromise(test.importProject(request));
-    expect(await readdir(project.workspaceRoot)).toEqual([]);
-    await write(["first", "later"]);
-    await Effect.runPromise(test.restart().syncTranscripts());
-    expect(test.importedMessages.get(result.threadId!)?.map((m) => m.text)).toEqual(["first"]);
-  });
+      const request = await test.request();
+      const result = await Effect.runPromise(test.importProject({ ...request, sync }));
+      expect(await readdir(project.workspaceRoot)).toEqual([]);
+      await write(["first", "later"]);
+      await Effect.runPromise(test.restart().syncTranscripts());
+      expect(test.importedMessages.get(result.threadId!)?.map((m) => m.text)).toEqual(
+        sync ? ["first", "later"] : ["first"],
+      );
+    },
+  );
 
   it("does not leave a project or chat when the selected local transcript becomes unreadable", async () => {
     const { root, directory } = await workspace();
@@ -1163,6 +1273,10 @@ describe("project import routes", () => {
     expect(test.importedMessages.get(result.threadId!)).toEqual([first]);
     await Effect.runPromise(test.syncTranscripts());
     expect(test.importedMessages.get(result.threadId!)).toEqual(page.messages);
+    test.projects[0] = { ...test.projects[0]!, deletedAt: UPDATED_AT };
+    test.readHistory.mockClear();
+    await Effect.runPromise(test.syncTranscripts());
+    expect(test.readHistory).not.toHaveBeenCalled();
   });
 
   it("imports a history-only provider's conversation without starting a provider process", async () => {
@@ -2290,6 +2404,26 @@ describe("project import routes", () => {
       ),
     ).rejects.toThrow("Invalid conversation page cursor");
   });
+
+  it.each(["archived", "disabled"])(
+    "does not recommend a project with only %s chats",
+    async (reason) => {
+      const { root } = await workspace();
+      const test = harness({
+        root,
+        now: () => Date.parse(UPDATED_AT),
+        ...(reason === "disabled" ? { disabled: "codex" as const } : {}),
+      });
+      const base = nativeCatalog(root, "codex");
+      test.catalogs.set("codex", {
+        ...base,
+        sessions: [{ ...base.sessions[0]!, archived: reason === "archived" }],
+      });
+      expect((await test.preview()).projects).toMatchObject([
+        { threadCount: 1, recommended: false },
+      ]);
+    },
+  );
 
   it("recommends recent projects with conversations left and sorts by activity", async () => {
     const { directory, root } = await workspace();

@@ -32,7 +32,8 @@ export const projectImportPromise = <A>(run: () => Promise<A>) =>
 
 export function nativeImportId(provider: ProjectImportProvider, cursor: unknown): string | null {
   if (provider === "devin") return parseDevinResume(cursor)?.sessionId ?? null;
-  if (provider === "antigravity" && typeof cursor === "string") return cursor || null;
+  if ((provider === "opencode" || provider === "antigravity") && typeof cursor === "string")
+    return cursor.trim() || null;
   if (provider === "pi") {
     const file =
       typeof cursor === "string"
@@ -58,6 +59,7 @@ export interface ReadProjectImportHistoryInput {
   readonly threadId: ThreadId;
   readonly nativeId: string;
   readonly transcriptFile?: string | undefined;
+  readonly unassigned?: boolean | undefined;
   readonly sync?: boolean | undefined;
   readonly codexImportHome?: string | undefined;
   readonly codexImportGeneration?: string | undefined;
