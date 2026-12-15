@@ -1,10 +1,10 @@
 // FILE: TaskListToolbar.tsx
-// Purpose: The Tasks list view's (Beta) line above the list: a removable chip per active
-//          filter, the Filter menu that adds one (project, priority, due day), and Group by.
+// Purpose: The Tasks list view's (Beta) line above the list: a chip per active filter (press it
+//          to change its values or turn it into "is not", × to drop it), the Filter menu with
+//          every field, and Group by with an optional second level. All of it is drawn from the
+//          field definitions in taskListView.logic.
 // Layer: Tasks UI component
-// Exports: TaskListToolbar
-
-import type { ProjectId, TodoPriority } from "@synara/contracts";
+// Exports: TaskListToolbar, TaskFieldGlyph
 
 import {
   ComposerPickerMenuPopup,
@@ -13,8 +13,12 @@ import {
 import { IconButton } from "~/components/ui/icon-button";
 import {
   Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuSeparator,
   MenuSub,
   MenuSubTrigger,
   MenuTrigger,
@@ -22,70 +26,111 @@ import {
 import { useTranslation } from "~/i18n";
 import { FilterIcon, LayersIcon, XIcon } from "~/lib/icons";
 import { TaskPillButton } from "./TaskCardPrimitives";
-import { TaskPriorityGlyph } from "./TaskGlyphs";
-import { TODO_PRIORITY_OPTIONS, todoPriorityLabel } from "./tasks.logic";
+import { TaskLabelDot, TaskPriorityGlyph, TaskStatusGlyph, TodoStatusGlyph } from "./TaskGlyphs";
 import {
-  TASK_DUE_BUCKET_OPTIONS,
-  TASK_GROUP_BY_OPTIONS,
-  type TaskDueBucket,
-  type TaskGroupBy,
+  hasTaskFilters,
+  NO_TASK_FILTERS,
+  TASK_FIELDS,
+  type TaskField,
+  type TaskFieldIcon,
+  type TaskFieldOption,
+  type TaskGrouping,
   type TaskListFilters,
-  type TaskProjectFilter,
+  toggleTaskFilter,
+  withoutTaskFilter,
 } from "./taskListView.logic";
 
 const PILL_ICON_CLASS = "size-3.5 shrink-0 opacity-70";
 
+/** A field value's mark, on a group header or in a filter menu. */
+export function TaskFieldGlyph({ icon }: { icon: TaskFieldIcon }) {
+  switch (icon?.type) {
+    case "status":
+      return <TodoStatusGlyph status={icon.status} className="size-3.5" />;
+    case "agent":
+      return <TaskStatusGlyph kind={icon.kind} animated={false} className="size-3.5" />;
+    case "priority":
+      return <TaskPriorityGlyph priority={icon.priority} />;
+    case "label":
+      return <TaskLabelDot name={icon.name} />;
+    default:
+      return null;
+  }
+}
+
+/** A field's values as ticks, then the switch that hides them instead of keeping them. */
+function FilterValueItems({
+  field,
+  options,
+  filters,
+  onFiltersChange,
+}: {
+  field: TaskField;
+  options: readonly TaskFieldOption[];
+  filters: TaskListFilters;
+  onFiltersChange: (filters: TaskListFilters) => void;
+}) {
+  const { t } = useTranslation();
+  const filter = filters[field];
+  return (
+    <>
+      {options.map((option) => (
+        <MenuCheckboxItem
+          key={option.key}
+          checked={filter?.values.includes(option.key) ?? false}
+          onCheckedChange={() => onFiltersChange(toggleTaskFilter(filters, field, option.key))}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <TaskFieldGlyph icon={option.icon} />
+            <span className="min-w-0 truncate">{option.label}</span>
+          </span>
+        </MenuCheckboxItem>
+      ))}
+      {filter ? (
+        <>
+          <MenuSeparator />
+          <MenuCheckboxItem
+            variant="switch"
+            checked={filter.exclude}
+            onCheckedChange={(exclude) =>
+              onFiltersChange({ ...filters, [field]: { ...filter, exclude } })
+            }
+          >
+            {t("common:task_excludeValues")}
+          </MenuCheckboxItem>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 export function TaskListToolbar({
   filters,
   onFiltersChange,
-  groupBy,
-  onGroupByChange,
-  projectNameById,
-  projectOptions,
+  grouping,
+  onGroupingChange,
+  optionsOf,
 }: {
   filters: TaskListFilters;
   onFiltersChange: (filters: TaskListFilters) => void;
-  groupBy: TaskGroupBy;
-  onGroupByChange: (groupBy: TaskGroupBy) => void;
-  projectNameById: ReadonlyMap<string, string>;
-  /** The projects worth offering: those some to-do belongs to. */
-  projectOptions: ReadonlyArray<{ id: ProjectId; name: string }>;
+  grouping: TaskGrouping;
+  onGroupingChange: (grouping: TaskGrouping) => void;
+  /** The values worth offering in a field: every status, but only projects and labels in use. */
+  optionsOf: (field: TaskField) => readonly TaskFieldOption[];
 }) {
   const { t } = useTranslation();
-  const dueLabel = (due: TaskDueBucket) =>
-    t(TASK_DUE_BUCKET_OPTIONS.find((option) => option.value === due)?.labelKey ?? "");
-  const chips = [
-    filters.project === null
-      ? null
-      : {
-          key: "project",
-          name: t("chat:detail_project"),
-          value:
-            filters.project === "none"
-              ? t("workspace:kanban_noProject")
-              : (projectNameById.get(filters.project) ?? ""),
-          clear: { ...filters, project: null },
-        },
-    filters.priority === null
-      ? null
-      : {
-          key: "priority",
-          name: t("workspace:priority"),
-          value: todoPriorityLabel(filters.priority, t),
-          clear: { ...filters, priority: null },
-        },
-    filters.due === null
-      ? null
-      : {
-          key: "due",
-          name: t("common:dueDay"),
-          value: dueLabel(filters.due),
-          clear: { ...filters, due: null },
-        },
-  ].filter((chip) => chip !== null);
-  const groupByLabel = t(
-    TASK_GROUP_BY_OPTIONS.find((option) => option.value === groupBy)?.labelKey ?? "",
-  );
+  const fieldName = (field: TaskGrouping["groupBy"]) =>
+    field === "none"
+      ? t("chat:none")
+      : t(TASK_FIELDS.find((candidate) => candidate.value === field)?.labelKey ?? "");
+  const thenBy = grouping.thenBy === grouping.groupBy ? "none" : grouping.thenBy;
+  const groupingName =
+    grouping.groupBy === "none" || thenBy === "none"
+      ? fieldName(grouping.groupBy)
+      : t("common:task_groupThenBy", {
+          first: fieldName(grouping.groupBy),
+          second: fieldName(thenBy),
+        });
 
   return (
     <div
@@ -93,21 +138,53 @@ export function TaskListToolbar({
       aria-label={t("common:task_listFilters")}
       className="flex flex-wrap items-center gap-1.5 px-3"
     >
-      {chips.map((chip) => (
-        <span
-          key={chip.key}
-          className="inline-flex h-7 items-center gap-0.5 rounded-full bg-[var(--color-background-button-secondary)] ps-2.5 pe-0.5 text-ui-sm text-foreground sm:h-6"
-        >
-          {t("common:task_filterChip", { name: chip.name, value: chip.value })}
-          <IconButton
-            label={t("common:task_removeFilter", { name: chip.name })}
-            shape="capsule"
-            onClick={() => onFiltersChange(chip.clear)}
+      {TASK_FIELDS.map(({ value: field }) => {
+        const filter = filters[field];
+        if (!filter) return null;
+        const options = optionsOf(field);
+        const name = fieldName(field);
+        const value = filter.values
+          // A label whose last to-do lost it is no option any more; its key is its name.
+          .map((key) => options.find((option) => option.key === key)?.label ?? key)
+          .join(", ");
+        return (
+          <span
+            key={field}
+            className="inline-flex h-7 max-w-full min-w-0 items-center rounded-full bg-[var(--color-background-button-secondary)] pe-0.5 text-ui-sm text-foreground sm:h-6"
           >
-            <XIcon className="size-3" />
-          </IconButton>
-        </span>
-      ))}
+            <Menu>
+              <MenuTrigger
+                render={
+                  <button
+                    type="button"
+                    title={value}
+                    className="h-full max-w-72 min-w-0 truncate rounded-full ps-2.5 pe-0.5 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  />
+                }
+              >
+                {filter.exclude
+                  ? t("common:task_filterChipExcluded", { name, value })
+                  : t("common:task_filterChip", { name, value })}
+              </MenuTrigger>
+              <ComposerPickerMenuPopup align="start" className="max-h-80 min-w-44 overflow-y-auto">
+                <FilterValueItems
+                  field={field}
+                  options={options}
+                  filters={filters}
+                  onFiltersChange={onFiltersChange}
+                />
+              </ComposerPickerMenuPopup>
+            </Menu>
+            <IconButton
+              label={t("common:task_removeFilter", { name })}
+              shape="capsule"
+              onClick={() => onFiltersChange(withoutTaskFilter(filters, field))}
+            >
+              <XIcon className="size-3" />
+            </IconButton>
+          </span>
+        );
+      })}
 
       <Menu>
         <MenuTrigger render={<TaskPillButton />}>
@@ -115,82 +192,85 @@ export function TaskListToolbar({
           {t("git:filter")}
         </MenuTrigger>
         <ComposerPickerMenuPopup align="start" className="min-w-40">
-          <MenuSub>
-            <MenuSubTrigger>{t("chat:detail_project")}</MenuSubTrigger>
-            <ComposerPickerMenuSubPopup className="max-h-80 min-w-44 overflow-y-auto">
-              <MenuRadioGroup
-                value={filters.project}
-                onValueChange={(value) =>
-                  onFiltersChange({ ...filters, project: value as TaskProjectFilter })
-                }
-              >
-                {projectOptions.map((option) => (
-                  <MenuRadioItem key={option.id} value={option.id} closeOnClick>
-                    <span className="min-w-0 truncate">{option.name}</span>
-                  </MenuRadioItem>
-                ))}
-                <MenuRadioItem value="none" closeOnClick>
-                  {t("workspace:kanban_noProject")}
-                </MenuRadioItem>
-              </MenuRadioGroup>
-            </ComposerPickerMenuSubPopup>
-          </MenuSub>
-          <MenuSub>
-            <MenuSubTrigger>{t("workspace:priority")}</MenuSubTrigger>
-            <ComposerPickerMenuSubPopup className="min-w-40">
-              <MenuRadioGroup
-                value={filters.priority}
-                onValueChange={(value) =>
-                  onFiltersChange({ ...filters, priority: value as TodoPriority })
-                }
-              >
-                {TODO_PRIORITY_OPTIONS.map((option) => (
-                  <MenuRadioItem key={option.value} value={option.value} closeOnClick>
-                    <span className="flex items-center gap-2">
-                      <TaskPriorityGlyph priority={option.value} />
-                      {t(option.labelKey)}
-                    </span>
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </ComposerPickerMenuSubPopup>
-          </MenuSub>
-          <MenuSub>
-            <MenuSubTrigger>{t("common:dueDay")}</MenuSubTrigger>
-            <ComposerPickerMenuSubPopup className="min-w-40">
-              <MenuRadioGroup
-                value={filters.due}
-                onValueChange={(value) =>
-                  onFiltersChange({ ...filters, due: value as TaskDueBucket })
-                }
-              >
-                {TASK_DUE_BUCKET_OPTIONS.map((option) => (
-                  <MenuRadioItem key={option.value} value={option.value} closeOnClick>
-                    {t(option.labelKey)}
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </ComposerPickerMenuSubPopup>
-          </MenuSub>
+          {TASK_FIELDS.map(({ value: field }) => (
+            <MenuSub key={field}>
+              <MenuSubTrigger>
+                {fieldName(field)}
+                {filters[field] ? (
+                  <span className="ms-auto text-muted-foreground tabular-nums">
+                    {filters[field].values.length}
+                  </span>
+                ) : null}
+              </MenuSubTrigger>
+              <ComposerPickerMenuSubPopup className="max-h-80 min-w-44 overflow-y-auto">
+                <FilterValueItems
+                  field={field}
+                  options={optionsOf(field)}
+                  filters={filters}
+                  onFiltersChange={onFiltersChange}
+                />
+              </ComposerPickerMenuSubPopup>
+            </MenuSub>
+          ))}
         </ComposerPickerMenuPopup>
       </Menu>
+      {hasTaskFilters(filters) ? (
+        <TaskPillButton variant="ghost" onClick={() => onFiltersChange(NO_TASK_FILTERS)}>
+          {t("chat:clear")}
+        </TaskPillButton>
+      ) : null}
 
       <Menu>
         <MenuTrigger render={<TaskPillButton className="ms-auto" />}>
           <LayersIcon aria-hidden className={PILL_ICON_CLASS} />
-          {t("common:task_groupByValue", { value: groupByLabel })}
+          {t("common:task_groupByValue", { value: groupingName })}
         </MenuTrigger>
         <ComposerPickerMenuPopup align="end" className="min-w-40">
-          <MenuRadioGroup
-            value={groupBy}
-            onValueChange={(value) => onGroupByChange(value as TaskGroupBy)}
-          >
-            {TASK_GROUP_BY_OPTIONS.map((option) => (
-              <MenuRadioItem key={option.value} value={option.value} closeOnClick>
-                {t(option.labelKey)}
-              </MenuRadioItem>
-            ))}
-          </MenuRadioGroup>
+          <MenuGroup>
+            <MenuGroupLabel>{t("common:task_groupBy")}</MenuGroupLabel>
+            <MenuRadioGroup
+              value={grouping.groupBy}
+              onValueChange={(value) =>
+                onGroupingChange({ ...grouping, groupBy: value as TaskGrouping["groupBy"] })
+              }
+            >
+              {[...TASK_FIELDS.map((field) => field.value), "none" as const].map((field) => (
+                <MenuRadioItem key={field} value={field} closeOnClick>
+                  {fieldName(field)}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+          {grouping.groupBy === "none" ? null : (
+            <>
+              <MenuSeparator />
+              <MenuSub>
+                <MenuSubTrigger>
+                  {t("common:task_thenBy")}
+                  <span className="ms-auto text-muted-foreground">{fieldName(thenBy)}</span>
+                </MenuSubTrigger>
+                <ComposerPickerMenuSubPopup className="min-w-40">
+                  <MenuRadioGroup
+                    value={thenBy}
+                    onValueChange={(value) =>
+                      onGroupingChange({ ...grouping, thenBy: value as TaskGrouping["thenBy"] })
+                    }
+                  >
+                    {[
+                      "none" as const,
+                      ...TASK_FIELDS.map((field) => field.value).filter(
+                        (field) => field !== grouping.groupBy,
+                      ),
+                    ].map((field) => (
+                      <MenuRadioItem key={field} value={field} closeOnClick>
+                        {fieldName(field)}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </ComposerPickerMenuSubPopup>
+              </MenuSub>
+            </>
+          )}
         </ComposerPickerMenuPopup>
       </Menu>
     </div>

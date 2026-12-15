@@ -34,6 +34,7 @@ import { TaskActionButton, TaskCardLabel, TaskPillButton } from "./TaskCardPrimi
 import { TaskDelegateChatPicker } from "./TaskDelegateChatPicker";
 import { TaskDelegateTargetPicker } from "./TaskDelegateTargetPicker";
 import type { TaskQuickAddDraft } from "./TaskQuickAdd";
+import type { NewTaskDefaults } from "./taskListView.logic";
 import { buildDelegationPrompt, newTodoId } from "./tasks.logic";
 import { useTaskDelegateChat } from "./useTaskDelegateChat";
 import { useTaskDelegateTarget } from "./useTaskDelegateTarget";
@@ -157,8 +158,6 @@ export function TaskHandOff({
   );
 }
 
-type NewTaskDefaults = Partial<Pick<TodoCreateInput, "dueDate" | "projectId" | "priority">>;
-
 /**
  * The list view's quick-add line, past the title: the agent and place pickers and Start
  * (⌘↵ in the line). Start adds the typed task and hands it to that agent, as the card's
@@ -190,6 +189,8 @@ export function TaskQuickAddHandOff({
       id: nextId,
       title,
       notes: "",
+      status: "todo",
+      labels: [],
       priority: defaults.priority ?? "none",
       projectId: defaults.projectId ?? null,
       dueDate: defaults.dueDate ?? null,

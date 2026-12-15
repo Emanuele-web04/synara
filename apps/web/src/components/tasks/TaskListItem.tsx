@@ -2,13 +2,15 @@
 // Purpose: One row of the floating Tasks list: the status circle (tap to finish), the title,
 //          one quiet word for its due day or what its agent is doing, and the agent's mark.
 //          Clicking the row opens the task card; right-click has the rest (rename, open or
-//          unlink the chat, delegate, delete). In the list view (Beta) it also carries a
-//          select box (or ⌘/Ctrl/Shift-click), the keyboard cursor, the agent's state as a
-//          pill and the card's property pills (due day, project, priority), each its picker.
+//          unlink the chat, delegate, delete). In the list view (Beta) the circle is the
+//          to-do's own status and opens its picker, and the row also carries a select box (or
+//          ⌘/Ctrl/Shift-click), the keyboard cursor, the agent's state as a pill and the card's
+//          property pills (labels, due day, project, priority), each its picker.
 // Layer: Tasks UI component
 // Exports: TaskListItem, TaskListRowState
 
 import type { ProjectId, TodoUpdateInput } from "@synara/contracts";
+import { todoStatus } from "@synara/shared/todo";
 import { formatModelDisplayName } from "@synara/shared/model";
 import type { MouseEvent } from "react";
 
@@ -20,7 +22,8 @@ import { SIDEBAR_ROW_ACTIVE_CLASS_NAME } from "../../sidebarRowStyles";
 import { ELEVATED_HOVER_SURFACE_CLASS_NAME } from "../../surfaceStyles";
 import { TASK_META_TONE_CLASS } from "./TaskCardPrimitives";
 import { TaskCardProperties } from "./TaskCardProperties";
-import { TaskPriorityGlyph, TaskStatusChip, TaskStatusGlyph } from "./TaskGlyphs";
+import { TaskPriorityGlyph, TaskStatusChip, TaskStatusGlyph, TodoStatusGlyph } from "./TaskGlyphs";
+import { TaskStatusMenu } from "./TaskPropertyMenus";
 import { TaskRowTitle, useTaskRename } from "./TaskRowTitle";
 import { buildTaskRowContextMenu } from "./taskRowContextMenu";
 import {
@@ -28,6 +31,7 @@ import {
   taskStatusPresentation,
   formatDueLabel,
   type TaskRowModel,
+  todoStatusLabel,
   unlinkChatInput,
 } from "./tasks.logic";
 import { useTaskCanUnlink } from "./taskDelegationState";
@@ -36,6 +40,8 @@ import { useTranslation } from "~/i18n";
 
 /** A row's part in the list view (Beta): multi-select, the j/k cursor and its property pills. */
 export interface TaskListRowState {
+  /** This row's place in the list: a to-do with two labels is in both label groups. */
+  readonly rowKey: string;
   readonly checked: boolean;
   readonly onToggleChecked: () => void;
   /** Shows the select box even off hover, once any row is selected. */
@@ -45,6 +51,9 @@ export interface TaskListRowState {
   readonly projectNameById: ReadonlyMap<string, string>;
   readonly projectOptions: ReadonlyArray<{ id: ProjectId; name: string }>;
 }
+
+const STATUS_BUTTON_CLASS =
+  "flex shrink-0 rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 /** Keeps a click on a row's pill, or in the menu it opens, from also opening the card. */
 const stopRowEvent = (event: MouseEvent) => event.stopPropagation();
@@ -133,6 +142,7 @@ export function TaskListItem({
       role="listitem"
       aria-current={selected ? "true" : undefined}
       data-todo-id={todo.id}
+      data-row-key={list?.rowKey}
       onClick={(event) => {
         if (list && (event.metaKey || event.ctrlKey || event.shiftKey)) list.onToggleChecked();
         else onSelect();
@@ -160,18 +170,40 @@ export function TaskListItem({
           )}
         />
       ) : null}
-      <button
-        type="button"
-        onClick={toggleDone}
-        aria-label={t("common:symbol11", {
-          value0: isDone ? t("common:markAsNotDone") : t("common:markAsDone"),
-          value1: todo.title,
-          value2: taskStatusPresentation(status, t).label,
-        })}
-        className="flex shrink-0 rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <TaskStatusGlyph kind={status.kind} className="size-4.5" />
-      </button>
+      {list ? (
+        // Its own clicks, like the pills below.
+        <span onClick={stopRowEvent} onContextMenu={stopRowEvent} className="flex shrink-0">
+          <TaskStatusMenu
+            status={todoStatus(todo)}
+            onChange={(next) => onUpdate({ id: todo.id, status: next })}
+            trigger={
+              <button
+                type="button"
+                aria-label={t("common:task_statusOf", {
+                  title: todo.title,
+                  status: todoStatusLabel(todoStatus(todo), t),
+                })}
+                className={STATUS_BUTTON_CLASS}
+              />
+            }
+          >
+            <TodoStatusGlyph status={todoStatus(todo)} className="size-4.5" />
+          </TaskStatusMenu>
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={toggleDone}
+          aria-label={t("common:symbol11", {
+            value0: isDone ? t("common:markAsNotDone") : t("common:markAsDone"),
+            value1: todo.title,
+            value2: taskStatusPresentation(status, t).label,
+          })}
+          className={STATUS_BUTTON_CLASS}
+        >
+          <TaskStatusGlyph kind={status.kind} className="size-4.5" />
+        </button>
+      )}
 
       {/* In a narrow list the pills take their own line, so they never squeeze the title. */}
       <div className="flex min-w-0 flex-1 items-center gap-3 @max-xl/tasks:flex-col @max-xl/tasks:items-stretch @max-xl/tasks:gap-0">
@@ -205,6 +237,7 @@ export function TaskListItem({
           >
             <TaskCardProperties
               variant="row"
+              statusAndLabels
               todo={todo}
               projectNameById={list.projectNameById}
               projectOptions={list.projectOptions}

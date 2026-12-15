@@ -4,7 +4,7 @@
 //          reducer for the live to-do event stream, and the text a delegation sends.
 // Layer: UI logic (no React, no stores) so the task math stays unit-testable.
 // Exports: deriveTaskStatus, buildTaskSections, applyTodoEvent, due-date helpers,
-//          priority metadata.
+//          status and priority metadata.
 
 import {
   TodoId,
@@ -12,6 +12,7 @@ import {
   type TodoDueDate,
   type TodoListResult,
   type TodoPriority,
+  type TodoStatus,
   type TodoStreamEvent,
   type TodoUpdateInput,
 } from "@synara/contracts";
@@ -330,6 +331,22 @@ export function describeAgentLocation(
   return thread.workingDirectory
     ? folderLabel(thread.workingDirectory)
     : (projectNameById.get(thread.projectId) ?? null);
+}
+
+// ── Stored status (the user's own, apart from the agent's) ───────────
+
+export const TODO_STATUS_OPTIONS: ReadonlyArray<{ value: TodoStatus; labelKey: string }> = [
+  { value: "in_review", labelKey: "common:task_status_inReview" },
+  { value: "in_progress", labelKey: "common:inProgress" },
+  { value: "todo", labelKey: "common:toDo" },
+  { value: "backlog", labelKey: "common:task_status_backlog" },
+  { value: "done", labelKey: "git:detail_done" },
+  { value: "canceled", labelKey: "common:task_status_canceled" },
+];
+
+export function todoStatusLabel(status: TodoStatus, translate: typeof t = t): string {
+  const key = TODO_STATUS_OPTIONS.find((option) => option.value === status)?.labelKey;
+  return key ? translate(key) : "";
 }
 
 // ── Priority ─────────────────────────────────────────────────────────

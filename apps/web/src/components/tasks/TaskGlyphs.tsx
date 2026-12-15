@@ -1,12 +1,16 @@
 // FILE: TaskGlyphs.tsx
 // Purpose: Linear-style glyphs for the Tasks view — the status circle whose shape and
-//          color say what a delegated agent is doing, and the priority bars.
+//          color say what a delegated agent is doing, the status the user gave the to-do (list
+//          view, Beta), the priority bars, and a label's dot.
 // Layer: Tasks UI component
-// Exports: TaskStatusGlyph, TaskStatusChip, TaskPriorityGlyph
+// Exports: TaskStatusGlyph, TaskStatusChip, TodoStatusGlyph, TaskPriorityGlyph, TaskLabelDot
 
-import type { TodoPriority } from "@synara/contracts";
+import type { TodoPriority, TodoStatus } from "@synara/contracts";
 
+import { GitHubLabelDot } from "~/components/pullRequest/GitHubLabelChips";
 import { STATUS_GLYPH_CUTOUT_STROKE, StatusChip } from "~/components/ui/status-chip";
+import { PROJECT_COLORS, projectColorValue } from "~/lib/projectAppearance";
+import { hashLabelSeed } from "~/lib/subagentPresentation";
 import { cn } from "~/lib/utils";
 import type { TaskStatusKind } from "./tasks.logic";
 
@@ -43,6 +47,93 @@ const DISC_MARKS = {
   stopped: { d: "M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6", strokeWidth: 1.6 },
 } as const;
 
+function DiscGlyph({ mark, className }: { mark: keyof typeof DISC_MARKS; className: string }) {
+  const { d, strokeWidth } = DISC_MARKS[mark];
+  return (
+    <svg viewBox="0 0 16 16" className={className} aria-hidden>
+      <circle cx="8" cy="8" r="7" fill="currentColor" />
+      <path
+        d={d}
+        fill="none"
+        stroke={STATUS_GLYPH_CUTOUT_STROKE}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** A ring, dashed or filled like a pie up to `fill`. */
+function RingGlyph({
+  className,
+  dashed = false,
+  fill,
+}: {
+  className: string;
+  dashed?: boolean;
+  fill?: "half" | "most";
+}) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden>
+      <circle
+        cx="8"
+        cy="8"
+        r="6.25"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        {...(dashed ? { strokeDasharray: "2.2 2.2" } : {})}
+      />
+      {fill ? (
+        <path
+          d={fill === "half" ? "M8 3.5a4.5 4.5 0 0 1 0 9z" : "M8 8V3.5a4.5 4.5 0 1 1-4.5 4.5z"}
+          fill="currentColor"
+        />
+      ) : null}
+    </svg>
+  );
+}
+
+const TODO_STATUS_TONE: Record<TodoStatus, string> = {
+  backlog: "text-[var(--color-text-foreground-tertiary)]",
+  todo: "text-[var(--color-text-foreground-tertiary)]",
+  in_progress: "text-warning",
+  in_review: "text-status-success",
+  done: "text-[var(--color-text-foreground-tertiary)]",
+  canceled: "text-[var(--color-text-foreground-tertiary)]",
+};
+
+/** Where the user says the to-do stands; the agent's own state is TaskStatusGlyph's. */
+export function TodoStatusGlyph({
+  status,
+  className,
+}: {
+  status: TodoStatus;
+  className?: string | undefined;
+}) {
+  const classes = cn("size-4 shrink-0", TODO_STATUS_TONE[status], className);
+  switch (status) {
+    case "done":
+      return <DiscGlyph mark="done" className={classes} />;
+    case "canceled":
+      return <DiscGlyph mark="stopped" className={classes} />;
+    case "backlog":
+      return <RingGlyph dashed className={classes} />;
+    case "todo":
+      return <RingGlyph className={classes} />;
+    case "in_progress":
+      return <RingGlyph fill="half" className={classes} />;
+    case "in_review":
+      return <RingGlyph fill="most" className={classes} />;
+  }
+}
+
+/** A label's dot: its name picks one of the project colors, so it is the same everywhere. */
+export function TaskLabelDot({ name }: { name: string }) {
+  const color = PROJECT_COLORS[hashLabelSeed(name.toLowerCase()) % PROJECT_COLORS.length]!;
+  return <GitHubLabelDot color={projectColorValue(color)} className="size-2" />;
+}
+
 export function TaskStatusGlyph({
   kind,
   className,
@@ -57,29 +148,10 @@ export function TaskStatusGlyph({
   switch (kind) {
     case "done":
     case "needs":
-    case "stopped": {
-      const mark = DISC_MARKS[kind];
-      return (
-        <svg viewBox="0 0 16 16" className={classes} aria-hidden>
-          <circle cx="8" cy="8" r="7" fill="currentColor" />
-          <path
-            d={mark.d}
-            fill="none"
-            stroke={STATUS_GLYPH_CUTOUT_STROKE}
-            strokeWidth={mark.strokeWidth}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-    }
+    case "stopped":
+      return <DiscGlyph mark={kind} className={classes} />;
     case "review":
-      return (
-        <svg viewBox="0 0 16 16" fill="none" className={classes} aria-hidden>
-          <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.4" />
-          <path d="M8 3.5a4.5 4.5 0 0 1 0 9z" fill="currentColor" />
-        </svg>
-      );
+      return <RingGlyph fill="half" className={classes} />;
     case "running":
       return (
         <svg
@@ -106,18 +178,7 @@ export function TaskStatusGlyph({
       );
     case "starting":
     case "todo":
-      return (
-        <svg viewBox="0 0 16 16" fill="none" className={classes} aria-hidden>
-          <circle
-            cx="8"
-            cy="8"
-            r="6.25"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            {...(kind === "starting" ? { strokeDasharray: "2.2 2.2" } : {})}
-          />
-        </svg>
-      );
+      return <RingGlyph dashed={kind === "starting"} className={classes} />;
   }
 }
 

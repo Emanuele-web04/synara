@@ -87,8 +87,8 @@ export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 
 /**
  * Tasks list view (pre-release builds, off until turned on in Settings): grouping, filter chips,
- * keyboard moves and bulk edits on the Tasks list. Client-only: it reads and writes to-dos through
- * the `todo.*` RPCs Stable already serves, so there is no server surface to refuse.
+ * keyboard moves and bulk edits on the Tasks list, and the status and labels they organize. The
+ * to-do service refuses those two fields on Stable, and the agent's to-do tools don't offer them.
  */
 export const TASKS_LIST_VIEW_BETA_FEATURE = "tasks-list-view";
 

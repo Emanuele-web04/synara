@@ -42,6 +42,7 @@ export function TaskCard({
   onUpdateAsync,
   onClose,
   autoFocusNotes = false,
+  statusAndLabels = false,
   className,
 }: {
   row: TaskRowModel;
@@ -54,6 +55,8 @@ export function TaskCard({
   onClose: () => void;
   /** Opens with the cursor in the note (a task just added with Tab). */
   autoFocusNotes?: boolean;
+  /** Adds the status and labels pills (the list view, Beta, is on). */
+  statusAndLabels?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -117,6 +120,7 @@ export function TaskCard({
         projectOptions={projectOptions}
         now={now}
         onUpdate={onUpdate}
+        statusAndLabels={statusAndLabels}
       />
 
       {/* Done first: a finished delegated to-do still has its chat, and needs the way back. */}

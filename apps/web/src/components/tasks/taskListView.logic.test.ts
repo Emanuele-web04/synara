@@ -1,6 +1,7 @@
 import { ProjectId, type Todo, TodoId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
+import { t } from "~/i18n";
 import type { TaskRowModel, TaskStatusKind } from "./tasks.logic";
 import {
   bulkCompletion,
@@ -9,7 +10,16 @@ import {
   moveTaskCursor,
   newTaskDefaultsForFilters,
   NO_TASK_FILTERS,
+  TASK_FIELDS,
   taskDueBucket,
+  type TaskField,
+  taskFieldKeys,
+  taskFieldOptions,
+  type TaskGroup,
+  taskGroupEntries,
+  type TaskListFilters,
+  toggleTaskFilter,
+  withTaskLabel,
 } from "./taskListView.logic";
 
 // Saturday 2026-10-03, local noon.
@@ -33,7 +43,9 @@ function row(
       id: TodoId.makeUnsafe(id),
       title: id,
       notes: "",
+      status: "todo",
       priority: "none",
+      labels: [],
       projectId: null,
       dueDate: null,
       threadId: null,
@@ -50,6 +62,29 @@ function row(
 }
 
 const ids = (rows: readonly TaskRowModel[]) => rows.map((r) => r.todo.id as string);
+const only = (...values: string[]) => ({ values, exclude: false });
+const not = (...values: string[]) => ({ values, exclude: true });
+
+const rows = [
+  row("crash", {
+    projectId: synara,
+    status: "in_progress",
+    priority: "urgent",
+    labels: ["bug", "web"],
+    dueDate: "2026-10-01",
+  }),
+  row("flaky", { projectId: synara, status: "in_review", labels: ["bug"] }, "running"),
+  row("copy", { projectId: hunt, priority: "low", labels: ["web"], dueDate: "2026-10-20" }),
+  row("idea", { status: "backlog", dueDate: "2026-10-03" }),
+  row("orphan", { projectId: gone }),
+  row("shipped", {
+    projectId: synara,
+    status: "done",
+    labels: ["bug"],
+    completedAt: "2026-10-02T09:00:00.000Z",
+  }),
+  row("dropped", { status: "canceled", completedAt: "2026-10-01T09:00:00.000Z" }),
+];
 
 describe("taskDueBucket", () => {
   it("sorts due days into overdue, today, the next seven days, later and none", () => {
@@ -62,72 +97,142 @@ describe("taskDueBucket", () => {
 });
 
 describe("filterTaskRows", () => {
-  const rows = [
-    row("synara-high-today", { projectId: synara, priority: "high", dueDate: "2026-10-03" }),
-    row("synara-low", { projectId: synara, priority: "low" }),
-    row("hunt-high", { projectId: hunt, priority: "high" }),
-    row("deleted-project", { projectId: gone }),
-    row("loose"),
-  ];
+  const shown = (filters: TaskListFilters) => ids(filterTaskRows(rows, filters, context));
 
-  it("keeps everything without filters and combines filters with and", () => {
-    expect(ids(filterTaskRows(rows, NO_TASK_FILTERS, context))).toEqual(ids(rows));
-    expect(
-      ids(filterTaskRows(rows, { project: synara, priority: "high", due: null }, context)),
-    ).toEqual(["synara-high-today"]);
-    expect(ids(filterTaskRows(rows, { ...NO_TASK_FILTERS, due: "today" }, context))).toEqual([
-      "synara-high-today",
+  it("takes any of a field's values and needs every field to match", () => {
+    expect(shown(NO_TASK_FILTERS)).toEqual(ids(rows));
+    expect(shown({ status: only("backlog", "in_review") })).toEqual(["flaky", "idea"]);
+    expect(shown({ label: only("bug", "web") })).toEqual(["crash", "flaky", "copy", "shipped"]);
+    expect(shown({ label: only("bug"), project: only(synara), priority: only("urgent") })).toEqual([
+      "crash",
+    ]);
+    expect(shown({ due: only("overdue", "today") })).toEqual(["crash", "idea"]);
+    expect(shown({ agent: only("running") })).toEqual(["flaky"]);
+  });
+
+  it("hides the values instead when the filter excludes them", () => {
+    expect(shown({ label: not("bug") })).toEqual(["copy", "idea", "orphan", "dropped"]);
+    expect(shown({ status: not("done", "canceled"), label: not("web") })).toEqual([
+      "flaky",
+      "idea",
+      "orphan",
     ]);
   });
 
-  it("counts a deleted project as no project", () => {
-    expect(ids(filterTaskRows(rows, { ...NO_TASK_FILTERS, project: "none" }, context))).toEqual([
-      "deleted-project",
-      "loose",
+  it("finds to-dos without a project or label; a deleted project counts as none", () => {
+    expect(shown({ project: only("") })).toEqual(["idea", "orphan", "dropped"]);
+    expect(shown({ label: only("", "web") })).toEqual([
+      "crash",
+      "copy",
+      "idea",
+      "orphan",
+      "dropped",
     ]);
   });
 });
 
-describe("groupTaskRows", () => {
-  const rows = [
-    row("hunt-low", { projectId: hunt, priority: "low", dueDate: "2026-10-20" }),
-    row("synara-urgent", { projectId: synara, priority: "urgent", dueDate: "2026-10-01" }),
-    row("loose-today", { dueDate: "2026-10-03" }),
-    row("running", { projectId: synara }, "running"),
-    row("finished", { projectId: synara, completedAt: "2026-10-02T09:00:00.000Z" }),
-  ];
-  const shape = (groupBy: Parameters<typeof groupTaskRows>[1]) => {
-    const { groups, completed } = groupTaskRows(rows, groupBy, context);
-    return {
-      groups: groups.map((group) => [group.label, ids(group.rows)]),
-      completed: ids(completed),
-    };
-  };
-
-  it("groups open rows by state, project, priority or due day; done rows stay apart", () => {
-    expect(shape("state")).toEqual({
-      groups: [
-        ["chat:runStatus_running", ["running"]],
-        ["common:toDo", ["synara-urgent", "hunt-low", "loose-today"]],
-      ],
-      completed: ["finished"],
+describe("toggleTaskFilter", () => {
+  it("adds and takes back values, keeps the exclude switch, and drops an empty filter", () => {
+    const bug = toggleTaskFilter(NO_TASK_FILTERS, "label", "bug");
+    expect(bug).toEqual({ label: only("bug") });
+    expect(toggleTaskFilter({ label: not("bug") }, "label", "web")).toEqual({
+      label: not("bug", "web"),
     });
-    expect(shape("project").groups).toEqual([
-      ["ai-hunt", ["hunt-low"]],
-      ["synara", ["synara-urgent", "running"]],
-      ["workspace:kanban_noProject", ["loose-today"]],
+    expect(toggleTaskFilter(bug, "label", "bug")).toEqual(NO_TASK_FILTERS);
+  });
+});
+
+describe("groupTaskRows", () => {
+  type Shape = [string, string[] | Shape[]];
+  const shape = (groups: readonly TaskGroup[]): Shape[] =>
+    groups.map((group) => [
+      group.label,
+      group.subgroups ? shape(group.subgroups) : ids(group.rows),
     ]);
-    expect(shape("priority").groups).toEqual([
-      ["common:task_priority_urgent", ["synara-urgent"]],
-      ["common:task_priority_low", ["hunt-low"]],
-      ["common:task_priority_none", ["loose-today", "running"]],
+  const grouped = (groupBy: TaskField | "none", thenBy: TaskField | "none" = "none") =>
+    groupTaskRows(rows, { groupBy, thenBy }, context);
+
+  it("groups by status in working order and keeps done and canceled apart", () => {
+    const { open, closed } = grouped("status");
+    expect(shape(open)).toEqual([
+      ["common:task_status_inReview", ["flaky"]],
+      ["common:inProgress", ["crash"]],
+      ["common:toDo", ["copy", "orphan"]],
+      ["common:task_status_backlog", ["idea"]],
     ]);
-    expect(shape("due").groups).toEqual([
-      ["common:task_dueOverdue", ["synara-urgent"]],
-      ["workspace:today", ["loose-today"]],
-      ["desktop:later", ["hunt-low"]],
-      ["common:noDueDate", ["running"]],
+    expect(closed.map((group) => ids(group.rows))).toEqual([["shipped"], ["dropped"]]);
+  });
+
+  it("lists a to-do under each of its labels, and the ones without a label last", () => {
+    expect(shape(grouped("label").open)).toEqual([
+      ["bug", ["crash", "flaky"]],
+      ["web", ["crash", "copy"]],
+      ["common:task_noLabel", ["idea", "orphan"]],
     ]);
+  });
+
+  it("splits groups by a second field", () => {
+    expect(shape(grouped("project", "label").open)).toEqual([
+      ["ai-hunt", [["web", ["copy"]]]],
+      [
+        "synara",
+        [
+          ["bug", ["crash", "flaky"]],
+          ["web", ["crash"]],
+        ],
+      ],
+      ["workspace:kanban_noProject", [["common:task_noLabel", ["idea", "orphan"]]]],
+    ]);
+  });
+
+  it("is one plain list when grouped by nothing, or by the same field twice one level", () => {
+    expect(shape(grouped("none", "label").open)).toEqual([
+      ["", ["crash", "copy", "idea", "flaky", "orphan"]],
+    ]);
+    expect(grouped("priority", "priority")).toEqual(grouped("priority"));
+  });
+
+  it("shows every open to-do, with unique row keys, in all combinations", () => {
+    const fields = [...TASK_FIELDS.map((field) => field.value), "none" as const];
+    const open = ids(rows.filter((r) => r.todo.completedAt === null)).toSorted();
+    for (const groupBy of fields) {
+      for (const thenBy of fields) {
+        const entries = taskGroupEntries(grouped(groupBy, thenBy).open);
+        expect([...new Set(ids(entries.map((entry) => entry.row)))].toSorted()).toEqual(open);
+        expect(new Set(entries.map((entry) => entry.key)).size).toBe(entries.length);
+      }
+    }
+  });
+});
+
+describe("taskFieldOptions", () => {
+  it("offers every value a to-do has, and only projects and labels in use", () => {
+    for (const { value: field } of TASK_FIELDS) {
+      const offered = taskFieldOptions(rows, field, context).map((option) => option.key);
+      for (const r of rows)
+        expect(offered).toEqual(expect.arrayContaining([...taskFieldKeys(r, field, context)]));
+    }
+    expect(taskFieldOptions([rows[2]!], "project", context).map((option) => option.label)).toEqual([
+      "ai-hunt",
+      "workspace:kanban_noProject",
+    ]);
+    expect(taskFieldOptions([rows[2]!], "label", context).map((option) => option.key)).toEqual([
+      "web",
+      "",
+    ]);
+  });
+});
+
+describe("names", () => {
+  it("has English for every field and fixed value, never a raw key", () => {
+    const english = { now, projectNameById };
+    for (const { value: field, labelKey } of TASK_FIELDS) {
+      const names = [
+        t(labelKey),
+        ...taskFieldOptions([], field, english).map((option) => option.label),
+      ];
+      for (const name of names) expect(name).not.toMatch(/^\w+:\w/);
+    }
   });
 });
 
@@ -151,12 +256,42 @@ describe("bulk edits", () => {
     expect(bulkCompletion([done])).toBe(false);
   });
 
-  it("gives a new task the filtered project, priority and today's date", () => {
+  it("adds and removes one label, skipping to-dos it changes nothing on or that are full", () => {
+    expect(withTaskLabel(["bug"], "web", true)).toEqual(["bug", "web"]);
+    expect(withTaskLabel(["bug", "web"], "bug", false)).toEqual(["web"]);
+    expect(withTaskLabel(["bug"], "bug", true)).toBeNull();
+    expect(withTaskLabel(["bug"], "web", false)).toBeNull();
+    const full = Array.from({ length: 10 }, (_, index) => `label-${index}`);
+    expect(withTaskLabel(full, "one more", true)).toBeNull();
+  });
+});
+
+describe("newTaskDefaultsForFilters", () => {
+  const defaults = (filters: TaskListFilters) => newTaskDefaultsForFilters(filters, now);
+
+  it("starts a new task with what the filters ask for", () => {
     expect(
-      newTaskDefaultsForFilters({ project: synara, priority: "high", due: "today" }, now),
-    ).toEqual({ projectId: synara, priority: "high", dueDate: "2026-10-03" });
+      defaults({
+        status: only("done", "backlog"),
+        label: only("bug", "web"),
+        project: only(synara),
+        priority: only("high"),
+        due: only("today"),
+      }),
+    ).toEqual({
+      status: "backlog",
+      labels: ["bug"],
+      projectId: synara,
+      priority: "high",
+      dueDate: "2026-10-03",
+    });
+  });
+
+  it("sends no status or labels unless a filter asks for them", () => {
+    const plain = { projectId: null, priority: "none", dueDate: null };
+    expect(defaults(NO_TASK_FILTERS)).toEqual(plain);
     expect(
-      newTaskDefaultsForFilters({ project: "none", priority: null, due: "week" }, now),
-    ).toEqual({ projectId: null, priority: "none", dueDate: null });
+      defaults({ status: not("backlog"), label: not("bug"), project: only(""), due: only("week") }),
+    ).toEqual(plain);
   });
 });

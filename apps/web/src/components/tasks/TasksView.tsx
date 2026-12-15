@@ -92,7 +92,12 @@ export default function TasksView() {
           </div>
         </RouteSurfaceHeader>
 
-        <TaskCardSurface selection={selection} now={now} mutations={mutations}>
+        <TaskCardSurface
+          selection={selection}
+          now={now}
+          mutations={mutations}
+          statusAndLabels={listViewOn}
+        >
           <div
             className={cn(
               "mx-auto flex w-full flex-col gap-7 px-6 pt-10 pb-20",
