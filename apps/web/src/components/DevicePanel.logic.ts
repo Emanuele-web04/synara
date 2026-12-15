@@ -145,12 +145,7 @@ export interface DevicePoint {
   readonly y: number;
 }
 
-/**
- * Frames arrive at the device's native pixel resolution while input is injected
- * in device points, so the scale factor is derived from the frame rather than
- * assumed: `object-fit: contain` letterboxes, and a click in a letterbox band
- * has no device coordinate at all.
- */
+/** `object-fit: contain` letterboxes, and a click in a letterbox band has no device coordinate. */
 export function deviceContainRect(geometry: DeviceCanvasGeometry): {
   readonly offsetX: number;
   readonly offsetY: number;
@@ -479,17 +474,6 @@ function usablePointSize(
   return { width, height };
 }
 
-/**
- * Resolves the device's point dimensions, in descending order of authority:
- *
- * 1. `geometry` from the device descriptor. This is the helper's own attachment
- *    geometry — the exact numbers the backend validates input against — so a
- *    coordinate derived from it can never be rejected as out of bounds.
- * 2. The accessibility tree's root frame, for a server that predates the
- *    geometry field or a device attached elsewhere.
- * 3. The scale inferred from the frame width, which only has to pick between
- *    Apple's three scale factors.
- */
 export function resolveDevicePointSize(input: {
   readonly framePixelWidth: number;
   readonly framePixelHeight: number;

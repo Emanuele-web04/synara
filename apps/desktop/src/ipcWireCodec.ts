@@ -1,21 +1,8 @@
-// FILE: ipcWireCodec.ts
-// Purpose: Binary and deduplicated Electron IPC payload helpers shared by preload and main.
-// Layer: Desktop IPC wire codec (sandbox-safe; no Node-only imports)
-// Exports: sliceTightUint8Array, decodeBase64ToTightUint8Array, parsePngDataUrlToBytes,
-//          hashBytesHex, encodeVoiceTranscriptionForIpc, encodeClipboardPngForIpc,
-//          createContextMenuIconWireSender, createContextMenuIconWireCache,
-//          createNotificationIconWireSender, createNotificationIconWireCache,
-//          BrowserPreviewWireResult, DesktopVoiceTranscriptionWireInput
-
 import type { DesktopContextMenuItem, ServerVoiceTranscriptionInput } from "@synara/contracts";
 
 const PNG_DATA_URL_PREFIX = "data:image/png;base64,";
 
-/**
- * Ensures a Uint8Array owns an exact-sized backing ArrayBuffer.
- * Electron IPC uses V8 structured clone, which serializes the entire underlying
- * `view.buffer` — a `.subarray()` of a 64 KiB socket chunk otherwise clones all 64 KiB.
- */
+/** Structured clone serializes the whole backing buffer, so a subarray of a 64 KiB chunk would clone all 64 KiB. */
 export function sliceTightUint8Array(bytes: Uint8Array): Uint8Array {
   if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
     return bytes;
@@ -45,7 +32,6 @@ export function parsePngDataUrlToBytes(dataUrl: string): Uint8Array | null {
   return bytes && bytes.byteLength > 0 ? bytes : null;
 }
 
-/** Deterministic 64-bit FNV-1a hex digest for fast, sandbox-safe binary frame deduplication. */
 export function hashBytesHex(bytes: Uint8Array): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
@@ -59,18 +45,10 @@ export function hashBytesHex(bytes: Uint8Array): string {
   return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}-${bytes.byteLength.toString(16)}`;
 }
 
-// ---------------------------------------------------------------------------
-// Browser capturePreview binary + unchanged-frame wire contract
-// ---------------------------------------------------------------------------
-
 export type BrowserPreviewWireResult =
   | { readonly kind: "unchanged" }
   | { readonly kind: "frame"; readonly hash: string; readonly jpeg: Uint8Array }
   | null;
-
-// ---------------------------------------------------------------------------
-// Voice transcription binary IPC contract
-// ---------------------------------------------------------------------------
 
 export interface DesktopVoiceTranscriptionWireInput extends Omit<
   ServerVoiceTranscriptionInput,
@@ -89,18 +67,10 @@ export function encodeVoiceTranscriptionForIpc(
   return { ...rest, audioBytes };
 }
 
-// ---------------------------------------------------------------------------
-// Clipboard PNG binary IPC helper
-// ---------------------------------------------------------------------------
-
 export function encodeClipboardPngForIpc(dataUrl: string): Uint8Array | string {
   const bytes = parsePngDataUrlToBytes(dataUrl);
   return bytes ?? dataUrl;
 }
-
-// ---------------------------------------------------------------------------
-// Bounded FIFO icon caches (context menus + notifications)
-// ---------------------------------------------------------------------------
 
 function touchBoundedKey(order: Set<string>, key: string, maxEntries: number): void {
   if (order.has(key)) {

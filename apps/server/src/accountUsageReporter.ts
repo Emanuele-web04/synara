@@ -3,26 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { accountStateDirectory } from "./accountAuth";
 import { writeFileStringAtomically } from "./atomicWrite";
-/**
- * accountUsageReporter - event-driven sync of per-minute usage buckets to the
- * account service (`POST /api/v1/usage`).
- *
- * The reporter never counts incrementally: every flush recomputes the buckets
- * for a recent window straight from the local projections and pushes ABSOLUTE
- * values, which the service upserts. Correctness therefore never depends on
- * exactly-once delivery — a retry, an overlap between two flushes, or the same
- * minute growing across pushes all land on the same rows.
- *
- * Fully inert when signed out, and silent best-effort when signed in: a failed
- * push records a backoff timestamp and waits for the next activity; it can
- * never break the server.
- *
- * Bucket derivation deliberately mirrors profileStats.ts (the canonical
- * sibling for token-delta and attribution SQL) and profileStatsArchive.ts,
- * adapted from local-day buckets to fixed UTC minutes.
- *
- * @module accountUsageReporter
- */
+/** Each flush pushes absolute recomputed values that the service upserts, so retries and overlapping flushes never double count. */
 import { Effect } from "effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 

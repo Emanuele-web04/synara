@@ -53,11 +53,6 @@ const TODO_FIELD_PROPERTIES = {
   priority: { type: "string", enum: TodoPriority.literals },
 } as const;
 
-/**
- * The to-do id a create request maps to. Derived from the caller's thread and its
- * requestId, so a retried call lands on the to-do the first one stored instead of
- * adding a second.
- */
 function todoIdForRequest(callerThreadId: string, requestId: string): TodoId {
   const digest = createHash("sha256").update(`${callerThreadId}\n${requestId}`).digest("hex");
   return TodoId.makeUnsafe(`todo:${digest.slice(0, 32)}`);

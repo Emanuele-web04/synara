@@ -1,23 +1,4 @@
-/**
- * Device identity: the client half of the host-auth handshake.
- *
- * A device proves who it is with a keypair that never leaves the platform
- * keystore. Every proof this module mints — registration, DPoP, mint request —
- * is signed by that key, so the shapes have to match the verifiers in
- * `apps/api` and (Slice C) the host byte for byte. The claim schemas and `typ`
- * strings live in `@synara/contracts`; nothing here redefines them.
- *
- * Environment-agnostic on purpose: the browser, the Electron renderer, the
- * desktop main process and Node tests all run this same code, so it touches
- * only `globalThis.crypto` (WebCrypto) and `jose`. No `node:crypto`.
- *
- * ES256 (ECDSA P-256) rather than Ed25519, because neither the Secure Enclave
- * nor WebCrypto can do Ed25519. Slice A's device registry accepts either, and
- * the signing algorithm here is derived from the JWK so an EdDSA device key
- * from some future platform keystore still works.
- *
- * @module deviceKey
- */
+/** Claim shapes must match the verifiers in `apps/api` and the host byte for byte. */
 
 import {
   DEVICE_REGISTER_JWT_TYP,

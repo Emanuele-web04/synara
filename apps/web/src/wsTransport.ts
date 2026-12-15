@@ -1185,13 +1185,8 @@ export class WsTransport {
   private shellSubscribed = false;
   // An explicit subscribeShell needs a restart once the snapshot was delivered; before that the pending snapshot satisfies it.
   private shellSnapshotDelivered = false;
-  // Last shell sequence delivered to the app on this server generation; used
-  // for cursor-resumed shell reconnects (`WS_SHELL_RESUME_CAPABILITY`).
   private lastShellSequence: number | null = null;
-  // Whether the active `server.config` stream requested initial settings inline.
   private serverConfigIncludesInitialSettings = false;
-  // Latest provider statuses delivered over `server.config` so late subscribers
-  // still receive an immediate replay even after `configUpdated` clears the config snapshot.
   private latestProviderStatuses: ServerProviderStatusesUpdatedPayload | null = null;
   private shellPrefetch: {
     items: OrchestrationShellStreamItem[];
@@ -2624,8 +2619,6 @@ export class WsTransport {
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.serverProviderStatusesUpdated) {
-          // `server.config` already streams initial `config.providers` and live
-          // `providerStatuses` updates; skip opening a duplicate RPC stream when it is active.
           if (this.listeners.has(WS_CHANNELS.serverConfigUpdated)) {
             if (this.latestProviderStatuses) {
               this.emit(WS_CHANNELS.serverProviderStatusesUpdated, this.latestProviderStatuses);
@@ -2641,8 +2634,6 @@ export class WsTransport {
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.serverSettingsUpdated) {
-          // When `server.config` is active on a server supporting `includeInitialSettings`,
-          // initial and live settings ride on that single stream with zero duplication.
           const supportsCompact =
             this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
           if (this.listeners.has(WS_CHANNELS.serverConfigUpdated) && supportsCompact) {
@@ -2844,9 +2835,7 @@ export class WsTransport {
       this.lastShellSequence = null;
     }
     if (forceRestart) {
-      // An explicit resubscribe restarts the shell stream so a fresh fence
-      // (cursor-resumed replay on the same server, or snapshot after reset)
-      // lands for the caller's current subscription generation.
+      // Restart the shell stream so a fresh fence lands for the caller's current subscription generation.
       const sessionVersion = this.sessionVersion;
       await this.stopStream("orchestration.shell", { resetCapacityRetry: false });
       if (this.disposed || this.sessionVersion !== sessionVersion || !this.shellSubscribed) {
@@ -3323,8 +3312,6 @@ export class WsTransport {
                       : this.streamResnapshotRetries;
               retries.set(key, admissionRetry.attempt);
               if (admissionRetry.kind === "resnapshot") {
-                // A failed projection read or an oversized gap needs a fresh
-                // snapshot. Reset only the cursor for the affected stream.
                 if (key === "orchestration.shell") this.lastShellSequence = null;
                 const threadId = threadIdFromStreamKey(key);
                 if (threadId !== null) {
@@ -3444,8 +3431,7 @@ export class WsTransport {
               key === "orchestration.shell" &&
               getStreamFailureCode(exit.cause) === ORCHESTRATION_STREAM_OVERFLOW_CODE
             ) {
-              // Retry updates resets the router's shell sequence. A replay
-              // cannot initialize that empty state, so request a snapshot.
+              // Retry updates resets the router's shell sequence, and a replay cannot initialize that empty state.
               this.lastShellSequence = null;
               this.emitShellStreamFailure({ code: ORCHESTRATION_STREAM_OVERFLOW_CODE, error });
             }

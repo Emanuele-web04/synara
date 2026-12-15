@@ -2089,9 +2089,7 @@ export const checkAntigravityProviderStatus = (
     const probeEnv = withAntigravityFileTokenStore({
       ...prepared.env,
       NO_BROWSER: "true",
-      // Health probes are read-only. Prevent Antigravity from starting its
-      // detached updater, which can flash a console on Windows when Synara
-      // refreshes provider status (#1029).
+      // Stops Antigravity's detached updater, which can flash a console on Windows when provider status refreshes (#1029).
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     });
     const versionProbe = yield* probeProviderCliVersion(

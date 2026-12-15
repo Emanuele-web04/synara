@@ -2,9 +2,7 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Keys that must never be copied from untrusted persisted input: assigning
-// `__proto__` (and friends) via bracket notation can mutate the object
-// prototype instead of creating a data key (prototype pollution).
+// Assigning `__proto__` via bracket notation can mutate the object prototype (prototype pollution).
 const UNSAFE_RECORD_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 export function sanitizeStringKeyedRecord<T>(

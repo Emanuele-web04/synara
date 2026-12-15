@@ -253,8 +253,6 @@ export function sanitizeNestedCodexGeneratedImagePayloads(input: {
     return annotated;
   }
 
-  // Collect any nested replacements first, then build the result with a single
-  // Object.assign to avoid the O(n^2) spread-in-loop pattern oxlint flags.
   const overrides: Record<string, unknown> = {};
   let hasOverrides = false;
   for (const key of NESTED_PAYLOAD_KEYS) {

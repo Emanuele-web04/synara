@@ -59,7 +59,6 @@ export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paire
 export const WS_SHELL_RESUME_CAPABILITY = "orchestration.shell-resume";
 export const WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY =
   "orchestration.thread-progressive-snapshot";
-/** Shell and thread subscriptions accept `compact: true` for lossless compact wire encoding and sparse deltas. */
 export const WS_COMPACT_WIRE_CAPABILITY = "orchestration.compact-wire-v1";
 
 // Kept apart from the advertised server list so a newer client can still negotiate with an older server during rollout.

@@ -34,13 +34,6 @@ function getScrollContainer(listRef: ScrollableListRef): HTMLElement | null {
   return node instanceof HTMLElement ? node : null;
 }
 
-/**
- * scrollTop that puts the anchored message's top edge one top-inset below the
- * viewport top, clamped to the currently reachable range. Derived from the
- * anchor's own box so it is exact regardless of the virtualized list's estimated
- * positions, and re-read every frame so the slide tracks the coordinate as the
- * native end-space reserve makes more of it reachable.
- */
 function anchoredScrollTargetPx(
   container: HTMLElement,
   anchorElement: HTMLElement | null,

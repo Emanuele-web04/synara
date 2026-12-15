@@ -563,15 +563,7 @@ export function gitPullRequestSnapshotQueryOptions(input: {
   });
 }
 
-/**
- * Line counts for the selected scope, resolved server-side.
- *
- * Separate from `gitWorkingTreeDiffQueryOptions` on purpose: the badge surfaces poll these
- * numbers every few seconds while a turn is live, and the patch they used to be derived from
- * grows with the working tree — on a 10k-line diff that meant refetching megabytes of text and
- * reparsing it on the renderer's main thread just to show `+N/-M`. The response here is three
- * integers regardless of diff size. Fetch the patch itself only when showing the diff.
- */
+/** Polled every few seconds during a turn: deriving this from the patch would refetch and reparse megabytes on large diffs. */
 export function gitWorkingTreeDiffStatsQueryOptions(input: {
   cwd: string | null;
   scope?: GitReadWorkingTreeDiffInput["scope"];

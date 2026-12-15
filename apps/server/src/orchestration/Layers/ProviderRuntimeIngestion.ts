@@ -4300,11 +4300,7 @@ const make = Effect.gen(function* () {
           );
         }),
       );
-      // A previous startup reconciliation can leave a durable turn terminal
-      // while the runtime replay ledger still calls it open. Replaying that
-      // stale row can reuse a command id with a payload derived from the newer
-      // terminal projection, so remove settled rows before rebuilding
-      // process-local state.
+      // Replaying a stale row can reuse a command id with a different payload, so remove settled rows first.
       yield* runtimeEvents.pruneSettledOpenTurns;
       yield* rebuildAcceptedOpenTurnState;
       yield* drainRuntimeJournal;

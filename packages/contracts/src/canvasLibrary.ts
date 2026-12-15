@@ -161,7 +161,6 @@ export const CanvasAssetData = Schema.Struct({
   data: AssetData,
 });
 export type CanvasAssetData = typeof CanvasAssetData.Type;
-/** A clipboard can only refer to the exact bytes originally copied from this work. */
 export const CanvasClipboardAssetSource = Schema.Struct({
   workId: CanvasId,
   assets: Schema.Array(Schema.Struct({ id: CanvasId, sha256: AssetSha256 })).check(

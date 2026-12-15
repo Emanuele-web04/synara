@@ -123,16 +123,7 @@ const logicalDatabaseSizeBytes = Effect.gen(function* () {
   return Number.isFinite(logicalBytes) && logicalBytes >= 0 ? logicalBytes : null;
 });
 
-/**
- * Estimates the largest useful SQLite snapshot before applying a safety
- * factor. `page_count * page_size` describes the connection's logical database
- * and therefore includes committed pages that are still only in the WAL.
- *
- * If the PRAGMAs are unavailable, the main file plus the physical WAL is a
- * conservative fallback. Failure to inspect either source is deliberately
- * represented as `null`; an indeterminate estimate must not block a legitimate
- * upgrade.
- */
+/** `page_count * page_size` includes committed pages that are still only in the WAL. */
 export const estimateMigrationBackupRequiredBytes = (dbPath: string) =>
   Effect.gen(function* () {
     const logicalBytes = yield* logicalDatabaseSizeBytes.pipe(

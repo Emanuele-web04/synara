@@ -350,9 +350,6 @@ function toRuntimePayloadFromSession(
     model: session.model ?? null,
     providerInstanceId: session.providerInstanceId ?? extra?.providerInstanceId ?? session.provider,
     activeTurnId: nonEmptyTrimmed(session.activeTurnId) ?? null,
-    // `thread.session.set` types both as trimmed-non-empty-or-null, so a blank
-    // provider string has to become an explicit "absent" rather than reaching
-    // the schema as "".
     lastError: nonEmptyTrimmed(session.lastError) ?? null,
     ...(extra?.modelSelection !== undefined ? { modelSelection: extra.modelSelection } : {}),
     ...(persistedProviderOptions !== undefined

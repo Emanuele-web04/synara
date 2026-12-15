@@ -283,13 +283,7 @@ async function main(): Promise<void> {
   info(`${xcodeVersion.replace("\n", " / ")} (${developerDir})`);
 
   step("Compiling the helper");
-  // Cached by Xcode version: private API surface moves with the toolchain, so a
-  // binary built against one Xcode must not be reused after an upgrade. The key
-  // comes from @synara/shared so this build lands in the same directory the
-  // server reads; deriving it here separately meant a passing smoke run
-  // populated a directory the server never looked in. Because the key is
-  // derived from the *overridden* toolchain, sweeping Xcodes fills one cache
-  // directory per toolchain instead of overwriting a single one.
+  // Keyed by Xcode version because private API surface moves with the toolchain; must match the directory the server reads.
   const cacheDir = join(homedir(), ...DEVICE_HELPER_CACHE_SEGMENTS, cacheKey);
   mkdirSync(cacheDir, { recursive: true });
   const buildStarted = Date.now();

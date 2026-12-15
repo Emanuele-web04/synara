@@ -208,8 +208,6 @@ describe("providerMaintenance", () => {
       );
 
       assert.deepStrictEqual(probed, [join("/first", "codex"), join("/second", "codex")]);
-      // Resolution stops at the hit, so /third is never touched, and the detected directory is
-      // the PATH entry rather than anything derived from the command name.
       assert.strictEqual(capabilities.update, null);
     });
 

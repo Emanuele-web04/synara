@@ -457,9 +457,6 @@ export const AppSettingsSchema = Schema.Struct({
   ),
   railItemOrder: RailOrderableItemIdList.pipe(withDefaults(() => [...RAIL_ORDERABLE_ITEM_IDS])),
   hiddenRailItems: RailOrderableItemIdList.pipe(withDefaults(() => [...DEFAULT_HIDDEN_RAIL_ITEMS])),
-  // Whether the per-run threads standalone automations create appear in the sidebar
-  // (and the surfaces derived from it: Kanban, Activity, project picker). Runs stay
-  // listed on the automation's page and findable via search either way.
   showAutomationRunThreads: Schema.Boolean.pipe(withDefaults(() => true)),
   nestAgentCreatedThreads: Schema.Boolean.pipe(withDefaults(() => false)),
   environmentPanelDefaultOpen: Schema.Boolean.pipe(withDefaults(() => false)),

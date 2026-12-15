@@ -33,11 +33,6 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
   // An unanswered read is not "signed out": treating it so would let an edit land locally and be shadowed later.
   const canEdit = account.signedOut || (me !== null && account.profileSyncEnabled);
   const name = savedProfile?.displayName ?? me?.name ?? localName;
-  // Placeholder-avatar initials from the RESOLVED name — the account display
-  // name may differ from the machine-local default, and initials derived from
-  // the home-dir identity would not match it. deriveInitials is the canonical
-  // algorithm (shared with the server and the public page), so the local-only
-  // case yields the same glyphs as stats.identity.initials.
   const initials = deriveInitials(name);
   const handle = savedProfile ? `@${savedProfile.handle}` : localHandle;
   const avatarColor = savedProfile?.avatarColor ?? localColor;

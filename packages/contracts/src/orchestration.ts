@@ -3101,8 +3101,6 @@ export type OrchestrationPrepareQuitResumeResult = typeof OrchestrationPrepareQu
 export const OrchestrationSubscribeShellInput = Schema.Struct({
   afterSequence: Schema.optional(NonNegativeInt),
   batchReplay: Schema.optional(Schema.Boolean),
-  // Opt-in compact wire encoding (`WS_COMPACT_WIRE_CAPABILITY`): strips default
-  // fields, shortens repeated keys, and sends sparse diffs on live updates.
   compact: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
@@ -3115,9 +3113,6 @@ export const OrchestrationSubscribeThreadInput = Schema.Struct({
   afterSequence: Schema.optional(NonNegativeInt),
   batchReplay: Schema.optional(Schema.Boolean),
   progressiveSnapshot: Schema.optional(Schema.Boolean),
-  // Opt-in compact wire encoding (`WS_COMPACT_WIRE_CAPABILITY`): deduplicates
-  // message text/textSegments, compacts event envelopes, and delta-encodes
-  // cumulative reasoning previews and repeated tool inputs.
   compact: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeThreadInput = typeof OrchestrationSubscribeThreadInput.Type;

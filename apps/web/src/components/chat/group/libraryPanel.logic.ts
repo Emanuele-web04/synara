@@ -19,8 +19,6 @@ export interface LibraryRow {
   readonly depth: number;
 }
 
-// Buckets are derived from the shared file-icon table so the Type filter stays
-// consistent with the icons rows already render.
 const DOCUMENT_ICON_NAMES = new Set([
   "file-pdf",
   "page-text",

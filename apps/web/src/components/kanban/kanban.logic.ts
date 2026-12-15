@@ -194,12 +194,6 @@ function toSortableTimestamp(iso: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-/**
- * Status is purely derived from runtime state — kanban columns never override it.
- * Mirrors the sidebar status pill: approvals/input/live work and active sessions
- * count as In Progress; a thread that never ran a turn is a Draft; settled
- * threads land in Done.
- */
 export function deriveKanbanColumn(thread: SidebarThreadSummary): KanbanClassicColumnKey {
   const hasActionablePendingRequests =
     (thread.hasPendingApprovals || thread.hasPendingUserInput) &&

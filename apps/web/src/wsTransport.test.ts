@@ -1650,7 +1650,6 @@ describe("WsTransport", () => {
         if (exhausted) {
           expect(failure).toHaveBeenCalledOnce();
           expect(subscribe).not.toHaveBeenCalled();
-          // Retry updates resets the router's snapshot sequence before resubscribing.
           await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
         }
         expect(subscribe).toHaveBeenCalledExactlyOnceWith(

@@ -239,11 +239,7 @@ interface CollectedFrames {
   readonly keyframes: number;
 }
 
-/**
- * Open the frame socket and count frames while `drive` forces screen damage.
- * Capture is damage-driven, so an idle SpringBoard emits nothing after the
- * initial codec config and IDR; the taps are what make this deterministic.
- */
+/** Capture is damage-driven: an idle SpringBoard emits nothing after the first IDR, so the taps make this deterministic. */
 async function collectFrames(
   udid: string,
   drive: () => Promise<void>,

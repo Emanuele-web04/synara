@@ -3,9 +3,6 @@ import { useTranslation } from "~/i18n";
 import type { ThemeMode, ThemeVariant } from "~/hooks/useTheme";
 import { useRadioGroupKeyboardNav } from "~/hooks/useRadioGroupKeyboardNav";
 
-// The mockups always show a fixed grayscale rendering of each appearance — they must
-// look "light" and "dark" regardless of the app's current theme or chrome overrides,
-// so these are deliberately hard-coded rather than derived from CSS variables.
 const MOCKUP_COLORS: Record<
   ThemeVariant,
   {

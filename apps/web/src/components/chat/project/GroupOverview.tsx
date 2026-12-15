@@ -1,10 +1,3 @@
-// Section bodies for the Group panel — Threads grouped by live state,
-// Pull requests opened by group threads, and group-scoped Automations.
-// The panel hoists the derivation (thread rows, PR rows, automation
-// scoping) so each row's count and its expanded body read the same data.
-// Why: Claude Code's Projects Overview lists every thread by live state; this is
-// Synara's version, derived from the same helpers the sidebar uses.
-
 import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ThreadId } from "@synara/contracts";
 import type { MouseEvent as ReactMouseEvent } from "react";

@@ -3061,13 +3061,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     </div>
   );
 
-  // LegendList re-runs `renderItem` for a cached row only when that row's data or
-  // `extraData` changes. `renderRowContent` is memoized (by React Compiler) on every
-  // value a row reads, so carrying it here re-renders cached rows whenever any of
-  // those values changes, while a streamed flush that only replaces one row object
-  // re-renders just that row. Values derived from `rows`/`timelineEntries` that rows
-  // read are therefore kept identity-stable (see subagentDeliveredMessageIds and the
-  // inline visual maps): a fresh identity there re-renders the whole transcript.
+  // LegendList re-renders a cached row only when its data or `extraData` changes, so every value a row reads must be carried here.
   const timelineExtraData = useMemo(
     () => ({
       renderRowContent,

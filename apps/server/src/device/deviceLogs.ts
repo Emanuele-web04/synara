@@ -45,13 +45,7 @@ export function tailLines(
   };
 }
 
-/**
- * Crash reports for `executable` written since `sinceMs`, newest first.
- *
- * A macOS process with the same executable name writes to the same directory,
- * so a report whose process path names another simulator (or no simulator)
- * is skipped.
- */
+/** A macOS process with the same executable name writes to this directory too, so skip reports whose path names another simulator. */
 export async function readCrashReports(input: {
   readonly directory: string;
   readonly executable: string;

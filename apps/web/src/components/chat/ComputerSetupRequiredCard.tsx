@@ -32,10 +32,6 @@ export function ComputerSetupRequiredCard({
   readonly missing?: readonly ComputerPermission[];
   readonly buildSignature?: ComputerBuildSignature;
   readonly bundleId?: string;
-  // Live setup state, derived from the desktop's current availability rather
-  // than remembered from a button press: once the grants land — including when
-  // the user simply allows the dialog macOS already showed — the card flips to a
-  // confirmation instead of offering a button that would do nothing.
   readonly computerControlReady?: boolean;
   readonly status?: ComputerStatusResult;
   readonly statusError?: string;

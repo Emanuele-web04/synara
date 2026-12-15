@@ -72,11 +72,7 @@ export const ProductAnalyticsReason = Schema.Literals([
   "other",
 ]);
 export type ProductAnalyticsReason = typeof ProductAnalyticsReason.Type;
-/**
- * Why a turn failed or was interrupted by an error. A fixed category derived from the
- * provider's error code, never error text. `edge_blocked` is the provider's network edge
- * (e.g. Cloudflare) refusing a request, distinct from a real `auth` failure.
- */
+/** `edge_blocked` is the provider's network edge (e.g. Cloudflare) refusing a request, distinct from a real `auth` failure. */
 export const PRODUCT_TURN_FAILURES = [
   "edge_blocked",
   "auth",

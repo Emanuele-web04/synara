@@ -259,21 +259,7 @@ export const hostSecretVersions = pgTable(
   ],
 ).enableRLS();
 
-/**
- * A wrapped Sync Key in flight between two of ONE user's devices during
- * pairing (ADR 0004). The service relays it and cannot open it — the wrap is
- * under a key derived from an ECDH shared secret whose private halves never
- * leave the devices.
- *
- * Keyed by recipient device: a device has at most one wrap waiting, and a
- * second upload replaces it rather than queueing, so a stalled pairing cannot
- * accumulate rows and a retry always delivers the newest attempt.
- *
- * Single delivery: the recipient's fetch DELETEs the row in the same
- * statement. `owner_user_id` is stored so the delivery check never needs the
- * `devices` row, and no foreign key exists for the reason the other tables
- * here have none — deletion order must not destroy data mid-pairing.
- */
+/** The service relays this wrap and cannot open it: its key comes from an ECDH secret that never leaves the devices (ADR 0004). */
 export const syncKeyWraps = pgTable(
   "sync_key_wraps",
   {

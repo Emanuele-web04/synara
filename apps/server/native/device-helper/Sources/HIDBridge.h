@@ -1,16 +1,4 @@
-// HID event injection into a booted simulator.
-//
-// Two transports behind one interface, chosen by CoreSimulator version:
-//
-// - Xcode 27 (CoreSimulator 1155.4) and later: XPC dictionaries to the guest's
-//   `dtuhidd` daemon (DTUHIDTransport). The guest drops legacy Indigo input
-//   there while the host-side send still succeeds, so there is no fallback.
-// - Earlier toolchains: Indigo messages built by SimulatorKit's
-//   `IndigoHIDMessageFor*` C functions and delivered through
-//   `SimDeviceLegacyHIDClient`. The struct layout and the two-payload touch
-//   message are ported from facebook/idb's FBSimulatorIndigoHID.
-//
-// Objective-C because it does raw struct surgery on private message buffers.
+// Xcode 27+ guests drop legacy Indigo input while the host-side send still succeeds, so there is no fallback between transports.
 
 #import <Foundation/Foundation.h>
 

@@ -185,14 +185,6 @@ export function resolveGroupCoordinatorStatus(input: {
   return "idle";
 }
 
-/**
- * Live-state bucket for one group thread, derived from the same inputs the
- * sidebar uses (pending request flags, session status, latest turn) plus the
- * group's task and PR data. Thread archive wins over stale flags. A live request
- * takes precedence over a historical task outcome; an open non-draft PR only counts as "review" once the
- * thread is not still producing work, and a merged/closed PR resolves the
- * thread. A "starting" session counts the same as "connecting".
- */
 export function resolveGroupThreadState(input: {
   readonly thread: GroupThreadStateThread;
   readonly task: {

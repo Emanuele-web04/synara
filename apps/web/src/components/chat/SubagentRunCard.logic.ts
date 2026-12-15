@@ -502,9 +502,6 @@ function directRowPhase(input: {
   if (rawKind === "queued") {
     return "starting";
   }
-  // Codex children report no end of their own: once the launching turn is
-  // over with nothing else known, the launch call having completed is all
-  // there is to go on.
   return launchTurnLive ? null : "done";
 }
 

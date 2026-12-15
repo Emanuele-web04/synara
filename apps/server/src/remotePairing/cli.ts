@@ -183,11 +183,7 @@ function terminalQr(link: string): string {
     .join("\n");
 }
 
-/**
- * The device picks its own label when it redeems the code, so strip control
- * characters before it reaches the owner's terminal: escape sequences could
- * fake output, erase the approval prompt, or set the clipboard.
- */
+/** The device picks its own label, so strip control characters: escape sequences could fake output or erase the approval prompt. */
 export function terminalSafeLabel(label: string): string {
   // oxlint-disable-next-line no-control-regex
   const visible = label.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").trim();

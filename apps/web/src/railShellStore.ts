@@ -39,8 +39,6 @@ function readPersisted(): PersistedRailShellState {
     ) as Partial<PersistedRailShellState> | null;
     const panelView = isRailPanelItemId(parsed?.panelView) ? parsed.panelView : "home";
     return {
-      // The active item is re-derived from the route on mount (reconcile), so only a
-      // valid panel item is worth restoring here.
       activeItem: panelView,
       panelView,
       spacesProjectId:

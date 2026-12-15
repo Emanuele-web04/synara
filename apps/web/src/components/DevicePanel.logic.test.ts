@@ -303,8 +303,6 @@ describe("coordinate mapping", () => {
 
 describe("device point size", () => {
   it("prefers the contract geometry over everything else", () => {
-    // The helper's own attachment geometry is what the backend validates input
-    // against, so a coordinate derived from it can never be rejected.
     expect(
       resolveDevicePointSize({
         framePixelWidth: 1206,

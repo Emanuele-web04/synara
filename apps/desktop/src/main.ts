@@ -2467,7 +2467,6 @@ function showDesktopNotification(input: {
   suppressWhenForeground?: boolean;
   threadId?: string;
   iconDataUrl?: string;
-  /** Pre-decoded sender picture (from binary/cached IPC), in place of the app icon. */
   iconImage?: Electron.NativeImage;
 }): boolean {
   const title = typeof input.title === "string" ? input.title.trim() : "";
@@ -6065,9 +6064,6 @@ function getTitleBarOptions(): BrowserWindowConstructorOptions {
   if (process.platform === "darwin") {
     return {
       titleBarStyle: "hiddenInset",
-      // Derived from the shared chat-surface header geometry (@synara/shared/desktopChrome)
-      // so the native lights and the renderer's leading toggle/arrow controls always share
-      // the same vertical center. Tune the height/radius there, never the raw px here.
       trafficLightPosition: getMacTrafficLightPosition(),
     };
   }

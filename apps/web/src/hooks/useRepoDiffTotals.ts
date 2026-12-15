@@ -21,10 +21,6 @@ export function useRepoDiffTotals({
 }): RepoDiffTotals {
   const refetchInterval = refetchIntervalProp ?? false;
   const { scope: repoDiffScope, compareRef: repoDiffCompareRef } = useRepoDiffScope(gitCwd);
-  // Counts only. These poll every few seconds during a live turn, and the patch they used to
-  // be derived from grows with the working tree, so fetching it here made a large diff cost
-  // megabytes of transfer plus a main-thread reparse per poll. The server counts the same
-  // patch it would have sent, so the displayed numbers are unchanged.
   const { data: totals } = useQuery(
     gitWorkingTreeDiffStatsQueryOptions({
       cwd: gitCwd,

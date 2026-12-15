@@ -25,15 +25,7 @@ export function toAccountWsRpcError(rawCause: unknown, fallbackMessage: string):
   });
 }
 
-/**
- * The mapping for RPCs whose *request* carried a credential (the emailed OTP
- * code). Same classification as {@link toAccountWsRpcError}, but nothing
- * derived from the request may ride along: no `cause` is ever attached (a
- * fetch error can quote the request body, and anything attached here is
- * serialized to the client and may be logged on the way), and an unrecognized
- * failure is reduced to the fallback message rather than its own — the
- * account service has already worded every failure that is safe to show.
- */
+/** The request carried a credential: never attach the cause or request-derived text, since a fetch error can quote the request body. */
 export function toSensitiveWsRpcError(rawCause: unknown, fallbackMessage: string): WsRpcError {
   const cause = unwrapTryPromiseError(rawCause);
   if (Schema.is(WsRpcError)(cause)) {

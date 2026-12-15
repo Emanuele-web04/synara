@@ -39,8 +39,6 @@ const PR_LOOKUP_ALL_STATES_LIMIT = 20;
 type StripProgressContext<T> = T extends any ? Omit<T, "actionId" | "cwd" | "action"> : never;
 type GitActionProgressPayload = StripProgressContext<GitActionProgressEvent>;
 
-// GitManager's working PR shape: a GitHubPullRequestSummary whose state/updatedAt are
-// always resolved. Derived from the service summary so the shapes cannot drift field by field.
 interface PullRequestInfo extends Omit<GitHubPullRequestSummary, "state" | "updatedAt"> {
   readonly state: NonNullable<GitHubPullRequestSummary["state"]>;
   readonly updatedAt: string | null;

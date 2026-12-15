@@ -98,7 +98,6 @@ export function settingsChangedBeyondNewThreadDefaults<
   return !Equal.equals(previousRest, nextRest);
 }
 
-/** Server-owned launch options derived from the persisted non-secret settings snapshot. */
 export function providerStartOptionsFromServerSettings(
   settings: ServerSettings,
 ): ProviderStartOptions {

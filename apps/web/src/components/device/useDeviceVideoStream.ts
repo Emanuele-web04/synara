@@ -26,12 +26,7 @@ function hexByte(value: number): string {
   return value.toString(16).padStart(2, "0");
 }
 
-/**
- * The avc1 codec string is derived from the SPS the server sends in its
- * codec-config frame: profile_idc / constraint flags / level_idc are bytes 1-3
- * of the parameter set. Hardcoding a codec string would break the moment the
- * helper picks a different profile for a larger screen.
- */
+/** Read from the SPS because the helper may pick a different profile for a larger screen. */
 function avcCodecStringFromConfig(payload: Uint8Array): string | null {
   for (let offset = 0; offset + 4 < payload.byteLength; offset += 1) {
     const isLongStart =

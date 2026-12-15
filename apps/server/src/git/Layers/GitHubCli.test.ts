@@ -1132,8 +1132,6 @@ layer("GitHubCliLive", (it) => {
         detail.commits.map((commit) => commit.messageHeadline),
         ["", ""],
       );
-      // Avatars are derived from real user logins only: "platform" is a Team (slug), and a
-      // slug-derived URL could show an unrelated user who happens to share the name.
       assert.deepStrictEqual(detail.reviewers, [
         {
           login: "platform",

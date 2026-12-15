@@ -67,10 +67,7 @@ export function makeAccountRpcHandlers({ accountSession, openBrowser }: AccountR
         () => Effect.tryPromise(() => accountSession.sendOtp(input)),
         "Could not send the code. Try again in a minute.",
       ),
-    // The payload carries the emailed code — a credential — so it goes
-    // through the sensitive mapping rather than the ordinary one: the
-    // failure is reduced to a message and the cause is dropped, so no
-    // object graph derived from the request can reach the wire or a log.
+    // The payload carries a credential, so the cause is dropped and nothing from the request reaches the wire or a log.
     [WS_METHODS.accountAuthenticateOtp]: (
       input: Parameters<AccountSession["authenticateOtp"]>[0],
     ) =>

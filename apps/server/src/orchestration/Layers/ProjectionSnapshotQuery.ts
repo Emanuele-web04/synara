@@ -845,9 +845,7 @@ function backgroundTaskActivityLifecycleRank(kind: string): number {
   return kind === "task.completed" ? 2 : 1;
 }
 
-// The web client's activity order (compareActivitiesByOrder in
-// apps/web/src/workLog.ts) restricted to these kinds: sequence-less rows first,
-// then sequence, created_at, lifecycle rank (an end after a patch) and id.
+// Must match compareActivitiesByOrder in apps/web/src/workLog.ts.
 function compareBackgroundTaskActivityRows(
   left: BackgroundTaskActivityDbRow,
   right: BackgroundTaskActivityDbRow,

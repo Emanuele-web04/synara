@@ -58,11 +58,6 @@ const WORKSPACE_ROOT_PREPARE_RETRY_SCHEDULE = Schedule.exponential("100 millis")
 );
 
 export function makeDispatchCommandNormalizer<E>(options: DispatchCommandNormalizerOptions<E>) {
-  // Group folders are derived from the title alone, so same-slug titles (or
-  // titles that collapse to the same slug) must not share one folder. Reserve
-  // the first free slug against both the live group read-model rows (excluding
-  // the command's own project on meta.update) and the directories already on
-  // disk under groupsWorkspaceRoot.
   const resolveGroupWorkspaceRoot = (input: {
     readonly kind: string | undefined;
     readonly title: string | undefined;

@@ -1,23 +1,4 @@
-/**
- * Shared high-performance SQLite execution and transaction engine for Node
- * (`node:sqlite`) and Bun (`bun:sqlite`).
- *
- * Design principles:
- * - Both `node:sqlite` and `bun:sqlite` execute synchronously in a single JS
- *   turn. Checking transaction state, executing a statement, catching errors,
- *   and recording an automatic SQLite rollback therefore happen atomically
- *   without per-statement latches, `Effect.suspend`, or `Effect.onExit`.
- * - Normal successful DML/SELECT statements incur zero C++ `isTransaction`
- *   checks; transaction liveness is probed only on the error path or after
- *   statements that can end a transaction without throwing (e.g. `ROLLBACK`,
- *   `COMMIT`, `END`, `PRAGMA`, or unrecognised SQL prefixes).
- * - Transaction control statements (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`,
- *   `ROLLBACK TO SAVEPOINT`) are prepared once per connection and reused.
- * - Simple tagged-template queries cache their compiled SQL and prepared
- *   statement handle per `TemplateStringsArray` call site, avoid parameter
- *   array allocations for 0–3 bind arguments, and evaluate in a single Effect
- *   fiber step when no custom `Tracer` or `CurrentTransformer` is active.
- */
+/** node:sqlite and bun:sqlite run synchronously in one JS turn, so state check, statement and error handling are atomic. */
 import { Clock } from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -51,9 +32,6 @@ const EMPTY_DML_SUCCESS: Effect.Effect<ReadonlyArray<never>, never> = Effect.suc
 const SCHEMA_STABLE_SQL =
   /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE|PRAGMA|BEGIN|COMMIT|END|SAVEPOINT|RELEASE)\b/i;
 
-// Statements that can never end a `BEGIN`-opened SQLite transaction on success.
-// Any other statement (COMMIT, END, ROLLBACK, PRAGMA, comments, unknown) checks
-// `isTransactionActive(true)` after succeeding inside a transaction.
 const SAFE_NON_TX_ENDING_SQL =
   /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE|SAVEPOINT|RELEASE)\b/i;
 

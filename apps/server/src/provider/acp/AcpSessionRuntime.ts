@@ -1766,8 +1766,6 @@ const makeAcpSessionRuntime = (
             }
             sessionUpdatesEnqueued -= pending + queued;
 
-            // Reset bounded state derived from the discarded session so it cannot leak
-            // into the final authenticated session.
             yield* Ref.set(availableCommandsRef, []);
             yield* Ref.set(configOptionsRef, sessionConfigOptionsFromSetup(undefined));
             yield* Ref.set(modeStateRef, undefined);

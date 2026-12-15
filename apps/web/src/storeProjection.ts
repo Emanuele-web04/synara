@@ -169,18 +169,6 @@ interface NormalizedSlice<TId extends string, TValue> {
   readonly byId: Record<TId, TValue>;
 }
 
-/**
- * Builds the `{ ids, byId }` pair for one thread-scoped detail slice, reusing the previous
- * containers by reference whenever they are still correct.
- *
- * Two things matter for the streaming hot path (a delta rewrites one of up to 2k messages):
- * - `ids` only changes when the order or membership changes, so it is reused by reference. That
- *   keeps the outer `...ByThreadId` record from being re-spread and keeps `collectByIds`' cache
- *   and every selector comparing slice identity from invalidating.
- * - `byId` is rebuilt in one keyed pass rather than copied from the previous record. Copying a
- *   ~2k-key dictionary object (`{ ...previous }`) measures ~5x slower in V8 than building a fresh
- *   object with the same keys, and ~4x slower than this loop.
- */
 function buildNormalizedSlice<TId extends string, TValue>(
   items: readonly TValue[],
   getId: (item: TValue) => TId,

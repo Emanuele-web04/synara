@@ -1692,13 +1692,7 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
       }
     }
 
-    // Serves a resolved static file, preferring build-time .br/.gz sidecars
-    // when the client accepts them. Content-Type always reflects the
-    // underlying file; Vary is set even on identity responses so shared
-    // caches never hand a compressed body to a client that cannot decode it.
-    // Every response carries an ETag derived from the served file (sidecar's
-    // when a sidecar is served, so validators differ per encoding), making
-    // no-cache revalidation a 304 instead of a full re-transfer.
+    // Set Vary even on identity responses so shared caches never hand a compressed body to a client that cannot decode it.
     const serveStaticFile = Effect.fn(function* (resolvedPath: string) {
       const relativeResolved = path.relative(staticRoot, resolvedPath).replaceAll("\\", "/");
       const cacheControl = staticCacheControl(relativeResolved);

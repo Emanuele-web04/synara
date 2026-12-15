@@ -900,7 +900,6 @@ export function canvasNodeToReact(input: {
       (preserve, ancestor) => preserves(ancestor.tag, new Map(declarationsOf(ancestor)), preserve),
       preserves("div", new Map(frameDeclarations), false),
     );
-    // A shape copied from inside an SVG keeps that SVG's ID scope and attribute names.
     const svgRoot = ancestors.find((ancestor) => ancestor.tag === "svg")?.id ?? null;
     return layer(node, styles, inheritedPreserve, 0, svgRoot);
   };

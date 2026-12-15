@@ -57,12 +57,7 @@ export interface PairingKeyPair {
   readonly publicJwk: PairingPublicJwk;
 }
 
-/**
- * The pairing hand-off blob. Travels through the account service
- * (`GET/PUT /sync-key-wraps`), which cannot open it: the Sync Key is wrapped
- * under a key derived from an ECDH shared secret whose private halves never
- * leave the two devices.
- */
+/** The account service relays this blob and cannot open it. */
 export interface WrappedSyncKey {
   readonly ephemeralPublicJwk: PairingPublicJwk;
   readonly recipientPublicJwk: PairingPublicJwk;

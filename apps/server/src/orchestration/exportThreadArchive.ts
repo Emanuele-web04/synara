@@ -208,8 +208,6 @@ function slugifyTitle(title: string): string {
   return slug.length > 0 ? slug.slice(0, 48) : "thread";
 }
 
-// Stable date bucket derived from the ISO timestamp keeps filenames sortable
-// without pulling in a date library for formatting.
 export function threadArchiveFileName(input: {
   readonly title: string;
   readonly isoTimestamp: string;

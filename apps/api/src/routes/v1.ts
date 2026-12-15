@@ -2506,16 +2506,7 @@ export function createV1Routes(deps: {
   });
 
   v1.get("/profiles/:handle", async (c) => {
-    // Rate-limit by caller IP (trusted, derived from proxy headers) — with
-    // one authenticated exception. The profiles web app fetches server-side,
-    // so every visitor arrives from the SSR deployment's one egress IP and
-    // would share one budget; it forwards the actual visitor as
-    // x-synara-viewer-ip. That header alone is client-controlled and must
-    // not influence keying (rotating forged values would bypass the limit
-    // entirely), so it is honoured ONLY when the request also carries the
-    // PROFILE_PROXY_SECRET shared secret — which authenticates that the
-    // request came from our own SSR proxy. Rate-limit keying only, never
-    // authentication; anything else falls back to the caller IP.
+    // x-synara-viewer-ip is client-controlled: it may only influence keying for the authenticated profiles app, or forged values bypass the limit.
     const rateKey = (() => {
       if (
         profileProxySecret !== undefined &&

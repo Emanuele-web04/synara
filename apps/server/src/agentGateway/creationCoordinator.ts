@@ -108,11 +108,6 @@ export interface ThreadCreationRecapInput {
   readonly remote?: { readonly environmentId: string; readonly hostName: string };
 }
 
-/**
- * Append the transcript recap card to the caller's own turn. The ids are
- * derived from the operation (and its computer) so a retry never adds a
- * second card; a failed append only warns.
- */
 export function appendThreadCreationRecap(
   orchestrationEngine: Pick<OrchestrationEngineShape, "dispatch">,
   input: ThreadCreationRecapInput,

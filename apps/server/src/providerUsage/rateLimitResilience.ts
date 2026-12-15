@@ -5,12 +5,6 @@ import { errorSnapshot } from "./parse";
 export const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
 /** Upper bound on a cooldown so a huge/hostile Retry-After can't freeze usage on stale data for hours. */
 export const MAX_RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
-/**
- * Cap on tracked credential fingerprints per resilience instance. Keys are derived from on-disk
- * credentials, so churn (re-logins rotating tokens) would otherwise grow the map without bound
- * over a long-lived server process. Writes re-insert their entry so Map iteration order is
- * least-recently-written first, making oldest-key eviction safe.
- */
 const MAX_TRACKED_KEYS = 32;
 
 interface ResilienceEntry {

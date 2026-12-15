@@ -235,10 +235,6 @@ function withEventBase(
   };
 }
 
-/**
- * One `thread.meta-updated` carrying the full PR link list and the current PR derived from it,
- * or no event when nothing changed (background refreshes must not append no-op events).
- */
 function pullRequestLinksEvent(input: {
   readonly command: Pick<OrchestrationCommand, "commandId">;
   readonly thread: OrchestrationThread;

@@ -775,13 +775,6 @@ export function resolveActiveTurnLiveDiffState(input: {
 
 export type ThreadDetailHydration = "ready" | "loading" | "failed";
 
-/**
- * The turn count a user message can revert to, keyed by that message, for every user
- * row whose turn produced a diff. Derived from the entries only through which user
- * messages exist and which assistant rows carry a diff, so an unchanged diff lookup
- * plus an unchanged user-message list means the previous result still holds — the
- * streaming flush that appends assistant text changes neither.
- */
 export interface RevertTurnCountIndex {
   readonly byUserMessageId: Map<ChatMessage["id"], number>;
   readonly turnDiffSummaryByAssistantMessageId: ReadonlyMap<ChatMessage["id"], TurnDiffSummary>;

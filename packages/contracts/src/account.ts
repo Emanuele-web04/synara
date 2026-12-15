@@ -281,7 +281,6 @@ export type AccountSsoProvider = typeof AccountSsoProvider.Type;
 export const AuthorizeUrlRequest = Schema.Struct({
   provider: AccountSsoProvider,
   redirectUri: boundedTrimmedNonEmptyString(ACCOUNT_ENDPOINT_URL_MAX_LENGTH),
-  /** base64url S256 challenge derived from the (never-transmitted) verifier. */
   codeChallenge: AccountAuthTokenString,
   state: AccountAuthTokenString,
 });

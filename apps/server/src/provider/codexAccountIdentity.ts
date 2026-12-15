@@ -1,6 +1,4 @@
-// Read who a Codex account is from the CLI's own auth record. The
-// email and plan come from the unverified ChatGPT id token, so they label the
-// account and never decide authorization.
+// The ChatGPT id token is unverified: it labels the account and must never decide authorization.
 
 import { decodeJwtClaims } from "../jwtClaims";
 import { asRecord, asString } from "../providerUsage/parse";

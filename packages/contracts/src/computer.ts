@@ -537,12 +537,6 @@ const ComputerTargetFields = {
   role: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   windowId: Schema.optional(ComputerWindowId),
   ref: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  /**
-   * Occurrence index among controls sharing the resolved identity, in
-   * accessibility-tree order — what makes a ref-targeted duplicate unique.
-   * Derived from `ref` during argument resolution; a caller that sets it
-   * directly asks for the Nth exact label match.
-   */
   refOrdinal: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 } as const;
 

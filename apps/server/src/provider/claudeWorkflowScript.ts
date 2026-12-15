@@ -221,8 +221,6 @@ export function extractClaudeWorkflowAgentPlans(
   return Object.keys(plans).length > 0 ? plans : undefined;
 }
 
-// Legacy label -> phase map derived from the plans; still emitted so older
-// persisted-event consumers keep working.
 export function extractClaudeWorkflowAgentPhases(
   script: string,
 ): Record<string, string> | undefined {

@@ -10,11 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (BOOL)prepare;
 
-/// Serializes the frontmost application's accessibility tree.
-///
-/// Must NOT be called on the main queue: the delegate performs blocking waits.
-/// Returns nil and fills `error` when no translation object is produced (the
-/// usual cause is a simulator that has not finished booting SpringBoard).
+/// Never call on the main queue: the delegate performs blocking waits.
 - (nullable NSDictionary *)frontmostTreeWithMaxDepth:(NSInteger)maxDepth
                                                error:(NSError **)error
     NS_SWIFT_NAME(frontmostTree(maxDepth:));

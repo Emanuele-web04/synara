@@ -106,9 +106,6 @@ describe("resolveCanonicalWorkspaceRoots", () => {
 
     const expectedHomeDir = fs.realpathSync(realHome);
     expect(result.homeDir).toBe(expectedHomeDir);
-    // chatWorkspaceRoot/studioWorkspaceRoot don't exist yet under the resolved
-    // home, so they must be re-derived from the canonicalized (symlink-free)
-    // home rather than the raw, symlinked input.
     expect(result.chatWorkspaceRoot).toBe(path.join(expectedHomeDir, "Documents", "Synara"));
     expect(result.studioWorkspaceRoot).toBe(
       path.join(expectedHomeDir, "Documents", "Synara", "Studio"),

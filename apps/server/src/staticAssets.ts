@@ -104,9 +104,7 @@ export function ifNoneMatchSatisfies(headerValue: string | undefined, etag: stri
   return trimmed.split(",").some((candidate) => opaqueTag(candidate) === target);
 }
 
-// Weak validator derived from the served file's identity (size + mtime). Must
-// be computed from the sidecar when a sidecar is served: a shared cache keyed
-// on Vary: Accept-Encoding still requires validators to differ per encoding.
+// A shared cache keyed on Vary: Accept-Encoding needs a different validator per encoding, so stat the served sidecar.
 export function staticEtag(size: number, mtimeMs: number, encoding?: string): string {
   return `W/"${size.toString(16)}-${Math.trunc(mtimeMs).toString(16)}${encoding ? `-${encoding}` : ""}"`;
 }

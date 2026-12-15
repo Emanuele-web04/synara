@@ -1072,13 +1072,6 @@ function AutomationDetailView() {
   );
 }
 
-/**
- * Inline edit rows for the selected model's capabilities — reasoning effort, fast mode,
- * thinking, context window, etc. The knobs are derived from the provider's capability
- * descriptors, so each provider surfaces exactly the controls it supports (and none when it
- * supports nothing). Changing a value reuses the same model-selection patch path as the
- * model picker, keeping provider start options in sync.
- */
 function ModelOptionRows({
   modelSelection,
   disabled,

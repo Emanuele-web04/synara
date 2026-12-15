@@ -7,14 +7,7 @@ import type { WorkosApiConfig } from "../config";
 
 const KID = "fake-workos-key";
 
-/**
- * The environment-scoped client id this server issues under, derived from the
- * app's so it can never accidentally equal it. Real WorkOS scopes `iss` to the
- * *environment's* client id, which differs from the AuthKit application's
- * whenever the app is not the environment default — a double that reused the
- * app id would let a hand-derived issuer pass and hide the bug discovery
- * exists to fix, so the difference must survive any caller's `clientId`.
- */
+/** Real WorkOS scopes `iss` to the environment's client id, not the AuthKit app's, so this double must keep them different. */
 function environmentClientId(clientId: string): string {
   return `${clientId}_env`;
 }

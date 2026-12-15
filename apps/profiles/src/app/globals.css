@@ -33,10 +33,6 @@
   }
 }
 
-/* Tokens derived from apps/web/src/index.css `:root` / `@variant dark` — the same
-   values profile-ui's classes resolve against in the app, restricted to the roles
-   this page uses. Cal Sans is optional: no webfont ships here, the display stack
-   falls back to the UI stack when it isn't installed. */
 :root {
   color-scheme: light;
   --radius: 0.625rem;

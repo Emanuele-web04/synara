@@ -24,14 +24,6 @@ export function composerOverlayBottomClearancePx(
 
 export const COMPOSER_OVERLAY_MASK_FADE_PX = 40;
 
-/**
- * Mask for the transcript scroll viewport while the composer floats over it:
- * opaque through the composer's editor region — the frosted surface, not the mask,
- * is what obscures content there — then dissolving to fully transparent
- * `COMPOSER_OVERLAY_BOTTOM_CLEARANCE_PX` above the composer's bottom edge (which is
- * also the viewport's bottom edge). Derived from the same bottom inset the viewport
- * uses for padding so both always track the measured composer height together.
- */
 export function composerOverlayScrollMaskImage(
   bottomInsetPx: number,
   bottomClearancePx = COMPOSER_OVERLAY_BOTTOM_CLEARANCE_PX,
@@ -66,10 +58,6 @@ export function composerOverlayScrollFadeVars(
 
 const COMPOSER_OVERLAY_AFFORDANCE_GAP_PX = 8;
 
-/**
- * Bottom offset for affordances that must float clear of the composer (the
- * scroll-to-bottom arrow). Derived from the same inset so it tracks composer growth.
- */
 export function composerOverlayAffordanceBottomPx(bottomInsetPx: number): number {
   return bottomInsetPx + COMPOSER_OVERLAY_TUCK_PX + COMPOSER_OVERLAY_AFFORDANCE_GAP_PX;
 }

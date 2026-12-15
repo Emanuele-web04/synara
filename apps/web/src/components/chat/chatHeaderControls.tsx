@@ -24,20 +24,6 @@ import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useTranslation } from "~/i18n";
 
-/**
- * Fixed height of the top chrome bar shared by the chat header, the diff panel
- * header, and the right-dock tab strip. Keeping these on one token ensures their
- * bottom borders line up across the vertical pane divider.
- *
- * Tall enough that the vertically-centered controls clear the macOS title bar with
- * breathing room below them rather than hugging the very top of the window.
- *
- * The pixel height is owned by `CHAT_SURFACE_HEADER_HEIGHT_PX` in
- * `@synara/shared/desktopChrome` (the single source of truth the Electron main
- * process also reads to center the native traffic lights). Tailwind only emits CSS
- * for class names it can scan literally, so the class stays a literal here — but its
- * TYPE is derived from the shared number, so the build fails if the two ever drift.
- */
 export const CHAT_SURFACE_HEADER_HEIGHT_CLASS: `h-[${typeof CHAT_SURFACE_HEADER_HEIGHT_PX}px]` =
   "h-[44px]";
 

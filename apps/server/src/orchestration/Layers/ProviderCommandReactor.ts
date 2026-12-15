@@ -1228,9 +1228,6 @@ const make = Effect.gen(function* () {
   ) => {
     threadProviderOptions.set(threadId, providerOptions);
   };
-  // The selection last applied to each live session. Keep this separate from
-  // projected thread metadata so an option changed mid-turn is still compared
-  // against the old subprocess configuration before the next turn starts.
   const threadSessionModelSelections = new Map<string, ModelSelection>();
   const threadSessionComputerControl = new Map<string, boolean>();
   const threadSessionAutoApproveSynaraTools = new Map<string, boolean>();
@@ -3035,10 +3032,6 @@ const make = Effect.gen(function* () {
         });
       }
 
-      // A computer-control-only restart keeps the resume cursor: provisioning is
-      // re-derived from the start input on every session start, so the new flag
-      // takes effect on resume and dropping history would lose fidelity for
-      // nothing.
       const resumeCursor =
         providerChanged ||
         providerInstanceChanged ||

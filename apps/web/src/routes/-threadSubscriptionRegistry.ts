@@ -10,7 +10,6 @@ export interface ThreadCatchupBackoff {
   appliedEventSerial: number;
   emptyReplayAtEventSerial: number | null;
   lastProjectionReconciledAt: number | null;
-  /** First time a periodic projection reconcile was deferred while live events streamed. */
   liveDeferralAnchorAt: number | null;
 }
 

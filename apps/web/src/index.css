@@ -3171,9 +3171,6 @@ diffs-container {
   border-top: 1px solid var(--border);
 }
 
-/* Composer surface follows Codex's renderer token path: light uses
-   bg-token-input-background/90 + backdrop blur; dark Electron uses the opaque
-   dropdown/control token derived from the active chrome theme. */
 :root {
   --composer-surface: color-mix(in oklab, var(--color-background-control) 90%, transparent);
   /* Darkened until it reads 4.5:1 on the light composer surface. */

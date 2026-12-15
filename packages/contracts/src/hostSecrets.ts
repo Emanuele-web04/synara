@@ -63,12 +63,7 @@ export const HostSecretConflictBody = Schema.Struct({
 });
 export type HostSecretConflictBody = typeof HostSecretConflictBody.Type;
 
-/**
- * The pairing hand-off blob, mirroring `WrappedSyncKey` in
- * `@synara/shared/hostSecrets` field for field. The service relays it and
- * cannot open it: the Sync Key is wrapped under a key derived from an ECDH
- * shared secret whose private halves never leave the two devices.
- */
+/** The service relays this and cannot open it; must match `WrappedSyncKey` in `@synara/shared/hostSecrets` field for field. */
 export const SyncKeyWrap = Schema.Struct({
   ephemeralPublicJwk: Es256PublicKeyJwk,
   recipientPublicJwk: Es256PublicKeyJwk,

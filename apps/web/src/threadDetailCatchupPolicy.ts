@@ -20,14 +20,7 @@ export function isLiveThreadStreamDelivering(
   return lastLiveEventAt !== null && nowMs - lastLiveEventAt < windowMs;
 }
 
-/**
- * True when an actively streaming thread should defer its periodic full-transcript
- * `getThreadDetailSnapshot` reconcile. While the live detail stream is actively
- * delivering deltas, a full snapshot RPC routinely races newer live events and gets
- * discarded (`snapshotSequence < currentSequence`), wasting megabytes per turn.
- * Any repair condition (missing snapshot, terminal fence, pending dispatch, or
- * unprojected draft) or exceeding `maxIntervalMs` bypasses deferral.
- */
+/** A full snapshot races newer live events and gets discarded, wasting megabytes per turn. */
 export function shouldDeferProjectionReconcileForActiveLiveStream(input: {
   readonly hasSnapshot: boolean;
   readonly hasRepairPending: boolean;

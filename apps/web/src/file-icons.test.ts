@@ -7,9 +7,7 @@ import {
   pathLooksLikeKnownFile,
 } from "./file-icons";
 
-// Object.prototype member names, which lookup keys can collide with because they are
-// derived from untrusted text. Only `constructor` and `__proto__` survive the lowercased
-// basename (`toString` becomes `tostring` and misses by luck), so pin them all.
+// Lookup keys come from untrusted text and can collide with Object.prototype member names.
 const PROTOTYPE_MEMBER_TOKENS = [
   "constructor",
   "__proto__",

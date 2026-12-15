@@ -112,7 +112,6 @@ export const PublicProfile = Schema.Struct({
     }),
   ),
   hours: Schema.Array(UsageSummaryHour),
-  /** Current/longest consecutive active days, derived from the heatmap. */
   currentStreakDays: NonNegativeInt,
   longestStreakDays: NonNegativeInt,
 });

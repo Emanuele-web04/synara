@@ -22,8 +22,6 @@ export function withoutMateHubs<T extends { readonly id: ProjectId }>(
   return projects.filter((project) => !mateIds.has(project.id));
 }
 
-// One set per snapshot for every caller, so lists derived from it (shared across the sidebar
-// and the Inbox) see the same reference.
 let lastMateProjectIds: {
   readonly status: MatesStatus;
   readonly mates: readonly Pick<Mate, "id">[];

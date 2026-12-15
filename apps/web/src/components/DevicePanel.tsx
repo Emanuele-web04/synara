@@ -436,9 +436,6 @@ export default function DevicePanel(props: {
     measured: measuredPointSize,
   });
 
-  // The frame is drawn in device pixels. Derived from the point size rather
-  // than the stream's frame dimensions so the chassis keeps its shape before
-  // the first frame arrives and across stream restarts.
   const deviceKind = attachedDevice ? deviceKindFor(attachedDevice) : "iPhone";
   const deviceScale = geometry?.scale ?? RESOLUTION_SCALE[deviceKind];
   const devicePixelSize = devicePointSize
