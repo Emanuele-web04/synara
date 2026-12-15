@@ -313,6 +313,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:inboxChatRecapsDescription",
   },
   {
+    target: "setting-inbox-triage-feed",
+    section: "behavior",
+    title: "settings:inboxTriageFeed",
+    description: "settings:inboxTriageFeedDescription",
+  },
+  {
     target: "setting-diff-layout",
     section: "behavior",
     title: "settings:diffLayout",
