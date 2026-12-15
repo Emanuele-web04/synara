@@ -29,6 +29,7 @@ import {
   CommandId,
   CANVAS_TURN_ACTIVITY_KIND,
   EventId,
+  INBOX_UPDATE_ACTIVITY_KIND,
   SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
   MessageId,
   ProjectId,
@@ -48,10 +49,13 @@ import {
   type TurnDispatchMode,
 } from "@synara/contracts";
 import { runtimeModeEscalatesPrivilege } from "@synara/shared/runtimeMode";
-import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
+import {
+  INBOX_UPDATES_BETA_FEATURE,
+  INLINE_VISUALS_BETA_FEATURE,
+} from "@synara/shared/betaFeatures";
 import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
-import { Effect, Layer, Option, Queue, Stream } from "effect";
+import { Effect, Layer, Option, Queue, type Schema, Stream } from "effect";
 
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
@@ -144,6 +148,7 @@ import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
 import { makeVisualInputs } from "../visualInputs.ts";
 import { makeArtifactTools } from "../artifactTools.ts";
+import { makeAgentGatewayInboxUpdateTools } from "../inboxUpdateTools.ts";
 import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
 import { makeAgentGatewaySecretTools } from "../secretTools.ts";
 import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
@@ -1867,6 +1872,34 @@ export const makeAgentGateway = Effect.gen(function* () {
     snapshotQuery,
   );
   const inlineVisualTools = makeAgentGatewayInlineVisualTools(visualInputs);
+  const inboxUpdateTools = makeAgentGatewayInboxUpdateTools({
+    appendUpdateActivity: ({ threadId, turnId, digest, update }) => {
+      const createdAt = isoNow();
+      const eventKey = `agent:${digest}:inbox-update`;
+      return orchestrationEngine
+        .dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe(eventKey),
+          threadId: ThreadId.makeUnsafe(threadId),
+          activity: {
+            id: EventId.makeUnsafe(`gateway:${digest}:inbox-update`),
+            tone: "info",
+            kind: INBOX_UPDATE_ACTIVITY_KIND,
+            summary: `Inbox: ${update.title}`,
+            // The JSON round trip drops the optional fields the update left out.
+            payload: JSON.parse(JSON.stringify(update)) as Schema.Json,
+            turnId: TurnId.makeUnsafe(turnId),
+            createdAt,
+          },
+          createdAt,
+        })
+        .pipe(
+          Effect.asVoid,
+          // An identical retry reuses the command id; the first attempt already recorded it.
+          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
+        );
+    },
+  });
   const artifactTools = makeArtifactTools(visualInputs);
 
   const secretTools = makeAgentGatewaySecretTools({
@@ -1961,6 +1994,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       // Shared policy enables inline visuals in both Stable and Beta.
       ...artifactTools,
       ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
+      ...(isServerBetaFeatureEnabled(INBOX_UPDATES_BETA_FEATURE) ? inboxUpdateTools : []),
       // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
       ...makeAgentGatewayTurnPlanTools(),
       ...(deviceService?.supported === true

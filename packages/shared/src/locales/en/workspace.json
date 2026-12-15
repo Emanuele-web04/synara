@@ -1858,5 +1858,10 @@
   "inboxTriage_receipt_declined": "Declined",
   "inboxTriage_receipt_answered": "Answered",
   "inboxTriage_moveToTomorrow": "Move to tomorrow",
-  "inboxTriage_receipt_tomorrow": "Moved to tomorrow"
+  "inboxTriage_receipt_tomorrow": "Moved to tomorrow",
+  "inboxUpdate_kind_decision": "Decision",
+  "inboxUpdate_kind_review": "Ready to review",
+  "inboxUpdate_kind_blocked": "Blocked",
+  "inboxUpdate_kind_fyi": "FYI",
+  "inboxTriage_receipt_replied": "Replied “{{value0}}”"
 }

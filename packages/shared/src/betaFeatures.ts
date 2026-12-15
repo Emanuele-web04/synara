@@ -85,7 +85,13 @@ export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
  */
 export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+/**
+ * Inbox updates (pre-release only): the `synara_inbox_update` agent tool, its `inbox.update`
+ * activities, the harness line that asks agents to post one, and the Inbox feed's update cards.
+ */
+export const INBOX_UPDATES_BETA_FEATURE = "inbox-updates";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [INBOX_UPDATES_BETA_FEATURE];
 
 /**
  * Whether a listed pre-release feature is on for this host. Only the Stable

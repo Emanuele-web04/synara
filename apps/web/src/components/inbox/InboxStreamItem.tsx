@@ -3,7 +3,7 @@
 //          is the title, then one toned status word · where · when (beside the title where
 //          there is room, under it on a phone), and its Open, Done and Snooze, shown on hover
 //          or when selected. An item that waits on the user carries its work below the head:
-//          an approval answered in place, or the question it asked.
+//          an approval answered in place, the agent's update, or the question it asked.
 // Layer: Inbox UI
 // Exports: InboxStreamItem, InboxStreamApproval, StreamWord
 

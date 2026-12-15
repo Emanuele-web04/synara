@@ -1,7 +1,7 @@
 // FILE: InboxTriageView.tsx
 // Purpose: The Inbox as a feed (Beta setting): one stream of events on a rail, under the same
 //          page head as Tasks. Anything that waits on the user is open in place and answerable
-//          there (an approval, a question); everything else is one line.
+//          there (an approval, an agent's update, a question); everything else is one line.
 //          Today's to-dos are items too, each one carrying its chat; Enter opens a to-do's task
 //          card over the stream. Acting leaves a one-line receipt at the top of the stream.
 //          Needs you, Running and Done filter it; running work is never pushed, and agents' own
@@ -14,7 +14,10 @@ import type { ProviderApprovalDecision, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
+
 import { useAppSettings } from "~/appSettings";
+import { INBOX_UPDATES_ON } from "~/betaFeatures";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { IconButton } from "~/components/ui/icon-button";
@@ -70,8 +73,10 @@ import {
   type NeedsYouKind,
 } from "./inbox.logic";
 import { InboxStreamApproval, InboxStreamItem, type StreamWord } from "./InboxStreamItem";
+import { INBOX_UPDATE_STATUS, InboxUpdateBody } from "./InboxUpdateView";
 import { useInboxAttentionLinks } from "./useInboxAttentionLinks";
 import { useInboxTasks } from "./useInboxTasks";
+import { useThreadInboxUpdate } from "./useThreadInboxUpdate";
 
 type TriageTab = "needsYou" | "running" | "done";
 type ThreadKind = NeedsYouKind | "running";
@@ -136,6 +141,8 @@ const THREAD_ACTION: Partial<Record<ThreadKind, RowAction>> = {
 
 const ASK_KINDS: ReadonlySet<string> = new Set(["approval", "input", "plan"]);
 const SNOOZE_MINUTES = 60;
+// Each live update keeps its chat's detail streaming: the first items of a tab only.
+const LIVE_UPDATE_ITEMS = 12;
 const RECEIPT_LIMIT = 5;
 // Key caps, as typed.
 const KEY_LABEL: Record<ActionKey | "e" | "s", string> = {
@@ -253,11 +260,14 @@ interface StreamHandlers {
   readonly markDone: () => void;
   readonly snooze: () => void;
   readonly onAnswered: (decision: ProviderApprovalDecision) => void;
+  readonly onReplied: (label: string) => void;
 }
 
-/** One row of the stream: its status, where and when, and its work when it waits on the user. */
+/** One row of the stream: its status, where and when, and its work when it waits on the user.
+ *  An agent's update names the item (its headline) and gives it the update's status. */
 function TriageStreamRow({
   row,
+  live,
   selected,
   last,
   projectById,
@@ -267,6 +277,8 @@ function TriageStreamRow({
   handlers,
 }: {
   row: TriageRow;
+  /** Loads the thread's update (the first items of a tab only). */
+  live: boolean;
   selected: boolean;
   last: boolean;
   projectById: ReadonlyMap<string, Project>;
@@ -279,12 +291,20 @@ function TriageStreamRow({
   const approvalThread = approvalThreadId(row);
   const thread = rowThread(row);
   const project = thread ? projectById.get(thread.projectId) : undefined;
+  const update = useThreadInboxUpdate(
+    live && INBOX_UPDATES_ON && thread && !approvalThread ? thread.id : null,
+    thread?.latestUserMessageAt,
+  );
   const { action, key } = rowAction(row);
   const chatId = rowThreadId(row);
 
   let glyphKind: TaskStatusKind | null = null;
   let word: StreamWord | null = null;
-  if (row.source === "thread") {
+  if (update) {
+    const status = INBOX_UPDATE_STATUS[update.update.kind];
+    glyphKind = status.glyph;
+    word = { text: t(status.labelKey), tone: status.tone };
+  } else if (row.source === "thread") {
     const status = THREAD_STATUS[row.kind];
     glyphKind = status.glyph;
     word = { text: t(status.wordKey), tone: status.tone, live: row.kind === "running" };
@@ -311,7 +331,9 @@ function TriageStreamRow({
           provider={resolveThreadDisplayProvider(thread)}
           className="size-3 shrink-0 opacity-80"
         />
-        <span className="truncate">{resolveThreadProjectLabel(project)}</span>
+        <span className="truncate">
+          {update ? rowTitle(row) : resolveThreadProjectLabel(project)}
+        </span>
       </span>
       {row.source === "thread" ? (
         <span key="when" className="shrink-0 tabular-nums">
@@ -327,6 +349,20 @@ function TriageStreamRow({
       key={approvalThread}
       threadId={approvalThread}
       onAnswered={handlers.onAnswered}
+    />
+  ) : update && thread ? (
+    <InboxUpdateBody
+      threadId={thread.id}
+      entry={update}
+      cwd={
+        resolveThreadWorkspaceCwd({
+          projectCwd: project?.cwd,
+          envMode: thread.envMode,
+          worktreePath: thread.worktreePath,
+          workingDirectory: thread.workingDirectory,
+        }) ?? undefined
+      }
+      onReplied={handlers.onReplied}
     />
   ) : action ? (
     <>
@@ -409,7 +445,7 @@ function TriageStreamRow({
       data-inbox-item={row.id}
       aria-label={rowTitle(row)}
       glyph={glyph}
-      title={rowTitle(row)}
+      title={update ? update.update.title : rowTitle(row)}
       onOpenTitle={handlers.open}
       word={word}
       meta={meta}
@@ -732,6 +768,7 @@ export function InboxTriageView() {
                     <TriageStreamRow
                       key={row.id}
                       row={row}
+                      live={index < LIVE_UPDATE_ITEMS}
                       selected={index === selectedIndex}
                       last={index === rows.length - 1}
                       projectById={projectById}
@@ -750,6 +787,11 @@ export function InboxTriageView() {
                         snooze: () => snooze(row),
                         onAnswered: (decision) =>
                           addReceipt(row, t(RECEIPT_FOR_DECISION[decision])),
+                        onReplied: (label) =>
+                          addReceipt(
+                            row,
+                            t("workspace:inboxTriage_receipt_replied", { value0: label }),
+                          ),
                       }}
                     />
                   ))}

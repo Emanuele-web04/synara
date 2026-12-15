@@ -3,7 +3,7 @@
 //          spec, then renders its blocks (prose, stats, charts, tables, lists, callouts,
 //          comparisons, calculators, follow-up choices, tabs) in the reply's flow.
 // Layer: Chat transcript row content
-// Exports: InlineVisualBlocks
+// Exports: InlineVisualBlocks, InlineVisualSpecBlocks, InlineVisualBlocksActions
 
 import {
   INLINE_VISUAL_DEFAULT_HEIGHT,
@@ -71,22 +71,12 @@ export function InlineVisualBlocks({
 }) {
   const { t } = useTranslation();
 
-  const { resolvedTheme } = useTheme();
   const source = useQuery(inlineVisualQueryOptions({ threadId, visualId: visual.visualId }));
   const spec = useMemo(
     () => (source.data === undefined ? undefined : decodeInlineVisualSpec(source.data)),
     [source.data],
   );
-  const seriesStyle = useMemo(
-    () =>
-      Object.fromEntries(
-        INLINE_VISUAL_SERIES_COLORS[resolvedTheme].map((color, index) => [
-          `--series-${index + 2}`,
-          color,
-        ]),
-      ) as CSSProperties,
-    [resolvedTheme],
-  );
+  const seriesStyle = useSeriesStyle();
 
   if (spec === undefined) {
     return source.isError ? (
@@ -124,6 +114,57 @@ export function InlineVisualBlocks({
         ))
       )}
     </VisualFigure>
+  );
+}
+
+/**
+ * A spec's blocks outside a chat visual (an Inbox update's): the same panel without its
+ * title, source and actions, because the item around it already carries them.
+ */
+export function InlineVisualSpecBlocks({
+  blocks,
+  title,
+  stateKey,
+  actions,
+}: {
+  readonly blocks: readonly InlineVisualBlock[];
+  readonly title: string;
+  /** Keeps each block's own state (ticks, inputs, tab) apart from other specs'. */
+  readonly stateKey: string;
+  readonly actions: InlineVisualBlocksActions;
+}) {
+  const seriesStyle = useSeriesStyle();
+  const framed = blocks.some((block) => !UNFRAMED_BLOCK_TYPES.has(block.type));
+  const entries = blocks.map((block, index) => ({ block, stateKey: `${stateKey}:${index}` }));
+  const sections = framed ? entries.filter((entry) => entry.block.type !== "choices") : [];
+  const loose = framed ? entries.filter((entry) => entry.block.type === "choices") : entries;
+  return (
+    <VisualFigure title={title} style={seriesStyle}>
+      {framed ? (
+        <div className="inline-visual-panel flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-xl border border-border">
+          {sections.map((entry) => (
+            <PanelSection key={entry.stateKey} {...entry} actions={actions} />
+          ))}
+        </div>
+      ) : null}
+      {loose.map((entry) => (
+        <Block key={entry.stateKey} {...entry} actions={actions} />
+      ))}
+    </VisualFigure>
+  );
+}
+
+function useSeriesStyle(): CSSProperties {
+  const { resolvedTheme } = useTheme();
+  return useMemo(
+    () =>
+      Object.fromEntries(
+        INLINE_VISUAL_SERIES_COLORS[resolvedTheme].map((color, index) => [
+          `--series-${index + 2}`,
+          color,
+        ]),
+      ) as CSSProperties,
+    [resolvedTheme],
   );
 }
 

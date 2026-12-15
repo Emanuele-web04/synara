@@ -439,6 +439,11 @@ const SYNARA_MCP_TOOL_PRESENTATIONS = {
     completed: "Synara showed a visual",
     failed: "Synara couldn't show a visual",
   },
+  synara_inbox_update: {
+    running: "Synara is posting an Inbox update",
+    completed: "Synara posted an Inbox update",
+    failed: "Synara couldn't post an Inbox update",
+  },
   synara_create_todo: {
     running: "Synara is adding a to-do",
     completed: "Synara added a to-do",
@@ -935,6 +940,12 @@ const SYNARA_MCP_TOOL_PRESENTATION_KEYS = {
     completed: "chat:synaraShowedAVisual",
     failed: "chat:synaraCouldnTShowAVisual",
     cancelled: "common:synaraStoppedShowingAVisual",
+  },
+  synara_inbox_update: {
+    running: "chat:synaraIsPostingAnInboxUpdate",
+    completed: "chat:synaraPostedAnInboxUpdate",
+    failed: "chat:synaraCouldnTPostAnInboxUpdate",
+    cancelled: "common:synaraStoppedPostingAnInboxUpdate",
   },
   synara_create_todo: {
     running: "chat:synaraIsAddingAToDo",

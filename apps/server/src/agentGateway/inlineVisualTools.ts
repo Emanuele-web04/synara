@@ -3,7 +3,7 @@
 //          running turn, shown inline above its final reply. Usually a component spec the
 //          app draws natively; a self-contained HTML document for anything the spec can't express.
 // Layer: Agent Gateway tool (provider-neutral; every provider with the thread-scoped gateway)
-// Exports: makeAgentGatewayInlineVisualTools, INLINE_VISUALS_PER_TURN_LIMIT
+// Exports: makeAgentGatewayInlineVisualTools, INLINE_VISUALS_PER_TURN_LIMIT, readSpecBlocks
 
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
@@ -195,7 +195,8 @@ function readSpecLine(
  * The schema checks shapes; this adds the rules that span fields, so a spec
  * that passes always renders as the agent meant. Errors name the block path.
  */
-function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
+/** Decodes and checks a spec's blocks (also an Inbox update's); the error says what to fix. */
+export function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
   let blocks: ReadonlyArray<InlineVisualBlock>;
   try {
     blocks = decodeSpec({ blocks: raw }).blocks;

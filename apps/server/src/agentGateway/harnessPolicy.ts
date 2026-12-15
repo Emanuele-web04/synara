@@ -1,5 +1,8 @@
 import type { ProviderKind } from "@synara/contracts";
-import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
+import {
+  INBOX_UPDATES_BETA_FEATURE,
+  INLINE_VISUALS_BETA_FEATURE,
+} from "@synara/shared/betaFeatures";
 
 import { isServerBetaFeatureEnabled } from "../betaFeatureGate.ts";
 
@@ -17,10 +20,14 @@ export interface SynaraHarnessCapabilities {
   readonly enableComputerControl?: boolean | undefined;
   /** The `synara_show_visual` tool is offered by this session. */
   readonly inlineVisuals?: boolean | undefined;
+  /** The `synara_inbox_update` tool is offered by this session. */
+  readonly inboxUpdates?: boolean | undefined;
 }
 
 /** Whether this server offers inline visuals; the gateway catalog uses the same gate. */
 const INLINE_VISUALS_ENABLED = isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE);
+/** Whether this server offers Inbox updates; the gateway catalog uses the same gate. */
+const INBOX_UPDATES_ENABLED = isServerBetaFeatureEnabled(INBOX_UPDATES_BETA_FEATURE);
 
 /**
  * Render one truthful policy. Providers without a safely thread-scoped MCP
@@ -54,6 +61,11 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
               "For charts, tables or comparisons, call synara_show_visual and place its block in your reply. Standalone sites use website=local, or website=share if sharing needs Alto. Read via synara_read_website.",
             ]
           : []),
+        ...(capabilities.inboxUpdates === true
+          ? [
+              "When you finish work the user should look at, need their decision, are blocked, or have something they must know, call synara_inbox_update once: it is their Inbox card (outcome-first title, short summary, blocks, attachments by absolute path, one-click actions). Never for progress.",
+            ]
+          : []),
         'Automations: prefer synara_create_automation with suggested: true unless explicitly requested (see tool schemas for modes, schedules, completionPolicy). Before synara_update_automation, call synara_view_automation and resend all mutable fields. Automation-dispatched turns receive a run envelope only for that turn — never for a later manual follow-up such as "continue" — persist state via synara_update_automation_memory and finish with synara_report_automation_result (Never call this tool for a manual follow-up turn).',
       ]
     : [
@@ -77,6 +89,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
 export const SYNARA_GATEWAY_HARNESS_POLICY = renderSynaraHarnessPolicy({
   gatewayControlAvailable: true,
   inlineVisuals: INLINE_VISUALS_ENABLED,
+  inboxUpdates: INBOX_UPDATES_ENABLED,
 });
 
 export interface SynaraHarnessPolicyDeliveryState {
@@ -136,6 +149,7 @@ export function takeSynaraHarnessPolicyForProviderSession(
     gatewayControlAvailable: providerHasSynaraGatewayControl(input),
     enableComputerControl: state.enableComputerControl === true,
     inlineVisuals: INLINE_VISUALS_ENABLED,
+    inboxUpdates: INBOX_UPDATES_ENABLED,
   });
 }
 
