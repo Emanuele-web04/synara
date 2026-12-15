@@ -23,6 +23,7 @@ import { Config, Data, Effect, Hash, Layer, Logger, Option, Path, Schema } from 
 import * as ConfigProvider from "effect/ConfigProvider";
 import { Argument, Command, Flag } from "effect/unstable/cli";
 import { ChildProcess } from "effect/unstable/process";
+import { WINDOWS_CMD_SHIM_SHELL } from "./lib/windows-cmd-shim.ts";
 
 const BASE_SERVER_PORT = 3773;
 const BASE_WEB_PORT = 5733;
@@ -513,8 +514,7 @@ export function runDevRunnerWithInput(input: DevRunnerCliInput) {
         stderr: "inherit",
         env,
         extendEnv: false,
-        // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
-        shell: process.platform === "win32",
+        shell: WINDOWS_CMD_SHIM_SHELL,
         // Keep turbo in the same process group so terminal signals (Ctrl+C)
         // reach it directly. Effect defaults to detached: true on non-Windows,
         // which would put turbo in a new group and require manual forwarding.

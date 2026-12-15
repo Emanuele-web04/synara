@@ -4,6 +4,7 @@ import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
 import { fileURLToPath } from "node:url";
+import { WINDOWS_CMD_SHIM_SHELL } from "./lib/windows-cmd-shim.ts";
 
 export type CanaryCommand = "setup" | "update" | "start" | "stop" | "status" | "rollback";
 
@@ -106,7 +107,7 @@ function run(
     cwd,
     env,
     stdio: "inherit",
-    shell: process.platform === "win32",
+    shell: WINDOWS_CMD_SHIM_SHELL,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -119,7 +120,7 @@ function capture(command: string, args: ReadonlyArray<string>, cwd: string): str
     cwd,
     env: process.env,
     encoding: "utf8",
-    shell: process.platform === "win32",
+    shell: WINDOWS_CMD_SHIM_SHELL,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -416,7 +417,7 @@ function startCanary(paths: CanaryPaths): void {
       env,
       detached: true,
       stdio: ["ignore", logDescriptor, logDescriptor],
-      shell: process.platform === "win32",
+      shell: WINDOWS_CMD_SHIM_SHELL,
     });
     if (child.pid === undefined) {
       throw new Error("Synara Canary failed to return a process id.");

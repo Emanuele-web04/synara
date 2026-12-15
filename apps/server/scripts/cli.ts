@@ -13,6 +13,7 @@ import {
 import { resolveCatalogDependencies } from "../../../scripts/lib/resolve-catalog.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
 import serverPackageJson from "../package.json" with { type: "json" };
+import { WINDOWS_CMD_SHIM_SHELL } from "../../../scripts/lib/windows-cmd-shim.ts";
 
 class CliError extends Data.TaggedError("CliError")<{
   readonly message: string;
@@ -133,8 +134,7 @@ const buildCmd = Command.make(
           cwd: serverDir,
           stdout: config.verbose ? "inherit" : "ignore",
           stderr: "inherit",
-          // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
-          shell: process.platform === "win32",
+          shell: WINDOWS_CMD_SHIM_SHELL,
         })`bun tsdown`,
       );
 
@@ -265,8 +265,7 @@ const publishCmd = Command.make(
           cwd: stagedPackageDir,
           stdout: config.verbose ? "inherit" : "ignore",
           stderr: "inherit",
-          // Windows needs shell mode to resolve .cmd shims.
-          shell: process.platform === "win32",
+          shell: WINDOWS_CMD_SHIM_SHELL,
         }),
       );
     }),
@@ -296,8 +295,7 @@ const packCmd = Command.make(
           cwd: stagedPackageDir,
           stdout: "inherit",
           stderr: "inherit",
-          // Windows needs shell mode to resolve .cmd shims.
-          shell: process.platform === "win32",
+          shell: WINDOWS_CMD_SHIM_SHELL,
         }),
       );
 

@@ -66,6 +66,7 @@ import {
 } from "effect";
 import { Command, Flag } from "effect/unstable/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
+import { WINDOWS_CMD_SHIM_SHELL } from "./lib/windows-cmd-shim.ts";
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64", "universal"]);
@@ -729,7 +730,7 @@ const verifyStagedNodePty = Effect.fn("verifyStagedNodePty")(function* (
         SYNARA_NODE_PTY_SMOKE_REQUIRE_ROOT: stageAppDir,
       },
       ...commandOutputOptions(verbose),
-      shell: process.platform === "win32",
+      shell: WINDOWS_CMD_SHIM_SHELL,
     })`node ${smokeScript}`,
   );
 });
@@ -837,8 +838,7 @@ const installFrozenStageDependencies = Effect.fn("installFrozenStageDependencies
       ChildProcess.make({
         cwd: stageAppDir,
         ...commandOutputOptions(verbose),
-        // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
-        shell: process.platform === "win32",
+        shell: WINDOWS_CMD_SHIM_SHELL,
       })`bun install --omit=dev --ignore-scripts --linker hoisted`,
     );
   } else {
@@ -1417,8 +1417,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
           ChildProcess.make({
             cwd: repoRoot,
             ...commandOutputOptions(options.verbose),
-            // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
-            shell: process.platform === "win32",
+            shell: WINDOWS_CMD_SHIM_SHELL,
           })`bun run build:desktop`,
         ),
       );
