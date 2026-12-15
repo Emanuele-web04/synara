@@ -545,6 +545,7 @@ import {
 } from "../lib/threadHandoff";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { beginThreadDrag, endThreadDrag } from "../lib/threadDrag";
+import { threadMoveMenu, threadDropProps } from "../lib/threadMove";
 import { useDiffRouteSearch } from "../hooks/useDiffRouteSearch";
 import {
   normalizeSettingsSection,
@@ -3872,6 +3873,7 @@ export default function Sidebar() {
       const extraItemIds = new Set(
         extraItems.flatMap((item) => item.children?.map((child) => child.id) ?? [item.id]),
       );
+      const move = threadMoveMenu([threadId], ordinarySpaceProjects);
       const threadSummary = sidebarThreadSummaryById[threadId];
       const isPinned = pinnedThreadIdSet.has(threadId);
       // Child threads nested under this row, which Delete can take along.
@@ -3986,6 +3988,7 @@ export default function Sidebar() {
         projectCwd: projectCwdById.get(thread.projectId) ?? null,
         envMode: thread.envMode,
         worktreePath: thread.worktreePath,
+        workingDirectory: thread.workingDirectory,
       });
       // Group actions only make sense for threads in ordinary (non-group)
       // projects; group threads, workers included, already belong to a group.
@@ -4136,6 +4139,7 @@ export default function Sidebar() {
               ]
             : []),
           ...extraItems,
+          ...move.items,
           ...hubItems,
           // Subagent threads are archived and restored through their parent
           // (thread.archive cascades); archiving one alone would strand it with
@@ -4184,6 +4188,7 @@ export default function Sidebar() {
         position,
       );
 
+      if (await move.handle(clicked)) return;
       if (clicked !== null && extraItemIds.has(clicked)) {
         await options?.onExtraAction?.(clicked);
         return;
@@ -4370,6 +4375,7 @@ export default function Sidebar() {
       handoffThread,
       membersLoaded,
       moveThreadToGroup,
+      ordinarySpaceProjects,
       handleMarkThreadUnread,
       navigate,
       nestChildThreads,
@@ -4400,6 +4406,7 @@ export default function Sidebar() {
       const ids = [...selectedThreadIds];
       if (ids.length === 0) return;
       const count = ids.length;
+      const move = threadMoveMenu(ids, ordinarySpaceProjects);
 
       const clicked = await api.contextMenu.show(
         [
@@ -4408,6 +4415,7 @@ export default function Sidebar() {
             label: t("workspace:markUnread2", { value0: count }),
             icon: THREAD_CONTEXT_MENU_ICONS.markUnread,
           },
+          ...move.items,
           {
             id: "archive",
             label: t("workspace:archive", { value0: count }),
@@ -4423,6 +4431,7 @@ export default function Sidebar() {
         position,
       );
 
+      if (await move.handle(clicked)) return;
       if (clicked === "mark-unread") {
         for (const id of ids) {
           handleMarkThreadUnread(id);
@@ -4499,6 +4508,7 @@ export default function Sidebar() {
       clearSelection,
       deleteThread,
       handleMarkThreadUnread,
+      ordinarySpaceProjects,
       removeFromSelection,
       selectedThreadIds,
       sidebarThreads,
@@ -7088,8 +7098,9 @@ export default function Sidebar() {
             {...SIDEBAR_HOVER_CARD_TRIGGER_PROPS}
             render={
               <div
-                className="group/project-header relative"
+                className="group/project-header relative rounded-md data-[thread-drop]:bg-sidebar-accent data-[thread-drop]:ring-1 data-[thread-drop]:ring-primary"
                 data-project-hover-anchor={project.id}
+                {...threadDropProps(project)}
               />
             }
           >
@@ -7299,7 +7310,9 @@ export default function Sidebar() {
             SIDEBAR_HEADER_ROW_CLASS_NAME,
             SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
             SIDEBAR_ROW_HOVER_CLASS_NAME,
+            "data-[thread-drop]:bg-sidebar-accent data-[thread-drop]:ring-1 data-[thread-drop]:ring-primary",
           )}
+          {...threadDropProps(project)}
           onClick={() => openRailSpacesProject(project.id)}
           onContextMenu={(event) => {
             event.preventDefault();

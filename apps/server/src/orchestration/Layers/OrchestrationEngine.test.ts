@@ -4437,6 +4437,111 @@ describe("OrchestrationEngine", () => {
     },
   );
 
+  it("moves a thread and its subagents atomically, retaining import identity and checkout", async () => {
+    const system = await createOrchestrationSystem();
+    const dispatch = (command: OrchestrationCommand) => system.run(system.engine.dispatch(command));
+    const createdAt = now();
+    const sourceProjectId = asProjectId("source");
+    const targetProjectId = asProjectId("destination");
+    const threadId = ThreadId.makeUnsafe("original");
+    const childId = ThreadId.makeUnsafe("subagent");
+    const move = (id: string) =>
+      dispatch({
+        type: "thread.move",
+        commandId: CommandId.makeUnsafe(id),
+        threadId,
+        sourceProjectId,
+        targetProjectId,
+      });
+    try {
+      for (const projectId of [sourceProjectId, targetProjectId]) {
+        await dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe(`create-${projectId}`),
+          projectId,
+          title: projectId,
+          workspaceRoot: `/tmp/${projectId}`,
+          createdAt,
+        });
+      }
+      for (const id of [threadId, childId]) {
+        await dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe(`create-${id}`),
+          threadId: id,
+          projectId: sourceProjectId,
+          title: id,
+          modelSelection: { provider: "codex", model: "gpt-5-codex" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...(id === childId
+            ? { parentThreadId: threadId, workingDirectory: "/tmp/source/sub" }
+            : {}),
+          createdAt,
+        });
+      }
+      await dispatch({
+        type: "thread.messages.import",
+        commandId: CommandId.makeUnsafe("import-message"),
+        threadId,
+        createdAt,
+        messages: [
+          {
+            messageId: asMessageId("saved-message"),
+            role: "user",
+            text: "Keep this conversation",
+            createdAt,
+            updatedAt: createdAt,
+          },
+        ],
+      });
+      await system.run(system.sql`INSERT INTO project_import_origins
+        (source_key, provider, source_home, external_id, project_id, thread_id, status, created_at)
+        VALUES ('test', 'codex', '/tmp/home', 'external', ${sourceProjectId}, ${threadId}, 'pending', ${createdAt})`);
+      // The child event comes first. A blocked parent must roll it back, too.
+      await expect(move("blocked")).rejects.toThrow("Finish importing");
+      const shells = () =>
+        system.run(system.snapshotQuery.getThreadShellsByIds([threadId, childId]));
+      expect((await shells()).map((row) => row.projectId)).toEqual([
+        sourceProjectId,
+        sourceProjectId,
+      ]);
+      await system.run(
+        system.sql`UPDATE project_import_origins SET status='completed' WHERE thread_id=${threadId}`,
+      );
+      await move("move");
+      const expected = expect.arrayContaining([
+        expect.objectContaining({
+          id: threadId,
+          projectId: targetProjectId,
+          workingDirectory: "/tmp/source",
+        }),
+        expect.objectContaining({
+          id: childId,
+          projectId: targetProjectId,
+          parentThreadId: threadId,
+          workingDirectory: "/tmp/source/sub",
+        }),
+      ]);
+      expect(await shells()).toEqual(expected);
+      const saved = await system.run(system.snapshotQuery.getSnapshot());
+      expect(saved.threads.find((row) => row.id === threadId)?.messages).toMatchObject([
+        { id: "saved-message", text: "Keep this conversation" },
+      ]);
+      expect((await system.run(system.engine.getReadModel())).threads).toEqual(expected);
+      expect(
+        await system.run(
+          system.sql`SELECT project_id FROM project_import_origins WHERE thread_id=${threadId}`,
+        ),
+      ).toEqual([{ project_id: targetProjectId }]);
+      await expect(move("stale")).rejects.toThrow("changed");
+    } finally {
+      await system.dispose();
+    }
+  });
+
   it("uses persisted task state to keep a completed child with background work active", async () => {
     const system = await createOrchestrationSystem();
     const createdAt = now();

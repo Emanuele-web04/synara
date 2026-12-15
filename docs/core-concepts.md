@@ -476,6 +476,11 @@ the conversation or split from one exact turn. Use a
 [handoff](https://www.trysynara.com/docs/workflows/handoffs) when another provider should continue
 the same task and ownership boundary.
 
+To move one or more saved threads, right-click the selection and choose **Move to project**,
+or drag it onto a project heading in the sidebar. The conversation keeps its history and working
+folder. Native subagents move with their parent. Wait for running turns and imports to finish
+first. Threads tied to an automation, a managed Hub worker or an external integration stay put.
+
 Use **Snooze** in a thread's context menu to return to it in 30 minutes, 1 hour,
 2 hours, or tomorrow at 9am. It moves to **Snoozed** and leaves ordinary thread lists
 and attention badges until the reminder is due. **Return now** cancels the snooze;

@@ -1656,6 +1656,29 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   messageId,
                 });
                 nextEvent = { ...nextEvent, payload: { ...nextEvent.payload, removedTurnIds } };
+              } else if (
+                nextEvent.type === "thread.meta-updated" &&
+                nextEvent.payload.projectId !== undefined
+              ) {
+                // These owners address threads by project as well as ID. Never
+                // strand a schedule or a Hub worker midway through a family move.
+                const id = nextEvent.payload.threadId;
+                const [owner] = yield* sql<{ reason: string }>`
+                  SELECT 'Reassign the automation before moving this thread.' AS reason
+                  FROM automation_definitions WHERE archived_at IS NULL
+                    AND (target_thread_id = ${id} OR source_thread_id = ${id})
+                  UNION ALL SELECT 'This worker belongs to a Hub.'
+                  FROM project_agent_managed_workers WHERE thread_id = ${id}
+                  UNION ALL SELECT 'This thread belongs to an external integration.'
+                  FROM external_mcp_tasks WHERE thread_id = ${id}
+                  UNION ALL SELECT 'Finish importing this thread before moving it.'
+                  FROM project_import_origins WHERE thread_id = ${id} AND status = 'pending'
+                  LIMIT 1`;
+                if (owner)
+                  return yield* new OrchestrationCommandInvariantError({
+                    commandType: command.type,
+                    detail: owner.reason,
+                  });
               }
               const savedEvent = yield* eventStore.append(
                 checkpointRuntimeSequence === undefined

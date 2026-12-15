@@ -42,8 +42,9 @@ interface ShellWriter {
 const SHELL_WRITERS: ReadonlyArray<ShellWriter> = [
   {
     path: "orchestration/Layers/ProjectionPipeline.ts",
-    tables: ["projection_state", "projection_thread_messages"],
-    reason: "the projectors: rows and their cursor advance in one transaction",
+    tables: ["projection_state", "projection_thread_messages", "project_import_origins"],
+    reason:
+      "rows and their cursor advance together. Moving an import also triggers a shell revision bump",
   },
   {
     path: "persistence/messageTextChunks.ts",

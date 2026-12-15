@@ -35,6 +35,7 @@ import {
 } from "@synara/shared/threadWorkspace";
 import {
   collectArchivedWithThread,
+  collectSubagentDescendants,
   collectRestoredWithThread,
 } from "@synara/shared/threadHierarchy";
 import {
@@ -78,6 +79,7 @@ import {
 import {
   findSpaceById,
   isLegacyHomeChatContainerRow,
+  isOrdinaryProjectRow,
   CHECKPOINT_REVERT_STARTED_ACTIVITY_KIND,
   CHECKPOINT_REVERT_SUCCEEDED_ACTIVITY_KIND,
   checkpointRevertActiveTurnDetail,
@@ -1932,6 +1934,78 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
             deleteEvent,
           ]
         : deleteEvent;
+    }
+
+    case "thread.move": {
+      const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
+      const source = yield* requireProject({
+        readModel,
+        command,
+        projectId: command.sourceProjectId,
+      });
+      const target = yield* requireProject({
+        readModel,
+        command,
+        projectId: command.targetProjectId,
+      });
+      const refuse = (detail: string) =>
+        new OrchestrationCommandInvariantError({ commandType: command.type, detail });
+      if (
+        thread.projectId !== source.id ||
+        source.deletedAt ||
+        target.deletedAt ||
+        source.id === target.id
+      ) {
+        return yield* refuse("The thread or project changed. Choose the destination again.");
+      }
+      if (
+        isGroupContainerKind(source.kind) ||
+        isSidechatThread(thread) ||
+        !isOrdinaryProjectRow({
+          projectKind: target.kind,
+          projectTitle: target.title,
+          projectWorkspaceRoot: target.workspaceRoot,
+          workspacePaths,
+        })
+      ) {
+        return yield* refuse("Only regular conversations can move to a project.");
+      }
+      if (thread.parentThreadId) return yield* refuse("Move the parent thread with its subagents.");
+
+      // Native subagents are reachable only through their parent. Independently
+      // created tasks have their own project and stay where the user filed them.
+      const family = collectSubagentDescendants(readModel.threads, thread.id).filter(
+        (child) => child.deletedAt === null,
+      );
+      family.push(thread);
+      const occurredAt = nowIso();
+      const events: Array<Omit<OrchestrationEvent, "sequence">> = [];
+      for (const member of family) {
+        if (member.projectId !== source.id)
+          return yield* refuse("A subagent belongs to another project.");
+        if (threadHasInFlightTurn(member) || threadHasCheckpointRevertInProgress(member)) {
+          return yield* refuse("Wait for the thread and its subagents to finish before moving.");
+        }
+        events.push({
+          ...withEventBase({
+            aggregateKind: "thread",
+            aggregateId: member.id,
+            occurredAt,
+            commandId: command.commandId,
+          }),
+          type: "thread.meta-updated",
+          payload: {
+            threadId: member.id,
+            projectId: target.id,
+            // Pin an implicit local cwd before changing the owning project.
+            ...(!member.workingDirectory && !member.worktreePath && member.envMode === "local"
+              ? { workingDirectory: source.workspaceRoot }
+              : {}),
+            updatedAt: occurredAt,
+          },
+        });
+      }
+      return events;
     }
 
     case "thread.archive": {

@@ -1220,6 +1220,21 @@ describe("store event reducer", () => {
     ]);
   });
 
+  it("moves a thread in the live sidebar even when only its project changes", () => {
+    const thread = makeThread({ workingDirectory: "/original" });
+    const projectId = ProjectId.makeUnsafe("destination");
+    const next = applyOrchestrationEvents(makeState(thread), [
+      makeDomainEvent("thread.meta-updated", {
+        threadId: thread.id,
+        projectId,
+        updatedAt: thread.updatedAt ?? thread.createdAt,
+      }),
+    ]);
+    expect(threadsOf(next)).toMatchObject([
+      { id: thread.id, projectId, workingDirectory: "/original" },
+    ]);
+  });
+
   it("applies thread.meta-updated branch metadata immediately during live updates", () => {
     const initialState = makeState(
       makeThread({
