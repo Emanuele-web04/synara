@@ -354,7 +354,8 @@ import { useMateProjectIds, withoutMateHubs } from "../mates/mateHubs";
 import { useMatesLiveSync, useMatesStore } from "../mates/matesStore";
 import { useMateEditor } from "./mates/editor/mateEditorStore";
 import { useOpenMate } from "./mates/matesNav";
-import { openSidebarMate, sidebarMateOrder } from "../mates/remoteMates.logic";
+import { everySidebarMate, openSidebarMate, sidebarMateLayout } from "../mates/remoteMates.logic";
+import { useMatesSidebarView } from "../mates/matesSidebarView";
 import { MatesSidebar } from "./mates/shell/MatesSidebar";
 import { matesNeedsYouCount } from "../mates/matesState.logic";
 import { useChatRecapsUnreadCount, useReadOpenChatRecap } from "../chatRecaps/useChatRecapsSidebar";
@@ -7600,10 +7601,13 @@ export default function Sidebar() {
         if (isModelPickerShortcutScopeActive()) return;
         event.preventDefault();
         event.stopPropagation();
-        // On SynMate the digits pick mates in the sidebar's order: SynMate, pinned, then the rest.
+        // On SynMate the digits pick mates in the order the Mates sidebar shows them.
         if (isOnMates) {
-          const { tiles, rows } = sidebarMateOrder(matesMates, readWorkspaceSessions());
-          const target = [...tiles, ...rows][jumpIndex];
+          const target = sidebarMateLayout(
+            matesMates,
+            readWorkspaceSessions(),
+            useMatesSidebarView.getState(),
+          ).order[jumpIndex];
           if (target) openSidebarMate(target, openMate);
           return;
         }
@@ -8330,8 +8334,7 @@ export default function Sidebar() {
     });
   if (isRailItemAvailable("mates", railAvailability)) {
     const matesItem = railItemFor("mates");
-    const { tiles: mateTiles, rows: mateRows } = sidebarMateOrder(matesMates, workspaceSessions);
-    for (const entry of [...mateTiles, ...mateRows]) {
+    for (const entry of everySidebarMate(matesMates, workspaceSessions)) {
       const { mate } = entry;
       const host = entry.where === "remote" ? entry.host : null;
       searchPaletteNavigationActions.push({

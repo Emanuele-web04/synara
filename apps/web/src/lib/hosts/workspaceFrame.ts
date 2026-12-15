@@ -65,6 +65,8 @@ export interface WorkspaceMateSummary extends Pick<
   readonly unread: boolean;
   /** Its last words, one line; null when this computer has not loaded its chat. */
   readonly preview: string | null;
+  /** When it last did something; null when unknown, absent from a computer that does not say. */
+  readonly activityAt?: string | null;
 }
 
 /** This computer's newest chat recaps, as another computer's Inbox chat shows them. */

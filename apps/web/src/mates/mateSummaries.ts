@@ -13,7 +13,7 @@ import type { WorkspaceMateSummary } from "~/lib/hosts/workspaceFrame";
 import { useStore } from "~/store";
 import type { AppState } from "~/storeState";
 
-import { latestMatePreview } from "./matePreview.logic";
+import { latestMateActivityAt, latestMatePreview } from "./matePreview.logic";
 import { isMateUnread, latestMateReplyAt } from "./mateUnread.logic";
 import { delegationBrief } from "./matesState.logic";
 import { useMatesLiveSync, useMatesStore } from "./matesStore";
@@ -47,6 +47,7 @@ export function useFrameMateSummaries(): readonly WorkspaceMateSummary[] | undef
       status: mate.status,
       unread: data.messageState ? isMateUnread(mate, latestMateReplyAt(state, mate)) : false,
       preview: latestMatePreview(state, mate.threadId, briefOf)?.text ?? null,
+      activityAt: latestMateActivityAt(state, mate, briefOf),
     }));
   }, [
     data,
