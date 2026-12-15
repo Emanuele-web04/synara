@@ -8,6 +8,7 @@ import { toLocalDueDate, type TaskRowModel, type TaskStatusKind } from "../tasks
 import type { StatsGetRecapResult } from "@synara/contracts";
 
 import {
+  buildInboxTriageFeed,
   collectNeedsYouItems,
   compareWithYesterday,
   countNeedsYouActions,
@@ -20,6 +21,7 @@ import {
   sumRecapBefore,
   summarizeInboxSlots,
   type InboxDayRange,
+  type InboxFeedItem,
 } from "./inbox.logic";
 
 // Local wall-clock instants, so the expectations hold in any test timezone.
@@ -372,6 +374,93 @@ describe("groupInboxThreads", () => {
     expect(groups.working.map((thread) => thread.id)).toEqual(["working"]);
     expect(groups.finished.map((thread) => thread.id)).toEqual(["unread"]);
     expect(groups.failed).toEqual([]);
+  });
+});
+
+const kinds = (items: readonly InboxFeedItem[]) => items.map((item) => [item.kind, item.thread.id]);
+
+describe("buildInboxTriageFeed", () => {
+  const unseen = { lastVisitedAt: "2026-09-30T08:00:00.000Z" };
+  const failedTurn = {
+    turnId: "turn-failed",
+    state: "error",
+    requestedAt: "2026-09-30T08:30:00.000Z",
+    startedAt: "2026-09-30T08:30:00.000Z",
+    completedAt: "2026-09-30T08:45:00.000Z",
+  } as SidebarThreadSummary["latestTurn"];
+  const running = {
+    latestTurn: {
+      turnId: "turn-running",
+      state: "running",
+      requestedAt: "2026-09-30T08:30:00.000Z",
+      startedAt: "2026-09-30T08:30:00.000Z",
+      completedAt: null,
+    } as SidebarThreadSummary["latestTurn"],
+    session: {
+      provider: "codex",
+      status: "running",
+      activeTurnId: "turn-running",
+      createdAt: "2026-09-30T08:00:00.000Z",
+      updatedAt: "2026-09-30T08:30:00.000Z",
+      orchestrationStatus: "running",
+    } as ThreadSession,
+  };
+  it("shows an agent's thread only while it asks; the user's own work keeps every list", () => {
+    const agent = { creationSource: "synara_mcp" as const };
+    const threads = [
+      makeThread("agent-ask", { ...agent, hasPendingApprovals: true }),
+      makeThread("agent-finished", { ...agent, ...unseen }),
+      makeThread("agent-failed", { ...agent, ...unseen, latestTurn: failedTurn }),
+      makeThread("agent-running", { ...agent, ...running }),
+      makeThread("own-input", { hasPendingUserInput: true }),
+      makeThread("own-failed", { ...unseen, latestTurn: failedTurn }),
+      makeThread("own-finished", unseen),
+      makeThread("own-running", running),
+      makeThread("own-returned", {
+        snoozeReminderAt: "2026-09-30T09:30:00.000Z",
+        snoozedUntil: null,
+      }),
+    ];
+
+    const feed = buildInboxTriageFeed({ threads, allThreads: threads });
+
+    expect(kinds(feed.needsYou)).toEqual([
+      ["approval", "agent-ask"],
+      ["input", "own-input"],
+      ["failed", "own-failed"],
+      ["reminder", "own-returned"],
+    ]);
+    expect(kinds(feed.running)).toEqual([["running", "own-running"]]);
+    expect(kinds(feed.done)).toEqual([["unread", "own-finished"]]);
+    // The day view still lists a returned reminder with the finished threads.
+    expect(groupInboxThreads(threads).finished.map((thread) => thread.id)).toContain(
+      "own-returned",
+    );
+  });
+
+  it("lists a subagent only when it asks under a listed thread, until the ask is dismissed", () => {
+    const parent = makeThread("parent");
+    const parentThreadId = parent.id;
+    const asking = makeThread("subagent-ask", { parentThreadId, hasPendingApprovals: true });
+    const all = [
+      parent,
+      asking,
+      makeThread("subagent-finished", { parentThreadId, ...unseen }),
+      makeThread("hub-subagent-ask", {
+        parentThreadId: ThreadId.makeUnsafe("hub-worker"),
+        hasPendingUserInput: true,
+      }),
+    ];
+
+    const feed = buildInboxTriageFeed({ threads: [parent], allThreads: all });
+
+    expect(kinds(feed.needsYou)).toEqual([["approval", "subagent-ask"]]);
+    expect(feed.needsYou[0]).toMatchObject({ dismissalKey: pillKey(asking) });
+    expect(feed.done).toEqual([]);
+    const dismissed = { [asking.id]: pillKey(asking) };
+    expect(
+      buildInboxTriageFeed({ threads: [parent], allThreads: all, dismissed }).needsYou,
+    ).toEqual([]);
   });
 });
 

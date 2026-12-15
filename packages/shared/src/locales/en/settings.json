@@ -1365,6 +1365,10 @@
   "inboxChatRecapsDescription": "When a chat finishes, send a short recap of what it did as a message in the Inbox, with the Git text generation model from Models.",
   "inboxChatRecapsReset": "chat recaps in the Inbox",
   "inboxChatRecapsAria": "Write chat recaps in the Inbox",
+  "inboxTriageFeed": "Inbox as a triage feed (Beta)",
+  "inboxTriageFeedDescription": "Open the Inbox as one feed of what needs you: approvals, questions, plans and failures. Running and finished threads become quiet counts, and threads an agent started show up only when they ask you something.",
+  "inboxTriageFeedReset": "the Inbox triage feed",
+  "inboxTriageFeedAria": "Open the Inbox as a triage feed",
   "quit_askBeforeQuitting": "Ask before quitting",
   "quit_askBeforeQuittingDescription": "Show the quit question while chats are running. When this is off, quitting never asks.",
   "quit_askBeforeQuittingReset": "ask before quitting"
