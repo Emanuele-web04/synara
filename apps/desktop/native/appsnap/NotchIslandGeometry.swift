@@ -29,9 +29,8 @@ enum NotchIslandPlacementKind: String {
 enum NotchIslandPresence: Equatable {
     /// Nothing drawn: a pill with no activity, or a pill over a fullscreen Space.
     case hidden
-    /// Exactly the notch, so it disappears into the camera housing.
-    case resting
-    /// The notch plus an ear either side for the status icon and count.
+    /// The notch plus an ear either side: the Synara mark, and the status icon
+    /// and count. A notch shows it at rest too, with a count of 0.
     case compact
     /// Open under the pointer.
     case expanded
@@ -164,8 +163,9 @@ enum NotchIslandGeometry {
         if isSuppressed { return .hidden }
         if isChatDocked { return .chat }
         if isExpanded { return .expanded }
-        if hasActivity { return .compact }
-        return kind == .notch ? .resting : .hidden
+        // A notch always shows its ears, so the count is there to glance at
+        // even at 0; a pill with nothing to say stays out of the menu bar.
+        return hasActivity || kind == .notch ? .compact : .hidden
     }
 
     /// Height below the notch row of the open island for this list.
@@ -183,7 +183,7 @@ enum NotchIslandGeometry {
         list: NotchIslandListShape
     ) -> CGSize {
         switch presence {
-        case .hidden, .resting:
+        case .hidden:
             return notch
         case .compact:
             return CGSize(width: notch.width + earWidth * 2, height: notch.height)
@@ -206,7 +206,7 @@ enum NotchIslandGeometry {
         switch presence {
         case .hidden:
             return .null
-        case .resting, .compact:
+        case .compact:
             return island.insetBy(dx: -6, dy: -4)
         case .expanded, .chat:
             return island.insetBy(dx: -10, dy: -10)

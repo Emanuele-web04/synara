@@ -101,7 +101,7 @@ expect(
 )
 
 // Presence
-expect("idle notch rests", NotchIslandGeometry.presence(kind: .notch, hasActivity: false, isExpanded: false, isSuppressed: false), .resting)
+expect("an idle notch keeps its ears", NotchIslandGeometry.presence(kind: .notch, hasActivity: false, isExpanded: false, isSuppressed: false), .compact)
 expect("idle pill hides", NotchIslandGeometry.presence(kind: .pill, hasActivity: false, isExpanded: false, isSuppressed: false), .hidden)
 expect("activity shows ears", NotchIslandGeometry.presence(kind: .pill, hasActivity: true, isExpanded: false, isSuppressed: false), .compact)
 expect("hover expands", NotchIslandGeometry.presence(kind: .notch, hasActivity: false, isExpanded: true, isSuppressed: false), .expanded)
@@ -125,7 +125,7 @@ expect(
 
 // Sizes and hover zones
 let notchSize = CGSize(width: 185, height: 32)
-expect("resting is the notch", NotchIslandGeometry.islandSize(for: .resting, notch: notchSize, list: .empty), notchSize)
+expect("hidden is the notch", NotchIslandGeometry.islandSize(for: .hidden, notch: notchSize, list: .empty), notchSize)
 expect(
     "compact adds an ear each side",
     NotchIslandGeometry.islandSize(for: .compact, notch: notchSize, list: .tallest),
@@ -171,6 +171,7 @@ if CommandLine.arguments.count > 1 {
         NotchIslandSnapshot(lead: lead, count: count, needsYou: 2, working: 3, done: 4, failed: 0, rows: rows)
     }
     let cases: [(String, NotchIslandSnapshot, Bool, NotchIslandPlacementKind)] = [
+        ("compact-idle", snap(.idle, 0, rows: []), false, .notch),
         ("compact-working", snap(.working, 3, rows: Array(rows.suffix(2))), false, .notch),
         ("compact-needs-you", snap(.needsYou, 2, rows: rows), false, .notch),
         ("compact-pill-done", snap(.finished, 4, rows: Array(rows.suffix(1))), false, .pill),

@@ -8,7 +8,7 @@ import SwiftUI
 // MARK: - Closed ears
 
 /// The closed island's ears: the Synara mark on the left, the leading
-/// status glyph and the count on the right.
+/// status glyph and the count on the right (a muted 0 when nothing is going).
 @available(macOS 13.0, *)
 struct NotchIslandClosedEars: View {
     @ObservedObject var model: NotchIslandModel
@@ -26,16 +26,17 @@ struct NotchIslandClosedEars: View {
                     .frame(width: NotchIslandGeometry.earWidth - 8)
             }
             Spacer(minLength: 0)
-            if snapshot.count > 0 {
-                HStack(spacing: 5) {
-                    leadGlyph(snapshot.lead)
-                    Text("\(snapshot.count)")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(NotchIslandPalette.ink)
-                        .contentTransition(.numericText())
-                }
-                .frame(width: NotchIslandGeometry.earWidth - 4)
+            // Always there, so a glance says how many chats are going: 0 at rest.
+            HStack(spacing: 5) {
+                leadGlyph(snapshot.lead)
+                Text("\(snapshot.count)")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(
+                        snapshot.count > 0 ? NotchIslandPalette.ink : NotchIslandPalette.muted
+                    )
+                    .contentTransition(.numericText())
             }
+            .frame(width: NotchIslandGeometry.earWidth - 4)
         }
         .padding(.horizontal, 4)
         .frame(height: model.notchSize.height)
