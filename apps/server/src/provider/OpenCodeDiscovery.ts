@@ -231,7 +231,7 @@ function toOpenCodeModelDescriptor(input: {
 }
 
 function formatOpenCodeCliProviderName(providerId: string): string {
-  const normalizedProviderId = providerId.trim();
+  const normalizedProviderId = providerId.trim().toLowerCase();
   const knownNames: Record<string, string> = {
     "302-ai": "302.AI",
     "amazon-bedrock": "Amazon Bedrock",
@@ -282,7 +282,9 @@ function formatOpenCodeCliProviderName(providerId: string): string {
     "z-ai": "Z.AI",
     zenmux: "ZenMux",
   };
-  return knownNames[normalizedProviderId.toLowerCase()] ?? formatOpenCodeIdentifier(providerId);
+  return Object.hasOwn(knownNames, normalizedProviderId)
+    ? knownNames[normalizedProviderId]!
+    : formatOpenCodeIdentifier(providerId) || providerId;
 }
 
 export function flattenOpenCodeCliModels(input: {
@@ -337,8 +339,9 @@ export function mergeOpenCodeCliModelDescriptors(input: {
     if (mergedBySlug.has(cliModel.slug)) {
       continue;
     }
+    const inventoryProvider = providerById.get(cliModel.providerID);
     const provider =
-      providerById.get(cliModel.providerID) ??
+      inventoryProvider ??
       ({
         id: cliModel.providerID,
         name: formatOpenCodeIdentifier(cliModel.providerID) || cliModel.providerID,
@@ -347,8 +350,8 @@ export function mergeOpenCodeCliModelDescriptors(input: {
       slug: cliModel.slug,
       name: cliModel.name,
       provider,
-      ...(providerById.get(cliModel.providerID)?.models[cliModel.modelID]
-        ? { model: providerById.get(cliModel.providerID)!.models[cliModel.modelID] }
+      ...(inventoryProvider && Object.hasOwn(inventoryProvider.models, cliModel.modelID)
+        ? { model: inventoryProvider.models[cliModel.modelID] }
         : {}),
       cliModel,
     });

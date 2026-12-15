@@ -14,6 +14,7 @@ import {
   type ProviderModelDescriptor,
 } from "@synara/contracts";
 import {
+  completeProviderOptionDescriptors,
   getClaudeContextWindowSuffix,
   getDefaultEffort,
   getEffectiveClaudeCodeEffort,
@@ -133,18 +134,27 @@ export function getRuntimeAwareModelCapabilities({
 }): ModelCapabilities {
   const base = getModelCapabilities(provider, model);
   if (!runtimeModel) return base;
-  const { optionDescriptors, supportedReasoningEfforts: reported } = runtimeModel;
+  const { supportedReasoningEfforts: reported } = runtimeModel;
+  const optionDescriptors = runtimeModel.optionDescriptors?.filter(
+    (d) =>
+      !(d.id === "fastMode" && runtimeModel.supportsFastMode === false) &&
+      !(d.id === "thinking" && runtimeModel.supportsThinkingToggle === false),
+  );
+  const hasToggle = (id: string) =>
+    optionDescriptors?.some((d) => d.type === "boolean" && d.id === id);
+
   const caps: ModelCapabilities = {
     ...base,
     ...(optionDescriptors ? { optionDescriptors } : {}),
     // These three adapters advertise Fast only when they discover a fast tier.
     supportsFastMode:
       provider === "codex" || provider === "cursor" || provider === "devin"
-        ? runtimeModel.supportsFastMode === true
+        ? (runtimeModel.supportsFastMode ?? hasToggle("fastMode") ?? false)
         : provider === "claudeAgent"
-          ? (runtimeModel.supportsFastMode ?? base.supportsFastMode)
+          ? (runtimeModel.supportsFastMode ?? (hasToggle("fastMode") || base.supportsFastMode))
           : base.supportsFastMode,
-    supportsThinkingToggle: runtimeModel.supportsThinkingToggle ?? base.supportsThinkingToggle,
+    supportsThinkingToggle:
+      runtimeModel.supportsThinkingToggle ?? (hasToggle("thinking") || base.supportsThinkingToggle),
     contextWindowOptions: runtimeModel.contextWindowOptions ?? base.contextWindowOptions,
   };
   const id = reasoningDescriptorId(provider);
@@ -153,7 +163,7 @@ export function getRuntimeAwareModelCapabilities({
     selects?.find((d) => d.role === "reasoning") ?? selects?.find((d) => !d.role && d.id === id);
   // Only Claude uses an explicitly empty discovery list to disable effort.
   const catalog = reported?.length || provider === "claudeAgent" ? reported : undefined;
-  if (!catalog && !descriptor) return caps;
+  if (!catalog && !descriptor) return completeProviderOptionDescriptors(provider, caps);
 
   const allowed = fixedEfforts[provider];
   const unique = new Map<string, EffortOption>();
@@ -220,10 +230,10 @@ export function getRuntimeAwareModelCapabilities({
     role: "reasoning" as const,
     options: options.map(reasoningChoiceFromEffort),
   };
-  return {
+  return completeProviderOptionDescriptors(provider, {
     ...resolved,
     optionDescriptors: descriptor
       ? optionDescriptors.map((d) => (d === descriptor ? reasoning : d))
       : [...optionDescriptors, reasoning],
-  };
+  });
 }

@@ -84,6 +84,7 @@ const WORK_ACCOUNT_MODELS = {
 };
 
 type HarnessProps = {
+  disabled?: boolean;
   providers?: ReadonlyArray<ServerProviderStatus>;
   providerInstances?: ReadonlyArray<ProviderModelPickerInstance>;
   selectedProviderInstanceId?: ProviderInstanceId;
@@ -116,6 +117,7 @@ function Harness(props: HarnessProps) {
   });
   return (
     <ComposerModelPicker
+      disabled={props.disabled ?? false}
       provider="codex"
       model={(selectedModel ?? GPT_5_5) as ModelSlug}
       lockedProvider={props.lockedProvider ?? null}
@@ -627,6 +629,42 @@ describe("ComposerModelPicker", () => {
       }
     } finally {
       root.style.removeProperty("--app-font-size-ui-sm");
+      await screen.unmount();
+    }
+  });
+
+  it("locks the open effort slider when the composer becomes disabled", async () => {
+    const screen = await mountPicker({ effortControl: "slider" });
+    try {
+      const slider = page.getByRole("menu").getByRole("slider");
+      await expect.element(slider).toBeVisible();
+      await screen.rerender(<Harness effortControl="slider" disabled />);
+      await expect.element(slider).not.toBeInTheDocument();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("does not carry a partial wheel gesture into another account", async () => {
+    const props: HarnessProps = {
+      effortControl: "slider",
+      providers: [readyProvider("codex"), WORK_ACCOUNT_STATUS],
+      providerInstances: CODEX_ACCOUNTS,
+    };
+    const screen = await mountPicker(props, { reasoningEffort: "medium" });
+    try {
+      const slider = page.getByRole("menu").getByRole("slider");
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+      wheelOver(menuSliderTrack(), -25);
+      await screen.rerender(<Harness {...props} selectedProviderInstanceId="codex_work" />);
+      const before = useComposerDraftStore.getState().stickyModelSelectionByProvider;
+      wheelOver(menuSliderTrack(), -25);
+      expect(useComposerDraftStore.getState().stickyModelSelectionByProvider).toBe(before);
+      wheelOver(menuSliderTrack(), -100);
+      expect(
+        useComposerDraftStore.getState().stickyModelSelectionByProvider.codex_work?.options,
+      ).toMatchObject({ reasoningEffort: "high" });
+    } finally {
       await screen.unmount();
     }
   });

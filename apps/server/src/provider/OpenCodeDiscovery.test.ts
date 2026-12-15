@@ -293,6 +293,26 @@ describe("resolvePreferredOpenCodeModelProviders", () => {
   });
 });
 describe("flattenOpenCodeModels", () => {
+  it.each(["constructor", "__proto__"])(
+    "keeps a custom provider named %s in the CLI catalog",
+    (providerID) => {
+      const [model] = flattenOpenCodeCliModels({
+        models: [
+          {
+            slug: providerID + "/test",
+            providerID,
+            modelID: "test",
+            name: "Test",
+            variants: [],
+            supportedReasoningEfforts: [],
+          },
+        ],
+      });
+      expect(model?.upstreamProviderId).toBe(providerID);
+      expect(typeof model?.upstreamProviderName).toBe("string");
+    },
+  );
+
   it("converts OpenCode CLI model output into grouped model descriptors", () => {
     const models = flattenOpenCodeCliModels({
       models: [

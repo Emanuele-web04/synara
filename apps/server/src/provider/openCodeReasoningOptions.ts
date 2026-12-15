@@ -55,7 +55,7 @@ function parseOpenCodeReasoningOptions(value: unknown): ReadonlyArray<OpenCodeRe
         continue;
       }
 
-      const label = trimNonEmptyString(option.label);
+      const label = option.values.length === 1 ? trimNonEmptyString(option.label) : undefined;
       const description = trimNonEmptyString(option.description);
       descriptors.set(effort, {
         value: effort,
@@ -105,8 +105,10 @@ function parseOpenCodeVariants(variants: Record<string, unknown>): OpenCodeReaso
     const variant = asRecord(raw);
     if (!variant || !value || value !== value.trim() || isOpenCodeVariantDisabled(variant))
       continue;
-    const effort = readOpenCodeEffortSetting(variant);
-    const semantics = reasoningValueSemantics(effort ?? value);
+    const setting = readOpenCodeEffortSetting(variant);
+    const semantics = reasoningValueSemantics(setting ?? value);
+    // Thinking levels can be enum names (HIGH). Variant keys and opaque presets are case-sensitive.
+    const effort = semantics.kind === "preset" ? setting : setting?.toLowerCase();
     const keys = Object.keys(variant);
     // Empty objects are native variant keys. Display metadata alone only
     // identifies a reasoning choice when the key is a known effort or mode.
@@ -142,7 +144,11 @@ function resolveOpenCodeVariantDefault(
   if (!value) return undefined;
   return (
     descriptors.find((d) => d.value === value)?.value ??
-    descriptors.find((d) => d.apiEffortValue === value)?.value
+    descriptors.find((d) => d.apiEffortValue === value)?.value ??
+    descriptors.find(
+      (d) =>
+        d.kind !== "preset" && (d.apiEffortValue ?? d.value).toLowerCase() === value.toLowerCase(),
+    )?.value
   );
 }
 

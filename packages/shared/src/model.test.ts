@@ -49,6 +49,12 @@ import {
 
 describe("parseCursorCliReasoningEffort", () => {
   it.each([
+    ["gpt-5.1-codex-max", undefined],
+    ["gpt-5.1-codex-max-fast", undefined],
+    ["gpt-5.1-codex-max-medium-fast", "medium"],
+    ["custom-high-throughput", undefined],
+    ["claude-4.6-opus-max-thinking-fast", "max"],
+    ["custom-high[thinking=false]", undefined],
     ["gpt-5.5-xhigh", "xhigh"],
     ["gpt-5.5-extra-high", "xhigh"],
     ["claude-fable-5-max", "max"],

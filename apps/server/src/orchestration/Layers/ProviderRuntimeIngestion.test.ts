@@ -3124,6 +3124,102 @@ describe("ProviderRuntimeIngestion", () => {
     },
   );
 
+  it.each(
+    (["streaming", "buffered"] as const).flatMap((mode) =>
+      [false, true].map((restart) => ({ mode, restart })),
+    ),
+  )(
+    "preserves reasoning boundaries inside a single $mode answer (restart=$restart)",
+    async ({ mode, restart }) => {
+      const harness = await createHarness();
+      const now = "2026-10-03T10:00:30.000Z";
+      await requestTurn(harness, "start", "thread-1", "question", "Test", mode, now);
+      await harness.drain();
+      const turnId = asTurnId("turn");
+      const itemId = asItemId("answer");
+      const push = (event: ProviderRuntimeEvent) =>
+        Effect.runPromise(harness.runtimeEventRepository.append(event));
+      const base = {
+        provider: "codex" as const,
+        createdAt: now,
+        threadId: asThreadId("thread-1"),
+        turnId,
+      };
+      let drain = harness.drain;
+      for (const [index, [streamKind, delta]] of (
+        [
+          ["assistant_text", "First"],
+          ["reasoning_text", "private"],
+          ["assistant_text", "."],
+          ["reasoning_summary_text", "Summary"],
+          ["assistant_text", "Second"],
+          ["reasoning_summary_text", " continued"],
+          ["assistant_text", "."],
+        ] as const
+      ).entries()) {
+        if (restart && index === 4) {
+          await drain();
+          await Effect.runPromise(Scope.close(scope!, Exit.void));
+          scope = null;
+          drain = await harness.restartIngestion();
+        }
+        await push({
+          ...base,
+          type: "content.delta",
+          eventId: asEventId("part-" + index),
+          itemId: streamKind === "assistant_text" ? itemId : asItemId("thought"),
+          payload: { streamKind, delta },
+        });
+      }
+      await push({
+        ...base,
+        type: "item.completed",
+        eventId: asEventId("done"),
+        itemId,
+        payload: { itemType: "assistant_message", status: "completed" },
+      });
+      await drain();
+      const thread = await harness.readProjectedThread();
+      const segments = thread?.messages.find((m) => m.role === "assistant")?.textSegments;
+      const thought = thread?.activities.find((row) => row.summary === "Reasoning trace");
+      expect(segments?.map((segment) => segment.text)).toEqual(["First.", "Second."]);
+      expect(segments?.[0]?.sequence).toBeLessThan(thought!.sequence!);
+      expect(segments?.[1]?.sequence).toBeGreaterThan(thought!.sequence!);
+    },
+  );
+
+  it.each(["item.started", "item.updated"] as const)(
+    "preserves a readable %s snapshot and whitespace before a delta",
+    async (type) => {
+      const harness = await createHarness();
+      const base = { turnId: asTurnId("turn"), itemId: asItemId("snapshot") };
+      const now = new Date().toISOString();
+      emitCodex(harness, now, {
+        ...base,
+        type,
+        eventId: asEventId("snapshot"),
+        payload: { itemType: "reasoning", detail: "Part one " },
+      });
+      emitCodex(harness, now, {
+        ...base,
+        type: "content.delta",
+        eventId: asEventId("delta"),
+        payload: { streamKind: "reasoning_summary_text", delta: "and two" },
+      });
+      emitCodex(harness, now, {
+        ...base,
+        type: "item.completed",
+        eventId: asEventId("done"),
+        payload: { itemType: "reasoning" },
+      });
+      await harness.drain();
+      const thread = await harness.readProjectedThread();
+      expect(
+        thread?.activities.find((row) => row.summary === "Reasoning trace")?.payload,
+      ).toMatchObject({ status: "completed", detail: "Part one and two" });
+    },
+  );
+
   it("marks streamed assistant text segments at tool-intervention boundaries", async () => {
     const harness = await createHarness();
     const turnId = asTurnId("turn-segment-interleave");

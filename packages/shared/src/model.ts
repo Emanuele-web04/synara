@@ -145,30 +145,30 @@ export function storedModelDisplaySlug(model: string, provider: ProviderKind): s
 
 // ── Effort helpers ────────────────────────────────────────────────────
 
+// Only trailing CLI flags are options. "max" belongs to the Codex Max
+// family, and a parameterized ACP model carries its own explicit options.
+const CURSOR_EFFORT_SUFFIX = /-(extra-high|none|low|medium|high|xhigh|(?<!codex-)max)$/iu;
+const CURSOR_FLAGS_SUFFIX = /(?:-(?:thinking|fast)){1,3}$/iu;
+
 export function parseCursorCliReasoningEffort(model: string): string | undefined {
-  const tokens = model.trim().toLowerCase().split("-");
-  for (let index = tokens.length - 1; index >= 0; index -= 1) {
-    const token = tokens[index];
-    if (!token) {
-      continue;
-    }
-    if (token === "xhigh") {
-      return "xhigh";
-    }
-    if (token === "high" && tokens[index - 1] === "extra") {
-      return "xhigh";
-    }
-    if (
-      token === "max" ||
-      token === "none" ||
-      token === "low" ||
-      token === "medium" ||
-      token === "high"
-    ) {
-      return token;
-    }
-  }
-  return undefined;
+  const value = CURSOR_EFFORT_SUFFIX.exec(
+    model.trim().replace(CURSOR_FLAGS_SUFFIX, ""),
+  )?.[1]?.toLowerCase();
+  return value === "extra-high" ? "xhigh" : value;
+}
+
+export function normalizeCursorCliBaseModelId(model: string): string {
+  return model
+    .trim()
+    .replace(/\[[^\]]*\]$/u, "")
+    .replace(CURSOR_FLAGS_SUFFIX, "")
+    .replace(CURSOR_EFFORT_SUFFIX, "")
+    .replace(CURSOR_FLAGS_SUFFIX, "")
+    .replace(/-preview$/u, "")
+    .replace(
+      /^claude-(\d+(?:\.\d+)?)-([a-z]+)$/u,
+      (_, version: string, family: string) => `claude-${family}-${version.replace(".", "-")}`,
+    );
 }
 
 export function hasEffortLevel(caps: ModelCapabilities, value: string): boolean {
@@ -415,6 +415,17 @@ function legacyCapabilityDescriptors(
     descriptors.push({ id: "thinking", label: "Thinking", type: "boolean", currentValue: true });
   }
   return descriptors;
+}
+
+// A partial runtime catalog can describe one control while advertising
+// other controls through independent capability fields.
+export function completeProviderOptionDescriptors(provider: ProviderKind, caps: ModelCapabilities) {
+  const supplied = caps.optionDescriptors;
+  if (!supplied) return caps;
+  const missing = legacyCapabilityDescriptors(provider, caps).filter(
+    ({ id }) => !supplied.some((d) => d.id === id),
+  );
+  return missing.length ? { ...caps, optionDescriptors: [...supplied, ...missing] } : caps;
 }
 
 export function getProviderOptionDescriptors(input: {

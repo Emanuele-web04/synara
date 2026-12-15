@@ -263,6 +263,7 @@ type RuntimeIngestionInput =
     };
 
 type AssistantSegmentState = {
+  readonly turnId: TurnId | undefined;
   hasText: boolean;
   splitPending: boolean;
   /** Journal sequence of the last delta, with the boundary decision it made. */
@@ -488,7 +489,9 @@ function isReasoningEvent(event: ProviderRuntimeEvent): boolean {
     );
   }
   return (
-    (event.type === "item.updated" || event.type === "item.completed") &&
+    (event.type === "item.started" ||
+      event.type === "item.updated" ||
+      event.type === "item.completed") &&
     event.payload.itemType === "reasoning"
   );
 }
@@ -511,7 +514,9 @@ function withBufferedReasoningSummary(
   summary: BufferedReasoningSummary | undefined,
 ): ProviderRuntimeEvent {
   if (
-    (event.type !== "item.completed" && event.type !== "item.updated") ||
+    (event.type !== "item.completed" &&
+      event.type !== "item.updated" &&
+      event.type !== "item.started") ||
     readableReasoningDetail(event.payload.detail)
   ) {
     return event;
@@ -1241,9 +1246,7 @@ const make = Effect.gen(function* () {
     activity: OrchestrationThreadActivity,
     bufferedReasoning = false,
   ) {
-    const isReasoningActivity =
-      (event.type === "item.updated" || event.type === "item.completed") &&
-      event.payload.itemType === "reasoning";
+    const isReasoningActivity = event.type !== "content.delta" && isReasoningEvent(event);
     // A provider can deliver a new reasoning item after its turn has already
     // ended. Keep buffering for a later completion, but do not open a preview
     // that has no remaining turn terminal event to settle it.
@@ -1276,6 +1279,7 @@ const make = Effect.gen(function* () {
       // Its first command had no update timestamp. Replaying it against the
       // newer durable row would change its fingerprint and quarantine it.
       if (isReasoningActivity && durable) {
+        if (previous) splitAssistantText(threadId, previous);
         const receipt = yield* commandReceipts.getByCommandId({ commandId });
         if (
           Option.isSome(receipt) &&
@@ -1319,6 +1323,9 @@ const make = Effect.gen(function* () {
       activity,
       createdAt: activity.createdAt,
     });
+    // Only a newly visible row interposes work between answer segments.
+    // Subsequent previews and settlement keep that first position.
+    if (isReasoningActivity && !stable?.previous) splitAssistantText(threadId, activity);
     if (stable) {
       yield* Cache.set(stableActivityById, stable.key, stableActivityState(activity.id, activity));
     }
@@ -1568,7 +1575,10 @@ const make = Effect.gen(function* () {
 
   const bufferReasoning = Effect.fnUntraced(function* (
     key: string,
-    event: Extract<ProviderRuntimeEvent, { type: "content.delta" | "item.updated" }>,
+    event: Extract<
+      ProviderRuntimeEvent,
+      { type: "content.delta" | "item.updated" | "item.started" }
+    >,
     sequence: number,
   ) {
     // A snapshot replaces all previous parts. A later empty completion or
@@ -1577,7 +1587,7 @@ const make = Effect.gen(function* () {
     const text =
       event.type === "content.delta"
         ? event.payload.delta
-        : readableReasoningDetail(event.payload.detail);
+        : readableReasoningDetail(event.payload.detail) && event.payload.detail;
     if (!text || index < 0 || index >= MAX_BUFFERED_REASONING_SUMMARY_PARTS) return;
     const first = yield* getBufferedReasoningSummary(key);
     if (alreadyApplied(first?.appliedThroughSequence, sequence)) return;
@@ -1640,8 +1650,11 @@ const make = Effect.gen(function* () {
     let hadDurablePreview = summary.hadDurablePreview;
     for (const activity of projectProviderRuntimeActivities(event, summary.sequence)) {
       if (rebuildAccepted) {
-        hadDurablePreview ??=
-          (yield* readStableActivity(threadId, activity, event.itemId)).previous !== undefined;
+        if (hadDurablePreview === undefined) {
+          const { previous } = yield* readStableActivity(threadId, activity, event.itemId);
+          hadDurablePreview = !!previous;
+          if (previous) splitAssistantText(threadId, previous);
+        }
         if (hadDurablePreview) continue;
       }
       yield* dispatchActivityUpdate(event, threadId, { ...activity, createdAt: summary.createdAt });
@@ -2554,6 +2567,22 @@ const make = Effect.gen(function* () {
   // segments back out as separate deltas (bufferedTextSpilledByMessageKey marks
   // turns whose spill boundary invalidated that fan-out).
   const segmentStateByThreadId = new Map<ThreadId, Map<MessageId, AssistantSegmentState>>();
+  function splitAssistantText(
+    threadId: ThreadId,
+    row?: Pick<OrchestrationThreadActivity, "turnId" | "sequence">,
+  ) {
+    for (const state of segmentStateByThreadId.get(threadId)?.values() ?? []) {
+      if (row?.turnId && state.turnId && row.turnId !== state.turnId) continue;
+      // Replaying a later update to a durable row must not split the answer twice.
+      if (
+        row?.sequence !== undefined &&
+        state.lastSequence !== undefined &&
+        row.sequence <= state.lastSequence
+      )
+        continue;
+      if (state.hasText) state.splitPending = true;
+    }
+  }
   const bufferedTextSegmentsByMessageKey = new Map<
     string,
     ReadonlyArray<{ readonly sequence: number; readonly startedAt: string; readonly text: string }>
@@ -2884,13 +2913,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.catchCause(() => Effect.void));
       }
 
-      if (isRowMakingProviderRuntimeEvent(event)) {
-        for (const state of segmentStateByThreadId.get(thread.id)?.values() ?? []) {
-          if (state.hasText) {
-            state.splitPending = true;
-          }
-        }
-      }
+      if (isRowMakingProviderRuntimeEvent(event)) splitAssistantText(thread.id);
       const activeTurnId = thread.session?.activeTurnId ?? null;
       const isTerminalTurnEvent = event.type === "turn.completed" || event.type === "turn.aborted";
       const rawEventTurnId = toTurnId(event.turnId);
@@ -3500,7 +3523,7 @@ const make = Effect.gen(function* () {
           yield* bufferReasoning(reasoningSummaryKey, event, runtimeSequence);
           yield* publishReasoningPreview(reasoningSummaryKey, thread.id, rebuildAcceptedProgress);
         } else if (
-          event.type === "item.updated" &&
+          (event.type === "item.updated" || event.type === "item.started") &&
           (event.payload.status ?? "inProgress") === "inProgress"
         ) {
           yield* bufferReasoning(reasoningSummaryKey, event, runtimeSequence);
@@ -3558,6 +3581,7 @@ const make = Effect.gen(function* () {
         const statesForThread = segmentStateByThreadId.get(thread.id) ?? new Map();
         segmentStateByThreadId.set(thread.id, statesForThread);
         const segmentState: AssistantSegmentState = statesForThread.get(assistantMessageId) ?? {
+          turnId: turnId ?? activeTurnId ?? undefined,
           hasText: false,
           splitPending: false,
         };
@@ -4173,6 +4197,7 @@ const make = Effect.gen(function* () {
               reasoningSummaryKey ? event.itemId : undefined,
             );
             if (stable.previous) {
+              if (reasoningSummaryKey) splitAssistantText(thread.id, stable.previous);
               yield* Cache.set(
                 latestActivityUpdateFingerprintByKey,
                 reasoningSummaryKey ? stable.id : key,

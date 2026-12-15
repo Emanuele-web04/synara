@@ -2306,6 +2306,32 @@ openai/gpt-5.4
     },
   );
 
+  it("matches uppercase thinking levels while preserving the exact variant key", () => {
+    const [model] = parseOpenCodeCliModelsOutput(`google/gemini
+{
+  "defaultReasoningEffort":"high",
+  "variants": {
+    "Quick":{"thinkingConfig":{"thinkingLevel":"LOW"}},
+    "Deep":{"thinkingConfig":{"thinkingLevel":"HIGH"}}
+  }
+}`);
+    expect(model?.defaultReasoningEffort).toBe("Deep");
+    expect(model?.supportedReasoningEfforts[1]).toMatchObject({
+      value: "Deep",
+      apiEffortValue: "high",
+    });
+  });
+
+  it("does not reuse one group label for every level", () => {
+    const [model] = parseOpenCodeCliModelsOutput(`custom/chat
+{ "reasoning_options":[{"type":"effort","label":"Effort","values":["low","high"]}] }
+`);
+    expect(model?.supportedReasoningEfforts.map((d) => d.label ?? d.value)).toEqual([
+      "low",
+      "high",
+    ]);
+  });
+
   it("keeps a default that names a preset effort", () => {
     const models = parseOpenCodeCliModelsOutput(`
 openai/gpt-5.4

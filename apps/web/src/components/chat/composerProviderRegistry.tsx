@@ -108,7 +108,14 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
       normalizedOptions = normalizeClaudeModelOptions(model, modelOptions?.claudeAgent, caps);
       break;
     case "cursor":
-      normalizedOptions = normalizeCursorModelOptions(model, modelOptions?.cursor, caps);
+      normalizedOptions = normalizeCursorModelOptions(
+        model,
+        {
+          ...modelOptions?.cursor,
+          ...(promptEffort ? { reasoningEffort: promptEffort } : {}),
+        },
+        caps,
+      );
       break;
     case "antigravity":
       // A saved Orchestrator option may name a planner even after a catalog change.

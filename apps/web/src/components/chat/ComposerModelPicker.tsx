@@ -187,8 +187,9 @@ function groupRowElements(
 export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const { t } = useTranslation();
 
-  const { onOpenChange, onRefreshModels, open, lockedProvider, threadId } = props;
+  const { onOpenChange, onRefreshModels, lockedProvider, threadId } = props;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = props.disabled ? false : props.open;
   const isMenuOpen = open ?? uncontrolledOpen;
   const activeProvider = lockedProvider ?? props.provider;
   const effortControl = props.effortControl ?? "menu";
@@ -247,7 +248,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   // focus hand-off; it is paid when the panel finally closes.
   const selectionCommittedWhileOpenRef = useRef(false);
   const setMenuOpen = (nextOpen: boolean) => {
-    if (open === undefined) {
+    if (props.open === undefined) {
       setUncontrolledOpen(nextOpen);
     }
     onOpenChange?.(nextOpen);
@@ -256,6 +257,11 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
       props.onSelectionCommitted?.();
     }
   };
+
+  const closeDisabledMenu = useEffectEvent(() => setMenuOpen(false));
+  useEffect(() => {
+    if (props.disabled && (props.open ?? uncontrolledOpen)) closeDisabledMenu();
+  }, [props.disabled, props.open, uncontrolledOpen]);
 
   useEffect(() => {
     if (!isMenuOpen) return;
@@ -319,6 +325,13 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     props.runtimeModel,
     t,
   );
+  // Wheel, drag and preview state belong to this account and ladder only.
+  const effortControlKey = JSON.stringify([
+    threadId,
+    activeInstanceId,
+    props.model,
+    currentTraitSelection.reasoningControl.levels.map((level) => level.value),
+  ]);
   const effortBarsLadder =
     (props.showEffortBars ?? true) ? currentTraitSelection.reasoningControl.ladder : null;
   // A mode or preset is not visible in the bars alone; keep its name even when
@@ -589,12 +602,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
       />
       {effortBarsLadder ? (
         <ComposerEffortBars
-          key={JSON.stringify([
-            threadId,
-            activeInstanceId,
-            props.model,
-            effortBarsLadder.levels.map((level) => level.value),
-          ])}
+          key={effortControlKey}
           provider={props.provider}
           providerInstanceId={props.selectedProviderInstanceId}
           threadId={threadId}
@@ -774,6 +782,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
               />
             ))}
           <ComposerModelPickerTraitRows
+            key={effortControlKey}
             selection={currentTraitSelection}
             provider={props.provider}
             providerInstanceId={props.selectedProviderInstanceId}

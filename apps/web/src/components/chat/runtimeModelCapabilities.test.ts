@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { getModelCapabilities, reasoningDescriptorId } from "@synara/shared/model";
 
+import { collapseCursorModelVariants } from "../../cursorModelVariants";
 import { providerModelSupportsAutoRuntimeMode } from "../../lib/runtimeMode";
 import { mergeDynamicModelOptions, type ProviderOptions } from "../../providerModelOptions";
 import { getComposerProviderState } from "./composerProviderRegistry";
@@ -191,6 +192,103 @@ it("keeps the current and default OpenCode aliases distinct across selection and
       modelOptions: undefined,
     }),
   ).toMatchObject({ promptEffort: "deep", modelOptionsForDispatch: undefined });
+});
+
+it("keeps static reasoning when runtime descriptors only concern speed", () => {
+  const runtimeModel: ProviderModelDescriptor = {
+    slug: "gpt-5.5",
+    name: "GPT",
+    supportsFastMode: true,
+    optionDescriptors: [{ id: "fastMode", type: "boolean", label: "Fast mode" }],
+  };
+  const selection = getComposerTraitSelection(
+    "codex",
+    runtimeModel.slug,
+    "",
+    { reasoningEffort: "low" },
+    runtimeModel,
+  );
+  expect(selection.reasoningControl.ladder?.levels.map((l) => l.value)).toEqual([
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+  ]);
+  expect(selection.effort).toBe("low");
+});
+
+it.each([undefined, false])("respects Cursor boolean descriptors when flags are %s", (flag) => {
+  const [runtimeModel] = collapseCursorModelVariants([
+    {
+      slug: "custom",
+      name: "Custom",
+      supportsFastMode: flag,
+      supportsThinkingToggle: flag,
+      optionDescriptors: [
+        { id: "fastMode", label: "Speed", type: "boolean" },
+        { id: "thinking", label: "Thinking", type: "boolean" },
+      ],
+    },
+  ]);
+  const cursor = { fastMode: true, thinking: false };
+  const selection = getComposerTraitSelection("cursor", "custom", "", cursor, runtimeModel);
+  const state = getComposerProviderState({
+    provider: "cursor",
+    model: "custom",
+    prompt: "",
+    runtimeModel,
+    modelOptions: { cursor },
+  });
+  if (flag === false) {
+    expect(selection.fastModeDescriptor).toBeNull();
+    expect(selection.thinkingDescriptor).toBeNull();
+    expect(state.modelOptionsForDispatch).toBeUndefined();
+  } else {
+    expect(selection.fastModeEnabled).toBe(true);
+    expect(selection.thinkingEnabled).toBe(false);
+    expect(state.modelOptionsForDispatch).toMatchObject(cursor);
+  }
+});
+
+it("dispatches the selected Cursor descriptor value when the current level differs from the default", () => {
+  const [runtimeModel] = collapseCursorModelVariants([
+    {
+      slug: "custom",
+      name: "Custom",
+      supportsThinkingToggle: true,
+      contextWindowOptions: [
+        { value: "200k", label: "200K" },
+        { value: "1m", label: "1M" },
+      ],
+      defaultReasoningEffort: "low",
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          type: "select",
+          label: "Effort",
+          currentValue: "high",
+          options: [
+            { id: "high", label: "High" },
+            { id: "low", label: "Low" },
+          ],
+        },
+      ],
+    },
+  ]);
+  const cursor = { thinking: false, contextWindow: "1m" };
+  const selection = getComposerTraitSelection("cursor", "custom", "", cursor, runtimeModel);
+  const state = getComposerProviderState({
+    provider: "cursor",
+    model: "custom",
+    runtimeModel,
+    prompt: "",
+    modelOptions: { cursor },
+  });
+  expect(selection).toMatchObject({ effort: "high", thinkingEnabled: false, contextWindow: "1m" });
+  expect(state.modelOptionsForDispatch).toMatchObject({
+    ...cursor,
+    reasoningEffort: selection.effort,
+  });
 });
 
 it("keeps a partial descriptor list separate from model-specific reasoning", () => {

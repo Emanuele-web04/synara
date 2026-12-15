@@ -703,7 +703,9 @@ export function projectProviderRuntimeActivities(
   // row id is stable for the whole reasoning block. Empty/encrypted boundaries
   // stay hidden.
   if (
-    (event.type === "item.updated" || event.type === "item.completed") &&
+    (event.type === "item.started" ||
+      event.type === "item.updated" ||
+      event.type === "item.completed") &&
     event.payload.itemType === "reasoning" &&
     event.itemId !== undefined &&
     readableReasoningDetail(event.payload.detail) !== undefined
@@ -1645,7 +1647,9 @@ export function providerActivityUpdateDedupeKey(
   const payload = asObject(activity.payload);
   if (activity.kind === "task.progress") {
     if (
-      (event.type === "item.updated" || event.type === "item.completed") &&
+      (event.type === "item.started" ||
+        event.type === "item.updated" ||
+        event.type === "item.completed") &&
       event.payload.itemType === "reasoning" &&
       event.itemId
     ) {
