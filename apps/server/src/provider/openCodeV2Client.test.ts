@@ -42,6 +42,7 @@ const permission = {
 
 function fixture(options?: {
   coldProviders?: boolean;
+  sessionVariant?: string;
   external?: boolean;
   registeredProviderIds?: readonly string[];
   emptyModelsUntil?: number;
@@ -49,6 +50,7 @@ function fixture(options?: {
     ReadonlyArray<{
       readonly providerID: string;
       readonly variants: ReadonlyArray<string>;
+      readonly effort?: string;
       readonly id?: string;
       readonly enabled?: boolean;
     }>
@@ -225,7 +227,10 @@ function fixture(options?: {
             name: entry.providerID,
             enabled: entry.enabled ?? true,
             capabilities: { tools: true, input: ["text"], output: ["text"] },
-            variants: entry.variants.map((id) => ({ id, settings: { reasoningEffort: id } })),
+            variants: entry.variants.map((id) => ({
+              id,
+              settings: { reasoningEffort: entry.effort ?? id },
+            })),
             limit: { context: 1000, output: 100 },
           })),
         });
@@ -266,6 +271,15 @@ function fixture(options?: {
     client: withOpenCodeV2Client(createOpencodeClient(base), {
       ...base,
       external: options?.external === true,
+      ...(options?.sessionVariant
+        ? {
+            sessionModel: {
+              providerID: "local",
+              modelID: "model",
+              variant: options.sessionVariant,
+            },
+          }
+        : {}),
     }),
     calls,
     emit,
@@ -364,6 +378,28 @@ describe("OpenCode V2 client boundary", () => {
       high: { reasoningEffort: "high" },
     });
   });
+
+  it.each([
+    { initial: { variants: ["low"] }, second: { variants: ["low"] } },
+    {
+      initial: { variants: ["deep"], effort: "low" },
+      second: { variants: ["deep"], effort: "medium" },
+    },
+  ])(
+    "waits for the selected variant and its settings to settle from $initial",
+    async ({ initial, second }) => {
+      const server = fixture({
+        sessionVariant: "deep",
+        modelWaves: [initial, second, { variants: ["deep"], effort: "high" }].map((wave) => [
+          { providerID: "local", ...wave },
+        ]),
+      });
+      const inventory = (await server.client.provider.list()).data!;
+      expect(inventory.all[0]?.models.model?.variants).toEqual({
+        deep: { reasoningEffort: "high" },
+      });
+    },
+  );
 
   it("reads a healthy external catalog without a startup wait", async () => {
     const server = fixture({ external: true });

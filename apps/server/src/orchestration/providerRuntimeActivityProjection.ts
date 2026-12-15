@@ -710,6 +710,12 @@ export function projectProviderRuntimeActivities(
   ) {
     const reasoningItemId = String(event.itemId);
     const reasoningDetail = readableReasoningDetail(event.payload.detail)!;
+    const status =
+      event.payload.status === "failed" || event.payload.status === "declined"
+        ? "failed"
+        : event.type === "item.completed" || event.payload.status === "completed"
+          ? "completed"
+          : "inProgress";
     return [
       {
         id: EventId.makeUnsafe(`provider-reasoning:${event.threadId}:${reasoningItemId}`),
@@ -719,9 +725,9 @@ export function projectProviderRuntimeActivities(
         summary: "Reasoning trace",
         payload: toActivityPayload({
           itemType: "reasoning",
-          ...(event.payload.status ? { status: event.payload.status } : {}),
+          status,
           detail:
-            event.payload.status === "inProgress"
+            status === "inProgress"
               ? liveReasoningPreview(reasoningDetail)
               : truncateDetail(reasoningDetail, MAX_REASONING_DETAIL_CHARS),
           data: { toolCallId: reasoningItemId },
@@ -1643,7 +1649,7 @@ export function providerActivityUpdateDedupeKey(
       event.payload.itemType === "reasoning" &&
       event.itemId
     ) {
-      return `${prefix}:reasoning:${event.itemId}`;
+      return activity.id;
     }
     const taskId = asString(payload?.taskId);
     return taskId ? `${prefix}:${taskId}` : undefined;

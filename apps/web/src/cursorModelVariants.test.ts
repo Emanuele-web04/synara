@@ -71,7 +71,9 @@ describe("collapseCursorModelVariants", () => {
           name: "GPT-5.5 1M Extra High",
           upstreamProviderId: "openai",
           upstreamProviderName: "OpenAI",
-          supportedReasoningEfforts: [{ value: "xhigh", label: "Extra High" }],
+          supportedReasoningEfforts: [
+            { value: "xhigh", label: "Extra High", kind: "level", rank: 6 },
+          ],
           defaultReasoningEffort: "xhigh",
           contextWindowOptions: [{ value: "1m", label: "1M", isDefault: true }],
           defaultContextWindow: "1m",
@@ -85,7 +87,7 @@ describe("collapseCursorModelVariants", () => {
         upstreamProviderName: "OpenAI",
         supportedReasoningEfforts: [
           { value: "medium", label: "Medium", isDefault: true },
-          { value: "xhigh", label: "Extra High" },
+          { value: "xhigh", label: "Extra High", kind: "level", rank: 6 },
         ],
         defaultReasoningEffort: "medium",
         contextWindowOptions: [

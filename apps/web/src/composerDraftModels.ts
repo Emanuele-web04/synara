@@ -6,7 +6,6 @@ import {
   GROK_REASONING_EFFORT_OPTIONS,
   ProviderInstanceId,
   ProviderKind,
-  type ClaudeCodeEffort,
   type CodexReasoningEffort,
   type CursorModelOptions,
   type DevinModelOptions,
@@ -15,17 +14,21 @@ import {
   type ModelSelection,
   type ModelSlug,
   type OmpModelOptions,
-  type PiThinkingLevel,
+  type PiModelOptions,
   type ProviderModelOptions,
 } from "@synara/contracts";
 import * as Schema from "effect/Schema";
 
 import {
   getDefaultModel,
+  getModelCapabilities,
+  hasEffortLevel,
   normalizeGrokModelOptions,
   normalizeModelSlug,
   normalizeStoredModelSlug,
   normalizeOmpModelOptions,
+  normalizePiModelOptions,
+  isClaudeCodeEffort,
   resolveModelSlugForProvider,
   resolveSelectableModel,
 } from "@synara/shared/model";
@@ -38,7 +41,6 @@ import type {
   ComposerThreadDraftState,
   ModelSelectionByProviderInstance,
 } from "./composerDraftDomain";
-import { classifyProviderReasoningEffortSupport } from "./lib/codexReasoningEffort";
 
 export const COMPOSER_PROVIDER_KINDS = [
   "codex",
@@ -394,16 +396,9 @@ export function normalizeProviderModelOptions(
       : undefined;
 
   const claudeThinking = booleanOrUndefined(claudeCandidate?.thinking);
-  const claudeEffort: ClaudeCodeEffort | undefined =
-    claudeCandidate?.effort === "low" ||
-    claudeCandidate?.effort === "medium" ||
-    claudeCandidate?.effort === "high" ||
-    claudeCandidate?.effort === "xhigh" ||
-    claudeCandidate?.effort === "max" ||
-    claudeCandidate?.effort === "ultrathink" ||
-    claudeCandidate?.effort === "ultracode"
-      ? claudeCandidate.effort
-      : undefined;
+  const claudeEffort = isClaudeCodeEffort(claudeCandidate?.effort)
+    ? claudeCandidate.effort
+    : undefined;
   const claudeFastMode = booleanOrUndefined(claudeCandidate?.fastMode);
   const claudeAutoCompactWindow =
     trimStringOrUndefined(claudeCandidate?.autoCompactWindow) ??
@@ -468,17 +463,7 @@ export function normalizeProviderModelOptions(
           ...(openCodeAgent !== undefined ? { agent: openCodeAgent } : {}),
         }
       : undefined;
-  const piThinkingLevel: PiThinkingLevel | undefined =
-    piCandidate?.thinkingLevel === "off" ||
-    piCandidate?.thinkingLevel === "minimal" ||
-    piCandidate?.thinkingLevel === "low" ||
-    piCandidate?.thinkingLevel === "medium" ||
-    piCandidate?.thinkingLevel === "high" ||
-    piCandidate?.thinkingLevel === "xhigh" ||
-    piCandidate?.thinkingLevel === "max"
-      ? piCandidate.thinkingLevel
-      : undefined;
-  const pi = piThinkingLevel !== undefined ? { thinkingLevel: piThinkingLevel } : undefined;
+  const pi = normalizePiModelOptions(piCandidate as PiModelOptions | null);
   const devinFastMode = booleanOrUndefined(devinCandidate?.fastMode);
   const devinReasoningEffort = trimStringOrUndefined(devinCandidate?.reasoningEffort);
   const devinThinking = booleanOrUndefined(devinCandidate?.thinking);
@@ -649,11 +634,7 @@ export function reconcileProviderScopedModelSelection(
         : undefined;
   if (
     effort !== undefined &&
-    classifyProviderReasoningEffortSupport({
-      provider: requested.provider,
-      model: requested.model,
-      effort,
-    }) !== "supported"
+    !hasEffortLevel(getModelCapabilities(requested.provider, requested.model), effort.trim())
   ) {
     if (current.provider === "claudeAgent") {
       const { effort: _effort, ...remainingOptions } = current.options ?? {};

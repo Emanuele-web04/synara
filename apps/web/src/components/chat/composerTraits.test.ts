@@ -7,8 +7,6 @@ import {
   planComposerEffortCycle,
   planComposerEffortSetIndex,
   planComposerEffortStep,
-  resolveComposerEffortLadderIndex,
-  resolveComposerOrderedEffortLadder,
   resolveComposerTraitStatusLabel,
 } from "./composerTraits";
 
@@ -218,29 +216,31 @@ describe("planComposerEffortChange", () => {
   });
 });
 
-describe("resolveComposerEffortLadderIndex", () => {
-  it("follows the selected effort and falls back to the first stop", () => {
-    const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
-      reasoningEffort: "high",
-    });
-    expect(resolveComposerEffortLadderIndex(selection)).toBe(
-      selection.effortLevels.findIndex((level) => level.value === "high"),
-    );
-    expect(resolveComposerEffortLadderIndex({ ...selection, effort: "unknown" })).toBe(0);
-  });
-
-  it("rests on the prompt-injected stop while Ultrathink pins the ladder", () => {
-    const selection = getComposerTraitSelection(
-      "claudeAgent",
-      "claude-opus-4-8",
-      "Ultrathink:\nGo",
-      undefined,
-    );
-    expect(selection.ultrathinkPromptControlled).toBe(true);
-    expect(resolveComposerEffortLadderIndex(selection)).toBe(
-      selection.effortLevels.findIndex((level) => level.value === "ultrathink"),
-    );
-  });
+it("falls back to the first available stop when the current and saved values are stale", () => {
+  const selection = getComposerTraitSelection(
+    "codex",
+    "custom",
+    "",
+    { reasoningEffort: "old" },
+    {
+      slug: "custom",
+      name: "Test",
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          label: "Reasoning",
+          type: "select",
+          currentValue: "missing",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+        },
+      ],
+    },
+  );
+  expect(selection.reasoningControl.ladder?.index).toBe(0);
+  expect(selection.effort).toBe("low");
 });
 
 describe("CLI-discovered Claude effort", () => {
@@ -371,13 +371,13 @@ describe("composer trait presentation", () => {
   });
 });
 
-describe("resolveComposerOrderedEffortLadder", () => {
+describe("ordered composer effort levels", () => {
   it("exposes Codex efforts low to high with the current position", () => {
     const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
       reasoningEffort: "high",
     });
 
-    expect(resolveComposerOrderedEffortLadder(selection)).toEqual({
+    expect(selection.reasoningControl.ladder).toEqual({
       levels: [
         expect.objectContaining({ value: "low" }),
         expect.objectContaining({ value: "medium" }),
@@ -393,9 +393,13 @@ describe("resolveComposerOrderedEffortLadder", () => {
       effort: "max",
     });
 
-    expect(
-      resolveComposerOrderedEffortLadder(selection)?.levels.map((level) => level.value),
-    ).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(selection.reasoningControl.ladder?.levels.map((level) => level.value)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
   });
 
   it("fills the xhigh bar while Ultracode is active", () => {
@@ -403,7 +407,7 @@ describe("resolveComposerOrderedEffortLadder", () => {
       effort: "ultracode",
     });
 
-    expect(resolveComposerOrderedEffortLadder(selection)).toEqual({
+    expect(selection.reasoningControl.ladder).toEqual({
       levels: expect.arrayContaining([expect.objectContaining({ value: "xhigh" })]),
       index: 3,
     });
@@ -426,9 +430,10 @@ describe("resolveComposerOrderedEffortLadder", () => {
       ],
     });
 
-    expect(
-      resolveComposerOrderedEffortLadder(selection)?.levels.map((level) => level.value),
-    ).toEqual(["low", "high"]);
+    expect(selection.reasoningControl.ladder?.levels.map((level) => level.value)).toEqual([
+      "low",
+      "high",
+    ]);
   });
 
   it("resolves a persisted OpenCode inner effort to its variant key", () => {
@@ -474,9 +479,10 @@ describe("resolveComposerOrderedEffortLadder", () => {
       defaultReasoningEffort: "high",
     });
 
-    expect(
-      resolveComposerOrderedEffortLadder(selection)?.levels.map((level) => level.value),
-    ).toEqual(["low", "high"]);
+    expect(selection.reasoningControl.ladder?.levels.map((level) => level.value)).toEqual([
+      "low",
+      "high",
+    ]);
   });
 
   it.each([
@@ -505,7 +511,7 @@ describe("resolveComposerOrderedEffortLadder", () => {
         }),
     ],
   ])("is null when %s", (_case, buildSelection) => {
-    expect(resolveComposerOrderedEffortLadder(buildSelection())).toBeNull();
+    expect(buildSelection().reasoningControl.ladder).toBeNull();
   });
 });
 
@@ -587,7 +593,7 @@ describe("planComposerEffortSetIndex", () => {
     const selection = getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "", {
       effort: "ultracode",
     });
-    const ladder = resolveComposerOrderedEffortLadder(selection);
+    const ladder = selection.reasoningControl.ladder;
     const index = ladder?.index ?? -1;
 
     expect(ladder?.levels[index]?.value).toBe("xhigh");

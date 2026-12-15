@@ -4,16 +4,15 @@
 // Depends on: shared model capability helpers and provider model option types.
 
 import {
-  CLAUDE_CODE_MODE_OPTIONS,
   type CodexModelOptions,
   type OpenCodeModelOptions,
   type ProviderOptionDescriptor,
+  type SelectProviderOptionDescriptor,
   type ProviderKind,
   type ProviderModelDescriptor,
 } from "@synara/contracts";
 import {
   applyClaudePromptEffortPrefix,
-  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
   reasoningDescriptorId,
@@ -61,55 +60,8 @@ function getCursorBooleanModelParameter(
   return null;
 }
 
-function asSelectDescriptor(
-  descriptor: ProviderOptionDescriptor | undefined,
-): Extract<ProviderOptionDescriptor, { type: "select" }> | null {
-  return descriptor?.type === "select" ? descriptor : null;
-}
-
-function asBooleanDescriptor(
-  descriptor: ProviderOptionDescriptor | undefined,
-): Extract<ProviderOptionDescriptor, { type: "boolean" }> | null {
-  return descriptor?.type === "boolean" ? descriptor : null;
-}
-
-function primaryTraitSelectDescriptor(
-  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-): Extract<ProviderOptionDescriptor, { type: "select" }> | null {
-  const descriptor =
-    descriptors.find(
-      (candidate): candidate is Extract<ProviderOptionDescriptor, { type: "select" }> =>
-        candidate.type === "select" && candidate.role === "reasoning",
-    ) ??
-    descriptors.find(
-      (candidate): candidate is Extract<ProviderOptionDescriptor, { type: "select" }> =>
-        candidate.type === "select" &&
-        candidate.role === undefined &&
-        candidate.id !== "contextWindow" &&
-        candidate.id !== "autoCompactWindow",
-    );
-  return descriptor && descriptor.options.length > 1 ? descriptor : null;
-}
-
-function selectOptions(descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> | null) {
-  return (
-    descriptor?.options.map((option) => ({
-      value: option.id,
-      label: option.label,
-      ...(option.description ? { description: option.description } : {}),
-      ...(option.isDefault ? { isDefault: true as const } : {}),
-    })) ?? []
-  );
-}
-
-// Merges legacy capability flags with descriptor-specific prompt injection hints.
-function promptInjectedValuesForDescriptor(
-  capsPromptInjectedValues: ReadonlyArray<string>,
-  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> | null,
-) {
-  return Array.from(
-    new Set([...capsPromptInjectedValues, ...(descriptor?.promptInjectedValues ?? [])]),
-  );
+function selectOptions(descriptor: SelectProviderOptionDescriptor | null) {
+  return descriptor?.options.map(({ id: value, ...choice }) => ({ value, ...choice })) ?? [];
 }
 
 const EFFORT_LABEL_KEYS: Readonly<Record<string, string>> = {
@@ -182,7 +134,7 @@ function presentTraitDescriptor(
     SOURCE_TRAIT_LABELS[descriptor.id] === descriptor.label;
   if (runtimeModel?.optionDescriptors && !generatedDescriptor) return descriptor;
   const labelKey = TRAIT_LABEL_KEYS[descriptor.id];
-  const label = labelKey ? translate(labelKey) : descriptor.label;
+  const label = typeof labelKey === "string" ? translate(labelKey) : descriptor.label;
   if (descriptor.type !== "select") return { ...descriptor, label };
   const isContext = descriptor.role === "context";
   return {
@@ -212,7 +164,7 @@ function presentTraitDescriptor(
             : EFFORT_LABEL_KEYS[option.id];
       return {
         ...option,
-        ...(optionLabelKey ? { label: translate(optionLabelKey) } : {}),
+        ...(typeof optionLabelKey === "string" ? { label: translate(optionLabelKey) } : {}),
         ...(option.id === "ultracode" && option.description && !discovered?.description
           ? { description: translate("chat:effortUltracodeDescription") }
           : {}),
@@ -231,41 +183,29 @@ export function getComposerTraitSelection(
   translate: typeof t = t,
 ) {
   const caps = getRuntimeAwareModelCapabilities({ provider, model, runtimeModel });
-  const openCodeVariant =
+  const selections =
     provider === "opencode"
-      ? resolveOpenCodeVariantKey(
-          (modelOptions as OpenCodeModelOptions | undefined)?.variant,
-          runtimeModel,
-        )
-      : undefined;
-  const effectiveModelOptions =
-    openCodeVariant &&
-    openCodeVariant !== (modelOptions as OpenCodeModelOptions | undefined)?.variant
-      ? { ...(modelOptions as OpenCodeModelOptions), variant: openCodeVariant }
+      ? {
+          ...modelOptions,
+          variant: resolveOpenCodeVariantKey(
+            (modelOptions as OpenCodeModelOptions | undefined)?.variant,
+            caps.variantOptions,
+          ),
+        }
       : modelOptions;
-  const descriptors = getProviderOptionDescriptors({
-    provider,
-    caps,
-    selections: effectiveModelOptions as Record<string, unknown> | undefined,
-  }).map((descriptor) => presentTraitDescriptor(descriptor, provider, runtimeModel, translate));
-  const primarySelectDescriptor = primaryTraitSelectDescriptor(descriptors);
-  const contextWindowDescriptor = asSelectDescriptor(
-    descriptors.find(
-      (descriptor) =>
-        descriptor.type === "select" &&
-        descriptor.role === "context" &&
-        descriptor.id === "autoCompactWindow",
-    ) ??
-      descriptors.find(
-        (descriptor) => descriptor.type === "select" && descriptor.role === "context",
-      ),
+  const descriptors = getProviderOptionDescriptors({ provider, caps, selections }).map(
+    (descriptor) => presentTraitDescriptor(descriptor, provider, runtimeModel, translate),
   );
-  const fastModeDescriptor = asBooleanDescriptor(
-    descriptors.find((descriptor) => descriptor.id === "fastMode"),
-  );
-  const thinkingDescriptor = asBooleanDescriptor(
-    descriptors.find((descriptor) => descriptor.id === "thinking"),
-  );
+  const selects = descriptors.filter((d) => d.type === "select");
+  const reasoning = selects.find((d) => d.role === "reasoning");
+  const primarySelectDescriptor = reasoning && reasoning.options.length > 1 ? reasoning : null;
+  const contextWindowDescriptor =
+    selects.find((d) => d.role === "context" && d.id === "autoCompactWindow") ??
+    selects.find((d) => d.role === "context") ??
+    null;
+  const toggles = descriptors.filter((d) => d.type === "boolean");
+  const fastModeDescriptor = toggles.find((d) => d.id === "fastMode") ?? null;
+  const thinkingDescriptor = toggles.find((d) => d.id === "thinking") ?? null;
   const effortLevels = selectOptions(primarySelectDescriptor);
   const contextWindowOptions = selectOptions(contextWindowDescriptor);
   const defaultEffort =
@@ -276,16 +216,9 @@ export function getComposerTraitSelection(
     contextWindowDescriptor?.options.find((option) => option.isDefault)?.id ??
     contextWindowDescriptor?.options[0]?.id ??
     null;
-  const resolvedEffort = trimOrNull(
-    getProviderOptionCurrentValue(primarySelectDescriptor) as string | undefined,
-  );
-  const resolvedContextWindow = trimOrNull(
-    getProviderOptionCurrentValue(contextWindowDescriptor) as string | undefined,
-  );
-  const promptInjectedValues = promptInjectedValuesForDescriptor(
-    caps.promptInjectedEffortLevels,
-    primarySelectDescriptor,
-  );
+  const resolvedEffort = primarySelectDescriptor?.currentValue;
+  const resolvedContextWindow = contextWindowDescriptor?.currentValue;
+  const promptInjectedValues = caps.promptInjectedEffortLevels;
   const isPromptInjected = resolvedEffort ? promptInjectedValues.includes(resolvedEffort) : false;
   const effort = resolvedEffort && !isPromptInjected ? resolvedEffort : defaultEffort;
 
@@ -305,21 +238,18 @@ export function getComposerTraitSelection(
     provider === "codex" && runtimeModel?.supportsUltrafastMode === true;
   const ultrafastModeEnabled =
     supportsUltrafastMode &&
-    (effectiveModelOptions as CodexModelOptions | undefined)?.serviceTier === "ultrafast";
+    (modelOptions as CodexModelOptions | undefined)?.serviceTier === "ultrafast";
 
   const contextWindow = resolvedContextWindow ?? defaultContextWindow;
 
   const ultrathinkPromptControlled =
-    promptInjectedValues.length > 0 && isClaudeUltrathinkPrompt(prompt);
+    provider === "claudeAgent" &&
+    promptInjectedValues.length > 0 &&
+    isClaudeUltrathinkPrompt(prompt);
   const reasoningControl = resolveReasoningControl({
     descriptor: primarySelectDescriptor,
-    activeValue: ultrathinkPromptControlled
-      ? (promptInjectedValues.find((value) => value === "ultrathink") ??
-        promptInjectedValues[0] ??
-        null)
-      : (resolvedEffort ?? effort),
+    activeValue: ultrathinkPromptControlled ? (promptInjectedValues[0] ?? null) : effort,
     promptInjectedValues,
-    legacyModeValues: CLAUDE_CODE_MODE_OPTIONS,
   });
 
   return {
@@ -436,6 +366,7 @@ export function planComposerEffortChange(input: {
   const nextOption = selection.effortLevels.find((option) => option.value === value);
   if (!nextOption) return null;
   if (selection.promptInjectedValues.includes(nextOption.value)) {
+    if (provider !== "claudeAgent") return null;
     return {
       kind: "prompt",
       prompt:
@@ -458,55 +389,15 @@ export function planComposerEffortCycle(input: {
   const { selection } = input;
   if (selection.ultrathinkPromptControlled) return null;
   // Cycle only through real levels. Modes and presets stay in the menu.
-  const ladder = resolveComposerOrderedEffortLadder(selection);
+  const ladder = selection.reasoningControl.ladder;
   if (!ladder) return null;
   const nextLevel = ladder.levels[(ladder.index + 1) % ladder.levels.length];
   return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
 }
 
-// Index of the effort the slider thumb should rest on. While Ultrathink is
-// pinned by the prompt the resolved `effort` falls back to the default, so the
-// thumb follows the prompt-injected level instead when the ladder exposes it.
-export function resolveComposerEffortLadderIndex(
-  selection: Pick<
-    ReturnType<typeof getComposerTraitSelection>,
-    "effort" | "effortLevels" | "promptInjectedValues" | "ultrathinkPromptControlled"
-  >,
-): number {
-  if (selection.ultrathinkPromptControlled) {
-    const promptInjectedValues = new Set(selection.promptInjectedValues);
-    const injectedIndex = selection.effortLevels.findIndex((level) =>
-      promptInjectedValues.has(level.value),
-    );
-    if (injectedIndex >= 0) return injectedIndex;
-  }
-  const index = selection.effortLevels.findIndex((level) => level.value === selection.effort);
-  return index >= 0 ? index : 0;
-}
-
-export type ComposerOrderedEffortLadder = {
-  readonly levels: ReadonlyArray<{ readonly value: string; readonly label: string }>;
-  /** Position of the current effort within `levels`. */
-  readonly index: number;
-};
-
-// The shared resolver decides which choices are levels. Bars exist only when
-// there are at least two levels and the active effort (or a mode's underlying
-// API effort) sits on that scale. Modes and presets never become bars.
-export function resolveComposerOrderedEffortLadder(
-  selection: Pick<ComposerTraitSelection, "reasoningControl">,
-): ComposerOrderedEffortLadder | null {
-  const control = selection.reasoningControl;
-  if (!control || !control.isSelector) return null;
-  const activeLevelValue = control.activeLevelValue;
-  if (!activeLevelValue) return null;
-  const index = control.levels.findIndex((level) => level.value === activeLevelValue);
-  if (index < 0) return null;
-  return {
-    levels: control.levels.map(({ value, label }) => ({ value, label })),
-    index,
-  };
-}
+export type ComposerOrderedEffortLadder = NonNullable<
+  ComposerTraitSelection["reasoningControl"]["ladder"]
+>;
 
 // Jump to one position of the ordered ladder (0 is the least effort). Returns null when
 // the ladder is not ordered, the index is off the ladder, or it is already the current one.
@@ -516,7 +407,7 @@ export function planComposerEffortSetIndex(input: {
   prompt: string;
   index: number;
 }): ComposerEffortChangePlan | null {
-  const ladder = resolveComposerOrderedEffortLadder(input.selection);
+  const ladder = input.selection.reasoningControl.ladder;
   if (!ladder) return null;
   const nextLevel = ladder.levels[input.index];
   // Compare values, not indexes: a mode can fill the same bar as the level it
@@ -533,7 +424,7 @@ export function planComposerEffortStep(input: {
   prompt: string;
   direction: 1 | -1;
 }): ComposerEffortChangePlan | null {
-  const ladder = resolveComposerOrderedEffortLadder(input.selection);
+  const ladder = input.selection.reasoningControl.ladder;
   if (!ladder) return null;
   return planComposerEffortSetIndex({ ...input, index: ladder.index + input.direction });
 }

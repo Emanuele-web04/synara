@@ -1,4 +1,8 @@
-import { type ProviderModelDescriptor, ThreadId } from "@synara/contracts";
+import {
+  type ProviderModelDescriptor,
+  type ProviderModelOptions,
+  ThreadId,
+} from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { getComposerProviderState } from "./composerProviderRegistry";
@@ -934,72 +938,41 @@ describe("getComposerProviderState", () => {
     });
   });
 
-  it("dispatches only a thinking level the model's ladder offers", () => {
-    const omp = getComposerProviderState({
-      provider: "omp",
-      model: "deepseek/deepseek-v4-mini",
-      runtimeModel: OMP_RUNTIME_MODEL_WITHOUT_MAX,
-      prompt: "",
-      modelOptions: { omp: { thinkingLevel: "max" } },
-    });
-    const pi = getComposerProviderState({
-      provider: "pi",
-      model: "pi/glm-5",
-      runtimeModel: PI_RUNTIME_MODEL_WITHOUT_XHIGH,
-      prompt: "",
-      modelOptions: { pi: { thinkingLevel: "xhigh" } },
-    });
-
-    expect(omp).toEqual({
-      provider: "omp",
-      promptEffort: "medium",
-      modelOptionsForDispatch: undefined,
-    });
-    expect(pi).toEqual({
-      provider: "pi",
-      promptEffort: "low",
-      modelOptionsForDispatch: undefined,
-    });
-  });
-
-  it("still dispatches the saved thinking level the model does offer", () => {
-    const state = getComposerProviderState({
-      provider: "omp",
-      model: "deepseek/deepseek-v4-mini",
-      runtimeModel: OMP_RUNTIME_MODEL_WITHOUT_MAX,
-      prompt: "",
-      modelOptions: { omp: { thinkingLevel: "high" } },
-    });
-
-    expect(state.promptEffort).toBe("high");
-    expect(state.modelOptionsForDispatch).toEqual({ thinkingLevel: "high" });
-  });
-
-  it("keeps the saved thinking level when the user switches back to a model that offers it", () => {
-    const saved = { omp: { thinkingLevel: "max" as const } };
-    const narrow = getComposerProviderState({
-      provider: "omp",
-      model: "deepseek/deepseek-v4-mini",
-      runtimeModel: OMP_RUNTIME_MODEL_WITHOUT_MAX,
-      prompt: "",
-      modelOptions: saved,
-    });
-    const wide = getComposerProviderState({
-      provider: "omp",
-      model: "deepseek/deepseek-v4-flash",
-      runtimeModel: OMP_RUNTIME_MODEL_WITH_REASONING,
-      prompt: "",
-      modelOptions: saved,
-    });
-
-    expect(narrow.modelOptionsForDispatch).toBeUndefined();
-    expect(wide).toEqual({
-      provider: "omp",
-      promptEffort: "max",
-      modelOptionsForDispatch: { thinkingLevel: "max" },
-    });
-    expect(saved.omp.thinkingLevel).toBe("max");
-  });
+  it.each([
+    ["omp", OMP_RUNTIME_MODEL_WITHOUT_MAX, "max", "medium"],
+    ["pi", PI_RUNTIME_MODEL_WITHOUT_XHIGH, "xhigh", "low"],
+  ] as const)(
+    "restricts %s dispatch to the current model without overwriting the saved level",
+    (provider, runtimeModel, thinkingLevel, fallback) => {
+      const saved = { [provider]: { thinkingLevel } };
+      const select = (model: ProviderModelDescriptor, modelOptions: ProviderModelOptions = saved) =>
+        getComposerProviderState({
+          provider,
+          model: model.slug,
+          runtimeModel: model,
+          prompt: "",
+          modelOptions,
+        });
+      expect(select(runtimeModel)).toEqual({
+        provider,
+        promptEffort: fallback,
+        modelOptionsForDispatch: undefined,
+      });
+      expect(select(runtimeModel, { [provider]: { thinkingLevel: "high" } })).toEqual({
+        provider,
+        promptEffort: "high",
+        modelOptionsForDispatch: { thinkingLevel: "high" },
+      });
+      if (provider === "omp") {
+        expect(select(OMP_RUNTIME_MODEL_WITH_REASONING)).toEqual({
+          provider,
+          promptEffort: thinkingLevel,
+          modelOptionsForDispatch: { thinkingLevel },
+        });
+      }
+      expect(saved[provider]?.thinkingLevel).toBe(thinkingLevel);
+    },
+  );
 
   it("does not render a traits picker for OpenCode models without exposed controls", () => {
     const threadId = ThreadId.makeUnsafe("thread-opencode-traits-hidden");

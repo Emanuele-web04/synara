@@ -57,12 +57,18 @@ export function openCodeV2Session(session: SessionInfo): Session {
   };
 }
 
-function inventoryReasoningOptions(settings: ModelInfo["settings"]): Record<string, unknown> {
+export function inventoryReasoningOptions(settings: ModelInfo["settings"]) {
   const effort = settings && readOpenCodeEffortSetting(settings)?.toLowerCase();
   // Raw settings may include credentials. Retain only recognized reasoning tokens.
   return effort && reasoningValueSemantics(effort).kind !== "preset"
     ? { reasoningEffort: effort }
     : {};
+}
+
+export function inventoryVariantOptions(variant: ModelInfo["variants"][number]) {
+  return isOpenCodeVariantDisabled(variant) || isOpenCodeVariantDisabled(variant.settings)
+    ? { disabled: true }
+    : inventoryReasoningOptions(variant.settings);
 }
 
 export function openCodeV2Inventory(
@@ -89,12 +95,7 @@ export function openCodeV2Inventory(
               capabilities: { reasoning: model.variants.length > 0 },
               options: inventoryReasoningOptions(model.settings),
               variants: Object.fromEntries(
-                model.variants.map((variant) => [
-                  variant.id,
-                  isOpenCodeVariantDisabled(variant) || isOpenCodeVariantDisabled(variant.settings)
-                    ? { disabled: true }
-                    : inventoryReasoningOptions(variant.settings),
-                ]),
+                model.variants.map((variant) => [variant.id, inventoryVariantOptions(variant)]),
               ),
             },
           ]),

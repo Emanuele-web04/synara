@@ -4740,6 +4740,168 @@ describe("ProviderRuntimeIngestion", () => {
     );
   });
 
+  it("isolates reused reasoning IDs across turns and subagent threads", async () => {
+    const harness = await createHarness();
+    const firstAt = "2026-10-03T10:00:30.000Z";
+    const lastAt = "2026-10-03T10:00:31.000Z";
+    const child = { providerThreadId: "child", providerParentThreadId: "parent" };
+    for (const id of ["first", "second", "child"]) {
+      const base = {
+        turnId: asTurnId(id === "child" ? "first" : id),
+        itemId: asItemId("thought"),
+        ...(id === "child" ? { providerRefs: child } : {}),
+      };
+      emitCodex(harness, firstAt, {
+        ...base,
+        type: "content.delta",
+        eventId: asEventId(id + "-delta"),
+        payload: { streamKind: "reasoning_summary_text", delta: id },
+      });
+      emitCodex(harness, lastAt, {
+        ...base,
+        type: "item.completed",
+        eventId: asEventId(id + "-done"),
+        payload: { itemType: "reasoning" },
+      });
+    }
+    await harness.drain();
+    const parent = await harness.readProjectedThread();
+    const rows = parent?.activities.filter((row) => row.summary === "Reasoning trace");
+    expect(rows).toHaveLength(2);
+    for (const id of ["first", "second"]) {
+      expect(rows?.find((row) => row.turnId === id)).toMatchObject({
+        createdAt: firstAt,
+        payload: { status: "completed", detail: id, lastActivityAt: lastAt },
+      });
+    }
+    const projected = await harness.readProjectedThread(asThreadId("subagent:thread-1:child"));
+    expect(projected?.activities.filter((row) => row.summary === "Reasoning trace")).toMatchObject([
+      { payload: { status: "completed", detail: "child" } },
+    ]);
+  });
+
+  it("keeps durable reasoning IDs distinct across colon-delimited child and item IDs", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    for (const [child, item] of [
+      ["one", "two:thought"],
+      ["one:two", "thought"],
+    ] as const) {
+      emitCodex(harness, now, {
+        type: "item.completed",
+        eventId: asEventId("done-" + child),
+        providerRefs: { providerThreadId: child, providerParentThreadId: "parent" },
+        turnId: asTurnId("same-turn"),
+        itemId: asItemId(item),
+        payload: { itemType: "reasoning", detail: child },
+      });
+    }
+    await harness.drain();
+    for (const child of ["one", "one:two"]) {
+      const thread = await harness.readProjectedThread(asThreadId("subagent:thread-1:" + child));
+      expect(
+        thread?.activities.find((row) => row.summary === "Reasoning trace")?.payload,
+      ).toMatchObject({ detail: child });
+    }
+  });
+
+  it("settles buffered detail on terminal updates and ignores stale in-progress flags", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    for (const [type, status, expected] of [
+      ["item.updated", "declined", "failed"],
+      ["item.updated", "completed", "completed"],
+      ["item.completed", "inProgress", "completed"],
+    ] as const) {
+      const itemId = asItemId(status);
+      const turnId = asTurnId("first");
+      emitCodex(harness, now, {
+        type: "content.delta",
+        eventId: asEventId("delta-" + status),
+        itemId,
+        turnId,
+        payload: { streamKind: "reasoning_summary_text", delta: status },
+      });
+      emitCodex(harness, now, {
+        type,
+        eventId: asEventId("done-" + status),
+        itemId,
+        turnId,
+        payload: { itemType: "reasoning", status },
+      });
+      await harness.drain();
+      const row = (await harness.readProjectedThread())?.activities.find(
+        (row) => row.id === "provider-reasoning:thread-1:" + itemId,
+      );
+      expect.soft(row?.payload).toMatchObject({ status: expected, detail: status });
+    }
+  });
+
+  it("settles a reasoning snapshot without deltas or a final detail", async () => {
+    const harness = await createHarness();
+    const base = { turnId: asTurnId("first"), itemId: asItemId("thought") };
+    for (const detail of ["partial", "full snapshot"]) {
+      emitCodex(harness, "2026-10-03T10:00:30.000Z", {
+        ...base,
+        type: "item.updated",
+        eventId: asEventId("update-" + detail),
+        payload: { itemType: "reasoning", detail },
+      });
+    }
+    await harness.drain();
+    expect((await harness.readProjectedThread())?.activities.at(-1)?.payload).toMatchObject({
+      status: "inProgress",
+      detail: "full snapshot",
+    });
+    emitCodex(harness, "2026-10-03T10:00:31.000Z", {
+      type: "turn.aborted",
+      turnId: base.turnId,
+      eventId: asEventId("stop"),
+      payload: { reason: "User interrupted" },
+    });
+    await harness.drain();
+    expect(
+      (await harness.readProjectedThread())?.activities.find(
+        (row) => row.summary === "Reasoning trace",
+      )?.payload,
+    ).toMatchObject({ status: "failed", detail: "full snapshot" });
+  });
+
+  it("keeps reasoning buffers separate for turn and item IDs containing colons", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    for (const [turn, item] of [
+      ["a", "b:c"],
+      ["a:b", "c"],
+    ] as const) {
+      emitCodex(harness, now, {
+        type: "content.delta",
+        eventId: asEventId("delta-" + turn),
+        turnId: asTurnId(turn),
+        itemId: asItemId(item),
+        payload: { streamKind: "reasoning_summary_text", delta: turn },
+      });
+    }
+    emitCodex(harness, now, {
+      type: "turn.completed",
+      eventId: asEventId("complete-a"),
+      turnId: asTurnId("a"),
+      payload: { state: "completed" },
+    });
+    await harness.drain();
+    const rows = (await harness.readProjectedThread())?.activities.filter(
+      (row) => row.summary === "Reasoning trace",
+    );
+    expect(rows?.find((row) => row.turnId === "a")?.payload).toMatchObject({
+      detail: "a",
+      status: "completed",
+    });
+    expect(rows?.find((row) => row.turnId === "a:b")?.payload).toMatchObject({
+      detail: "a:b",
+      status: "inProgress",
+    });
+  });
+
   it("streams and settles reasoning without an item lifecycle, ignoring late previews", async () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
@@ -4902,17 +5064,16 @@ describe("ProviderRuntimeIngestion", () => {
     await harness.drain();
 
     const thread = await harness.readProjectedThread();
-    expect(
-      thread?.activities.filter(
-        (activity) => activity.id === `provider-reasoning:thread-1:${itemId}`,
-      ),
-    ).toEqual([
-      expect.objectContaining({
-        createdAt,
-        sequence: first.sequence,
-        payload: expect.objectContaining({ status: "completed", detail: "Checking the files." }),
-      }),
-    ]);
+    expect(thread?.activities.filter((activity) => activity.summary === "Reasoning trace")).toEqual(
+      [
+        expect.objectContaining({
+          id: `provider-reasoning-turn:${JSON.stringify([base.threadId, base.turnId, itemId])}`,
+          createdAt,
+          sequence: first.sequence,
+          payload: expect.objectContaining({ status: "completed", detail: "Checking the files." }),
+        }),
+      ],
+    );
     expect(thread?.messages.map((message) => message.text)).toEqual(["Visible answer."]);
   });
 
@@ -5289,8 +5450,9 @@ describe("ProviderRuntimeIngestion", () => {
     async (newerRows) => {
       const harness = await createHarness({ startIngestion: false });
       const createdAt = "2026-10-03T10:02:00.000Z";
+      const itemId = asItemId(newerRows ? "persisted-thought" : "legacy:thought");
       const activity = {
-        id: asEventId("provider-reasoning:thread-1:persisted-thought"),
+        id: asEventId(`provider-reasoning:thread-1:${itemId}`),
         tone: "tool" as const,
         kind: "task.progress",
         summary: "Reasoning trace",
@@ -5326,8 +5488,8 @@ describe("ProviderRuntimeIngestion", () => {
       }
       const readDurableThought = () =>
         Effect.runPromise(sql`
-      SELECT payload_json, created_at, sequence FROM projection_thread_activities
-      WHERE activity_id = ${activity.id}
+      SELECT activity_id, payload_json, created_at, sequence FROM projection_thread_activities
+      WHERE turn_id = ${activity.turnId} AND summary = ${activity.summary}
     `);
       const persisted = await readDurableThought();
       expect(persisted).toHaveLength(1);
@@ -5338,7 +5500,7 @@ describe("ProviderRuntimeIngestion", () => {
           eventId: asEventId("late-persisted-thought-completion"),
           threadId: asThreadId("thread-1"),
           turnId: activity.turnId,
-          itemId: asItemId("persisted-thought"),
+          itemId,
           createdAt: "2026-10-03T10:02:01.000Z",
           payload: { itemType: "reasoning", status: "completed", detail: "Late success" },
         }),

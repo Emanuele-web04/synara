@@ -5,7 +5,7 @@
  * @module AcpConfigOptions
  */
 import { type ProviderModelDescriptor } from "@synara/contracts";
-import { reasoningValueSemantics } from "@synara/shared/model";
+import { reasoningChoiceFromEffort, reasoningValueSemantics } from "@synara/shared/model";
 import type * as Acp from "@agentclientprotocol/sdk";
 
 export function availableAuthMethodIds(
@@ -39,16 +39,11 @@ function acpEffort(effort: Acp.SessionConfigSelectOption) {
   };
 }
 
-function acpEffortChoice(effort: Acp.SessionConfigSelectOption) {
-  const { value, ...rest } = acpEffort(effort);
-  return { id: value, ...rest };
-}
-
 export function buildAcpModelDescriptor(
   model: Acp.SessionConfigSelectOption,
   levelOption: Extract<Acp.SessionConfigOption, { readonly type: "select" }> | undefined,
 ): ProviderModelDescriptor {
-  const efforts = levelOption ? flattenConfigOptions(levelOption.options) : [];
+  const efforts = levelOption ? flattenConfigOptions(levelOption.options).map(acpEffort) : [];
   const optionDescriptors = levelOption
     ? [
         {
@@ -56,7 +51,7 @@ export function buildAcpModelDescriptor(
           label: levelOption.name,
           type: "select" as const,
           role: "reasoning" as const,
-          options: efforts.map(acpEffortChoice),
+          options: efforts.map(reasoningChoiceFromEffort),
           ...(levelOption.currentValue ? { currentValue: levelOption.currentValue } : {}),
         },
       ]
@@ -65,7 +60,7 @@ export function buildAcpModelDescriptor(
     slug: model.value,
     name: model.name,
     ...(model.description ? { description: model.description } : {}),
-    supportedReasoningEfforts: efforts.map(acpEffort),
+    supportedReasoningEfforts: efforts,
     ...(optionDescriptors ? { optionDescriptors } : {}),
     supportsFastMode: false,
     supportsThinkingToggle: false,

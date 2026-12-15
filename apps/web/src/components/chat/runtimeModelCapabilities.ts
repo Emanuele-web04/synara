@@ -1,51 +1,52 @@
 // FILE: runtimeModelCapabilities.ts
 // Purpose: Bridges runtime-discovered model metadata into composer capabilities without replacing static defaults wholesale.
 // Layer: Chat composer helpers
-// Exports: runtime model lookup and Codex capability overrides derived from provider discovery responses.
+// Exports: runtime model lookup and capability overrides derived from provider discovery.
 
-import type {
-  EffortOption,
-  ModelCapabilities,
-  ProviderKind,
-  ProviderModelDescriptor,
-  ProviderOptionDescriptor,
+import {
+  CLAUDE_CODE_EFFORT_OPTIONS,
+  GROK_REASONING_EFFORT_OPTIONS,
+  OMP_THINKING_LEVEL_OPTIONS,
+  PI_THINKING_LEVEL_OPTIONS,
+  type EffortOption,
+  type ModelCapabilities,
+  type ProviderKind,
+  type ProviderModelDescriptor,
 } from "@synara/contracts";
 import {
   getClaudeContextWindowSuffix,
   getDefaultEffort,
+  getEffectiveClaudeCodeEffort,
   getModelCapabilities,
   isClaudeFloatingModelAlias,
   normalizeModelSlug,
   resolveSelectableModel,
+  reasoningChoiceFromEffort,
+  reasoningDescriptorId,
   type SelectableModelOption,
   trimOrNull,
 } from "@synara/shared/model";
 import { normalizeCursorModelVariantBaseId } from "../../cursorModelVariants";
 import { normalizeClaudeModelOptionSlug } from "../../providerModelOptions";
 
+// These providers use literal unions on the wire. Other adapters accept
+// arbitrary discovered keys (including model-specific presets).
+const fixedEfforts: Partial<Record<ProviderKind, readonly string[]>> = {
+  claudeAgent: CLAUDE_CODE_EFFORT_OPTIONS,
+  grok: GROK_REASONING_EFFORT_OPTIONS,
+  pi: PI_THINKING_LEVEL_OPTIONS,
+  omp: OMP_THINKING_LEVEL_OPTIONS,
+};
+
 function runtimeEffortLabel(value: string): string {
-  switch (value) {
-    case "none":
-      return "None";
-    case "minimal":
-      return "Minimal";
-    case "low":
-      return "Low";
-    case "medium":
-      return "Medium";
-    case "high":
-      return "High";
-    case "xhigh":
-      return "Extra High";
-    case "max":
-      return "Max";
-    default:
-      return value
-        .split(/[-_\s]+/u)
-        .filter((segment) => segment.length > 0)
-        .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
-        .join(" ");
-  }
+  if (value === "xhigh") return "Extra High";
+  return (
+    value
+      .split(/[-_\s]+/u)
+      .filter(Boolean)
+      .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
+      .join(" ") || value
+  );
 }
 
 // Matches persisted support metadata to the model that will actually be sent.
@@ -73,14 +74,15 @@ export function resolveRuntimeModelDescriptor(input: {
     return undefined;
   }
 
-  const normalizedModel = normalizeModelSlug(model, provider) ?? trimOrNull(model);
+  const requested = trimOrNull(model);
+  const normalizedModel = normalizeModelSlug(requested, provider) ?? requested;
   if (!normalizedModel) {
     return undefined;
   }
 
   // A sibling variant or floating alias must never mask an exact catalog entry.
   const exactMatch =
-    runtimeModels.find((candidate) => candidate.slug === model?.trim()) ??
+    runtimeModels.find((candidate) => candidate.slug === requested) ??
     runtimeModels.find(
       (candidate) => normalizeModelSlug(candidate.slug, provider) === normalizedModel,
     ) ??
@@ -105,146 +107,123 @@ export function resolveRuntimeModelDescriptor(input: {
   );
 }
 
-/**
- * A persisted OpenCode `variant` may predate dispatching the variant key: older
- * catalogs listed the inner effort as the option value. Keep the saved key when
- * it is still a real variant; otherwise map its effort back to the owning
- * variant instead of dropping the selection. Unchanged input is returned as-is.
- */
+// Older OpenCode catalogs saved the inner effort. An exact variant key wins,
+// followed by the default among aliases sharing that effort.
 export function resolveOpenCodeVariantKey(
   variant: string | null | undefined,
-  runtimeModel: ProviderModelDescriptor | undefined,
+  options: ModelCapabilities["variantOptions"],
 ): string | undefined {
-  const saved = variant?.trim();
+  const saved = trimOrNull(variant);
   if (!saved) return undefined;
-  const efforts = runtimeModel?.supportedReasoningEfforts;
-  if (!efforts || efforts.length === 0) return saved;
-  // A real variant key always wins, even when another variant shares its name.
-  if (efforts.some((effort) => effort.value === saved)) return saved;
-  const matches = efforts.filter((effort) => effort.apiEffortValue === saved);
-  const match =
-    matches.find((effort) => effort.value === runtimeModel?.defaultReasoningEffort) ?? matches[0];
-  return match?.value ?? saved;
+  if (!options?.length || options.some((option) => option.value === saved)) return saved;
+  const matches = options.filter((option) => option.apiEffortValue === saved);
+  return (matches.find((option) => option.isDefault) ?? matches[0])?.value ?? saved;
 }
 
-// Older hosts publish Claude effort descriptors without a default. Composer normalization
-// drops the default level, so without it an unset effort reads as the first level.
-function withClaudeEffortDefault(
-  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-  defaultEffort: string | null,
-): ReadonlyArray<ProviderOptionDescriptor> {
-  if (!defaultEffort) return descriptors;
-  return descriptors.map((descriptor) =>
-    descriptor.type === "select" &&
-    descriptor.id === "effort" &&
-    !descriptor.options.some((option) => option.isDefault) &&
-    descriptor.options.some((option) => option.id === defaultEffort)
-      ? {
-          ...descriptor,
-          options: descriptor.options.map((option) =>
-            option.id === defaultEffort ? { ...option, isDefault: true as const } : option,
-          ),
-        }
-      : descriptor,
-  );
-}
-
-function runtimeEffortOption(
-  effort: NonNullable<ProviderModelDescriptor["supportedReasoningEfforts"]>[number],
-  defaultEffort: string | null,
-): EffortOption {
-  const description = trimOrNull(effort.description);
-  return {
-    value: effort.value,
-    label: trimOrNull(effort.label) ?? runtimeEffortLabel(effort.value),
-    ...(description ? { description } : {}),
-    ...(effort.value === defaultEffort ? { isDefault: true as const } : {}),
-    ...(effort.kind ? { kind: effort.kind } : {}),
-    ...(effort.rank !== undefined ? { rank: effort.rank } : {}),
-    ...(effort.controlSource ? { controlSource: effort.controlSource } : {}),
-    ...(effort.apiEffortValue ? { apiEffortValue: effort.apiEffortValue } : {}),
-  };
-}
-
-// Reuses static capability flags but lets runtime-discovered models override exposed effort menus.
-export function getRuntimeAwareModelCapabilities(input: {
+// Normalize the two discovery formats once so dispatch sees the same choices
+// as the picker, including hosts that publish only an option descriptor.
+export function getRuntimeAwareModelCapabilities({
+  provider,
+  model,
+  runtimeModel,
+}: {
   provider: ProviderKind;
   model: string | null | undefined;
   runtimeModel?: ProviderModelDescriptor | undefined;
 }): ModelCapabilities {
-  const staticCapabilities = getModelCapabilities(input.provider, input.model);
-  // Runtime discovery is authoritative when available; the static table is only a startup fallback.
-  //
-  // Two rules, deliberately. Claude's static table owns the fact, so an omission defers to it.
-  // Codex, Cursor and Devin emit `supportsFastMode: true` only when their own discovery found a
-  // fast tier (apps/server/src/provider/codexDiscoveryCatalog.ts:399-411 and :421,
-  // apps/server/src/provider/acp/CursorAcpSupport.ts:418 and :561,
-  // apps/server/src/provider/Layers/DevinAdapter.ts:1375), so for them an omission means "no".
-  // Collapsing this to `?? static` would turn that silence into the static `true` and dispatch
-  // fast mode to a CLI that never offered it.
-  const supportsFastMode =
-    input.provider === "claudeAgent"
-      ? (input.runtimeModel?.supportsFastMode ?? staticCapabilities.supportsFastMode)
-      : (input.provider === "codex" || input.provider === "cursor" || input.provider === "devin") &&
-          input.runtimeModel
-        ? input.runtimeModel.supportsFastMode === true
-        : staticCapabilities.supportsFastMode;
-  const supportsThinkingToggle =
-    input.runtimeModel?.supportsThinkingToggle ?? staticCapabilities.supportsThinkingToggle;
-  const contextWindowOptions =
-    input.runtimeModel?.contextWindowOptions?.map((option) => ({
-      value: option.value,
-      label: option.label,
-      ...(option.isDefault === true ? { isDefault: true as const } : {}),
-    })) ?? staticCapabilities.contextWindowOptions;
-  const optionDescriptors =
-    input.runtimeModel?.optionDescriptors ?? staticCapabilities.optionDescriptors;
-  // Ignore the synthetic choice left in catalogs from the previous adapter.
-  const runtimeEfforts =
-    input.provider === "claudeAgent"
-      ? input.runtimeModel?.supportedReasoningEfforts?.filter(
-          (effort) => effort.value !== "default",
-        )
-      : input.runtimeModel?.supportedReasoningEfforts;
-  const caps = {
-    ...staticCapabilities,
+  const base = getModelCapabilities(provider, model);
+  if (!runtimeModel) return base;
+  const { optionDescriptors, supportedReasoningEfforts: reported } = runtimeModel;
+  const caps: ModelCapabilities = {
+    ...base,
     ...(optionDescriptors ? { optionDescriptors } : {}),
-    supportsFastMode,
-    supportsThinkingToggle,
-    contextWindowOptions,
+    // These three adapters advertise Fast only when they discover a fast tier.
+    supportsFastMode:
+      provider === "codex" || provider === "cursor" || provider === "devin"
+        ? runtimeModel.supportsFastMode === true
+        : provider === "claudeAgent"
+          ? (runtimeModel.supportsFastMode ?? base.supportsFastMode)
+          : base.supportsFastMode,
+    supportsThinkingToggle: runtimeModel.supportsThinkingToggle ?? base.supportsThinkingToggle,
+    contextWindowOptions: runtimeModel.contextWindowOptions ?? base.contextWindowOptions,
   };
-  // Claude publishes an empty list to disable effort. Other catalogs can
-  // be incomplete during discovery and use the known defaults until ready.
-  if (!runtimeEfforts || (!runtimeEfforts.length && input.provider !== "claudeAgent")) return caps;
-  const unique = new Map<string, (typeof runtimeEfforts)[number]>();
-  for (const effort of runtimeEfforts) {
-    if (!unique.has(effort.value)) unique.set(effort.value, effort);
-  }
+  const id = reasoningDescriptorId(provider);
+  const selects = optionDescriptors?.filter((d) => d.type === "select");
+  const descriptor =
+    selects?.find((d) => d.role === "reasoning") ?? selects?.find((d) => !d.role && d.id === id);
+  // Only Claude uses an explicitly empty discovery list to disable effort.
+  const catalog = reported?.length || provider === "claudeAgent" ? reported : undefined;
+  if (!catalog && !descriptor) return caps;
 
-  const staticDefaultEffort = getDefaultEffort(staticCapabilities);
-  const reportedDefaultEffort = trimOrNull(input.runtimeModel?.defaultReasoningEffort);
-  const runtimeDefaultEffort =
-    reportedDefaultEffort && unique.has(reportedDefaultEffort)
-      ? reportedDefaultEffort
-      : staticDefaultEffort && unique.has(staticDefaultEffort)
-        ? staticDefaultEffort
-        : null;
-  const runtimeOptions = Array.from(unique.values(), (effort) =>
-    runtimeEffortOption(effort, runtimeDefaultEffort),
-  );
-  if (input.provider === "opencode") return { ...caps, variantOptions: runtimeOptions };
-  return {
+  const allowed = fixedEfforts[provider];
+  const unique = new Map<string, EffortOption>();
+  const choices = descriptor?.options.map(({ id: value, ...choice }) => ({ value, ...choice }));
+  for (const effort of catalog ?? choices ?? []) {
+    const { value } = effort;
+    if (unique.has(value) || (allowed && !allowed.includes(value))) continue;
+    const choice = choices?.find((option) => option.value === value);
+    // Older Claude hosts listed mode names without their control source.
+    unique.set(value, {
+      ...(provider === "claudeAgent" && value === "ultracode"
+        ? {
+            controlSource: "provider-setting",
+            apiEffortValue: getEffectiveClaudeCodeEffort(value) ?? undefined,
+          }
+        : {}),
+      ...effort,
+      ...choice,
+      label: choice?.label ?? trimOrNull(effort.label) ?? runtimeEffortLabel(value),
+    });
+  }
+  const options = Array.from(unique.values());
+  const defaultValue = [
+    provider === "opencode"
+      ? resolveOpenCodeVariantKey(runtimeModel.defaultReasoningEffort, options)
+      : runtimeModel.defaultReasoningEffort,
+    choices?.find((choice) => choice.isDefault && unique.has(choice.value))?.value,
+    getDefaultEffort(base),
+  ].find((value) => value && unique.has(value));
+  for (const [index, option] of options.entries()) {
+    if (option.value === defaultValue) options[index] = { ...option, isDefault: true };
+    else if (option.isDefault) {
+      const { isDefault: _, ...rest } = option;
+      options[index] = rest;
+    }
+  }
+  const promptInjectedEffortLevels =
+    provider === "claudeAgent"
+      ? options
+          .filter(
+            (option) =>
+              option.controlSource === "prompt-prefix" ||
+              descriptor?.promptInjectedValues?.includes(option.value) ||
+              option.value === "ultrathink",
+          )
+          .map((option) => option.value)
+      : [];
+  const resolved = {
     ...caps,
-    ...(input.provider === "claudeAgent" && optionDescriptors
-      ? { optionDescriptors: withClaudeEffortDefault(optionDescriptors, runtimeDefaultEffort) }
+    ...(provider === "opencode" ? { variantOptions: options } : { reasoningEffortLevels: options }),
+    promptInjectedEffortLevels,
+  };
+  if (!optionDescriptors) return resolved;
+  // Some hosts supply descriptors for context or speed alone. Keep those
+  // controls and include the independently advertised effort list.
+  const reasoning = {
+    label: provider === "opencode" ? "Variant" : "Reasoning",
+    ...descriptor,
+    ...(provider === "opencode" && descriptor?.currentValue
+      ? { currentValue: resolveOpenCodeVariantKey(descriptor.currentValue, options) }
       : {}),
-    reasoningEffortLevels: runtimeOptions,
-    ...(input.provider === "claudeAgent"
-      ? {
-          promptInjectedEffortLevels: staticCapabilities.promptInjectedEffortLevels.filter(
-            (value) => runtimeOptions.some((option) => option.value === value),
-          ),
-        }
-      : {}),
+    id,
+    type: "select" as const,
+    role: "reasoning" as const,
+    options: options.map(reasoningChoiceFromEffort),
+  };
+  return {
+    ...resolved,
+    optionDescriptors: descriptor
+      ? optionDescriptors.map((d) => (d === descriptor ? reasoning : d))
+      : [...optionDescriptors, reasoning],
   };
 }

@@ -22,7 +22,7 @@ import { ComposerPickerMenuSubPopup } from "./ComposerPickerMenuPopup";
 import { ComposerUltrafastMenu } from "./ComposerUltrafastMenu";
 import { COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME } from "./composerPickerStyles";
 import {
-  getComposerTraitSelection,
+  type ComposerTraitSelection,
   planComposerEffortChange,
   showsComposerFastModeBadge,
   supportsComposerFastModeControl,
@@ -39,7 +39,7 @@ function TraitRow(props: {
   label: string;
   valueLabel: string;
   value: string;
-  options: ReadonlyArray<{ value: string; label: string; isDefault?: boolean }>;
+  options: ReadonlyArray<{ value: string; label: string; isDefault?: boolean | undefined }>;
   disabled?: boolean;
   onValueChange: (value: string) => void;
 }) {
@@ -88,62 +88,30 @@ export function ComposerModelPickerTraitRows(props: {
   onPromptChange: (prompt: string) => void;
   // "slider" uses the stepped effort card and its binary Fast toggle.
   effortControl: ComposerEffortControl;
+  selection: ComposerTraitSelection;
   fastModeNotice?: FastModeNotice | null | undefined;
 }) {
   const { t } = useTranslation();
 
-  const { provider, threadId, model, modelOptions, prompt } = props;
-  const selection = getComposerTraitSelection(
-    provider,
-    model,
-    prompt,
-    modelOptions,
-    props.runtimeModel,
-    t,
-  );
-  const commitTrait = useComposerTraitCommit({
-    threadId,
-    provider,
-    providerInstanceId: props.providerInstanceId,
-    model,
-    modelOptions,
-  });
+  const { provider, modelOptions, prompt, selection } = props;
+  const commitTrait = useComposerTraitCommit(props);
   const agentOptions = getAgentOptions(provider, props.runtimeAgents);
   const defaultAgent = defaultAgentForProvider(provider);
   const selectedAgent = getSelectedAgentValue(provider, modelOptions) ?? defaultAgent ?? "";
   const contextWindowTraitId = selection.contextWindowDescriptor?.id ?? "contextWindow";
   const contextWindowValue = selection.contextWindow ?? selection.defaultContextWindow ?? "";
 
-  const reasoningControl = selection.reasoningControl;
-  const levelChoices = reasoningControl.levels;
-  const modeChoices = reasoningControl.modes;
-  const presetChoices = reasoningControl.presets;
-  const activeReasoningChoice =
-    [...modeChoices, ...presetChoices].find(
-      (option) => option.value === reasoningControl.activeValue,
-    ) ?? null;
+  const { levels, modes, presets, activeValue, ladder } = selection.reasoningControl;
   const usesEffortSlider =
-    props.effortControl === "slider" &&
-    (reasoningControl.isSelector || selection.ultrathinkPromptControlled);
-  const sliderSelection = {
-    ...selection,
-    effort:
-      reasoningControl.activeLevelValue ??
-      (selection.ultrathinkPromptControlled ? selection.defaultEffort : selection.effort),
-    effortLevels: levelChoices.map(({ value, label }) => ({
-      value,
-      label,
-      ...(value === selection.defaultEffort ? { isDefault: true as const } : {}),
-    })),
-  };
-  const commitEffortValue = (value: string) => {
+    props.effortControl === "slider" && (ladder !== null || selection.ultrathinkPromptControlled);
+  const commitEffortValue = (value: string, resetSpeed = false) => {
     const plan = planComposerEffortChange({ provider, selection, prompt, value });
     if (!plan) return;
     if (plan.kind === "prompt") {
       props.onPromptChange(plan.prompt);
       return;
     }
-    commitTrait(plan.patch);
+    commitTrait(resetSpeed ? { ...plan.patch, fastMode: false } : plan.patch);
   };
   // Only a requested fast mode can be refused; otherwise there is nothing to explain.
   const fastModeNotice = showsComposerFastModeBadge(selection) ? props.fastModeNotice : null;
@@ -187,9 +155,9 @@ export function ComposerModelPickerTraitRows(props: {
       />,
     );
   }
-  const addReasoningRow = (key: string, label: string, choices: typeof levelChoices) => {
+  const addReasoningRow = (key: string, label: string, choices: typeof modes) => {
     if (!choices.length) return;
-    const active = choices.find((option) => option.value === reasoningControl.activeValue);
+    const active = choices.find((option) => option.value === activeValue);
     rows.push(
       <TraitRow
         key={key}
@@ -206,15 +174,11 @@ export function ComposerModelPickerTraitRows(props: {
       />,
     );
   };
-  if (
-    !usesEffortSlider &&
-    !selection.ultrathinkPromptControlled &&
-    levelChoices.length + modeChoices.length + presetChoices.length > 1
-  ) {
-    addReasoningRow("effort", t("chat:traitsPicker_effort"), levelChoices);
+  if (!usesEffortSlider && !selection.ultrathinkPromptControlled) {
+    addReasoningRow("effort", t("chat:traitsPicker_effort"), levels);
   }
-  addReasoningRow("mode", t("chat:mode_label"), modeChoices);
-  addReasoningRow("preset", t("chat:traitsPicker_variant"), presetChoices);
+  addReasoningRow("mode", t("chat:mode_label"), modes);
+  addReasoningRow("preset", t("chat:traitsPicker_variant"), presets);
   if (selection.supportsUltrafastMode && !usesEffortSlider) {
     rows.push(
       <ComposerUltrafastMenu
@@ -270,17 +234,11 @@ export function ComposerModelPickerTraitRows(props: {
     <div className="flex flex-col gap-px border-t border-border p-1">
       {usesEffortSlider ? (
         <ComposerEffortSliderCard
-          provider={provider}
-          providerInstanceId={props.providerInstanceId}
-          threadId={threadId}
-          model={model}
+          selection={selection}
           runtimeModel={props.runtimeModel}
-          modelOptions={modelOptions}
-          prompt={prompt}
-          onPromptChange={props.onPromptChange}
           fastModeNotice={fastModeNotice}
-          selectionOverride={sliderSelection}
-          statusLabelOverride={activeReasoningChoice?.label ?? null}
+          onChange={commitTrait}
+          onEffortChange={commitEffortValue}
         />
       ) : null}
       {rows}

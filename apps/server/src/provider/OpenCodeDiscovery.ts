@@ -13,14 +13,9 @@ import type { Agent, OpencodeClient } from "@opencode-ai/sdk/v2";
 
 import { type OpenCodeCliModelDescriptor, type OpenCodeRuntimeError } from "./opencodeRuntime.ts";
 import {
-  compareOpenCodeEfforts,
   inferOpenCodeDefaultReasoningEffort,
-  parseOpenCodeReasoningOptions,
-  parseOpenCodeVariants,
+  readOpenCodeReasoning,
   isOpenCodeVariantDisabled,
-  resolveOpenCodeVariantDefault,
-  openCodeEffortOption,
-  type OpenCodeReasoningDescriptor,
   trimNonEmptyString,
 } from "./openCodeReasoningOptions.ts";
 import { positiveInteger } from "./tokenUsage.ts";
@@ -154,45 +149,6 @@ function compareOpenCodeModelDescriptors(
   );
 }
 
-function resolveOpenCodeModelReasoningSupport(
-  model: OpenCodeInventoryProvider["models"][string] | undefined,
-) {
-  const empty = {
-    descriptors: [] as Array<OpenCodeReasoningDescriptor>,
-    defaultReasoningEffort: undefined as string | undefined,
-  };
-  if (!model) {
-    return empty;
-  }
-
-  const rawReasoningOptions =
-    model.reasoning_options !== undefined
-      ? model.reasoning_options
-      : model.reasoningOptions !== undefined
-        ? model.reasoningOptions
-        : model.options?.reasoning_options !== undefined
-          ? model.options.reasoning_options
-          : model.options?.reasoningOptions;
-  // The server's variants include provider transport limits and user overrides.
-  // An empty record can mean every variant was disabled by the user.
-  const descriptors =
-    model.variants !== undefined
-      ? parseOpenCodeVariants(model.variants)
-      : parseOpenCodeReasoningOptions(rawReasoningOptions);
-  if (descriptors.length > 0) {
-    const rawDefaultEffort =
-      trimNonEmptyString(model.options?.reasoningEffort) ??
-      trimNonEmptyString(model.options?.reasoning_effort) ??
-      trimNonEmptyString(model.options?.effort);
-    return {
-      descriptors: descriptors.toSorted(compareOpenCodeEfforts),
-      defaultReasoningEffort: resolveOpenCodeVariantDefault(descriptors, rawDefaultEffort),
-    };
-  }
-
-  return empty;
-}
-
 function numberToContextWindowValue(value: unknown): string | null {
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -252,39 +208,17 @@ function toOpenCodeModelDescriptor(input: {
           defaultContextWindow: input.cliModel.defaultContextWindow,
         }
       : resolveOpenCodeContextWindowSupport(input.model);
-  const reasoningSupport =
-    input.cliModel && input.cliModel.supportedReasoningEfforts.length > 0
-      ? {
-          descriptors: input.cliModel.supportedReasoningEfforts,
-          defaultReasoningEffort:
-            input.cliModel.defaultReasoningEffort ??
-            inferOpenCodeDefaultReasoningEffort(
-              input.provider.id,
-              input.cliModel.supportedReasoningEfforts,
-            ),
-        }
-      : (() => {
-          const resolved = resolveOpenCodeModelReasoningSupport(input.model);
-          return {
-            descriptors: resolved.descriptors,
-            defaultReasoningEffort:
-              resolved.defaultReasoningEffort ??
-              inferOpenCodeDefaultReasoningEffort(input.provider.id, resolved.descriptors),
-          };
-        })();
+  const { supportedReasoningEfforts, defaultReasoningEffort: declared } =
+    input.cliModel ?? readOpenCodeReasoning(input.model ?? {});
+  const defaultReasoningEffort =
+    declared ?? inferOpenCodeDefaultReasoningEffort(input.provider.id, supportedReasoningEfforts);
   return {
     slug: input.slug,
     name,
     upstreamProviderId: input.provider.id,
     ...(upstreamProviderName.length > 0 ? { upstreamProviderName } : {}),
-    ...(reasoningSupport.descriptors.length > 0
-      ? {
-          supportedReasoningEfforts: reasoningSupport.descriptors.map(openCodeEffortOption),
-        }
-      : {}),
-    ...(reasoningSupport.defaultReasoningEffort
-      ? { defaultReasoningEffort: reasoningSupport.defaultReasoningEffort }
-      : {}),
+    ...(supportedReasoningEfforts.length ? { supportedReasoningEfforts } : {}),
+    ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
     ...(contextSupport.contextWindowOptions.length > 0
       ? {
           contextWindowOptions: contextSupport.contextWindowOptions,
@@ -457,7 +391,8 @@ export function buildOpenCodeModelReasoningVariantMap(
   const variantsBySlug = new Map<string, ReadonlyMap<string, string | null>>();
   for (const provider of inventory.providerList.all) {
     for (const model of Object.values(provider.models)) {
-      const { descriptors, defaultReasoningEffort } = resolveOpenCodeModelReasoningSupport(model);
+      const { supportedReasoningEfforts: descriptors, defaultReasoningEffort } =
+        readOpenCodeReasoning(model);
 
       const defaultVariant =
         defaultReasoningEffort ?? inferOpenCodeDefaultReasoningEffort(provider.id, descriptors);
@@ -465,7 +400,7 @@ export function buildOpenCodeModelReasoningVariantMap(
         descriptors.map((descriptor) => [descriptor.value, descriptor.value] as const),
       );
       for (const descriptor of descriptors) {
-        const legacyValue = descriptor.effort;
+        const legacyValue = descriptor.apiEffortValue;
         // A preset can advertise an explicit inner effort even though that
         // effort has no known rank. Older selections still used its alias.
         if (

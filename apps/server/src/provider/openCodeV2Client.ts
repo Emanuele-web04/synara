@@ -8,10 +8,12 @@ import {
   type SessionPromptInput,
 } from "@opencode/client";
 import type { OpencodeClient, PermissionRuleset } from "@opencode-ai/sdk/v2";
-import type { ParsedOpenCodeModelSlug } from "./opencodeRuntime.ts";
+import type { OpenCodeSessionModel } from "./opencodeRuntime.ts";
 import { detectOpenCodeProtocol } from "./openCodeProtocol.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  inventoryReasoningOptions,
+  inventoryVariantOptions,
   openCodeV2Agent,
   openCodeV2Answer,
   openCodeV2Inventory,
@@ -39,7 +41,11 @@ function modelCatalogSignature(models: readonly ModelInfo[]): string {
         model.providerID,
         model.id,
         model.enabled,
-        model.enabled ? model.variants.map(({ id }) => id).toSorted() : [],
+        // IDs can stay constant while the host loads defaults, inner efforts
+        // and disabled flags. Compare only the safe metadata sent to discovery.
+        model.enabled && inventoryReasoningOptions(model.settings),
+        model.enabled &&
+          model.variants.map((v) => JSON.stringify([v.id, inventoryVariantOptions(v)])).toSorted(),
       ]),
     )
     .toSorted()
@@ -115,7 +121,7 @@ export function withOpenCodeV2Client(
     readonly baseUrl: string;
     readonly directory: string;
     readonly external?: boolean;
-    readonly sessionModel?: ParsedOpenCodeModelSlug;
+    readonly sessionModel?: OpenCodeSessionModel;
     readonly headers?: RequestInit["headers"];
     readonly fetch?: typeof globalThis.fetch;
   },
@@ -270,16 +276,16 @@ export function withOpenCodeV2Client(
       }
       // A startup probe needs only the selected model. Keep full discovery's
       // settling window for managed hosts and never cache the early probe.
-      const hasSessionModel =
-        requested &&
-        models.data.some(
-          (model) =>
-            model.enabled &&
-            model.variants.length > 0 &&
-            model.providerID === requested.providerID &&
-            model.id === requested.modelID,
-        );
-      if ((input.external || hasSessionModel) && signature && settledModelSignature === undefined) {
+      const ready = requested
+        ? models.data.some(
+            (model) =>
+              model.enabled &&
+              model.providerID === requested.providerID &&
+              model.id === requested.modelID &&
+              model.variants.some((variant) => variant.id === requested.variant),
+          )
+        : input.external;
+      if (ready && signature && settledModelSignature === undefined) {
         const providers = await listProviders();
         const next = await listModels();
         const nextSignature = modelCatalogSignature(next.data);

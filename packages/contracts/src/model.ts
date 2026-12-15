@@ -78,18 +78,21 @@ export type ProviderOptionControlSource = typeof ProviderOptionControlSource.Typ
 
 export const ReasoningChoiceRank = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
+// Old hosts and non-reasoning selects may omit these hints. Rank orders
+// choices, never the visual size of a bar.
+export const reasoningChoiceFields = {
+  kind: Schema.optional(ReasoningChoiceKind),
+  rank: Schema.optional(ReasoningChoiceRank),
+  controlSource: Schema.optional(ProviderOptionControlSource),
+  apiEffortValue: Schema.optional(TrimmedNonEmptyString),
+};
+
 export const ProviderOptionChoice = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),
   isDefault: Schema.optional(Schema.Literal(true)),
-  // Reasoning semantics. Optional so old hosts, cached catalogs, and
-  // non-reasoning selects keep decoding unchanged.
-  kind: Schema.optional(ReasoningChoiceKind),
-  // Ordering only: bars are evenly spaced, never sized from this number.
-  rank: Schema.optional(ReasoningChoiceRank),
-  controlSource: Schema.optional(ProviderOptionControlSource),
-  apiEffortValue: Schema.optional(TrimmedNonEmptyString),
+  ...reasoningChoiceFields,
 });
 export type ProviderOptionChoice = typeof ProviderOptionChoice.Type;
 
@@ -218,26 +221,12 @@ export const ProviderModelOptions = Schema.Struct({
 });
 export type ProviderModelOptions = typeof ProviderModelOptions.Type;
 
-type EffortOptionBase = {
-  readonly value: string;
-  readonly label: string;
-  readonly description?: string;
-  readonly isDefault?: true;
-  /** Reasoning semantics; absent means canonical-id inference. */
-  readonly kind?: ReasoningChoiceKind;
-  /** Ordering only, never bar height. */
-  readonly rank?: number;
-};
-
-export type EffortOption = EffortOptionBase & {
-  readonly controlSource?: ProviderOptionControlSource;
-  readonly apiEffortValue?: string;
-};
+export type EffortOption = Omit<ProviderOptionChoice, "id"> & { readonly value: string };
 
 export type ContextWindowOption = {
   readonly value: string;
   readonly label: string;
-  readonly isDefault?: true;
+  readonly isDefault?: true | undefined;
 };
 
 export type ModelCapabilities = {

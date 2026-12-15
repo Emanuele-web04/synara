@@ -12,6 +12,7 @@ import type {
   ChatAttachment,
   ProviderApprovalDecision,
   ProviderInteractionMode,
+  ProviderReasoningEffortDescriptor,
   RuntimeMode,
 } from "@synara/contracts";
 
@@ -61,13 +62,9 @@ import {
 } from "./supervisedProcessTeardown.ts";
 import { isWindowsShellCommandMissingResult } from "../shell-command-detection.ts";
 import {
-  compareOpenCodeEfforts,
   inferOpenCodeDefaultReasoningEffort,
-  parseOpenCodeReasoningOptions,
-  parseOpenCodeVariants,
+  readOpenCodeReasoning,
   isOpenCodeVariantDisabled,
-  resolveOpenCodeVariantDefault,
-  openCodeEffortOption,
 } from "./openCodeReasoningOptions.ts";
 import { detectOpenCodeProtocol } from "./openCodeProtocol.ts";
 import { isOpenCodeV2Client, withOpenCodeV2Client } from "./openCodeV2Client.ts";
@@ -229,20 +226,17 @@ export interface ParsedOpenCodeModelSlug {
   readonly modelID: string;
 }
 
+export interface OpenCodeSessionModel extends ParsedOpenCodeModelSlug {
+  readonly variant: string;
+}
+
 export interface OpenCodeCliModelDescriptor {
   readonly slug: string;
   readonly providerID: string;
   readonly modelID: string;
   readonly name: string;
   readonly variants: ReadonlyArray<string>;
-  readonly supportedReasoningEfforts: ReadonlyArray<{
-    readonly value: string;
-    readonly label?: string;
-    readonly description?: string;
-    readonly kind?: "level" | "mode" | "preset";
-    readonly rank?: number;
-    readonly apiEffortValue?: string;
-  }>;
+  readonly supportedReasoningEfforts: ReadonlyArray<ProviderReasoningEffortDescriptor>;
   readonly defaultReasoningEffort?: string;
   readonly contextWindowOptions?: ReadonlyArray<{
     readonly value: string;
@@ -305,7 +299,7 @@ export interface OpenCodeRuntimeShape {
     readonly isolationRootDir?: string;
   }) => Effect.Effect<OpenCodeCommandResult, OpenCodeRuntimeError>;
   readonly createOpenCodeSdkClient: (input: {
-    readonly sessionModel?: ParsedOpenCodeModelSlug;
+    readonly sessionModel?: OpenCodeSessionModel;
     readonly baseUrl: string;
     readonly directory: string;
     readonly external?: boolean;
@@ -589,48 +583,21 @@ function parseOpenCodeCliModelJson(
   const providerID = trimToNull(object.providerID) ?? parsedSlug.providerID;
   const modelID = trimToNull(object.id) ?? parsedSlug.modelID;
   const name = trimToNull(object.name) ?? fallbackOpenCodeModelName(slug, parsedSlug);
-  const hasNormalizedVariants =
-    object.variants !== null &&
-    typeof object.variants === "object" &&
-    !Array.isArray(object.variants);
-  const variantsObject = hasNormalizedVariants ? (object.variants as Record<string, unknown>) : {};
-  const variants = Object.keys(variantsObject)
-    .filter((key) => !isOpenCodeVariantDisabled(variantsObject[key]))
-    .map((variant) => variant.trim())
-    .filter((variant) => variant.length > 0)
+  const {
+    variants: records,
+    hasRequestedDefault,
+    supportedReasoningEfforts,
+    defaultReasoningEffort: declared,
+  } = readOpenCodeReasoning(object);
+  const variants = Object.entries(records ?? {})
+    .filter(([key, variant]) => key && key === key.trim() && !isOpenCodeVariantDisabled(variant))
+    .map(([key]) => key)
     .toSorted((left, right) => left.localeCompare(right));
-  const rawReasoningOptions =
-    object.reasoning_options !== undefined
-      ? object.reasoning_options
-      : object.reasoningOptions !== undefined
-        ? object.reasoningOptions
-        : object.options && typeof object.options === "object" && !Array.isArray(object.options)
-          ? (object.options as Record<string, unknown>).reasoning_options !== undefined
-            ? (object.options as Record<string, unknown>).reasoning_options
-            : (object.options as Record<string, unknown>).reasoningOptions
-          : undefined;
-  const supportedReasoningEfforts = hasNormalizedVariants
-    ? parseOpenCodeVariants(variantsObject)
-    : parseOpenCodeReasoningOptions(rawReasoningOptions);
-  const rawDefaultReasoningEffort =
-    trimToNull(object.defaultReasoningEffort) ??
-    trimToNull(object.default_reasoning_effort) ??
-    (object.options && typeof object.options === "object" && !Array.isArray(object.options)
-      ? (trimToNull((object.options as Record<string, unknown>).reasoningEffort) ??
-        trimToNull((object.options as Record<string, unknown>).reasoning_effort) ??
-        trimToNull((object.options as Record<string, unknown>).effort))
-      : null) ??
-    undefined;
-  const hasAliasedEffort = supportedReasoningEfforts.some(
-    (effort) => effort.effort !== undefined && effort.effort !== effort.value,
-  );
   const defaultReasoningEffort =
-    rawDefaultReasoningEffort === undefined
-      ? hasAliasedEffort
-        ? inferOpenCodeDefaultReasoningEffort(providerID, supportedReasoningEfforts)
-        : undefined
-      : (resolveOpenCodeVariantDefault(supportedReasoningEfforts, rawDefaultReasoningEffort) ??
-        inferOpenCodeDefaultReasoningEffort(providerID, supportedReasoningEfforts));
+    declared ??
+    (hasRequestedDefault || supportedReasoningEfforts.some((option) => option.apiEffortValue)
+      ? inferOpenCodeDefaultReasoningEffort(providerID, supportedReasoningEfforts)
+      : undefined);
   const contextWindowOptions = parseOpenCodeContextWindowOptions(object);
 
   return {
@@ -639,9 +606,7 @@ function parseOpenCodeCliModelJson(
     modelID,
     name,
     variants,
-    supportedReasoningEfforts: supportedReasoningEfforts
-      .toSorted(compareOpenCodeEfforts)
-      .map(openCodeEffortOption),
+    supportedReasoningEfforts,
     ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
     ...(contextWindowOptions ?? {}),
   };

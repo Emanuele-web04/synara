@@ -155,17 +155,11 @@ export function collapseCursorModelVariants(
       variants[0]?.name ??
       baseSlug;
     const efforts = uniqueByValue(
-      variants.flatMap((variant) => [
-        ...(variant.supportedReasoningEfforts ?? []),
-        ...(parseCursorCliReasoningEffort(variant.slug)
-          ? [
-              {
-                value: parseCursorCliReasoningEffort(variant.slug)!,
-                label: cursorReasoningLabel(parseCursorCliReasoningEffort(variant.slug)!),
-              },
-            ]
-          : []),
-      ]),
+      variants.flatMap((variant) => {
+        const efforts = variant.supportedReasoningEfforts ?? [];
+        const value = parseCursorCliReasoningEffort(variant.slug);
+        return value ? [...efforts, { value, label: cursorReasoningLabel(value) }] : efforts;
+      }),
     );
     const defaultEffort =
       variants.find((variant) => normalizeCursorModelVariantBaseId(variant.slug) === variant.slug)
@@ -197,8 +191,7 @@ export function collapseCursorModelVariants(
       ...(efforts.length > 0
         ? {
             supportedReasoningEfforts: efforts.map((effort) => ({
-              value: effort.value,
-              label: effort.label,
+              ...effort,
               ...(effort.value === defaultEffort ? { isDefault: true as const } : {}),
             })),
             ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),

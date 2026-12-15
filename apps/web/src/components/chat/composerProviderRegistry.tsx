@@ -13,19 +13,18 @@ import {
   getDefaultContextWindow,
   getDefaultEffort,
   hasContextWindowOption,
-  hasEffortLevel,
   isClaudeUltrathinkPrompt,
-  normalizeAntigravityModelOptions,
   normalizeClaudeModelOptions,
   normalizeCursorModelOptions,
   normalizeOmpModelOptions,
   normalizeOpenCodeModelOptions,
   normalizePiModelOptions,
   resolveDevinModelVariant,
+  reasoningDescriptorId,
+  providerOptionSelectionValue,
   resolveLabeledOptionValue,
   trimOrNull,
 } from "@synara/shared/model";
-import { classifyCodexReasoningEffortSupport } from "../../lib/codexReasoningEffort";
 import {
   getRuntimeAwareModelCapabilities,
   resolveOpenCodeVariantKey,
@@ -52,25 +51,43 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
   const { provider, model, runtimeModel, prompt, modelOptions } = input;
   const caps = getRuntimeAwareModelCapabilities({ provider, model, runtimeModel });
 
-  let rawEffort: string | null = null;
+  const saved = providerOptionSelectionValue(
+    modelOptions?.[provider],
+    reasoningDescriptorId(provider),
+  );
+  const rawEffort =
+    provider === "opencode"
+      ? resolveOpenCodeVariantKey(modelOptions?.opencode?.variant, caps.variantOptions)
+      : typeof saved === "string"
+        ? trimOrNull(saved)
+        : null;
+  const levels = provider === "opencode" ? caps.variantOptions : caps.reasoningEffortLevels;
+  // Keep forward-compatible saved values before discovery. Once the catalog
+  // is available, validate against the same options the composer presents.
+  const pending =
+    !levels?.length &&
+    (provider === "codex" ||
+      provider === "opencode" ||
+      (!runtimeModel && (provider === "pi" || provider === "omp")) ||
+      (provider === "antigravity" && runtimeModel?.supportedReasoningEfforts === undefined));
+  const supported =
+    rawEffort &&
+    !caps.promptInjectedEffortLevels.includes(rawEffort) &&
+    (pending || levels?.some((option) => option.value === rawEffort))
+      ? rawEffort
+      : undefined;
+  const reasoningEffort = supported !== getDefaultEffort(caps) ? supported : undefined;
+  const descriptor = caps.optionDescriptors?.find(
+    (d) => d.type === "select" && d.role === "reasoning",
+  );
+  const current = descriptor?.type === "select" ? descriptor.currentValue : undefined;
+  const promptEffort =
+    supported ?? (levels?.length ? resolveLabeledOptionValue(levels, current) : null);
   let normalizedOptions: ProviderModelOptions[ProviderKind] | undefined;
 
   switch (provider) {
     case "codex": {
       const providerOptions = modelOptions?.codex;
-      rawEffort = trimOrNull(providerOptions?.reasoningEffort);
-      const defaultReasoningEffort = getDefaultEffort(caps);
-      const reasoningEffortSupport = classifyCodexReasoningEffortSupport({
-        model,
-        effort: rawEffort,
-        ...(runtimeModel ? { runtimeModel } : {}),
-      });
-      const reasoningEffort =
-        rawEffort &&
-        reasoningEffortSupport !== "unsupported" &&
-        rawEffort !== defaultReasoningEffort
-          ? rawEffort
-          : undefined;
       const fastModeEnabled = caps.supportsFastMode && providerOptions?.fastMode === true;
       const ultrafastRequested = providerOptions?.serviceTier === "ultrafast";
       const speedOptions = ultrafastRequested
@@ -87,91 +104,51 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
       normalizedOptions = Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
       break;
     }
-    case "claudeAgent": {
-      const providerOptions = modelOptions?.claudeAgent;
-      rawEffort = trimOrNull(providerOptions?.effort);
-      normalizedOptions = normalizeClaudeModelOptions(model, providerOptions, caps);
+    case "claudeAgent":
+      normalizedOptions = normalizeClaudeModelOptions(model, modelOptions?.claudeAgent, caps);
       break;
-    }
-    case "cursor": {
-      const providerOptions = modelOptions?.cursor;
-      rawEffort = trimOrNull(providerOptions?.reasoningEffort);
-      normalizedOptions = normalizeCursorModelOptions(model, providerOptions, caps);
+    case "cursor":
+      normalizedOptions = normalizeCursorModelOptions(model, modelOptions?.cursor, caps);
       break;
-    }
-    case "antigravity": {
-      const providerOptions = modelOptions?.antigravity;
-      rawEffort = trimOrNull(providerOptions?.reasoningEffort);
-      // Discovery owns the effort ladder. A saved Orchestrator option can name
-      // a planner and must reach the session even after the catalog changes.
+    case "antigravity":
+      // A saved Orchestrator option may name a planner even after a catalog change.
       normalizedOptions =
-        rawEffort &&
-        (runtimeModel?.supportedReasoningEfforts === undefined ||
-          model?.trim().toLowerCase() === "orchestrator")
+        rawEffort && model.trim().toLowerCase() === "orchestrator"
           ? { reasoningEffort: rawEffort }
-          : normalizeAntigravityModelOptions(model, providerOptions, caps);
+          : reasoningEffort
+            ? { reasoningEffort }
+            : undefined;
       break;
-    }
-    case "grok": {
-      const providerOptions = modelOptions?.grok;
-      rawEffort = trimOrNull(providerOptions?.reasoningEffort);
-      const defaultReasoningEffort = getDefaultEffort(caps);
-      const reasoningEffort =
-        rawEffort && hasEffortLevel(caps, rawEffort) && rawEffort !== defaultReasoningEffort
-          ? providerOptions?.reasoningEffort
+    case "grok":
+      normalizedOptions =
+        reasoningEffort && modelOptions?.grok
+          ? { reasoningEffort: modelOptions.grok.reasoningEffort }
           : undefined;
-      normalizedOptions = reasoningEffort ? { reasoningEffort } : undefined;
       break;
-    }
-    case "droid": {
-      const providerOptions = modelOptions?.droid;
-      rawEffort = trimOrNull(providerOptions?.reasoningEffort);
-      // Droid's advertised "default" is the mutable current CLI preference.
-      // Once the user selects an effort, always dispatch it explicitly.
-      const reasoningEffort =
-        rawEffort && hasEffortLevel(caps, rawEffort) ? providerOptions?.reasoningEffort : undefined;
-      normalizedOptions = reasoningEffort ? { reasoningEffort } : undefined;
+    case "droid":
+      // Droid's advertised default is the mutable current CLI preference.
+      normalizedOptions = supported ? { reasoningEffort: supported } : undefined;
       break;
-    }
-    case "opencode": {
-      const rawProviderOptions = modelOptions?.opencode;
-      const variant = resolveOpenCodeVariantKey(rawProviderOptions?.variant, runtimeModel);
-      const providerOptions =
-        rawProviderOptions && variant && variant !== rawProviderOptions.variant
-          ? { ...rawProviderOptions, variant }
-          : rawProviderOptions;
-      rawEffort = trimOrNull(providerOptions?.variant);
-      const variantOptions = caps.variantOptions ?? [];
-      const reasoningVariant =
-        rawEffort && variantOptions.some((option) => option.value === rawEffort)
-          ? rawEffort
-          : undefined;
-      const agent = trimOrNull(providerOptions?.agent);
-      if (variantOptions.length > 0) {
-        const nextOptions = {
-          ...(reasoningVariant ? { variant: reasoningVariant } : {}),
-          ...(agent ? { agent } : {}),
-        };
-        normalizedOptions = Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
-        break;
-      }
-      normalizedOptions = normalizeOpenCodeModelOptions(providerOptions);
+    case "opencode":
+      normalizedOptions = normalizeOpenCodeModelOptions({
+        ...modelOptions?.opencode,
+        variant: supported,
+      });
       break;
-    }
-    case "pi": {
-      const providerOptions = modelOptions?.pi;
-      rawEffort = trimOrNull(providerOptions?.thinkingLevel);
-      normalizedOptions = normalizePiModelOptions(providerOptions, caps);
+    case "pi":
+      normalizedOptions = normalizePiModelOptions(
+        modelOptions?.pi,
+        runtimeModel ? caps : undefined,
+      );
       break;
-    }
+    case "omp":
+      normalizedOptions = normalizeOmpModelOptions(
+        modelOptions?.omp,
+        runtimeModel ? caps : undefined,
+      );
+      break;
     case "devin": {
       const providerOptions = modelOptions?.devin;
-      rawEffort = trimOrNull(providerOptions?.reasoningEffort);
-      const defaultReasoningEffort = getDefaultEffort(caps);
-      const reasoningEffort =
-        rawEffort && hasEffortLevel(caps, rawEffort) && rawEffort !== defaultReasoningEffort
-          ? rawEffort
-          : undefined;
       const rawContextWindow = trimOrNull(providerOptions?.contextWindow);
       const defaultContextWindow = getDefaultContextWindow(caps);
       const contextWindow =
@@ -189,7 +166,7 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
         model,
         runtimeModel,
         modelVariant: providerOptions?.modelVariant,
-        reasoningEffort: rawEffort && hasEffortLevel(caps, rawEffort) ? rawEffort : undefined,
+        reasoningEffort: supported,
         fastMode: caps.supportsFastMode ? providerOptions?.fastMode : undefined,
         thinking: requestedThinking,
         contextWindow:
@@ -214,45 +191,17 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
       normalizedOptions = Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
       break;
     }
-    case "omp": {
-      const providerOptions = modelOptions?.omp;
-      rawEffort = trimOrNull(providerOptions?.thinkingLevel);
-      normalizedOptions = normalizeOmpModelOptions(providerOptions, caps);
-      break;
-    }
   }
 
-  const draftEffort = trimOrNull(rawEffort);
-  const defaultEffort = getDefaultEffort(caps);
-  const isPromptInjected = draftEffort
-    ? caps.promptInjectedEffortLevels.includes(draftEffort)
-    : false;
-  const promptEffort =
-    provider === "opencode"
-      ? resolveLabeledOptionValue(caps.variantOptions, draftEffort)
-      : draftEffort &&
-          !isPromptInjected &&
-          (provider === "codex"
-            ? classifyCodexReasoningEffortSupport({
-                model,
-                effort: draftEffort,
-                ...(runtimeModel ? { runtimeModel } : {}),
-              }) !== "unsupported"
-            : provider === "antigravity"
-              ? runtimeModel?.supportedReasoningEfforts === undefined ||
-                hasEffortLevel(caps, draftEffort)
-              : hasEffortLevel(caps, draftEffort))
-        ? draftEffort
-        : defaultEffort && hasEffortLevel(caps, defaultEffort)
-          ? defaultEffort
-          : null;
-
   const ultrathinkActive =
-    caps.promptInjectedEffortLevels.length > 0 && isClaudeUltrathinkPrompt(prompt);
+    provider === "claudeAgent" &&
+    caps.promptInjectedEffortLevels.length > 0 &&
+    isClaudeUltrathinkPrompt(prompt);
 
   return {
     provider,
-    promptEffort,
+    promptEffort:
+      promptEffort && caps.promptInjectedEffortLevels.includes(promptEffort) ? null : promptEffort,
     modelOptionsForDispatch: normalizedOptions,
     ...(ultrathinkActive ? { composerFrameClassName: "ultrathink-frame" } : {}),
     ...(ultrathinkActive ? { modelPickerIconClassName: "ultrathink-chroma" } : {}),

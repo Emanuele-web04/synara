@@ -2,128 +2,59 @@
 // Purpose: Slider-style effort control for the composer model picker's footer (fast toggle,
 //   effort label, reset, and a stepped slider).
 // Layer: Chat composer presentation
-// Depends on: shared trait resolution + effort-change planning, the trait commit hook,
-//   the shared effort wheel hook, and the shared Slider primitive.
+// Depends on: the same resolved levels and commit path as the trigger bars.
 
-import type {
-  ProviderInstanceId,
-  ProviderKind,
-  ProviderModelDescriptor,
-  ThreadId,
-} from "@synara/contracts";
+import type { ProviderModelDescriptor } from "@synara/contracts";
 
 import { ResetIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
-import type { ProviderOptions } from "../../providerModelOptions";
 import { Slider } from "../ui/slider";
 import type { FastModeNotice } from "~/lib/fastModeState";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  getComposerTraitSelection,
-  planComposerEffortChange,
-  resolveComposerEffortLadderIndex,
   resolveComposerTraitStatusLabel,
   supportsComposerFastModeControl,
   type ComposerTraitSelection,
 } from "./composerTraits";
 import { FastModeToggle } from "./TraitsPicker";
 import { ComposerUltrafastMenu } from "./ComposerUltrafastMenu";
-import { stepEffortLadderIndex } from "./ComposerEffortBars.logic";
-import { useComposerTraitCommit } from "./useComposerTraitCommit";
 import { useEffortWheelStep } from "./useEffortWheelStep";
 import { useTranslation } from "~/i18n";
 
 type ComposerEffortSliderCardProps = {
-  provider: ProviderKind;
-  providerInstanceId?: ProviderInstanceId | null | undefined;
-  threadId: ThreadId;
-  model: string | null | undefined;
-  runtimeModel?: ProviderModelDescriptor | undefined;
-  modelOptions: ProviderOptions | null | undefined;
-  prompt: string;
-  onPromptChange: (prompt: string) => void;
+  selection: ComposerTraitSelection;
+  runtimeModel: ProviderModelDescriptor | undefined;
   fastModeNotice?: FastModeNotice | null | undefined;
-  // The shared reasoning view may exclude modes/presets. When supplied, the
-  // slider shows only those levels and fills the mode's underlying effort.
-  selectionOverride?: ComposerTraitSelection;
-  statusLabelOverride?: string | null;
+  onChange: (patch: Record<string, unknown>) => void;
+  onEffortChange: (value: string, resetSpeed?: boolean) => void;
 };
 
 const CARD_ICON_BUTTON_CLASS_NAME =
   "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60 disabled:pointer-events-none disabled:opacity-35";
 
-// Effort ladder as a stepped slider. Every level the model exposes is one stop
-// (including prompt-injected ones such as Ultrathink), so the ladder matches the
-// radio menu exactly; changes commit immediately and keep the menu open so the label
-// and thumb update in place. The wheel over the slider steps one level per notch.
 export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
   const { t } = useTranslation();
-
-  const { provider, threadId, model, modelOptions, prompt, onPromptChange } = props;
-  const baseSelection = getComposerTraitSelection(
-    provider,
-    model,
-    prompt,
-    modelOptions,
-    props.runtimeModel,
-    t,
-  );
-  const selection = props.selectionOverride ?? baseSelection;
-  const { effortLevels, defaultEffort, effort, fastModeEnabled, ultrathinkPromptControlled } =
+  const { selection, onChange: commitTrait } = props;
+  const { defaultEffort, effort, fastModeEnabled, ultrathinkPromptControlled, reasoningControl } =
     selection;
+  const { levels, ladder } = reasoningControl;
   const supportsFastMode = supportsComposerFastModeControl(selection);
-  const commitTrait = useComposerTraitCommit({
-    threadId,
-    provider,
-    providerInstanceId: props.providerInstanceId,
-    model,
-    modelOptions,
-  });
-
-  const ladderIndex = resolveComposerEffortLadderIndex(selection);
-  const activeLevel = effortLevels[ladderIndex];
   const statusLabel =
-    props.statusLabelOverride ??
-    resolveComposerTraitStatusLabel(selection, t) ??
-    activeLevel?.label ??
-    t("chat:traitsPicker_effort");
+    resolveComposerTraitStatusLabel(selection, t) ?? t("chat:traitsPicker_effort");
   const effortIsDefault = ultrathinkPromptControlled || effort === defaultEffort;
   const speedIsDefault = !fastModeEnabled && !selection.ultrafastModeEnabled;
   const canReset = !speedIsDefault || !effortIsDefault;
 
-  const lastIndex = Math.max(effortLevels.length - 1, 0);
-
-  const handleSliderChange = (nextIndex: number) => {
-    const nextLevel = effortLevels[nextIndex];
-    if (!nextLevel || nextLevel.value === baseSelection.effort) return;
-    const plan = planComposerEffortChange({ provider, selection, prompt, value: nextLevel.value });
-    if (!plan) return;
-    if (plan.kind === "prompt") {
-      onPromptChange(plan.prompt);
-      return;
-    }
-    commitTrait(plan.patch);
+  const handleSliderChange = (index: number) => {
+    const level = ladder?.levels[index];
+    if (level && level.value !== effort) props.onEffortChange(level.value);
   };
-
-  // Same commit path as dragging, so prompt-injected levels (Ultrathink) behave alike.
   const sliderWheelRef = useEffortWheelStep<HTMLDivElement>({
-    disabled: ultrathinkPromptControlled,
+    disabled: !ladder,
     onStep: (direction) => {
-      const nextIndex = stepEffortLadderIndex(ladderIndex, direction, effortLevels.length);
-      if (nextIndex !== null) handleSliderChange(nextIndex);
+      if (ladder) handleSliderChange(ladder.index + direction);
     },
   });
-
-  const handleReset = () => {
-    const effortPlan =
-      defaultEffort && !effortIsDefault
-        ? planComposerEffortChange({ provider, selection, prompt, value: defaultEffort })
-        : null;
-    commitTrait({
-      ...(effortPlan?.kind === "options" ? effortPlan.patch : {}),
-      ...(!speedIsDefault ? { fastMode: false } : {}),
-    });
-  };
 
   return (
     <div className="px-1 pt-0.5 pb-1" data-slot="effort-slider-card">
@@ -159,7 +90,11 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
                   CARD_ICON_BUTTON_CLASS_NAME,
                   "text-[var(--color-text-foreground-tertiary)] hover:text-[var(--color-text-foreground)]",
                 )}
-                onClick={handleReset}
+                onClick={() => {
+                  if (defaultEffort && !effortIsDefault)
+                    props.onEffortChange(defaultEffort, !speedIsDefault);
+                  else if (!speedIsDefault) commitTrait({ fastMode: false });
+                }}
               />
             }
           >
@@ -170,20 +105,28 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
           </TooltipPopup>
         </Tooltip>
       </div>
-      <div ref={sliderWheelRef} className="mt-1 px-0.5">
-        <Slider
-          value={ladderIndex}
-          min={0}
-          max={lastIndex}
-          step={1}
-          size="large"
-          showStepMarks
-          magnetic
-          disabled={ultrathinkPromptControlled}
-          aria-label={t("chat:reasoningEffort")}
-          getAriaValueText={(index) => effortLevels[index]?.label ?? String(index)}
-          onValueChange={handleSliderChange}
-        />
+      <div ref={sliderWheelRef} className={levels.length > 1 ? "mt-1 px-0.5" : undefined}>
+        {levels.length > 1 ? (
+          <Slider
+            value={
+              ladder?.index ??
+              Math.max(
+                0,
+                levels.findIndex((level) => level.value === defaultEffort),
+              )
+            }
+            min={0}
+            max={levels.length - 1}
+            step={1}
+            size="large"
+            showStepMarks
+            magnetic
+            disabled={!ladder}
+            aria-label={t("chat:reasoningEffort")}
+            getAriaValueText={(index) => levels[index]?.label ?? String(index)}
+            onValueChange={handleSliderChange}
+          />
+        ) : null}
       </div>
       {ultrathinkPromptControlled ? (
         <div className="px-1 pt-1 text-[var(--color-text-foreground-tertiary)] text-ui leading-snug">

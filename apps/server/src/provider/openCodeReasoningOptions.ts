@@ -1,18 +1,9 @@
 // FILE: openCodeReasoningOptions.ts
 // Purpose: Normalize models.dev/OpenCode reasoning option metadata.
 // Layer: Server provider discovery utility
+import type { ProviderReasoningEffortDescriptor as OpenCodeReasoningDescriptor } from "@synara/contracts";
 import { reasoningValueSemantics } from "@synara/shared/model";
 import { nonEmptyTrimmed } from "@synara/shared/text";
-
-export interface OpenCodeReasoningDescriptor {
-  readonly value: string;
-  readonly label?: string;
-  readonly description?: string;
-  readonly kind?: "level" | "mode" | "preset";
-  readonly rank?: number;
-  /** The inner effort the variant maps to; `value` is the dispatched variant key. */
-  readonly effort?: string;
-}
 
 export function trimNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" ? nonEmptyTrimmed(value) : undefined;
@@ -46,9 +37,7 @@ export function readOpenCodeEffortSetting(settings: Record<string, unknown>): st
  * picker can only dispatch discrete effort variants through its `variant`
  * option. A null effort value is OpenCode's documented spelling for `none`.
  */
-export function parseOpenCodeReasoningOptions(
-  value: unknown,
-): ReadonlyArray<OpenCodeReasoningDescriptor> {
+function parseOpenCodeReasoningOptions(value: unknown): ReadonlyArray<OpenCodeReasoningDescriptor> {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -92,9 +81,8 @@ export function inferOpenCodeDefaultReasoningEffort(
     return descriptors[0]?.value;
   }
   const findEffort = (value: string): string | undefined =>
-    descriptors.find(
-      (d) => d.value === value && d.kind !== "preset" && (!d.effort || d.effort === value),
-    )?.value ?? descriptors.find((d) => d.effort === value)?.value;
+    descriptors.find((d) => d.value === value && d.kind !== "preset" && !d.apiEffortValue)?.value ??
+    descriptors.find((d) => d.apiEffortValue === value)?.value;
 
   const normalizedProviderId = providerId.trim().toLowerCase();
   if (normalizedProviderId === "anthropic" || normalizedProviderId.startsWith("google")) {
@@ -111,34 +99,28 @@ export function isOpenCodeVariantDisabled(value: unknown): boolean {
   return variant?.disabled === true || variant?.enabled === false;
 }
 
-export function parseOpenCodeVariants(
-  variants: Record<string, unknown>,
-): OpenCodeReasoningDescriptor[] {
+function parseOpenCodeVariants(variants: Record<string, unknown>): OpenCodeReasoningDescriptor[] {
   const descriptors: OpenCodeReasoningDescriptor[] = [];
   for (const [value, raw] of Object.entries(variants)) {
     const variant = asRecord(raw);
-    if (!variant || !value.trim() || isOpenCodeVariantDisabled(variant)) continue;
-    const effort = readOpenCodeEffortSetting(variant);
-    if (
-      !effort &&
-      Object.keys(variant).length &&
-      ![
-        "thinking",
-        "thinkingConfig",
-        "thinking_config",
-        "reasoning",
-        "reasoningConfig",
-        "reasoning_config",
-      ].some((key) => key in variant)
-    )
+    if (!variant || !value || value !== value.trim() || isOpenCodeVariantDisabled(variant))
       continue;
+    const effort = readOpenCodeEffortSetting(variant);
     const semantics = reasoningValueSemantics(effort ?? value);
+    const keys = Object.keys(variant);
+    // Empty objects are native variant keys. Display metadata alone only
+    // identifies a reasoning choice when the key is a known effort or mode.
+    const hasReasoning = keys.some((key) => /^(thinking|reasoning)(Config|_config)?$/u.test(key));
+    const labeledLevel =
+      semantics.kind !== "preset" &&
+      keys.every((key) => ["label", "description", "enabled", "disabled"].includes(key));
+    if (!effort && keys.length && !hasReasoning && !labeledLevel) continue;
     const label = trimNonEmptyString(variant.label);
     const description = trimNonEmptyString(variant.description);
     descriptors.push({
       value,
       ...semantics,
-      ...(effort ? { effort } : {}),
+      ...(effort && effort !== value ? { apiEffortValue: effort } : {}),
       ...(label ? { label } : {}),
       ...(description ? { description } : {}),
     });
@@ -147,31 +129,45 @@ export function parseOpenCodeVariants(
 }
 
 // The picker uses the first option at each rank for its slider.
-export function compareOpenCodeEfforts(
-  a: OpenCodeReasoningDescriptor,
-  b: OpenCodeReasoningDescriptor,
-) {
+function compareOpenCodeEfforts(a: OpenCodeReasoningDescriptor, b: OpenCodeReasoningDescriptor) {
   const rank = (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER);
   if (rank || a.rank === undefined) return rank;
-  const alias = (d: OpenCodeReasoningDescriptor) => d.effort !== undefined && d.effort !== d.value;
-  return Number(alias(a)) - Number(alias(b));
+  return Number(!!a.apiEffortValue) - Number(!!b.apiEffortValue);
 }
 
-export function resolveOpenCodeVariantDefault(
+function resolveOpenCodeVariantDefault(
   descriptors: readonly OpenCodeReasoningDescriptor[],
   value: string | undefined,
 ) {
   if (!value) return undefined;
   return (
-    descriptors.find((d) => d.kind !== "preset" && d.value === value)?.value ??
-    descriptors.find((d) => d.effort === value)?.value ??
-    descriptors.find((d) => d.value === value)?.value
+    descriptors.find((d) => d.value === value)?.value ??
+    descriptors.find((d) => d.apiEffortValue === value)?.value
   );
 }
 
-export function openCodeEffortOption({ effort, ...option }: OpenCodeReasoningDescriptor) {
+// The CLI and server use the same model metadata. Normalized variants (even
+// an empty record) supersede models.dev options, which can include disabled keys.
+export function readOpenCodeReasoning(model: Record<string, unknown>) {
+  const variants = asRecord(model.variants);
+  const options = asRecord(model.options);
+  const choices = variants
+    ? parseOpenCodeVariants(variants)
+    : parseOpenCodeReasoningOptions(
+        model.reasoning_options ??
+          model.reasoningOptions ??
+          options?.reasoning_options ??
+          options?.reasoningOptions,
+      );
+  const supportedReasoningEfforts = choices.toSorted(compareOpenCodeEfforts);
+  const requested =
+    trimNonEmptyString(model.defaultReasoningEffort) ??
+    trimNonEmptyString(model.default_reasoning_effort) ??
+    (options && readOpenCodeEffortSetting(options));
   return {
-    ...option,
-    ...(effort && effort !== option.value ? { apiEffortValue: effort } : {}),
+    supportedReasoningEfforts,
+    defaultReasoningEffort: resolveOpenCodeVariantDefault(supportedReasoningEfforts, requested),
+    variants,
+    hasRequestedDefault: requested !== undefined,
   };
 }

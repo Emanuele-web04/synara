@@ -8,7 +8,8 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   MODEL_OPTIONS_BY_PROVIDER,
   type ModelCapabilities,
-  type ProviderOptionDescriptor,
+  type ProviderOptionChoice,
+  type SelectProviderOptionDescriptor,
 } from "@synara/contracts";
 
 import {
@@ -1129,27 +1130,14 @@ describe("isClaudeUltrathinkPrompt", () => {
 });
 
 function reasoningDescriptor(
-  options: ReadonlyArray<{
-    id: string;
-    kind?: "level" | "mode" | "preset";
-    rank?: number;
-    controlSource?: "api-effort" | "provider-setting" | "prompt-prefix" | "model-variant";
-    apiEffortValue?: string;
-  }>,
-): Extract<ProviderOptionDescriptor, { type: "select" }> {
+  options: readonly Omit<ProviderOptionChoice, "label">[],
+): SelectProviderOptionDescriptor {
   return {
     id: "reasoningEffort",
     label: "Reasoning",
     type: "select",
     role: "reasoning",
-    options: options.map((option) => ({
-      id: option.id,
-      label: option.id,
-      ...(option.kind ? { kind: option.kind } : {}),
-      ...(option.rank !== undefined ? { rank: option.rank } : {}),
-      ...(option.controlSource ? { controlSource: option.controlSource } : {}),
-      ...(option.apiEffortValue ? { apiEffortValue: option.apiEffortValue } : {}),
-    })),
+    options: options.map((option) => ({ ...option, label: option.id })),
   };
 }
 
@@ -1170,7 +1158,7 @@ describe("resolveReasoningControl", () => {
     expect(control.presets.map((choice) => choice.value)).toEqual(["creative"]);
     expect(control.activeKind).toBe("mode");
     expect(control.activeLevelValue).toBe("high");
-    expect(control.isSelector).toBe(true);
+    expect(control.ladder).not.toBeNull();
   });
 
   it("does not fill a preset from the model default", () => {
@@ -1185,7 +1173,7 @@ describe("resolveReasoningControl", () => {
 
     expect(control.activeKind).toBe("preset");
     expect(control.activeLevelValue).toBeNull();
-    expect(control.isSelector).toBe(false);
+    expect(control.ladder).toBeNull();
   });
 
   it("fails closed when a level has no rank", () => {
@@ -1197,7 +1185,7 @@ describe("resolveReasoningControl", () => {
       activeValue: "high",
     });
 
-    expect(control.isSelector).toBe(false);
+    expect(control.ladder).toBeNull();
   });
 
   it("demotes a duplicate rank to a preset without hiding the ladder", () => {
@@ -1212,8 +1200,8 @@ describe("resolveReasoningControl", () => {
 
     expect(control.levels.map((choice) => choice.value)).toEqual(["low", "max"]);
     expect(control.presets.map((choice) => choice.value)).toEqual(["high"]);
-    expect(control.presets[0]?.rank).toBe(3);
-    expect(control.isSelector).toBe(true);
+    expect(control.presets[0]).toMatchObject({ kind: "preset", rank: 3 });
+    expect(control.ladder).not.toBeNull();
   });
 
   it("fills a demoted alias from the level that shares its rank", () => {
@@ -1228,7 +1216,7 @@ describe("resolveReasoningControl", () => {
 
     expect(control.activeKind).toBe("preset");
     expect(control.activeLevelValue).toBe("low");
-    expect(control.isSelector).toBe(true);
+    expect(control.ladder).not.toBeNull();
   });
 
   it("accepts a model-variant control with an explicit rank", () => {
@@ -1241,7 +1229,7 @@ describe("resolveReasoningControl", () => {
     });
 
     expect(control.levels.map((choice) => choice.value)).toEqual(["fast", "high"]);
-    expect(control.isSelector).toBe(true);
+    expect(control.ladder).not.toBeNull();
   });
 
   it("does not fill a prompt-prefix mode from apiEffortValue", () => {
@@ -1261,7 +1249,7 @@ describe("resolveReasoningControl", () => {
 
     expect(control.activeKind).toBe("mode");
     expect(control.activeLevelValue).toBeNull();
-    expect(control.isSelector).toBe(false);
+    expect(control.ladder).toBeNull();
   });
 
   it("falls back to canonical effort ids when metadata is absent", () => {
@@ -1271,7 +1259,7 @@ describe("resolveReasoningControl", () => {
     });
 
     expect(control.levels.map((choice) => choice.rank)).toEqual([3, 5]);
-    expect(control.isSelector).toBe(true);
+    expect(control.ladder).not.toBeNull();
   });
 
   it("fails closed when an unmarked unknown is mixed into a ladder", () => {
@@ -1280,7 +1268,7 @@ describe("resolveReasoningControl", () => {
       activeValue: "low",
     });
 
-    expect(control.isSelector).toBe(false);
+    expect(control.ladder).toBeNull();
   });
 
   it("keeps a single level as a label, not a selector", () => {
@@ -1290,6 +1278,6 @@ describe("resolveReasoningControl", () => {
     });
 
     expect(control.levels).toHaveLength(1);
-    expect(control.isSelector).toBe(false);
+    expect(control.ladder).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import type { Agent, Model, Provider } from "@opencode-ai/sdk/v2";
 import { describe, expect, it } from "vitest";
 
-import { OpenCodeRuntimeError } from "./opencodeRuntime.ts";
+import { OpenCodeRuntimeError, parseOpenCodeCliModelsOutput } from "./opencodeRuntime.ts";
 import {
   buildOpenCodeModelContextLimitMap,
   buildOpenCodeModelReasoningVariantMap,
@@ -594,6 +594,37 @@ describe("flattenOpenCodeModels", () => {
         defaultReasoningEffort: "medium",
       },
     ]);
+  });
+
+  it("matches CLI and server choices for nested defaults, labeled variants and disabled keys", () => {
+    const model = {
+      id: "sample",
+      name: "Sample",
+      options: { thinkingConfig: { thinkingLevel: "high" } },
+      variants: {
+        low: { label: "Quick" },
+        deep: { reasoning: { effort: "high" } },
+        max: { disabled: true },
+        " bad ": {},
+      },
+    };
+    const provider = makeProvider({ id: "google", name: "Google", models: { sample: model } });
+    const inventory = { providerList: { connected: ["google"], all: [provider] } };
+    const cli = flattenOpenCodeCliModels({
+      models: parseOpenCodeCliModelsOutput(`google/sample
+${JSON.stringify(model)}`),
+    });
+    const [server] = flattenOpenCodeModels({ inventory });
+    expect(server?.supportedReasoningEfforts).toEqual([
+      { value: "low", label: "Quick", kind: "level", rank: 3 },
+      { value: "deep", apiEffortValue: "high", kind: "level", rank: 5 },
+    ]);
+    expect(server?.defaultReasoningEffort).toBe("deep");
+    expect(cli[0]?.supportedReasoningEfforts).toEqual(server?.supportedReasoningEfforts);
+    expect(cli[0]?.defaultReasoningEffort).toBe("deep");
+    const variants = buildOpenCodeModelReasoningVariantMap(inventory).get("google/sample");
+    expect(variants?.get("high")).toBe("deep");
+    expect(variants?.get("max")).toBeNull();
   });
 
   it("keeps the variant key for dispatch and the inner effort for rank", () => {

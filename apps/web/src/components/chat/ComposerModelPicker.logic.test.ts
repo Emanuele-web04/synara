@@ -25,6 +25,44 @@ const CODEX_HIGH_FAST: StarredModel = {
 };
 
 describe("starred model presets", () => {
+  it("restores a legacy OpenCode star by its native alias without changing its storage key", () => {
+    const starred: StarredModel = {
+      provider: "opencode",
+      model: "acme/test",
+      effort: "high",
+      fastMode: null,
+      thinking: null,
+    };
+    const runtimeModel = {
+      slug: starred.model,
+      name: "Test",
+      supportedReasoningEfforts: [
+        { value: "low" },
+        { value: "quick", apiEffortValue: "high" },
+        { value: "deep", label: "Deep", apiEffortValue: "high" },
+      ],
+      defaultReasoningEffort: "deep",
+    };
+    const selection = getComposerTraitSelection(
+      "opencode",
+      starred.model,
+      "",
+      undefined,
+      runtimeModel,
+    );
+    const [row] = buildStarredTabRows({
+      starredModels: [starred],
+      query: "",
+      modelOptionsFor: () => [runtimeModel],
+      current: { ...starred, instanceId: "opencode", effort: "deep" },
+      effortLevelsFor: () => selection.effortLevels,
+    });
+    expect(row).toMatchObject({ selected: true, detail: "Deep", preset: starred });
+    expect(buildStarredModelOptionsPatch({ provider: "opencode", selection, starred })).toEqual({
+      variant: "deep",
+    });
+  });
+
   it("skips traits the target model does not expose", () => {
     const selection = getComposerTraitSelection("codex", "gpt-5.5", "", undefined);
     expect(

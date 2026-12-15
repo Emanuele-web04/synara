@@ -315,7 +315,7 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
     readonly providerParentThreadId: string;
   };
   readonly subagentRoot?: OpenCodeSessionContext;
-  readonly modelMetadata: { current?: OpenCodeSessionModelMetadata };
+  readonly modelMetadata: { current?: OpenCodeSessionModelMetadata; ready?: Effect.Effect<void> };
   lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
   lastEmittedTokenUsageKey: string | undefined;
   latestTurnCostUsd: number | undefined;
@@ -4894,7 +4894,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                       baseUrl: server.url,
                       ...(server.external ? { external: true } : {}),
                       ...(initialParsedModel && initialVariant
-                        ? { sessionModel: initialParsedModel }
+                        ? { sessionModel: { ...initialParsedModel, variant: initialVariant } }
                         : {}),
                       directory,
                       cliSpec: adapterConfig.cliSpec,
@@ -5006,10 +5006,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                         Effect.ignore,
                         Effect.forkIn(sessionScope, { startImmediately: true }),
                       );
+                    modelMetadata.ready = Fiber.await(discovery).pipe(Effect.asVoid);
                     // Saved variants may be aliases or disabled. Give discovery a short
                     // head start without blocking launch on an unresponsive host.
                     if (initialParsedModel && initialVariant && !modelMetadata.current) {
-                      yield* Fiber.await(discovery).pipe(Effect.timeoutOption("100 millis"));
+                      yield* modelMetadata.ready.pipe(Effect.timeoutOption("100 millis"));
                     }
                     const openCodeSessionId = yield* createSessionId;
 
@@ -5312,13 +5313,26 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         const interactionMode = input.interactionMode ?? "default";
         const permissionInteractionMode = interactionMode === "plan" ? "plan" : "default";
         yield* applyPermissionInteractionMode(context, permissionInteractionMode);
+        const requestedVariant =
+          input.modelSelection?.provider === provider
+            ? input.modelSelection.options?.variant
+            : undefined;
+        // Native V2 rejects unlisted variants. Only an explicit choice needs
+        // the in-flight, time-bounded inventory before the first prompt.
+        if (
+          nativeV2 &&
+          requestedVariant &&
+          !context.modelMetadata.current &&
+          context.modelMetadata.ready
+        ) {
+          yield* context.modelMetadata.ready;
+          if (sessions.get(input.threadId) !== context) return yield* Effect.interrupt;
+        }
         const variant = resolveSessionModelVariant(
           context.client,
           context.modelMetadata.current,
           parsedModel,
-          input.modelSelection?.provider === provider
-            ? input.modelSelection.options?.variant
-            : undefined,
+          requestedVariant,
         );
 
         context.activeTurnId = turnId;
