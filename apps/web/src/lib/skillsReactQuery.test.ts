@@ -5,7 +5,7 @@
 import { SkillNamePattern } from "@synara/contracts";
 import type { NativeApi, SkillInventoryResult } from "@synara/contracts";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ensureNativeApi } from "~/nativeApi";
 import {
@@ -44,10 +44,6 @@ function stubSkillsApi(skills: Record<string, unknown>): void {
   vi.mocked(ensureNativeApi).mockReturnValue({ skills } as unknown as NativeApi);
 }
 
-beforeEach(() => {
-  vi.mocked(ensureNativeApi).mockReset();
-});
-
 afterEach(() => {
   vi.mocked(ensureNativeApi).mockReset();
 });
@@ -82,8 +78,6 @@ describe("skillsInventoryQueryOptions", () => {
   });
 
   it("honors enabled: false", () => {
-    stubSkillsApi({ getInventory: vi.fn(async () => fakeInventory()) });
-
     const options = skillsInventoryQueryOptions({ enabled: false });
     expect(options.queryKey).toEqual(["skills", "inventory", null, null, null]);
     expect(options.enabled).toBe(false);
@@ -97,22 +91,19 @@ describe("skillsInventoryQueryOptions", () => {
 
 describe("skillTargetFor", () => {
   it("omits cwd for global targets", () => {
-    expect(skillTargetFor("global", "/repo", "my-skill/SKILL.md")).toEqual({
-      scope: "global",
-      relativePath: "my-skill/SKILL.md",
-    });
+    expect(skillTargetFor("global", "/repo", TARGET.relativePath)).toEqual(TARGET);
   });
 
   it("carries cwd for project targets", () => {
-    expect(skillTargetFor("project", "/repo", "my-skill/SKILL.md")).toEqual({
+    expect(skillTargetFor("project", "/repo", TARGET.relativePath)).toEqual({
       scope: "project",
       cwd: "/repo",
-      relativePath: "my-skill/SKILL.md",
+      relativePath: TARGET.relativePath,
     });
   });
 
   it("refuses a project target without a project folder", () => {
-    expect(() => skillTargetFor("project", null, "my-skill/SKILL.md")).toThrow();
+    expect(() => skillTargetFor("project", null, TARGET.relativePath)).toThrow();
   });
 });
 
@@ -178,16 +169,16 @@ describe("invalidateSkillsQueries", () => {
 
 describe("skill mutation helpers", () => {
   const operations = [
-    ["write", writeSkill, {}],
-    ["create", createSkill, {}],
-    ["delete", deleteSkill, {}],
-    ["import", importSkill, {}],
+    ["write", writeSkill],
+    ["create", createSkill],
+    ["delete", deleteSkill],
+    ["import", importSkill],
   ] as const;
 
   it.each(operations)("%s calls the native API and refreshes skills", async (name, run) => {
     const expected = { ok: true, operation: name };
     const nativeCall = vi.fn(async () => expected);
-    stubSkillsApi({ [name]: nativeCall, getInventory: vi.fn() });
+    stubSkillsApi({ [name]: nativeCall });
     const queryClient = new QueryClient();
     const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
 
@@ -209,7 +200,7 @@ describe("skill mutation helpers", () => {
   it("keys a skill body under the skills prefix and never refreshes for a read", async () => {
     const expected = { ok: true, operation: "read" };
     const nativeCall = vi.fn(async () => expected);
-    stubSkillsApi({ read: nativeCall, getInventory: vi.fn() });
+    stubSkillsApi({ read: nativeCall });
     const options = skillContentQueryOptions({ cwd: "/repo", path: "/tmp/SKILL.md" });
 
     // A body sits under the prefix invalidateSkillsQueries refreshes, so a write
@@ -228,7 +219,7 @@ describe("skill mutation helpers", () => {
 
   it("does not fetch a body without a path", async () => {
     const nativeCall = vi.fn();
-    stubSkillsApi({ read: nativeCall, getInventory: vi.fn() });
+    stubSkillsApi({ read: nativeCall });
     const options = skillContentQueryOptions({ path: null });
 
     expect(options.enabled).toBe(false);

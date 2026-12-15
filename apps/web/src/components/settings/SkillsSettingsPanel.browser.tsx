@@ -24,87 +24,60 @@ const PROJECT = {
   localName: null,
 } as const;
 
+const fixtures = [
+  { name: "alpha", description: "Alpha skill", origin: "synara", writable: true, sizeBytes: 120 },
+  {
+    name: "beta",
+    description: "Beta provider skill",
+    origin: "agents",
+    writable: false,
+    sizeBytes: 100,
+  },
+] as const;
+const roots = fixtures.map(({ origin, writable }) => {
+  const path = `/Users/test/.${origin}/skills`;
+  return {
+    id: `global:${origin}:${path}`,
+    origin,
+    scope: "global" as const,
+    path,
+    state: "present" as const,
+    writable,
+    skillCount: 1,
+    issues: [],
+  };
+});
 const inventory: SkillInventoryResult = {
-  entries: [
-    {
-      key: "alpha",
-      name: "alpha",
-      description: "Alpha skill",
+  roots,
+  entries: fixtures.map((skill, index) => {
+    const root = roots[index]!;
+    const directory = `${root.path}/${skill.name}`;
+    const id = `${root.id}:${skill.name}`;
+    return {
+      key: skill.name,
+      name: skill.name,
+      description: skill.description,
       disabled: false,
-      activeCopyId: "global:synara:/Users/test/.synara/skills:alpha",
+      activeCopyId: id,
       issues: [],
       copies: [
         {
-          id: "global:synara:/Users/test/.synara/skills:alpha",
-          rootId: "global:synara:/Users/test/.synara/skills",
-          name: "alpha",
-          description: "Alpha skill",
-          path: "/Users/test/.synara/skills/alpha/SKILL.md",
-          directory: "/Users/test/.synara/skills/alpha",
+          ...skill,
+          id,
+          rootId: root.id,
+          path: `${directory}/SKILL.md`,
+          directory,
           link: "real",
-          scope: "global",
-          origin: "synara",
+          scope: root.scope,
           enabled: true,
           visible: true,
-          writable: true,
           active: true,
-          version: "sha256:alpha",
-          sizeBytes: 120,
+          version: `sha256:${skill.name}`,
           issues: [],
         },
       ],
-    },
-    {
-      key: "beta",
-      name: "beta",
-      description: "Beta provider skill",
-      disabled: false,
-      activeCopyId: "global:agents:/Users/test/.agents/skills:beta",
-      issues: [],
-      copies: [
-        {
-          id: "global:agents:/Users/test/.agents/skills:beta",
-          rootId: "global:agents:/Users/test/.agents/skills",
-          name: "beta",
-          description: "Beta provider skill",
-          path: "/Users/test/.agents/skills/beta/SKILL.md",
-          directory: "/Users/test/.agents/skills/beta",
-          link: "real",
-          scope: "global",
-          origin: "agents",
-          enabled: true,
-          visible: true,
-          writable: false,
-          active: true,
-          version: "sha256:beta",
-          sizeBytes: 100,
-          issues: [],
-        },
-      ],
-    },
-  ],
-  roots: [
-    {
-      id: "global:synara:/Users/test/.synara/skills",
-      origin: "synara",
-      scope: "global",
-      path: "/Users/test/.synara/skills",
-      state: "present",
-      writable: true,
-      skillCount: 1,
-      issues: [],
-    },
-    {
-      id: "global:agents:/Users/test/.agents/skills",
-      origin: "agents",
-      scope: "global",
-      path: "/Users/test/.agents/skills",
-      state: "present",
-      writable: false,
-      skillCount: 1,
-      issues: [],
-    },
-  ],
+    };
+  }),
   diagnostics: [],
   disabled: { global: [], project: [] },
   synaraSkillsDir: "/Users/test/.synara/skills",
