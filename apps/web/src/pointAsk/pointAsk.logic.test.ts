@@ -1,10 +1,15 @@
-import { MessageId, type DesktopAppSnapCapture } from "@synara/contracts";
+import { MessageId, ProjectId, type DesktopAppSnapCapture, type Mate } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import type { MateThreadRow } from "~/mates/mateThread.logic";
 import type { ChatMessage } from "~/types";
 
-import { buildPointAskPrompt, pointAskSource, rowsAnsweringPointAsk } from "./pointAsk.logic";
+import {
+  buildPointAskPrompt,
+  cycleMate,
+  pointAskSource,
+  rowsAnsweringPointAsk,
+} from "./pointAsk.logic";
 
 function capture(overrides: Partial<DesktopAppSnapCapture> = {}): DesktopAppSnapCapture {
   return {
@@ -118,5 +123,27 @@ describe("rowsAnsweringPointAsk", () => {
 
   it("returns the ask and everything after it", () => {
     expect(rowsAnsweringPointAsk([earlier, asked, reply], askId)).toEqual([asked, reply]);
+  });
+});
+
+describe("cycleMate", () => {
+  const mate = (id: string, kind: Mate["kind"], name: string, pinned = false) =>
+    ({ id: ProjectId.makeUnsafe(id), kind, name, pinned }) as Mate;
+  const main = mate("main", "main", "SynMate");
+  const writer = mate("writer", "mate", "Writer");
+  const code = mate("code", "mate", "Code", true);
+  const mates = [writer, main, code];
+
+  it("follows the mate list's order (main, pinned, others) and wraps both ways", () => {
+    expect(cycleMate(mates, null, 1)).toBe(code);
+    expect(cycleMate(mates, code.id, 1)).toBe(writer);
+    expect(cycleMate(mates, writer.id, 1)).toBe(main);
+    expect(cycleMate(mates, null, -1)).toBe(writer);
+    expect(cycleMate(mates, main.id, 1)).toBe(code);
+  });
+
+  it("restarts from the main mate when the recipient is gone", () => {
+    expect(cycleMate(mates, ProjectId.makeUnsafe("deleted"), 1)).toBe(main);
+    expect(cycleMate([], null, 1)).toBeNull();
   });
 });

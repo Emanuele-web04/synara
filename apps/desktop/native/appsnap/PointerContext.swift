@@ -287,17 +287,46 @@ func readPointerAccessibility(
     return (element, selectedText)
 }
 
-func pointerHoverFrame(at point: CGPoint, owner: pid_t, window: CGRect) -> CGRect? {
+/// One element the picker can outline: the hit element or one of its ancestors.
+struct HoverTarget {
+    let frame: CGRect
+    let label: String?
+}
+
+/// How far up the tree ⌥↑ can grow a pick (cell, row, table, pane).
+private let maximumHoverLevels = 6
+
+/// The element under `point` and its distinct ancestors, smallest first, each clipped
+/// to the window. Ancestors that share a frame with a smaller one are skipped, and the
+/// walk stops at the window or at an element that would outline most of it.
+func pointerHoverTargets(at point: CGPoint, owner: pid_t, window: CGRect) -> [HoverTarget] {
     let app = AXUIElementCreateApplication(owner)
     AXUIElementSetMessagingTimeout(app, accessibilityMessagingTimeoutSeconds)
     var hit: AXUIElement?
     guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
-          let hit, let frame = AccessibilityReader().frame(hit) else { return nil }
-    let clipped = frame.intersection(window)
-    guard clipped.contains(point),
-          clipped.width * clipped.height < window.width * window.height * maximumOutlinedWindowShare
-    else { return nil }
-    return clipped
+          let hit else { return [] }
+    let reader = AccessibilityReader()
+    let windowArea = window.width * window.height
+    var targets: [HoverTarget] = []
+    var current: AXUIElement? = hit
+    var hops = 0
+    while let element = current, !reader.timedOut, targets.count < maximumHoverLevels, hops < 12 {
+        let role = reader.string(element, kAXRoleAttribute)
+        if role == kAXWindowRole || role == kAXApplicationRole { break }
+        if let frame = reader.frame(element) {
+            let clipped = frame.intersection(window)
+            guard clipped.contains(point), clipped.width * clipped.height < windowArea * maximumOutlinedWindowShare
+            else { break }
+            if targets.last?.frame != clipped {
+                let label = reader.string(element, kAXRoleDescriptionAttribute)
+                    .flatMap { normalizedHumanText($0, limit: 40) }
+                targets.append(HoverTarget(frame: clipped, label: label))
+            }
+        }
+        hops += 1
+        current = reader.element(element, kAXParentAttribute)
+    }
+    return targets
 }
 
 /// A light halo keeps the same line readable over dark and light pixels.

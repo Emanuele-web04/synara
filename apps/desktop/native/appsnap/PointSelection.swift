@@ -32,7 +32,15 @@ final class PointSelectionView: NSView {
     private var points: [CGPoint] = []
     private var cropping = false
     private var retryCrop = false
-    private var hover: CGRect?
+    /// The element under the pointer and its ancestors, smallest first. ⌥↑/↓ or the
+    /// scroll wheel picks which one is outlined, so a cell can grow to its row or table.
+    private var hoverTargets: [HoverTarget] = []
+    private var hoverLevel = 0
+    private var scrollTravel: CGFloat = 0
+    private var hoverTarget: HoverTarget? {
+        hoverTargets.indices.contains(hoverLevel) ? hoverTargets[hoverLevel] : nil
+    }
+    private var hover: CGRect? { hoverTarget?.frame }
     private var screenOrigin = CGPoint.zero
     private var inspecting = false
     private let hitTests = DispatchQueue(label: "dev.synara.appsnap.selection")
@@ -77,7 +85,30 @@ final class PointSelectionView: NSView {
     override func cancelOperation(_ sender: Any?) { complete(nil) }
     override func rightMouseDown(with event: NSEvent) { complete(nil) }
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { complete(nil) }
+        switch event.keyCode {
+        case 53: complete(nil)
+        case 126: stepHover(by: 1)  // ↑ (with or without ⌥): grow to the parent
+        case 125: stepHover(by: -1)  // ↓: shrink back toward the element under the pointer
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard points.isEmpty else { return }
+        scrollTravel += event.scrollingDeltaY
+        let step: CGFloat = event.hasPreciseScrollingDeltas ? 24 : 1
+        if abs(scrollTravel) >= step {
+            stepHover(by: scrollTravel > 0 ? 1 : -1)
+            scrollTravel = 0
+        }
+    }
+
+    private func stepHover(by delta: Int) {
+        guard points.isEmpty, !hoverTargets.isEmpty else { return }
+        let level = min(max(hoverLevel + delta, 0), hoverTargets.count - 1)
+        guard level != hoverLevel else { return }
+        hoverLevel = level
+        needsDisplay = true
     }
 
     private func complete(_ selection: ScreenSelection?) {
@@ -94,21 +125,23 @@ final class PointSelectionView: NSView {
         guard !inspecting, points.isEmpty, finish != nil else { return }
         let position = currentPointerLocation()
         if let hover, hover.contains(position) { return }
-        hover = nil
+        hoverTargets = []
+        hoverLevel = 0
         needsDisplay = true
         inspecting = true
         hitTests.async { [weak self] in
-            let frame = selectionHoverFrame(at: position)
+            let targets = selectionHoverTargets(at: position)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.inspecting = false
                 guard self.points.isEmpty, self.finish != nil else { return }
                 let now = currentPointerLocation()
-                if now != position && frame?.contains(now) != true {
+                if now != position && targets.first?.frame.contains(now) != true {
                     self.inspect()
                     return
                 }
-                self.hover = frame
+                self.hoverTargets = targets
+                self.hoverLevel = 0
                 self.needsDisplay = true
             }
         }
@@ -120,10 +153,16 @@ final class PointSelectionView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        // A grown pick is the ancestor itself: send it as a crop of that element.
+        if hoverLevel > 0, let hover, !event.modifierFlags.contains(.shift) {
+            complete(ScreenSelection(location: CGPoint(x: hover.midX, y: hover.midY), mark: .crop(hover)))
+            return
+        }
         points = [location(event)]
         cropping = event.modifierFlags.contains(.shift)
         retryCrop = false
-        hover = nil
+        hoverTargets = []
+        hoverLevel = 0
         needsDisplay = true
     }
 
@@ -197,11 +236,14 @@ final class PointSelectionView: NSView {
                 scale: 1)
         }
         context.restoreGState()
+        if points.isEmpty, let target = hoverTarget {
+            drawLabelChip(for: target)
+        }
         guard points.isEmpty else { return }
         let instructions =
             retryCrop
             ? "Hold ⇧ and drag a larger rectangle to crop   ·   Esc to cancel"
-            : "Click an element   ·   Draw around an area   ·   ⇧ Drag to crop   ·   Esc to cancel"
+            : "Click an element   ·   ⌥↑ ↓ Grow or shrink   ·   Draw around an area   ·   ⇧ Drag to crop   ·   Esc to cancel"
         let hint = NSAttributedString(
             string: instructions,
             attributes: [
@@ -214,5 +256,26 @@ final class PointSelectionView: NSView {
         NSColor.windowBackgroundColor.setFill()
         NSBezierPath(roundedRect: box, xRadius: box.height / 2, yRadius: box.height / 2).fill()
         hint.draw(at: CGPoint(x: box.minX + 16, y: box.minY + 8))
+    }
+
+    /// A small chip on the outline naming what a click will pick ("table", "button"),
+    /// with the level when the pick has grown past the element under the pointer.
+    private func drawLabelChip(for target: HoverTarget) {
+        let name = target.label ?? "element"
+        let text = hoverTargets.count > 1 ? "\(name)  \(hoverLevel + 1)/\(hoverTargets.count)" : name
+        let label = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ])
+        let size = label.size()
+        let frame = target.frame.offsetBy(dx: -screenOrigin.x, dy: -screenOrigin.y)
+        var chip = CGRect(x: frame.minX, y: frame.minY - size.height - 8, width: size.width + 12, height: size.height + 4)
+        if chip.minY < 0 { chip.origin.y = frame.minY + 2 }
+        chip.origin.x = min(max(chip.minX, 0), bounds.width - chip.width)
+        NSColor(srgbRed: 0.23, green: 0.51, blue: 0.96, alpha: 1).setFill()
+        NSBezierPath(roundedRect: chip, xRadius: 4, yRadius: 4).fill()
+        label.draw(at: CGPoint(x: chip.minX + 6, y: chip.minY + 2))
     }
 }

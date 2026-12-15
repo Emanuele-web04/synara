@@ -2,11 +2,12 @@
 // Purpose: Point and ask SynMate's pure parts: what the pointer was on, in words for the chip and
 //          for SynMate, the message SynMate receives, and which of its thread's rows answer the ask.
 // Layer: Web domain logic (no I/O)
-// Exports: pointAskSource, buildPointAskPrompt, rowsAnsweringPointAsk, PointAskSource
+// Exports: pointAskSource, buildPointAskPrompt, rowsAnsweringPointAsk, cycleMate, PointAskSource
 
-import type { DesktopAppSnapCapture, MessageId } from "@synara/contracts";
+import type { DesktopAppSnapCapture, Mate, MessageId } from "@synara/contracts";
 
 import type { MateThreadRow } from "~/mates/mateThread.logic";
+import { orderedMates } from "~/mates/matesState.logic";
 
 /** The chip's words cap; SynMate gets the element's full (already bounded) text. */
 const CHIP_DETAIL_MAX_CHARS = 72;
@@ -95,4 +96,23 @@ export function rowsAnsweringPointAsk(
 ): readonly MateThreadRow[] | null {
   const index = rows.findIndex((row) => row.kind === "message" && row.message.id === messageId);
   return index === -1 ? null : rows.slice(index);
+}
+
+/**
+ * The mate Tab moves to: the order the mate list shows (main, pinned, others), wrapping
+ * at either end. A recipient that is no longer listed restarts from the main mate.
+ */
+export function cycleMate(
+  mates: readonly Mate[],
+  currentId: string | null,
+  direction: 1 | -1,
+): Mate | null {
+  const { main, pinned, others } = orderedMates(mates);
+  const order = [...(main ? [main] : []), ...pinned, ...others];
+  if (order.length === 0) return null;
+  const index = order.findIndex((mate) =>
+    currentId === null ? mate === main : mate.id === currentId,
+  );
+  if (index === -1) return order[0] ?? null;
+  return order[(index + direction + order.length) % order.length] ?? null;
 }

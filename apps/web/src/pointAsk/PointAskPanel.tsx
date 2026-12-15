@@ -22,7 +22,12 @@ import { orderedMates, mateById } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
 import { askSynMate, type PointAskDraft } from "./askSynMate";
-import { pointAskSource, rowsAnsweringPointAsk, type PointAskSource } from "./pointAsk.logic";
+import {
+  cycleMate,
+  pointAskSource,
+  rowsAnsweringPointAsk,
+  type PointAskSource,
+} from "./pointAsk.logic";
 import "./pointAsk.css";
 
 export type PointAskCaptureState =
@@ -474,6 +479,14 @@ export function PointAskPanel({
             }
             holdSend={busy || !ready || !mate || capture.status === "pending"}
             onAsk={ask}
+            onCycleMate={
+              sent
+                ? undefined
+                : (direction) => {
+                    const next = cycleMate(mates, recipientId, direction);
+                    if (next) setRecipientId(next.kind === "main" ? null : next.id);
+                  }
+            }
             onSelectMate={(next) => {
               if (next.id !== mate?.id) {
                 setRecipientId(next.id);

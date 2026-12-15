@@ -36,6 +36,7 @@ export function PointAskComposer({
   holdSend,
   onAsk,
   onSelectMate,
+  onCycleMate,
 }: {
   mate: Mate;
   inputRef: RefObject<HTMLInputElement | null>;
@@ -44,6 +45,8 @@ export function PointAskComposer({
   holdSend: boolean;
   onAsk: (draft: PointAskDraft) => Promise<boolean>;
   onSelectMate: (recipient: Mate) => void;
+  /** Tab and Shift+Tab on an empty draft move to the next or previous mate. */
+  onCycleMate?: ((direction: 1 | -1) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const { resolvedTheme } = useTheme();
@@ -220,7 +223,13 @@ export function PointAskComposer({
             }
           }}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || sending || !trigger) return;
+            if (event.nativeEvent.isComposing || sending) return;
+            if (!trigger && event.key === "Tab" && onCycleMate && prompt.length === 0) {
+              event.preventDefault();
+              onCycleMate(event.shiftKey ? -1 : 1);
+              return;
+            }
+            if (!trigger) return;
             const { key } = event;
             if (key !== "ArrowUp" && key !== "ArrowDown" && key !== "Enter" && key !== "Tab")
               return;

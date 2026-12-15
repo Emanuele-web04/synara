@@ -177,14 +177,14 @@ func selectFrontmostWindow(excludedBundleIdentifier: String) -> Result<SelectedW
 
 /// Hit-test the underlying application rather than the overlay. Hover only
 /// needs geometry, never the contents of a text field.
-func selectionHoverFrame(at point: CGPoint) -> CGRect? {
-    guard AXIsProcessTrusted(), let windows = onScreenWindowInfo() else { return nil }
+func selectionHoverTargets(at point: CGPoint) -> [HoverTarget] {
+    guard AXIsProcessTrusted(), let windows = onScreenWindowInfo() else { return [] }
     for candidate in windows {
         guard let window = eligibleWindow(candidate), window.bounds.contains(point),
               let pid = number(in: candidate, forKey: kCGWindowOwnerPID)?.int32Value else { continue }
-        return pointerHoverFrame(at: point, owner: pid, window: window.bounds)
+        return pointerHoverTargets(at: point, owner: pid, window: window.bounds)
     }
-    return nil
+    return []
 }
 
 /// Selects the topmost eligible window under `point` (global CoreGraphics
