@@ -171,14 +171,19 @@ vi.mock("~/lib/chatProjects", () => ({ ensureHomeChatProject: vi.fn() }));
 vi.mock("~/hooks/useHandleNewThread", () => ({ useHandleNewThread: () => ({}) }));
 vi.mock("~/nativeApi", () => ({ ensureNativeApi: () => api }));
 vi.mock("~/store", () => ({
-  useStore: (selector: (store: { projects: ReadonlyArray<typeof PROJECT> }) => unknown) =>
-    selector({ projects: [PROJECT] }),
+  useStore: (selector: (store: unknown) => unknown) =>
+    selector({
+      projects: [PROJECT],
+      threadShellById: {
+        work: {
+          projectId: PROJECT.id,
+          modelSelection: { provider: "codex", instanceId: "codex_work" },
+        },
+      },
+    }),
 }));
-vi.mock("~/focusedChatContext", () => ({
-  useFocusedChatContext: () => ({
-    activeThread: { modelSelection: { provider: "codex", instanceId: "codex_work" } },
-    activeProject: PROJECT,
-  }),
+vi.mock("~/components/Sidebar.uiState", () => ({
+  readSidebarUiState: () => ({ lastThreadRoute: { threadId: "work" } }),
 }));
 vi.mock("~/lib/hosts/workspaceFrame", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/lib/hosts/workspaceFrame")>()),

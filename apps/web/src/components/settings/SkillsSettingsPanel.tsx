@@ -7,13 +7,14 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { PROVIDER_DISPLAY_NAMES, type ServerSettings } from "@synara/contracts";
+import { PROVIDER_DISPLAY_NAMES, type ServerSettings, ThreadId } from "@synara/contracts";
 import { disabledSkillNameSets, setSkillNamesDisabled } from "@synara/shared/skills";
 
 import { ensureNativeApi } from "~/nativeApi";
 import { settleAttempt } from "~/lib/settle";
 import { useStore } from "~/store";
-import { useFocusedChatContext } from "~/focusedChatContext";
+import { useChatContextForRoute } from "~/focusedChatContext";
+import { readSidebarUiState } from "~/components/Sidebar.uiState";
 import { ensureHomeChatProject } from "~/lib/chatProjects";
 import { useWorkspacePathsStore } from "~/workspacePathsStore";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
@@ -81,7 +82,16 @@ export function SkillsSettingsPanel() {
   const projects = allProjects.filter((project) => project.kind === "project");
   const { handleNewThread } = useHandleNewThread();
   const [starting, setStarting] = useState(false);
-  const focused = useFocusedChatContext();
+  // Settings has no thread parameter. Resolve the chat that was open before navigation.
+  const [route] = useState(() => readSidebarUiState().lastThreadRoute);
+  const focused = useChatContextForRoute(
+    route ? ThreadId.makeUnsafe(route.threadId) : null,
+    route?.splitViewId ?? null,
+  );
+  const draftSelection = useComposerDraftStore((state) => {
+    const draft = focused.focusedThreadId && state.draftsByThreadId[focused.focusedThreadId];
+    return draft?.activeProvider ? draft.modelSelectionByProvider[draft.activeProvider] : null;
+  });
   const [scope, setScope] = useState<"global" | "project">("global");
   const [selectedProjectCwd, setSelectedProjectCwd] = useState<string | null>(null);
   const [issuesOpen, setIssuesOpen] = useState(false);
@@ -110,7 +120,7 @@ export function SkillsSettingsPanel() {
     selectedProject?.localName?.trim() || selectedProject?.name || projectCwd || null;
   const modelSelection =
     (scope === "global" || projectCwd === focused.activeProject?.cwd
-      ? focused.activeThread?.modelSelection
+      ? (draftSelection ?? focused.activeThread?.modelSelection)
       : null) ?? selectedProject?.defaultModelSelection;
   const activeProvider = isProviderKind(preview) ? preview : modelSelection?.provider;
 

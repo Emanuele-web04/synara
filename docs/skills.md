@@ -15,8 +15,9 @@ in each source. Filtering by a source includes its shadowed copies, too.
 
 Use the priority menu to preview which copy Synara would select for another
 provider. This changes the preview only. It leaves your chat provider and visibility
-settings alone. **Default priority** follows the active provider instance, including
-its configured skill folders. Native provider matches take priority. In a worktree,
+settings alone. **Default priority** uses the last chat's provider instance and
+its configured skill folders for this computer and that chat's project. Other projects
+use their own defaults. Native provider matches take priority. In a worktree,
 Synara also looks for portable skills in the original project's `.synara/skills`.
 
 Open a skill by name or copy count, then select a path under **On-disk copies**.
