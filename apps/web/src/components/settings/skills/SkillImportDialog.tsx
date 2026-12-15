@@ -1,7 +1,3 @@
-// FILE: SkillImportDialog.tsx
-// Purpose: Import a local skill folder into the portable or project library.
-// Layer: Settings UI components
-
 import { useState } from "react";
 
 import type { SkillScope } from "@synara/contracts";

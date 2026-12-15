@@ -1,7 +1,3 @@
-// FILE: skillEditor.test.ts
-// Purpose: Locks down the pure editor helpers used by the create/edit/delete dialogs.
-// Layer: Settings UI tests
-
 import { describe, expect, it } from "vitest";
 
 import {

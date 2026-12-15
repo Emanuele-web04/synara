@@ -1,7 +1,3 @@
-// FILE: skillsReactQuery.test.ts
-// Purpose: Locks down the skill manager data layer: inventory key shape, project/global
-// targets, inventory invalidation fan-out, mutation refresh, and error text mapping.
-
 import { SkillNamePattern } from "@synara/contracts";
 import type { NativeApi, SkillInventoryResult } from "@synara/contracts";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";

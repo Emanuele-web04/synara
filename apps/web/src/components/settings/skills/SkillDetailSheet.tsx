@@ -1,7 +1,3 @@
-// FILE: SkillDetailSheet.tsx
-// Purpose: Read-only detail view for a grouped skill, including every on-disk copy.
-// Layer: Settings UI components
-
 import { lazy, Suspense, useState } from "react";
 import { formatBytes } from "@synara/shared/formatBytes";
 import { useQuery } from "@tanstack/react-query";

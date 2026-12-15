@@ -1,9 +1,4 @@
-// FILE: skillsInventory.ts
-// Purpose: Build the truthful cross-provider skill inventory shown in Settings.
-//          Unlike the composer catalog, this keeps every origin, reports broken
-//          folders, and marks the active and shadowed copies for a chosen provider.
-// Layer: Server provider discovery helper
-
+// Settings keeps broken and shadowed copies alongside the active catalog entry.
 import { disabledSkillNameSets, SKILL_ORIGIN_PROVIDERS } from "@synara/shared/skills";
 import {
   providerStartOptionsFromInstance,

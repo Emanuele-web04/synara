@@ -1,7 +1,3 @@
-// FILE: SkillDeleteDialog.tsx
-// Purpose: Confirm moving a skill folder to Synara's app-managed trash.
-// Layer: Settings UI components
-
 import { useSkillSubmission } from "~/lib/skillsReactQuery";
 
 import {

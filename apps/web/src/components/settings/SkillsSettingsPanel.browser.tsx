@@ -1,8 +1,3 @@
-// FILE: SkillsSettingsPanel.browser.tsx
-// Purpose: Drives the skill manager against a stubbed native API: inventory render,
-//          visibility patch, create dialog, and detail read.
-// Layer: Settings UI browser tests
-
 import "../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

@@ -1,10 +1,3 @@
-// FILE: skillsManager.test.ts
-// Purpose: Verifies the guarded read/write/create/delete/copy/import filesystem
-//          operations of the skill manager against real temporary directories.
-// Layer: Provider filesystem helper tests
-// Depends on: skillsManager, temporary directory fixtures, and mkfifo for the
-//             special-file check.
-
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";

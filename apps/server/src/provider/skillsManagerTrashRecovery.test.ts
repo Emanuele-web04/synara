@@ -1,7 +1,3 @@
-// FILE: skillsManagerTrashRecovery.test.ts
-// Purpose: Verifies skill import conflicts and recovery from filesystem failures.
-// Layer: Provider filesystem helper tests
-
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as nodePath from "node:path";

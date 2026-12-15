@@ -1,7 +1,3 @@
-// FILE: SkillManagerRow.tsx
-// Purpose: One grouped skill row in Settings -> Skills.
-// Layer: Settings UI components
-
 import type { SkillManagerEntry, SkillVisibility } from "../skillsSettingsModel";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Badge } from "~/components/ui/badge";

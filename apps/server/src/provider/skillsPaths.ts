@@ -1,10 +1,3 @@
-// FILE: skillsPaths.ts
-// Purpose: Path validation, writable-root resolution, and the typed error shared by
-//          the Synara skill manager filesystem operations.
-// Layer: Server provider helper
-// Exports: SkillOperationError, isSkillOperationError, parseSkillRelativePath,
-//          resolveSkillRoot, resolveSkillTarget, skillTrashRoot, skillTrashEntryName
-
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as nodePath from "node:path";

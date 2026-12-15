@@ -1,7 +1,3 @@
-// FILE: skills.ts
-// Purpose: Pure visibility helpers shared by the server filters and the settings UI.
-// Layer: Shared runtime utility
-
 import type {
   ProviderKind,
   SkillRootOrigin,

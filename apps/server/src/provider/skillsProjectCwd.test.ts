@@ -1,10 +1,3 @@
-// FILE: skillsProjectCwd.test.ts
-// Purpose: Verifies that a cwd resolves to the project-scope visibility key the user
-//          actually set: a symlinked or nested path folds into its project, a linked
-//          worktree of that project is that project, and an unrelated nested checkout
-//          keeps its own path.
-// Layer: Server provider tests
-
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";

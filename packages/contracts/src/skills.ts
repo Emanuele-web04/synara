@@ -1,8 +1,3 @@
-// FILE: skills.ts
-// Purpose: Contracts for the cross-provider skill manager: inventory, diagnostics,
-//          and safe read/write/create/delete/copy/import operations.
-// Layer: Shared contracts
-
 import { Schema } from "effect";
 
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas";

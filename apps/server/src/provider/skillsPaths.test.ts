@@ -1,8 +1,3 @@
-// FILE: skillsPaths.test.ts
-// Purpose: Verifies skill path validation, writable-root resolution, and trash layout.
-// Layer: Provider filesystem helper tests
-// Depends on: skillsPaths and no filesystem fixtures.
-
 import * as nodePath from "node:path";
 
 import { describe, expect, it } from "vitest";

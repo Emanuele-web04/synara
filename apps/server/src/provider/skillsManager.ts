@@ -1,12 +1,4 @@
-// FILE: skillsManager.ts
-// Purpose: Safe filesystem operations for the Synara skill manager: read, write,
-//          create, delete (move to app-managed trash), copy, and import of skill
-//          folders. Only `{baseDir}/skills` and `{cwd}/.synara/skills` are writable;
-//          every provider-native folder stays read-only.
-// Layer: Server provider helper
-// Exports: SkillOperationError, readSkillAtPath, writeSkill, createSkill, deleteSkill,
-//          importSkill
-
+// Writes are limited to Synara's global and project roots. Provider roots are read-only.
 import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";

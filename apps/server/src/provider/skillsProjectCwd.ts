@@ -1,9 +1,3 @@
-// FILE: skillsProjectCwd.ts
-// Purpose: Canonicalize a project cwd before matching project-scoped skill
-//          visibility, so a symlinked or trailing-slash path uses the same key
-//          as the manager and settings UI.
-// Layer: Server provider helper
-
 import * as fs from "node:fs/promises";
 import * as nodePath from "node:path";
 

@@ -1,4 +1,3 @@
-// FILE: skillsReactQuery.ts
 import { SkillNamePattern } from "@synara/contracts";
 import type {
   ProviderKind,

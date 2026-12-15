@@ -1,8 +1,3 @@
-// FILE: skillsInventory.test.ts
-// Purpose: Verifies the manager inventory: every origin, active/shadowed copies,
-//          unrecognized folders, broken links, metadata warnings, and visibility.
-// Layer: Server provider tests
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import * as os from "node:os";

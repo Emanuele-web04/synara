@@ -1,8 +1,3 @@
-// FILE: skills.test.ts
-// Purpose: Locks down the shared visibility helpers used by both the server filters
-//          and the settings UI.
-// Layer: Shared runtime tests
-
 import type { SkillsServerSettings } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 

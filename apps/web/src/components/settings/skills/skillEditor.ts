@@ -1,8 +1,3 @@
-// FILE: skillEditor.ts
-// Purpose: Pure helpers for the skill create/edit/delete dialogs: name validation,
-//          the generated SKILL.md template, and root-relative path display.
-// Layer: Settings UI logic
-
 import { SkillNamePattern } from "@synara/contracts";
 
 // The contract declares the name rule; the dialog must not carry a second one.

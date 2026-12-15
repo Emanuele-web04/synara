@@ -1,7 +1,3 @@
-// FILE: SkillEditorDialog.tsx
-// Purpose: Create a new portable/project skill or edit an existing SKILL.md.
-// Layer: Settings UI components
-
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
