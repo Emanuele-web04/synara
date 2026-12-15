@@ -1,3 +1,5 @@
+import type { MouseEvent } from "react";
+
 /**
  * Browser-style successor for a closed tab: the tab that slides into the closed slot (its
  * right neighbor), or the new last tab when the closed one was last. `remaining` is the
@@ -22,4 +24,21 @@ export function scrollTabIntoView(strip: HTMLElement, tab: HTMLElement): void {
   } else if (right > strip.scrollLeft + strip.clientWidth) {
     strip.scrollLeft = right - strip.clientWidth;
   }
+}
+
+/** Closes a tab on middle click. Spread onto the tab element; empty when it cannot close. */
+export function middleClickCloseHandlers(onClose: (() => void) | undefined) {
+  if (!onClose) return {};
+  return {
+    onMouseDown: (event: MouseEvent) => {
+      // Browsers start autoscroll (or an X11 paste) on middle-button press, before auxclick.
+      if (event.button === 1) event.preventDefault();
+    },
+    onAuxClick: (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    },
+  };
 }

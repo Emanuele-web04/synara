@@ -24,7 +24,7 @@ import { CHAT_SURFACE_HEADER_HEIGHT_PX } from "@synara/shared/desktopChrome";
 
 import { CentralIcon } from "~/lib/central-icons";
 import { type LucideIcon } from "~/lib/icons";
-import { scrollTabIntoView } from "~/lib/tabStrip";
+import { middleClickCloseHandlers, scrollTabIntoView } from "~/lib/tabStrip";
 import { cn } from "~/lib/utils";
 
 import { Button } from "../ui/button";
@@ -365,23 +365,7 @@ export function SurfaceTabChip({
         active && CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
         className,
       )}
-      onMouseDown={
-        onClose
-          ? (event) => {
-              // Suppress middle-button autoscroll/paste before auxclick closes the tab.
-              if (event.button === 1) event.preventDefault();
-            }
-          : undefined
-      }
-      onAuxClick={
-        onClose
-          ? (event) => {
-              if (event.button !== 1) return;
-              event.preventDefault();
-              handleClose(event);
-            }
-          : undefined
-      }
+      {...middleClickCloseHandlers(onClose)}
       onContextMenu={
         onContextMenu
           ? (event) => {
