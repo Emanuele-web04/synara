@@ -22,7 +22,13 @@ import type { ProviderKind, StatsGetRecapResult, ThreadId } from "@synara/contra
 import type { SidebarThreadSummary } from "../../types";
 import { hasUnseenCompletion, resolveThreadStatusPill } from "../Sidebar.logic";
 import { isActivityThread, isThreadRunningForActivity } from "../SidebarActivityView.logic";
-import { buildTaskSections, toLocalDueDate, type TaskRowModel } from "../tasks/tasks.logic";
+import {
+  buildTaskSections,
+  NEEDS_APPROVAL_DETAIL,
+  toLocalDueDate,
+  type TaskRowModel,
+  type TaskStatusKind,
+} from "../tasks/tasks.logic";
 
 type RecapBucket = StatsGetRecapResult["slots"][number];
 
@@ -328,36 +334,89 @@ export function isAgentStartedThread(
   );
 }
 
-/** One thing in the feed: a thread and the state that lists it. */
-export interface InboxFeedItem extends Omit<NeedsYouItem, "kind"> {
-  readonly kind: NeedsYouKind | "running";
-}
+/** One thing in the feed: a thread's state, or a to-do (which carries its linked chat's). */
+export type InboxFeedItem =
+  | {
+      readonly type: "thread";
+      readonly kind: NeedsYouKind | "running";
+      readonly thread: SidebarThreadSummary;
+      /** What the sidebar stores when its status pill is dismissed, when the pill has one. */
+      readonly dismissalKey?: string | undefined;
+    }
+  | {
+      readonly type: "task";
+      readonly kind: TaskStatusKind;
+      readonly task: TaskRowModel;
+    };
 
 export interface InboxTriageFeed {
-  /** Asks first (approvals, questions, plans), then failures and snooze reminders. */
+  /** Asks first (approvals, questions, plans, a to-do's chat waiting on the user), then
+   *  failures, to-dos ready for review, snooze reminders and to-dos due today. */
   readonly needsYou: readonly InboxFeedItem[];
   /** The user's own work in progress: a count, never a notification. */
   readonly running: readonly InboxFeedItem[];
-  /** Finished threads the user has not opened. */
+  /** Finished threads the user has not opened, and to-dos finished today. */
   readonly done: readonly InboxFeedItem[];
 }
 
+// Where a Needs you item sorts; equal ranks keep their order (threads newest first, then
+// to-dos in the Tasks list's order).
+const FEED_RANK: Partial<Record<InboxFeedItem["kind"], number>> = {
+  approval: 0,
+  input: 1,
+  plan: 2,
+  failed: 3,
+  stopped: 3,
+  review: 4,
+  reminder: 5,
+  todo: 6,
+};
+
+function feedRank(item: InboxFeedItem): number {
+  // A to-do's chat waiting on the user sorts with the same kind of ask from a thread.
+  if (item.type === "task" && item.kind === "needs") {
+    return item.task.status.detail === NEEDS_APPROVAL_DETAIL ? 0 : 1;
+  }
+  return FEED_RANK[item.kind] ?? 6;
+}
+
+function threadFeedItem(item: NeedsYouItem): InboxFeedItem {
+  return { type: "thread", ...item };
+}
+
+function taskFeedItem(task: TaskRowModel): InboxFeedItem {
+  return { type: "task", kind: task.status.kind, task };
+}
+
+// The to-do statuses that wait on the user; starting and running only count.
+const TASK_NEEDS_YOU: ReadonlySet<TaskStatusKind> = new Set(["needs", "review", "stopped", "todo"]);
+const TASK_RUNNING: ReadonlySet<TaskStatusKind> = new Set(["starting", "running"]);
+
 /**
- * The Inbox as a feed, on the same status rules as `groupInboxThreads`. Threads an agent
- * started never show their progress or results: they appear only while they ask the user
- * something. Subagents are not in `threads` (the sidebar hides them), so their asks come from
- * `allThreads`, for subagents of a listed thread only (a Hub's or mate's subagents notify
- * where their parent does).
+ * The Inbox as a feed, on the same status rules as `groupInboxThreads`, with today's to-dos
+ * (`selectInboxTasks`, no other selection) folded in. Threads an agent started never show
+ * their progress or results: they appear only while they ask the user something. Subagents
+ * are not in `threads` (the sidebar hides them), so their asks come from `allThreads`, for
+ * subagents of a listed thread only (a Hub's or mate's subagents notify where their parent
+ * does). A to-do is one item: the chat it links is left out, and the to-do carries its state.
  */
 export function buildInboxTriageFeed({
   threads,
   allThreads,
+  tasks,
   dismissed = NO_DISMISSALS,
 }: {
   readonly threads: readonly SidebarThreadSummary[];
   readonly allThreads: readonly SidebarThreadSummary[];
+  /** Null where the connected server has no Tasks. */
+  readonly tasks: InboxTasks | null;
   readonly dismissed?: DismissedThreadStatusKeys;
 }): InboxTriageFeed {
+  const taskRows = tasks ? [...tasks.open, ...tasks.doneToday] : [];
+  const taskThreadIds = new Set<string>(
+    taskRows.flatMap((row) => (row.todo.threadId ? [row.todo.threadId] : [])),
+  );
+  const ownThreads = threads.filter((thread) => !taskThreadIds.has(thread.id));
   const listedIds = new Set<string>(threads.map((thread) => thread.id));
   const subagentAsks = allThreads.flatMap((thread) => {
     if (
@@ -372,20 +431,31 @@ export function buildInboxTriageFeed({
   });
   const fromUser = (item: { readonly thread: SidebarThreadSummary }) =>
     !isAgentStartedThread(item.thread);
-  const items = collectNeedsYouItems(threads, dismissed);
+  const items = collectNeedsYouItems(ownThreads, dismissed);
   return {
     needsYou: [
-      ...items.filter(
-        (item) =>
-          NEEDS_YOU_ACTION_KINDS.has(item.kind) ||
-          ((item.kind === "failed" || item.kind === "reminder") && fromUser(item)),
-      ),
-      ...subagentAsks,
-    ].toSorted(byNeedsYouOrder),
-    running: selectWorkingThreads(threads, items)
-      .filter((thread) => !isAgentStartedThread(thread))
-      .map((thread) => ({ kind: "running", thread })),
-    done: items.filter((item) => item.kind === "unread" && fromUser(item)),
+      ...[
+        ...items.filter(
+          (item) =>
+            NEEDS_YOU_ACTION_KINDS.has(item.kind) ||
+            ((item.kind === "failed" || item.kind === "reminder") && fromUser(item)),
+        ),
+        ...subagentAsks,
+      ]
+        .toSorted(byNeedsYouOrder)
+        .map(threadFeedItem),
+      ...taskRows.filter((task) => TASK_NEEDS_YOU.has(task.status.kind)).map(taskFeedItem),
+    ].toSorted((left, right) => feedRank(left) - feedRank(right)),
+    running: [
+      ...selectWorkingThreads(ownThreads, items)
+        .filter((thread) => !isAgentStartedThread(thread))
+        .map((thread): InboxFeedItem => ({ type: "thread", kind: "running", thread })),
+      ...taskRows.filter((task) => TASK_RUNNING.has(task.status.kind)).map(taskFeedItem),
+    ],
+    done: [
+      ...items.filter((item) => item.kind === "unread" && fromUser(item)).map(threadFeedItem),
+      ...taskRows.filter((task) => task.status.kind === "done").map(taskFeedItem),
+    ],
   };
 }
 

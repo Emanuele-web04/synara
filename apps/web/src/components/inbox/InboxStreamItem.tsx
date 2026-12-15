@@ -59,7 +59,7 @@ export function InboxStreamItem({
 }: Omit<ComponentProps<"li">, "title"> & {
   glyph: ReactNode;
   title: string;
-  /** The title is the item's own control: it opens the thread or page. */
+  /** The title is the item's own control: it opens the thread, task or page. */
   onOpenTitle: () => void;
   word?: StreamWord | null | undefined;
   /** Quiet segments after the word (where, when), dot-separated. */

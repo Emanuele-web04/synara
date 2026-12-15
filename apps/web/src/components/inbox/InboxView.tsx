@@ -42,7 +42,6 @@ import { cn } from "~/lib/utils";
 import { SETTINGS_PAGE_BACKGROUND_CLASS_NAME } from "~/settingsPanelStyles";
 import { useStore } from "~/store";
 import { createAccountRateLimitThreadsSelector } from "~/storeSelectors";
-import { useTasksSurfaceEnabled } from "~/tasksSurface";
 import type { Project } from "~/types";
 import { formatNumber } from "@synara/profile-ui/formatting";
 import { ProjectSidebarIcon } from "../ProjectSidebarIcon";
@@ -54,9 +53,8 @@ import {
   collectUnreadActivityThreads,
   resolveActivityThreadReadAt,
 } from "../SidebarActivityView.logic";
-import { TaskCardSurface, useTaskSelection } from "../tasks/TaskCardSurface";
+import { TaskCardSurface } from "../tasks/TaskCardSurface";
 import { toLocalDueDate } from "../tasks/tasks.logic";
-import { useTaskRows, useTodoList, useTodoMutations } from "../tasks/useTodos";
 import { UsageProgressTrack } from "../UsageProgressTrack";
 import {
   groupInboxThreads,
@@ -65,7 +63,6 @@ import {
   recapTokens,
   previousDayCutoffMs,
   resolveInboxDay,
-  selectInboxTasks,
   sumRecapBefore,
   summarizeInboxSlots,
   type InboxDay,
@@ -88,6 +85,7 @@ import { InboxTaskList } from "./InboxTaskList";
 import { InboxRecapHistory } from "./InboxRecapHistory";
 import { InboxTasks } from "./InboxTasks";
 import { InboxTriageView } from "./InboxTriageView";
+import { useInboxTasks } from "./useInboxTasks";
 import { useInboxAttentionLinks } from "./useInboxAttentionLinks";
 import { useTranslation } from "~/i18n";
 
@@ -683,17 +681,9 @@ function InboxDayView() {
   const dateLabel = new Intl.DateTimeFormat(formatLocale, LONG_DATE_OPTIONS).format(nowMs);
 
   // Today's to-dos, where the connected server offers Tasks.
-  const tasksAvailable = useTasksSurfaceEnabled() && inboxAvailable;
-  const { todos } = useTodoList(tasksAvailable);
-  const todoMutations = useTodoMutations();
-  // Ticks faster than the page: a just-linked chat settles from Starting to missing.
-  const taskNowMs = useNowMs(tasksAvailable, 15_000);
-  const now = useMemo(() => new Date(taskNowMs), [taskNowMs]);
-  const taskRows = useTaskRows(todos, now);
-  const dayEndMs = day.toMs;
-  const inboxTasks = useMemo(
-    () => selectInboxTasks(taskRows, { fromMs: dayStartMs, toMs: dayEndMs }, taskNowMs),
-    [dayEndMs, dayStartMs, taskNowMs, taskRows],
+  const { tasksAvailable, now, todoMutations, inboxTasks, taskSelection } = useInboxTasks(
+    inboxAvailable,
+    day,
   );
   const taskCounts = tasksAvailable
     ? {
@@ -702,8 +692,6 @@ function InboxDayView() {
         overdue: inboxTasks.overdue,
       }
     : undefined;
-  // Any to-do, not only today's: one whose due day was just moved keeps its card open.
-  const taskSelection = useTaskSelection(taskRows, todoMutations);
   // Without a recap to tell, today's to-dos are still worth their sentence.
   const taskDigest = buildTaskDigest(taskCounts);
   const openTaskCount = tasksAvailable ? inboxTasks.open.length : 0;

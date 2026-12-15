@@ -1,10 +1,12 @@
 // FILE: InboxTriageView.tsx
 // Purpose: The Inbox as a feed (Beta setting): one stream of events on a rail, under the same
 //          page head as Tasks. Anything that waits on the user is open in place and answerable
-//          there (an approval, a question); everything else is one line. Acting leaves a
-//          one-line receipt at the top of the stream. Needs you, Running and Done filter it;
-//          running work is never pushed, and agents' own threads appear only when they ask.
-//          j/k move, e done, s snooze, a approve, r answer, Enter opens.
+//          there (an approval, a question); everything else is one line.
+//          Today's to-dos are items too, each one carrying its chat; Enter opens a to-do's task
+//          card over the stream. Acting leaves a one-line receipt at the top of the stream.
+//          Needs you, Running and Done filter it; running work is never pushed, and agents' own
+//          threads appear only when they ask. j/k move, e done, s snooze (a to-do moves to
+//          tomorrow), a approve, r answer, Enter opens.
 // Layer: Inbox route surface
 // Exports: InboxTriageView
 
@@ -24,7 +26,13 @@ import { useNowMs } from "~/hooks/useNowMs";
 import { useTranslation } from "~/i18n";
 import { pluralize } from "~/i18n/pluralize";
 import { hasOpenDismissibleOverlay, isEditableEventTarget } from "~/lib/editableEventTarget";
-import { ChatBubbleIcon, CheckIcon, ClockIcon, GitPullRequestIcon } from "~/lib/icons";
+import {
+  CalendarIcon,
+  ChatBubbleIcon,
+  CheckIcon,
+  ClockIcon,
+  GitPullRequestIcon,
+} from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { resolveThreadDisplayProvider } from "~/lib/threadDisplayProvider";
 import {
@@ -44,14 +52,29 @@ import { RouteSurface, RouteSurfaceHeader } from "../RouteSurface";
 import { resolveThreadProjectLabel } from "../Sidebar.logic";
 import { setThreadStatusDismissalOutsideSidebar } from "../Sidebar.uiState";
 import { resolveActivityThreadReadAt } from "../SidebarActivityView.logic";
+import { TaskCardSurface } from "../tasks/TaskCardSurface";
 import { TaskStatusGlyph } from "../tasks/TaskGlyphs";
-import type { TaskMetaTone, TaskStatusKind } from "../tasks/tasks.logic";
-import { buildInboxTriageFeed, type InboxFeedItem } from "./inbox.logic";
+import {
+  describeTaskMeta,
+  formatDueLabel,
+  NEEDS_APPROVAL_DETAIL,
+  resolveDuePreset,
+  type TaskMetaTone,
+  type TaskRowModel,
+  type TaskStatusKind,
+} from "../tasks/tasks.logic";
+import {
+  buildInboxTriageFeed,
+  resolveInboxDay,
+  type InboxFeedItem,
+  type NeedsYouKind,
+} from "./inbox.logic";
 import { InboxStreamApproval, InboxStreamItem, type StreamWord } from "./InboxStreamItem";
 import { useInboxAttentionLinks } from "./useInboxAttentionLinks";
+import { useInboxTasks } from "./useInboxTasks";
 
 type TriageTab = "needsYou" | "running" | "done";
-type ThreadKind = InboxFeedItem["kind"];
+type ThreadKind = NeedsYouKind | "running";
 type ActionKey = "a" | "r" | "Enter";
 
 type TriageRow =
@@ -61,6 +84,12 @@ type TriageRow =
       readonly kind: ThreadKind;
       readonly thread: SidebarThreadSummary;
       readonly dismissalKey?: string | undefined;
+    }
+  | {
+      readonly source: "task";
+      readonly id: string;
+      readonly kind: TaskStatusKind;
+      readonly task: TaskRowModel;
     }
   | {
       readonly source: "link";
@@ -129,33 +158,71 @@ const RECEIPT_FOR_DECISION: Record<ProviderApprovalDecision, string> = {
 };
 
 function toRow(item: InboxFeedItem): TriageRow {
-  return { source: "thread", id: item.thread.id, ...item };
+  return item.type === "thread"
+    ? { source: "thread", id: item.thread.id, ...item }
+    : { source: "task", id: item.task.todo.id, kind: item.kind, task: item.task };
+}
+
+/** A to-do whose chat waits on an approval: the item answers it as a thread's would. */
+function taskApprovalThreadId(row: TriageRow): ThreadId | null {
+  return row.source === "task" &&
+    row.kind === "needs" &&
+    row.task.status.detail === NEEDS_APPROVAL_DETAIL &&
+    row.task.thread
+    ? row.task.thread.id
+    : null;
 }
 
 function approvalThreadId(row: TriageRow): ThreadId | null {
-  return row.source === "thread" && row.kind === "approval" ? row.thread.id : null;
+  return row.source === "thread" && row.kind === "approval"
+    ? row.thread.id
+    : taskApprovalThreadId(row);
 }
 
+/** A to-do's question opens its task card: its answers, its agent, and the hand-off (⌘↵). */
 function rowAction(row: TriageRow): RowAction {
-  return (row.source === "thread" && THREAD_ACTION[row.kind]) || OPEN_ONLY;
+  if (row.source === "thread") return THREAD_ACTION[row.kind] ?? OPEN_ONLY;
+  if (row.source === "link") return OPEN_ONLY;
+  if (taskApprovalThreadId(row)) return APPROVE;
+  if (row.kind === "needs") return { action: "workspace:inboxTriage_action_answer", key: "r" };
+  return OPEN_ONLY;
 }
 
-/** Done reads a finished thread, or dismisses an ask (as the sidebar's pill does). */
+/** Done reads a finished thread, dismisses an ask (as the sidebar's pill does), or finishes a
+ *  to-do that is ready or simply due. */
 function canMarkDone(row: TriageRow): boolean {
+  if (row.source === "task") return row.kind === "review" || row.kind === "todo";
   if (row.source === "link") return false;
   return row.kind === "failed" || row.kind === "reminder" || row.kind === "unread"
     ? true
     : ASK_KINDS.has(row.kind) && !!row.dismissalKey;
 }
 
-/** Snooze hides a thread for an hour. Subagents cannot be snoozed: they would leave every
- *  list. */
+/** Snooze hides a thread for an hour; a due to-do moves to tomorrow. Subagents cannot be
+ *  snoozed: they would leave every list. */
 function canSnooze(row: TriageRow): boolean {
+  if (row.source === "task") return row.kind === "todo";
   return row.source === "thread" && !row.thread.parentThreadId;
 }
 
 function rowTitle(row: TriageRow): string {
-  return row.source === "thread" ? row.thread.title : row.title;
+  if (row.source === "thread") return row.thread.title;
+  if (row.source === "task") return row.task.todo.title;
+  return row.title;
+}
+
+/** The chat whose state a row shows: its own thread, or a to-do's linked chat. */
+function rowThread(row: TriageRow): SidebarThreadSummary | null {
+  if (row.source === "thread") return row.thread;
+  if (row.source === "task") return row.task.thread;
+  return null;
+}
+
+/** The chat a row points at, when it has one. */
+function rowThreadId(row: TriageRow): ThreadId | null {
+  if (row.source === "thread") return row.thread.id;
+  if (row.source === "task") return row.task.todo.threadId;
+  return null;
 }
 
 /** The icon for a review waiting outside threads. */
@@ -181,6 +248,7 @@ function ShortcutTip({ label, shortcut }: { label: string; shortcut: string }) {
 interface StreamHandlers {
   readonly select: () => void;
   readonly open: () => void;
+  readonly openChat: (threadId: ThreadId) => void;
   readonly runAction: () => void;
   readonly markDone: () => void;
   readonly snooze: () => void;
@@ -193,6 +261,7 @@ function TriageStreamRow({
   selected,
   last,
   projectById,
+  now,
   nowMs,
   itemRef,
   handlers,
@@ -201,15 +270,17 @@ function TriageStreamRow({
   selected: boolean;
   last: boolean;
   projectById: ReadonlyMap<string, Project>;
+  now: Date;
   nowMs: number;
   itemRef: (element: HTMLElement | null) => void;
   handlers: StreamHandlers;
 }) {
   const { t, formatLocale } = useTranslation();
   const approvalThread = approvalThreadId(row);
-  const thread = row.source === "thread" ? row.thread : null;
+  const thread = rowThread(row);
   const project = thread ? projectById.get(thread.projectId) : undefined;
   const { action, key } = rowAction(row);
+  const chatId = rowThreadId(row);
 
   let glyphKind: TaskStatusKind | null = null;
   let word: StreamWord | null = null;
@@ -217,6 +288,15 @@ function TriageStreamRow({
     const status = THREAD_STATUS[row.kind];
     glyphKind = status.glyph;
     word = { text: t(status.wordKey), tone: status.tone, live: row.kind === "running" };
+  } else if (row.source === "task") {
+    // The same quiet word the Tasks list shows: the due day, or what the agent is doing.
+    const { todo, status } = row.task;
+    glyphKind = status.kind;
+    word = describeTaskMeta(
+      status,
+      todo.dueDate ? formatDueLabel(todo.dueDate, now, t, formatLocale) : null,
+      t,
+    );
   } else {
     word = {
       text: row.id === "pull-requests" ? "GitHub" : t("workspace:inboxTriage_automations"),
@@ -233,9 +313,11 @@ function TriageStreamRow({
         />
         <span className="truncate">{resolveThreadProjectLabel(project)}</span>
       </span>
-      <span key="when" className="shrink-0 tabular-nums">
-        {formatRelativeTime(thread.updatedAt ?? thread.createdAt, nowMs, formatLocale)}
-      </span>
+      {row.source === "thread" ? (
+        <span key="when" className="shrink-0 tabular-nums">
+          {formatRelativeTime(thread.updatedAt ?? thread.createdAt, nowMs, formatLocale)}
+        </span>
+      ) : null}
     </>
   ) : null;
 
@@ -268,16 +350,30 @@ function TriageStreamRow({
     </>
   ) : null;
 
-  const openLabel = t("workspace:inboxTriage_openThread");
-  const snoozeLabel = t("workspace:inboxTriage_snooze");
+  const snoozeLabel =
+    row.source === "task"
+      ? t("workspace:inboxTriage_moveToTomorrow")
+      : t("workspace:inboxTriage_snooze");
   const actions = (
     <>
-      {thread ? (
+      {chatId ? (
         <IconButton
-          label={openLabel}
-          tooltip={<ShortcutTip label={openLabel} shortcut={KEY_LABEL.Enter} />}
+          label={
+            row.source === "task" ? t("common:openChat") : t("workspace:inboxTriage_openThread")
+          }
+          tooltip={
+            // A to-do's Enter opens its task card; this opens its chat.
+            row.source === "task" ? (
+              t("common:openChat")
+            ) : (
+              <ShortcutTip
+                label={t("workspace:inboxTriage_openThread")}
+                shortcut={KEY_LABEL.Enter}
+              />
+            )
+          }
           tooltipSide="bottom"
-          onClick={handlers.open}
+          onClick={() => handlers.openChat(chatId)}
         >
           <ChatBubbleIcon />
         </IconButton>
@@ -289,7 +385,7 @@ function TriageStreamRow({
           tooltipSide="bottom"
           onClick={handlers.snooze}
         >
-          <ClockIcon />
+          {row.source === "task" ? <CalendarIcon /> : <ClockIcon />}
         </IconButton>
       ) : null}
       {canMarkDone(row) ? (
@@ -332,6 +428,7 @@ export function InboxTriageView() {
   const { t, formatLocale } = useTranslation();
   const navigate = useNavigate();
   const nowMs = useNowMs(true, 60_000);
+  const day = resolveInboxDay(nowMs);
   const { settings } = useAppSettings();
   const projects = useStore((store) => store.projects);
   const markThreadVisited = useStore((store) => store.markThreadVisited);
@@ -344,14 +441,20 @@ export function InboxTriageView() {
   const { visibleNonGroupThreads, displaySidebarThreads } = useActivityThreads({
     hideAutomationRunThreads: !settings.showAutomationRunThreads,
   });
+  const { tasksAvailable, now, todoMutations, inboxTasks, taskSelection } = useInboxTasks(
+    true,
+    day,
+  );
+  const tasks = tasksAvailable ? inboxTasks : null;
   const feed = useMemo(
     () =>
       buildInboxTriageFeed({
         threads: visibleNonGroupThreads,
         allThreads: displaySidebarThreads,
+        tasks,
         dismissed,
       }),
-    [dismissed, displaySidebarThreads, visibleNonGroupThreads],
+    [dismissed, displaySidebarThreads, tasks, visibleNonGroupThreads],
   );
   const { reviewRequests, automationAttention } = useInboxAttentionLinks(true);
 
@@ -386,7 +489,8 @@ export function InboxTriageView() {
         : []),
     ];
     // Asks first, then reviews waiting outside threads, then the rest in the feed's order.
-    const isAsk = (row: TriageRow) => ASK_KINDS.has(row.kind);
+    const isAsk = (row: TriageRow) =>
+      ASK_KINDS.has(row.kind) || (row.source === "task" && row.kind === "needs");
     return [...itemRows.filter(isAsk), ...links, ...itemRows.filter((row) => !isAsk(row))];
   }, [automationAttention, feed.needsYou, reviewRequests, t]);
   const rowsByTab: Record<TriageTab, readonly TriageRow[]> = {
@@ -416,6 +520,10 @@ export function InboxTriageView() {
     const row = rows[index];
     if (!row) return;
     setSelection({ id: row.id, index });
+    // An open task card follows the selection, and closes on an item that is not a to-do.
+    if (taskSelection.selectedTodoId !== null) {
+      taskSelection.select(row.source === "task" ? row.task.todo.id : null);
+    }
     if (!reveal) return;
     const item = itemRefs.current.get(row.id);
     item?.focus({ preventScroll: true });
@@ -436,6 +544,8 @@ export function InboxTriageView() {
   const open = (row: TriageRow) => {
     if (row.source === "thread") {
       void navigate({ to: "/$threadId", params: { threadId: row.thread.id } });
+    } else if (row.source === "task") {
+      taskSelection.select(row.task.todo.id);
     } else if (row.id === "pull-requests") {
       void navigate({
         to: "/pull-requests",
@@ -445,6 +555,8 @@ export function InboxTriageView() {
       void navigate({ to: "/automations" });
     }
   };
+  const openChat = (threadId: ThreadId) =>
+    void navigate({ to: "/$threadId", params: { threadId } });
   const runAction = (row: TriageRow) => {
     if (approvalThreadId(row)) {
       // `a` moves to the approval's own answers and never approves on its own.
@@ -458,11 +570,11 @@ export function InboxTriageView() {
     open(row);
   };
   const markDone = (row: TriageRow) => {
-    if (row.source !== "thread" || !canMarkDone(row)) return;
-    const { thread } = row;
+    if (!canMarkDone(row)) return;
     const receiptKey = addReceipt(row, t("workspace:inboxTriage_receipt_done"));
+    const undoId = `inbox-done:${row.id}:${randomUUID()}`;
     const undoable = (undo: () => void) =>
-      showUndoToast(`inbox-done:${row.id}:${randomUUID()}`, {
+      showUndoToast(undoId, {
         message: t("workspace:markedAsDone"),
         onUndo: () => {
           undo();
@@ -470,17 +582,39 @@ export function InboxTriageView() {
           return true;
         },
       });
-    if (row.kind === "failed" || row.kind === "reminder" || row.kind === "unread") {
-      markThreadVisited(thread.id, resolveActivityThreadReadAt(thread));
-      undoable(() => markThreadUnread(thread.id));
-    } else {
-      const previousKey = dismissed[thread.id] ?? null;
-      setThreadStatusDismissalOutsideSidebar(thread.id, row.dismissalKey ?? null);
-      undoable(() => setThreadStatusDismissalOutsideSidebar(thread.id, previousKey));
+    if (row.source === "task") {
+      const { id } = row.task.todo;
+      todoMutations.updateTodo({ id, completed: true });
+      undoable(() => todoMutations.updateTodo({ id, completed: false }));
+    } else if (row.source === "thread") {
+      const { thread } = row;
+      if (row.kind === "failed" || row.kind === "reminder" || row.kind === "unread") {
+        markThreadVisited(thread.id, resolveActivityThreadReadAt(thread));
+        undoable(() => markThreadUnread(thread.id));
+      } else {
+        const previousKey = dismissed[thread.id] ?? null;
+        setThreadStatusDismissalOutsideSidebar(thread.id, row.dismissalKey ?? null);
+        undoable(() => setThreadStatusDismissalOutsideSidebar(thread.id, previousKey));
+      }
     }
   };
   const snooze = (row: TriageRow) => {
-    if (row.source !== "thread" || !canSnooze(row)) return;
+    if (!canSnooze(row)) return;
+    if (row.source === "task") {
+      const { id, dueDate } = row.task.todo;
+      todoMutations.updateTodo({ id, dueDate: resolveDuePreset("tomorrow", now) });
+      const receiptKey = addReceipt(row, t("workspace:inboxTriage_receipt_tomorrow"));
+      showUndoToast(`inbox-tomorrow:${id}:${randomUUID()}`, {
+        message: t("workspace:inboxTriage_receipt_tomorrow"),
+        onUndo: () => {
+          todoMutations.updateTodo({ id, dueDate });
+          dropReceipt(receiptKey);
+          return true;
+        },
+      });
+      return;
+    }
+    if (row.source !== "thread") return;
     const { thread } = row;
     const until = resolveSnoozeDeadline(SNOOZE_MINUTES, Date.now()).toISOString();
     const previous = thread.snoozedUntil ?? null;
@@ -504,7 +638,7 @@ export function InboxTriageView() {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     if (isEditableEventTarget(event) || hasOpenDismissibleOverlay(streamRef.current)) return;
     const target = event.target instanceof Element ? event.target : null;
-    // The stream's keys; anything else on the page keeps its own.
+    // The stream's keys; the open task card (beside the stream) keeps its own.
     const onStream =
       target === document.body || (!!target && !!streamRef.current?.contains(target));
     if (!onStream) return;
@@ -542,7 +676,8 @@ export function InboxTriageView() {
         <RouteSurfaceHeader divider={false}>
           <WorkspaceSurfaceComputerPicker path="/inbox" />
         </RouteSurfaceHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* A to-do's task card floats over the stream, as on Tasks. */}
+        <TaskCardSurface selection={taskSelection} now={now} mutations={todoMutations}>
           <div
             ref={streamRef}
             className="@container mx-auto flex w-full max-w-[44rem] flex-col gap-6 px-3 pt-10 pb-20 sm:px-6"
@@ -600,6 +735,7 @@ export function InboxTriageView() {
                       selected={index === selectedIndex}
                       last={index === rows.length - 1}
                       projectById={projectById}
+                      now={now}
                       nowMs={nowMs}
                       itemRef={(element) => {
                         if (element) itemRefs.current.set(row.id, element);
@@ -608,6 +744,7 @@ export function InboxTriageView() {
                       handlers={{
                         select: () => setSelection({ id: row.id, index }),
                         open: () => open(row),
+                        openChat,
                         runAction: () => runAction(row),
                         markDone: () => markDone(row),
                         snooze: () => snooze(row),
@@ -632,7 +769,7 @@ export function InboxTriageView() {
               ) : null}
             </section>
           </div>
-        </div>
+        </TaskCardSurface>
       </RouteSurface>
     </RouteInsetSurface>
   );

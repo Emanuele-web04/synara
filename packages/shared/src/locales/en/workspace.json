@@ -1856,5 +1856,7 @@
   "inboxTriage_receipt_done": "Done",
   "inboxTriage_receipt_approved": "Approved",
   "inboxTriage_receipt_declined": "Declined",
-  "inboxTriage_receipt_answered": "Answered"
+  "inboxTriage_receipt_answered": "Answered",
+  "inboxTriage_moveToTomorrow": "Move to tomorrow",
+  "inboxTriage_receipt_tomorrow": "Moved to tomorrow"
 }
