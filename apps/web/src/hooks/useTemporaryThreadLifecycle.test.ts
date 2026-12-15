@@ -2,6 +2,7 @@ import { deferred } from "../lib/pullRequestReactQuery.testUtils";
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { executionStorage, executionSessionStorage } from "../lib/hosts/executionStorage";
 import { runComposerSendOnce } from "../lib/composerSendOwnership";
 import {
   cancelTemporaryThreadCleanup,
@@ -9,7 +10,10 @@ import {
   observeThreadWrite,
 } from "../lib/temporaryThread";
 import { useTemporaryThreadStore } from "../temporaryThreadStore";
-import { disposeTemporaryThread } from "./useTemporaryThreadLifecycle";
+import {
+  disposeTemporaryThread,
+  reopenDeletingTemporaryDraft,
+} from "./useTemporaryThreadLifecycle";
 
 const api = vi.hoisted(() => ({
   orchestration: { dispatchCommand: vi.fn() },
@@ -37,6 +41,8 @@ const prompt = () => useComposerDraftStore.getState().draftsByThreadId[id]?.prom
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
+  vi.spyOn(executionStorage, "getItem").mockReturnValue(null);
+  vi.spyOn(executionSessionStorage, "getItem").mockReturnValue(null);
   api.terminal.close.mockReset().mockResolvedValue(undefined);
   api.orchestration.dispatchCommand.mockReset().mockResolvedValue({ sequence: 1 });
   clearTerminalState.mockReset();
@@ -124,6 +130,45 @@ describe("temporary thread cleanup", () => {
     await flush();
     expect(prompt()).toBeUndefined();
     expect(clearTerminalState).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not delete a retry when delivery cannot be verified", async () => {
+    vi.mocked(executionSessionStorage.getItem).mockReturnValueOnce("invalid");
+    useComposerDraftStore.getState().markDraftThreadPromoting(id);
+    leave();
+    await flush();
+    expect(api.orchestration.dispatchCommand).not.toHaveBeenCalled();
+    expect(prompt()).toBe("retry");
+  });
+
+  it("moves an unsent draft once and preserves its workspace even if deletion fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const deletion = deferred<void>();
+    api.orchestration.dispatchCommand.mockReturnValueOnce(deletion.promise);
+    const store = useComposerDraftStore.getState();
+    store.setDraftThreadContext(id, { envMode: "worktree", branch: "topic" });
+    store.markDraftThreadPromoting(id);
+    const original = useComposerDraftStore.getState().draftsByThreadId[id];
+    leave();
+    await flush();
+    const fresh = reopenDeletingTemporaryDraft(id);
+    expect(fresh).toBeTruthy();
+    if (!fresh) throw new Error("Missing replacement");
+    expect(reopenDeletingTemporaryDraft(id)).toBe(fresh);
+    deletion.reject(new Error("offline"));
+    await flush();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(reopenDeletingTemporaryDraft(id)).toBeNull();
+    expect(useComposerDraftStore.getState().draftsByThreadId[fresh]).toBe(original);
+    expect(store.getDraftThread(fresh)).toMatchObject({
+      envMode: "worktree",
+      branch: "topic",
+      isTemporary: true,
+    });
+    expect(store.getDraftThread(fresh)?.promotedTo).toBeUndefined();
+    expect(store.getDraftThreadByProjectId(ProjectId.makeUnsafe("project"))?.threadId).toBe(fresh);
+    expect(useTemporaryThreadStore.getState().temporaryThreadIds[fresh]).toBe(true);
+    expect(prompt()).toBeUndefined();
   });
 
   it("keeps local content and its marker when server deletion fails", async () => {

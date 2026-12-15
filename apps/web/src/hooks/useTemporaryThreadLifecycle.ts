@@ -6,20 +6,62 @@
 import type { ThreadId } from "@synara/contracts";
 import { useLayoutEffect, useRef } from "react";
 import { composerDraftsMatchForCleanup } from "../composerDraftDomain";
-import { useComposerDraftStore } from "../composerDraftStore";
+import {
+  type DraftThreadState,
+  composerThreadDraftIsPending,
+  useComposerDraftStore,
+} from "../composerDraftStore";
+import { hasUnsettledComposerTurn } from "../lib/composerTurnSettlement";
 import { reconcileDeletedThreadFromClient } from "../lib/deletedThreadClientReconciliation";
 import {
   cancelTemporaryThreadCleanup,
   leaveTemporaryThread,
   resolveTemporaryThreadIdToDelete,
 } from "../lib/temporaryThread";
-import { newCommandId } from "../lib/utils";
+import { newCommandId, newThreadId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { useSplitViewStore } from "../splitViewStore";
 import { useStore } from "../store";
 import { useTemporaryThreadStore } from "../temporaryThreadStore";
 import { useTerminalStateStore } from "../terminalStateStore";
 import { getThreadFromState } from "../threadDerivation";
+
+// Once thread.delete is submitted, cancellation can no longer make the
+// identifier safe to send to. Retain the workspace until the RPC settles.
+const deleting = new Map<ThreadId, { draft: DraftThreadState; replacement?: ThreadId }>();
+
+export function reopenDeletingTemporaryDraft(id: ThreadId): ThreadId | null {
+  const pending = deleting.get(id);
+  if (!pending) return null;
+  if (pending.replacement) return pending.replacement;
+  const state = useComposerDraftStore.getState();
+  const content = state.draftsByThreadId[id];
+  if (
+    !content ||
+    !composerThreadDraftIsPending(content) ||
+    content.queuedTurns.length ||
+    hasUnsettledComposerTurn(id)
+  )
+    return null;
+
+  const fresh = newThreadId();
+  pending.replacement = fresh;
+  // Move attachment ownership atomically, before cleanup can revoke previews.
+  const { [id]: _oldContent, ...drafts } = state.draftsByThreadId;
+  const { [id]: previous, ...threads } = state.draftThreadsByThreadId;
+  const { promotedTo: _promotion, ...workspace } = previous ?? pending.draft;
+  const mappings = { ...state.projectDraftThreadIdByProjectId };
+  for (const key of Object.keys(mappings)) {
+    if (mappings[key] === id) mappings[key] = fresh;
+  }
+  useComposerDraftStore.setState({
+    draftsByThreadId: { ...drafts, [fresh]: content },
+    draftThreadsByThreadId: { ...threads, [fresh]: { ...workspace, isTemporary: true } },
+    projectDraftThreadIdByProjectId: mappings,
+  });
+  useTemporaryThreadStore.getState().markTemporaryThread(fresh);
+  return fresh;
+}
 
 export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): void {
   const clearDraftThread = useComposerDraftStore((store) => store.clearDraftThread);
@@ -100,7 +142,11 @@ export async function disposeTemporaryThread(input: {
       captured,
     ) &&
     useTemporaryThreadStore.getState().temporaryThreadIds[threadId] === true;
-  if (!canDelete()) return;
+  if (
+    !canDelete() ||
+    (captured && composerThreadDraftIsPending(captured) && hasUnsettledComposerTurn(threadId))
+  )
+    return;
   const api = readNativeApi();
   const readThread = () => getThreadFromState(useStore.getState(), threadId);
   const session = readThread()?.session;
@@ -122,17 +168,43 @@ export async function disposeTemporaryThread(input: {
 
   // A successful creation can precede its shell. Failed or uncertain deletes
   // must leave the local draft and attachments available for recovery.
-  if (
-    readThread() ||
-    useComposerDraftStore.getState().getDraftThread(threadId)?.promotedTo === threadId
-  ) {
+  const thread = readThread();
+  const draft = useComposerDraftStore.getState().getDraftThread(threadId);
+  if (thread || draft?.promotedTo === threadId) {
     if (!api) return;
-    await api.orchestration.dispatchCommand({
-      type: "thread.delete",
-      commandId: newCommandId(),
-      threadId,
-    });
-    if (!canDelete()) return;
+    if (draft) deleting.set(threadId, { draft });
+    else if (thread) {
+      deleting.set(threadId, {
+        draft: {
+          projectId: thread.projectId,
+          createdAt: new Date().toISOString(),
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          entryPoint: "chat",
+          branch: thread.branch,
+          worktreePath: thread.worktreePath,
+          workingDirectory: thread.workingDirectory ?? null,
+          envMode: thread.envMode ?? (thread.worktreePath ? "worktree" : "local"),
+        },
+      });
+    }
+    try {
+      await api.orchestration.dispatchCommand({
+        type: "thread.delete",
+        commandId: newCommandId(),
+        threadId,
+      });
+      if (
+        !canDelete() &&
+        !(
+          deleting.get(threadId)?.replacement &&
+          !useComposerDraftStore.getState().draftsByThreadId[threadId]
+        )
+      )
+        return;
+    } finally {
+      deleting.delete(threadId);
+    }
     void reconcileDeletedThreadFromClient({
       threadId,
       removeDeletedThreadFromClientState: useStore.getState().removeDeletedThreadFromClientState,
