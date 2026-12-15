@@ -62,6 +62,7 @@ import { computerActivationMetadata } from "../computer/computerActivation.ts";
 import {
   NATIVE_REVIEW_ATTACHMENTS_UNSUPPORTED,
   OrchestrationCommandInvariantError,
+  STEER_TARGET_TURN_NOT_RUNNING,
   threadModelSelectionChangedDetail,
 } from "./Errors.ts";
 import { projectEvent } from "./projector.ts";
@@ -2564,6 +2565,18 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
             activeProvider === "codex"
               ? `Direct messages to Codex subagent '${targetThread.id}' are unavailable.`
               : `Subagent '${targetThread.id}' is no longer running.`,
+        });
+      }
+      // Checked inside the serialized dispatch, so the turn cannot end between a
+      // client's own check and this one. Without it the steer below starts a new turn.
+      if (
+        dispatchMode === "steer" &&
+        command.expectedActiveTurnId !== undefined &&
+        (!isThreadRunning || targetThread.session?.activeTurnId !== command.expectedActiveTurnId)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: STEER_TARGET_TURN_NOT_RUNNING,
         });
       }
       // Subagent threads never queue: their messages steer the running child task
