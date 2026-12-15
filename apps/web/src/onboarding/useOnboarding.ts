@@ -1,10 +1,3 @@
-// FILE: useOnboarding.ts
-// Purpose: Decide when the welcome tour opens (first run with no ordinary projects), keep that
-//          decision revisable until authoritative data lands, and persist completion to the
-//          server with an installation-scoped local fallback reconciled on later launches.
-// Layer: Web hook
-// Depends on: app settings, server settings/config queries, orchestration store, spaces rule.
-
 import { useQuery } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { useEffect, useRef, useState } from "react";
@@ -23,7 +16,6 @@ import {
 } from "./logic";
 import { useOnboardingDialogStore } from "./onboardingDialogStore";
 
-// v2: the marker carries the installation it was recorded against.
 const ONBOARDING_STORAGE_KEY = "synara:onboarding:v2";
 
 const OnboardingStorageSchema = Schema.Struct({
@@ -35,7 +27,6 @@ const INITIAL_STORAGE: LocalOnboardingCompletion = { completedAt: null, installa
 
 export interface UseOnboardingResult {
   readonly isOpen: boolean;
-  /** Marks the tour finished (or skipped) and closes it. */
   readonly complete: () => void;
   readonly onOpenChange: (open: boolean) => void;
 }

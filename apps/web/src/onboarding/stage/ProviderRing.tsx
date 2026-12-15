@@ -1,13 +1,3 @@
-// FILE: ProviderRing.tsx
-// Purpose: The onboarding hero illustration: every visible provider on a ring around the
-//          Synara app icon. Agents detected as connected on this machine get a live (blue)
-//          link with a halo; the rest stay dashed until they are set up.
-// Layer: Web UI illustration (aria-hidden)
-//
-// Motion (index.css `scene-*`): the core and tiles rise in, links draw out from the core,
-// then the tiles drift, the outer guide turns, and a packet keeps travelling out along
-// every link. Reduced motion shows the settled frame with no packets or halos.
-
 import type { ProviderKind } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
@@ -21,7 +11,6 @@ const CENTER = CANVAS / 2;
 const RING_RADIUS = 190;
 const TILE_SIZE = 72;
 const CORE_SIZE = 168;
-/** Packets run between the core's edge and the tile's edge. */
 const PACKET_START_RADIUS = CORE_SIZE / 2 + 4;
 const PACKET_END_RADIUS = RING_RADIUS - TILE_SIZE / 2 - 6;
 /** The core lands first; tiles follow one after another, then the links draw. */

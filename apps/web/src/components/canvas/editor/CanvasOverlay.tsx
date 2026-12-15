@@ -1,15 +1,3 @@
-// FILE: CanvasOverlay.tsx
-// Purpose: The canvas's selection chrome: selection and hover outlines in the canvas accent,
-//          four 7×7 corner handles that turn with
-//          a rotated layer and invisible edge hit zones, the W × H badge, multi-selection bounds,
-//          flex padding and gap handles, the hover chip, ⌥ measurements and agent-activity
-//          outlines. Boxes are
-//          kept in world pixels and placed with the viewport's live camera variables, so a pan
-//          or zoom moves them without a render. A gesture previews moves and resizes through
-//          the handle; the next measurement replaces the preview.
-// Layer: Canvas editor UI
-// Exports: CanvasOverlay, CanvasOverlayHandle, CANVAS_GESTURE_ATTRIBUTE
-
 import type { DesignFrame } from "@synara/contracts";
 import {
   Fragment,
@@ -48,22 +36,17 @@ import { isLayerLocked, layerLabel, parentSelection } from "./canvasSelection";
 /** Set on the viewport while a gesture runs: `pan`, `press`, `drag`, `resize`, `marquee`, `draw`. */
 export const CANVAS_GESTURE_ATTRIBUTE = "data-canvas-gesture";
 
-/** The 7×7 white corner handle; the pseudo-element widens what the pointer can grab. */
 const HANDLE_CLASS_NAME =
   "pointer-events-auto absolute size-[7px] -translate-1/2 border border-(--canvas-accent) bg-white after:absolute after:-inset-1 after:content-['']";
-/** The circular flex padding and gap handles. */
 const SPACING_HANDLE_CLASS_NAME =
   "pointer-events-auto absolute size-[9px] -translate-1/2 rounded-full border border-(--canvas-accent) bg-white";
 /** A flex container needs this much room on screen before its spacing handles show. */
 const SPACING_HANDLE_MIN = 40;
-/** Below this on-screen size an edge keeps its middle for dragging: only corners resize. */
 const EDGE_HANDLE_MIN = 24;
-/** The hover chip and measurements belong to an idle canvas. */
 const HIDDEN_IN_GESTURE = "[[data-canvas-gesture]_&]:hidden";
 /** A layer being dragged is not also outlined as hovered. */
 const HIDDEN_IN_DRAG = "[[data-canvas-gesture=drag]_&]:hidden";
 
-// World → screen, with the camera the viewport keeps in these variables.
 const X = "var(--canvas-x)";
 const Y = "var(--canvas-y)";
 const Z = "var(--canvas-zoom)";
@@ -71,7 +54,6 @@ const screenX = (x: number) => `calc(${X} + ${x}px * ${Z})`;
 const screenY = (y: number) => `calc(${Y} + ${y}px * ${Z})`;
 const screenLength = (length: number) => `calc(${length}px * ${Z})`;
 
-/** A box that a gesture can shift by `--canvas-box-dx/-dy` (world pixels). */
 const boxStyle = (rect: WorldRect): CSSProperties => ({
   left: `calc(${X} + (${rect.x}px + var(--canvas-box-dx, 0px)) * ${Z})`,
   top: `calc(${Y} + (${rect.y}px + var(--canvas-box-dy, 0px)) * ${Z})`,
@@ -79,7 +61,6 @@ const boxStyle = (rect: WorldRect): CSSProperties => ({
   height: screenLength(rect.height),
 });
 
-/** The single selection's box as `--sel-*`, which a move or resize preview offsets. */
 const selectionVars = (rect: WorldRect) =>
   ({
     "--sel-l": `calc(${X} + (${rect.x}px + var(--sel-dx, 0px)) * ${Z})`,
@@ -113,11 +94,9 @@ type Geometry = {
   selection: Measured[];
   hover: WorldRect | null;
   parent: WorldRect | null;
-  /** The flex container a single selected layer sits in, outlined dashed. */
   flexParent: WorldRect | null;
   /** The other children of a selected flex container while one of them is hovered. */
   flexSiblings: { key: string; rect: WorldRect }[];
-  /** The flex padding and gap handles of a single selected flex container. */
   spacing: SpacingHandleBox[];
   /** The corner radius of each agent-active frame, so its outline follows it. */
   radii: Readonly<Record<string, string>>;
@@ -151,7 +130,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
 }: {
   root: RefObject<HTMLElement | null>;
   handle: RefObject<CanvasOverlayHandle | null>;
-  /** The page's frames as shown, with unsaved move and resize results. */
   frames: readonly DesignFrame[];
   hover: CanvasSelectionItem | null;
   altHeld: boolean;
@@ -343,8 +321,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
     [],
   );
 
-  // A new measurement replaces whatever a gesture previewed, its chip text included, and moves
-  // the size badge: comment pins step off it.
   useLayoutEffect(() => {
     const overlay = container.current;
     if (!overlay) return;
@@ -364,7 +340,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
     }
   }, [geometry, root]);
 
-  // A zoom moves the badge (screen-sized, under the selection) against the pins it may cover.
   useLayoutEffect(() => {
     let zoom = camera.get().zoom;
     return camera.subscribe((view) => {
@@ -395,7 +370,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
           }),
         )
       : [];
-  // The badge sits under the selection, below a measure line that leaves its bottom edge.
   const singleBottom = single ? single.bounds.y + single.bounds.height : 0;
   const chipBottom = single
     ? Math.max(
@@ -409,12 +383,10 @@ export const CanvasOverlay = memo(function CanvasOverlay({
     single && (chipBottom > singleBottom || single.angle)
       ? `calc(${screenY(chipBottom)} + 7px)`
       : `calc(${SEL.t} + ${SEL.h} + 7px)`;
-  // The hovered layer, or the parent the ⌥ measurement falls back to, in the hover accent.
   const outlined = geometry.hover ?? (measures.length ? geometry.parent : null);
   const singleLocked =
     single?.item.kind === "layer" && isLayerLocked(singleIndex, single.item.layerId);
   const showHandles = single && !editingText && !readOnly && !singleLocked;
-  // Several items: each keeps its outline, and their bounds get the badge.
   const bounds =
     geometry.selection.length > 1 ? unionRect(geometry.selection.map((item) => item.bounds)) : null;
 
@@ -664,7 +636,6 @@ const unionRect = (rects: readonly WorldRect[]): WorldRect => {
   return { x: left, y: top, width: right - left, height: bottom - top };
 };
 
-/** A layer's own rotation in degrees (`rotate` plus the rotation in its `transform`). */
 export function layerAngle(element: Element): number {
   const style = getComputedStyle(element);
   let angle = Number.parseFloat(style.rotate) || 0;
@@ -676,10 +647,6 @@ export function layerAngle(element: Element): number {
   return Math.round(angle * 100) / 100;
 }
 
-/**
- * The flex handles: one in the middle of each padding band and one in each
- * gap between laid-out children, in world pixels. Only for a flex container.
- */
 function spacingHandles(
   editor: Pick<CanvasEditorApi, "elementFor">,
   item: CanvasSelectionItem,

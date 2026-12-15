@@ -1,9 +1,3 @@
-// FILE: ThreadFindBar.tsx
-// Purpose: Compact in-thread find panel floating at the top-right of the chat
-//   column — field + close on top, prev/next + match count below.
-// Layer: Chat transcript presentation
-// Depends on: projected-message matching in threadFind.logic (not the DOM list).
-
 import {
   useDeferredValue,
   useEffect,
@@ -280,8 +274,6 @@ export function ChatThreadFindHost({
       data-thread-find-host="true"
       className={cn("pointer-events-none absolute right-0 top-0 z-40", className)}
     >
-      {/* Content padding keeps the panel shadow inside the disclosure clip box
-          and keeps the card off the pane borders. */}
       <DisclosureRegion open={open} contentClassName="pointer-events-auto p-3">
         <ThreadFindBar
           key={threadId}

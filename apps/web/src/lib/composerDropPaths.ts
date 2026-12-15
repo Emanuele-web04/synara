@@ -1,8 +1,3 @@
-// FILE: composerDropPaths.ts
-// Purpose: Resolve absolute paths for OS-dropped files on desktop and decide
-//          when a drop should become a path mention instead of a byte attachment.
-// Layer: Web composer utility (desktop-aware)
-
 import { isLocalAbsolutePath, localPathsEqual } from "@synara/shared/path";
 
 export interface ComposerDroppedFileItem {
@@ -125,7 +120,6 @@ export function splitDroppedComposerFiles(input: {
 export const CODE_FILES_DRAG_TYPE = "codefiles";
 const URI_LIST_DRAG_TYPE = "text/uri-list";
 
-/** Desktop drag types that may carry paths, including folders alongside `Files`. */
 export function hasDroppedPathReferenceTypes(types: readonly string[]): boolean {
   if (typeof window === "undefined" || !window.desktopBridge) {
     return false;
@@ -149,7 +143,6 @@ function fileUrlToAbsolutePath(value: string): string | null {
   } catch {
     return null;
   }
-  // `file:///C:/dir` → `C:/dir` on Windows.
   if (/^\/[A-Za-z]:\//.test(path)) {
     path = path.slice(1);
   }
@@ -174,7 +167,6 @@ function readCodeFilesPaths(raw: string): string[] {
   }
 }
 
-/** Local absolute paths from an editor drag, including mixed native File payloads. */
 export function readDroppedPathReferences(
   dataTransfer: Pick<DataTransfer, "types" | "getData">,
 ): string[] {

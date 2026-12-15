@@ -27,7 +27,6 @@ export function userMessageLikelySingleLine(text: string): boolean {
   return text.length <= SINGLE_LINE_USER_MESSAGE_MAX_CHARS && !text.includes("\n");
 }
 
-// A rendered body counts as multi-line once it is taller than one and a half lines.
 export function isMultiLineUserMessageHeight(
   contentHeightPx: number,
   lineHeightPx: number,

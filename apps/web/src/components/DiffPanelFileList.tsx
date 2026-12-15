@@ -1,7 +1,3 @@
-// FILE: DiffPanelFileList.tsx
-// Purpose: Multi-file diff list for the review panel, including per-file actions and previews.
-// Layer: Diff panel UI
-
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import {
   isSupportedLocalImagePath,
@@ -154,7 +150,6 @@ const DiffPanelFileRow = function DiffPanelFileRow(props: {
     props.fileDiff.type !== "deleted" &&
     !isSupportedLocalPreviewFilePath(filePath) &&
     !hasUneditableGitMode(props.fileDiff);
-  // Renames keep the base-side content under the old path.
   const basePath = resolveFileDiffPrevPath(props.fileDiff);
   const shouldPreviewImage =
     !isCollapsed && props.workspaceRoot !== null && isSupportedLocalImagePath(filePath);

@@ -1,8 +1,3 @@
-// FILE: EditorWorkspaceView.tsx
-// Purpose: Native editing surface with file explorer, workspace text search,
-//          file/diff editing and previews, and chat.
-// Layer: Chat route presentation
-
 import {
   WorkspaceFileOpenerContext,
   resolveWorkspaceFileOpenTarget,

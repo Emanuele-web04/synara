@@ -1,13 +1,3 @@
-// FILE: dockExplorerBrowseStore.ts
-// Purpose: Per-thread browse state for the right-dock Explorer pane — the
-//          selected file, expanded directories, and search query. The pane's
-//          subtree unmounts when the user switches threads, so component-local
-//          state was destroyed on every switch even though the dock's pane list
-//          (persisted per thread in rightDockStore) restores the Explorer tab.
-//          Keying the browse state by thread here lets a remounted pane reopen
-//          exactly where the user left it.
-// Layer: Web UI state store
-
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 

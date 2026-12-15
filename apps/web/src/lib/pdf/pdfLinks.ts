@@ -1,15 +1,6 @@
-// FILE: pdfLinks.ts
-// Purpose: Extract clickable link annotations from a pdf.js page and project them
-//          into viewport-space rectangles the link layer can position. Handles
-//          both external URLs (opened in the browser) and internal destinations
-//          (scroll to another page).
-// Layer: Web PDF rendering utility
-// Exports: PdfLink, extractPageLinks
-
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from "./pdfEngine";
 
 export interface PdfLink {
-  /** Stable key for React lists. */
   id: string;
   /** [left, top, width, height] in CSS px at the viewport's scale. */
   left: number;
@@ -126,7 +117,6 @@ export async function extractPageLinks(options: {
     intent: "display",
   })) as RawLinkAnnotation[];
 
-  // First pass (sync): collect link candidates in annotation order.
   const candidates: LinkCandidate[] = [];
   for (const annotation of annotations) {
     if (annotation.subtype !== "Link") {
@@ -145,7 +135,6 @@ export async function extractPageLinks(options: {
     });
   }
 
-  // Second pass: resolve all internal destinations concurrently.
   const targetPageNumbers = await Promise.all(
     candidates.map((candidate) =>
       !candidate.url && candidate.dest != null

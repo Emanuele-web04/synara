@@ -1,8 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: useThreadHandoff.ts
-// Purpose: Hands a thread to another provider, in place or in a new thread.
-// Layer: Web hook
-// Exports: useThreadHandoff
 
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -73,8 +69,6 @@ export function useThreadHandoff() {
   const providerStatuses = useProviderStatusesForLocalConfig();
   const refreshProviderStatuses = useRefreshProviderStatusesNow();
 
-  // Shared by both Hand off destinations: the same preconditions, target
-  // availability check, and target model selection.
   const prepareThreadHandoff = async (
     thread: Thread,
     targetProvider: ProviderKind,
@@ -141,13 +135,11 @@ export function useThreadHandoff() {
     // The model picked in the composer; the header menu leaves it to the
     // same default the new-thread handoff uses.
     explicitModelSelection?: ModelSelection,
-    // Set only from an explicit user choice: ends the source's background tasks.
     options?: { readonly stopBackgroundTasks?: boolean },
   ): Promise<void> => {
     const prepared = await prepareThreadHandoff(thread, targetProvider, targetProviderInstanceId);
     const modelSelection = explicitModelSelection ?? prepared.modelSelection;
     const commandId = newCommandId();
-    // The composer shows the provider the next message goes to.
     useComposerDraftStore.getState().setModelSelectionAndSticky(thread.id, modelSelection);
     await prepared.api.orchestration.dispatchCommand({
       type: "thread.meta.update",

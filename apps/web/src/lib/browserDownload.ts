@@ -1,9 +1,3 @@
-// FILE: browserDownload.ts
-// Purpose: Browser-side file download helpers that keep failed downloads inside the app.
-// Layer: Web utility
-// Exports: downloadBlob, downloadUrlAsBlob, downloadVideoUrl
-// Depends on: DOM anchor downloads and Fetch.
-
 import { fetchExecutionResourceUrl, isDesktopFrameResourceUrl } from "./wsHttpUrl";
 
 function clickDownloadLink(url: string, filename: string): void {
@@ -107,7 +101,6 @@ export async function downloadVideoUrl(input: {
         const { done, value } = await reader.read();
         if (done) break;
         size += value.byteLength;
-        // Headers may be absent, inaccurate, or report compressed bytes.
         if (size > VIDEO_DOWNLOAD_BLOB_LIMIT_BYTES) {
           await reader.cancel().catch(() => undefined);
           throw new Error(input.tooLargeMessage);

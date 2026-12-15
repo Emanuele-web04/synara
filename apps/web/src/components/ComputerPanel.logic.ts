@@ -282,7 +282,6 @@ export function shouldSubscribeToComputerStream(input: {
   );
 }
 
-/** The action, target application, and actual delivery mode for the desktop overlay. */
 export function computerActionStatusLabel(
   action: ComputerActionEvent | undefined,
   windows: readonly ComputerWindow[] | undefined,

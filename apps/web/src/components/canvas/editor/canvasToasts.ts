@@ -1,12 +1,3 @@
-// FILE: canvasToasts.ts
-// Purpose: The app's toast for canvas actions that change nothing visible on the canvas
-//          (styles copied, opacity set by a digit, layers unlocked, comments hidden), or a hint
-//          for a click that did nothing (a comment beside every frame). A new one replaces the
-//          last, so quick repeats (two opacity digits) show one toast. Also the progress toast of
-//          the canvas's long jobs (exports, image imports).
-// Layer: Canvas editor UI
-// Exports: showCanvasToast, showHiddenCanvasComments, runCanvasJob, CANVAS_JOB_TOAST_DELAY_MS
-
 import type { t as translate } from "~/i18n";
 import { useCanvasEditorStore } from "../canvasStores";
 import { DEFAULT_TOAST_TIMEOUT_MS } from "../../ui/toast.logic";
@@ -20,10 +11,6 @@ export function showCanvasToast(title: string, type: "success" | "info" = "succe
   last = toastManager.add({ type, title, timeout: 2000 });
 }
 
-/**
- * Comments hidden with ⇧C come back when the user goes to one (the Comment tool, a thread opened
- * from the Comments panel), with the same toast ⇧C shows.
- */
 export function showHiddenCanvasComments(t: typeof translate) {
   const store = useCanvasEditorStore.getState();
   if (!store.commentsHidden) return;
@@ -45,7 +32,6 @@ export async function runCanvasJob<A>(
   pendingTitle: string,
   job: () => Promise<A>,
   outcome: {
-    /** The success toast's title; null for none (the result shows on the canvas). */
     success?: ((result: A) => string | null) | undefined;
     failure: (cause: unknown) => { title: string; description?: string | undefined };
   },

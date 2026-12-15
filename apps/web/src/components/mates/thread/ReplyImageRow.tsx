@@ -1,11 +1,8 @@
-// FILE: ReplyImageRow.tsx
-// Purpose: The pictures of a mate's reply as small previews under its bubble (replyImages.ts takes
-//          them out of the words), each with its label under it, opening in the chat's image
-//          viewer. A local file loads as the chat's own Markdown images do (GeneratedMarkdownImage:
-//          the authorized preview route, its grant, Expand and Download); a remote image as the
-//          chat's <img>. A picture that cannot load gives back the reply's link instead.
-// Layer: SynMate thread UI
-// Exports: ReplyImageRow
+// The pictures of a mate's reply as small previews under its bubble (replyImages.ts takes
+// them out of the words), each with its label under it, opening in the chat's image
+// viewer. A local file loads as the chat's own Markdown images do (GeneratedMarkdownImage:
+// the authorized preview route, its grant, Expand and Download); a remote image as the
+// chat's <img>. A picture that cannot load gives back the reply's link instead.
 
 import type { ThreadId } from "@synara/contracts";
 import { memo, useState } from "react";
@@ -52,7 +49,6 @@ function Fallback({
   );
 }
 
-/** A remote image or an unnamed attachment: the chat's plain image, as a button to the viewer. */
 function PlainImage({
   image,
   threadId,

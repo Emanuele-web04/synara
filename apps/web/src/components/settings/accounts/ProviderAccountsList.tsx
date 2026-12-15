@@ -1,9 +1,3 @@
-// FILE: ProviderAccountsList.tsx
-// Purpose: One agent's card on the Accounts page: every account with its status,
-//          identity, usage, and enable switch, plus Import directory and Add account.
-// Layer: Settings UI
-// Exports: ProviderAccountsList
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderInstanceConfig,
@@ -63,7 +57,6 @@ import {
   useProviderAccountSignIn,
 } from "./providerAccountShared";
 
-// Paths that give a new account its own identity; asked for when adding one.
 function providerAccountIdentityFields(
   provider: ProviderKind,
 ): ReadonlyArray<AddProviderAccountConfigField> {
@@ -103,12 +96,10 @@ function providerAccountIdentityFields(
 export function ProviderAccountsList(props: {
   provider: ProviderKind;
   providerStatusByInstance: ReadonlyMap<string, ServerProviderStatus>;
-  /** Usage snapshots by account, fetched once for the whole Accounts page. */
   usageByInstance: ReadonlyMap<string, ServerProviderUsageSnapshot>;
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
-  /** Opens an account's detail view. */
   onOpenAccount: (instanceId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -116,7 +107,6 @@ export function ProviderAccountsList(props: {
   const provider = props.provider;
   const providerLabel = PROVIDER_DISPLAY_NAMES[provider];
   const allAccounts = getProviderInstanceOptions(props.settings);
-  // Default first, then the provider's other accounts by name.
   const accounts = allAccounts.filter((account) => account.provider === provider);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const { startSignIn, startingSignIn, signInDialog } = useProviderAccountSignIn(
@@ -136,7 +126,6 @@ export function ProviderAccountsList(props: {
         ...(input.accentColor ? { accentColor: input.accentColor } : {}),
         enabled: true,
         config: {
-          // A new account starts from the provider's own binary and endpoint settings.
           ...providerInstanceLaunchConfigFor(input.provider, props.settings),
           ...input.config,
         },

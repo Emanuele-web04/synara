@@ -9,7 +9,6 @@ import { useStore } from "~/store";
 import { useProfileIdentity } from "../../profile/useProfileIdentity";
 import { ProviderIcon } from "../../ProviderIcon";
 
-/** Edge of the on-canvas pin, in screen pixels; its bottom-left corner is the anchor point. */
 export const COMMENT_PIN_SIZE = 26;
 
 type AgentAuthor = Extract<CanvasCommentAuthor, { kind: "agent" }>;
@@ -20,7 +19,6 @@ export function useCommentUserInitial(): string | null {
   return name.trim() ? accountInitial(name) : null;
 }
 
-/** The provider glyph of the chat that wrote an agent message, or a neutral robot. */
 export function CommentAgentGlyph({
   author,
   className,
@@ -91,7 +89,6 @@ export function CommentAvatar({
   );
 }
 
-/** "You · 2m" / "Agent · 4m": the author in full weight, the time muted. */
 export function CommentMeta({
   author,
   createdAt,
@@ -112,7 +109,6 @@ export function CommentMeta({
   );
 }
 
-/** The agent's messages in a thread, oldest first. */
 export function agentReplies(thread: CanvasCommentThread) {
   return thread.messages.filter(
     (message): message is (typeof thread.messages)[number] & { author: AgentAuthor } =>
@@ -149,7 +145,6 @@ export function CommentPin({
   const [hovered, setHovered] = useState(false);
   const first = thread?.messages[0];
   const resolved = thread?.status === "resolved";
-  // The unread dot is visual; screen readers hear it in the pin's name.
   const unreadShown = unread && !resolved;
   const agentReply = thread ? agentReplies(thread).at(-1)?.author : undefined;
   const preview = hovered && !active && first;

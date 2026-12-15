@@ -1,8 +1,3 @@
-// FILE: ComposerImageAttachmentChip.tsx
-// Purpose: Renders image attachments, including source-aware AppSnap cards.
-// Layer: Chat composer presentation
-// Depends on: composer draft image metadata, shared chip styles, and expanded image preview helpers.
-
 import { WindowIcon } from "~/lib/icons";
 import { type ComposerImageAttachment } from "../../composerDraftStore";
 import { normalizeComposerImageSource } from "../../lib/composerImageSource";

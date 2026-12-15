@@ -1,13 +1,3 @@
-// FILE: GitHubItemAgentActions.tsx
-// Purpose: Send to agent for a GitHub item (a new draft thread with the item attached), in its
-//          two shapes: the top bar button of the detail page (asking which project when the
-//          item's repository belongs to several) and the menu entries the dock's "…" menu and
-//          the floating composer's "+" menu list, one per project.
-// Layer: Pull request presentation
-// Exports: GitHubItemAgentActions, SendToAgentMenuItems, GitHubItemSendTarget,
-//          TOP_BAR_NARROW_LABEL_CLASS_NAME, TOP_BAR_COMPACT_LABEL_CLASS_NAME,
-//          TOP_BAR_PILL_CLASS_NAME
-
 import type { ProjectId } from "@synara/contracts";
 
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
@@ -29,10 +19,6 @@ export const TOP_BAR_NARROW_LABEL_CLASS_NAME = "@max-[46rem]/topbar:sr-only";
  */
 export const TOP_BAR_COMPACT_LABEL_CLASS_NAME = "@max-[60rem]/topbar:sr-only";
 
-/**
- * A text pill in the page top bar: as tall as the tab and icon tracks beside it (32px) and on
- * the same rounded shape. Pair with `shape="capsule"`.
- */
 export const TOP_BAR_PILL_CLASS_NAME = "h-8 gap-1.5 px-3 font-medium sm:h-8";
 
 export interface GitHubItemSendTarget {
@@ -40,7 +26,6 @@ export interface GitHubItemSendTarget {
   projectTitle: string;
 }
 
-/** "Send to agent" per project, for a menu; one project keeps the plain label. */
 export function SendToAgentMenuItems({
   sendTargets,
   sending,
@@ -73,14 +58,12 @@ export function SendToAgentMenuItems({
   ));
 }
 
-/** The top bar's Send to agent, led by the agent glyph. */
 export function GitHubItemAgentActions({
   sendTargets,
   sending,
   onSendToAgent,
   labelClassName: labelClassNameProp,
 }: {
-  /** Projects Send to agent can open the thread in; one skips the picker. */
   sendTargets: ReadonlyArray<GitHubItemSendTarget>;
   sending: boolean;
   onSendToAgent: (projectId: ProjectId) => void;

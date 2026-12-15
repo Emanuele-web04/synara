@@ -1,8 +1,3 @@
-// FILE: threadEnvironment.ts
-// Purpose: Shared helpers for deriving thread environment intent and fork targets.
-// Layer: Web domain helpers
-// Exports: thread env resolution + `/fork` target planning
-
 import type { ThreadEnvironmentMode } from "@synara/contracts";
 import {
   isPendingThreadWorktree,

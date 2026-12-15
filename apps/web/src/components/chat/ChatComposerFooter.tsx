@@ -86,7 +86,6 @@ interface ChatComposerFooterProps {
 // a repeated Stop click must not resume the task it just stopped.
 const STOP_LANDED_RESUME_GUARD_MS = 500;
 
-/** Busy glyph inside the round send button. */
 function SendButtonSpinner() {
   return (
     <svg
@@ -255,8 +254,6 @@ export function ChatComposerFooter({
         ) : null}
         {pendingInput?.progress ? (
           row ? (
-            // The single-row composer keeps its round send button; the question card above
-            // spells out what Enter does.
             <Button
               type="submit"
               variant="prominent"
@@ -308,8 +305,6 @@ export function ChatComposerFooter({
           )
         ) : showStop ? (
           <>
-            {/* Dictating a follow-up is allowed mid-turn: the transcript lands in the
-                composer and sending it follows the queue/steer behavior. */}
             {voice.enabled &&
             !submission.connecting &&
             !voice.recording &&

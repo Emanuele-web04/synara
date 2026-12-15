@@ -1,27 +1,15 @@
-// FILE: newMate.logic.ts
-// Purpose: Pure rules of New mate: which steps show (Computer only when there is more than one
-//          computer), what a step's Continue or Create still needs, how a preset fills only the
-//          fields the user has not changed, the projects row's value, and how picking a project
-//          changes where the mate starts.
-// Layer: Web domain logic (no React, no I/O)
-// Exports: NewMateStep, newMateSteps, newMateStepIssue, MateIdentity, mateIdentity,
-//          fillMateIdentity, projectsSummary, toggleMateProject, chooseAllProjects,
-//          newMateEngineProvider, availableMateProviders
-
 import type { ProjectId, ProviderKind } from "@synara/contracts";
 
 import { compareProvidersByOrder, isProviderKind } from "~/providerOrdering";
 
 import { mateEditorIssue, type MateEditorForm, type MateEditorIssue } from "./mateEditor.logic";
 
-/** A provider's status, as the provider status hooks report it. */
 interface ProviderStatusLike {
   readonly provider: string;
   readonly driver?: string | undefined;
   readonly available: boolean;
 }
 
-/** The provider kind a status is for (an instance's driver, else its provider). */
 const kindOf = (status: ProviderStatusLike) => status.driver ?? status.provider;
 
 /**
@@ -123,7 +111,6 @@ export function fillMateIdentity<Form extends MateIdentity>(
   return { form: { ...form, ...fill(form) }, filled: fill(filled) };
 }
 
-/** The projects row: every project, or the chosen ones in the list's order. */
 export function projectsSummary<Project extends { readonly id: string }>(
   form: Pick<MateEditorForm, "scopeMode" | "projectIds">,
   projects: readonly Project[],
@@ -147,7 +134,6 @@ export function toggleMateProject(
   };
 }
 
-/** "All projects" clears the chosen ones: picking a project afterwards starts in that one. */
 export function chooseAllProjects(): Pick<MateEditorForm, "scopeMode" | "projectIds"> {
   return { scopeMode: "all", projectIds: [] };
 }

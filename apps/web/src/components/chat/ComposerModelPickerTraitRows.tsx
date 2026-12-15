@@ -1,9 +1,3 @@
-// FILE: ComposerModelPickerTraitRows.tsx
-// Purpose: Footer of the composer model picker — one "<Trait> … <value> ›" row per control
-//   the selected model exposes (thinking, context, effort, speed, agent).
-// Layer: Chat composer presentation
-// Depends on: composer trait resolution, the shared trait commit hook, and menu primitives.
-
 import {
   type ProviderAgentDescriptor,
   type ProviderInstanceId,
@@ -87,7 +81,6 @@ export function ComposerModelPickerTraitRows(props: {
   modelOptions: ProviderOptions | undefined;
   prompt: string;
   onPromptChange: (prompt: string) => void;
-  // "slider" uses the stepped effort card and its binary Fast toggle.
   effortControl: ComposerEffortControl;
   fastModeNotice?: FastModeNotice | null | undefined;
 }) {

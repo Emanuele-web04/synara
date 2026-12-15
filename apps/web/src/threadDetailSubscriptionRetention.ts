@@ -1,8 +1,3 @@
-// FILE: threadDetailSubscriptionRetention.ts
-// Purpose: Keep recently used thread-detail subscriptions warm across route/sidebar switches.
-// Layer: Web subscription retention utility
-// Exports: retain/release helpers, the connection lease selector, and a React listener.
-
 import { WS_STREAM_LIMITS, type ThreadId } from "@synara/contracts";
 import { useSyncExternalStore } from "react";
 import { isSessionOrLatestTurnStartingOrRunning } from "./session-logic";
@@ -335,7 +330,6 @@ function evictIdleEntriesToCapacity(): void {
 function reconcileRetentionEntries(): void {
   let evictedAny = false;
   for (const [threadId, entry] of [...retainedThreadEntries.entries()]) {
-    // An earlier eviction can rerun reconciliation and remove this entry.
     if (retainedThreadEntries.get(threadId) !== entry) continue;
     if (shouldEvictEntry(threadId, entry)) {
       if (isThreadArchivedInStore(threadId)) {

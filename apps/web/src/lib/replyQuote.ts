@@ -1,15 +1,5 @@
-// FILE: replyQuote.ts
-// Purpose: A reply's quote (HoloBot's engine/view/reply.ts, same rules as its iPhone app): the
-//          message replied to goes before the user's words as a markdown quote ("> " on each of
-//          its lines, then a blank line), so the agent reads what is answered, whole up to
-//          QUOTE_MAX characters. A transcript can draw it as a block at the top of the user's
-//          bubble instead (splitReply), and find the message it quotes (quotedMessageIndex).
-// Layer: Web lib
-// Exports: QUOTE_MAX, ReplyParts, withQuote, splitReply, quoteOf, quotedMessageIndex
-
 import { truncatePlainText } from "@synara/shared/markdownPlainText";
 
-/** The most of a message a reply quotes. */
 export const QUOTE_MAX = 4000;
 
 /** A message that replies: the words it quotes and the user's own after them. */
@@ -18,12 +8,10 @@ export interface ReplyParts {
   readonly body: string;
 }
 
-/** What a reply to a message quotes: its words, cut to QUOTE_MAX. */
 export function quoteOf(words: string): string {
   return truncatePlainText(words.trim(), QUOTE_MAX);
 }
 
-/** The words sent: `quote` as a markdown quote, a blank line, then `text`. */
 export function withQuote(text: string, quote: string | null | undefined): string {
   if (!quote) return text;
   const quoted = quote

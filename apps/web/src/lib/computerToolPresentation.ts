@@ -1,8 +1,5 @@
-// FILE: computerToolPresentation.ts
-// Purpose: Say what a desktop tool call actually does, in the words a person would use,
-//          for the approval card and the transcript.
-// Layer: Web UI logic
-// Exports: COMPUTER_TOOL_TITLES, isComputerToolName, describeComputerToolCall
+// Say what a desktop tool call actually does, in the words a person would use,
+// for the approval card and the transcript.
 //
 // Every browser tool has a curated presentation and every computer tool had
 // none, so an approval for the most consequential thing Synara can do — moving a
@@ -21,7 +18,6 @@ export function localizedComputerPermissions(permissions: readonly ComputerPermi
   return listComputerPermissions(permissions);
 }
 
-/** The gateway's Computer tools, and the verb each one performs. */
 export const COMPUTER_TOOL_TITLES = {
   computer_screenshot: "Take a screenshot",
   computer_get_state: "Read the screen",
@@ -213,8 +209,6 @@ export function describeComputerToolCall(
       params: describeParams(tool, args, input.windows, translate),
     };
   }
-  // The visibility pair's flag is the verb's direction: an approval that reads
-  // "Minimize or restore" makes the user guess which half is being asked for.
   const verb =
     tool === "computer_press_key" && readString(args.key)
       ? translate("computer:press")
@@ -276,7 +270,6 @@ export function describeComputerToolCall(
   return { tool, summary, params: describeParams(tool, args, input.windows, translate) };
 }
 
-/** true/false pick the verb's direction; anything else keeps the generic title. */
 function directionVerb(
   flag: unknown,
   whenTrue: string,
@@ -595,8 +588,6 @@ function describeParams(
   if (dx !== null || dy !== null) {
     rows.push({ name: "computer:scroll", value: `${dx ?? 0}, ${dy ?? 0}` });
   }
-  // The range is what is being approved — show it as one fact, the way a
-  // coordinate pair is.
   if (tool === "computer_select_text") {
     const start = readNumber(args.start);
     const length = readNumber(args.length);

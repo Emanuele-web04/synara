@@ -1,8 +1,3 @@
-// FILE: rightDockPaneMeta.tsx
-// Purpose: Shared semantic metadata (icon + label) for right-dock pane kinds.
-// Layer: Chat right-dock UI primitives
-// Exports: per-kind meta map, launcher items, and pane label/icon resolvers.
-
 import type { ReactNode } from "react";
 import { t } from "~/i18n";
 

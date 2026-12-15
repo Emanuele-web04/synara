@@ -1,10 +1,3 @@
-// FILE: ShareCard.tsx
-// Purpose: Fixed-size, theme-independent "virality" card rendered to PNG via html-to-image.
-// Uses explicit colors (not theme tokens) so the exported image looks identical in light
-// and dark mode. Fixed width AND height keep the exported PNG a clean wide card with no
-// trailing whitespace, regardless of how dense the heatmap data is.
-// Layer: web profile feature.
-
 import { forwardRef, type ReactNode } from "react";
 import { ProviderIcon } from "~/components/ProviderIcon";
 import { SynaraLogo } from "@synara/profile-ui/logo";
@@ -32,7 +25,6 @@ const CARD_HEATMAP_DAYS = 183;
 const VALUE_CLASS = "text-2xl font-normal leading-none tracking-tight";
 
 interface ShareCardProps {
-  /** Scope-neutral card numbers — device or account, whichever the panel shows. */
   readonly cardStats: ShareCardStats;
   readonly initials: string;
   readonly displayName: string;

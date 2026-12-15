@@ -1,10 +1,3 @@
-// FILE: ConnectionsAddDeviceDialog.tsx
-// Purpose: "Add" on Control this computer — a single-use pairing code shown as a QR
-//          for phones and as a short code for other computers, plus the requests
-//          that still need a manual approval.
-// Layer: Settings UI components
-// Exports: ConnectionsAddDeviceDialog
-
 import { useState } from "react";
 
 import { remoteDeviceKind, type RemoteHostState } from "~/lib/hosts/remoteAccess";

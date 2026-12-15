@@ -1,9 +1,3 @@
-// FILE: logic.ts
-// Purpose: Pure rules for the app tour: which steps to show for the controls on screen,
-//          and where the step card goes beside the control it points at.
-// Layer: Web UI logic (no React, no DOM)
-// Exports: resolveTourSteps, placeTourCard, TourRect, TourCardPlacement
-
 export interface TourRect {
   readonly left: number;
   readonly top: number;
@@ -38,7 +32,6 @@ export function resolveTourSteps<Step extends { readonly anchor: string }>(
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), Math.max(min, max));
 
-/** Keeps the caret clear of the card's rounded corners. */
 const CARET_INSET = 22;
 
 /**

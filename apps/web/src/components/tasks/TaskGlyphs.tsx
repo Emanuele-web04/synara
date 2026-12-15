@@ -1,9 +1,3 @@
-// FILE: TaskGlyphs.tsx
-// Purpose: Linear-style glyphs for the Tasks view — the status circle whose shape and
-//          color say what a delegated agent is doing, and the priority bars.
-// Layer: Tasks UI component
-// Exports: TaskStatusGlyph, TaskStatusChip, TaskPriorityGlyph
-
 import type { TodoPriority } from "@synara/contracts";
 
 import { STATUS_GLYPH_CUTOUT_STROKE, StatusChip } from "~/components/ui/status-chip";
@@ -36,7 +30,6 @@ export function TaskStatusChip({ kind, label }: { kind: TaskStatusKind; label: s
   );
 }
 
-// Statuses drawn as a solid disc with a mark cut out of it.
 const DISC_MARKS = {
   done: { d: "M5 8.2l2 2 4-4.2", strokeWidth: 1.6 },
   needs: { d: "M8 4.6v4M8 11.2v.2", strokeWidth: 1.7 },

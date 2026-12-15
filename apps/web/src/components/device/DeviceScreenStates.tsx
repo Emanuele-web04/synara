@@ -1,7 +1,4 @@
-// FILE: DeviceScreenStates.tsx
-// Purpose: The non-video states that render on the simulated phone screen.
-// Layer: Device pane presentation
-// Exports: DeviceSetupScreen, DeviceEmptyScreen, DeviceBootingScreen
+// The non-video states that render on the simulated phone screen.
 //
 // These sit inside the bezel, so they are styled against the phone's near-black
 // screen rather than the app surface: fixed light-on-dark values, not theme
@@ -141,7 +138,6 @@ export function DeviceEmptyScreen(props: { message: string }) {
   );
 }
 
-/** Mirrors a phone powering on: the device's name, then a patient spinner. */
 export function DeviceBootingScreen(props: { deviceName: string; label: string }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-[12%] text-center">

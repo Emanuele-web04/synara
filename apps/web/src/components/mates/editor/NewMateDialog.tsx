@@ -1,15 +1,3 @@
-// FILE: NewMateDialog.tsx
-// Purpose: New mate, made from scratch on one screen: who it is (name, role, look), its
-//          instructions, and where it starts (projects, engine, new work: the same rows as the
-//          mate sheet's, MateFields.tsx). Nothing is picked for the user: the form opens blank,
-//          and a preset is an optional menu that fills only the fields the user has not changed
-//          (newMate.logic.ts). With more than one computer a Computer step comes first (a mate
-//          lives where it is created, so another computer opens its own Mates page at the mate
-//          step). Create sends `mates.create` (one request id per submit, reused when the same
-//          submit is retried).
-// Layer: SynMate editor UI
-// Exports: NewMateDialog, ComputerStep
-
 import {
   MATE_INSTRUCTIONS_MAX_LENGTH,
   MATE_NAME_MAX_LENGTH,
@@ -59,7 +47,6 @@ import { useMateProjects } from "./useMateProjects";
 import "./mates.css";
 import "./newMate.css";
 
-/** The Mates page with New mate open at the Mate step (`?new=mate`). */
 const NEW_MATE_PATH = "/mates?new=mate";
 
 type CreateTarget = Extract<MateEditorTarget, { readonly mode: "create" }>;
@@ -93,16 +80,13 @@ export function NewMateDialog({
       modelSelection: defaultEngine,
       mascotIndex: mates.filter((entry) => entry.kind !== "main").length,
     });
-    // Opened on a preset (a template name): the same fill as picking it from the menu.
     const template = findMateTemplate(target.template);
     return { blank: mateIdentity(blank), ...fillMateIdentity(blank, blank, template ?? blank) };
   });
   /** The blank mate: what "Blank" goes back to for the fields the user has not changed. */
   const blank = initial.blank;
   const [form, setForm] = useState<MateEditorForm>(initial.form);
-  /** What the blank form or the last preset put in each field (see fillMateIdentity). */
   const [filled, setFilled] = useState<MateIdentity>(initial.filled);
-  /** The preset picked last, checked in the menu; null: blank. */
   const [preset, setPreset] = useState<string | null>(
     () => findMateTemplate(target.template)?.name ?? null,
   );
@@ -168,12 +152,10 @@ export function NewMateDialog({
   const next = () => {
     if (saving) return;
     if (issue) {
-      // Say what is missing and go to it; a missing name is the one field to type.
       setAttempted(true);
       if (issue === "name-required") nameRef.current?.focus();
       return;
     }
-    // Another computer makes the mate on its own page.
     if (step === "computer" && computerId !== currentId) {
       if (openOn(computerId, NEW_MATE_PATH)) onClose();
       return;
@@ -298,7 +280,6 @@ export function ComputerStep({
   readonly onChange: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  // Arrow keys move the pick among the computers that can take a mate (Synara's radio groups).
   const choosable = computers
     .filter((computer) => computer.available)
     .map((computer) => computer.id);
@@ -310,7 +291,6 @@ export function ComputerStep({
   return (
     <div className="new-mate__computers" role="radiogroup" aria-label={t("matesEditor:computer")}>
       {computers.map((computer) => {
-        // This computer's detail is its name; a connected one's detail is its connection.
         const here = computer.id === localId;
         const chosen = computer.id === value;
         const item = radio(computer.id);

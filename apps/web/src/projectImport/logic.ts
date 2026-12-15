@@ -1,9 +1,3 @@
-// FILE: logic.ts
-// Purpose: Pure selection, filtering, counting and queue rules for project import:
-//          which projects are listed, what a selection holds, and the one request per
-//          conversation the importer sends.
-// Layer: Web domain helper (no React, no I/O)
-
 import type {
   ImportProjectInput,
   ProjectImportProject,
@@ -21,7 +15,6 @@ export const IMPORT_PROVIDER_LABELS: Record<ProjectImportProvider, string> = {
   claudeAgent: "Claude Code",
 };
 
-/** "Claude Code", or "Claude Code · Work" for a non-default account. */
 export function projectImportAccountName(entry: {
   readonly provider: ProjectImportProvider;
   readonly accountLabel?: string | undefined;
@@ -30,13 +23,8 @@ export function projectImportAccountName(entry: {
   return entry.accountLabel ? `${provider} · ${entry.accountLabel}` : provider;
 }
 
-/**
- * The account each store's copies continue with, keyed by the account the
- * conversations were found in. Only choices that differ from that account.
- */
 export type ProjectImportDestinations = ReadonlyMap<string, ProviderInstanceId>;
 
-/** Whether a store offers a choice of account to continue with. */
 export function hasProjectImportDestinationChoice(source: ProjectImportSourceSummary): boolean {
   return source.enabled && source.sessionCount > 0 && source.destinations.length > 1;
 }
@@ -74,7 +62,6 @@ export interface ProjectImportPick {
 }
 export type ProjectImportPicks = ReadonlyMap<string, ProjectImportPick>;
 
-/** What the current filters let through: the checked accounts, and archived conversations. */
 export interface ProjectImportScope {
   readonly sources: ReadonlySet<string>;
   readonly includeArchived: boolean;
@@ -157,7 +144,6 @@ export function selectedProjectImportCount(
   return Math.max(picked, pendingProjectImportCount(scan?.project ?? project, scope) - excluded);
 }
 
-/** Recommended projects start selected as a whole; every other project starts unselected. */
 export function recommendedProjectImportPicks(
   projects: readonly ProjectImportProject[],
 ): ProjectImportPicks {
@@ -203,7 +189,6 @@ export function retainProjectImportPicks(
   return new Map([...picks].filter(([projectKey]) => keys.has(projectKey)));
 }
 
-/** The accounts a project's conversations came from, as far as the catalog shows. */
 function projectImportAccounts(project: ProjectImportProject): ReadonlySet<string> {
   return new Set([
     ...project.threads.map((thread) => thread.providerInstanceId as string),
@@ -266,7 +251,6 @@ export function projectImportQueueItem(
       threadKey: thread?.key ?? null,
       ...(workspaceRoot ? { workspaceRoot } : {}),
       spaceId: null,
-      // Lets a server whose catalog expired re-resolve this one conversation.
       ...(thread?.externalId
         ? {
             session: {

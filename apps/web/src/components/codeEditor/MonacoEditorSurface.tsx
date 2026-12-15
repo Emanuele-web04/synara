@@ -1,12 +1,4 @@
 import { t, useTranslation } from "~/i18n";
-// FILE: MonacoEditorSurface.tsx
-// Purpose: The editable code surface (single file or diff) over the shared
-//          native document model, with Synara's command picker, rename dialog,
-//          context menu, problems strip and debug controls around the engine's
-//          own in-editor widgets (peek, lightbulb, hover, suggestions).
-// Layer: Web editor UI
-// Depends on: editorRuntime (engine + appearance), editorModels (shared
-//             models, language service), editorDebugStore, Synara keybindings.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
@@ -95,7 +87,6 @@ type EditorCommand =
   | "debugBreakpoint"
   | (string & {});
 
-/** Configured Synara shortcuts → the surface command they run. */
 const SHORTCUT_COMMANDS: Record<EditorShortcutCommand, EditorCommand> = {
   "editor.commands": "commands",
   "editor.rename": "rename",
@@ -124,7 +115,6 @@ const NAVIGATION_COMMANDS: readonly EditorCommand[] = [
   "workspaceSymbols",
   "gotoLine",
 ];
-/** `line` or `line:column`, as typed into the go-to-line picker. */
 const GOTO_LINE_PATTERN = /^\s*:?(\d+)(?:[:,]\s*(\d+))?\s*$/;
 function parseGotoLine(query: string, model: monaco.editor.ITextModel) {
   const match = GOTO_LINE_PATTERN.exec(query);
@@ -210,7 +200,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     }
     const surface = controllerRef.current?.editor;
     if (!surface) return;
-    // Peek widgets have their own editor and cursor inside this surface.
     const editor =
       monaco.editor.getEditors().find((candidate) => {
         const node = candidate.getDomNode();
@@ -326,8 +315,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
           );
         return;
       }
-      // Navigation, peek views, quick fixes and problem stepping are the engine's
-      // own in-editor widgets; other workspace files open through the opener below.
       case "definition":
         await engineAction("editor.action.revealDefinition");
         return;
@@ -555,7 +542,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
       .catch(report);
   });
 
-  // Mount the engine over the shared model once the file's grammar is loaded.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -590,7 +576,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
             readOnly: initial.readOnly ?? false,
             renderOverviewRuler: false,
             enableSplitViewResizing: true,
-            // Collapsed unchanged regions carry the enclosing symbol as breadcrumbs.
             hideUnchangedRegions: { enabled: true },
             ...diffLabels(initial.fileName),
           });
@@ -636,8 +621,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
         if (initial.historyControlsRef) initial.historyControlsRef.current = controls;
         history();
         subscriptions.push(entry.model.onDidChangeContent(() => queueMicrotask(history)));
-        // Each diff side clips and scrolls on its own; only a horizontally
-        // scrolled gutter takes the dense Synara glass backing.
         const editors =
           "getOriginalEditor" in active.instance
             ? [active.instance.getOriginalEditor(), editor]
@@ -763,7 +746,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
         const options = editorAppearance(container, props.resolvedTheme, highlighter);
         controller.instance.updateOptions({
           ...options,
-          // The diff editor resets its sub-editor labels on every update.
           ...(controller.original
             ? diffLabels(props.fileName)
             : { ariaLabel: t("workspace:editFileNamed", { fileName: props.fileName }) }),
@@ -773,7 +755,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
       .catch(report);
   }, [controller, props.resolvedTheme, props.fileName, settings.chatFontSizePx, locale]);
 
-  // Breakpoint and paused-line markers for this document.
   useEffect(() => {
     if (!controller || !debugStore) return;
     const { entry, editor } = controller;
@@ -864,7 +845,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     };
   }, [controller, debugStore]);
 
-  // Diagnostics: engine markers for squiggles plus the counts in the strip below.
   useEffect(() => {
     if (!controller || !supportsProjectIntelligence(controller.entry)) return;
     const { entry } = controller;

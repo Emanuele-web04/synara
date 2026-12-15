@@ -1,8 +1,3 @@
-// FILE: useInlineVisualTheme.ts
-// Purpose: The app theme and chat font size, as CSS variables handed to inline visuals.
-// Layer: Web hook (consumed by InlineVisualFrame)
-// Exports: useInlineVisualTheme
-
 import { INLINE_VISUAL_SERIES_COLORS, type InlineVisualTheme } from "@synara/shared/inlineVisual";
 import { useLayoutEffect, useState } from "react";
 
@@ -60,7 +55,6 @@ function readInlineVisualTheme(
   // From the setting itself: the root size variables are applied in an effect
   // that may not have run yet when this reads.
   variables["--font-size"] = `${getAppTypographyScale(chatFontSizePx).chatPx}px`;
-  // Series 1 is the theme accent, derived inside the page.
   INLINE_VISUAL_SERIES_COLORS[appearance].forEach((color, index) => {
     variables[`--series-${index + 2}`] = color;
   });

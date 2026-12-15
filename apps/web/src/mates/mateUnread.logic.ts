@@ -1,9 +1,6 @@
-// FILE: mateUnread.logic.ts
-// Purpose: When a mate's chat counts as unread (HoloBot's read marks): the user marked it unread,
-//          or the mate said something after the user last read it. A mate never read on this host
-//          (no read mark yet, or a host that keeps none) is not unread.
-// Layer: Web domain logic (pure)
-// Exports: latestMateReplyAt, hasMateReplySince, isMateUnread
+// When a mate's chat counts as unread (HoloBot's read marks): the user marked it unread,
+// or the mate said something after the user last read it. A mate never read on this host
+// (no read mark yet, or a host that keeps none) is not unread.
 
 import type { Mate, ThreadId } from "@synara/contracts";
 

@@ -1,13 +1,10 @@
 import { useTranslation } from "~/i18n";
-// FILE: useHandleNewGroupChat.ts
-// Purpose: Starts ordinary AI threads inside a specific Group container project.
-//          Groups are explicit — never auto-created — so the target project id is
-//          always passed in. The group's coordinator worker-routing defaults
-//          (model selection / provider options) seed the fresh draft inside
-//          handleNewThread, which is the single mint point for every
-//          user-initiated thread in a group.
-// Layer: Web hook
-// Exports: useHandleNewGroupChat
+// Starts ordinary AI threads inside a specific Group container project.
+// Groups are explicit — never auto-created — so the target project id is
+// always passed in. The group's coordinator worker-routing defaults
+// (model selection / provider options) seed the fresh draft inside
+// handleNewThread, which is the single mint point for every
+// user-initiated thread in a group.
 
 import type { ProjectId } from "@synara/contracts";
 

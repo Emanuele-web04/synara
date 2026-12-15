@@ -1,8 +1,3 @@
-// FILE: threadArchive.ts
-// Purpose: Dispatches thread archive/unarchive commands from the client.
-// Layer: Web orchestration helper
-// Exports: archiveThreadFromClient, unarchiveThreadFromClient, isThreadAlreadyUnarchivedError
-
 import type { NativeApi, ThreadId } from "@synara/contracts";
 import {
   collectErrorMessages,
@@ -45,7 +40,6 @@ export function isThreadAlreadyUnarchivedError(error: unknown, threadId: ThreadI
   );
 }
 
-// Restores a previously archived thread back into the sidebar.
 export async function unarchiveThreadFromClient(
   api: ThreadCommandDispatcher,
   threadId: ThreadId,

@@ -1,11 +1,3 @@
-// FILE: OnboardingDialog.tsx
-// Purpose: Required onboarding modal shown after the first sign-in — picks the
-// public @handle, display name, avatar color, and workspace name, then writes
-// the profile through account.updateProfile. Not dismissable: a signed-in user
-// without a profile has nowhere else to go. `ProfileSetupForm` is the same form
-// without the dialog, embedded by the first-run onboarding right after sign-in.
-// Layer: Web account feature.
-
 import type { AccountMe } from "@synara/contracts";
 import { useId, useState } from "react";
 import { Button } from "~/components/ui/button";

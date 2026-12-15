@@ -1,13 +1,9 @@
-// FILE: _chat.hubs.index.tsx
-// Purpose: Landing for the Hubs surface — restore the last hub chat or its draft, falling
-//          back to a fresh hub chat in the active/first hub. Reuses the shared
-//          restore/create route surface so Hubs gets the same empty-bootstrap-snapshot
-//          recovery machinery as the home route (a hard refresh or deep link can otherwise land
-//          on a briefly-empty snapshot and create a duplicate hub thread). With no hubs at
-//          all the Hubs empty state renders — hubs are explicit, never auto-created.
-// Layer: Routing
-// Depends on: hub project lookup, the shared restore/create route surface, and the hub
-//             new-chat hook.
+// Landing for the Hubs surface — restore the last hub chat or its draft, falling
+// back to a fresh hub chat in the active/first hub. Reuses the shared
+// restore/create route surface so Hubs gets the same empty-bootstrap-snapshot
+// recovery machinery as the home route (a hard refresh or deep link can otherwise land
+// on a briefly-empty snapshot and create a duplicate hub thread). With no hubs at
+// all the Hubs empty state renders — hubs are explicit, never auto-created.
 
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";

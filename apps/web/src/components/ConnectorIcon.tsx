@@ -1,9 +1,6 @@
-// FILE: ConnectorIcon.tsx
-// Purpose: The icon of a connector everywhere it appears (Settings, the connect dialog, the
-//   composer menu, `@` chips, sent messages): the vendor mark in its brand color for catalog
-//   connectors, the site favicon for custom servers, and the MCP mark otherwise.
-// Layer: UI shared component/helper
-// Exports: ConnectorIcon, createConnectorIconElement
+// The icon of a connector everywhere it appears (Settings, the connect dialog, the
+// composer menu, `@` chips, sent messages): the vendor mark in its brand color for catalog
+// connectors, the site favicon for custom servers, and the MCP mark otherwise.
 
 import { defaultMcpConnectorName, MCP_CONNECTOR_PRESETS } from "@synara/shared/mcpConnectors";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";

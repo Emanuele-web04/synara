@@ -1,11 +1,3 @@
-// FILE: usePdfZoomController.ts
-// Purpose: Own the PDF viewer's zoom state and the scale it resolves to for the
-//          current layout. Handles the +/- steppers, explicit percentages, and
-//          fit-width/fit-page modes, and re-anchors the reader's page after a
-//          zoom-driven rescale.
-// Layer: Web PDF rendering hook
-// Exports: usePdfZoomController, PdfZoomController
-
 import { useEffect, useRef, useState } from "react";
 
 import {

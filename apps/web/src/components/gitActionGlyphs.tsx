@@ -1,9 +1,3 @@
-// FILE: gitActionGlyphs.tsx
-// Purpose: Single source of truth mapping every git affordance to its glyph, so the
-//          header quick action, the dropdown picker rows, and the git dialogs always
-//          render the same icon for the same action.
-// Layer: Git UI primitive
-
 import {
   CloudSyncIcon,
   CreatePullRequestIcon,

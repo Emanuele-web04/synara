@@ -1,10 +1,3 @@
-// FILE: LayoutSection.tsx
-// Purpose: Inspector Layout section: frame geometry or layer X, Y and
-//          rotation, W/H with sizing modes, constraints, Flex (direction, wrap, alignment grid,
-//          gaps, padding), absolute position and clip content. The header holds Resize to
-//          fit / fill, or align and distribute for several freely placed items.
-// Layer: Canvas editor UI
-
 import {
   DESIGN_FRAME_MAX_HEIGHT,
   DESIGN_FRAME_MAX_WIDTH,
@@ -147,7 +140,6 @@ export function LayoutSection({ model }: { model: InspectorModel }) {
   const grid = containers.length > 0 && !flex && plain.length === 0;
   const onlyFrames = frames.length > 0 && layers.length === 0;
   const onlyLayers = layers.length > 0 && frames.length === 0;
-  // Freeform items: frames on the page, or absolutely placed layers.
   const freeform = isFreeformSelection(model);
   const wrapsLayers = onlyLayers && layers.length > 1;
   const readOnly = model.readOnly;
@@ -192,9 +184,6 @@ export function LayoutSection({ model }: { model: InspectorModel }) {
   );
 }
 
-// ── Header actions ───────────────────────────────────────────────────────
-
-/** Resize to fit and Resize to fill: both axes hug the content, or fill the parent. */
 function ResizeActions({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   return (
@@ -246,7 +235,6 @@ const ALIGN_BUTTONS: ReadonlyArray<{ mode: AlignMode; icon: LucideIcon; label: s
   { mode: "bottom", icon: AlignBottomIcon, label: "workspace:canvasInspectorAlignBottom" },
 ];
 
-/** Six align buttons and the Distribute menu, for several freely placed items. */
 function AlignActions({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   return (
@@ -298,8 +286,6 @@ function AlignActions({ model }: { model: InspectorModel }) {
     </div>
   );
 }
-
-// ── Frames ───────────────────────────────────────────────────────────────
 
 type GeometryKey = "x" | "y" | "width" | "height";
 
@@ -370,9 +356,6 @@ function FrameGeometry({ model }: { model: InspectorModel }) {
   );
 }
 
-// ── Layer geometry: position, rotation, size, constraints ────────────────
-
-/** X/Y, rotation, W/H and constraints of layers, in this row order. */
 function LayerGeometry({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const absolute = model.value(isAbsolute) === true;
@@ -442,7 +425,6 @@ function RotationField({ model }: { model: InspectorModel }) {
   );
 }
 
-/** The rotate-90° button; Alt turns the other way. */
 function Rotate90Button({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   return (
@@ -462,7 +444,6 @@ function Rotate90Button({ model }: { model: InspectorModel }) {
   );
 }
 
-/** X and Y of absolutely positioned layers, as the distance from the containing block. */
 function PositionField({ model, axis }: { model: InspectorModel; axis: PinAxis }) {
   const { t } = useTranslation();
   const live = useCanvasLiveGeometry();
@@ -497,7 +478,6 @@ function PositionField({ model, axis }: { model: InspectorModel; axis: PinAxis }
   );
 }
 
-/** Constraints: the edge (or both, or the centre) an absolute layer is pinned to. */
 function PinSelect({
   model,
   axis,
@@ -551,9 +531,6 @@ function PinSelect({
   );
 }
 
-// ── Layer sizing ─────────────────────────────────────────────────────────
-
-/** The W/H field: the size, then the sizing mode as a small chip inside the field. */
 function SizeField({ model, axis }: { model: InspectorModel; axis: SizingAxis }) {
   const { t } = useTranslation();
   const live = useCanvasLiveGeometry();
@@ -619,9 +596,6 @@ function SizeField({ model, axis }: { model: InspectorModel; axis: SizingAxis })
 
 const isWidth = (axis: SizingAxis) => axis === "width";
 
-// ── Absolute position and clipping ───────────────────────────────────────
-
-/** Absolute position and Clip content, at the foot of Layout. */
 function LayerOptions({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const absolute = model.value(isAbsolute);
@@ -665,8 +639,6 @@ function LayerOptions({ model }: { model: InspectorModel }) {
     </div>
   );
 }
-
-// ── Flex ─────────────────────────────────────────────────────────────────
 
 const FLEX_RESET: StylePatch = {
   display: null,
@@ -714,7 +686,6 @@ function flexState(targets: readonly InspectorTarget[]) {
   } as const;
 }
 
-/** The Flex group inside Layout: its label row, then the alignment pad and spacing. */
 function FlexGroup({
   model,
   targets,
@@ -727,7 +698,6 @@ function FlexGroup({
   const state = flexState(targets);
   const commit = (source: StylePatch | ((target: InspectorTarget) => StylePatch)) =>
     void model.commit(source, targets);
-  // "Horizontally" is the main axis of a row and the cross axis (between lines) of a column.
   const horizontal = state.column ? state.crossSpread : state.mainSpread;
   const vertical = state.column ? state.mainSpread : state.crossSpread;
   const spread = (axis: "horizontal" | "vertical", on: boolean) =>
@@ -840,7 +810,6 @@ function FlexGroup({
   );
 }
 
-/** The spacing block: the alignment pad beside the gaps and the padding pair. */
 function FlexBody({
   model,
   targets,
@@ -968,7 +937,6 @@ function AlignmentGrid({
       role="group"
       aria-label={t("workspace:canvasInspectorAlignment")}
       data-variant={baseline ? "baseline" : undefined}
-      // On the fields' soft fill and radius, like the inputs beside it.
       className="grid h-15.5 w-16 shrink-0 grid-cols-3 grid-rows-3 rounded-sm bg-[var(--color-background-button-secondary)] p-0.5"
     >
       {GRID_POSITIONS.map((y) =>
@@ -1008,8 +976,6 @@ function AlignmentGrid({
     </div>
   );
 }
-
-// ── Padding ──────────────────────────────────────────────────────────────
 
 function PaddingRows({
   model,

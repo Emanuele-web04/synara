@@ -1,13 +1,3 @@
-// FILE: mateInfo.logic.ts
-// Purpose: Pure rules of a mate's info panel: its Library (the images, links and files of its
-//          chat, from the messages and attachments already in the client store) with search,
-//          kind filter and sort; its Activity (its tasks, hand-offs and its watches' runs, newest
-//          first); and the "This week" / "Older" groups both lists are drawn in.
-// Layer: SynMate info logic (no React, no I/O)
-// Exports: LibraryKind, LibraryFilter, LIBRARY_FILTERS, SortOrder, LibraryItem, LibraryMessage,
-//          libraryItems, filterLibrary, TimeGroupKey, TimeGroup, groupByTime, ActivityItem,
-//          mateActivity
-
 import type {
   AutomationDefinition,
   AutomationRun,
@@ -19,33 +9,25 @@ import type {
 import { describeLinkChip, LINK_TOKEN_SOURCE, normalizeComposerLinkUrl } from "~/lib/linkChips";
 import type { ChatMessage } from "~/types";
 
-// ── Library ──────────────────────────────────────────────────────────
-
 export type LibraryKind = "media" | "link" | "file";
 export type LibraryFilter = "all" | LibraryKind;
 export const LIBRARY_FILTERS: readonly LibraryFilter[] = ["all", "media", "link", "file"];
 export type SortOrder = "newest" | "oldest";
 
 export interface LibraryItem {
-  /** Unique per kind and target: the same link said twice is one item. */
   readonly id: string;
   readonly kind: LibraryKind;
   readonly title: string;
-  /** link: the URL; file: its path (or its name, for an attachment); media: its source. */
   readonly target: string;
-  /** An image that can be drawn as the item's thumbnail. */
   readonly previewUrl: string | null;
-  /** The message it was last seen in (newest occurrence). */
   readonly messageId: string;
   readonly at: string;
 }
 
 export type LibraryMessage = Pick<ChatMessage, "id" | "text" | "attachments" | "createdAt">;
 
-/** `[label](target)` and `![alt](target)`, with an optional `"title"` and `<target>`. */
 const MARKDOWN_LINK = /(!?)\[([^\]\n]*)\]\(\s*<?([^\s<>()]+)>?(?:\s+"[^"\n]*")?\s*\)/g;
 const HTTP_URL = /^https?:\/\//i;
-/** Absolute, home-relative, dot-relative, `file://` and Windows drive paths. */
 const LOCAL_PATH = /^(?:file:\/\/|~?\/|\.{1,2}\/|[A-Za-z]:[\\/])/;
 const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp|avif|svg)$/i;
 
@@ -100,7 +82,6 @@ function fileItem(path: string, label: string, message: LibraryMessage): Library
   };
 }
 
-/** The items one message holds, in the order they appear. */
 function itemsOfMessage(message: LibraryMessage): LibraryItem[] {
   const items: LibraryItem[] = [];
   for (const attachment of message.attachments ?? []) {
@@ -158,10 +139,6 @@ function itemsOfMessage(message: LibraryMessage): LibraryItem[] {
   return items;
 }
 
-/**
- * Every image, link and file of a chat, newest first. Messages come oldest first (the store's
- * order); an item said again later moves up to its newest message.
- */
 export function libraryItems(messages: readonly LibraryMessage[]): LibraryItem[] {
   const byId = new Map<string, LibraryItem>();
   for (const message of messages) {
@@ -176,7 +153,6 @@ export function libraryItems(messages: readonly LibraryMessage[]): LibraryItem[]
   return [...byId.values()].toSorted((left, right) => right.at.localeCompare(left.at));
 }
 
-/** The items of one kind (or all) whose title or target holds `query`, ignoring case. */
 export function filterLibrary(
   items: readonly LibraryItem[],
   filter: LibraryFilter,
@@ -191,8 +167,6 @@ export function filterLibrary(
         item.target.toLocaleLowerCase().includes(needle)),
   );
 }
-
-// ── Time groups ──────────────────────────────────────────────────────
 
 export type TimeGroupKey = "week" | "older";
 
@@ -226,8 +200,6 @@ export function groupByTime<Item extends { readonly at: string }>(
   return groups.filter((group) => group.items.length > 0);
 }
 
-// ── Activity ─────────────────────────────────────────────────────────
-
 export type ActivityItem =
   | {
       readonly kind: "task";
@@ -242,9 +214,7 @@ export type ActivityItem =
       readonly title: string;
       readonly at: string;
       readonly delegation: MateDelegation;
-      /** "out": this mate handed it to another; "in": another mate handed it to this one. */
       readonly direction: "out" | "in";
-      /** The other mate's chat. */
       readonly peerThreadId: ThreadId;
     }
   | {
@@ -258,10 +228,6 @@ export type ActivityItem =
 /** Runs that have not started, or were skipped, are not something the mate did. */
 const QUIET_RUN_STATES: ReadonlySet<AutomationRun["status"]> = new Set(["pending", "skipped"]);
 
-/**
- * What the mate did, newest first: its tasks, the hand-offs its chat sent or received (a hand-off
- * between two other chats is left out) and its watches' runs.
- */
 export function mateActivity(input: {
   readonly threadId: ThreadId;
   readonly tasks: readonly HubWorkItem[];

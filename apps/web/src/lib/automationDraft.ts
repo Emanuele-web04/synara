@@ -1,9 +1,3 @@
-// FILE: automationDraft.ts
-// Purpose: Builds editable automation drafts and safety warnings for chat-triggered creation.
-// Layer: Web lib
-// Exports: AutomationCreationDraft plus pure warning/skill helpers.
-// Depends on: automation contracts shared with the native API.
-
 import { t } from "~/i18n";
 import { DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS } from "@synara/contracts";
 import type {

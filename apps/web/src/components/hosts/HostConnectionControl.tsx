@@ -13,14 +13,12 @@ import { Menu, MenuTrigger, MenuItem, MenuSeparator } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
 import { toastManager } from "../ui/toast";
 
-/** The native save dialog; throws a user-facing error where this client has none. */
 function requireNativeSaveFile() {
   const saveFile = ensureNativeApi().dialogs.saveFile;
   if (!saveFile) throw new Error("File export is unavailable in this client.");
   return saveFile;
 }
 
-/** Returns execution to this computer, keeping unsaved editor drafts recoverable. */
 const returnToThisComputer = () => {
   try {
     deactivateHost();

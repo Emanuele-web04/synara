@@ -1,9 +1,5 @@
-// FILE: composerOverlay.ts
-// Purpose: Geometry for the floating composer — the transcript scrolls *under* the
-//   frosted composer, so its measured height becomes the transcript's bottom content inset.
-// Layer: Chat composer layout helper
-// Exports: useComposerOverlayHeight (measure), composerTranscriptBottomInsetPx (derive inset),
-//   composerOverlayScrollFadeVars (transcript edge fade)
+// Geometry for the floating composer — the transcript scrolls *under* the
+// frosted composer, so its measured height becomes the transcript's bottom content inset.
 //
 // The composer is absolutely positioned at `bottom-full` of the in-flow block that
 // carries the trailing gutter (and the git BranchToolbar), so the transcript's scroll
@@ -33,7 +29,6 @@ export function composerTranscriptBottomInsetPx(overlayHeightPx: number): number
   return Math.max(0, Math.round(overlayHeightPx) - COMPOSER_OVERLAY_TUCK_PX);
 }
 
-/** Inverse of composerTranscriptBottomInsetPx: the composer's top edge above the viewport bottom. */
 function composerOverlayHeightFromInsetPx(bottomInsetPx: number): number {
   return Math.max(0, Math.round(bottomInsetPx) + COMPOSER_OVERLAY_TUCK_PX);
 }
@@ -111,7 +106,6 @@ export function composerOverlayScrollFadeVars(
   };
 }
 
-/** Gap between the composer's top edge and floating transcript affordances. */
 const COMPOSER_OVERLAY_AFFORDANCE_GAP_PX = 8;
 
 /**

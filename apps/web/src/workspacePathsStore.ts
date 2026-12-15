@@ -1,8 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: workspacePathsStore.ts
-// Purpose: Cache server-reported filesystem roots needed before the welcome payload arrives.
-// Layer: Server configuration state
-// Exports: useWorkspacePathsStore
 
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";

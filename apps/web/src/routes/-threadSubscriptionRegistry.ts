@@ -1,9 +1,6 @@
-// FILE: -threadSubscriptionRegistry.ts
-// Purpose: Owns EventRouter's per-thread subscription bookkeeping in one map:
-//          lease membership, snapshot/replay cursors, in-flight request flags,
-//          projection-reconcile scheduling, terminal fences and catch-up backoff.
-// Layer: Root route utility
-// Exports: ThreadSubscriptionRegistry, THREAD_SUBSCRIPTION_RESETS and the state types.
+// Owns EventRouter's per-thread subscription bookkeeping in one map:
+// lease membership, snapshot/replay cursors, in-flight request flags,
+// projection-reconcile scheduling, terminal fences and catch-up backoff.
 //
 // Every lifecycle reset (begin, forget, reconnect, dispose) is one row of
 // THREAD_SUBSCRIPTION_RESETS with an explicit decision per field, checked
@@ -14,12 +11,12 @@
 //
 // Semantics carried over from the separate collections this replaces:
 // - A field's empty value (`undefined` / `false`) means "absent". Readers that
-//   distinguish absence from a value (Map.has) compare against `undefined`.
+// distinguish absence from a value (Map.has) compare against `undefined`.
 // - State can exist for threads that are not subscribed (events buffered for
-//   a thread before its lease, a terminal fence armed from a buffered event).
+// a thread before its lease, a terminal fence armed from a buffered event).
 // - subscribedThreadIds() lists leases in the order they were taken, exactly
-//   like the insertion-ordered Set it replaces: taking a lease moves the entry
-//   to the end of the map, and a subscribed entry is never dropped as empty.
+// like the insertion-ordered Set it replaces: taking a lease moves the entry
+// to the end of the map, and a subscribed entry is never dropped as empty.
 // - An entry whose fields are all empty is dropped so the map does not grow.
 
 import type { OrchestrationEvent, ThreadId } from "@synara/contracts";
@@ -35,18 +32,12 @@ export interface ThreadCatchupBackoff {
   replayNoopStreak: number;
   nextReplayAt: number;
   reconcileNoopStreak: number;
-  /** Monotonic count of detail events applied (live or replayed) for this entry. */
   appliedEventSerial: number;
   /** `appliedEventSerial` when the latest replay resolved empty; null until one does. */
   emptyReplayAtEventSerial: number | null;
-  /** Time a full projection snapshot was last applied during this turn. */
   lastProjectionReconciledAt: number | null;
 }
 
-/**
- * A terminal fence armed by a session-set / shell upsert. `sequence` and
- * `armedAt` are always armed and cleared together.
- */
 export interface ThreadTerminalFence {
   /**
    * Sequence of the session-set / shell upsert that armed the fence. Cleared
@@ -58,7 +49,6 @@ export interface ThreadTerminalFence {
 }
 
 export interface ThreadSubscriptionState {
-  /** The thread holds a stream lease. */
   subscribed: boolean;
   /** Applied detail cursor; absent until a snapshot or resume cursor seeds it. */
   snapshotSequence: number | undefined;
@@ -71,7 +61,6 @@ export interface ThreadSubscriptionState {
    */
   resumeSeedSequence: number | undefined;
   snapshotRequestInFlight: boolean;
-  /** A snapshot refresh was requested while one was in flight; re-run it after. */
   snapshotRefreshPending: boolean;
   /**
    * Retention evicted the thread's detail while its lease stayed. The stream
@@ -80,9 +69,7 @@ export interface ThreadSubscriptionState {
   evictedLease: boolean;
   snapshotNotFoundRetryAttempted: boolean;
   replayRequestInFlight: boolean;
-  /** Subscription generation of the projection reconcile in flight. */
   projectionReconcileInFlight: number | undefined;
-  /** Subscription generation of a reconcile queued behind the one in flight. */
   projectionReconcilePending: number | undefined;
   terminalFence: ThreadTerminalFence | undefined;
   subscriptionGeneration: number | undefined;
@@ -119,7 +106,6 @@ const EMPTY_STATE: Readonly<ThreadSubscriptionState> = {
 
 const FIELDS = Object.keys(EMPTY_STATE) as readonly ThreadSubscriptionField[];
 
-/** `clear` empties the field, `keep` leaves it, `init` sets it from the begin input. */
 export type ThreadSubscriptionResetDecision = "clear" | "keep";
 export type ThreadSubscriptionBeginDecision = ThreadSubscriptionResetDecision | "init";
 
@@ -229,7 +215,6 @@ export interface ThreadSubscriptionBeginInput {
   readonly nextProjectionReconcileAt: number;
 }
 
-// Exactly the fields the begin row marks `init`: adding or removing one is a compile error.
 function beginInitValues(input: ThreadSubscriptionBeginInput): {
   [F in BeginInitField]: ThreadSubscriptionState[F];
 } {
@@ -265,7 +250,6 @@ function isEmptyState(state: ThreadSubscriptionState): boolean {
 export class ThreadSubscriptionRegistry {
   private readonly states = new Map<ThreadId, ThreadSubscriptionState>();
 
-  /** Number of threads with any state; empty entries are dropped. */
   get size(): number {
     return this.states.size;
   }
@@ -292,7 +276,6 @@ export class ThreadSubscriptionRegistry {
     this.dropIfEmpty(threadId, state);
   }
 
-  /** Clears a flag and reports whether it was set (Set.delete semantics). */
   take(threadId: ThreadId, field: FlagField): boolean {
     const wasSet = this.get(threadId, field);
     if (wasSet) this.clear(threadId, field);
@@ -303,7 +286,6 @@ export class ThreadSubscriptionRegistry {
     return this.get(threadId, "subscribed");
   }
 
-  /** Leased threads in the order their leases were taken. */
   subscribedThreadIds(): ThreadId[] {
     const threadIds: ThreadId[] = [];
     for (const [threadId, state] of this.states) {
@@ -312,7 +294,6 @@ export class ThreadSubscriptionRegistry {
     return threadIds;
   }
 
-  /** A point-in-time set of the leased threads. */
   leasedThreadIds(): ReadonlySet<ThreadId> {
     return new Set(this.subscribedThreadIds());
   }
@@ -365,7 +346,6 @@ export class ThreadSubscriptionRegistry {
     this.dropIfEmpty(threadId, state);
   }
 
-  /** Resets every thread for a reconnect and returns the dropped leases in lease order. */
   resetForReconnect(): ThreadId[] {
     const previousThreadIds = this.subscribedThreadIds();
     this.resetAll(THREAD_SUBSCRIPTION_RESETS.reconnect);

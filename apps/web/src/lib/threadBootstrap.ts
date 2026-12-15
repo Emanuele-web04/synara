@@ -1,8 +1,3 @@
-// FILE: threadBootstrap.ts
-// Purpose: Pure helpers for draft reuse and terminal-thread promotion payloads.
-// Layer: Web bootstrap/domain helpers
-// Exports: draft patching, reuse checks, and terminal creation state resolution.
-
 import {
   DEFAULT_RUNTIME_MODE,
   type ModelSelection,
@@ -132,7 +127,6 @@ export interface TerminalThreadCreationState {
   workingDirectory: string | null;
 }
 
-// Normalize the currently active server thread into a stable snapshot for pure helpers.
 export function createActiveThreadSnapshot(
   activeThread:
     | {
@@ -160,7 +154,6 @@ export function createActiveThreadSnapshot(
   };
 }
 
-// Normalize the currently active draft thread into a stable snapshot for pure helpers.
 export function createActiveDraftThreadSnapshot(
   activeDraftThread: DraftThreadState | null | undefined,
   projectId: ProjectId,
@@ -215,7 +208,6 @@ export function resolveThreadBootstrapPlan(input: {
   return { kind: "fresh" };
 }
 
-// Build the initial draft-thread metadata for a brand new thread bootstrap.
 export function createFreshDraftThreadSeed(input: {
   createdAt: string;
   entryPoint: ThreadPrimarySurface;
@@ -298,7 +290,6 @@ export function shouldReuseActiveDraftThread(input: {
   );
 }
 
-// Resolve the durable thread payload for terminal-first promotion from the most specific state.
 export function resolveTerminalThreadCreationState(
   input: ResolveTerminalThreadCreationStateInput,
 ): TerminalThreadCreationState {

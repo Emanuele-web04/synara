@@ -16,7 +16,6 @@ import {
   AlertDialogTitle,
 } from "~/components/ui/alert-dialog";
 
-/** The Delete account row of Settings › Profile › Synara account, with its confirmation. */
 export function DeleteAccountControl() {
   const { t } = useTranslation();
   const account = useAccount();

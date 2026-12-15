@@ -131,7 +131,6 @@ export function invalidateProjectFileQueriesForCwds(
   );
 }
 
-/** Mid-turn file-change refresh for workspaces running agents just touched; see activityRefreshThrottle. */
 export const invalidateProjectFileQueriesForCwdsAfterActivity = createActivityRefreshThrottle(
   (queryClient, cwd) => {
     void invalidateProjectFileQueriesForCwds(queryClient, [cwd]);

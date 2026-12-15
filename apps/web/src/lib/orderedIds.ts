@@ -1,8 +1,3 @@
-// FILE: orderedIds.ts
-// Purpose: Normalizes persisted id lists (user-ordered or hidden items) against a known set.
-// Layer: Web settings utility
-// Exports: normalizeKnownIds, normalizeIdOrder
-
 /** Known ids from a persisted list, in their saved order, without duplicates. */
 export function normalizeKnownIds<Id extends string>(
   ids: ReadonlyArray<string>,

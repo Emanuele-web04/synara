@@ -1,12 +1,3 @@
-// FILE: inlineVisualBlocks.logic.ts
-// Purpose: Pure helpers for the native inline visual blocks: spec decoding, number formatting,
-//          chart axis ticks and labels, bar scales, table sorting, and reader state that
-//          survives a row remount.
-// Layer: Chat transcript row logic
-// Exports: decodeInlineVisualSpec, formatVisualNumber, niceAxisTicks, barDomains, barSpan,
-//          percentChange, isImprovement, axisLabelIndexes, sortTableRows,
-//          inlineVisualToMarkdown, useInlineVisualState
-
 import { InlineVisualSpec, type InlineVisualBlock } from "@synara/contracts";
 import { Schema } from "effect";
 import { useCallback, useState, useSyncExternalStore } from "react";
@@ -86,13 +77,11 @@ export function niceAxisTicks(min: number, max: number, targetCount = 4): number
   return ticks;
 }
 
-/** The value range one bar is drawn against; always includes zero. */
 export interface BarDomain {
   readonly min: number;
   readonly max: number;
 }
 
-/** Rows spanning this many times each other's size read as slivers on a shared axis. */
 const ROW_SCALE_SPREAD = 10;
 
 /**
@@ -126,7 +115,6 @@ export function percentChange(baseline: number, value: number): number | null {
   return baseline === 0 ? null : ((value - baseline) / Math.abs(baseline)) * 100;
 }
 
-/** Whether a change is an improvement, by the direction the agent called better. */
 export function isImprovement(
   change: number | null,
   better: "lower" | "higher" | undefined,
@@ -135,7 +123,6 @@ export function isImprovement(
   return better === "lower" ? change < 0 : change > 0;
 }
 
-/** Where a bar starts and how long it is, in percent of its track, and where zero sits. */
 export function barSpan(
   value: number,
   domain: BarDomain,
@@ -173,7 +160,6 @@ export function axisLabelIndexes(count: number, plotWidth: number, minGap: numbe
 export type TableCell = string | number | null;
 export type TableSort = { readonly column: number; readonly direction: "asc" | "desc" } | null;
 
-/** Numbers sort numerically, text by locale, and empty cells always last. */
 export function sortTableRows(
   rows: ReadonlyArray<ReadonlyArray<TableCell>>,
   sort: TableSort,

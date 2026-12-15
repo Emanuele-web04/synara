@@ -1,9 +1,3 @@
-// FILE: KanbanTaskProjectPicker.tsx
-// Purpose: Header project picker for the kanban new-task dialog. Trigger chrome
-//          only — the menu itself is the shared ProjectMenuPicker.
-// Layer: Kanban UI component
-// Exports: KanbanTaskProjectPicker
-
 import type { ProjectId } from "@synara/contracts";
 
 import { ProjectMenuPicker } from "~/components/ProjectMenuPicker";

@@ -1,9 +1,3 @@
-// FILE: DevicePanel.logic.ts
-// Purpose: Pure decision logic for the iOS Simulator dock pane (video gating, input mapping, picker/availability views).
-// Layer: Component logic helper
-// Exports: frame-gate state machine, canvas/device coordinate mapping, hardware-button and key translation, picker + availability view models
-// Depends on: device contracts and the shared frame envelope header only — no DOM, no React.
-
 import type {
   DeviceAvailability,
   DeviceCapabilityId,
@@ -32,22 +26,16 @@ import { DEVICE_CAPABILITY_LABELS } from "@synara/contracts";
 
 export type DeviceFrameGatePhase =
   /** No codec config seen yet: nothing can be decoded. */
-  | "awaiting-config"
-  /** Configured, but no keyframe has been admitted since the last configure or gap. */
-  | "awaiting-keyframe"
-  /** Decoding normally. */
-  | "streaming";
+  "awaiting-config" | "awaiting-keyframe" | "streaming";
 
 export interface DeviceFrameGateState {
   readonly phase: DeviceFrameGatePhase;
   /** Sequence of the last admitted frame; null before the first admission. */
   readonly lastSequence: number | null;
-  /** Frames dropped since the gate last reached "streaming". Diagnostics only. */
   readonly droppedSinceResync: number;
 }
 
 export type DeviceFrameGateAction =
-  /** Hand the payload to `VideoDecoder.configure` (or `decode` for media frames). */
   | { readonly kind: "configure" }
   | { readonly kind: "decode"; readonly keyframe: boolean }
   /** Frame cannot be decoded in the current phase. */
@@ -177,8 +165,6 @@ export function stepDeviceFrameGate(
   };
 }
 
-// ── Coordinate mapping ───────────────────────────────────────────────
-
 export interface DeviceCanvasGeometry {
   /** Decoded frame size in pixels. */
   readonly frameWidth: number;
@@ -264,8 +250,6 @@ function clampToRange(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-// ── Tap vs swipe ─────────────────────────────────────────────────────
-
 /**
  * Below this movement a drag is a tap: trackpads and touchscreens jitter a few
  * pixels during a press, and sending a 3px swipe instead of a tap makes buttons
@@ -310,8 +294,6 @@ export function resolveDevicePointerGesture(input: {
     durationMs: Math.max(16, Math.round(input.durationMs)),
   };
 }
-
-// ── Hardware buttons and keyboard ────────────────────────────────────
 
 export interface DeviceShortcutEventLike {
   readonly key: string;
@@ -406,12 +388,9 @@ export function deviceHidUsageForKey(key: string): number | null {
   return HID_USAGE_BY_KEY[key] ?? null;
 }
 
-// ── Device picker ────────────────────────────────────────────────────
-
 export type DevicePickerAction =
   /** Already booted: attaching is all that is needed. */
   | { readonly kind: "attach" }
-  /** Shut down: boot first, then attach when the boot resolves. */
   | { readonly kind: "boot-then-attach" }
   /** Mid-transition: selecting would race the state machine. */
   | { readonly kind: "wait" };
@@ -420,7 +399,6 @@ export interface DevicePickerEntry {
   readonly device: DeviceDescriptor;
   readonly attached: boolean;
   readonly action: DevicePickerAction;
-  /** Secondary line, e.g. `iOS 18.2 · Booted`. */
   readonly detail: string;
 }
 
@@ -471,8 +449,6 @@ export function buildDevicePickerEntries(input: {
       detail: `${device.runtime} · ${deviceRuntimeStateLabel(device.state)}`,
     }));
 }
-
-// ── Availability ─────────────────────────────────────────────────────
 
 export type DeviceAvailabilityView =
   | { readonly kind: "ready" }
@@ -638,8 +614,6 @@ export function resolveDevicePointSize(input: {
   };
 }
 
-// ── Screen recording ─────────────────────────────────────────────────
-
 /**
  * The pane's view of a recording.
  *
@@ -662,7 +636,6 @@ export type DeviceRecordingEvent =
   | { readonly kind: "stop-requested" }
   | { readonly kind: "stopped" }
   | { readonly kind: "failed" }
-  /** The device went away (detached, shut down, or the stream ended). */
   | { readonly kind: "device-lost" };
 
 export function createDeviceRecordingState(): DeviceRecordingState {
@@ -748,8 +721,6 @@ export function deviceSetupCheckingLabel(steps: readonly DeviceSetupStep[]): str
   if (!next) return null;
   return next.id === "install-xcode" ? "Checking for Xcode…" : "Checking your setup…";
 }
-
-// ── Thread state helpers ─────────────────────────────────────────────
 
 function attachedDeviceFromThreadState(
   state: ThreadDeviceState | undefined,

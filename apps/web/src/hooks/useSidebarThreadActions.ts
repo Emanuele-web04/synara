@@ -1,8 +1,3 @@
-// FILE: useSidebarThreadActions.ts
-// Purpose: Owns Sidebar thread pinning, Done/undo, snooze, archive/undo, deletion, and project-batch actions.
-// Layer: Web Sidebar controller hook
-// Exports: useSidebarThreadActions
-
 import { type ProjectId, ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -539,7 +534,6 @@ export function useSidebarThreadActions(input: {
         });
         if (routeVersionAtDispatch === null) return;
         if (filterThreadsToActiveSpace && !(await reconcilePendingProjectSpaceMoves())) return;
-        // A split opening or an away-and-back visit is newer navigation too.
         const currentNavigation = closeNavigationInputRef.current;
         if (
           routeVersionAtDispatch === null ||
@@ -921,8 +915,6 @@ export function useSidebarThreadActions(input: {
         for (const id of [...childThreadIds, threadId]) {
           acceptedArchiveSequenceByThreadIdRef.current.set(id, archiveSequence);
         }
-        // Undo owns its visible lifetime. Other archive entry points get the
-        // same grace period, allowing provider and terminal cleanup to settle.
         if (appSettings.archiveDeletesOrphanedWorktree && !options?.waitForUndo) {
           globalThis.setTimeout(
             () => releaseArchivedWorktree(threadId, archiveSequence),

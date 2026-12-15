@@ -1,10 +1,3 @@
-// FILE: rpcTransportFailure.ts
-// Purpose: Classifies Effect RPC protocol failures that cross the transport boundary,
-//          tracks pre-flight send rejections, and renders the user-facing message.
-// Layer: Web transport helpers
-// Exports: classifyRpcTransportFailure, markRequestNotSent, formatTransportFailureMessage,
-//          describeTransportFailureForDiagnostics, nextTransportFailureRef
-
 import { Schema } from "effect";
 import { RpcClientError } from "effect/unstable/rpc";
 

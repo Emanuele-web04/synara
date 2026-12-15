@@ -1,10 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: confirmedCustomBinaryPathStore.ts
-// Purpose: Persist which custom provider binary paths a successful session has
-//   already confirmed, so the "uses a custom local binary path" warning does not
-//   reappear on every app restart for a path that is already known to work.
-// Layer: Web UI state utilities
-// Exports: load/save helpers for the confirmed-path record.
 
 import { ProviderInstanceId } from "@synara/contracts";
 import { Schema } from "effect";

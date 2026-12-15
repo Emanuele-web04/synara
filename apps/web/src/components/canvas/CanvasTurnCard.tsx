@@ -27,7 +27,6 @@ import { canvasQueryKey, canvasTurnActivityQueryKey, runCanvasWrite } from "./ca
 /** Restore names the frames it puts back while the list stays readable. */
 const MAX_NAMED_FRAMES = 3;
 
-/** One conjunction list formatter per locale, built on first use and reused across renders. */
 const conjunctionListFormats = new Map<string, Intl.ListFormat>();
 function conjunctionListFormat(locale: string): Intl.ListFormat {
   let format = conjunctionListFormats.get(locale);

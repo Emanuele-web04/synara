@@ -1,10 +1,3 @@
-// FILE: automationFailurePolicy.ts
-// Purpose: Single vocabulary for the "stop after N consecutive failures" policy.
-// Layer: Web lib (pure helpers)
-// Exports: preset options plus converters between the form's preset string and the
-// contract's `stopAfterConsecutiveFailures` field. Used by the creation dialog and the
-// detail page's "On failure" row so both surfaces read identically.
-
 import { t } from "~/i18n";
 import { DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES } from "@synara/contracts";
 
@@ -38,7 +31,6 @@ export function automationFailurePolicyValue(
     : String(stopAfterConsecutiveFailures);
 }
 
-/** Contract field for a UI value; unparseable input falls back to the default threshold. */
 export function stopAfterConsecutiveFailuresFromPolicyValue(
   value: AutomationFailurePolicyValue,
 ): number | null {

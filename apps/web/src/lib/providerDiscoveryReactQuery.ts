@@ -68,7 +68,6 @@ interface ProviderModelDiscoveryTask {
 }
 
 const providerModelDiscoveryQueue: ProviderModelDiscoveryTask[] = [];
-// Each selected pane owns a separate lease, released on selection change or unmount.
 const foregroundModelDiscoveryOwners = new Set<readonly unknown[]>();
 let providerModelDiscoveryRunning = false;
 let providerModelDiscoveryPriorityOrder = 0;

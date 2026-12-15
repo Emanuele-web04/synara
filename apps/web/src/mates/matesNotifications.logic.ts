@@ -1,17 +1,12 @@
-// FILE: matesNotifications.logic.ts
-// Purpose: How mate chats ride Synara's thread notifications (SynMate, Beta): a mate's chat and its
-//          tasks' threads notify as the mate and open on the Mates page; a task's own finish never
-//          notifies (its mate speaks for it); a mate's finished turn that handed work out or
-//          started a task stays quiet until that work settles, so the hand-off stays quiet and its
-//          report or recap notifies; a mate that starts waiting on the user notifies once, named
-//          by what it waits for (a Start, an approval, a question, a task). The mate's status is
-//          the signal for that: its chat's requests are not loaded unless its chat is open. A
-//          message no turn wrote (Synara's recap after the mate stayed silent) notifies through
-//          the mate's `lastSpokeAt` moving past its chat's last turn.
-// Layer: Web domain logic (no React, no I/O)
-// Exports: matesPageSearch, matesPageForThread, mateForTaskThread, isMateOnScreen,
-//          turnStartedOpenWork, mateCompletionNotice, MateCompletionNotice, matesNewlyWaiting,
-//          matesSpokeWithoutTurn, mateWaitReason, MateWaitReason
+// How mate chats ride Synara's thread notifications (SynMate, Beta): a mate's chat and its
+// tasks' threads notify as the mate and open on the Mates page; a task's own finish never
+// notifies (its mate speaks for it); a mate's finished turn that handed work out or
+// started a task stays quiet until that work settles, so the hand-off stays quiet and its
+// report or recap notifies; a mate that starts waiting on the user notifies once, named
+// by what it waits for (a Start, an approval, a question, a task). The mate's status is
+// the signal for that: its chat's requests are not loaded unless its chat is open. A
+// message no turn wrote (Synara's recap after the mate stayed silent) notifies through
+// the mate's `lastSpokeAt` moving past its chat's last turn.
 
 import type { Mate, OrchestrationLatestTurn, ThreadId, TurnId } from "@synara/contracts";
 
@@ -42,7 +37,6 @@ export function matesPageForThread(
   return owner ? { ...matesPageSearch(owner), task: threadId } : null;
 }
 
-/** The mate whose task runs in `threadId`, or null when it is no mate's task thread. */
 export function mateForTaskThread(data: MatesData, threadId: string): Mate | null {
   return mateById(data, taskEntryForThread(data, threadId)?.mateId);
 }
@@ -156,7 +150,6 @@ export type MateWaitReason =
   | { readonly kind: "task"; readonly title: string; readonly threadId: ThreadId | null }
   | { readonly kind: "unknown" };
 
-/** What a waiting mate waits for, from the hand-offs, its chat's shell and its tasks. */
 export function mateWaitReason(
   data: MatesData,
   mate: Pick<Mate, "id">,

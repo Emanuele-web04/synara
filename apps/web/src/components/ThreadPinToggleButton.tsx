@@ -1,10 +1,7 @@
-// FILE: ThreadPinToggleButton.tsx
-// Purpose: Shared pin/unpin icon button reused by sidebar thread rows.
-// Layer: Sidebar UI primitive
-// Exports: ThreadPinToggleButton
+// Shared pin/unpin icon button reused by sidebar thread rows.
 // Note: Uses IconButton (ghost) for row-hover background/text transitions.
-//       SidebarIconButton is for section-header chrome; its flat `bg-transparent`
-//       override suppresses the pin hover affordance.
+// SidebarIconButton is for section-header chrome; its flat `bg-transparent`
+// override suppresses the pin hover affordance.
 
 import type React from "react";
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";

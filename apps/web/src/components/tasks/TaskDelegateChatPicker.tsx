@@ -1,9 +1,3 @@
-// FILE: TaskDelegateChatPicker.tsx
-// Purpose: The delegate form's "Chat" control: start a new chat or hand the to-do to a
-//          recent one.
-// Layer: Tasks UI component
-// Exports: TaskDelegateChatPicker
-
 import type { ThreadId } from "@synara/contracts";
 
 import { ProviderIcon } from "~/components/ProviderIcon";

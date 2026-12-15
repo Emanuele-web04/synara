@@ -44,7 +44,6 @@ export interface ModelSelectionBuildMetadata {
 export interface ProviderModelOption {
   slug: string;
   name: string;
-  /** Discovered provider aliases that resolve to this model (see SelectableModelOption). */
   aliases?: ReadonlyArray<string>;
   description?: string;
   upstreamProviderId?: string;
@@ -79,10 +78,6 @@ function normalizeCatalogModelName(name: string): string {
   return normalizeModelDisplayName(name);
 }
 
-/**
- * Returns the provider provenance shown when a model is detached from its
- * normal upstream-provider group (for example, inside Favourites).
- */
 export function providerModelOptionProvenanceLabel(input: {
   provider: ProviderKind;
   option: ProviderModelOption;
@@ -212,8 +207,6 @@ export function mergeDynamicModelOptions(input: {
   );
   const dynamicNormalizedSlugs = new Set<string>();
   const normalizedDynamicOptions: ProviderModelOption[] = [];
-  // Claude aliases (`fable`) that discovery resolved to another id: a thread or
-  // draft that stored the alias resolves through them to the model that runs.
   const claudeAliasesBySlug = new Map<string, string[]>();
 
   for (const dynamicModel of input.dynamicModels) {
@@ -411,7 +404,6 @@ export function groupProviderModelOptionsWithFavorites(input: {
   ];
 }
 
-/** Long grouped model lists collapse provider sections to keep submenus scannable. */
 export const COLLAPSIBLE_MODEL_GROUP_THRESHOLD = 3;
 
 export function shouldUseCollapsibleModelGroups(groupCount: number, isSearching: boolean): boolean {
@@ -440,7 +432,6 @@ export function buildNextProviderOptions(
 ): ProviderOptions {
   if (provider === "codex") {
     const next = { ...(modelOptions as CodexModelOptions | undefined), ...patch };
-    // Every existing Fast control selects a speed explicitly, including Standard.
     if ("fastMode" in patch) {
       const { serviceTier: _serviceTier, ...standardOrFast } = next;
       return standardOrFast;

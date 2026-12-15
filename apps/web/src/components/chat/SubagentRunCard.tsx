@@ -1,15 +1,3 @@
-// FILE: SubagentRunCard.tsx
-// Purpose: The transcript row a turn's subagents fold into, at the point the
-// parent launched them. It reads like a tool row: the subagents' avatars and
-// "Created 2 subagents · 1 running · 12s" (Stop all while live), with one
-// unboxed line per subagent underneath: avatar, name, state and duration, and
-// the provider glyph with the model and effort at the end. The current command
-// or one-line result stays in the row's tooltip; per-row Stop shows on hover.
-// Nested subagents sit collapsed under the row that launched them. The row
-// starts collapsed and expands on click.
-// Layer: Chat transcript UI
-// Exports: SubagentRunCard, SubagentIdentityLine
-
 import { ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -47,7 +35,6 @@ const EMPTY_TASK_ENDS: SubagentRunContextValue["taskEndByToolUseId"] = new Map()
 // Avatars in the header before the rest collapse into "+N".
 const HEADER_AVATAR_LIMIT = 3;
 
-/** Name of one subagent; its role rides in the tooltip with the full label. */
 export function SubagentIdentityLine({ item }: { item: ComposerSubagentStripItem }) {
   const { t } = useTranslation();
 
@@ -91,7 +78,6 @@ function rowDetailTooltip(
   }
 }
 
-/** The provider glyph, model, and effort at the end of a row. */
 function SubagentModelLabel({ row }: { row: SubagentRunRow }) {
   const { t } = useTranslation();
   const { model } = row;
@@ -147,8 +133,6 @@ function SubagentRunRowView({
   return (
     <div data-testid="subagent-run-row" data-phase={row.phase} data-depth={depth}>
       <div className="group/subagent-row relative flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-0.5 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] focus-within:bg-[var(--color-background-button-secondary-hover)] [&>button:not(:first-child)]:relative [&>button:not(:first-child)]:z-[1]">
-        {/* The open button stretches over the whole row (chevron included);
-            the row's own controls sit above it. */}
         <button
           type="button"
           className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:ring-1 focus-visible:after:ring-ring/60 disabled:cursor-default"
@@ -165,7 +149,6 @@ function SubagentRunRowView({
             />
             <SubagentIdentityLine item={row.item} />
             <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
-              {/* The avatar leads the row; a live word shimmers like the header count. */}
               <span className={cn("shrink-0", wordToneClassName, live && "shimmer")}>
                 {description.word}
               </span>
@@ -195,7 +178,6 @@ function SubagentRunRowView({
           </Button>
         ) : null}
         {live && openThread ? (
-          // Message reveals on hover or keyboard focus; it stays in the tab order.
           <Button
             type="button"
             variant="ghost"
@@ -221,7 +203,6 @@ function SubagentRunRowView({
           </Button>
         ) : null}
         {live && onStop ? (
-          // Stop is visible on touch and reveals on hover or keyboard focus.
           <Button
             type="button"
             variant="ghost"
@@ -442,7 +423,6 @@ export function SubagentRunCard({
         ) : null}
       </div>
       <DisclosureRegion open={expanded}>
-        {/* Rows hang unboxed under the header, their avatars in its avatar column. */}
         <div className="-mx-1.5 pt-0.5 pb-0.5">
           {card.rows.map((row) => (
             <SubagentRunRowView

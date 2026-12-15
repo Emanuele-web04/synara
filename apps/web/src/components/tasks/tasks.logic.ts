@@ -1,11 +1,3 @@
-// FILE: tasks.logic.ts
-// Purpose: Pure derivation for the Tasks view — a to-do's status from its linked agent
-//          chat, grouping and ordering, due-date labels, and the React Query cache
-//          reducer for the live to-do event stream, and the text a delegation sends.
-// Layer: UI logic (no React, no stores) so the task math stays unit-testable.
-// Exports: deriveTaskStatus, buildTaskSections, applyTodoEvent, due-date helpers,
-//          priority metadata.
-
 import {
   TodoId,
   type Todo,
@@ -22,8 +14,6 @@ import { canSessionAnswerPendingRequests, deriveActiveWorkStartedAt } from "../.
 import type { SidebarThreadSummary } from "../../types";
 import { isThreadActivelyWorking } from "../Sidebar.logic";
 
-// ── Status ───────────────────────────────────────────────────────────
-
 export type TaskStatusKind =
   | "todo"
   | "starting"
@@ -35,14 +25,11 @@ export type TaskStatusKind =
 
 export interface TaskStatus {
   kind: TaskStatusKind;
-  /** Short state name shown in the status chip. */
   label: string;
-  /** Semantic presentation only; source status text remains stable for comparisons. */
   labelKey?: string;
   detailKey?: string;
   /** What the agent is doing or waiting on, when it says more than the label. */
   detail: string | null;
-  /** ISO start of the running turn, for a live "4m" elapsed readout. */
   workStartedAt: string | null;
   /** True when the to-do points at a chat that no longer exists (deleted or not synced). */
   chatMissing: boolean;
@@ -224,7 +211,6 @@ export function taskStatusPresentation(
   };
 }
 
-/** What the agent is doing, for the row's agent line ("Working · 4m", "Finished 2m ago"). */
 export function formatAgentActivity(
   status: TaskStatus,
   thread: Pick<SidebarThreadSummary, "latestTurn"> | null,
@@ -248,13 +234,11 @@ export function formatAgentActivity(
   return taskStatusPresentation(status, translate).detail;
 }
 
-/** How a row's one quiet status word reads: muted, or tinted when it wants the user. */
 export type TaskMetaTone = "muted" | "strong" | "attention" | "review" | "failure";
 
 export interface TaskMeta {
   text: string;
   tone: TaskMetaTone;
-  /** Agent work in progress: the row shimmers it. */
   live: boolean;
 }
 
@@ -322,7 +306,6 @@ export function folderLabel(path: string): string {
   return trimmed.split(/[\\/]/).at(-1) || trimmed;
 }
 
-/** Where the delegated agent works: its folder when it has one, else the project name. */
 export function describeAgentLocation(
   thread: Pick<SidebarThreadSummary, "workingDirectory" | "projectId">,
   projectNameById: ReadonlyMap<string, string>,
@@ -331,8 +314,6 @@ export function describeAgentLocation(
     ? folderLabel(thread.workingDirectory)
     : (projectNameById.get(thread.projectId) ?? null);
 }
-
-// ── Priority ─────────────────────────────────────────────────────────
 
 export const TODO_PRIORITY_OPTIONS: ReadonlyArray<{ value: TodoPriority; labelKey: string }> = [
   { value: "urgent", labelKey: "common:task_priority_urgent" },
@@ -354,8 +335,6 @@ export function todoPriorityLabel(priority: TodoPriority, translate: typeof t = 
   const key = TODO_PRIORITY_OPTIONS.find((option) => option.value === priority)?.labelKey;
   return key ? translate(key) : "";
 }
-
-// ── Grouping ─────────────────────────────────────────────────────────
 
 export type TaskSectionKey = "needs" | "running" | "todo";
 
@@ -449,8 +428,6 @@ export function newTodoId(): TodoId {
   return TodoId.makeUnsafe(`todo:${crypto.randomUUID()}`);
 }
 
-// ── Due dates ────────────────────────────────────────────────────────
-
 export function toLocalDueDate(date: Date): TodoDueDate {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -480,7 +457,6 @@ export const DUE_PRESET_OPTIONS: ReadonlyArray<{ value: DuePreset; labelKey: str
 export function resolveDuePreset(preset: DuePreset, now: Date): TodoDueDate {
   if (preset === "today") return toLocalDueDate(now);
   if (preset === "tomorrow") return toLocalDueDate(addDays(now, 1));
-  // Next Monday, or a week out when today is already Monday.
   const daysUntilMonday = (8 - now.getDay()) % 7 || 7;
   return toLocalDueDate(addDays(now, daysUntilMonday));
 }
@@ -517,8 +493,6 @@ export function formatDueLabel(
     isToday: false,
   };
 }
-
-// ── Cache ────────────────────────────────────────────────────────────
 
 export const todoQueryKey = ["todos"] as const;
 export const EMPTY_TODO_LIST: TodoListResult = { todos: [] };
@@ -576,7 +550,6 @@ export function applyTodoEvent(
           ...event.todos.flatMap((todo) => {
             if (deletedTodosById.has(todo.id)) return [];
             const previous = previousById.get(todo.id);
-            // Snapshots are reconciliation data: a newer live copy keeps winning.
             return [
               previous && !isSameOrNewer(todo.updatedAt, previous.updatedAt) ? previous : todo,
             ];
@@ -612,7 +585,6 @@ function savedTextFields(title: string | undefined, notes: string | undefined) {
   return { ...(title === undefined ? {} : { title }), ...(notes === undefined ? {} : { notes }) };
 }
 
-/** Records a saved title or note, starting over when the edit is for another to-do. */
 export function recordSavedTaskText(
   saved: SavedTaskText | null,
   input: TodoUpdateInput,
@@ -637,7 +609,6 @@ export function pruneSavedTaskText(
   return { id: saved.id, ...savedTextFields(title, notes) };
 }
 
-/** The to-do as last saved from the card. */
 export function withSavedTaskText(todo: Todo, saved: SavedTaskText | null): Todo {
   if (!saved || saved.id !== todo.id) return todo;
   return { ...todo, ...savedTextFields(saved.title, saved.notes) };
@@ -651,7 +622,6 @@ export function unlinkChatInput(todo: Pick<Todo, "id" | "threadId">): TodoUpdate
   return { id: todo.id, threadId: null, expectedThreadId: todo.threadId };
 }
 
-/** Prompt handed to the agent when a to-do is delegated. */
 export function buildDelegationPrompt(todo: Pick<Todo, "title" | "notes">): string {
   const notes = todo.notes.trim();
   return notes.length > 0 ? `${todo.title}\n\n${notes}` : todo.title;

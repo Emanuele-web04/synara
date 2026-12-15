@@ -705,7 +705,6 @@ export function useChatTurnFollowUps({
       })
       .then((snapshot) => {
         syncServerShellSnapshot(snapshot);
-        // Signal that the plan sidebar should open on the new thread.
         planSidebarOpenOnNextThreadRef.current = true;
         return navigate({
           to: "/$threadId",

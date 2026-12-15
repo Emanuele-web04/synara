@@ -1,13 +1,11 @@
-// FILE: messageTextSegments.ts
-// Purpose: Keep a message's streamed text segments consistent with its text after
-//          live deltas land on top of a snapshot.
-// Layer: Web store helper (pure)
+// Keep a message's streamed text segments consistent with its text after
+// live deltas land on top of a snapshot.
 // Why: Segments only arrive with thread snapshots, while later deltas extend the
-//      message text. The timeline renders a settled multi-segment message from
-//      its segments alone, so stale segments would hide the tail of the reply.
-//      These rules mirror the server's message_text_segments projection
-//      (`apps/server/src/persistence/messageTextChunks.ts`, completion handling in
-//      `ProjectionPipeline.ts`).
+// message text. The timeline renders a settled multi-segment message from
+// its segments alone, so stale segments would hide the tail of the reply.
+// These rules mirror the server's message_text_segments projection
+// (`apps/server/src/persistence/messageTextChunks.ts`, completion handling in
+// `ProjectionPipeline.ts`).
 
 import type { OrchestrationMessageTextSegment } from "./types";
 
@@ -61,7 +59,6 @@ export function advanceMessageTextSegments(
       endedAt: input.updatedAt,
       text: input.deltaText,
     };
-    // A repeated boundary restarts that segment's displayed text.
     const restartedIndex = previous.findIndex(
       (segment) => segment.sequence === input.segmentSequence,
     );

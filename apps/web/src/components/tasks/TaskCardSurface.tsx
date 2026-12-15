@@ -1,10 +1,3 @@
-// FILE: TaskCardSurface.tsx
-// Purpose: What every surface that lists to-dos shares: which one is selected, adding and
-//          deleting with that selection kept right, and the scrolling area whose card floats
-//          at its top right (the content makes room for it on a wide window; Escape closes it).
-// Layer: Tasks UI component
-// Exports: useTaskSelection, TaskCardSurface, TaskSelection
-
 import type { TodoDueDate, TodoId } from "@synara/contracts";
 import { useState, type ReactNode } from "react";
 
@@ -21,7 +14,6 @@ export function useTaskSelection(
   { createTodo, deleteTodo }: Pick<TodoMutations, "createTodo" | "deleteTodo">,
 ) {
   const [selectedTodoId, setSelectedTodoId] = useState<TodoId | null>(null);
-  // A to-do added with Tab opens with the cursor in its note, for details to hand off.
   const [notesFocusTodoId, setNotesFocusTodoId] = useState<TodoId | null>(null);
   const select = (id: TodoId | null, options?: { focusNotes: boolean }) => {
     setSelectedTodoId(id);
@@ -39,7 +31,6 @@ export function useTaskSelection(
     selectedRow,
     autoFocusNotes: selectedRow !== null && notesFocusTodoId === selectedRow.todo.id,
     select,
-    /** The quick-add line's handler; `open` (Tab) opens the new to-do's card right away. */
     addTask: (
       title: string,
       { open, onError }: { open: boolean; onError: () => void },
@@ -94,7 +85,6 @@ export function TaskCardSurface({
         selection.select(null);
       }}
     >
-      {/* With the card open on a wide window, the content re-centres in the space left of it. */}
       <div
         className={cn(
           "h-full overflow-y-auto transition-[padding] duration-200",

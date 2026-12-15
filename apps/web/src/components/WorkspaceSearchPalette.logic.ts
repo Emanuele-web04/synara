@@ -1,7 +1,3 @@
-// Purpose: Detect and resolve exact filesystem-path queries in the Cmd+P
-//          palette without duplicating the dock file-opening rules.
-// Layer: Web UI logic (pure helpers; no React)
-
 import type { ProjectEntry } from "@synara/contracts";
 import { isLocalAbsolutePath } from "@synara/shared/path";
 
@@ -19,7 +15,6 @@ function stripFilePositionSuffix(path: string): string {
   return path.replace(FILE_POSITION_SUFFIX_PATTERN, "");
 }
 
-/** True when a query is an absolute path or a `~/` / `~\\` home-relative path. */
 export function isWorkspaceSearchFilesystemPathQuery(query: string): boolean {
   const trimmed = query.trim();
   if (trimmed.length === 0) {
@@ -61,8 +56,6 @@ export function resolveWorkspaceSearchFilesystemTarget(
     return null;
   }
 
-  // Keep all normalization, containment checks, position stripping, and
-  // scratch-preview policy in the existing shared resolver.
   const directoryPath = resolveWorkspaceDirectoryOpenTarget(expandedPath, cwd);
   if (directoryPath !== null) {
     return { kind: "directory", path: directoryPath };

@@ -1,11 +1,3 @@
-// FILE: providerAccountShared.tsx
-// Purpose: What the Accounts list and the account editor share: the sign-in flow and its
-//          dialog, the account settings writer, the "Default" badge, and the status tone
-//          colors.
-// Layer: Settings UI
-// Exports: useProviderAccountSignIn, providerInstanceUpdater, DefaultAccountBadge,
-//          ACCOUNT_STATUS_PILL_CLASS_NAME, ACCOUNT_STATUS_DOT_CLASS_NAME
-
 import {
   lazy,
   Suspense,
@@ -43,7 +35,6 @@ export const ACCOUNT_STATUS_DOT_CLASS_NAME: Record<ProviderAccountStatusTone, st
   idle: "bg-muted-foreground/40",
 };
 
-/** Marks an agent's default account beside its name. */
 export function DefaultAccountBadge() {
   const { t } = useTranslation();
 
@@ -54,7 +45,6 @@ export function DefaultAccountBadge() {
   );
 }
 
-/** Writes one account's patch, routing a migrated Codex account to its saved entry. */
 export function providerInstanceUpdater(
   settings: AppSettings,
   updateSettings: (patch: Partial<AppSettings>) => void,
@@ -74,21 +64,15 @@ export function providerInstanceUpdater(
   };
 }
 
-/** The part of an account the sign-in dialog needs. */
 export type ProviderSignInAccount = Pick<
   ProviderInstanceOption,
   "provider" | "instanceId" | "label"
 > &
   Partial<ProviderInstanceOption>;
 
-/**
- * Starts an account's sign-in once its pending settings are saved, and owns the sign-in
- * dialog. Render `signInDialog` wherever the caller lays out its content.
- */
 export function useProviderAccountSignIn(
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>,
   options?: {
-    /** Close the dialog as soon as the account is confirmed signed in. */
     readonly closeWhenAuthenticated?: boolean;
     /** Runs after the dialog closes, whatever the outcome. */
     readonly onClosed?: () => void;

@@ -1,12 +1,3 @@
-// FILE: CanvasSidePanel.tsx
-// Purpose: The full-size canvas's left panel: the app's surface tab strip for Chat, Layers and
-//          Comments, then the open tab (the chat, the pages list over the layer tree, or the
-//          comments). Its width is per tab (240px for Layers and Comments, more for the chat)
-//          and resizable from its right edge; the canvas keeps its content in place on screen
-//          when the width changes.
-// Layer: Canvas editor UI
-// Exports: CanvasSidePanel, CanvasSideTab, CANVAS_SIDE_TABS
-
 import type { ThreadId } from "@synara/contracts";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
@@ -31,7 +22,6 @@ import { ShortcutTooltip } from "./editor/ShortcutTooltip";
 export type CanvasSideTab = "chat" | "layers" | "comments";
 export const CANVAS_SIDE_TABS: readonly CanvasSideTab[] = ["chat", "layers", "comments"];
 
-/** A 240px left panel; the chat reads better a little wider. */
 const DEFAULT_WIDTHS: Readonly<Record<CanvasSideTab, number>> = {
   chat: 360,
   layers: 240,
@@ -97,11 +87,8 @@ export function CanvasSidePanel({
 }: {
   tab: CanvasSideTab;
   onTab: (tab: CanvasSideTab) => void;
-  /** The chat the Chat tab shows: its state shows on the tab. */
   chatThreadId?: ThreadId | null;
-  /** Open threads on every page, beside "Comments" (what the panel lists). */
   commentCount: number;
-  /** `.` hides the editor chrome: the panel steps aside with it. */
   hidden: boolean;
   /** Each tab's panel; only the chat stays mounted while its tab is closed. */
   panels: Readonly<Record<CanvasSideTab, ReactNode>>;
@@ -116,7 +103,6 @@ export function CanvasSidePanel({
     comments: readWidth("comments"),
   }));
   const width = widths[tab];
-  /** The width the panel shows right now, a drag in progress included. */
   const shown = useRef(width);
 
   /**
@@ -169,7 +155,6 @@ export function CanvasSidePanel({
     });
   };
 
-  // The Layers tab names its shortcut (⌥1) in its tooltip.
   const layersShortcut = canvasShortcutLabelFor({ id: "show-layers" });
   const tabs: ReadonlyArray<readonly [CanvasSideTab, string, string | null]> = [
     ["chat", t("workspace:canvasChat"), null],
@@ -192,7 +177,6 @@ export function CanvasSidePanel({
         {tabs.map(([value, label, shortcut]) => (
           <SurfaceTabChip
             key={value}
-            // Text-only chips, so the three tabs fit the 240px panel.
             icon={null}
             label={label}
             tooltip={shortcut ? <ShortcutTooltip label={label} shortcut={shortcut} /> : undefined}

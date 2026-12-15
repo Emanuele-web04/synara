@@ -1,14 +1,11 @@
-// FILE: pdfEngine.ts
-// Purpose: Single entry point to pdf.js (pdfjs-dist) for the in-app PDF viewer.
-//          Lazy-loads the heavy engine on first use, configures the bundled
-//          worker exactly once, and exposes the few primitives the viewer needs
-//          (document load, text-layer render) so call sites never import
-//          pdfjs-dist directly.
-// Layer: Web PDF rendering utility
-// Exports: loadPdfDocument, renderPageTextLayer, types re-exported from pdfjs-dist
+// Single entry point to pdf.js (pdfjs-dist) for the in-app PDF viewer.
+// Lazy-loads the heavy engine on first use, configures the bundled
+// worker exactly once, and exposes the few primitives the viewer needs
+// (document load, text-layer render) so call sites never import
+// pdfjs-dist directly.
 // Why: Centralizing the worker setup + dynamic import keeps pdf.js out of the
-//      main bundle (only fetched when a PDF is opened) and gives us one place to
-//      tune engine options, matching how Codex vendors a custom pdf.js viewer.
+// main bundle (only fetched when a PDF is opened) and gives us one place to
+// tune engine options, matching how Codex vendors a custom pdf.js viewer.
 //
 // We deliberately use the *legacy* pdfjs-dist build. The modern build assumes
 // the JS engine implements the very recent TC39 "upsert" proposal

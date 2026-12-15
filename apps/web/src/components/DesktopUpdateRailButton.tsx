@@ -9,7 +9,6 @@ import {
 } from "./desktopUpdate.logic";
 import { SidebarIconButton } from "./SidebarIconButton";
 
-/** Rail presentation; Sidebar retains updater subscription and action ownership. */
 export function DesktopUpdateRailButton({
   state,
   installing,

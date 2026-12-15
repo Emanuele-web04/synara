@@ -1,11 +1,9 @@
-// FILE: activityRefreshThrottle.ts
-// Purpose: Per-workspace throttle for query refreshes driven by agent activity.
-// Layer: Web data-fetching helpers
+// Per-workspace throttle for query refreshes driven by agent activity.
 // Why: Agent tool calls complete several times a second per running thread, and each one
-//      used to refetch the affected workspace's Git and file queries. With parallel threads
-//      that kept the client's RPC lanes and the server's git processes busy for the whole
-//      turn. Activity-driven refreshes now start at most once per window per workspace; a
-//      trailing pass always follows the last event, so the final state is still read.
+// used to refetch the affected workspace's Git and file queries. With parallel threads
+// that kept the client's RPC lanes and the server's git processes busy for the whole
+// turn. Activity-driven refreshes now start at most once per window per workspace; a
+// trailing pass always follows the last event, so the final state is still read.
 
 import type { QueryClient } from "@tanstack/react-query";
 import { Throttler } from "@tanstack/react-pacer";

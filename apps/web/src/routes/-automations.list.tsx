@@ -1,10 +1,5 @@
 import { AutomationComputerPicker } from "~/components/automation/AutomationComputerPicker";
 import type { WorkspaceAutomationDraft } from "~/lib/hosts/automationWorkspace";
-// FILE: -automations.list.tsx
-// Purpose: The automation list pieces shared by the Automations page and the rail layout's
-//          Automations panel: the list row, its subtitle and unread rules, the countdown
-//          clock, and the create dialog with its form and warning state.
-// Layer: Route-private UI module (the "-" prefix keeps it out of the route tree)
 
 import {
   type AutomationCreateInput,
@@ -60,11 +55,6 @@ export function hasUnreadResult(run: AutomationRun | null): boolean {
   return run?.status === "succeeded" && isUnresolvedTriageResult(run.result);
 }
 
-/**
- * Minimal automation list row: a leading status glyph, a two-line title/detail stack,
- * and optional right-aligned meta plus a hover delete. `dimmed` mutes the title for
- * paused rows.
- */
 export function AutomationListRow({
   onClick,
   leading,
@@ -83,9 +73,7 @@ export function AutomationListRow({
   readonly meta?: ReactNode;
   readonly onDelete?: () => void;
   readonly dimmed?: boolean;
-  /** `panel`: the compact sidebar-row size used by the rail layout's Automations panel. */
   readonly density?: "page" | "panel";
-  /** The automation open in the content area (panel rows only). */
   readonly active?: boolean;
 }) {
   const { t } = useTranslation();
@@ -262,7 +250,6 @@ export function AutomationCreateDialog({
     ReadonlySet<AutomationDraftWarningId>
   >(() => new Set());
 
-  // Reset to a fresh draft each time the dialog opens.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);

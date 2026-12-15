@@ -151,7 +151,7 @@ async function run(batches = 60) {
     flushMs += performance.now() - flushStart;
     await sleep(Math.max(0, startedAt + (batch + 1) * 100 - performance.now()));
   }
-  await sleep(300); // trailing presentation updates are part of measured work
+  await sleep(300);
   return {
     count,
     mode,

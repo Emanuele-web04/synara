@@ -1,9 +1,3 @@
-// FILE: useOpenChat.ts
-// Purpose: Opens a to-do's linked agent chat — the one navigation the task row and the
-//          inspector share for every "Open chat" affordance.
-// Layer: Tasks UI hook
-// Exports: useOpenChat
-
 import type { ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 

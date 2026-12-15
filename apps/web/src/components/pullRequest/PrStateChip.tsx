@@ -1,10 +1,3 @@
-// FILE: PrStateChip.tsx
-// Purpose: Compact PR markers in the state's color: the chip (state icon + #number, hover title)
-//          shared by the kanban card meta row, the project overview, and the sidebar Activity
-//          rows, and the count chip (state icon + number of PRs) that lists a thread's PRs.
-// Layer: UI component (pure)
-// Exports: PrStateChip, PrStateCountChip
-
 import type { OrchestrationThreadPullRequest } from "@synara/contracts";
 import type { MouseEvent, SyntheticEvent } from "react";
 
@@ -77,7 +70,6 @@ export function PrStateChip({
       aria-label={t("git:openPullRequestNumber", { number: pr.number })}
       data-slot="pull-request-chip"
       onClick={open}
-      // Middle-click follows browser link semantics: the host opens it on GitHub.
       onAuxClick={open}
       onDoubleClick={stopRowGesture}
       onPointerUp={stopRowGesture}
@@ -98,7 +90,6 @@ export function PrStateCountChip({
   className,
   onOpen,
 }: {
-  /** The first decides the icon and color. */
   pullRequests: readonly [OrchestrationThreadPullRequest, ...OrchestrationThreadPullRequest[]];
   className?: string;
   onOpen: (event: MouseEvent<HTMLElement>, pr: OrchestrationThreadPullRequest) => void;

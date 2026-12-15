@@ -1,11 +1,3 @@
-// FILE: respondToThreadApproval.ts
-// Purpose: The one way a surface answers a thread's pending approval — the chat's
-//          approval card and the Tasks inspector both send decisions through it, so the
-//          durable "always allow" runtime mode and the already-answered race stay handled
-//          identically.
-// Layer: Chat command helper
-// Exports: respondToThreadApproval
-
 import type {
   ApprovalRequestId,
   ProviderApprovalDecision,
@@ -39,7 +31,6 @@ export async function respondToThreadApproval(input: {
   decision: ProviderApprovalDecision;
   lifecycleGeneration?: string | undefined;
   requestKind?: ProviderRequestKind | undefined;
-  /** The thread's current runtime mode, to persist a supervised "always allow". */
   runtimeMode: RuntimeMode;
 }): Promise<void> {
   const api = readNativeApi();

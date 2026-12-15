@@ -1,12 +1,3 @@
-// FILE: ThreadErrorBanner.tsx
-// Purpose: Presents runtime errors and persistent turn failures with recovery actions.
-// Layer: Chat status presentation
-// Exports: ThreadErrorBanner
-//
-// Live session errors sit above the transcript; durable turn failures reuse
-// the same banner inside the timeline. Threads off screen still toast live
-// session errors via useThreadErrorToast.
-
 import { isProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 

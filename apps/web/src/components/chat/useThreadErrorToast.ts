@@ -1,8 +1,3 @@
-// FILE: useThreadErrorToast.ts
-// Purpose: Surfaces thread-level runtime errors as a floating error toast.
-// Layer: Chat status presentation
-// Exports: useThreadErrorToast, buildThreadErrorToastOptions, threadErrorToastId, decideThreadErrorToastAction, collectThreadErrorMap
-
 import type { ThreadId } from "@synara/contracts";
 import { isProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 import { useEffect, useRef, type RefObject } from "react";
@@ -110,7 +105,6 @@ function closeSilently(threadId: ThreadId, silentRef: RefObject<boolean>): void 
  * live event, and stays off the toast surface.
  */
 export function useThreadErrorToast(input: {
-  /** The thread this chat surface is rendering; its errors stay inline. */
   threadId: ThreadId | null;
   onDismiss: (threadId: ThreadId) => void;
   onUnblock: (threadId: ThreadId) => void;

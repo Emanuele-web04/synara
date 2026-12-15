@@ -1,7 +1,4 @@
-// FILE: attachmentThumbnailUploads.ts
-// Purpose: Uploads a small thumbnail for each sent image while the send is in progress.
-// Layer: Web composer send
-// Depends on: image preparation (thumbnail encoding) and the execution resource requester.
+// Uploads a small thumbnail for each sent image while the send is in progress.
 //
 // Transcripts on every device request the thumbnail variant of a sent image, so
 // a phone or remote client never downloads the original to draw a 60px tile.
@@ -15,7 +12,6 @@ import type { WorkspaceResourceRequester } from "./hosts/workspaceResources";
 export const ATTACHMENT_THUMBNAIL_DISPATCH_WAIT_MS = 400;
 
 export interface AttachmentThumbnailUploader {
-  /** Queues one image; generation and upload run one at a time, in order. */
   readonly enqueue: (file: File, attachmentId: string) => void;
   /** Resolves when the queue drains or after `maxWaitMs`, whichever is first. */
   readonly settle: (maxWaitMs: number) => Promise<void>;

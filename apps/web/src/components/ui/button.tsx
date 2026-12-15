@@ -8,7 +8,6 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 import { extendButtonIconChildSelectors } from "~/lib/central-icons";
 
-/** Slightly softer outline border for header chrome buttons in dark mode. */
 const headerButtonDarkBorderClassName =
   "dark:border-[color:color-mix(in_srgb,var(--color-border)_80%,transparent)]";
 
@@ -156,7 +155,6 @@ function Button({ className, variant, size, shape, render, ...props }: ButtonPro
   });
 }
 
-/** Dialog footers and inline error actions share this sizing override. */
 const dialogActionButtonClassName =
   "!h-auto !min-h-8 !rounded-md !px-3 !py-1 !font-normal sm:!min-h-7";
 

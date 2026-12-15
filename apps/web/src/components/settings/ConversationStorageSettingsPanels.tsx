@@ -1,8 +1,3 @@
-// FILE: ConversationStorageSettingsPanels.tsx
-// Purpose: Own settings panels for managed worktrees and archived conversations.
-// Layer: Settings UI components
-// Exports: WorktreesSettingsPanel, ArchivedSettingsPanel
-
 import type { ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import {
@@ -319,7 +314,6 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     }
     return groups.filter((group) => group.threads.length > 0);
   }, [projects, threadShells]);
-  // The child threads each row carries, for its count and for search.
   const childThreadsByRowId = useMemo(
     () =>
       new Map(
@@ -345,7 +339,6 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   const trimmedSearchQuery = useDeferredValue(searchQuery).trim();
   const isSearching = trimmedSearchQuery.length > 0;
   const unknownProjectLabel = t("workspace:list_unknownProject");
-  // Match the text each row shows: a project-name hit keeps its whole group.
   const visibleArchivedGroups = useMemo(() => {
     const needle = trimmedSearchQuery.toLowerCase();
     if (needle.length === 0) return archivedGroups;

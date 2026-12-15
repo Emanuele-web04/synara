@@ -1,11 +1,3 @@
-// FILE: providerModelPrefetch.ts
-// Purpose: Warm provider model discovery and composer capabilities into the
-//          React Query cache before a new thread mounts ChatView, so the
-//          composer can skip the "Loading models" skeleton and capability
-//          round-trips on the common new-thread path.
-// Layer: Web lib
-// Exports: resolve + prefetch helpers that mirror ChatView's listModels query keys.
-
 import type {
   ProviderInstanceId,
   ProviderKind,
@@ -89,7 +81,6 @@ export const NEW_THREAD_MODEL_PREFETCH_PROVIDERS: ReadonlyArray<Exclude<Provider
   "omp",
 ];
 
-/** Warm results stay fresh for 30 minutes; the interactive staleTime is 15min. */
 export const NEW_THREAD_MODEL_PREFETCH_STALE_TIME_MS = 30 * 60_000;
 
 /** Retain warmed catalogs as long as the server's stale-while-revalidate window. */
@@ -97,8 +88,6 @@ export const NEW_THREAD_MODEL_PREFETCH_GC_TIME_MS = 24 * 60 * 60_000;
 
 const EMPTY_PROVIDER_STATUSES: readonly ServerProviderStatus[] = [];
 
-// Track which in-flight queries were started only by a passive warm. A query
-// joined by an explicit create or protected by a picker refresh stays live.
 const passiveModelPrefetches = new WeakMap<Query, Promise<void>>();
 
 function providerStartOptionsForInstance(
@@ -152,7 +141,6 @@ export function resolveNewThreadModelPrefetchProvider(input: {
 }
 
 export function resolveNewThreadModelPrefetchCwd(input: {
-  /** options.worktreePath from the new-thread call (only meaningful with hasExplicitWorktreePath). */
   worktreePath?: string | null | undefined;
   /** True when the caller passed options.worktreePath (even as null) — explicit intent always wins. */
   hasExplicitWorktreePath?: boolean;
@@ -375,7 +363,6 @@ export function prefetchProviderModelsForNewThread(
       }
     }
 
-    // Agent/mode lists ride along for providers that surface them next to models.
     const agentsOptions = providerAgentsPrefetchQueryOptions({
       provider,
       instanceId,
@@ -450,7 +437,6 @@ export function prefetchModelsForNewThread(
     newChatDefault: NewChatDefault;
     serverSettings?: ServerSettings | null;
     hiddenProviders?: ReadonlyArray<ProviderKind>;
-    /** Normalized provider health (custom binary paths applied), see useProviderStatusesForLocalConfig. */
     providerStatuses?: readonly ServerProviderStatus[] | null;
     /** True once the server config's provider statuses have been reconciled (#652). */
     statusesReconciled?: boolean;

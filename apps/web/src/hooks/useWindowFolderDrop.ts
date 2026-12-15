@@ -1,9 +1,6 @@
-// FILE: useWindowFolderDrop.ts
-// Purpose: Accept a folder dropped anywhere in the window while a modal surface is open.
-//          A small drop zone is easy to miss and a stray drop outside it would otherwise
-//          vanish silently, so listeners bind on `window` in the capture phase.
-// Layer: Web hook
-// Exports: useWindowFolderDrop
+// Accept a folder dropped anywhere in the window while a modal surface is open.
+// A small drop zone is easy to miss and a stray drop outside it would otherwise
+// vanish silently, so listeners bind on `window` in the capture phase.
 
 import { useEffect, useEffectEvent, useState } from "react";
 

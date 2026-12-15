@@ -1,16 +1,6 @@
-// FILE: ComposerChoiceRow.tsx
-// Purpose: Shared list-style choice row (leading number chip + label + description, inline
-// or stacked under the label, + optional trailing affordance) used by both composer decision cards —
-// the pending-approval card and the AskUserQuestion card — so approvals and questions
-// read as one coherent set of Codex-style list controls instead of drifting apart.
-// Layer: Chat composer UI
-// Exports: ComposerChoiceRow, ComposerChoiceTone
-
 import { type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 
-/** Semantic accent for a choice row. `neutral` reads like a plain list control;
- *  `primary` nudges the recommended action; `destructive` marks a rejecting action. */
 export type ComposerChoiceTone = "neutral" | "primary" | "destructive";
 
 interface ComposerChoiceRowProps {
@@ -18,18 +8,15 @@ interface ComposerChoiceRowProps {
   shortcut: number | null;
   label: string;
   description?: string | null;
-  /** Neutral "chosen" state (single/multi select) — filled chip + persistent fill. */
   selected?: boolean;
   tone?: ComposerChoiceTone;
   disabled?: boolean;
-  /** Trailing affordance, e.g. a check icon on the selected option. */
   trailing?: ReactNode;
   /** Small tag after the label, e.g. "Recommended". Rendered by the `stacked` layout. */
   badge?: ReactNode;
   /** `inline` puts the description after the label (approval cards). `stacked` drops it
    *  under the label at a smaller size, so chip, label and description wrap on one lane. */
   layout?: "inline" | "stacked";
-  /** Provider-authored question options can set their own reading direction. */
   dir?: "auto";
   onSelect: () => void;
 }
@@ -98,7 +85,6 @@ export function ComposerChoiceRow({
     >
       {stacked ? (
         <>
-          {/* A one-line-tall lane centers the chip on the label's first line. */}
           {chip ? <span className="flex h-5 shrink-0 items-center">{chip}</span> : null}
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">

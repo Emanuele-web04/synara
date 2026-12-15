@@ -1,11 +1,8 @@
-// FILE: Mascot.tsx
-// Purpose: SynMate's mascots: a soft 3D body baked ahead of time into an image
-//          (scripts/generate-mates-mascots.ts) with a live SVG face animated by CSS. The eyes
-//          are the logo's (mascotEyes.ts), laid on a round head that a glance turns. Where CSS
-//          cannot animate a path's shape (WebKit), the eyes play the same motion through SMIL
-//          (mascotEyeMotion.ts). No WebGL or per-frame script runs in the app.
-// Layer: SynMate kit
-// Exports: MateMascot, PebbleMascot, MascotSize, MascotMood
+// SynMate's mascots: a soft 3D body baked ahead of time into an image
+// (scripts/generate-mates-mascots.ts) with a live SVG face animated by CSS. The eyes
+// are the logo's (mascotEyes.ts), laid on a round head that a glance turns. Where CSS
+// cannot animate a path's shape (WebKit), the eyes play the same motion through SMIL
+// (mascotEyeMotion.ts). No WebGL or per-frame script runs in the app.
 
 import type { MateMascotShape } from "@synara/contracts";
 import type { CSSProperties } from "react";
@@ -52,7 +49,6 @@ function frame(size: MascotSize): { className: string; style?: CSSProperties; px
     : { className: `hb-mascot hb-mascot--${size}`, px: SLOT_PX[size] };
 }
 
-/** Staggers the mates' blinks and glances by id. */
 function matePhase(seed: string): number {
   let hash = 2166136261;
   for (let index = 0; index < seed.length; index += 1) {
@@ -61,7 +57,6 @@ function matePhase(seed: string): number {
   return ((hash >>> 0) % 8000) / 1000;
 }
 
-/** One attribute an eye motion moves, and its value in each of the motion's poses. */
 interface MotionTrack {
   readonly attribute: string;
   readonly poses: ReadonlyArray<string | number>;
@@ -217,7 +212,6 @@ function Face({
   );
 }
 
-/** An upturned arc as wide as the eye, sitting where the eye's lower half was. */
 function smileArc(eye: {
   readonly cx: number;
   readonly cy: number;
@@ -290,7 +284,6 @@ export function MateMascot({
   );
 }
 
-/** The placeholder's two eyes, upright, in the logo's shape like every mascot's. */
 const PEBBLE_EYES: readonly [MascotEye, MascotEye] = [
   { x: 44, y: 45, turn: 0, cx: 0, cy: 0, rx: 5.5, ry: 10 },
   { x: 62, y: 43, turn: 0, cx: 0, cy: 0, rx: 5.5, ry: 10 },

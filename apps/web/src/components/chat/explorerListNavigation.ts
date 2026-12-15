@@ -1,11 +1,3 @@
-// FILE: explorerListNavigation.ts
-// Purpose: Arrow-key roving focus across the workspace explorer rows (file tree
-//          + search results) so ArrowUp/ArrowDown walk the visible items one by
-//          one, in display order — folders (open or closed) and files alike —
-//          and keep the focused row scrolled into view.
-// Layer: Chat workspace-browsing UI primitives
-// Exports: EXPLORER_ROW_PROPS, useExplorerListNavigation
-
 import { type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 // Tree rows and search-result rows tag themselves with this so the navigator can
@@ -73,7 +65,6 @@ function handleExplorerListKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
   const active = document.activeElement;
   let target: HTMLElement | undefined;
   if (isTextEntryElement(active)) {
-    // Only ArrowDown enters the list; ArrowUp/Home/End keep editing the query.
     if (key !== "ArrowDown") {
       return;
     }

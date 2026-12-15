@@ -411,7 +411,6 @@ export function buildSubagentsPrompt(existingPrompt: string): string {
   return trimmedPrompt.length > 0 ? `${trimmedPrompt}\n\n${cannedPrompt}` : cannedPrompt;
 }
 
-/** The turn `/design <brief>` sends: the agent makes a new Synara Design beside the chat. */
 export function buildDesignSlashCommandPrompt(brief: string): string {
   return `Make a new Synara Design from this brief:\n\n${brief.trim()}`;
 }
@@ -630,7 +629,6 @@ export function parseSideSlashCommandArgs(
   return { targetProvider: matchedProvider, prompt, unavailableProvider: null };
 }
 
-// `/fork` optionally accepts only an explicit target shorthand like `/fork local`.
 export function parseForkSlashCommandArgs(args: string): {
   target: ForkSlashCommandTarget | null;
   invalid: boolean;

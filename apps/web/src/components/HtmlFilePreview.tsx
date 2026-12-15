@@ -1,9 +1,3 @@
-// FILE: HtmlFilePreview.tsx
-// Purpose: Sandboxed rendered preview for standalone workspace HTML files inside
-//          WorkspaceFilePreview, reusing Synara's opaque-origin srcdoc + CSP model.
-// Layer: Web file-preview UI
-// Exports: HtmlFilePreview
-
 import {
   buildHtmlFilePreviewDocument,
   readInlineVisualFrameMessage,
@@ -26,7 +20,6 @@ export interface HtmlFilePreviewProps {
   readonly html: string;
   readonly title: string;
   readonly truncated: boolean;
-  /** Incremented by the parent header Reload action to remount the iframe. */
   readonly reloadNonce: number;
   readonly desktopPresentation?: boolean;
   readonly frameRef?: RefObject<HTMLIFrameElement | null> | undefined;
@@ -140,8 +133,6 @@ function SandboxedHtmlFileDocument(props: {
   }, []);
 
   const handleLoad = () => {
-    // A second load on the same frame window means the document navigated away
-    // from its initial srcdoc; stop showing it.
     const frameWindow = frameRef.current?.contentWindow ?? null;
     if (frameWindow !== loadedWindow.current) {
       loadedWindow.current = frameWindow;

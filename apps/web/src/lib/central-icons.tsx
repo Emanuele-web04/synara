@@ -1,9 +1,3 @@
-// FILE: central-icons.tsx
-// Purpose: Resolve and render Central icon SVGs shipped as static web assets.
-// Layer: web UI utility
-// Exports: CentralIcon, getCentralIconUrl, createCentralIconElement, createCentralIconComponent
-// Depends on: Vite public asset serving and app className merging utilities.
-
 import { forwardRef, type CSSProperties, type HTMLAttributes, type ReactElement } from "react";
 import { cn } from "./utils";
 
@@ -52,7 +46,6 @@ export function getCentralIconUrl(
 const CENTRAL_ICON_BASE_CLASS = "inline-block size-4 shrink-0 bg-current";
 export const CENTRAL_ICON_SLOT = "central-icon";
 
-// CSS-mask shorthand value that paints the icon as a solid `bg-current` fill.
 function centralIconMaskValue(iconUrl: string): string {
   return `url("${iconUrl}") center / contain no-repeat`;
 }

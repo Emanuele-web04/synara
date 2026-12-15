@@ -1,11 +1,8 @@
-// FILE: MatesAltoGate.tsx
-// Purpose: What SynMate shows while the host requires Synara Alto (Pro): SynMate's face, the
-//          title with its Beta badge, what it does, and the way in (Sign in while the account is
-//          known to be signed out; View Alto plans). Shared by the Mates page and Settings →
-//          SynMate. Sign in waits until the account's state is known, so a signed-in user never
-//          sees it flash.
-// Layer: SynMate UI
-// Exports: MatesAltoGate
+// What SynMate shows while the host requires Synara Alto (Pro): SynMate's face, the
+// title with its Beta badge, what it does, and the way in (Sign in while the account is
+// known to be signed out; View Alto plans). Shared by the Mates page and Settings →
+// SynMate. Sign in waits until the account's state is known, so a signed-in user never
+// sees it flash.
 
 import { useEffect, useRef } from "react";
 import { MATE_MASCOT_COLORS } from "@synara/contracts";

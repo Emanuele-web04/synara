@@ -273,7 +273,6 @@ export function removeWorkspaceSession(hostId: string): boolean {
   return prepareWorkspaceSessionRemoval(hostId).complete();
 }
 
-/** Sign-out removes visible remote data; identity-scoped drafts remain recoverable. */
 export function reconcileWorkspaceAccount(status: AccountStatus): void {
   if (readExecutionContext()?.remote) return;
   for (const session of sessions) {
@@ -304,7 +303,6 @@ export function readWorkspaceSessions(): readonly WorkspaceSession[] {
   return sessions;
 }
 
-/** A captured row/dialog can only act through the same connected owner and frame generation. */
 export function readAvailableWorkspaceNavigation(
   session: WorkspaceSession,
 ): WorkspaceNavigation | undefined {

@@ -120,15 +120,12 @@ function SidebarProvider({
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Embedded workspace panes share their controller's sidebar, including mobile controls. */
   controls?: SidebarContextProps | null;
 }) {
   const defaultOpen = defaultOpenProp ?? true;
   const isMobile = useIsMobile();
   const [openMobile, setOpenMobile] = React.useState(false);
 
-  // This is the internal state of the sidebar.
-  // We use openProp and setOpenProp for control from outside the component.
   const [_open, _setOpen] = React.useState(defaultOpen);
   const open = openProp ?? _open;
   const setOpen = React.useCallback(
@@ -143,7 +140,6 @@ function SidebarProvider({
     [setOpenProp, open],
   );
 
-  // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
   }, [isMobile, setOpen]);
@@ -340,7 +336,6 @@ function Sidebar({
         data-state={state}
         data-variant={variant}
       >
-        {/* This is what handles the sidebar gap on desktop */}
         <div
           className={cn(
             "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear motion-reduce:transition-none",
@@ -364,12 +359,10 @@ function Sidebar({
             side === "left"
               ? "left-0 group-data-[collapsible=offcanvas]:-translate-x-full"
               : "right-0 group-data-[collapsible=offcanvas]:translate-x-full",
-            // Adjust the padding for floating and inset variants.
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
               : cn(
                   "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
-                  // Skip container border when innerClassName provides its own
                   !transparentSurface &&
                     "group-data-[side=left]:border-r group-data-[side=right]:border-l",
                 ),
@@ -378,8 +371,6 @@ function Sidebar({
           data-slot="sidebar-container"
           {...props}
         >
-          {/* The inner surface is the safe place for visual skinning. The outer shell owns
-              fixed positioning, width transitions, and the resize rail hit area. */}
           <div
             className={cn(
               "relative z-0 flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
@@ -477,7 +468,6 @@ function SidebarRail({
   onPointerUp,
   ...props
 }: React.ComponentProps<"button"> & {
-  /** `content-seam` sits on the chat column edge above the card; `sidebar-shell` stays on the sidebar container. */
   placement?: "sidebar-shell" | "content-seam";
 }) {
   const { t } = useTranslation();
@@ -696,7 +686,6 @@ function SidebarRail({
       sidebarRoot
         .querySelector<HTMLElement>("[data-slot='sidebar-container']")
         ?.getBoundingClientRect().width ?? clampedWidth;
-    // Restoring a persisted resize obeys the same host bounds as dragging it.
     if (
       !probeSidebarWidth(
         wrapper,
@@ -906,7 +895,6 @@ function SidebarGroupAction({ className, render, ...props }: useRender.Component
   const defaultProps = {
     className: cn(
       "absolute top-3.5 right-3 flex aspect-square w-5 items-center justify-center rounded-lg p-0 text-sidebar-foreground outline-hidden ring-ring/60 transition-transform hover:bg-[var(--sidebar-accent)] focus-visible:ring-1 [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0",
-      // Increases the hit area of the button on mobile.
       "after:-inset-2 after:absolute md:after:hidden",
       "group-data-[collapsible=icon]:hidden",
       className,

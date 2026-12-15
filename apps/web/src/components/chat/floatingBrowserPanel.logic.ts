@@ -1,7 +1,3 @@
-// FILE: floatingBrowserPanel.logic.ts
-// Purpose: Pure placement, resize, and visibility rules for the floating browser host.
-// Layer: Chat surface UI logic
-
 import {
   BROWSER_AUTOMATION_VIEWPORT_HEIGHT,
   BROWSER_AUTOMATION_VIEWPORT_WIDTH,
@@ -293,7 +289,6 @@ export type FloatingBrowserComposerBounds = Pick<
   "left" | "right" | "top" | "bottom"
 >;
 
-/** Keep the browser and its resize handles clear of the composer column. */
 export function placeFloatingBrowserPanelRect(
   rect: FloatingBrowserPanelRect,
   host: FloatingBrowserPanelHostSize,

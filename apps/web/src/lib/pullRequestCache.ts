@@ -55,12 +55,10 @@ export type ActionListCacheRollback = {
   previousFields: PullRequestActionListPatch;
 };
 
-/** Mutation scopes span every sort of a state; filters are applied on the client. */
 export type PullRequestListQueryScope = {
   state: GitHubInboxState;
 };
 
-/** Merged pull requests live in the closed inbox list. */
 export function githubInboxStateForPullRequestState(state: PullRequestState): GitHubInboxState {
   return state === "open" ? "open" : "closed";
 }
@@ -136,7 +134,6 @@ export function listScopesContainingPullRequest(
   return [...scopes.values()];
 }
 
-/** List scopes whose cached rows prove they cover this PR or another item from its repository. */
 export function listScopesContainingPullRequestRepository(
   queryClient: QueryClient,
   input: Pick<PullRequestDetailInput, "projectId" | "repository" | "number">,

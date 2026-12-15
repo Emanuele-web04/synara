@@ -1,8 +1,3 @@
-// FILE: providerDiscovery.ts
-// Purpose: Shares provider-discovery helpers across chat and browser surfaces.
-// Layer: Web lib
-// Exports: cwd resolution, search normalization, and provider skill/plugin display helpers.
-
 import { resolveThreadBranchSourceCwd } from "@synara/shared/threadEnvironment";
 import type {
   ProviderNativeCommandDescriptor,

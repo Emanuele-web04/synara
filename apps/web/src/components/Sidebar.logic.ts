@@ -1,7 +1,3 @@
-// FILE: Sidebar.logic.ts
-// Purpose: Shared sidebar sorting and status helpers used by the thread list UI.
-// Exports: Sidebar row state derivation, add-project error helpers, sort utilities, and visibility helpers.
-
 import {
   MAX_PINNED_PROJECTS,
   type ProjectAgentSummary,
@@ -101,7 +97,6 @@ export function resolvePullRequestReviewBadge(
     : null;
 }
 
-/** Sidebar badge = number of configured automations, matching the Automations "All" tab. */
 export function resolveAutomationCountBadge(
   count: number | undefined,
   translate: typeof t = t,
@@ -356,7 +351,6 @@ export type SidebarProjectEntry = {
   depth?: number;
   childCount?: number;
   childrenCollapsed?: boolean;
-  /** Last child under its parent: the parent's stem hooks into this row and ends. Only set at depth > 0. */
   isLastChild?: boolean;
   /** Per ancestor level above the parent's: whether that ancestor's stem runs past this row. Only set at depth > 0. */
   guideContinues?: readonly boolean[];
@@ -364,7 +358,6 @@ export type SidebarProjectEntry = {
 
 const isAgentCreatedChild = isAgentCreatedChildThread;
 
-/** Splits nested entries into runs of a top-level row plus its visible descendants. */
 export function groupSidebarThreadFamilies(
   entries: readonly SidebarProjectEntry[],
 ): SidebarProjectEntry[][] {
@@ -381,7 +374,6 @@ export function groupSidebarThreadFamilies(
   return families;
 }
 
-/** Direct agent-created children per creator thread, for hover cards and folded clusters. */
 export function groupAgentCreatedChildren(
   threads: readonly SidebarThreadSummary[],
 ): Map<ThreadId, SidebarThreadSummary[]> {
@@ -400,7 +392,6 @@ export function groupAgentCreatedChildren(
   return children;
 }
 
-/** Every agent-created descendant of a thread, nearest first; stops at cycles. */
 export function collectAgentCreatedDescendants(
   threadId: ThreadId,
   childrenByParent: ReadonlyMap<ThreadId, readonly SidebarThreadSummary[]> | null,
@@ -512,7 +503,6 @@ export function nestAgentCreatedThreadEntries(
   return entries;
 }
 
-/** Creator chain of an agent-created thread, nearest first; stops at cycles. */
 export function agentCreatedAncestorIds(
   threadId: ThreadId,
   threads: readonly SidebarThreadSummary[],
@@ -549,7 +539,6 @@ export function collectNestedChildThreads(
   ).filter(isAgentCreatedChild);
 }
 
-/** Nested child threads a user archive of `threadId` takes along, by the server's own rule. */
 export function collectChildThreadsArchivedWith(
   threadId: ThreadId,
   threads: readonly SidebarThreadSummary[],
@@ -588,7 +577,6 @@ export type SidebarDerivedProjectData = {
   projectThreads: SidebarThreadSummary[];
   orderedProjectThreadIds: ThreadId[];
   visibleEntries: SidebarProjectEntry[];
-  /** Extra "Show more" pages currently applied, clamped to the real row count. */
   threadListExtraPages: number;
   canShowMoreThreads: boolean;
   canShowLessThreads: boolean;
@@ -612,7 +600,6 @@ export interface ThreadStatusPill {
   pulse: boolean;
   dismissible?: boolean;
   dismissalKey?: string;
-  /** Outstanding background tasks behind an "In Background" status. */
   backgroundTaskCount?: number;
 }
 
@@ -781,7 +768,6 @@ export function resolveSettingsBackTarget(input: {
   return { kind: "home" };
 }
 
-// Drops remembered "show more" paging for projects that are currently collapsed.
 export function pruneProjectThreadListPagingForCollapsedProjects<
   T extends Pick<Project, "cwd" | "expanded">,
 >(input: {
@@ -819,7 +805,6 @@ export function resolveThreadRowClassName(input: {
   isSelected: boolean;
   isSnoozeReminder?: boolean;
 }): string {
-  // The in-flow trailing cluster keeps metadata and shortcut hints clear of the title.
   const baseClassName = SIDEBAR_THREAD_ROW_BASE_CLASS_NAME;
 
   if (input.isSelected && input.isActive) {
@@ -1112,9 +1097,7 @@ export function describeAddProjectError(message: string): string | null {
 // The requested page count is clamped to what the list can actually use, so stale persisted
 // values (or shrinking thread lists) self-heal instead of requiring dead "Show less" clicks.
 export type SidebarThreadListPaging = {
-  /** Requested pages clamped to what `totalCount` can actually consume. */
   effectiveExtraPages: number;
-  /** Row cap to render: `baseLimit + effectiveExtraPages * pageSize`. */
   previewLimit: number;
   canShowMore: boolean;
   canShowLess: boolean;
@@ -1289,7 +1272,6 @@ export function shouldPrunePinnedThreads(input: { threadsHydrated: boolean }): b
 
 export type ProjectEmptyState = "loading" | "empty" | null;
 
-// Keep the initial shell bootstrap visually distinct from a genuinely empty project list.
 export function resolveProjectEmptyState(input: {
   readonly projectCount: number;
   readonly shouldShowProjectPathEntry: boolean;
@@ -1302,7 +1284,6 @@ export function resolveProjectEmptyState(input: {
   return input.threadsHydrated ? "empty" : "loading";
 }
 
-// Resolve the next sidebar-visible thread for keyboard cycling with wraparound.
 export function getNextVisibleSidebarThreadId<T extends string>(input: {
   visibleThreadIds: readonly T[];
   activeThreadId: T | undefined;
@@ -1460,8 +1441,6 @@ export type SidebarThreadSortOptions = {
   // Float working and unread chats above the timestamp order. Defaults to on;
   // "created_at" ignores it and stays a plain creation-time list.
   readonly attentionFirst?: boolean | undefined;
-  // Keys captured earlier (see useHeldSidebarThreadSortKeys). A thread listed
-  // here keeps its captured position; others sort by their live key.
   readonly heldKeys?: ReadonlyMap<string, SidebarThreadSortKey> | undefined;
 };
 
@@ -1781,7 +1760,6 @@ export function canSnoozeSidebarThread(input: {
   );
 }
 
-/** Classic thread sections share the active Space; container chats remain global. */
 export function filterSidebarThreadsBySpace<
   T extends Pick<SidebarThreadSummary, "projectId">,
 >(input: {
@@ -1906,7 +1884,6 @@ export function deriveSidebarProjectData(input: {
     let orderedProjectThreadIds = projectThreads.map((thread) => thread.id);
     let nestedEntries: SidebarProjectEntry[] | null = null;
     if (input.nestChildThreads && project.expanded) {
-      // Pinned threads take their children to the Pinned section, so drop those families.
       const pinned = new Set(input.pinnedThreadIds);
       const projectEntries = groupSidebarThreadFamilies(
         nestAgentCreatedThreadEntries(

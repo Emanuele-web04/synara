@@ -1,15 +1,3 @@
-// FILE: WorkflowRunCard.tsx
-// Purpose: Workflow run capsule above the composer (Claude dynamic workflows) and
-// the panel it opens in a popover: workflow name/description header with running counts and
-// pause/stop actions, a clickable phase rail (auto-follows the current phase
-// until the user picks one) whose right pane shows only the selected phase's
-// agents, and one expandable row per agent (status dot, label, model, effort,
-// tokens, elapsed) whose inline detail adds tool calls, the prompt, and recent
-// tool activity. Settled runs keep the card with the persisted script
-// path/runId and a resume action.
-// Layer: Chat composer UI
-// Exports: WorkflowRunCard, WorkflowRunCapsule
-
 import type { ThreadId } from "@synara/contracts";
 import { getModelCapabilities } from "@synara/shared/model";
 import { pluralize } from "~/i18n/pluralize";
@@ -286,8 +274,6 @@ export function WorkflowRunCard({
   // Keep elapsed-time ticks local to the card instead of rerendering ChatView.
   const nowMs = useNowMs(!workflowRun.settled);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  // Default view lists every phase's agents (grouped); a pill click narrows to
-  // one phase, clicking it again returns to the full list.
   const [filterPhaseTitle, setFilterPhaseTitle] = useState<string | null>(null);
   const [expandedAgentIds, setExpandedAgentIds] = useState<ReadonlySet<string>>(new Set());
   const toggleAgentExpanded = (taskId: string) => {
@@ -530,7 +516,6 @@ export function WorkflowRunCard({
   );
 }
 
-/** Capsule label: name plus running count (or settled state); opens the full card. */
 export function WorkflowRunCapsule(props: WorkflowRunCardProps) {
   const { t } = useTranslation();
 

@@ -1,10 +1,3 @@
-// FILE: useTimelineRowHeightHints.ts
-// Purpose: Feed the transcript virtualizer per-row size hints and remember the
-//          heights it measures, so unrendered history is laid out close to its
-//          real size without carrying mutable presentation across thread mounts.
-// Layer: React hooks (chat timeline)
-// Exports: useTimelineRowHeightHints
-
 import type { LegendListRef } from "@legendapp/list/react";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 

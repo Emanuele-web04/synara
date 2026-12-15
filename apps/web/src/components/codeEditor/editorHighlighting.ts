@@ -1,13 +1,3 @@
-// FILE: editorHighlighting.ts
-// Purpose: Tokenize editor models with the Shiki highlighter the read-only
-//          previews and diffs already use, so edited code keeps Synara's
-//          GitHub themes instead of the engine's built-in palette.
-// Layer: Web editor runtime
-// Exports: ensureEditorLanguage, editorTokenRules, editorThemeColor,
-//          editorLanguageForPath
-// Depends on: the shared Pierre/Shiki highlighter (lib/syntaxHighlighting) and
-//             Monaco's language registry.
-
 import * as monaco from "monaco-editor/editor/editor.api";
 import type { DiffsHighlighter } from "@pierre/diffs";
 
@@ -168,7 +158,6 @@ function tokenName(color: number, style: number) {
   return name;
 }
 
-/** `rrggbb` for a theme colour; short hex is expanded, anything else is skipped. */
 function monacoHex(color: string | undefined): string | null {
   const match = /^#?([0-9a-f]{3,8})$/i.exec(color?.trim() ?? "");
   if (!match) return null;
@@ -198,7 +187,6 @@ export function editorThemeColor(
   return hex ? `#${hex}` : null;
 }
 
-/** Monaco theme rules naming every colour of the Shiki theme, incl. font-style variants. */
 export function editorTokenRules(
   highlighter: DiffsHighlighter | null,
   theme: "light" | "dark",

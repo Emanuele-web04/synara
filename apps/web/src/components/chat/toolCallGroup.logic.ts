@@ -1,13 +1,3 @@
-// FILE: toolCallGroup.logic.ts
-// Purpose: Summarizes a settled run of tool-call work entries into one compact
-//          verb label ("Read 2 files, ran 3 commands") plus failed and running
-//          counts for the collapsed tool-group disclosure in the transcript.
-// Layer: Web chat presentation helpers
-// Exports: MIN_COLLAPSIBLE_TOOL_GROUP_SIZE, workEntryRowCount,
-//          multiFileEditLabel, ToolCallSummaryCategory,
-//          ToolCallGroupSummary, isSummarizableToolCallEntry,
-//          classifyToolCallSummaryCategory, summarizeToolCallGroup
-
 import { pluralize } from "~/i18n/pluralize";
 import { t } from "~/i18n";
 import { isFileChangeWorkLogEntry, type WorkLogEntry } from "../../session-logic";
@@ -60,10 +50,8 @@ export interface ToolCallGroupSummaryPart {
 }
 
 export interface ToolCallGroupSummary {
-  // Verb summary in the order the work happened: "Read 2 files, ran 3 commands".
   label: string;
   parts: ReadonlyArray<ToolCallGroupSummaryPart>;
-  // Calls that failed; the row appends `failedLabel` in the error tone.
   failedCount: number;
   failedLabel: string | null;
   // Calls still in flight; the row appends `runningLabel` so a folded group
@@ -294,7 +282,6 @@ function webSearchPhrase(count: number, translate: typeof t): string {
   return translate("chat:searchedTheWebTimes", { value0: count });
 }
 
-// Lowercase verb phrase; the label capitalizes only its first part.
 function summaryPartPhrase(
   category: ToolCallSummaryCategory,
   count: number,
@@ -437,7 +424,6 @@ export function summarizeToolCallGroup(
     );
   }
 
-  // "Other" calls always trail the named kinds.
   const parts = [...buckets.values()]
     .map((bucket) => ({
       category: bucket.category,

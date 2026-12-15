@@ -1,11 +1,8 @@
-// FILE: useGitHubInboxSidechat.ts
-// Purpose: The inbox's Ask: a standalone side chat about the selected pull request or issue,
-//          docked beside the detail so the user never leaves the page. Owns the dock's side chat
-//          pane (it follows the selection), reuses an item's live side chat before creating one,
-//          seeds a new one with the item's context card, and wires the side chat shortcut,
-//          Escape, and the expired notice's "Start new" to the same flow.
-// Layer: GitHub inbox orchestration hook
-// Exports: useGitHubInboxSidechat
+// The inbox's Ask: a standalone side chat about the selected pull request or issue,
+// docked beside the detail so the user never leaves the page. Owns the dock's side chat
+// pane (it follows the selection), reuses an item's live side chat before creating one,
+// seeds a new one with the item's context card, and wires the side chat shortcut,
+// Escape, and the expired notice's "Start new" to the same flow.
 
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -182,7 +179,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
     },
   });
 
-  // The same precedence a new chat uses: the last-used model, then the project's default.
   const defaultModelSelectionFor = (projectId: ProjectId): ModelSelection => {
     const project = useStore.getState().projects.find((entry) => entry.id === projectId);
     const draftStore = useComposerDraftStore.getState();
@@ -276,7 +272,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
       });
   };
 
-  /** Ask from a detail panel: reopen the item's live side chat, or start one seeded with it. */
   const ask = (target: GitHubItemAgentTarget) => {
     const existing = liveSidechatId(
       readItemSidechats({
@@ -293,10 +288,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
     void createForTarget(target);
   };
 
-  /**
-   * Ask from the page's composer: the question goes to the item's live side chat, or starts a new
-   * one with it as the first turn.
-   */
   const askQuestion = (target: GitHubItemAgentTarget, question: string) => {
     const text = question.trim();
     if (!text) return;
@@ -369,16 +360,13 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
     dockState,
     ask,
     askQuestion,
-    /** The item's side chats, newest first. */
     sidechats: itemSidechats,
-    /** Focus an existing side chat of the item in the dock. */
     openSidechat: (threadId: ThreadId) => {
       showSidechat(threadId);
       focusSidechat(threadId);
     },
     /** A new side chat about the selected item, even when one already exists. */
     newSidechat: () => void createForSelection(),
-    /** Ask about the selected item from outside its panel (the dock's launcher). */
     askSelected: () => {
       const existing = liveSidechatId(itemSidechats);
       if (existing) {

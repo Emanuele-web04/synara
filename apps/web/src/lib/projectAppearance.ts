@@ -1,9 +1,3 @@
-// FILE: projectAppearance.ts
-// Purpose: The local look of a project in the sidebar and rail: a curated Central icon in
-//          one of a few palette colors, or an emoji. Also owns parsing of the persisted form.
-// Layer: Web lib (pure)
-// Exports: ProjectAppearance, PROJECT_ICON_OPTIONS, PROJECT_COLORS, and helpers.
-
 export const PROJECT_COLORS = [
   "red",
   "orange",
@@ -41,11 +35,9 @@ export function projectColorValue(color: ProjectColor): string {
 }
 
 export interface ProjectIconOption {
-  /** Central icon asset name; also the persisted value. */
   readonly name: string;
   readonly label: string;
   readonly labelKey: string;
-  /** Extra search words beyond the label. */
   readonly keywords: string;
   readonly keywordsKey: string;
 }
@@ -55,7 +47,6 @@ export interface ProjectIconOption {
  *  The value is only the persisted key: it renders the shared Hugeicons folder, not a Central asset. */
 export const DEFAULT_PROJECT_ICON = "folder-2";
 
-/** Icons in the order the picker offers them. */
 export const PROJECT_ICON_OPTIONS: ReadonlyArray<ProjectIconOption> = [
   {
     name: DEFAULT_PROJECT_ICON,
@@ -405,7 +396,6 @@ export type ProjectAppearance =
 const EMOJI_PATTERN = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u{20E3}/u;
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** The first emoji in `value`, as one grapheme (keeps skin tones, flags, and ZWJ sequences). */
 export function firstEmoji(value: string): string | null {
   for (const { segment } of graphemeSegmenter.segment(value)) {
     if (EMOJI_PATTERN.test(segment)) return segment;
@@ -436,7 +426,6 @@ export function projectAppearanceEquals(
   return projectAppearanceKey(left) === projectAppearanceKey(right);
 }
 
-/** Stable string identity, for caches keyed by what a glyph looks like. */
 export function projectAppearanceKey(appearance: ProjectAppearance | null): string {
   if (!appearance) return "default";
   return appearance.kind === "icon"
@@ -444,7 +433,6 @@ export function projectAppearanceKey(appearance: ProjectAppearance | null): stri
     : `emoji:${appearance.emoji}`;
 }
 
-/** Validates a persisted appearance; anything unknown or malformed falls back to the default. */
 export function parseProjectAppearance(value: unknown): ProjectAppearance | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;

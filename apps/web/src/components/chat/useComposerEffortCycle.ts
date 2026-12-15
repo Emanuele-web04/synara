@@ -37,7 +37,6 @@ export function useComposerEffortCycle(input: {
   }, []);
 
   useEffect(() => {
-    // A preview and its timer belong to this thread, account and model only.
     const reset = window.setTimeout(dismissEffortPreview, 0);
     return () => {
       window.clearTimeout(reset);

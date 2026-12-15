@@ -1,7 +1,3 @@
-// FILE: markdownDirection.ts
-// Purpose: Detect the dominant script of transcript prose for the message and its blocks.
-// Layer: Markdown rendering helper used by ChatMarkdown.
-
 export type MarkdownDirection = "rtl" | "ltr";
 
 export interface StrongLetterCounts {
@@ -9,7 +5,6 @@ export interface StrongLetterCounts {
   readonly ltr: number;
 }
 
-/** Hebrew, Arabic, Syriac, Thaana, NKo, and their presentation forms. */
 const RTL_LETTER = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
 const LETTER = /\p{L}/u;
 
@@ -105,7 +100,6 @@ function stripNonProse(text: string): string {
     .replace(/<\/?[a-z][^<>]*>/gi, " ");
 }
 
-/** `rtl` when the message holds more right-to-left words than other words. */
 export function resolveMarkdownTextDirection(text: string): MarkdownDirection {
   return scriptDirection(stripNonProse(text)) ?? "ltr";
 }

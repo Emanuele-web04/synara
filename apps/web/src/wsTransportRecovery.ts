@@ -1,9 +1,6 @@
-// FILE: wsTransportRecovery.ts
-// Purpose: Pure transitions for WsTransport's protocol-recovery state: the
-//          recovery episode phase (ready / scheduled / recovering / tripped),
-//          the failed-candidate marker, and the consecutive-defect breaker.
-// Layer: Web transport helpers
-// Exports: WsRecoveryState and one transition per recovery event.
+// Pure transitions for WsTransport's protocol-recovery state: the
+// recovery episode phase (ready / scheduled / recovering / tripped),
+// the failed-candidate marker, and the consecutive-defect breaker.
 //
 // WsTransport owns every side effect (timers, microtasks, reconnect, console,
 // state listeners, stream teardown) and every guard on its own fields
@@ -16,11 +13,11 @@
 //
 // Field meaning per phase:
 // - ready:      episodeRef, suppressedSessionId, firstFailureAt are null and
-//               escalated is false (after a reset); candidate/defects may be set.
+// escalated is false (after a reset); candidate/defects may be set.
 // - scheduled:  episodeRef, suppressedSessionId, firstFailureAt set; escalated false.
 // - recovering: as scheduled; escalated flips once the diagnostic is logged.
 // - tripped:    terminal; episodeRef is the tripping failure. Other episode
-//               fields keep whatever the previous phase left (never read).
+// fields keep whatever the previous phase left (never read).
 // candidateFailedSessionId and the defect counter live across phases.
 
 export type WsRecoveryPhase = "ready" | "scheduled" | "recovering" | "tripped";
@@ -64,11 +61,9 @@ export function isWsRecoveryCandidateFailed(state: WsRecoveryState, sessionId: n
 export type WsRecoveryFailureDecision =
   /** Recovery is tripped; the failure is not acted on. */
   | "ignore"
-  /** The defect budget is exhausted: the caller trips the breaker. */
   | "trip"
   /** A reconnect is in flight: retry only after it settles, if still current. */
   | "await-reconnect"
-  /** Schedule recovery now. */
   | "schedule";
 
 /**

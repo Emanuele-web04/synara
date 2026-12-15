@@ -1,14 +1,3 @@
-// FILE: fileLanguageMap.ts
-// Purpose: Resolve a file name to its Shiki language without loading `@pierre/diffs`.
-// Layer: Web syntax-highlighting utilities
-//
-// `FILE_NAME_TO_LANGUAGE` mirrors `EXTENSION_TO_FILE_FORMAT` from `@pierre/diffs` (Apache-2.0)
-// and the lookup below mirrors its `getFiletypeFromFileName`, so chat code
-// references, the file preview and the diff renderer resolve languages
-// identically while the diff library stays out of the initial chat bundle.
-// `fileLanguageMap.test.ts` fails when the two drift; after a library upgrade,
-// copy the new entries here.
-
 export const FILE_NAME_TO_LANGUAGE: Readonly<Record<string, string>> = {
   "1c": "1c",
   abap: "abap",
@@ -360,7 +349,6 @@ export const FILE_NAME_TO_LANGUAGE: Readonly<Record<string, string>> = {
 const COMPOUND_EXTENSION_PATTERN = /\.([^/\\]+\.[^/\\]+)$/;
 const SIMPLE_EXTENSION_PATTERN = /\.([^.]+)$/;
 
-/** Highlighter language for a file name: exact name, then compound, then simple extension. */
 export function resolveLanguageFromFileName(fileName: string): string {
   const exact = lookup(fileName);
   if (exact !== undefined) return exact;

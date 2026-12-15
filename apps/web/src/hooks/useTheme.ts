@@ -1,8 +1,3 @@
-// FILE: useTheme.ts
-// Purpose: Persists the Codex-style theme store and projects the active pack into DOM CSS variables.
-// Layer: Web appearance state hook
-// Exports: useTheme for mode, resolved variant, theme-pack import/export, and active theme metadata.
-
 import { useEffect, useSyncExternalStore } from "react";
 import { readDesktopWindowTranslucency } from "../lib/desktopWindowTranslucency";
 import {
@@ -36,7 +31,6 @@ import {
 type ThemeSnapshot = {
   state: ThemeState;
   systemDark: boolean;
-  /** The desktop refused the last custom blur and fell back to vibrancy. */
   desktopBlurUnavailable: boolean;
 };
 
@@ -54,8 +48,6 @@ let currentSnapshot: ThemeSnapshot | null = null;
 let lastDesktopTheme: ThemeMode | null = null;
 let lastDesktopWindowMaterial: string | null = null;
 let desktopBlurUnavailable = false;
-
-// ─── Store wiring ─────────────────────────────────────────────────────────
 
 function emitChange() {
   refreshSnapshot();
@@ -158,8 +150,6 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-// ─── DOM projection ───────────────────────────────────────────────────────
-
 function applyThemeState(state: ThemeState, suppressTransitions = false) {
   if (typeof document === "undefined" || typeof window === "undefined") {
     return;
@@ -253,7 +243,6 @@ function syncDesktopWindowMaterial(cssMaterial: WindowMaterial, blur: number | n
   lastDesktopWindowMaterial = key;
   void setWindowMaterial({ material, blurRadius }).then(
     (applied) => {
-      // Vibrancy always applies; only a custom blur can be refused by the window server.
       const unavailable = material === "translucent" && !applied;
       if (lastDesktopWindowMaterial !== key || desktopBlurUnavailable === unavailable) return;
       desktopBlurUnavailable = unavailable;
@@ -271,8 +260,6 @@ function syncDesktopWindowMaterial(cssMaterial: WindowMaterial, blur: number | n
 if (typeof document !== "undefined") {
   applyThemeState(readStoredThemeState());
 }
-
-// ─── Public hook ──────────────────────────────────────────────────────────
 
 function setTheme(nextTheme: ThemeMode) {
   updateStoredThemeState((state) => ({

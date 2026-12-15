@@ -1,14 +1,3 @@
-// FILE: composerPrediction.ts
-// Purpose: The pure rules behind composer predictions: which settled turn may request one,
-//          when the ghost text may show, what a result means for the turn, when a request
-//          is retried, and which key accepts it. Also the in-memory store that keeps one
-//          entry per key.
-// Layer: Web logic (no React, no transport)
-// Exports: composerPredictionKey, resolveComposerPredictionInstanceId,
-//          resolveComposerPredictionTarget, canShowComposerPrediction,
-//          shouldAcceptComposerPrediction, composerPredictionEntryForResult,
-//          nextComposerPredictionRequest, composerPredictionStore
-
 import type {
   ModelSelection,
   OrchestrationLatestTurn,
@@ -19,7 +8,6 @@ import type {
 import { resolveModelSelectionInstanceId } from "@synara/shared/providerInstances";
 import { createStore } from "zustand/vanilla";
 
-/** The key a prediction lives under: host, provider instance (account), thread, and turn. */
 export interface ComposerPredictionTarget {
   readonly key: string;
   readonly threadId: ThreadId;
@@ -43,7 +31,6 @@ export type ComposerPredictionEntry =
   | { readonly status: "ready"; readonly suggestion: string }
   | {
       readonly status: "unavailable";
-      /** Requests that got no answer so far. */
       readonly attempts: number;
       /** A provider may have already run, so only the first request can be retried. */
       readonly limitRetries?: true;
@@ -186,12 +173,9 @@ export function shouldAcceptComposerPrediction(input: {
  */
 export const COMPOSER_PREDICTION_RETRY_DELAYS_MS: ReadonlyArray<number> = [2_000, 5_000, 15_000];
 
-/** Most entries the store keeps; the oldest key is forgotten first. */
 export const COMPOSER_PREDICTION_STORE_LIMIT = 64;
-/** Most settled keys remembered, in memory and in the window's session storage. */
 export const COMPOSER_PREDICTION_SETTLED_LIMIT = 256;
 
-// v1 also recorded transient failures and discarded drafts as settled turns.
 const SETTLED_STORAGE_KEY = "synara:composer-prediction-settled:v2";
 
 function readSettledKeys(): ReadonlySet<string> {

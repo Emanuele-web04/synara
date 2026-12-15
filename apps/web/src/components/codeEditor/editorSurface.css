@@ -38,7 +38,6 @@
   font-family: var(--font-ui-family);
   font-size: var(--app-font-size-ui);
 }
-/* The quick-fix menu is a context view on the editor container, outside .monaco-editor. */
 .synara-code-editor .action-widget .monaco-list-row,
 .synara-code-editor .action-widget .action-list-filter-input {
   border-radius: var(--radius-sm);
@@ -48,8 +47,6 @@
   font-family: var(--font-ui-family);
   font-size: var(--app-font-size-ui);
 }
-/* Peek views (definition, references, problems) are Synara panels inside the
-   editor: a rounded, bordered card with the UI font in its header and tree. */
 .synara-code-editor .monaco-editor .zone-widget .zone-widget-container {
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -78,11 +75,9 @@
   font-family: var(--font-ui-family);
   font-size: var(--app-font-size-ui);
 }
-/* The lightbulb sits in the glyph margin next to the breakpoint column. */
 .synara-code-editor .monaco-editor .lightBulbWidget {
   border-radius: var(--radius-sm);
 }
-/* Sticky headers take the dense glass surface the horizontally scrolled gutter uses. */
 .synara-code-editor .monaco-editor .sticky-widget {
   border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
 }
@@ -90,8 +85,6 @@
 .synara-code-editor .monaco-editor .view-lines span[class*="inlayHint"] {
   border-radius: var(--radius-sm);
 }
-/* Collapsed unchanged regions in diffs: the elevated surface, UI font, and
-   breadcrumbs that match Synara's file-header crumbs. */
 .synara-code-editor .monaco-diff-editor .diff-hidden-lines {
   font-family: var(--font-ui-family);
   font-size: var(--app-font-size-ui-sm);
@@ -131,7 +124,6 @@
 .synara-code-editor .monaco-editor .find-widget .matchesCount {
   height: var(--find-row-height);
 }
-/* Close is positioned outside the flex row; use that row's center too. */
 .synara-code-editor .monaco-editor .find-widget > .button.codicon-widget-close {
   top: calc(3px + var(--find-row-height) / 2);
   transform: translateY(-50%);
@@ -146,7 +138,6 @@
 }
 .synara-code-editor .monaco-editor .find-widget > .find-part .monaco-findInput > .controls,
 .synara-code-editor .monaco-editor .find-widget > .replace-part .monaco-findInput > .controls {
-  /* Stay on the first line when a query grows to multiple lines. */
   top: calc(var(--find-row-height) / 2);
   transform: translateY(-50%);
 }
@@ -183,7 +174,6 @@
   font-family: var(--font-chat-code-family);
   font-size: var(--app-font-size-chat-code);
 }
-/* The engine's scrollbars sit flush with the row edge; keep them Synara-thin and clear. */
 .synara-code-editor .monaco-editor .monaco-scrollable-element > .scrollbar > .slider {
   border-radius: 999px;
 }
@@ -194,7 +184,6 @@
   }
 }
 
-/* Breakpoints and the paused line use the status tokens the rest of Synara uses. */
 .synara-code-editor .synara-debug-breakpoint::after {
   content: "";
   display: block;

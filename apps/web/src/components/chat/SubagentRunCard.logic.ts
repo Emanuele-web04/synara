@@ -1,12 +1,4 @@
 import { t } from "~/i18n";
-// FILE: SubagentRunCard.logic.ts
-// Purpose: Folds routed subagent work into entries for its invocations, and
-// derives each transcript card's rows (identity, live state, current action,
-// durations, result preview, nested subagents) and its
-// header counts.
-// Layer: Chat transcript logic
-// Exports: foldSubagentRunWorkEntries, deriveSubagentRunCard, scanSubagentRunCards,
-// summarizeRunningAgents, and the card model types
 
 import { ThreadId, type ModelSelection, type TurnId } from "@synara/contracts";
 import { storedModelDisplaySlug } from "@synara/shared/model";
@@ -185,7 +177,6 @@ export function foldSubagentRunWorkEntries(
     }
   }
 
-  // A subagent's progress reports become its row's current step.
   entries.forEach((entry, index) => {
     const progress = entry.subagentProgress;
     if (!progress) {
@@ -247,8 +238,6 @@ export function isSubagentRunWorkEntry(
   return entry.subagentRun !== undefined;
 }
 
-// ── Card model ────────────────────────────────────────────────────────────────
-
 export type SubagentRunPhase =
   | "starting"
   | "running"
@@ -260,26 +249,21 @@ export type SubagentRunPhase =
   | "interrupted";
 
 export interface SubagentRunAction {
-  /** The shell command the subagent is (or was last) running. */
   command: string | null;
   /** A plain description when the step is not a shell command. */
   label: string | null;
 }
 
-/** What a row's model label reads from. */
 export interface SubagentRunModel {
   /** The child's selection, or the parent's until the child is known. */
   selection: ModelSelection;
-  /** The model and effort the launch asked for, over the selection's own. */
   requestedModel: string | null;
   requestedEffort: string | null;
 }
 
 export interface SubagentRunRow {
   key: string;
-  /** Identity, status, and the task-control handle Stop/background use. */
   item: ComposerSubagentStripItem;
-  /** The child thread, once it is known. */
   threadId: ThreadId | null;
   /** Null when neither the child nor the parent thread is known. */
   model: SubagentRunModel | null;
@@ -287,7 +271,6 @@ export interface SubagentRunRow {
   startedAtMs: number | null;
   endedAtMs: number | null;
   action: SubagentRunAction | null;
-  /** One-line result preview (done) or cause (failed). */
   outcomeText: string | null;
   nested: SubagentRunRow[];
 }
@@ -302,9 +285,7 @@ export interface SubagentRunCounts {
 
 export interface SubagentRunCardModel {
   rows: SubagentRunRow[];
-  /** Subagents launched by the card's subagents, at any depth. */
   nestedCount: number;
-  /** Over every row, nested ones included. */
   counts: SubagentRunCounts;
   isLive: boolean;
   /** Every subagent ended because it was stopped. */
@@ -602,7 +583,6 @@ function rowTiming(
   };
 }
 
-// Every card on a thread looks its children up in the same threads array.
 const threadsByIdCache = new WeakMap<
   ReadonlyArray<SubagentRunThread>,
   ReadonlyMap<string, SubagentRunThread>
@@ -723,14 +703,11 @@ export function deriveSubagentRunCard(input: {
   subagents: ReadonlyArray<WorkLogSubagent>;
   run: WorkLogSubagentRun;
   threads: ReadonlyArray<SubagentRunThread>;
-  /** The thread whose transcript shows the card (the subagents' parent). */
   parentThreadId: ThreadId | null;
   backgroundedProviderThreadIds?: ReadonlySet<string>;
   /** False once the turn that launched them is over (defaults to live). */
   launchTurnLive?: boolean;
-  /** Parent-side task completions, keyed by launching tool call id. */
   taskEndByToolUseId?: ReadonlyMap<string, SubagentTaskEnd>;
-  /** The thread's provider runtime has ended (see isSessionRuntimeRetired). */
   runtimeRetired?: boolean;
 }): SubagentRunCardModel {
   const translate = input.translate ?? t;
@@ -740,7 +717,6 @@ export function deriveSubagentRunCard(input: {
   const memberByKey = new Map(input.run.members.map((member) => [member.key, member]));
   const backgrounded = input.backgroundedProviderThreadIds ?? new Set<string>();
   const visited = new Set<string>();
-  // Before its child thread is known, a subagent runs on its parent's selection.
   const parentSelection = input.parentThreadId
     ? (threadById.get(input.parentThreadId)?.modelSelection ?? null)
     : null;
@@ -844,8 +820,6 @@ export function deriveSubagentRunCard(input: {
     endedAtMs: !isLive && endTimes.length > 0 ? Math.max(...endTimes) : null,
   };
 }
-
-// ── Presentation ─────────────────────────────────────────────────────────────
 
 /**
  * A row's model as the composer names it, without the "Claude" the provider
@@ -968,7 +942,6 @@ export function describeSubagentRunRow(
 }
 
 export interface SubagentRunHeaderDescription {
-  /** "Created subagent" / "Created 3 subagents". */
   title: string;
   /** The one subagent's name when the card holds a single launch. */
   subject: string | null;
@@ -1042,11 +1015,8 @@ export interface SubagentRunScanInput {
 export interface SubagentRunCardScan {
   /** The newest card with a subagent still at work: the floating chip's card. */
   latestRunningCard: { entryId: string; runningCount: number } | null;
-  /** Provider thread ids of the live rows across every card, nested ones included. */
   liveProviderThreadIds: ReadonlySet<string>;
-  /** Child thread ids of the live rows that have one. */
   liveThreadIds: ReadonlySet<string>;
-  /** Provider thread ids of every row, live or settled. */
   coveredProviderThreadIds: ReadonlySet<string>;
   /** Work entry ids of the cards with a row still live; settled cards fold with their turn. */
   liveCardEntryIds: ReadonlySet<string>;
@@ -1116,10 +1086,6 @@ export function scanSubagentRunCards(input: SubagentRunScanInput): SubagentRunCa
       };
 }
 
-/**
- * Adjacent cards from one turn render as one card: their members and subagents
- * join under the first entry's identity.
- */
 export function mergeSubagentRunEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry {
   const first = entries[0]!;
   if (entries.length === 1) return first;
@@ -1188,7 +1154,6 @@ export function summarizeRunningAgents(input: {
   for (const threadId of input.runningChildThreadIds) {
     const key = providerThreadIdFromChildId(threadId, input.rootThreadId);
     if (scan.liveThreadIds.has(threadId) || scan.liveProviderThreadIds.has(key)) continue;
-    // An agent the task model tracks is counted, or settled, by its task.
     if (tasks.trackedKeys.has(key)) continue;
     countedKeys.add(key);
   }
@@ -1222,7 +1187,6 @@ export function summarizeRunningAgents(input: {
   return { count, targetEntryId };
 }
 
-/** A child's own view shares the outcome and clock its launching card reports. */
 export function findLatestSubagentThreadRun(
   input: SubagentRunScanInput & { childThreadId: ThreadId },
 ): SubagentRunRow | null {

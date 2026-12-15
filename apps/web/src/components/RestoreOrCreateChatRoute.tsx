@@ -1,11 +1,3 @@
-// FILE: RestoreOrCreateChatRoute.tsx
-// Purpose: Shared cold-start machinery for chat index routes — guards against briefly-empty
-//          bootstrap snapshots, then defers to a caller-supplied resolver to pick the thread
-//          route to restore, falling back to creating a fresh draft. Used by the home-chat index
-//          route and the Groups index route so both get identical empty-snapshot recovery.
-// Layer: Routing
-// Depends on: sidebar UI persistence plus caller-supplied restore/fresh-chat policy.
-
 import { ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -75,8 +67,6 @@ export function RestoreOrCreateChatRoute({
     if (!(threadIds.length > 0 && emptyRestoreRecoveryState !== "idle")) {
       return;
     }
-    // Timeout-0 keeps the state write asynchronous (compiler-eligible); the
-    // recovery machine only gates async restore flows.
     const timeoutId = window.setTimeout(() => {
       emptyRestoreRecoveryRunRef.current += 1;
       setEmptyRestoreRecoveryState("idle");

@@ -53,7 +53,6 @@ export function useWorkspaceFileEditorSession(input: {
 
   useWorkspaceFileEditorSaveShortcut({ enabled, surfaceRef, onSave: save });
 
-  // Latest callbacks, mirrored at commit; the cleanups below report through them.
   const onDirtyChangeRef = useRef(onDirtyChange);
   const onSavingChangeRef = useRef(onSavingChange);
   useLayoutEffect(() => {

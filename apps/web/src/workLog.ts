@@ -88,7 +88,6 @@ export type WorkLogRequestKind = ApprovalRequestKind;
 const CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
 export const PROVIDER_CONTEXT_LIFECYCLE_ACTIVITY_KIND = "provider.context.changed";
 const SESSION_CONTEXT_RECAP_PREVIEW_MAX_CHARS = 600;
-// Cached titles remain English source data for command classification.
 const sourceTranslate: typeof t = (message, values) => t(message, { ...values, lng: "en" });
 // Mirror the same-thread Hand off activities in ProviderCommandReactor.ts.
 export const PROVIDER_HANDOFF_ACTIVITY_KIND = "provider.handoff";
@@ -104,7 +103,6 @@ export interface ProviderHandoffInfo {
   /** Full selections (effort, fast mode); rebuilt from provider + model when absent. */
   sourceModelSelection: ModelSelection;
   targetModelSelection: ModelSelection;
-  /** Prior-transcript context the target receives with its first turn. */
   contextText: string | null;
   /** Why the target could not start; only set on failure. */
   failureDetail: string | null;
@@ -165,7 +163,6 @@ export interface WorkLogSecretRequest {
   status?: SecretRequestStatus;
 }
 
-/** One tool that a Code Mode `execute` call ran inside its script. */
 export interface WorkLogNestedToolCall {
   tool: string;
   status?: string;
@@ -190,7 +187,6 @@ export interface WorkLogEntry {
   changedFiles?: ReadonlyArray<string>;
   tone: "thinking" | "tool" | "info" | "error";
   toolTitle?: string;
-  /** Localized inferred heading; source toolTitle stays unchanged. */
   displayToolTitle?: string;
   toolName?: string;
   /** MCP server that served the call; picks the row's icon (connector, brand). */
@@ -212,28 +208,18 @@ export interface WorkLogEntry {
   grantedCommandApproval?: true;
   subagents?: ReadonlyArray<WorkLogSubagent>;
   subagentAction?: WorkLogSubagentAction;
-  // Set on the one entry a turn's subagents fold into: the transcript renders
-  // it as the subagent card (see SubagentRunCard.logic.ts).
   subagentRun?: WorkLogSubagentRun;
   automation?: WorkLogAutomation;
   connectorProposalId?: string;
   /** An agent's private secret request card; the value itself never reaches the client log. */
   secretRequest?: WorkLogSecretRequest;
   synaraThreadCreation?: WorkLogSynaraThreadCreation;
-  // A canvas the turn's agent wrote to; the transcript shows one card per work.
   canvasTurn?: WorkLogCanvasTurn;
-  // Deterministic coordinator-monitor rows (worker settled / stuck /
-  // batch roll-up) render as compact centered pills in the coordinator
-  // conversation, each carrying a link into the reported thread.
   synaraWorkerNotice?: WorkLogSynaraWorkerNotice;
-  // Mates (Beta) cards a mate's thread carries: delegations, choice cards, reports, and the
-  // "From <mate>" label a mate leaves in a chat it wrote to (see components/mates/).
   matesNotice?: WorkLogMatesNotice;
   // The command a SynMate approval rule approved without asking (its `mate-rule.allowed` line).
   ruleAllowedCommand?: string;
-  // The provider's checklist snapshot, rendered as an inline card of its steps.
   taskList?: ReadonlyArray<TaskListTaskSnapshot>;
-  // Completion notices and Monitor updates both anchor the response they woke.
   monitorNotification?: {
     taskId: string;
     name: string;
@@ -278,7 +264,6 @@ export interface WorkLogEntry {
   // (e.g. user-input.requested -> question glyph) instead of the generic
   // tone fallback. Same rationale as `toolName` below.
   activityKind?: OrchestrationThreadActivity["kind"];
-  // Codex sends reasoning as its own item between tool calls in one work run.
   codexReasoning?: true;
   // Provider-native event type carried through the activity payload (e.g.
   // "background_tasks_changed") so the timeline can pick a specific icon.
@@ -378,7 +363,6 @@ export interface WorkLogBackgroundTask {
   taskId: string;
   taskType: string | null;
   description: string | null;
-  // The command that runs in the background, from the launching tool call.
   command: string | null;
   status: "running" | WorkLogBackgroundTaskOutcome;
   startedAt: string;
@@ -390,24 +374,18 @@ export interface WorkLogBackgroundTask {
 }
 
 export interface WorkLogSubagentProgress {
-  /** The spawning tool call id: the subagent's provider thread id. */
   toolUseId: string;
-  /** First progress activity in this invocation, stable across parent turns. */
   invocationId?: string;
   title: string | null;
-  /** The subagent's final state, once it ended. */
   outcome?: "completed" | "failed" | "stopped";
 }
 
-/** A `mates.*` activity; the payload is decoded where it renders. */
 export interface WorkLogMatesNotice {
   readonly kind: string;
   readonly payload: unknown;
-  /** For `mates.card`: the answer its `mates.card.resolved` activity recorded. */
   readonly resolution?: MatesCardAnswer;
 }
 
-/** A card's answer, and what it did when it did more than record itself (a merge). */
 export interface MatesCardAnswer {
   readonly optionId: string;
   readonly label: string;
@@ -457,7 +435,6 @@ export interface WorkLogSynaraWorkerNotice {
   marker: string | null;
   phrase: string | null;
   threads: ReadonlyArray<WorkLogSynaraWorkerNoticeThread>;
-  /** Synara-native action ids on a needs-you card (retry / stop / open). */
   actions?: ReadonlyArray<"retry" | "stop" | "open">;
 }
 
@@ -479,26 +456,20 @@ export interface WorkLogSubagent {
   isActive?: boolean | undefined;
 }
 
-/** What the parent's own log says about one subagent of a folded run. */
 export interface WorkLogSubagentRunMember {
-  /** The subagent's key in `subagents` (its provider thread id). */
   key: string;
   /** When the launching call first named this subagent. */
   launchedAt: string;
-  /** The latest step the subagent reported to its launcher. */
   latestStep: string | null;
-  /** Final state from the subagent's task completion, once it ended. */
   outcome: "completed" | "failed" | "stopped" | null;
   /** The launching call's own error, when the launch itself failed. */
   failure: string | null;
   /** When a later collab call first reported it finished (Codex "settled"). */
   settledAt: string | null;
-  /** A later launch of the same child bounds evidence for this invocation. */
   nextLaunchedAt?: string;
 }
 
 export interface WorkLogSubagentRun {
-  // Adjacent transcript calls retain their identities for jump and visibility tracking.
   entryIds?: ReadonlyArray<string>;
   members: ReadonlyArray<WorkLogSubagentRunMember>;
 }
@@ -520,7 +491,6 @@ interface DerivedWorkLogEntry extends WorkLogEntry {
   runtimeWarningMessage?: string;
   suppressStandaloneCommandStart?: boolean;
   taskListHasTasks?: boolean;
-  // Presentation recipes stay source-only in the per-activity cache.
   labelTranslation?: { message: string; values?: Record<string, unknown> } | undefined;
   taskListProgress?: { completed: number; total: number };
   subagentActionCount?: number;
@@ -660,8 +630,6 @@ export function isMissingCheckpointBaselineActivity(
   return checkpoint !== "captured" && checkpoint !== "not-applicable";
 }
 
-// Pi unsupported-UI notices are log-only now; hide the rows old hosts stored.
-// Extension notifications themselves (mode changes, saved settings) stay visible.
 const PI_UNSUPPORTED_UI_WARNING = /^Pi extension UI API '[^']+' is not supported in Synara yet\.$/;
 function isLogOnlyPiWarning(activity: OrchestrationThreadActivity): boolean {
   if (activity.kind !== "runtime.warning") return false;
@@ -774,7 +742,6 @@ export function deriveWorkLogEntries(
     .filter((activity) => !isQuietTurnLifecycleActivity(activity))
     .filter((activity) => !isQuietApprovalResolutionActivity(activity))
     .filter((activity) => activity.kind !== "account.rate-limits.updated")
-    // Environment replaces quota history and missing-checkpoint notices when available.
     .filter(
       (activity) =>
         (options.keepMissingCheckpointNotices || !isMissingCheckpointBaselineActivity(activity)) &&
@@ -788,7 +755,6 @@ export function deriveWorkLogEntries(
         activity.kind !== "context-window.updated" && activity.kind !== "context-window.configured",
     )
     .filter((activity) => activity.kind !== FAST_MODE_STATE_ACTIVITY_KIND)
-    // A resolution only updates its request's card (applied below).
     .filter((activity) => activity.kind !== SECRET_RESOLVED_ACTIVITY_KIND)
     .filter((activity) => activity.summary !== "Checkpoint captured")
     // Server-side Studio output attribution is environment-panel data, not transcript work.
@@ -908,7 +874,6 @@ function deriveSecretRequestStatuses(
 
 interface BackgroundTaskState extends WorkLogBackgroundTask {
   toolUseId: string | null;
-  // The "Moved to background" notice that first announced the task.
   noticeActivityId: string | null;
 }
 
@@ -941,13 +906,11 @@ function parseBackgroundTaskExitCode(detail: string | null): number | null {
 // own rows, so they are left out.
 function deriveBackgroundTaskStates(ordered: ReadonlyArray<OrchestrationThreadActivity>): {
   tasks: Map<string, BackgroundTaskState>;
-  // Notices that first announced a subagent: those keep their own row.
   noticesAnnouncingSubagents: Set<string>;
 } {
   const tasks = new Map<string, BackgroundTaskState>();
   const noticesAnnouncingSubagents = new Set<string>();
   const seenTaskIds = new Set<string>();
-  // Sparse background updates reuse the description from their launch event.
   const started = new Map<
     string,
     {
@@ -966,8 +929,6 @@ function deriveBackgroundTaskStates(ordered: ReadonlyArray<OrchestrationThreadAc
     const taskType = info.taskType ?? launch?.taskType ?? null;
     if (taskType === "monitor") return;
     if (taskType === "local_agent") {
-      // An untyped update can precede both the start and the first notice.
-      // Once identified, the subagent keeps its own row and first notice.
       const provisional = tasks.get(taskId);
       if (provisional) {
         tasks.delete(taskId);
@@ -1062,7 +1023,6 @@ function deriveBackgroundTaskStates(ordered: ReadonlyArray<OrchestrationThreadAc
       task.completionActivityId ??= activity.id;
     }
     if (!task || (task.status !== "running" && !reconcilesStop)) continue;
-    // Only explicit native replay evidence can reopen a provisional local stop.
     if (reconcilesStop && activity.kind === "task.updated" && payload?.status === "running") {
       task.status = "running";
       task.completedAt = null;
@@ -1081,8 +1041,6 @@ function deriveBackgroundTaskStates(ordered: ReadonlyArray<OrchestrationThreadAc
   return { tasks, noticesAnnouncingSubagents };
 }
 
-// Cheap pre-check: only a "Moved to background" notice or a backgrounded task
-// update can make a task a background task.
 function hasBackgroundTaskActivity(ordered: ReadonlyArray<OrchestrationThreadActivity>): boolean {
   return ordered.some(
     (activity) =>
@@ -1107,8 +1065,6 @@ export function deriveThreadBackgroundTasks(
   for (const task of tasks.values()) {
     if (task.toolUseId) launchToolUseIds.add(task.toolUseId);
   }
-  // The launching call's lifecycle updates repeat its input; the last one that
-  // names a command wins, as it does when the transcript merges them.
   const commandByToolUseId = new Map<string, string>();
   if (launchToolUseIds.size > 0) {
     for (const activity of ordered) {
@@ -1374,8 +1330,6 @@ function withSubagentProgressOutcomes<Entry extends WorkLogEntry>(
   });
 }
 
-// A handoff row summarizes two sessions. Each side reads the fast-mode state its own
-// session reported: the source up to the handoff, the target from there to the next one.
 function deriveHandoffFastModeNotices(
   ordered: ReadonlyArray<OrchestrationThreadActivity>,
   translate: typeof t,
@@ -1597,7 +1551,6 @@ function deriveBackgroundTaskCompletionEntries(
       createdAt: activity.createdAt,
       ...withProviderSequence(activity),
       ...(turnId ? { turnId } : {}),
-      // Status first: a trailing "finished" is trimmed as a tool status word.
       label: task.description
         ? translate("common:symbol8", {
             value0: translate(outcomeKeys[outcome]),
@@ -1675,7 +1628,6 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
-  // Recovery and pre-turn preparation feedback may precede the provider turn id.
   if (
     activity.kind === CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND ||
     activity.kind === "checkpoint.baseline.skipped"
@@ -1726,14 +1678,12 @@ function shouldKeepActivityForWorkLog(
 }
 
 function isQuietTurnLifecycleActivity(activity: OrchestrationThreadActivity): boolean {
-  // Turn starts only record the model for the turn header.
   if (activity.kind === "turn.started" || activity.kind === "turn.stop-requested") {
     return true;
   }
   if (activity.kind !== "turn.completed" && activity.kind !== "turn.aborted") {
     return false;
   }
-  // Provider lifecycle rows close internal state; assistant/result text is rendered from messages.
   return activity.tone !== "error";
 }
 
@@ -2215,8 +2165,6 @@ export function parseUserInputQuestions(
   return parsed.length > 0 ? parsed : null;
 }
 
-// Answers arrive keyed by question id (Codex, Synara UI) or by question text
-// (Claude's AskUserQuestion), as a string, a list, or `{ answers: [...] }`.
 function formatUserInputAnswer(
   answers: Record<string, unknown> | null,
   question: UserInputQuestion,
@@ -2320,7 +2268,6 @@ const publicWorkLogEntryCache = new WeakMap<
   WeakMap<typeof t, { locale: string; entry: WorkLogEntry }>
 >();
 
-// Keep streaming entry identity stable; refresh only translated presentation when the locale changes.
 function toPublicWorkLogEntry(derived: DerivedWorkLogEntry, translate: typeof t): WorkLogEntry {
   const locale = i18n.language;
   const translations = publicWorkLogEntryCache.get(derived);
@@ -2815,8 +2762,6 @@ function deriveWorkLogLiveActivity(
         : null);
   const progress = deriveWorkLogLiveActivityProgress(payload, data);
   const elapsedSeconds = firstFiniteNumber(payload?.elapsedSeconds, data?.elapsedSeconds);
-  // Updated-in-place rows keep their first createdAt; the server stamps when
-  // the latest update arrived.
   const updatedAt = asTrimmedString(payload?.lastActivityAt);
   const lastActivityAt =
     updatedAt !== null && !Number.isNaN(Date.parse(updatedAt)) ? updatedAt : activity.createdAt;
@@ -4458,7 +4403,6 @@ function extractWorkLogItemType(
   if (typeof topLevel === "string" && isToolLifecycleItemType(topLevel)) {
     return topLevel;
   }
-  // Defensive: some provider payloads nest the type inside data or data.item
   const data = asRecord(payload?.data);
   const item = asRecord(data?.item);
   const nested = data?.itemType ?? item?.type ?? item?.kind ?? payload?.type ?? payload?.kind;
@@ -4705,7 +4649,6 @@ function mergeTimelineEntries(
   return merged;
 }
 
-// Keep one grouping per source message; obsolete snapshots can be collected.
 const coalescedMessageCache = new WeakMap<
   ChatMessage,
   { readonly signature: string; readonly displayMessage: ChatMessage }
@@ -4790,7 +4733,6 @@ function coalesceAdjacentMessageSegments(entries: TimelineEntry[]): TimelineEntr
   return runs.map((run) => (Array.isArray(run) ? (replacements.get(run) ?? run[0]!) : run));
 }
 
-/** Whether a user message opens a turn of its own; a steer continues the running one. */
 export function startsNewUserTurn(message: ChatMessage): boolean {
   return (
     message.role === "user" &&
@@ -4849,7 +4791,6 @@ interface CachedTimelineDerivation {
   readonly result: TimelineEntry[];
 }
 
-// Keyed weakly by the store's message array, for the same lifetime as above.
 const timelineDerivationCache = new WeakMap<ChatMessage[], CachedTimelineDerivation>();
 
 export function deriveTimelineEntries(

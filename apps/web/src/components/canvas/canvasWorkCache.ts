@@ -1,10 +1,6 @@
-// FILE: canvasWorkCache.ts
-// Purpose: The query cache side of the canvas update pipeline: one subscriber per app applies
-//          layer deltas to the cached work, refetches one work when it cannot, defers events
-//          while this client's own writes are in flight, and never lets a work go backwards.
-// Layer: Canvas data (React Query)
-// Exports: query keys and options, storeCanvasWork, runCanvasWrite, handleCanvasChanged,
-//          applyCanvasFrameDelta, canvasWritesInFlight, subscribeCanvasWrites
+// The query cache side of the canvas update pipeline: one subscriber per app applies
+// layer deltas to the cached work, refetches one work when it cannot, defers events
+// while this client's own writes are in flight, and never lets a work go backwards.
 
 import type { CanvasChangedEvent, CanvasWork } from "@synara/contracts";
 import { applyDesignLayerEdits } from "@synara/shared/designCanvasLayers";
@@ -58,7 +54,6 @@ const writeListeners = new Set<() => void>();
 export const canvasWritesInFlight = (client: QueryClient, workId: string) =>
   syncs.get(client)?.get(workId)?.writes ?? 0;
 
-/** Calls `listener` whenever a write starts or settles; returns the unsubscribe. */
 export function subscribeCanvasWrites(listener: () => void) {
   writeListeners.add(listener);
   return () => {
@@ -133,7 +128,6 @@ function refetchWork(client: QueryClient, workId: string, sync: WorkSync) {
     });
 }
 
-/** Applies one work event to the cache; returns false when only a refetch can catch up. */
 function applyWorkEvent(client: QueryClient, event: CanvasChangedEvent): boolean {
   const key = canvasWorkQueryKey(event.workId!);
   const cached = client.getQueryData<CanvasWork>(key);
@@ -153,7 +147,6 @@ function drain(client: QueryClient, workId: string, sync: WorkSync) {
   if (queued.some((event) => !applyWorkEvent(client, event))) refetchWork(client, workId, sync);
 }
 
-/** The list, folders and turn cards are summaries of works: refresh them, coalesced. */
 function invalidateSummaries(client: QueryClient, everything = false) {
   if (listTimers.has(client)) return;
   listTimers.set(
@@ -168,7 +161,6 @@ function invalidateSummaries(client: QueryClient, everything = false) {
   );
 }
 
-/** Handles a `changed` event from the app's single canvas subscription. */
 export function handleCanvasChanged(client: QueryClient, event: CanvasChangedEvent) {
   if (event.scope === "library") return invalidateSummaries(client);
   if (event.scope !== "work" || !event.workId) {

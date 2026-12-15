@@ -1,10 +1,3 @@
-// FILE: _chat.index.tsx
-// Purpose: Restores the last chat route on app launch, falling back to a fresh home-chat draft.
-//          Also the landing for a Space that has nothing to open. Mates (Beta): a window closed
-//          on the Mates page reopens there.
-// Layer: Routing
-// Depends on: the shared restore/create route surface plus the home-chat new-chat handler.
-
 import { SpaceId, type ProjectId } from "@synara/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";

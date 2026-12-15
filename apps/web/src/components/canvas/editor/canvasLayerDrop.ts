@@ -1,16 +1,7 @@
-// FILE: canvasLayerDrop.ts
-// Purpose: Where a row dragged in the layers panel lands: the top or bottom 24% of a row drops beside it, the middle inside it but
-//          only while the pointer moves slowly, and moving sideways in 15 px steps picks the
-//          nesting depth among the parents that are valid there. Pure: rows in, a target out.
-// Layer: Canvas editor layers panel
-// Exports: LAYER_DROP_EDGE, LAYER_DEPTH_STEP, LAYER_ROW_HEIGHT, LAYER_INDENT, LAYER_AUTOSCROLL_EDGE,
-//          LAYER_INSIDE_MAX_SPEED, DropRow, LayerDrop, resolveLayerDrop
-
 /** The top and bottom share of a row that drop beside it rather than inside it. */
 export const LAYER_DROP_EDGE = 0.24;
 /** Sideways pointer travel per nesting level while dragging. */
 export const LAYER_DEPTH_STEP = 15;
-/** The row height and indent per level. */
 export const LAYER_ROW_HEIGHT = 28;
 export const LAYER_INDENT = 16;
 /** The tree scrolls while the pointer is this close to its top or bottom edge. */
@@ -20,15 +11,11 @@ export const LAYER_AUTOSCROLL_EDGE = 20;
  */
 export const LAYER_INSIDE_MAX_SPEED = 0.3;
 
-/** A row as the drop logic sees it, in list order (the front-most layer first). */
 export type DropRow = {
   key: string;
   depth: number;
-  /** The parent row's key (null for a frame row). */
   parent: string | null;
-  /** Can hold layers (a frame or a container element). */
   container: boolean;
-  /** Its children are listed below it. */
   open: boolean;
 };
 
@@ -70,7 +57,6 @@ export function resolveLayerDrop(input: {
     return false;
   };
   if (frameOnly) {
-    // Frames reorder among frames: above or below the frame the pointer is over.
     const frame = rowFrame(byKey, row);
     const edge = ratio < 0.5 && row === frame ? "before" : "after";
     const index = rows.indexOf(frame);
@@ -90,12 +76,10 @@ export function resolveLayerDrop(input: {
       depth: row.depth + 1,
       line: { key: row.key, edge: "inside" },
     };
-  // A gap between two rows: `upper` above it, `lower` below it.
   const before = ratio < 0.5;
   const upper = before ? rows[at - 1] : row;
   const lower = before ? row : rows[at + 1];
   if (!upper) {
-    // Above the first row: on top inside its parent.
     if (!lower?.parent || insideDragged(lower.parent)) return null;
     return {
       parent: lower.parent,
@@ -104,17 +88,14 @@ export function resolveLayerDrop(input: {
       line: { key: lower.key, edge: "before" },
     };
   }
-  // The deepest level: as a sibling of `upper`, or as the first child of an open `upper`.
   const deepest =
     upper.open && upper.container && lower?.parent === upper.key ? upper.depth + 1 : upper.depth;
-  // The shallowest: the level of the row below the gap (outdenting past the end of a list).
   const shallowest = Math.max(1, lower && lower.parent !== null ? lower.depth : 1);
   const depth = Math.max(Math.min(input.depth, deepest), Math.min(shallowest, deepest));
   if (depth === upper.depth + 1) {
     if (insideDragged(upper.key)) return null;
     return { parent: upper.key, below: null, depth, line: { key: upper.key, edge: "after" } };
   }
-  // The ancestor of `upper` at this depth: the drop goes visually below it, in its parent.
   let sibling: DropRow = upper;
   while (sibling.depth > depth) sibling = byKey.get(sibling.parent!)!;
   if (!sibling.parent || insideDragged(sibling.parent)) return null;

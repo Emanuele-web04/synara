@@ -1,12 +1,3 @@
-// FILE: MatesConfirmDialog.tsx
-// Purpose: SynMate's one confirmation for Stop all and Remove (the kit's AlertDialog), whichever
-//          surface asked: the sidebar's foot, a mate's menu, the mate sheet or the desktop app
-//          menu. It shows the question kept in matesActions.ts; after a removal it leaves the
-//          removed mate's chat for SynMate's. Mounted once per window: by MatesDesktopBridge at
-//          the app root, or by the mate sheet's host inside a workspace frame (no bridge there).
-// Layer: SynMate UI
-// Exports: MatesConfirmDialog
-
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -32,7 +23,6 @@ export function MatesConfirmDialog() {
   const confirm = () => {
     void confirmMatesAction().then((removedId) => {
       if (removedId === null) return;
-      // Its chat was open: SynMate's takes its place.
       const { pathname, search } = router.state.location;
       if (pathname === "/mates" && (search as { readonly mate?: string }).mate === removedId) {
         void router.navigate({ to: "/mates", search: {} });

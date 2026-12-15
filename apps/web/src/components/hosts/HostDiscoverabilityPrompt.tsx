@@ -1,9 +1,3 @@
-// FILE: HostDiscoverabilityPrompt.tsx
-// Purpose: The one-time consent step before a newly registered machine becomes
-//          visible and usable to a multi-member workspace (ADR 0002/0015).
-// Layer: Web remote-access feature (global dialog).
-// Exports: HostDiscoverabilityPrompt
-
 import { useCallback, useState } from "react";
 
 import {

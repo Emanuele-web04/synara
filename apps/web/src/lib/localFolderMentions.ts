@@ -1,8 +1,3 @@
-// FILE: localFolderMentions.ts
-// Purpose: Centralize the composer rules for entering local-folder mention browsing.
-// Layer: Web composer helper
-// Exports: local mention constants plus query/root helpers used by ChatView and command menus.
-
 export const LOCAL_FOLDER_MENTION_NAME = "local";
 
 const UNC_SHARE_ROOT_PATTERN = /^(\\\\[^\\/]+[\\/][^\\/]+)(?:[\\/]|$)/;

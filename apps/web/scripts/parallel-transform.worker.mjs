@@ -1,8 +1,3 @@
-// FILE: parallel-transform.worker.mjs
-// Purpose: Runs the React Compiler Babel plugin's own transform hook on a
-//          worker thread. See parallel-transform.ts for the protocol.
-// Layer: Web build config
-
 import { parentPort } from "node:worker_threads";
 import { createReactCompilerPlugin } from "./react-compiler-plugin.mjs";
 
@@ -38,7 +33,6 @@ port.on("message", async ({ taskId, code, id, moduleType, environment }) => {
     const value = await plugin.transform.handler.call(
       {
         environment: { name: environment.name },
-        // The hook reports Babel failures through `this.error`, which throws.
         error(failure) {
           throw Object.assign(new Error(failure.message), { [TRANSFORM_FAILURE]: failure });
         },

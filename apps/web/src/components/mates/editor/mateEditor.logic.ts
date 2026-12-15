@@ -1,13 +1,3 @@
-// FILE: mateEditor.logic.ts
-// Purpose: Pure rules of the mate editor: the form a mate, a template or a blank mate starts from,
-//          validation, the `mates.create` input, the minimal `mates.update` input, the crew, the
-//          rebase after a conflict, and error classification.
-// Layer: Web domain logic (no React, no I/O)
-// Exports: MateEditorForm, MATE_EDITOR_CREW_TEMPLATE, mateEditorFormFromMate, blankMateEditorForm,
-//          applyMateTemplate, findMateTemplate, availableMateTemplates, missingCrewTemplates,
-//          mateScopeFromForm, mateEditorIssue, mateCreateInput, crewCreateInputs, mateUpdateInput,
-//          rebaseMateEditorForm, isMateConflictError
-
 import type {
   AutomationDefinition,
   Mate,
@@ -26,7 +16,6 @@ import { MATE_CREW, MATE_TEMPLATES, mascotForIndex, type MateTemplate } from "@s
 
 import { modelSelectionsEqual } from "~/components/chat/group/groupSettingsDialog.logic";
 
-/** `openCreate({ template: "crew" })` opens the editor on the three-mate crew. */
 export const MATE_EDITOR_CREW_TEMPLATE = "crew";
 
 export type MateScopeMode = "all" | "chosen";
@@ -39,7 +28,6 @@ export interface MateEditorForm {
   readonly scopeMode: MateScopeMode;
   /** Kept while "All projects" is on so switching back restores the choice. */
   readonly projectIds: readonly ProjectId[];
-  /** Raw path rows as typed; blank rows are dropped on save. */
   readonly paths: readonly string[];
   readonly modelSelection: ModelSelection;
   /** `null`: tasks start on the chat's engine. */
@@ -87,7 +75,6 @@ export function blankMateEditorForm(input: {
   };
 }
 
-/** A template fills the mate's identity; scope, engine and behavior stay as chosen. */
 export function applyMateTemplate(form: MateEditorForm, template: MateTemplate): MateEditorForm {
   return {
     ...form,
@@ -106,7 +93,6 @@ export function findMateTemplate(name: string | null | undefined): MateTemplate 
   return MATE_TEMPLATES.find((template) => sameName(template.name, name)) ?? null;
 }
 
-/** Templates whose name no mate uses yet. */
 export function availableMateTemplates(
   mates: readonly Pick<Mate, "name">[],
 ): readonly MateTemplate[] {

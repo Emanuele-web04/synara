@@ -1,21 +1,3 @@
-// FILE: AnnouncementSheet.tsx
-// Purpose: Shared one-time announcement sheet — a hero band with a small scene, a
-// centered title and short pitch, then dismiss/confirm.
-// Layer: Root web overlay
-// Exports: AnnouncementSheet (startup slot + dialog), AnnouncementSheetPopup and FeatureAnnouncementPopup (layout only)
-//
-// The band is the same DialogHeroBand that opens Add a device, so every announcement opens
-// the same way. 420px wide; body copy and buttons follow the UI font size from Settings;
-// only the title is fixed.
-//
-// Uses the dialog system's opaque "solid" surface — the frosted composer default
-// reads translucent over the desktop, since the Electron window itself is
-// transparent under macOS vibrancy.
-//
-// The "feature" presentation is for launches that earn more room: a 480px sheet whose
-// hero is a full-bleed illustrated band with its own close button, then a centered
-// pitch and capsule actions.
-
 import { useRef, type ReactNode } from "react";
 
 import { useAnnouncementSheetSlot } from "./announcementSheetSlot";
@@ -36,11 +18,8 @@ const ACTION_BUTTON_CLASS_NAME = "flex-1 rounded-[10px] text-ui-lg sm:text-ui-lg
 const FEATURE_ACTION_BUTTON_CLASS_NAME = "min-w-28 px-5 text-ui-lg sm:text-ui-lg";
 
 interface AnnouncementSheetContent {
-  // Decorative scene rendered inside the hero band; the band owns its size and backdrop.
   hero: ReactNode;
   title: ReactNode;
-  // Two lines at 364px wide is the reference proportion; longer copy wraps to three and
-  // throws the whole vertical rhythm off.
   description: ReactNode;
   // Optional structured content (rows, a status note) below the pitch. Kept out of
   // the description because that renders as a paragraph.
@@ -106,7 +85,6 @@ export function AnnouncementSheetPopup(props: AnnouncementSheetContent) {
   );
 }
 
-/** A launch sheet: a full-bleed illustrated hero with its own close, then capsule actions. */
 export function FeatureAnnouncementPopup(props: AnnouncementSheetContent) {
   const sheetRef = useRef<HTMLDivElement>(null);
   return (
@@ -205,7 +183,6 @@ export function AnnouncementSheet(
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        // Fired by Escape / backdrop closes; the dismiss button calls onDismiss directly.
         if (!nextOpen) props.onDismiss();
       }}
     >

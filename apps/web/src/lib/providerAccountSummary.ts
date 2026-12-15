@@ -1,10 +1,3 @@
-// FILE: providerAccountSummary.ts
-// Purpose: What the settings sidebar needs to know about agent accounts — how many still
-//          need a sign-in (the Accounts badge) and each account's searchable name, email,
-//          and agent — without loading the settings panels.
-// Layer: UI support
-// Exports: summarizeProviderAccounts, isProviderOnAccountsPage, isProviderListedOnAccounts
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderKind,
@@ -61,7 +54,6 @@ export function summarizeProviderAccounts(
 ): ProviderAccountSummary {
   const statusByInstance = providerStatusesByInstance(statuses);
   const allAccounts = getProviderInstanceOptions(settings);
-  // Exactly the accounts the Accounts page lists.
   const accounts = allAccounts.filter(
     (account) =>
       isProviderOnAccountsPage(account.provider, settings.disabledProviders) &&

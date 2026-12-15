@@ -1,11 +1,3 @@
-// FILE: editorModels.ts
-// Purpose: One engine text model per native document session, shared by the
-//          file, diff and preview surfaces, plus the typed bridge to the
-//          server's language service and the multi-file edit transaction.
-// Layer: Web editor runtime
-// Exports: acquireEditorModel, ensureEditorModels, requestIntelligence,
-//          applyEditorEdits, editor URI/location helpers.
-
 import * as monaco from "monaco-editor/editor/editor.api";
 import type {
   EditorDocument,
@@ -43,7 +35,6 @@ export interface EditorModelEntry {
   cwd: string | null;
   relativePath: string;
   session: WorkspaceEditorSession | null;
-  /** Every holder: surfaces, peek dependencies and edit transactions. */
   references: number;
   /** Holders that show the model; peek dependencies are released when the last one closes. */
   surfaces: number;

@@ -1,10 +1,8 @@
-// FILE: SpaceEmptyState.tsx
-// Purpose: The one empty state for the sidebar project list, across Void and custom Spaces.
-// Layer: Sidebar / Spaces UI
+// The one empty state for the sidebar project list, across Void and custom Spaces.
 // Why: Void and custom Spaces each had their own empty state (plain centred text vs. a dashed
-//      card with an icon bubble), so the list changed character as you moved between tabs.
-//      One component, one voice: a title, a line of orientation, and an action only where
-//      there is something to do.
+// card with an icon bubble), so the list changed character as you moved between tabs.
+// One component, one voice: a title, a line of orientation, and an action only where
+// there is something to do.
 
 import { SIDEBAR_EMPTY_STATE_CLASS_NAME } from "~/sidebarRowStyles";
 import type { Space } from "~/types";

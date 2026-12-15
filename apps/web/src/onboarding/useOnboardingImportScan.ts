@@ -1,8 +1,3 @@
-// FILE: useOnboardingImportScan.ts
-// Purpose: Looks for Codex and Claude Code projects in the background as soon as one of
-//          those agents is connected, so the onboarding import step opens with results.
-// Layer: Web hook (onboarding)
-
 import {
   PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
   type ListProjectImportsResult,

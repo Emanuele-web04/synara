@@ -1,15 +1,5 @@
-// FILE: logic.ts
-// Purpose: Pure step, gate, and provider-classification rules for the first-run welcome tour.
-// Layer: Web domain helper (no React, no I/O)
-// Exports: ONBOARDING_STEPS, resolveOnboardingSteps, resolveOnboardingImportOffer,
-//          nextOnboardingStep, previousOnboardingStep,
-//          isOnboardingSetupStep, resolveOnboardingGate, resolveOnboardingCompletionToReconcile,
-//          resolveLocalOnboardingCompletion, classifyProviderSetup, summarizeProviderSetup,
-//          describeOnboardingAgentSummary, toggleSelection
-
 import type { ProviderKind, ServerProviderStatus } from "@synara/contracts";
 
-/** Every step in display order; `resolveOnboardingSteps` picks the ones this run shows. */
 export const ONBOARDING_STEPS = [
   "welcome",
   "agents",
@@ -23,7 +13,6 @@ export const ONBOARDING_STEPS = [
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 export interface OnboardingStepInputs {
-  /** The controller can host remote connections (iPhone pairing). */
   readonly remoteAvailable: boolean;
   /** The user was signed out when the tour opened, so the account step is worth showing. */
   readonly offerAccount: boolean;
@@ -123,11 +112,8 @@ export type OnboardingGate = "pending" | "show" | "hidden";
 export interface OnboardingGateInputs {
   /** Wait for an installation identity; config failures defer the tour without blocking the app. */
   readonly installationKeyStatus: "pending" | "success" | "error";
-  /** Local project state has been hydrated from the server at least once. */
   readonly threadsHydrated: boolean;
-  /** The server settings query has settled (success or error). */
   readonly settingsSettled: boolean;
-  /** Count of ordinary (non-container) projects. */
   readonly projectCount: number;
   readonly serverCompletedAt: string | null;
   /** Already scoped to this installation via `resolveLocalOnboardingCompletion`. */

@@ -1,16 +1,3 @@
-// FILE: matchHighlight.ts
-// Purpose: Split a label into matched/unmatched runs for a search query so result
-//          rows can emphasise the characters the search matched on. This is an
-//          independent client-side approximation of the server ranking in
-//          `workspaceEntries.ts` (contiguous substring preferred, then a
-//          left-to-right subsequence walk) — it is NOT guaranteed to reproduce
-//          the exact runs that earned the server score. Callers searching file
-//          entries must pass a query normalized with
-//          `normalizeWorkspaceEntrySearchQuery` (@synara/shared/searchQuery),
-//          matching what the server actually matched against.
-// Layer: Web UI utility
-// Exports: MatchSegment, buildMatchSegments
-
 export interface MatchSegment {
   text: string;
   matched: boolean;
@@ -18,7 +5,6 @@ export interface MatchSegment {
   start: number;
 }
 
-/** Indices of `needle` inside `haystack` as a left-to-right subsequence, or null. */
 function findSubsequenceIndices(haystack: string, needle: string): number[] | null {
   const indices: number[] = [];
   let needleIndex = 0;

@@ -1,8 +1,3 @@
-// FILE: useDockPaneRuntimeActivation.ts
-// Purpose: React lifecycle wrapper for right-dock runtime hydration (preview vs live).
-// Layer: Web UI hook
-// Depends on: dockPaneActivation pure policy and rightDockStore pane metadata.
-
 import type { ThreadId } from "@synara/contracts";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 

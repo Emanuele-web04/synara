@@ -1,14 +1,3 @@
-// FILE: EnvironmentSubagentsSection.logic.ts
-// Purpose: Derives the Environment panel's subagent roster: every subagent the thread
-//          (or, from a subagent thread, its parent) has spawned, not only the live-turn
-//          set the composer strip shows. Live rows lead in spawn order; settled rows follow,
-//          most recently settled first. Rows reuse the strip's identity/status and add the
-//          Claude task usage (tokens, tool uses, duration, last tool, result summary) that
-//          task.* activities carry, joined by the Task tool_use_id.
-// Layer: Environment panel logic
-// Exports: deriveEnvironmentSubagentRoster, environmentSubagentElapsedMs,
-//          formatEnvironmentSubagentMeta, and the roster types
-
 import type { OrchestrationThreadActivity, ThreadId } from "@synara/contracts";
 import { pluralize } from "@synara/shared/text";
 
@@ -60,7 +49,6 @@ function compareIsoAscending(left: string | null, right: string | null): number 
 
 export function deriveEnvironmentSubagentRoster(input: {
   workEntries: ReadonlyArray<WorkLogEntry>;
-  // Activities of the thread that owns the Task tool calls (the strip source thread).
   activities: ReadonlyArray<OrchestrationThreadActivity>;
   backgroundedProviderThreadIds?: ReadonlySet<string>;
   viewedThreadId?: ThreadId | null;
@@ -117,8 +105,6 @@ export function deriveEnvironmentSubagentRoster(input: {
   return { active, previous };
 }
 
-// Live rows tick from their spawn time; settled rows prefer the provider-reported
-// duration and fall back to the spawn→settle wall clock.
 export function environmentSubagentElapsedMs(
   item: Pick<
     EnvironmentSubagentRosterItem,

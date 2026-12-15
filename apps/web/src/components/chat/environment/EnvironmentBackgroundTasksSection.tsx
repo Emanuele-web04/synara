@@ -1,9 +1,3 @@
-// FILE: EnvironmentBackgroundTasksSection.tsx
-// Purpose: One-line Environment panel summary of the thread's background tasks
-//          ("2 running", "2 failed"). It stays one line however many tasks run;
-//          clicking it opens the full list in the right dock (BackgroundTasksDockPane).
-// Layer: Environment panel UI
-
 import { TerminalIcon } from "~/lib/icons";
 import { useTranslation } from "~/i18n";
 

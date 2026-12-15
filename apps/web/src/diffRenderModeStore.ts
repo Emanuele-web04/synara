@@ -1,10 +1,3 @@
-// FILE: diffRenderModeStore.ts
-// Purpose: Persists per-thread stacked/split diff layout choices separately from the
-//          Settings default, so in-panel toggles survive thread switches without
-//          overwriting the configurable default.
-// Layer: Web UI state store
-// Exports: per-thread diff render mode store helpers
-
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 

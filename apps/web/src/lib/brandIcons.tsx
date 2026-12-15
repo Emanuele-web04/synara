@@ -1,10 +1,3 @@
-// FILE: brandIcons.tsx
-// Purpose: Simple Icons artwork for third-party brands, shared by the plugin library and
-//   the connector catalog.
-// Layer: Web UI support
-// Exports: BrandArtwork, KNOWN_BRAND_ARTWORK, normalizeBrandKey, readableBrandColor,
-//   BRAND_GLYPH_TILE_CLASS_NAME
-
 import type { IconType } from "react-icons";
 import paperAppIcon from "~/assets/brands/paper.png";
 import { relativeLuminance } from "~/lib/relativeLuminance";
@@ -102,7 +95,6 @@ const PaperAppIcon: IconType = ({ className, style, title }) => (
   <img src={paperAppIcon} alt={title ?? ""} className={className} style={style} />
 );
 
-/** Keyed by {@link normalizeBrandKey} of the brand or product name. */
 export const KNOWN_BRAND_ARTWORK: Record<string, BrandArtwork> = {
   atlassian: { icon: SiAtlassian, color: "#0052CC" },
   canva: { icon: SiCanva, color: "#00C4CC" },
@@ -147,6 +139,5 @@ export function readableBrandColor(hex: string): string | undefined {
   return luminance === null || luminance < 0.06 ? undefined : hex;
 }
 
-/** The bordered square that frames a brand glyph in catalog rows. */
 export const BRAND_GLYPH_TILE_CLASS_NAME =
   "inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border bg-background";

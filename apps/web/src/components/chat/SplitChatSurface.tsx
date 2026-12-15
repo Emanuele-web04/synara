@@ -90,7 +90,6 @@ const BROWSER_PANEL_MIN_WIDTH = 21 * 16;
 const RIGHT_PANEL_SIDEBAR_WIDTH_STORAGE_KEY = "chat_right_panel_width";
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
 
-// Dock panes a split pane shows in place of its side panel (terminal and the run lists).
 function isSplitDockOverlayPaneKind(kind: RightDockPaneKind): boolean {
   return kind === "terminal" || kind === "subagents" || kind === "backgroundTasks";
 }
@@ -327,7 +326,6 @@ function SplitPaneEmptyState(props: {
         "flex min-h-0 min-w-0 flex-1 flex-col items-center px-6 pt-16",
         CHAT_BACKGROUND_CLASS_NAME,
       )}
-      // Pointer-only focus catcher for the pane; its search field takes keyboard focus.
       role="presentation"
       onMouseDown={props.onFocus}
     >
@@ -564,7 +562,6 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
       return;
     }
 
-    // Single-leaf split views collapse back to the single chat surface.
     const leaves = collectLeaves(activeSplitView.root);
     if (leaves.length <= 1) {
       const onlyThreadId = leaves[0]?.threadId ?? null;
@@ -586,7 +583,6 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
       return;
     }
 
-    // If the route threadId targets a non-focused pane, switch focus to that pane.
     const focusedLeaf = findLeafPaneById(activeSplitView.root, activeSplitView.focusedPaneId);
     if (
       routePaneId &&
@@ -598,7 +594,6 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
       return;
     }
 
-    // Sync the route threadId with the focused leaf's thread.
     const normalizedFocusedThreadId = resolveSplitViewFocusedThreadId(activeSplitView);
     if (normalizedFocusedThreadId && props.routeThreadId !== normalizedFocusedThreadId) {
       void navigate({

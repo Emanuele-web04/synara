@@ -57,7 +57,6 @@ function parseFileUrlHref(
     const rawPath = parsed.hostname ? `//${parsed.hostname}${parsed.pathname}` : parsed.pathname;
     if (rawPath.length === 0) return null;
 
-    // Browser URL parser encodes "C:/foo" as "/C:/foo" for file URLs.
     const normalizedPath = /^\/[A-Za-z]:[\\/]/.test(rawPath) ? rawPath.slice(1) : rawPath;
 
     return {
@@ -317,8 +316,6 @@ export function resolveMarkdownFileLinkTarget(
   const isExplicitRelativeDirectory =
     /[\\/]$/.test(pathWithoutPosition) &&
     isWorkspaceRelativePathSafe(pathWithoutPosition.replace(/[\\/]+$/, ""));
-  // Rewritten file URIs can contain forward-slash UNC paths. Use workspace
-  // containment to distinguish these from protocol-relative web links.
   const isWorkspacePath =
     cwd !== undefined &&
     (localPathsEqual(pathWithoutPosition, cwd) ||

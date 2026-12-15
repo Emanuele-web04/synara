@@ -1,11 +1,3 @@
-// FILE: TaskCard.tsx
-// Purpose: The floating card for the selected to-do: its editable title and note, property
-//          pills, then either the hand-off controls (a plain to-do), what its agent is doing
-//          and needs (a delegated one), or the way back from done. ⌘↵ anywhere on the card
-//          hands a plain to-do off, note included.
-// Layer: Tasks UI component
-// Exports: TaskCard
-
 import { GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import type { ProjectId, Todo, TodoUpdateInput } from "@synara/contracts";
 import { useEffect, useRef } from "react";
@@ -52,7 +44,6 @@ export function TaskCard({
   onUpdate: (input: TodoUpdateInput) => void;
   onUpdateAsync: (input: TodoUpdateInput) => Promise<unknown>;
   onClose: () => void;
-  /** Opens with the cursor in the note (a task just added with Tab). */
   autoFocusNotes?: boolean;
   className?: string;
 }) {

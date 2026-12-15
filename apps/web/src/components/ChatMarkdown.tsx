@@ -1,8 +1,3 @@
-// FILE: ChatMarkdown.tsx
-// Purpose: Renders assistant and plan markdown with syntax highlighting and local file links.
-// Layer: Web chat presentation component
-// Exports: ChatMarkdown
-
 import {
   CheckIcon,
   CopyIcon,
@@ -162,7 +157,6 @@ interface ChatMarkdownProps {
   text: string;
   cwd: string | undefined;
   threadId?: string | null | undefined;
-  /** Only assistant transcript rows opt into loading media from ordinary file links. */
   previewVideoLinks?: boolean;
   /** Attachments belong only to this message; source aliases never cross transcript rows. */
   imageAttachments?: ReadonlyArray<ChatAttachment> | undefined;
@@ -187,7 +181,6 @@ interface ChatMarkdownProps {
     | undefined;
   /** Case-insensitive substring to wrap while in-thread find is open. */
   findQuery?: string | undefined;
-  /** Active occurrence in this markdown body; other hits stay dimmer. */
   findActiveRange?: ThreadFindRange | null | undefined;
   /**
    * "user" renders a sent prompt: GFM plus hard line breaks (single newlines
@@ -196,7 +189,6 @@ interface ChatMarkdownProps {
    * (skills, mentions, agents, bare links) render as the shared chips.
    */
   variant?: "assistant" | "user";
-  /** Mention metadata for chip icon resolution; only used by the user variant. */
   mentionReferences?: ReadonlyArray<ProviderMentionReference> | undefined;
   /**
    * Parses and sanitizes authored HTML embedded in the markdown. Keep this
@@ -216,7 +208,6 @@ interface ChatMarkdownProps {
    * thread as its face and name). Returning null keeps the default.
    */
   renderThreadLink?: ((threadId: ThreadId, label: ReactNode) => ReactNode) | undefined;
-  /** Terminal selections rendered as inline chips inside user-message markdown. */
   terminalContexts?: ReadonlyArray<ParsedTerminalContextEntry> | undefined;
   /**
    * Makes GFM task-list checkboxes interactive. Receives the 1-based line of
@@ -603,7 +594,6 @@ function isAutomaticBidiLink(node: BidiHastNode): boolean {
     return false;
   }
   let labelNode = node.children[0];
-  // Transcript search wraps plain labels in a source-position node.
   if (labelNode?.tagName === CHAT_FIND_TEXT_TAG_NAME && labelNode.children?.length === 1) {
     labelNode = labelNode.children[0];
   }
@@ -1094,8 +1084,6 @@ function protectLiteralMarkdownDollars(value: string): {
       }
       const inlineCodeEndIndex = findInlineCodeEndIndex(value, cursor, markerEnd - cursor);
       if (inlineCodeEndIndex === -1) {
-        // An unmatched backtick is ordinary Markdown text. Preserve the raw
-        // tail and let remark-math interpret any delimiters there.
         const remainder = value.slice(cursor);
         return { text: result + remainder, hasMath: hasMath || remainder.includes("$") };
       }
@@ -1172,8 +1160,6 @@ const INLINE_CODE_FILE_PATH_MAX_LENGTH = 120;
 // Conservative on purpose: requires a recognized filename/extension and rejects
 // whitespace and URLs so ordinary prose tokens stay plain inline code.
 function inlineCodeFilePath(raw: string): string | null {
-  // Strip a pair of surrounding quotes/backticks the author may have wrapped the
-  // path in (e.g. `'src/data/social-metrics.ts'`).
   const value = raw.trim().replace(/^['"`]+|['"`]+$/g, "");
   if (value.length === 0 || /\s/.test(value) || value.includes("://")) {
     return null;
@@ -1658,7 +1644,6 @@ const MarkdownSourceTextContext = createContext("");
 // Reads the same text on demand (a table's Copy), without re-rendering per token.
 const MarkdownSourceTextReaderContext = createContext<() => string>(() => "");
 
-// Stable component types preserve code highlighting timers, copy state and image state.
 const GITHUB_ALERTS: Record<GithubAlertKind, { titleKey: string; icon: LucideIcon }> = {
   note: { titleKey: "chat:note", icon: InfoIcon },
   tip: { titleKey: "chat:tip", icon: LightbulbIcon },
@@ -1857,8 +1842,6 @@ const MARKDOWN_COMPONENTS: Components = {
     }
 
     const rawFenceInfo = extractRawFenceInfo(codeBlock.className);
-    // An agent places a visual in its reply with a fence naming the visual id.
-    // Only this transcript's own visuals render; anything else stays code.
     if (rawFenceInfo === INLINE_VISUAL_EMBED_FENCE && renderInlineVisual && !isUserVariant) {
       const visualId = readInlineVisualEmbedId(codeBlock.code);
       const visual = visualId === null ? null : renderInlineVisual(visualId);
@@ -1978,7 +1961,6 @@ const MARKDOWN_COMPONENTS: Components = {
         />
       );
     }
-    // Local videos play inline; remote video URLs keep the plain <img> path.
     if (isLocalVideoMarkdownSrc(restoredSrc)) {
       return (
         <GeneratedMarkdownVideo
@@ -2017,7 +1999,6 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
   li: function MarkdownListItem({ node, children, ...props }) {
-    // Task items carry their source line down to the checkbox via context.
     const isTaskItem =
       typeof props.className === "string" && props.className.includes("task-list-item");
     const sourceLine = node?.position?.start.line ?? null;

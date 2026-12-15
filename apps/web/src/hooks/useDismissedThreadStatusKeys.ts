@@ -1,8 +1,5 @@
-// FILE: useDismissedThreadStatusKeys.ts
-// Purpose: The thread status pills the user dismissed in the sidebar, for surfaces outside
-//          it (the Inbox) that must not list what the sidebar stopped showing.
-// Layer: Web hook over persisted sidebar UI state
-// Exports: useDismissedThreadStatusKeys
+// The thread status pills the user dismissed in the sidebar, for surfaces outside
+// it (the Inbox) that must not list what the sidebar stopped showing.
 
 import { useSyncExternalStore } from "react";
 

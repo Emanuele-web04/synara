@@ -1,8 +1,3 @@
-// FILE: ComposerModelPicker.logic.ts
-// Purpose: Pure helpers turning composer trait state into starred presets and back.
-// Layer: Chat composer state helpers
-// Depends on: composer trait resolution and the starred model storage shape.
-
 import type { ModelSlug, ProviderInstanceId, ProviderKind } from "@synara/contracts";
 import { resolveSelectableModel } from "@synara/shared/model";
 
@@ -23,8 +18,6 @@ import {
 type ComposerTraitSelection = ReturnType<typeof getComposerTraitSelection>;
 type StarredTraits = Pick<StarredModel, "effort" | "fastMode" | "serviceTier" | "thinking">;
 
-/** Tab id of the starred presets list; every other tab id is a provider account
- *  (instance id; a provider's default account shares the provider id). */
 // The colon keeps it outside the account id alphabet, so no account can claim it.
 export const STARRED_TAB = ":starred";
 export type ComposerModelPickerTab = typeof STARRED_TAB | ProviderInstanceId;
@@ -122,7 +115,6 @@ export function buildStarredModelOptionsPatch(input: {
   return patch;
 }
 
-// "High · Fast" style summary of a preset, labelled through the target model's ladder.
 export function formatStarredTraitsLabel(
   starred: StarredTraits,
   effortLevels: ComposerTraitSelection["effortLevels"],
@@ -146,7 +138,6 @@ export function formatStarredTraitsLabel(
     .join(" · ");
 }
 
-// A preset counts as "current" when every trait it pins matches the composer's.
 export function starredTraitsMatch(starred: StarredTraits, current: StarredTraits): boolean {
   return (
     (starred.effort === null || starred.effort === current.effort) &&
@@ -282,7 +273,6 @@ export function buildStarredTabRows(input: {
   });
 }
 
-// Index (0-based) of the picker row a mod+digit chord addresses, or null.
 export function modelPickerShortcutRowIndex(event: {
   key: string;
   metaKey: boolean;

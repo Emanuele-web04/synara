@@ -1,8 +1,7 @@
-/* FILE: mates.css
-   Purpose: The mate sheet (ported from HoloBot's mates/mates.css): templates, the look pickers,
-            the paired fields, a mate's default rows (MateFields.tsx, shared with New mate), the
-            coding team list, the instructions box and the footer. Every value is a kit token
-            (kit/holobot.css). */
+/* The mate sheet (ported from HoloBot's mates/mates.css): templates, the look pickers,
+   the paired fields, a mate's default rows (MateFields.tsx, shared with New mate), the
+   coding team list, the instructions box and the footer. Every value is a kit token
+   (kit/holobot.css). */
 
 .hb .mate-sheet {
   display: flex;
@@ -204,7 +203,6 @@
   font-size: var(--app-font-size-ui);
   font-weight: var(--hb-weight-medium);
 }
-/* A rule's command: exactly what runs, in the monospace face, wrapped anywhere. */
 .hb .mate-sheet__rule {
   font-family: var(--font-mono-family);
   font-size: var(--app-font-size-ui-sm);

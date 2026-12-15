@@ -1,13 +1,6 @@
-// FILE: messageTrail.logic.ts
-// Purpose: Pure helpers for the left-edge message navigation trail — project the
-//   timeline into one tick per sent message and resolve which tick is active.
-// Layer: Chat transcript shell (presentation-adjacent logic, unit-tested)
-// Depends on: timeline entry shape only — no React, no DOM.
-
 import { type MessageId } from "@synara/contracts";
 import { type TimelineEntry } from "../../session-logic";
 
-/** One tick on the navigation trail — a single message the user sent. */
 export interface MessageTrailItem {
   id: MessageId;
   /** 1-based position among sent messages, used for labels/aria. */
@@ -21,7 +14,6 @@ export interface MessageTrailItem {
    * the turn has produced no assistant text yet.
    */
   responsePreview: string;
-  /** Number of attachments on the message (rendered as a small hint). */
   attachmentCount: number;
 }
 
@@ -54,7 +46,6 @@ function normalizePreviewCached(message: { readonly text: string }): string {
 // The timeline entry array is itself immutable (rebuilt only when its inputs
 // change), so repeat renders off the same entries reuse the whole projection.
 const trailItemsByEntries = new WeakMap<readonly TimelineEntry[], MessageTrailItem[]>();
-// The most recent projection, for reuse across entry arrays (see deriveMessageTrailItems).
 let lastTrailItems: MessageTrailItem[] | undefined;
 
 function trailItemsEqual(left: readonly MessageTrailItem[], right: readonly MessageTrailItem[]) {
@@ -122,7 +113,6 @@ export function deriveMessageTrailItems(
   return reusedItems;
 }
 
-/** A sent-message row paired with its index in the virtualized row list. */
 export interface MessageTrailAnchor {
   id: MessageId;
   rowIndex: number;
@@ -156,7 +146,6 @@ export function resolveActiveTrailMessageId(
   return activeId;
 }
 
-/** Current reading anchor plus every sent-message row visible in the viewport. */
 export interface ActiveTrailSnapshot {
   currentId: MessageId | null;
   visibleIds: readonly MessageId[];
@@ -266,7 +255,6 @@ export function createActiveTrailStore(): ActiveTrailStore {
 // the pointer position. Each function is unit-tested in messageTrail.logic.test.ts.
 // ---------------------------------------------------------------------------
 
-/** Clamp `value` into `[min, max]`, finite-safe (returns `min` if the range is inverted). */
 export function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) {
     return min;
@@ -323,7 +311,6 @@ export function computeTrailGeometry(input: {
   };
 }
 
-/** Visible fixed-spacing ticks plus four neighbours on each edge. End is exclusive. */
 export function computeTrailWindow(
   geometry: TrailGeometry | null,
   scrollTop: number,
@@ -350,7 +337,6 @@ export function computeSigma(spacing: number): number {
   return clampNumber(spacing * 1.5, Math.min(spacing * 2, 8), 22);
 }
 
-/** Per-tick Gaussian weight in `[0, 1]`; exactly `1` for the tick under the pointer. */
 export function computeGaussianWeights(
   centerYs: readonly number[],
   pointerY: number,
@@ -366,7 +352,6 @@ export function computeGaussianWeights(
   });
 }
 
-/** Resolved width/opacity for one tick. */
 export interface TickStyle {
   width: number;
   opacity: number;
@@ -393,7 +378,6 @@ export function computeTickStyles(
   }));
 }
 
-/** Rest-state styles (pointer away): all `baseW`, anchor brightened. */
 export function computeRestStyles(
   count: number,
   currentAnchorIndex: number | null,
@@ -442,8 +426,6 @@ export function clampTooltipTop(
   return clampNumber(centerY, half, Math.max(half, railH - half));
 }
 
-// --- Audio wave --------------------------------------------------------
-
 // Reported levels are dB-mapped, and how loud speech lands depends on the
 // microphone: a headset sits near 0.7, a laptop microphone near 0.4. The
 // shaper follows the recent peak so either fills the wave, ignores room noise
@@ -453,7 +435,6 @@ const AUDIO_MIN_PEAK = 0.3;
 // Silence is emitted only once, so decay by elapsed time rather than report count.
 const AUDIO_PEAK_HALF_LIFE_MS = 4_000;
 
-/** Stateful level shaper: maps reported 0..1 levels onto wave height with automatic gain. */
 export function createAudioLevelShaper(): (level: number) => number {
   let peak = AUDIO_MIN_PEAK;
   let lastReportedAt = performance.now();
@@ -468,7 +449,6 @@ export function createAudioLevelShaper(): (level: number) => number {
   };
 }
 
-/** Per-frame audio envelope: rises at once with the sound, falls back gently. */
 export function stepAudioEnvelope(previous: number, target: number, release: number): number {
   return target >= previous ? target : Math.max(target, previous * release);
 }

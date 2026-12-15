@@ -1,8 +1,3 @@
-// FILE: ProviderModelPicker.tsx
-// Purpose: Renders the composer provider/model menu and supports controlled opening for shortcuts.
-// Layer: Chat composer presentation
-// Depends on: provider availability metadata, shared menu primitives, and picker trigger styling.
-
 import {
   type ModelSlug,
   type ProviderInstanceId,
@@ -146,8 +141,6 @@ function filterProviderOptionsByVisibility<T extends { value: ProviderKind }>(
   );
 }
 
-// Providers the picker may offer: installed ones in the user's order, minus hidden
-// providers, always keeping the active/locked provider reachable.
 export function resolveVisibleProviderOptions(input: {
   provider: ProviderKind;
   lockedProvider: ProviderKind | null;
@@ -967,7 +960,6 @@ type ProviderModelPickerProps = {
   showProviderInstanceChoices?: boolean;
   activeProviderIconClassName?: string;
   compact?: boolean;
-  // Icon-only trigger for narrow composers; the model name moves to title/sr-only.
   hideLabel?: boolean;
   disabled?: boolean;
   open?: boolean;
@@ -1090,7 +1082,6 @@ export const ProviderModelPicker = function ProviderModelPicker(props: ProviderM
           <ProviderIcon
             aria-hidden="true"
             className={cn(
-              // opacity-100 opts out of the Button base's [&_svg]:opacity-80 dimming.
               "size-3.5 shrink-0 opacity-100",
               providerIconClassName(activeProvider, "text-muted-foreground"),
               props.activeProviderIconClassName,

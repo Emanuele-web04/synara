@@ -1,9 +1,3 @@
-// FILE: newTaskShortcut.ts
-// Purpose: The "new task" shortcut shared by Kanban and Tasks: ⌘⌥T on macOS, Ctrl+Alt+T
-//          elsewhere — the app's mod convention and its ⌘⌥ "create new X" family.
-// Layer: Web keyboard helper
-// Exports: NEW_TASK_SHORTCUT_LABEL, isNewTaskShortcut
-
 import { isMacNavigatorPlatform } from "~/lib/utils";
 
 export const NEW_TASK_SHORTCUT_LABEL = isMacNavigatorPlatform() ? "⌥⌘T" : "Ctrl+Alt+T";

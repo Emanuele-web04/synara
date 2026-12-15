@@ -1,10 +1,3 @@
-// FILE: binaryFrameSource.ts
-// Purpose: Deliver encoded frames (device video, computer desktop captures) from
-// the server to a pane's decoder over a dedicated binary WebSocket.
-// Layer: Web transport helper
-// Exports: the shared frame-source mechanism plus the URL builder; the
-// device/computer modules wrap it with their route constants and decoders.
-
 import { makeSocketUrl } from "../wsTransport";
 
 export type FrameSourceResetReason = "closed" | "error" | "decode-failed";
@@ -67,7 +60,6 @@ interface BinaryFrameSourceOptions<Frame> {
   ) =>
     | { readonly ok: true; readonly frame: Frame }
     | { readonly ok: false; readonly reason: unknown };
-  /** Test seam for the resync cooldown clock. */
   readonly now?: () => number;
   /**
    * Rebuilding a capture session is expensive (the device route tears down and

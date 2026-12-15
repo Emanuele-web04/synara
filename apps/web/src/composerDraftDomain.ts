@@ -1,8 +1,5 @@
 import type { PendingUserInputRecoveryDraft } from "./pendingUserInputRecovery";
 import type { ComposerComputerControlMode } from "./computerControlMode";
-// FILE: composerDraftDomain.ts
-// Purpose: Defines composer draft state, stable defaults, and content/project normalization.
-// Exports: Internal domain primitives plus public facade types.
 
 import {
   type ModelSelection,
@@ -132,7 +129,6 @@ export type ComposerAssistantSelectionAttachment = ChatAssistantSelectionAttachm
 
 export type ModelSelectionByProviderInstance = Partial<Record<ProviderInstanceId, ModelSelection>>;
 
-/** The sticky new-chat choices, as the server shares them between clients. */
 export interface SharedNewThreadDefaults {
   modelSelectionByProvider: ModelSelectionByProviderInstance;
   activeProvider: ProviderInstanceId | null;
@@ -812,7 +808,6 @@ export function captureComposerPromptHistorySavedDraft(input: {
   const { threadId, draft, prompt } = input;
   return {
     prompt,
-    // Keep the same image objects here: ownership moves from visible composer to saved snapshot.
     images: [...draft.images],
     files: [...draft.files],
     nonPersistedImageIds: [...draft.nonPersistedImageIds],
@@ -1029,7 +1024,6 @@ export function composerThreadDraftIsPending(draft: ComposerThreadDraftState): b
   return composerDraftHasUnsentContent(draft.promptHistorySavedDraft ?? draft);
 }
 
-/** Longest draft excerpt a hover preview shows; the card also clamps it to a few lines. */
 export const COMPOSER_DRAFT_PREVIEW_MAX_CHARS = 280;
 
 /**

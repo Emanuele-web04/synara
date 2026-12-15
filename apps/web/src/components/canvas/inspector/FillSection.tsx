@@ -1,10 +1,3 @@
-// FILE: FillSection.tsx
-// Purpose: Inspector Fill section as a fill stack: solid, gradient and image fills shown
-//          top first, reordered by dragging, each with a type menu and (above the bottom fill)
-//          a blend mode. Gradients edit type, angle, interpolation and colour stops.
-// Layer: Canvas editor UI
-// Depends on: inspectorValues fill rules (background longhands), ColorField, dnd-kit list.
-
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { ChevronDownIcon, PlusSignIcon, RotationIcon } from "~/lib/icons";
@@ -62,14 +55,12 @@ import {
   ComposerPickerMenuSubPopup,
 } from "../../chat/ComposerPickerMenuPopup";
 
-/** Longhands a `background` shorthand also set; kept when the shorthand is split up. */
 const KEPT_LONGHANDS = [
   ["background-clip", "border-box"],
   ["background-origin", "padding-box"],
   ["background-attachment", "scroll"],
 ] as const;
 
-/** sRGB colours as the inspector writes them (#RRGGBB[AA]); wider colours stay as written. */
 function normalizeColorText(color: string): string {
   const rgba = parseCssColor(color);
   return rgba ? toCssColor(rgba) : color;
@@ -85,7 +76,6 @@ function normalizeFill(fill: Fill): Fill {
   return { ...fill, gradient: { ...fill.gradient, stops } };
 }
 
-/** A target's fill stack, read from its stored style (asset URLs as authored). */
 export function fillsOf(target: InspectorTarget): Fill[] {
   const color = resolveCssColor(target.computed["background-color"]);
   // A colour wider than sRGB stays as written, so the picker can show it as clipped.
@@ -101,7 +91,6 @@ export function fillsOf(target: InspectorTarget): Fill[] {
   }).map(normalizeFill);
 }
 
-/** The patch that gives `target` exactly `fills`. */
 function fillsPatch(target: InspectorTarget, fills: readonly Fill[]): StylePatch {
   const patch: StylePatch = formatFills(fills, { frame: target.isFrame });
   if (target.declared.has("background"))
@@ -115,7 +104,6 @@ function fillsPatch(target: InspectorTarget, fills: readonly Fill[]): StylePatch
 const sameFills = (a: readonly Fill[], b: readonly Fill[]) =>
   JSON.stringify(formatFills(a)) === JSON.stringify(formatFills(b));
 
-/** A colour with its alpha set, for the second stop of a new gradient. */
 function withAlpha(color: string, alpha: number): string {
   const rgba = resolveCssColor(color);
   return rgba ? toCssColor({ ...rgba, a: alpha }) : color;
@@ -127,12 +115,10 @@ function firstColorOf(fill: Fill): string {
   return "#FFFFFF";
 }
 
-/** Switches a fill to a solid colour or a gradient, keeping its colour and blend mode. */
 function convertFill(fill: Fill, kind: "solid" | "gradient"): Fill {
   const color = firstColorOf(fill);
   if (kind === "solid")
     return { kind: "solid", color, blend: fill.blend, layout: DEFAULT_BACKGROUND_LAYOUT };
-  // The default gradient: the colour fading out downward.
   return {
     kind: "gradient",
     blend: fill.blend,
@@ -151,7 +137,6 @@ function convertFill(fill: Fill, kind: "solid" | "gradient"): Fill {
   };
 }
 
-/** The CSS a swatch paints for a fill (images use the rendered layer, which has its blob URL). */
 function swatchStyle(fill: Fill, rendered: string | undefined): CSSProperties {
   switch (fill.kind) {
     case "solid":
@@ -187,14 +172,12 @@ export function FillSection({ model }: { model: InspectorModel }) {
     shared.map((item, at) => (at === index ? fill : item));
   const add = () => {
     if (mixed) return commit(first);
-    // A new fill goes on top of the stack (fills show top first).
     commit([
       { kind: "solid", color: "#FFFFFF", blend: "normal", layout: DEFAULT_BACKGROUND_LAYOUT },
       ...shared,
     ]);
   };
 
-  /** Opens the file picker; the chosen image becomes a work asset, then `apply` gets its URL. */
   const pickImage = (apply: (url: string) => void) => {
     pendingImage.current = apply;
     fileInput.current?.click();
@@ -279,7 +262,6 @@ export function FillSection({ model }: { model: InspectorModel }) {
 
 type FillKind = "solid" | "gradient" | "image";
 
-/** One fill of the stack: its own row, a type menu and, for gradients and images, a popover. */
 function FillRow({
   model,
   fill,
@@ -292,7 +274,6 @@ function FillRow({
 }: {
   model: InspectorModel;
   fill: Fill;
-  /** The computed layer (blob URL for images), for the swatch. */
   rendered: string | undefined;
   /** The bottom fill blends with nothing below it, so it has no blend mode. */
   bottom: boolean;
@@ -375,7 +356,6 @@ function fillDetail(fill: Fill): string {
   return "";
 }
 
-/** A gradient, image or unparsed fill: swatch and name open its editor. */
 function FillPopoverRow({
   fill,
   rendered,
@@ -443,7 +423,6 @@ const FILL_KIND_KEYS: Record<FillKind, string> = {
   image: "workspace:canvasInspectorImage",
 };
 
-/** The fill's type switch and, above the bottom fill, its blend mode. */
 function FillMenu({
   fill,
   bottom,
@@ -510,8 +489,6 @@ function FillMenu({
     </Menu>
   );
 }
-
-// ── Gradient editor ──────────────────────────────────────────────────────
 
 const sorted = (stops: readonly GradientStop[]) =>
   stops.toSorted((a, b) => a.position - b.position);
@@ -674,8 +651,6 @@ function GradientEditor({
     </>
   );
 }
-
-// ── Image editor ─────────────────────────────────────────────────────────
 
 function ImageEditor({
   fill,

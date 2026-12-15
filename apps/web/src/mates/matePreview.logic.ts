@@ -1,11 +1,8 @@
-// FILE: matePreview.logic.ts
-// Purpose: What a mate's sidebar row says under its name (HoloBot's mateRow): the last word of its
-//          thread when the thread is loaded (no automation prompt, SILENT reply, even one still
-//          streaming in, or report wake-up; a
-//          hand-off it received reads as its brief, never the internal prompt) as plain text,
-//          and when it was said; the time the row shows beside its name.
-// Layer: Web domain logic (pure)
-// Exports: MatePreview, latestMatePreview, latestMateActivityAt
+// What a mate's sidebar row says under its name (HoloBot's mateRow): the last word of its
+// thread when the thread is loaded (no automation prompt, SILENT reply, even one still
+// streaming in, or report wake-up; a
+// hand-off it received reads as its brief, never the internal prompt) as plain text,
+// and when it was said; the time the row shows beside its name.
 
 import {
   MATE_DELEGATION_MESSAGE_PREFIX,

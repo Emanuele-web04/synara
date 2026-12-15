@@ -295,7 +295,6 @@ export function useChatComposerCommands({
         return;
       }
       if (item.type === "agent") {
-        // Insert @alias() and position cursor inside the parentheses.
         applyComposerTriggerReplacement({
           snapshot,
           trigger,
@@ -455,7 +454,6 @@ export function useChatComposerCommands({
   // Tab or Right Arrow takes a shown prediction as the draft; Enter never does.
   const acceptComposerPrediction = (event: KeyboardEvent): boolean => {
     if (!composerPrediction) return false;
-    // Re-read the editor and the store at key time: render state may be a frame behind.
     const editor = composerEditorRef.current;
     const prediction = composerPrediction.readVisible();
     if (

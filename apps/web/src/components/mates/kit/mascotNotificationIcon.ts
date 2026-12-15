@@ -1,11 +1,3 @@
-// FILE: mascotNotificationIcon.ts
-// Purpose: A mate's notification picture: its mascot alone (baked body and eyes, in its shape and
-//          colour), cropped to fill the image, as a PNG data URL, so a system notification from
-//          the mate reads as coming from the mate. One image per shape and tone, drawn once per
-//          window and reused.
-// Layer: SynMate kit
-// Exports: mascotIconSpec, createMascotIconCache, mateNotificationIcon, MascotIconSpec
-
 import type { Mate, MateMascotShape } from "@synara/contracts";
 
 import { mascotEyePath } from "./mascotEyes";
@@ -13,16 +5,13 @@ import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES } from "./mascotFaces.generated
 import { mascotImageUrl } from "./mascotImages";
 import { MASCOT_EYES, MATES_TONES, mascotToneKey } from "./mascotTones";
 
-/** Image side in pixels, sharp at the sizes notification centres use. */
 const ICON_PX = 256;
-/** Room left around the figure once it is cropped to fill the image. */
 const ICON_PADDING = 0.02;
 /** Alpha above which a pixel belongs to the figure (its soft edge included). */
 const FIGURE_ALPHA = 8;
 
 export interface MascotIconSpec {
   readonly shape: MateMascotShape;
-  /** The baked body's tone: a palette key, or SynMate's "ink"/"paper". */
   readonly tone: string;
   readonly eyes: string;
 }
@@ -63,7 +52,6 @@ export function createMascotIconCache(
   };
 }
 
-/** The live mascot's figure (Mascot.tsx's body and face) in the `size` box at `origin`. */
 function drawMascot(
   context: CanvasRenderingContext2D,
   body: HTMLImageElement,
@@ -73,7 +61,6 @@ function drawMascot(
 ): void {
   context.save();
   context.drawImage(body, origin, origin, size, size);
-  // The face's 100 x 100 box, placed as Mascot.tsx's <Face> places it.
   const face = MASCOT_FACES[spec.shape];
   context.translate(origin, origin);
   context.scale(size / 100, size / 100);

@@ -1,17 +1,13 @@
-// FILE: pin.tsx
-// Purpose: Shared semantic helpers for pin/unpin affordances.
-// Layer: web UI utility
-// Exports: pinActionLabel, PinStatusIcon
+// Shared semantic helpers for pin/unpin affordances.
 // Why: The "Pin <target>" / "Unpin <target>" verb policy and the "solid glyph only
-//      when pinned, outline otherwise" rule were duplicated (and drifting) across
-//      the sidebar project/thread rows, the project hover card, and the context
-//      menus. Centralizing both keeps every pin control's wording and glyph aligned.
+// when pinned, outline otherwise" rule were duplicated (and drifting) across
+// the sidebar project/thread rows, the project hover card, and the context
+// menus. Centralizing both keeps every pin control's wording and glyph aligned.
 
 import type { SVGProps } from "react";
 import { PinFilledIcon, PinIcon } from "./icons";
 import { t } from "~/i18n";
 
-/** Accessible verb for a pin toggle: "Pin <target>" when unpinned, "Unpin <target>" when pinned. */
 export function pinActionLabel(target: string, pinned: boolean): string {
   return t("chat:symbol7", {
     value0: pinned ? t("chat:pinned_unpin") : t("common:pin"),

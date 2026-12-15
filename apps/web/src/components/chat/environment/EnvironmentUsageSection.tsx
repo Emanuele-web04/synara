@@ -1,6 +1,3 @@
-// FILE: EnvironmentUsageSection.tsx
-// Purpose: "Usage" section of the Environment panel — a compact menu per account of the active provider.
-
 import {
   DEFAULT_SERVER_SETTINGS_VIEW,
   type ProviderKind,

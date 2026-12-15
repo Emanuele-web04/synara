@@ -1,7 +1,3 @@
-// FILE: storeNormalization.ts
-// Purpose: Normalizes orchestration projects, threads, messages, and activities with stable identity.
-// Exports: Pure normalization and equality helpers consumed by projection and event reduction.
-
 import {
   ApprovalRequestId,
   MessageId,
@@ -1434,9 +1430,6 @@ export function withOrchestrationEventSequence(
   activity: OrchestrationThreadActivity,
   sequence: number,
 ): OrchestrationThreadActivity {
-  // Match the read-model projection: runtime journal activity sequences and
-  // orchestration envelope sequences are different counters. Overwriting the
-  // former only on live updates reorders snapshot history into the new turn.
   return activity.sequence !== undefined
     ? activity
     : { ...activity, sequence, sequenceSource: "orchestration" };
@@ -1859,7 +1852,6 @@ export function normalizeThreadFromReadModel(
   incoming: ReadModelThread,
   previous: Thread | undefined,
   snapshotSequence?: number,
-  /** `restoringSession`: see resolveInitialLastVisitedAt. */
   options: { readonly restoringSession?: boolean } = {},
 ): Thread {
   const modelSelection = normalizeModelSelection(incoming.modelSelection, previous?.modelSelection);
@@ -2126,8 +2118,6 @@ export function normalizeThreadFromReadModel(
     ...(resolvedHasActionableProposedPlan !== undefined
       ? { hasActionableProposedPlan: resolvedHasActionableProposedPlan }
       : {}),
-    // Only thread shells carry the server's background-task count and reply preview; detail
-    // keeps them.
     ...(previous?.pendingBackgroundTaskCount !== undefined
       ? { pendingBackgroundTaskCount: previous.pendingBackgroundTaskCount }
       : {}),
@@ -2144,7 +2134,6 @@ export function normalizeThreadShellSnapshot(
   incoming: ShellSnapshotThread,
   previous: Thread | undefined,
   snapshotSequence?: number,
-  /** `restoringSession`: see resolveInitialLastVisitedAt. */
   options: { readonly restoringSession?: boolean } = {},
 ): {
   shell: ThreadShell;

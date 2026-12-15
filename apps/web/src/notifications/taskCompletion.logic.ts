@@ -1,8 +1,3 @@
-// FILE: taskCompletion.logic.ts
-// Purpose: Detects new thread lifecycle notifications and builds alert copy.
-// Layer: Notification logic
-// Exports: lifecycle detection helpers, notification copy helpers, summarizeAssistantText
-
 import { isSilentCoordinatorCheckinReply } from "@synara/shared/coordinatorCheckin";
 import {
   defaultTerminalTitleForCliKind,
@@ -113,7 +108,6 @@ export function shouldAttemptSystemTaskNotification(input: {
   return input.enabled && !input.isWindowForeground;
 }
 
-// Treat sidebar "working" states as the only notification-worthy starting point.
 function isRunningStatus(status: ThreadSessionStatus | null | undefined): boolean {
   return status === "running" || status === "connecting";
 }
@@ -161,13 +155,11 @@ function latestAssistantMessageText(thread: Thread): string | null {
   return null;
 }
 
-/** A finished reply's opening line, as a notification shows it (a mate's done notification). */
 export function summarizeAssistantFirstLine(text: string): string | null {
   const line = markdownFirstLine(text);
   return line.length === 0 ? null : truncatePlainTextAtWord(line, NOTIFICATION_SUMMARY_MAX_LENGTH);
 }
 
-/** Where the reply of a settled turn stands, for a mate's done notification. */
 export type TurnReply =
   /** The reply's text is here: its opening line (null when it has no prose) and its summary. */
   | {
@@ -177,7 +169,6 @@ export type TurnReply =
     }
   /** The turn is still the latest, but its reply has no text here yet. */
   | { readonly kind: "pending" }
-  /** A later turn started (or the chat is gone): that turn notifies when it settles. */
   | { readonly kind: "superseded" };
 
 /**
@@ -246,8 +237,6 @@ export function collectCompletedThreadCandidates(
 
   for (const thread of nextThreads) {
     if (thread.snoozedUntil != null) continue;
-    // A subagent's own thread finishing is a step of its parent's work, and
-    // its result reaches the parent thread anyway.
     if (options.waitForSubagents && thread.parentThreadId) {
       continue;
     }

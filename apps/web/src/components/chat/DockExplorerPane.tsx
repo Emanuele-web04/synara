@@ -1,10 +1,3 @@
-// FILE: DockExplorerPane.tsx
-// Purpose: Right-dock pane that embeds the unified workspace explorer (a fixed
-//          search box over the file tree, switching to file-name results as the
-//          user types) alongside the shared file viewer.
-// Layer: Chat right-dock UI
-// Exports: DockExplorerPane
-
 import { useEffect, useRef } from "react";
 
 import type { ThreadId } from "@synara/contracts";

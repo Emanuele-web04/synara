@@ -1,9 +1,3 @@
-// FILE: voiceRecorder.ts
-// Purpose: Captures microphone audio in the browser and normalizes it to Remodex-style WAV clips.
-// Layer: Client utility hook
-// Exports: useVoiceRecorder, formatVoiceRecordingDuration, isVoiceRecordingCancelledError
-// Depends on: browser media devices, Web Audio API, the streaming WAV encoder, and FileReader.
-
 import { SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS } from "@synara/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 

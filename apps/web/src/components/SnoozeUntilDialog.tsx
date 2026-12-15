@@ -1,8 +1,3 @@
-// FILE: SnoozeUntilDialog.tsx
-// Purpose: Custom snooze date-time entry, shared by the sidebar menu and the in-chat notice.
-// Layer: Shared UI component
-// Exports: SnoozeUntilDialog
-
 import { parseFutureDateTimeLocalValue, toDateTimeLocalValue } from "../lib/threadSnooze";
 import { RenameDialog } from "./RenameDialog";
 import { useTranslation } from "~/i18n";

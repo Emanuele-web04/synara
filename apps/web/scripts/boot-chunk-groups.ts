@@ -1,21 +1,13 @@
-// FILE: boot-chunk-groups.ts
-// Purpose: Rolldown chunk groups that load each cold-boot step in a few acyclic chunks.
-// Layer: Web build config helper (vite.config.ts)
-// Depends on: Vite's Rolldown types and rolldown's group priority semantics.
-
 import path from "node:path";
 import { normalizePath, type Rolldown } from "vite";
 
-/** A boot step: the module a cold boot imports at that point, and its chunk name prefix. */
 export interface BootChunkStep {
   readonly name: string;
   readonly root: string;
 }
 
 export interface BootBandOptions {
-  /** Directory that `entry` and the step roots are relative to. */
   readonly root: string;
-  /** The entry module. Its static closure is left to the `$initial` groups. */
   readonly entry: string;
   /** Boot steps in load order. A module belongs to the first step whose root reaches it. */
   readonly steps: ReadonlyArray<BootChunkStep>;
@@ -24,7 +16,6 @@ export interface BootBandOptions {
 }
 
 export interface BootChunkGroupOptions extends BootBandOptions {
-  /** Priority of the first band; every later band gets one less. */
   readonly priority: number;
   /** Bands per step; a step that needs more puts the rest in its last band. */
   readonly maxBandsPerStep: number;

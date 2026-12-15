@@ -1,9 +1,5 @@
 import { type CanvasStreamEvent, WS_CANVAS_LIBRARY_CAPABILITY } from "@synara/contracts";
 import { readWorkspaceFrame } from "./lib/hosts/workspaceFrame";
-// FILE: wsTransport.ts
-// Purpose: Browser-side Effect RPC transport over the Synara WebSocket endpoint.
-// Layer: Web transport
-// Exports: WsTransport plus stream-selection helpers used by tests.
 
 import {
   ProductTurnObserver,
@@ -501,7 +497,6 @@ export function makeNegotiateHttpUrl(explicitUrl: string | null): string {
   return url.toString();
 }
 
-/** Only allowlisted controller state crosses the remote negotiation boundary. */
 export class RemoteConnectionUnavailableError extends Error {
   constructor(readonly state: typeof RemoteConnectionUnavailable.Type.state) {
     super("Remote host negotiation unavailable");
@@ -1375,7 +1370,6 @@ export class WsTransport {
   private featureSessionCounter = 0;
   private currentFeatureSession: FeatureSession | null = null;
   private readonly protocolOpenTimeoutMs: number | undefined;
-  /** See shouldDeclineCompressionForLocalBackend; fixed for the transport's lifetime. */
   private readonly declineCompression: boolean;
   private recovery: WsRecoveryState = createInitialWsRecoveryState();
   private recoveryEscalationTimer: number | null = null;
@@ -2060,7 +2054,6 @@ export class WsTransport {
       makeProtocolLayer(makeSocketUrl(this.explicitUrl, WS_BOOTSTRAP_PATH)),
     );
     const clientScope = runtime.runSync(Scope.make());
-    // Track the bootstrap runtime so dispose() during negotiation aborts it.
     this.runtime = runtime;
     this.clientScope = clientScope;
     try {
@@ -2578,7 +2571,6 @@ export class WsTransport {
     }
   }
 
-  /** Clears one stream's retry bookkeeping as decided by STREAM_RETRY_RESETS. */
   private resetStreamRetries(key: string, reset: StreamRetryReset): void {
     resetStreamRetryKey((field) => this.streamRetryMap(field), key, reset, clearWindowTimeout);
   }
@@ -3154,7 +3146,6 @@ export class WsTransport {
     return true;
   }
 
-  /** Hands the prefetched thread stream to a subscriber asking for the same input. */
   private claimThreadPrefetch(threadId: string, params: unknown): boolean {
     const prefetch = this.threadPrefetch;
     if (!prefetch || prefetch.claimed || prefetch.threadId !== threadId) return false;
@@ -3164,7 +3155,6 @@ export class WsTransport {
       this.threadSubscriptions.get(threadId) !== prefetch.input ||
       !this.streamCleanups.has(key)
     ) {
-      // A different input (or a stopped stream) goes through the normal restart path.
       this.dropThreadPrefetch();
       return false;
     }

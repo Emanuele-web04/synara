@@ -1,12 +1,3 @@
-// FILE: useContainerSize.ts
-// Purpose: Observe an element's content-box size with a "first measurement
-//          immediate, subsequent measurements debounced" policy. The PDF viewer
-//          uses this to resolve fit-width/fit-page scale, and the usage charts to
-//          draw at their real pixel width, without repainting on every frame while
-//          a pane divider is dragged.
-// Layer: Web hook
-// Exports: ContainerSize, useContainerSize
-
 import { useEffect, useState } from "react";
 
 export interface ContainerSize {

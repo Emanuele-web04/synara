@@ -1,18 +1,11 @@
-// FILE: inspectorValues.ts
-// Purpose: Pure parsing and mapping rules behind the canvas inspector: CSS value input,
-//          mixed values, sizing modes, the flex alignment grid, shadows, colors and fonts.
-// Layer: Canvas editor logic (no DOM)
-
 import { authoredDesignFontName } from "~/lib/designCanvas";
 
 export type StylePatch = Record<string, string | null>;
 
-/** A value that differs across the selection. Fields render it as "–". */
 export const MIXED = Symbol("mixed");
 export type Mixed = typeof MIXED;
 export type MaybeMixed<T> = T | Mixed;
 
-/** The shared value, MIXED when they differ, or undefined for an empty list. */
 export function mergeValues<T>(
   values: readonly T[],
   equals: (a: T, b: T) => boolean = Object.is,
@@ -24,7 +17,6 @@ export function mergeValues<T>(
 
 export const isMixed = (value: unknown): value is Mixed => value === MIXED;
 
-/** Number field props for a merged number; NaN (a per-element mismatch) also counts as mixed. */
 export function mixedNumber(value: MaybeMixed<number> | undefined): {
   value: number | null;
   mixed: boolean;
@@ -34,15 +26,11 @@ export function mixedNumber(value: MaybeMixed<number> | undefined): {
   return { value, mixed: false };
 }
 
-/** A merged value for selects and toggles: null when mixed or empty. */
 export const single = <T>(value: MaybeMixed<T> | undefined): T | null =>
   value === undefined || isMixed(value) ? null : value;
 
-// ── Inline declarations ──────────────────────────────────────────────────
-
 export type Declaration = { property: string; value: string; important: boolean };
 
-/** Splits `text` on `separator` outside parentheses and quotes. */
 export function splitTopLevel(text: string, separator: string): string[] {
   const parts: string[] = [];
   let depth = 0;
@@ -67,7 +55,6 @@ export function splitTopLevel(text: string, separator: string): string[] {
   return parts;
 }
 
-/** Declarations of one stored inline style, in source order. */
 export function parseInlineStyle(style: string | undefined): Declaration[] {
   if (!style) return [];
   const declarations: Declaration[] = [];
@@ -86,14 +73,12 @@ export function parseInlineStyle(style: string | undefined): Declaration[] {
   return declarations;
 }
 
-/** Last declared value per property, the one that wins in the cascade. */
 export function declaredValues(declarations: readonly Declaration[]): Map<string, string> {
   const values = new Map<string, string>();
   for (const declaration of declarations) values.set(declaration.property, declaration.value);
   return values;
 }
 
-/** Properties with a dedicated inspector control; everything else is listed under Other styles. */
 const HANDLED_PROPERTIES = new Set([
   "width",
   "height",
@@ -165,8 +150,6 @@ export function isHandledProperty(property: string): boolean {
     (prefix) => property === prefix || property.startsWith(`${prefix}-`),
   );
 }
-
-// ── Number and unit input ────────────────────────────────────────────────
 
 export type CssInput =
   | { kind: "length"; value: number; unit: string }
@@ -274,7 +257,6 @@ export function evaluateArithmetic(text: string): number | null {
   return result !== null && index === source.length && Number.isFinite(result) ? result : null;
 }
 
-/** Arrow and scrub steps: 1, or 8 with Shift; fractional steps grow tenfold. */
 export const largeStepFor = (step: number) => (step >= 1 ? step * 8 : step * 10);
 
 /** Compact number text: at most `decimals` places, no trailing zeros, no "-0". */
@@ -287,14 +269,12 @@ export function formatNumber(value: number, decimals = 2): string {
 
 export const formatLength = (value: number, unit: string) => `${formatNumber(value)}${unit}`;
 
-/** A px length ("12px", "12", "0") as a number; null for anything else. */
 export function parsePx(value: string | undefined): number | null {
   if (value === undefined) return null;
   const match = /^\s*(-?(?:\d+\.?\d*|\.\d+))(px)?\s*$/i.exec(value);
   return match ? Number(match[1]) : null;
 }
 
-/** A percent length, including the `round(50%, 1px)` form stored layouts use. */
 export function parsePercent(value: string | undefined): number | null {
   if (!value) return null;
   const match = /^\s*(?:round\(\s*)?(-?(?:\d+\.?\d*|\.\d+))%/i.exec(value);
@@ -304,8 +284,6 @@ export function parsePercent(value: string | undefined): number | null {
 export const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 
-// ── Sizing modes ─────────────────────────────────────────────────────────
-
 export type SizingAxis = "width" | "height";
 export type SizingMode = "fixed" | "fit" | "fill" | "relative";
 
@@ -313,7 +291,6 @@ export type SizingContext = {
   axis: SizingAxis;
   /** The stored inline value of `width`/`height`, if any. */
   declared: string | undefined;
-  /** Computed values of the element. */
   display: string;
   position: string;
   flexGrow: number;
@@ -325,14 +302,12 @@ export type SizingContext = {
 const isFlex = (display: string) => display === "flex" || display === "inline-flex";
 const isGrid = (display: string) => display === "grid" || display === "inline-grid";
 
-/** True when the parent is a flex container whose main axis is `axis`. */
 export function isFlexMainAxis(axis: SizingAxis, parent: SizingContext["parent"]): boolean {
   if (!parent || !isFlex(parent.display)) return false;
   const row = !parent.direction.startsWith("column");
   return axis === "width" ? row : !row;
 }
 
-/** How the element sizes along `axis`: fixed, fit or fill. */
 export function readSizingMode(context: SizingContext): SizingMode {
   const { axis, parent } = context;
   const mainAxis = isFlexMainAxis(axis, parent);
@@ -369,7 +344,6 @@ export function sizingPatch(input: {
   size: number;
   parentSize: number;
   parent: SizingContext["parent"];
-  /** The mode the element has now; leaving Fill in a flex parent clears the flex shorthand. */
   current: SizingMode;
   /** An explicit amount: px for Fixed, percent for Relative. Defaults to the current size. */
   value?: number | undefined;
@@ -407,8 +381,6 @@ export function sizingPatch(input: {
   return patch;
 }
 
-// ── Flex alignment grid ──────────────────────────────────────────────────
-
 export type GridPosition = "start" | "center" | "end";
 export type AlignmentState = {
   /**
@@ -433,7 +405,6 @@ function normalizeAlign(value: string): GridPosition | "baseline" {
   return "start";
 }
 
-/** Grid cell for the current justify-content/align-items, by direction. */
 export function readAlignment(input: {
   direction: string;
   justifyContent: string;
@@ -470,12 +441,9 @@ export function alignmentPatch(
 const onAxis = (state: AlignmentState["x"], position: GridPosition) =>
   state === "spread" || state === "baseline" || state === position;
 
-/** Whether a grid cell is highlighted for the current alignment. */
 export function isAlignmentCell(state: AlignmentState, x: GridPosition, y: GridPosition) {
   return onAxis(state.x, x) && onAxis(state.y, y);
 }
-
-// ── Colors ───────────────────────────────────────────────────────────────
 
 export type Rgba = { r: number; g: number; b: number; a: number };
 
@@ -537,7 +505,6 @@ const hexByte = (value: number) =>
 export const formatHex = (color: Rgba) =>
   `${hexByte(color.r)}${hexByte(color.g)}${hexByte(color.b)}`;
 
-/** The CSS value written for a color: #RRGGBB, or #RRGGBBAA when translucent. */
 export function toCssColor(color: Rgba): string {
   const alpha = Math.round(clamp(color.a, 0, 1) * 255);
   return `#${formatHex(color)}${alpha === 255 ? "" : hexByte(alpha)}`;
@@ -545,8 +512,6 @@ export function toCssColor(color: Rgba): string {
 
 export const sameColor = (a: Rgba, b: Rgba) =>
   a.r === b.r && a.g === b.g && a.b === b.b && Math.abs(a.a - b.a) < 0.005;
-
-// ── Shadows ──────────────────────────────────────────────────────────────
 
 export type Shadow = {
   x: number;
@@ -566,7 +531,6 @@ export const DEFAULT_SHADOW: Shadow = {
   inset: false,
 };
 
-/** Box shadows in computed (`rgba(…) 0px 4px 12px 0px`) or authored order. */
 export function parseBoxShadow(value: string | undefined): Shadow[] {
   if (!value || value.trim() === "none") return [];
   const shadows: Shadow[] = [];
@@ -611,8 +575,6 @@ export function formatBoxShadow(shadows: readonly Shadow[]): string | null {
     .join(", ");
 }
 
-// ── Fonts ────────────────────────────────────────────────────────────────
-
 /** Legacy font name format used by existing previews. */
 const REGISTERED_FONT_PREFIX = "SynaraCanvas ";
 const GENERIC_FAMILIES = new Set([
@@ -631,7 +593,6 @@ const GENERIC_FAMILIES = new Set([
   "-apple-system",
 ]);
 
-/** The family a computed `font-family` resolves first, as designs name it. */
 export function primaryFontFamily(value: string | undefined): string {
   const first = splitTopLevel(value ?? "", ",")[0]?.trim() ?? "";
   const name = first.replace(/^["']|["']$/g, "").trim();
@@ -641,7 +602,6 @@ export function primaryFontFamily(value: string | undefined): string {
   );
 }
 
-/** Generic fallback for a catalog category ("sans-serif", "serif", "display", …). */
 export function fontFallback(category: string | undefined): string {
   switch (category?.toLowerCase()) {
     case "serif":
@@ -655,13 +615,11 @@ export function fontFallback(category: string | undefined): string {
   }
 }
 
-/** The `font-family` value written for a picked family. */
 export function fontFamilyValue(family: string, category?: string): string {
   if (GENERIC_FAMILIES.has(family.toLowerCase())) return family;
   return `"${family.replace(/["\\]/g, "")}", ${fontFallback(category)}`;
 }
 
-/** Weights to offer: catalog weights, or every hundred inside a variable range. */
 export function fontWeightOptions(
   family: { weights: readonly number[]; variable: boolean } | undefined,
 ): number[] {
@@ -675,7 +633,6 @@ export function fontWeightOptions(
   return [...new Set(family.weights)].toSorted((a, b) => a - b);
 }
 
-/** Case-insensitive search that prefers prefix matches, then word starts, then substrings. */
 export function searchFamilies<T extends { family: string }>(
   families: readonly T[],
   query: string,
@@ -697,8 +654,6 @@ export function searchFamilies<T extends { family: string }>(
     .map(([, family]) => family);
 }
 
-// ── Sides and corners ────────────────────────────────────────────────────
-
 export const SIDES = ["top", "right", "bottom", "left"] as const;
 export type Side = (typeof SIDES)[number];
 export const CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"] as const;
@@ -714,7 +669,6 @@ export function borderSides(
   return active.length === 1 ? active[0]! : "custom";
 }
 
-/** Border width patch that puts `width` on `side` (or every side) and clears the others. */
 export function borderWidthPatch(side: Side | "all", width: number): StylePatch {
   const value = `${formatNumber(Math.max(0, width))}px`;
   if (side === "all")
@@ -763,14 +717,11 @@ export function readLetterSpacing(declared: string | undefined, computed: string
   return { value: parsePx(computed) ?? 0, unit: "px" };
 }
 
-/** The value written for a typed or scrubbed unit value; undefined ignores the input. */
 export function unitValueText(input: CssInput, keywords: Readonly<Record<string, string | null>>) {
   if (input.kind === "keyword")
     return input.keyword in keywords ? keywords[input.keyword] : undefined;
   return `${formatNumber(input.value, 3)}${input.unit}`;
 }
-
-// ── Rotation ─────────────────────────────────────────────────────────────
 
 /** Degrees of a CSS angle ("45deg", "0.5turn", "1rad", "100grad", "0"); null otherwise. */
 export function angleDegrees(text: string | undefined): number | null {
@@ -791,7 +742,6 @@ export function angleDegrees(text: string | undefined): number | null {
   }
 }
 
-/** The rotation in a computed `transform` matrix, in degrees (0 for none). */
 export function transformRotation(transform: string | undefined): number {
   const match = /^matrix(?:3d)?\(([^)]*)\)$/.exec(transform?.trim() ?? "");
   if (!match) return 0;
@@ -810,17 +760,12 @@ export function rotateDegrees(rotate: string | undefined): number {
   return 0;
 }
 
-/** An angle in (-180, 180], as the rotate-90° button leaves it. */
 export function normalizeDegrees(value: number): number {
   let degrees = ((value % 360) + 360) % 360;
   if (degrees > 180) degrees -= 360;
   return Number(formatNumber(degrees));
 }
 
-/**
- * The patch that shows `degrees` of rotation. Rotation is stored as `rotate`; a transform
- * that is only `rotate(…)` moves there, any other transform keeps its share of the angle.
- */
 export function rotationPatch(
   degrees: number,
   declaredTransform: string | undefined,
@@ -832,10 +777,7 @@ export function rotationPatch(
   return { ...(pure ? { transform: null } : {}), rotate: own === 0 ? null : `${own}deg` };
 }
 
-// ── Constraints (absolute layers) ────────────────────────────────────────
-
 export type PinAxis = "x" | "y";
-/** Which edge an absolute layer keeps its distance to: start (left/top), end, both, or centre. */
 export type Pin = "start" | "end" | "center" | "stretch";
 
 const PIN_PROPERTIES = {
@@ -848,7 +790,6 @@ export const pinProperties = (axis: PinAxis) => PIN_PROPERTIES[axis];
 const isSetInset = (value: string | undefined) =>
   value !== undefined && value.trim() !== "" && value.trim() !== "auto";
 
-/** The pin of one axis from the specified inset and size values of the layer. */
 export function readPin(input: { start?: string; end?: string; size?: string }): Pin {
   if (isSetInset(input.start) && /^(?:calc\(\s*)?50%/.test(input.start!.trim())) return "center";
   if (isSetInset(input.start) && isSetInset(input.end))
@@ -857,7 +798,6 @@ export function readPin(input: { start?: string; end?: string; size?: string }):
   return "start";
 }
 
-/** `left: calc(50% + 12px)`: the start edge kept at a distance from the container's centre. */
 export function centeredInset(delta: number): string {
   const amount = Number(formatNumber(Math.abs(delta)));
   if (amount === 0) return "50%";
@@ -939,8 +879,6 @@ export function insetExpansion(
   return patch;
 }
 
-// ── Align and distribute (several freely placed items) ───────────────────
-
 export type Box = { x: number; y: number; width: number; height: number };
 export type AlignMode = "left" | "center" | "right" | "top" | "middle" | "bottom";
 export type Shift = { dx: number; dy: number };
@@ -995,8 +933,6 @@ export function distributeBoxes(boxes: readonly Box[], axis: PinAxis): Shift[] {
   return shifts;
 }
 
-// ── Fills (background layers) ────────────────────────────────────────────
-
 export type BackgroundLayout = { size: string; position: string; repeat: string };
 export const DEFAULT_BACKGROUND_LAYOUT: BackgroundLayout = {
   size: "auto",
@@ -1016,12 +952,10 @@ export type GradientInterpolation = "oklab" | "oklch" | "srgb";
 export type GradientStop = { color: string; position: number };
 export type Gradient = {
   type: GradientType;
-  /** Linear direction or conic start, in degrees. */
   angle: number;
   /** A linear `to right`-style direction kept as written until the angle is edited. */
   direction: string | null;
   interpolation: GradientInterpolation;
-  /** Radial shape, size and position, or the conic position, as written. */
   shape: string;
   stops: GradientStop[];
 };
@@ -1048,7 +982,6 @@ function sideAngle(direction: string): number | null {
   const vertical = sides.find((side) => side === "top" || side === "bottom");
   const horizontal = sides.find((side) => side === "left" || side === "right");
   if (sides.length !== 2 || !vertical || !horizontal) return null;
-  // The corner's angle on a square box; the written direction is kept for other boxes.
   return { "top-right": 45, "bottom-right": 135, "bottom-left": 225, "top-left": 315 }[
     `${vertical}-${horizontal}`
   ]!;
@@ -1063,7 +996,6 @@ function resolveStopPositions(positions: ReadonlyArray<number | null>): number[]
   let previous = 0;
   for (let index = 0; index < result.length; index++) {
     if (result[index] !== null) {
-      // A position lower than an earlier one is raised to it.
       result[index] = Math.max(result[index]!, result[previous] ?? 0);
       previous = index;
       continue;
@@ -1169,7 +1101,6 @@ export function formatGradient(gradient: Gradient): string {
   return `${gradient.type}-gradient(${[config.join(" "), ...stops].filter(Boolean).join(", ")})`;
 }
 
-/** Stops spread evenly from 0% to 100%, in their current order (Distribute colors). */
 export function distributeStops(stops: readonly GradientStop[]): GradientStop[] {
   const ordered = stops.toSorted((a, b) => a.position - b.position);
   const last = ordered.length - 1;
@@ -1202,7 +1133,6 @@ export function addGradientStop(stops: readonly GradientStop[]): GradientStop[] 
   ];
 }
 
-/** A solid above other fills is written as a plain two-stop gradient of one colour. */
 function solidLayerColor(gradient: Gradient): string | null {
   const [from, to] = gradient.stops;
   return gradient.type === "linear" &&
@@ -1217,7 +1147,6 @@ function solidLayerColor(gradient: Gradient): string | null {
     : null;
 }
 
-/** One background-image layer as a fill. */
 function parseImageLayer(value: string, blend: string, layout: BackgroundLayout): Fill {
   const url = /^url\(\s*(["']?)(.*?)\1\s*\)$/i.exec(value);
   if (url) return { kind: "image", url: url[2]!, blend, layout };
@@ -1283,11 +1212,6 @@ function fillImageValue(fill: Fill): string {
   }
 }
 
-/**
- * The background longhands for a fill stack. A solid at the bottom is the background colour;
- * every other fill is an image layer. `transparent` keeps a frame from showing the default
- * white of its root when its last fill is removed.
- */
 export function formatFills(fills: readonly Fill[], { frame = false } = {}): StylePatch {
   const last = fills.at(-1);
   const bottom = last?.kind === "solid" ? last : null;
@@ -1305,7 +1229,6 @@ export function formatFills(fills: readonly Fill[], { frame = false } = {}): Sty
   };
 }
 
-/** Which of the inspector's image fits a layout is, or null for a custom one. */
 export function imageFitOf(layout: BackgroundLayout): ImageFit | null {
   const size = layout.size.trim().toLowerCase();
   const repeat = layout.repeat.trim().toLowerCase();
@@ -1319,7 +1242,6 @@ export function imageFitOf(layout: BackgroundLayout): ImageFit | null {
   return null;
 }
 
-/** Moves one item of a list to another index (drag reorder). */
 export function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
   const next = [...items];
   const [item] = next.splice(from, 1);
@@ -1328,11 +1250,8 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): T[] 
   return next;
 }
 
-// ── Shadows, inner shadows and drop shadows ──────────────────────────────
-
 export type ShadowKind = "box" | "drop" | "text";
 
-/** Box shadows split into two sections: outer (Shadow) and inset (Inner shadow). */
 export function splitBoxShadows(value: string | undefined): { drop: Shadow[]; inner: Shadow[] } {
   const shadows = parseBoxShadow(value);
   return {
@@ -1349,7 +1268,6 @@ export function joinBoxShadows(inner: readonly Shadow[], drop: readonly Shadow[]
   ]);
 }
 
-/** `text-shadow` takes no spread and no inset. */
 export function formatTextShadow(shadows: readonly Shadow[]): string | null {
   if (shadows.length === 0) return null;
   return shadows
@@ -1362,8 +1280,6 @@ export function formatTextShadow(shadows: readonly Shadow[]): string | null {
 
 export const sameShadows = (a: readonly Shadow[], b: readonly Shadow[]) =>
   formatBoxShadow(a) === formatBoxShadow(b);
-
-// ── Filters (layer and backdrop) ─────────────────────────────────────────
 
 export const FILTER_TYPES = [
   "blur",
@@ -1383,7 +1299,6 @@ export type FilterEntry =
   /** A filter function the inspector shows but does not edit (opacity(), url()…). */
   | { kind: "other"; value: string };
 
-/** The unit each filter amount is edited in. */
 export const FILTER_UNITS: Readonly<Record<FilterType, string>> = {
   blur: "px",
   brightness: "%",
@@ -1395,9 +1310,6 @@ export const FILTER_UNITS: Readonly<Record<FilterType, string>> = {
   sepia: "%",
 };
 
-/**
- * A new filter's amount: blur 4px, the others a visible change for each type.
- */
 export const FILTER_DEFAULTS: Readonly<Record<FilterType, number>> = {
   blur: 4,
   brightness: 120,
@@ -1437,7 +1349,6 @@ function parseFilterAmount(
   return { amount: Number(formatNumber(match[2] ? value : value * 100)), unit: "%" };
 }
 
-/** The functions of a `filter` or `backdrop-filter` value, in order. */
 export function parseFilterList(value: string | undefined): FilterEntry[] {
   if (!value || value.trim() === "" || value.trim() === "none") return [];
   const entries: FilterEntry[] = [];
@@ -1476,10 +1387,6 @@ export function formatFilterList(entries: readonly FilterEntry[]): string | null
   return entries.length === 0 ? null : entries.map(formatFilterEntry).join(" ");
 }
 
-/**
- * Replaces the entries of one group (drop shadows, or everything else) inside a filter list,
- * keeping the other group where it was. Extra entries go to the end, removed ones are dropped.
- */
 export function replaceFilterGroup(
   current: readonly FilterEntry[],
   member: (entry: FilterEntry) => boolean,
@@ -1496,8 +1403,6 @@ export function replaceFilterGroup(
 
 export const isDropShadowFilter = (entry: FilterEntry) => entry.kind === "drop-shadow";
 
-// ── Text formatting ──────────────────────────────────────────────────────
-
 export type TextWrap = "none" | "normal" | "pretty" | "balance";
 
 export function readTextWrap(input: { mode: string; style: string; whiteSpace: string }): TextWrap {
@@ -1508,7 +1413,6 @@ export function readTextWrap(input: { mode: string; style: string; whiteSpace: s
   return "normal";
 }
 
-/** The Wrap options as `text-wrap`; leaving None also drops a `white-space: nowrap`. */
 export function textWrapPatch(wrap: TextWrap, declaredWhiteSpace: string | undefined): StylePatch {
   return {
     "text-wrap-mode": null,
@@ -1525,7 +1429,6 @@ export function readTruncation(input: { lineClamp: string; textOverflow: string 
   return input.textOverflow === "ellipsis" ? 1 : null;
 }
 
-/** Ellipsis after `lines` lines. */
 export function truncationPatch(lines: number | null): StylePatch {
   if (lines === null)
     return {
@@ -1554,10 +1457,6 @@ const verticalOf = (value: string): VerticalAlign =>
       ? "bottom"
       : "top";
 
-/**
- * Where text sits vertically in its box. A flex row aligns its cross axis, a flex column its
- * main axis, and any other box uses `align-content` (block alignment).
- */
 export function readTextVerticalAlign(input: {
   display: string;
   direction: string;
@@ -1585,8 +1484,6 @@ export function textVerticalAlignPatch(
   return { "align-content": align === "top" ? null : align === "bottom" ? "end" : "center" };
 }
 
-// ── Underline ────────────────────────────────────────────────────────────
-
 export type DecorationLine = "underline" | "overline" | "line-through";
 export const DECORATION_LINES: readonly DecorationLine[] = [
   "underline",
@@ -1600,7 +1497,6 @@ export function readDecorationLine(value: string | undefined): DecorationLine | 
   return DECORATION_LINES.find((line) => lines.includes(line)) ?? null;
 }
 
-/** Every declaration the Underline section owns, cleared. */
 export const UNDERLINE_RESET: StylePatch = {
   "text-decoration": null,
   "text-decoration-line": null,

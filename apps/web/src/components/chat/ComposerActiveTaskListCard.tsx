@@ -1,9 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: ComposerActiveTaskListCard.tsx
-// Purpose: Active task-list capsule above the composer ("1/3 tasks", spinning while a
-// task runs). Clicking it opens the full ActiveTaskListCard in a popover.
-// Layer: Chat composer UI
-// Exports: ComposerActiveTaskListCard
 
 import { PiSlidersHorizontal } from "react-icons/pi";
 

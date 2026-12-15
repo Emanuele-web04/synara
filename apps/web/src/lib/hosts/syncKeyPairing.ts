@@ -1,7 +1,3 @@
-// FILE: syncKeyPairing.ts
-// Purpose: Encode the public pairing request for copy/paste and normalize its verification code.
-// Layer: Web remote-access feature logic
-
 import { SyncKeyPairingRequest } from "@synara/contracts";
 import { Schema } from "effect";
 

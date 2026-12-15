@@ -1,10 +1,5 @@
-// FILE: canvasGestures.ts
-// Purpose: The geometry of canvas gestures, apart from React: resize handles, drag positions,
-//          and where a dragged flow layer would drop inside its layout.
-// Layer: Canvas editor gestures
-// Exports: DRAG_THRESHOLD, ResizeHandle, resizeGeometry, dragPosition, constrainToAxis,
-//          rotateDelta, resolveFlowDrop, resolveParentDrop, offsetInParent, SpacingHandle,
-//          spacingValue
+// The geometry of canvas gestures, apart from React: resize handles, drag positions,
+// and where a dragged flow layer would drop inside its layout.
 
 import type { DesignFrame } from "@synara/contracts";
 import { DESIGN_LAYER_ATTRIBUTE, DESIGN_VOID_TAGS } from "@synara/shared/designCanvasLayers";
@@ -103,7 +98,6 @@ export function resizeGeometry(
   };
 }
 
-/** Where a dragged item's `left`/`top` (or frame x/y) lands: whole design pixels. */
 export const dragPosition = (origin: Point, delta: Point, zoom: number): Point => ({
   x: Math.round(origin.x + delta.x / zoom),
   y: Math.round(origin.y + delta.y / zoom),
@@ -122,7 +116,6 @@ export function rotateDelta(delta: Point, degrees: number): Point {
   return { x: delta.x * cos - delta.y * sin, y: delta.x * sin + delta.y * cos };
 }
 
-/** The flex spacing handles: a padding side, or the gap along the main axis. */
 export type SpacingHandle =
   | "padding-top"
   | "padding-right"
@@ -155,7 +148,6 @@ export function spacingValue(
   return Math.max(0, Math.round(origin + change));
 }
 
-/** The drag chip: "↑ 1" for a step within the same layout, "↳ Card" for a new parent. */
 function flowMoveLabel(
   frame: Pick<DesignFrame, "title" | "layers"> | undefined,
   index: LayerIndex,
@@ -291,11 +283,6 @@ export type ParentDrop = {
   label: string;
 };
 
-/**
- * The container under the pointer for a dragged absolute layer (reparenting settles when a
- * drag ends): the innermost element there that can hold layers, outside the dragged subtree,
- * or the frame itself. Null when that is the layer's own parent.
- */
 export function resolveParentDrop(
   editor: Pick<CanvasEditorApi, "elementFor" | "layers" | "frame">,
   viewport: HTMLElement,

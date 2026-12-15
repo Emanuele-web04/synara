@@ -1,10 +1,5 @@
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
-// FILE: ComputerSettingsPanel.tsx
-// Purpose: Own the Computer use settings panel: one surface for the control toggle,
-//          the honest attention-only status line, cursor colors, and the preview.
-// Layer: Settings UI components
-// Exports: ComputerSettingsPanel
 
 import {
   COMPUTER_HYPRLAND_BACKEND,
@@ -76,7 +71,6 @@ const BACKEND_DISPLAY_NAMES: Record<string, string> = {
   fake: "Test backend",
 };
 
-/** Ordered to read as a sentence of abilities, most consequential first. */
 const CAPABILITY_LABELS: ReadonlyArray<{
   readonly key: keyof ComputerCapabilities;
   readonly label: string;

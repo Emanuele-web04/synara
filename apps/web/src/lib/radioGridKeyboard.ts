@@ -1,8 +1,3 @@
-// FILE: radioGridKeyboard.ts
-// Purpose: Arrow-key handling for a grid of role="radio" buttons with a roving tabindex.
-// Layer: Web lib
-// Exports: handleRadioGridKeyDown
-
 import type { KeyboardEvent } from "react";
 
 /**

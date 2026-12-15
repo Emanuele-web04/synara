@@ -1,8 +1,3 @@
-// FILE: GitActionsControl.tsx
-// Purpose: Render the chat-header git action control, commit dialog, and action toasts.
-// Layer: Header action control
-// Depends on: git React Query hooks, native shell bridges, and shared picker/menu primitives.
-
 import { DEFAULT_GIT_TEXT_GENERATION_MODEL } from "@synara/contracts";
 import type {
   GitActionProgressEvent,

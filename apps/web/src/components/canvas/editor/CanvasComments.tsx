@@ -42,14 +42,10 @@ type Rect = { x: number; y: number; width: number; height: number };
 type Pending = { frameId: string; layerId: string | null; x: number; y: number };
 type CommentOperation = CanvasCommentChangeInput["operation"];
 
-/** Gap between a pin and the card that opens beside it. */
 const CARD_GAP = 8;
-/** How far inside its layer's edges a pin stays (world pixels). */
 const PIN_INSET = 2;
-/** Width of an open thread card (`w-68`). */
 const THREAD_CARD_WIDTH = 272;
 
-/** A world point on screen, through the camera variables the viewport keeps up to date. */
 const pinStyle = (point: { x: number; y: number }): CSSProperties => ({
   left: `calc(var(--canvas-x, 0px) + ${point.x}px * var(--canvas-zoom, 1))`,
   top: `calc(var(--canvas-y, 0px) + ${point.y}px * var(--canvas-zoom, 1))`,
@@ -73,9 +69,7 @@ export function CanvasCommentLayer({
   const editor = useCanvasEditor();
   const { page, activeCommentId, openComment } = editor;
   const userInitial = useCommentUserInitial();
-  // ⇧C hides every comment on the canvas.
   const hidden = useCanvasEditorStore((state) => state.commentsHidden);
-  // A pin stays inside its layer (a little in from the edges) when the layer shrinks.
   const pinPoint = (anchor: Pending | CanvasCommentThread) => {
     const base =
       (anchor.layerId ? layerRect(anchor.frameId, anchor.layerId) : null) ??
@@ -89,7 +83,6 @@ export function CanvasCommentLayer({
     (thread) => thread.status === "open" || thread.id === activeCommentId,
   );
   const pendingPoint = pending ? pinPoint(pending) : null;
-  // Pins that land on the selection's size badge step aside (canvasPinPlacement).
   const layer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     scheduleCommentPinClearance(
@@ -145,7 +138,6 @@ export function CanvasCommentLayer({
   );
 }
 
-/** Comment changes shared by the canvas cards and the comments list. */
 export function useCanvasCommentActions() {
   const { t } = useTranslation();
   const editor = useCanvasEditor();
@@ -216,7 +208,6 @@ export function useCanvasCommentActions() {
   };
 }
 
-/** What a thread is pinned to: its layer's name, else its frame's title. */
 export function canvasCommentTarget(editor: CanvasEditorApi, thread: CanvasCommentThread) {
   const frameTitle = editor.frame(thread.frameId)?.title ?? "frame";
   const index = editor.layers(thread.frameId);
@@ -255,10 +246,6 @@ function askAgent(
   );
 }
 
-/**
- * Opens a thread and pans the canvas when its pin is out of view, leaving room for the card
- * that opens to the right of the pin.
- */
 export function revealCanvasComment(editor: CanvasEditorApi, thread: CanvasCommentThread) {
   editor.openComment({ threadId: thread.id });
   const frame = editor.frame(thread.frameId);
@@ -292,7 +279,6 @@ export function revealCanvasComment(editor: CanvasEditorApi, thread: CanvasComme
     screenY <= height - PIN
   )
     return;
-  // The camera centres on the pin; the move is animated like the other camera commands.
   animateCanvasCamera(
     editor.camera,
     {
@@ -304,10 +290,6 @@ export function revealCanvasComment(editor: CanvasEditorApi, thread: CanvasComme
   );
 }
 
-/**
- * Closes a comment card on Escape, and on a press on the canvas outside it and its pin.
- * Presses in panels, menus, dialogs and toasts leave it open.
- */
 function useCommentDismiss(
   ref: RefObject<HTMLElement | null>,
   { onEscape, onOutsidePress }: { onEscape: () => void; onOutsidePress: () => void },
@@ -326,7 +308,6 @@ function useCommentDismiss(
     const key = (event: globalThis.KeyboardEvent) => {
       const target = event.target;
       if (event.key !== "Escape" || event.isComposing || !(target instanceof Element)) return;
-      // An open "…" menu closes first.
       if (target.closest('[role="menu"]')) return;
       if (within(target) || target.closest("[data-canvas-viewport]")) escape();
     };
@@ -394,7 +375,6 @@ function CommentSurface({
         // The app's popover, filled solid: the card floats over the user's design, whose
         // colors would otherwise show through.
         APP_TRANSLUCENT_POPUP_SURFACE_CLASS_NAME,
-        // It opens as the app's popovers do (reduced motion: at once).
         POPOVER_ENTER_MOTION_CLASS,
         "pointer-events-auto absolute flex text-ui-sm [--app-overlay-surface:var(--popover)]",
         className,
@@ -415,7 +395,6 @@ function CommentSurface({
 const COMMENT_FIELD_CLASS_NAME =
   "min-w-0 flex-1 [&_textarea]:max-h-32 [&_textarea]:min-h-0 [&_textarea]:px-0 [&_textarea]:py-0.5 [&_textarea]:text-ui-sm [&_textarea]:placeholder:text-muted-foreground";
 
-/** Enter sends, Mod+Enter sends and asks the agent, Shift+Enter breaks the line. */
 function onCommentFieldKeyDown(
   event: KeyboardEvent<HTMLTextAreaElement>,
   submit: (ask: boolean) => void,
@@ -478,7 +457,6 @@ async function whileBusy(setBusy: (busy: boolean) => void, task: () => Promise<v
   }
 }
 
-/** The comment bubble: one line beside the pending pin, with Ask agent and send. */
 function NewCommentComposer({ pending, onDone }: { pending: Pending; onDone: () => void }) {
   const { t } = useTranslation();
   const editor = useCanvasEditor();
@@ -515,9 +493,7 @@ function NewCommentComposer({ pending, onDone }: { pending: Pending; onDone: () 
       label={t("workspace:canvasComment")}
       // As wide as the text, so a short comment stays one line.
       className="min-h-9 w-max max-w-104 min-w-72 origin-left items-center gap-1.5 rounded-bl-sm py-1.25 ps-3 pe-1.25"
-      // Vertically centred on the pin.
       style={{ left: PIN + CARD_GAP, top: -PIN - 5 }}
-      // Unsent text asks first ("Discard changes?").
       onEscape={() =>
         void confirmDiscard(text, t("workspace:canvasCommentDiscardConfirm")).then((discard) => {
           if (discard) onDone();
@@ -566,7 +542,6 @@ function CommentThreadCard({
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const open = thread.status === "open";
-  // Opening a thread reads it.
   const unread = isCommentUnread(thread);
   useEffect(() => {
     if (unread && !editor.readOnly) void actions.markRead(thread);
@@ -693,7 +668,6 @@ function CommentThreadCard({
                 <span className="min-w-0 flex-1">
                   <CommentMeta author={message.author} createdAt={message.createdAt} />
                 </span>
-                {/* Each message has Edit and Delete, for its author. */}
                 {message.author.kind === "user" && writable && editing?.id !== message.id && (
                   <Menu>
                     <MenuTrigger

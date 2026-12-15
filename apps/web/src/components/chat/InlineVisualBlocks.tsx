@@ -1,10 +1,3 @@
-// FILE: InlineVisualBlocks.tsx
-// Purpose: A component-spec inline visual drawn with the app's own components: fetches the
-//          spec, then renders its blocks (prose, stats, charts, tables, lists, callouts,
-//          comparisons, calculators, follow-up choices, tabs) in the reply's flow.
-// Layer: Chat transcript row content
-// Exports: InlineVisualBlocks
-
 import {
   INLINE_VISUAL_DEFAULT_HEIGHT,
   INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
@@ -54,7 +47,6 @@ import { InlineVisualEmbedContext } from "./inlineVisualEmbedContext";
 import { useTranslation } from "~/i18n";
 
 export interface InlineVisualBlocksActions {
-  /** Markdown links and file paths resolve against this. */
   readonly cwd: string | undefined;
   /** Sends a follow-up choice as the reader's next message; absent where sending is not possible. */
   readonly onSendChoice?: ((message: string) => void) | undefined;
@@ -283,7 +275,6 @@ function VisualPanel({
   );
 }
 
-/** A top-level block as a band of the panel: stats run edge to edge, the rest are inset. */
 function PanelSection({
   block,
   stateKey,
@@ -425,7 +416,6 @@ function StatsBlock({
   );
 }
 
-/** The headline number, set large with its context beside it. */
 function LeadStat({ item }: { readonly item: StatItem }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-(--visual-inset) pt-3 pb-3.5">

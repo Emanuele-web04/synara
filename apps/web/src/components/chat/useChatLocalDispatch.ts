@@ -165,7 +165,6 @@ export function useChatLocalDispatch({
     setLocalDispatch(null);
   }, [setLocalDispatch]);
 
-  // "Work locally" starts the takeover deadline when the send leaves setup.
   const clearLocalDispatchWorktreeSetup = useCallback(() => {
     setLocalDispatch((current) =>
       current?.worktreeSetup

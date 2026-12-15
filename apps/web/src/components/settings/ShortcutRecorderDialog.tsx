@@ -1,9 +1,3 @@
-// FILE: ShortcutRecorderDialog.tsx
-// Purpose: The small dialog that records a command's shortcut: press the keys, see them
-//          as keycaps, save.
-// Layer: Settings UI components
-// Depends on: the shortcut editor model, key capture, the shared dialog, and Keycap.
-
 import type { KeybindingShortcut, ServerKeybindingEdit } from "@synara/contracts";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
@@ -40,7 +34,6 @@ export interface ShortcutRecorderTarget {
   session: number;
 }
 
-/** What the recording is judged against: the live bindings, or the ones a save started from. */
 interface RecorderView {
   source: ShortcutEditorSource;
   row: ShortcutEditorRow;
@@ -107,7 +100,6 @@ export function ShortcutRecorderDialog({
 }: {
   open: boolean;
   target: ShortcutRecorderTarget | null;
-  /** The live bindings. */
   source: ShortcutEditorSource;
   onOpenChange: (open: boolean) => void;
   /** Sends the edits; resolves false when the server rejected them. */
@@ -338,7 +330,6 @@ function ShortcutRecorder({
         </div>
       </div>
 
-      {/* The recessed tray the keycaps sit in, like the keyboard's own well. */}
       <div
         ref={keyWellRef}
         tabIndex={-1}

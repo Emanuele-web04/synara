@@ -1,12 +1,3 @@
-// FILE: groupCoordinatorName.ts
-// Purpose: The coordinator's display name is its configured name, defaulting to
-//          the group's own name — the coordinator glyph already carries the
-//          role, so no "Coordinator" suffix is appended anywhere. Legacy groups
-//          stored "<title> Coordinator"; that exact generated default now reads
-//          as the group name while a name the user chose is kept verbatim.
-// Layer: Web view logic (no React)
-// Exports: isDefaultGroupCoordinatorName, resolveGroupCoordinatorDisplayName
-
 const GROUP_COORDINATOR_LEGACY_SUFFIX = " Coordinator";
 
 /**

@@ -1,9 +1,3 @@
-// FILE: avatarImage.ts
-// Purpose: Compress a user-picked profile photo entirely on-device into a tiny, square
-// data URL so it can be persisted in localStorage without consuming much space. No I/O
-// leaves the device.
-// Layer: web profile feature.
-
 // Square output edge in CSS px. 160 covers the largest avatar (size-20 / share card) at 2x
 // without storing anything close to the original photo.
 const AVATAR_MAX_EDGE = 160;

@@ -1,8 +1,3 @@
-// FILE: wsTransportEvents.ts
-// Purpose: Publish renderer-local WebSocket transport state changes to UI runtimes.
-// Layer: Web transport utility
-// Exports: event helpers used by wsNativeApi and terminal runtime recovery.
-
 import type { ThreadId, WsCompatibilityError } from "@synara/contracts";
 
 export type WsTransportState = "connecting" | "open" | "closed" | "incompatible" | "disposed";

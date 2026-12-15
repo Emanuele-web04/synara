@@ -28,7 +28,6 @@ export interface ComputerChoice {
   readonly label: string;
   readonly detail: string;
   readonly available: boolean;
-  /** An unavailable connected computer that the controller can redial on request. */
   readonly reconnectable?: boolean;
 }
 
@@ -67,8 +66,6 @@ export function useWorkspaceComputers() {
     if (frame) frame.controller.navigate(path);
     else appHistory.push(path);
   };
-  /** Opens `path` on that computer: its own page here, a connected one's in its workspace.
-   * False (with a toast) when it is not connected. */
   const openOn = (environmentId: string, path: string): boolean => {
     if (environmentId === localId) {
       navigate(path);
@@ -125,7 +122,6 @@ function ComputerChoiceText({
   );
 }
 
-/** Picker rows for unavailable computers redial on click and reveal the action on hover. */
 function ReconnectComputerMenuItem({
   computer,
   selected,
@@ -282,7 +278,6 @@ export function WorkspaceSurfaceComputerPicker({
   );
 }
 
-/** The main window's Settings route resolves `computer` and opens host-owned sections on it. */
 export function SettingsComputerPicker({ section }: { section: SettingsSectionId }) {
   const { computers, sessions, localId, currentId, navigate, reconnect } = useWorkspaceComputers();
   const frame = readWorkspaceFrame();

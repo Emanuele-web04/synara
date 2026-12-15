@@ -13,7 +13,6 @@ function pad(value: number): string {
   return value.toString().padStart(2, "0");
 }
 
-/** Parse an "HH:MM" string into clamped hour/minute numbers (defaults to 00:00). */
 function parseTime(value: string): { hour: number; minute: number } {
   const [rawHour, rawMinute] = value.split(":");
   const hour = Number.parseInt(rawHour ?? "", 10);

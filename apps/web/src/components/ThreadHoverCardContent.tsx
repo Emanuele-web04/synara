@@ -1,13 +1,10 @@
-// FILE: ThreadHoverCardContent.tsx
-// Purpose: Rich hover-card body shown when hovering a sidebar thread/chat row —
-//          the title with a relative time on the header line, then project,
-//          source folder, the remote computer, git branch, worktree identity, child threads,
-//          pull request,
-//          and the chat's current model rows when available, plus an excerpt of any unsent draft.
-// Layer: Sidebar UI component
-// Exports: ThreadHoverCardContent
+// Rich hover-card body shown when hovering a sidebar thread/chat row —
+// the title with a relative time on the header line, then project,
+// source folder, the remote computer, git branch, worktree identity, child threads,
+// pull request,
+// and the chat's current model rows when available, plus an excerpt of any unsent draft.
 // Why: Shared by both the pinned and the nested thread-row tooltips so the two
-//      surfaces cannot drift apart.
+// surfaces cannot drift apart.
 
 import type { ModelSelection, OrchestrationThreadPullRequest, ThreadId } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
@@ -43,24 +40,18 @@ export type ThreadHoverCardContentProps = {
   /** Pre-formatted relative time (e.g. "2h"); omitted when unavailable. */
   timeLabel: string | null;
   projectName: string | null;
-  /** Project cwd, used to render the matching folder/favicon glyph. */
   projectCwd: string | null;
   projectAppearance: ProjectAppearance | null;
-  /** Underlying project folder/repo name, shown for worktree-backed chats. */
   sourceProjectName: string | null;
   branch: string | null;
-  /** Last path segment of the associated worktree path. */
   worktreeName: string | null;
-  /** The same resolved PR shown on the thread row. */
   pullRequest: OrchestrationThreadPullRequest | null;
   onOpenPullRequest: (event: MouseEvent<HTMLElement>, prUrl: string) => void;
-  /** Provider/model/effort currently selected for this chat. */
   model: ModelSelection | null;
   /** Observe the composer's account/workspace catalog without starting discovery on hover. */
   modelCatalogQueryOptions: ReturnType<typeof providerModelsQueryOptions>;
   /** Current live/actionable state, shown as text so compact row glyphs stay discoverable. */
   status: ThreadStatusPill | null;
-  /** Computer a remote chat runs on: the row's connection globe, repeated on the card. */
   hostName?: string | null;
   /** Agent-created child threads, shown when the nesting setting is on. */
   childThreadCount?: number;
@@ -68,7 +59,6 @@ export type ThreadHoverCardContentProps = {
 
 const META_ROW_CLASS_NAME = `${SIDEBAR_HOVER_CARD_ROW_CLASS_NAME} text-muted-foreground`;
 const META_ICON_CLASS_NAME = "size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]";
-// Same sky globe the sidebar rows use to mark a chat on another computer.
 const REMOTE_GLOBE_CLASS_NAME = "size-3.5 shrink-0 text-sky-600 dark:text-sky-400";
 
 function MetaRow({ icon, children }: { icon: ReactNode; children: string }) {

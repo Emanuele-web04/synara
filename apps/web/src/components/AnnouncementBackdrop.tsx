@@ -1,8 +1,3 @@
-// FILE: AnnouncementBackdrop.tsx
-// Purpose: Blurred SVG waves with a light grain for announcement sheets.
-// Layer: Web UI
-// Exports: AnnouncementBackdrop, DEVICE_SHADOW_CLASS_NAME
-
 import { useId } from "react";
 
 export const DEVICE_SHADOW_CLASS_NAME = "drop-shadow-[0_18px_22px_rgba(110,35,0,0.35)]";

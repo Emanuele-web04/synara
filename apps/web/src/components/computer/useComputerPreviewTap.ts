@@ -1,8 +1,5 @@
 import { readExecutionContext } from "~/lib/hosts/executionContext";
-// FILE: useComputerPreviewTap.ts
-// Purpose: Draws the desktop app's native frame tap into a canvas.
-// Layer: Web computer surface hook
-// Depends on: window.desktopBridge computerPreview channel (Electron only)
+// Draws the desktop app's native frame tap into a canvas.
 //
 // The tap is the preferred frame source for the in-chat preview: the desktop
 // host captures the driven window itself and pushes JPEGs over IPC, so frames

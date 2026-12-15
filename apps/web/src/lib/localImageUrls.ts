@@ -1,10 +1,3 @@
-// FILE: localImageUrls.ts
-// Purpose: Builds authenticated local-image URLs for markdown image/video previews and downloads.
-// Layer: Web utility
-// Exports: local image/video URL detection and builders
-// Depends on: wsHttpUrl (so desktop requests carry the legacy startup token used by attachments)
-//             and @synara/shared/localPreviewFiles for the canonical route + extension allowlist.
-
 import {
   SUPPORTED_LOCAL_IMAGE_EXTENSION_REGEX,
   SUPPORTED_LOCAL_VIDEO_EXTENSION_REGEX,

@@ -34,8 +34,6 @@ export interface ComposerFooterControlsPlan {
   relocateLeadingControls: boolean;
 }
 
-// Tier 0 = everything visible ... tier 3 = model and effort names only,
-// tier 4 = leading controls move below the input.
 export const COMPOSER_FOOTER_MAX_TIER = 4;
 // Below this tier an ellipsized model name demotes the footer, so the meter,
 // account name, "1M" and effort bars go before the model name truncates.
@@ -61,8 +59,6 @@ export function composerFooterPlanForTier(
 
 export interface ComposerFooterTierStep {
   tier: number;
-  // Index i holds the footer clientWidth at which tier i last overflowed
-  // (i.e. the width that forced the demotion from tier i to i + 1).
   demotionWidths: ReadonlyArray<number | undefined>;
 }
 

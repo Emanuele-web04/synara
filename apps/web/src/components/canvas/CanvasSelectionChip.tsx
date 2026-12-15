@@ -23,11 +23,9 @@ import { CanvasFramePreview } from "./editor/CanvasFramePreview";
 import { indexLayers, layerLabel } from "./editor/canvasSelection";
 import { canvasWorkQueryOptions } from "./canvasWorkCache";
 
-/** A selected frame (`layerId` null) or a layer inside it, as the composer tile shows it. */
 export type CanvasSelectionPreview = { frame: DesignFrame; layerId: string | null };
 
 export type CanvasSelectionCardData = {
-  /** The first selected objects, up to three, for the tile. */
   previews: readonly CanvasSelectionPreview[];
   /** The work's fonts and images, so the tile draws the selection as the canvas does. */
   previewContext: DesignRenderContext;
@@ -139,14 +137,12 @@ export function useCanvasSelectionCard(threadId: ThreadId): CanvasSelectionCardD
   return card;
 }
 
-/** The remove button is the only button in the card. */
 const isRemoveButton = (target: EventTarget) =>
   target instanceof Element && target.closest("button") !== null;
 
 export function CanvasSelectionCard({ card }: { card: CanvasSelectionCardData }) {
   const { t } = useTranslation();
   const anchor = useRef<HTMLSpanElement>(null);
-  // The remove button names what it does on hover, like Synara's other icon controls.
   const [removeHint, setRemoveHint] = useState(false);
   const removeLabel = t("workspace:canvasSelectionRemove");
   return (
@@ -179,7 +175,6 @@ export function CanvasSelectionCard({ card }: { card: CanvasSelectionCardData })
   );
 }
 
-/** One object fills the tile; several stack like cards, the first at the back. */
 function SelectionTile({
   previews,
   context,
@@ -278,7 +273,6 @@ function SelectionPreview({
     const observer = new ResizeObserver(measure);
     observer.observe(host);
     return () => observer.disconnect();
-    // The work's fonts change the text's layout: measure again once they apply.
   }, [context, frame.width, layerId, rendered]);
   // One element tree for both shapes, so measuring the layer never remounts the preview.
   const box = layerBox ?? { x: 0, y: 0, width: frame.width, height: frame.height };

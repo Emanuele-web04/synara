@@ -18,7 +18,6 @@ const BLAME_POPOVER_HEIGHT_PX = 116;
 export interface DiffLineBlameTarget {
   filePath: string;
   line: number;
-  /** Deleted lines live in the diff's base tree; everything else is the working tree. */
   side: "base" | "workingTree";
   left: number;
   top: number;

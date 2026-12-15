@@ -1,12 +1,3 @@
-// FILE: LibraryPanel.tsx
-// Purpose: Group Library panel — the third chat auxiliary surface. Lists the
-//          per-group git-versioned file store served by the
-//          `projectAgent.library.*` RPCs and the /api/library/upload route:
-//          search, type filter, list/grid views, expandable folders, preview,
-//          rename/delete, version history with restore, and the remote-push
-//          status pill.
-// Layer: Chat UI component
-
 import { SidePanelOverlay } from "~/components/chat/SidePanelOverlay";
 import type { LibraryCommit, LibraryEntry, ProjectId } from "@synara/contracts";
 import { formatBytes } from "@synara/shared/formatBytes";
@@ -109,8 +100,6 @@ const VIEW_MODE_OPTIONS = [
   { value: "grid" as const, labelKey: "workspace:grid" },
 ];
 
-// The server names delete commits "Delete <relativePath>" (wsRpc.ts) — the only
-// whole-library commit kind the row-level Restore button can act on.
 function deletedPathFromCommitMessage(message: string): string | null {
   return message.startsWith("Delete ") ? message.slice("Delete ".length) : null;
 }
@@ -136,8 +125,6 @@ export function LibraryPanel({
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [historyCommits, setHistoryCommits] = useState<readonly LibraryCommit[] | null>(null);
-  // Empty string = the whole-library log (delete/rename commits included); any other
-  // value is a per-entry log.
   const [historyScope, setHistoryScope] = useState<"entry" | "library">("entry");
   const [deleteTarget, setDeleteTarget] = useState<LibraryEntry | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);

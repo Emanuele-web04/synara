@@ -1,8 +1,3 @@
-// FILE: CanvasZoomField.tsx
-// Purpose: The typed zoom percentage at the top of the canvas zoom menu.
-// Layer: Canvas editor UI
-// Depends on: the app's input chrome (sm), with the inspector's bare input inside it.
-
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
 import { clampZoom } from "~/lib/designCanvas";
@@ -24,7 +19,6 @@ export function CanvasZoomField({
   className,
 }: {
   zoom: number;
-  /** Receives the clamped zoom factor (1 = 100%). */
   onZoom: (zoom: number) => void;
   /** Focuses and selects the value on mount, so typing replaces it. */
   autoFocus?: boolean;
@@ -37,7 +31,6 @@ export function CanvasZoomField({
   const value = editing ? draft : percentOf(zoom);
   useEffect(() => {
     if (!autoFocus) return;
-    // The menu moves focus to its popup when it opens; take it once that has happened.
     const frame = requestAnimationFrame(() => {
       input.current?.focus({ preventScroll: true });
       input.current?.select();

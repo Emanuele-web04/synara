@@ -117,7 +117,6 @@ function PrivateRecapHistory({
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
   });
   const recaps = history.data?.pages.flatMap((page) => page.recaps) ?? [];
-  // A save during pagination may move a row between pages; render its latest occurrence once.
   const seenIds = new Set<string>();
   const uniqueRecaps = recaps.filter((item) => {
     if (seenIds.has(item.id)) return false;

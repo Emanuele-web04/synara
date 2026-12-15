@@ -94,7 +94,6 @@ export function selectRemoteAnnouncement(
     input.announcements.length > MAX_NOTICES
   )
     return null;
-  // Prerelease identifiers select a channel; version bounds compare the numeric base.
   const baseVersion = version.split("-")[0] ?? "";
   if (!VERSION.test(baseVersion)) return null;
   for (const candidate of input.announcements) {

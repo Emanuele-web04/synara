@@ -1,11 +1,3 @@
-// FILE: useScratchComposerDraft.ts
-// Purpose: Owns a throwaway composer-draft thread for surfaces that start a chat without
-//          the chat composer (Kanban's new-task dialog, the Tasks delegate form), so the
-//          shared model and effort pickers read and write model state exactly like a
-//          fresh chat composer. The draft is discarded on unmount.
-// Layer: Web UI hook
-// Exports: useScratchComposerDraft, ScratchComposerDraft, ScratchModelDraft
-
 import type { ModelSlug, ProviderInstanceId, ProviderKind, ThreadId } from "@synara/contracts";
 import { getDefaultModel } from "@synara/shared/model";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -32,7 +24,6 @@ export function useScratchComposerDraft(input: {
     AppSettings,
     "codexAccounts" | "codexHomePath" | "providerInstances" | "selectedCodexAccountId"
   >;
-  /** Seeds the prompt once, on mount. */
   readonly initialPrompt?: string;
 }) {
   const [scratchThreadId] = useState<ThreadId>(() => newThreadId());
@@ -100,7 +91,6 @@ export function useScratchComposerDraft(input: {
       supportsAutoMode?: boolean,
       options?: ProviderOptions,
     ) => {
-      // Mirrors the composer: update the scratch draft and persist the sticky selection.
       useComposerDraftStore.getState().setModelSelectionAndSticky(
         scratchThreadId,
         buildModelSelection(provider, model, options, supportsAutoMode, {

@@ -1,10 +1,3 @@
-// FILE: ConnectionsThisComputer.tsx
-// Purpose: "Control this Mac" — the owner's allow switch, the devices trusted to
-//          control this computer, and an Advanced disclosure with the
-//          account's devices, live sessions, and this machine's account link.
-// Layer: Settings UI components
-// Exports: ConnectionsThisComputer
-
 import type {
   AccountDevice,
   HostSession,
@@ -75,13 +68,11 @@ export function ConnectionsThisComputer({
   onRefreshBilling,
   onViewProPlans,
 }: {
-  /** "Mac" on macOS, "computer" elsewhere. */
   computerNoun: string;
   onRefreshBilling?: (() => void) | undefined;
   onViewProPlans?: (() => void) | undefined;
 }) {
   const { state, loadError, refresh } = useRemoteHostState();
-  // Re-checks invitation expiry between polls; Date.now() in render is impure.
   const nowMs = useNowMs(true, 30_000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -292,7 +283,6 @@ export function ConnectionsThisComputer({
   );
 }
 
-/** The account-level view: this machine's link, signed-in devices, and live sessions. */
 function AccountAdvanced() {
   const account = useAccount();
   const remote = useHosts({ enabled: true });

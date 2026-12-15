@@ -1,9 +1,3 @@
-// FILE: EnvironmentSubagentsSection.tsx
-// Purpose: Compact Environment panel summary of the thread's subagents: a few glyph
-//          avatars, how many are running, and how many are done. Clicking it opens the
-//          full list in the right dock (SubagentsDockPane).
-// Layer: Environment panel UI
-
 import { pluralize } from "~/i18n/pluralize";
 
 import { SubagentAvatarStack } from "../SubagentAvatar";

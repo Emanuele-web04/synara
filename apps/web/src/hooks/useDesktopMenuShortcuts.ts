@@ -1,7 +1,3 @@
-// FILE: useDesktopMenuShortcuts.ts
-// Purpose: Mirror the user's keybindings onto the native desktop menu accelerators.
-// Layer: Web-to-desktop lifecycle bridge
-
 import { useEffect, useRef } from "react";
 
 import {
@@ -16,15 +12,12 @@ import {
   type ShortcutMatchContext,
 } from "~/keybindings";
 
-// Resolve each command where it normally runs. The menu's "New Terminal Tab" is
-// `terminal.new`, which is bound for a focused terminal; the others run outside it.
 const MENU_COMMAND_CONTEXT: Readonly<Record<DesktopMenuShortcutCommand, ShortcutMatchContext>> = {
   "terminal.new": { terminalFocus: true, terminalOpen: true },
   "sidebar.toggle": { terminalFocus: false, terminalOpen: false },
   "browser.toggle": { terminalFocus: false, terminalOpen: false },
 };
 
-/** The effective shortcut of each menu command; null when the user left it unbound. */
 export function resolveDesktopMenuShortcuts(
   keybindings: ResolvedKeybindingsConfig,
   platform?: string,

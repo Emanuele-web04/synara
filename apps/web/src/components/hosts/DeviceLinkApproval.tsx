@@ -1,9 +1,3 @@
-// FILE: DeviceLinkApproval.tsx
-// Purpose: The owner's half of the headless device-code flow — enter the code a
-//          browserless machine printed, approve the link (ADR 0015 path 3).
-// Layer: Route-level screen (mounted at /link).
-// Exports: DeviceLinkApproval, DeviceCodeField
-
 import { useCallback, useId, useState } from "react";
 
 import { SidebarHeaderNavigationControls } from "~/components/SidebarHeaderNavigationControls";

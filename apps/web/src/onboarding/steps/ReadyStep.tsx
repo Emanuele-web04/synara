@@ -1,9 +1,3 @@
-// FILE: ReadyStep.tsx
-// Purpose: Last onboarding screen: a receipt of what was set up, the provider ring lit for
-//          every connected agent, and the first project (browse, drop anywhere, or a typed
-//          path in the browser build). Adding a project finishes the tour.
-// Layer: Web UI component
-
 import type { ProviderKind } from "@synara/contracts";
 import { useState, type FormEvent } from "react";
 

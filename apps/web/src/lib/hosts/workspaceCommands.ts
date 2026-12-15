@@ -18,7 +18,6 @@ type ChatCreationHandler = (
 let createChat: ChatCreationHandler | undefined;
 let openTerminal: (() => void) | undefined;
 
-/** Handlers remain in the execution window with its router, drafts, and focused pane. */
 export function registerWorkspaceChatCreation(handler: ChatCreationHandler): () => void {
   createChat = handler;
   return () => {

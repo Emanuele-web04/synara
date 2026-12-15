@@ -10,12 +10,10 @@ import { BUTTON_GROUP_SURFACE_CLASS_NAME } from "./button-group";
 type InputControlSize = "xs" | "sm" | "default" | "lg";
 
 type InputProps = Omit<ComponentPropsWithoutRef<typeof InputPrimitive>, "size"> & {
-  // "xs" is the dense 24px field of tool panels (the canvas inspector), on the xs buttons' radius.
   size?: InputControlSize | number;
   // "soft" gives the field a faint filled background instead of the default
   // surface-matching fill, so it reads as an input even on a flush card.
   variant?: "default" | "soft";
-  // "capsule" rounds the field into a pill, to sit beside capsule button groups.
   shape?: "default" | "capsule";
   unstyled?: boolean;
   nativeInput?: boolean;
@@ -77,7 +75,6 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const nativeInput = nativeInputProp ?? false;
   const inputClassName = cn(
     "font-system-ui h-full w-full min-w-0 rounded-[inherit] border-0 bg-transparent px-3 py-1.5 text-ui leading-normal outline-none placeholder:text-[var(--color-text-foreground-tertiary)] [transition:background-color_5000000s_ease-in-out_0s] sm:text-ui",
-    // The ring sits on the field itself: the wrapper's border tint alone reads under 3:1.
     !unstyled &&
       "focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)] focus-visible:ring-inset",
     size === "xs" && "px-2 py-0.5 text-ui-sm sm:text-ui-sm",

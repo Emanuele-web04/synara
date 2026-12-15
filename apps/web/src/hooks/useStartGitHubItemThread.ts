@@ -1,12 +1,3 @@
-// FILE: useStartGitHubItemThread.ts
-// Purpose: Hand a GitHub item to a fresh agent thread: for a pull request, prepare its branch
-//          (worktree or local, per Settings) first; then open a new draft thread in the chosen
-//          project and attach the item as a context card for the user to review and send. Used
-//          by Send to agent (pull requests and issues) and the PR panel's Fix findings /
-//          Resolve conflicts. Nothing is sent to a provider here.
-// Layer: Web hook
-// Exports: useStartGitHubItemThread, GitHubItemThreadAction
-
 import type { ProjectId } from "@synara/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
@@ -26,7 +17,6 @@ export type GitHubItemThreadAction = "send" | "findings" | "conflicts";
 export interface StartGitHubItemThreadRequest {
   action: GitHubItemThreadAction;
   projectId: ProjectId;
-  /** Pull requests only: the URL whose branch is prepared for the new thread. */
   pullRequestUrl?: string;
   /** Built once the environment is known: a prepared pull request branch is checked out. */
   card: (environment: { checkedOut: boolean }) => PullRequestContextDraft;
@@ -60,7 +50,6 @@ export function useStartGitHubItemThread(input: {
       useProjectEnvironmentStore.getState().envModeByProjectId[request.projectId] ??
       settings.defaultThreadEnvMode;
     const pullRequestUrl = request.pullRequestUrl;
-    // A toast stays visible when the initiating menu closes and during navigation.
     const toastId = toastManager.add({
       type: "loading",
       title: pullRequestUrl

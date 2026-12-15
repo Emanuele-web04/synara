@@ -1,11 +1,3 @@
-// FILE: useCustomTitleBarPreference.ts
-// Purpose: The Windows/Linux "use custom title bar" and "rounded window corners"
-//          preferences: whether they apply here, whether a restart is pending, and how
-//          to save them through the desktop bridge.
-//          Shared by Settings › Appearance and Restore defaults.
-// Layer: Settings hook
-// Exports: useCustomTitleBarPreference
-
 import type { DesktopCustomTitleBarState } from "@synara/contracts";
 
 import type { AppSettingsBinding } from "~/appSettings";
@@ -108,7 +100,6 @@ export function useCustomTitleBarPreference({
     }
   }
 
-  /** Save the preference, rolling the setting back when the desktop app refuses it. */
   async function apply(enabled: boolean): Promise<void> {
     const previous = settings.useCustomTitleBar;
     updateSettings({ useCustomTitleBar: enabled });

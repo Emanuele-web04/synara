@@ -1,9 +1,3 @@
-// FILE: ThemeModePicker.tsx
-// Purpose: Theme mode radio cards (System / Light / Dark) rendered as miniature
-//          app-window mockups instead of a plain segmented control.
-// Layer: Settings UI components
-// Exports: ThemeModePicker
-
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 import type { ThemeMode, ThemeVariant } from "~/hooks/useTheme";
@@ -73,8 +67,6 @@ const THEME_MODE_CHOICES = [
 
 const THEME_MODE_VALUES = THEME_MODE_CHOICES.map((choice) => choice.value);
 
-/** One full miniature app window: backdrop, main panel with centered header bars,
- *  and a content card with skeleton rows running off the bottom edge. */
 function MockupSurface({ variant }: { variant: ThemeVariant }) {
   const colors = MOCKUP_COLORS[variant];
   return (
@@ -164,8 +156,6 @@ function ThemeModeMockup({ mode }: { mode: ThemeMode }) {
   );
 }
 
-/** Radio group of theme mode cards — each option is a miniature app mockup with a
- *  label underneath, and the selected card gets a foreground ring. */
 export function ThemeModePicker({
   value,
   onValueChange,

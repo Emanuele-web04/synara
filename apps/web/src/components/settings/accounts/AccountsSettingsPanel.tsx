@@ -1,11 +1,3 @@
-// FILE: AccountsSettingsPanel.tsx
-// Purpose: Settings → Accounts. Every signed-in (or not yet signed-in) account of every
-//          enabled agent in one place, and one account's detail view. Built from the
-//          account list and editor and the Usage page's account card; this file fetches
-//          usage once, lays them out, and routes between the list and an account.
-// Layer: Settings panel
-// Exports: AccountsSettingsPanel, AccountsSettingsPanelProps
-
 import { PROVIDER_DISPLAY_NAMES, type ServerProviderUsageSnapshot } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";

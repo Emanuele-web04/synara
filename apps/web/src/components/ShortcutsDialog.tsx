@@ -1,8 +1,3 @@
-// FILE: ShortcutsDialog.tsx
-// Purpose: Render a context-aware keyboard shortcuts reference as a slim, app-style dialog with search.
-// Layer: Chat shell overlay
-// Depends on: shared dialog UI, shortcut label builder, and current project script metadata.
-
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -73,7 +68,6 @@ function ShortcutsDialogContent(props: {
     };
   }, []);
 
-  // The canvas's own keys are listed only where this host serves the canvas (Synara Pro).
   const canvas = useDesignCanvasAccess() === "granted";
   const sections = buildShortcutSheetSections({
     keybindings: props.keybindings,

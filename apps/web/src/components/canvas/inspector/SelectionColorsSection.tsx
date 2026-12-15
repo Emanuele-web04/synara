@@ -1,10 +1,3 @@
-// FILE: SelectionColorsSection.tsx
-// Purpose: Inspector Selection colors: every distinct colour painted inside
-//          the selection, each editable in place. Editing one rewrites every place that colour
-//          is set (fills, text, borders, outlines, decorations, text strokes and shadows) as
-//          one undo step.
-// Layer: Canvas editor UI
-
 import type { DesignLayerEdit } from "@synara/contracts";
 import { DESIGN_LAYER_ATTRIBUTE } from "@synara/shared/designCanvasLayers";
 import { useState } from "react";
@@ -29,13 +22,11 @@ import { resolveCssColor, specifiedValues, type InspectorModel } from "./useInsp
 import { Button } from "../../ui/button";
 import { settleAfter } from "~/lib/settle";
 
-/** The first ten are listed, then the rest on request. */
 const VISIBLE_COLORS = 10;
 const MAX_ELEMENTS = 2000;
 
 type ColorUse = {
   item: CanvasSelectionItem;
-  /** A colour longhand, or a shadow list whose matching colours are replaced. */
   property: string;
   shadow?: "box-shadow" | "text-shadow";
   /** The shadow list as it was collected, so repeated previews start from the original. */
@@ -43,7 +34,6 @@ type ColorUse = {
 };
 export type SelectionColor = { color: Rgba; uses: ColorUse[] };
 
-/** Collects the distinct colours in the selected frames and layers, most used first. */
 export function collectSelectionColors(model: InspectorModel): SelectionColor[] {
   const groups: SelectionColor[] = [];
   const seen = new Set<string>();
@@ -88,15 +78,12 @@ export function collectSelectionColors(model: InspectorModel): SelectionColor[] 
         (child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim(),
       );
       if (ownText) {
-        // Text colour is inherited: edit it where it is set inside the selection, or on the
-        // selected layer when it comes from outside.
         let owner: Element = element;
         while (owner !== target.element && !declares(owner, "color") && owner.parentElement)
           owner = owner.parentElement;
         const ownerItem = itemOf(owner) ?? target.item;
         add(style.color, { item: ownerItem, property: "color" });
       } else if (element === target.element && target.svg?.currentColor)
-        // An inline SVG painted with currentColor: its colour is the SVG's `color`.
         add(style.color, { item, property: "color" });
       for (const side of SIDES) {
         const width = parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0;
@@ -141,7 +128,6 @@ export function collectSelectionColors(model: InspectorModel): SelectionColor[] 
     .map(({ group }) => group);
 }
 
-/** The patches that repaint `from` as `to` wherever the group uses it, by layer. */
 export function recolorPatches(
   group: SelectionColor,
   to: string,

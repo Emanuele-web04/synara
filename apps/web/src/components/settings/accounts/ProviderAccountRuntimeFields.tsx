@@ -1,10 +1,3 @@
-// FILE: ProviderAccountRuntimeFields.tsx
-// Purpose: The Runtime band of a secondary account's editor: its terminal command, the
-//          launch paths it keeps in its own config, and the Advanced disclosure with the
-//          command override and rarely touched launch details.
-// Layer: Settings UI
-// Exports: ProviderAccountRuntimeFields
-
 import { normalizeProviderCliAlias } from "@synara/shared/providerCliProfiles";
 import { useState, type ReactNode } from "react";
 

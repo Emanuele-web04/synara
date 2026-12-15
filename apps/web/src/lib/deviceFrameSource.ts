@@ -1,10 +1,3 @@
-// FILE: deviceFrameSource.ts
-// Purpose: Deliver encoded device video frames from the server to a pane's decoder.
-// Layer: Web transport helper
-// Exports: DeviceFrameSource contract and the pane-facing factory, both thin
-// wrappers over the shared binaryFrameSource mechanism.
-// Depends on: @synara/shared/deviceFrame for the binary envelope
-
 import {
   DEVICE_FRAME_RESYNC_MESSAGE,
   DEVICE_FRAME_TOUCH_MESSAGE,

@@ -1,12 +1,3 @@
-// FILE: editorProviders.ts
-// Purpose: Bridge the engine's language features for TypeScript and JavaScript
-//          (completion, hover, signature help, navigation, peek, symbols, code
-//          actions, inlay hints, formatting, folding) to the server's
-//          project-aware TypeScript service. Rename and workspace-symbol search
-//          go through Synara's own dialog and picker in MonacoEditorSurface.
-// Layer: Web editor runtime
-// Exports: registerEditorProviders, INTELLIGENCE_LANGUAGES, APPLY_EDITS_COMMAND
-
 import * as monaco from "monaco-editor/editor/editor.api";
 import type { EditorFileEdits, EditorIntelligenceResult } from "@synara/contracts";
 
@@ -23,9 +14,7 @@ import {
   type EditorModelEntry,
 } from "./editorModels";
 
-/** Shiki language ids the project language service understands. */
 export const INTELLIGENCE_LANGUAGES = ["typescript", "tsx", "javascript", "jsx"] as const;
-/** The engine command that applies a code action's edits through the shared transaction. */
 export const APPLY_EDITS_COMMAND = "synara.editor.applyEdits";
 const selector = INTELLIGENCE_LANGUAGES.map((language) => ({
   language,
@@ -81,7 +70,6 @@ type CompletionMetadata = {
 };
 type Symbols = NonNullable<EditorIntelligenceResult["symbols"]>;
 
-/** Document symbols as the engine's tree: the server lists them flat, in document order, with extents. */
 function symbolTree(symbols: Symbols): monaco.languages.DocumentSymbol[] {
   const roots: monaco.languages.DocumentSymbol[] = [];
   const open: { symbol: monaco.languages.DocumentSymbol; end: number }[] = [];
@@ -240,8 +228,6 @@ export function registerEditorProviders() {
         };
       },
     }),
-    // Ctrl/Cmd-click, F12, peek definition/references and Alt+F12 resolve
-    // through these; other workspace files open through Synara's file opener.
     monaco.languages.registerDefinitionProvider(selector, {
       provideDefinition: navigation("definition"),
     }),
@@ -252,7 +238,6 @@ export function registerEditorProviders() {
       provideReferences: (model, position, _context, token) =>
         navigation("references")(model, position, token),
     }),
-    // Outline for sticky headers, diff breadcrumbs and the symbol picker.
     monaco.languages.registerDocumentSymbolProvider(selector, {
       displayName: "Synara TypeScript",
       async provideDocumentSymbols(model, token) {
@@ -262,8 +247,6 @@ export function registerEditorProviders() {
         return symbolTree(result?.symbols ?? []);
       },
     }),
-    // Lightbulb, quick fix, refactor and organize-imports menus; every edit
-    // applies through the shared multi-file transaction.
     monaco.languages.registerCodeActionProvider(
       selector,
       {

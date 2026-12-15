@@ -135,7 +135,6 @@ export function FolderPathInput({
     setEditing(false);
     pendingTab.current = null;
     highlighted.current = undefined;
-    // Removing an inline error on blur can move the target of the pending click.
     setResult((previous) => (keepError && previous?.error ? previous : null));
   };
   return (

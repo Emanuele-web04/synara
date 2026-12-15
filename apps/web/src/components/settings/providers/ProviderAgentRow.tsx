@@ -1,11 +1,3 @@
-// FILE: ProviderAgentRow.tsx
-// Purpose: One enabled agent in the Agents list: drag handle, setup and CLI version
-//          status, its sign-in or install action where offered, enable switch, and the
-//          disclosure with picker visibility, docs, update details, provider-wide CLI
-//          fields, and the link to its accounts.
-// Layer: Settings UI
-// Exports: ProviderAgentRow
-
 import { FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import type {
   ProviderInstanceId,
@@ -94,7 +86,6 @@ export function ProviderAgentRow(props: {
     ServerSettings,
     "providers" | "providerInstances" | "enableProviderUpdateChecks"
   > | null;
-  /** The provider's best usable status across its accounts; drives setup and the picker. */
   setupStatus: ServerProviderStatus | undefined;
   /** The default instance's status; drives the CLI version and updates. */
   providerStatus: ServerProviderStatus | undefined;

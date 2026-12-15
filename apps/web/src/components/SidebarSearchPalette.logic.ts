@@ -17,11 +17,9 @@ export interface SidebarSearchAction {
   description: string;
   keywords?: readonly string[];
   shortcutLabel?: string | null;
-  /** Context shown beside the command, such as the owning Settings section. */
   metaLabel?: string;
   /** Dynamic actions (e.g. "Switch to <space>") execute this instead of a wired-up prop. */
   run?: () => void;
-  /** Overrides the id-keyed icon map for actions whose glyph is data (a space's icon). */
   icon?: ComponentType<{ className?: string }>;
   /**
    * Type-to-jump targets (one per space) only appear once the user types; listing them
@@ -42,7 +40,6 @@ export interface SidebarSearchTheme {
   isActive: boolean;
 }
 
-/** Navigation metadata only; clients and credentials remain in the owning host. */
 export interface SidebarSearchHost {
   environmentId: string;
   name: string;

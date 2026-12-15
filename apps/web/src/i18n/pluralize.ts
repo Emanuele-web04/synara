@@ -34,7 +34,6 @@ const UI_COUNT_UNIT_KEYS: Readonly<Record<string, string>> = {
   it: "common:countUnitIt",
 };
 
-/** UI-only nouns. Protocols and agent context keep using the shared source utility. */
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   const key = Object.hasOwn(UI_COUNT_UNIT_KEYS, singular)
     ? UI_COUNT_UNIT_KEYS[singular]

@@ -1,12 +1,9 @@
-// FILE: openSubagentThread.logic.ts
-// Purpose: Decides where a subagent opens. A subagent never replaces the chat that launched
-//          it: it opens as the right pane of a split beside its launcher (the parent, or the
-//          subagent above it when nested), and opening a sibling swaps that pane. With no room
-//          for another column, a launcher's child opens under it, and otherwise the pane beside
-//          the launcher takes it. Threads already on screen get focus; anything that is not a
-//          subagent keeps plain navigation.
-// Layer: Chat navigation logic (pure)
-// Exports: resolveSubagentOpenPlan, SubagentOpenPlan
+// Decides where a subagent opens. A subagent never replaces the chat that launched
+// it: it opens as the right pane of a split beside its launcher (the parent, or the
+// subagent above it when nested), and opening a sibling swaps that pane. With no room
+// for another column, a launcher's child opens under it, and otherwise the pane beside
+// the launcher takes it. Threads already on screen get focus; anything that is not a
+// subagent keeps plain navigation.
 
 import type { ProjectId, ThreadId } from "@synara/contracts";
 
@@ -33,15 +30,12 @@ export type SubagentOpenPlan =
 
 export interface SubagentOpenThreadInfo {
   readonly parentThreadId: ThreadId | null;
-  /** Its launcher: the parent, or for a nested subagent the subagent that launched it. */
   readonly sourceThreadId?: ThreadId | null;
   readonly projectId: ProjectId | null;
 }
 
 export function resolveSubagentOpenPlan(input: {
-  /** The thread to open. */
   targetThreadId: ThreadId;
-  /** The chat whose surface asked to open it (its transcript card or dock list). */
   hostThreadId: ThreadId | null;
   /** The split view on screen, if any. */
   splitView: SplitView | null;
@@ -66,8 +60,6 @@ export function resolveSubagentOpenPlan(input: {
   // Never repurpose an unrelated split pane as a Hub detail.
   const hubMember = input.hubMemberIds?.has(targetThreadId) === true;
   if (input.hubMemberIds && !hubMember) return navigate;
-  // Only subagents open beside their launcher; the parent row, links and other
-  // threads keep the usual navigation.
   if (!target || (!hubMember && !target.parentThreadId)) return navigate;
   const isDetail = (threadId: ThreadId | null) =>
     threadId !== null &&

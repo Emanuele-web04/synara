@@ -1,11 +1,3 @@
-// FILE: useTaskDelegation.ts
-// Purpose: Starts the delegation for the Tasks delegate form: links a chat to the to-do,
-//          sends the prompt (in an existing chat or a freshly created one), reports the
-//          outcome, and undoes the link when the send fails. Owns the busy state and the
-//          double-submit guard.
-// Layer: Tasks UI hook
-// Exports: useTaskDelegation
-
 import type { ServerProviderStatus, ThreadId, Todo, TodoUpdateInput } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
@@ -329,7 +321,6 @@ export function useTaskDelegation(options: {
             expectedThreadId: todo.threadId,
             ...(adoptsProject ? { projectId } : {}),
           });
-          // A confirmed rejection drops the draft; an unknown outcome preserves it.
           if (!linked) throw new Error(t("common:task_couldNotLink"));
         },
       });

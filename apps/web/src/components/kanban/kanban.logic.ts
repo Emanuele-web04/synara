@@ -1,9 +1,3 @@
-// FILE: kanban.logic.ts
-// Purpose: Pure derivation of the kanban control-center board (columns, cards, ordering)
-//          from sidebar thread summaries and composer draft snapshots.
-// Layer: UI logic (no React, no stores) so the board math stays unit-testable.
-// Exports: deriveKanbanColumn, buildKanbanBoard, ordering + drop-action helpers.
-
 import type {
   ProjectId,
   ProviderInstanceId,
@@ -43,10 +37,8 @@ export type KanbanClassicColumnKey = "draft" | "inProgress" | "done";
 
 export const KANBAN_FALLBACK_DRAFT_TITLE = "New thread";
 
-/** Pending composer content for one thread, projected from the composer draft store. */
 export interface KanbanComposerDraftSnapshot {
   prompt: string;
-  /** Files, images, terminal contexts, or references attached to the composer draft. */
   hasAttachments: boolean;
   providerInstanceId: ProviderInstanceId | null;
   provider: ProviderKind | null;
@@ -97,7 +89,6 @@ export interface KanbanOptimisticDispatchSnapshot {
   title: string;
   provider: ProviderKind | null;
   providerInstanceId: ProviderInstanceId | null;
-  /** latestTurn.turnId at dispatch time; any different (or first) turn settles the entry. */
   baselineTurnId: string | null;
   /** Epoch ms of the drop — recency sort key and expiry baseline. */
   droppedAtMs: number;
@@ -134,7 +125,6 @@ export function areKanbanComposerDraftSnapshotsEqual(
   return true;
 }
 
-/** Local-only (unpromoted) draft thread, projected from the composer draft store. */
 export interface KanbanDraftThreadSnapshot {
   threadId: ThreadId;
   projectId: ProjectId;
@@ -159,7 +149,6 @@ export interface KanbanCard {
   /** Terminal-first thread — renders the terminal glyph instead of a provider icon. */
   isTerminal: boolean;
   branch: string | null;
-  /** Environment intent for the local/worktree badge; mirrored from the thread or draft. */
   envMode: ThreadEnvironmentMode | null;
   worktreePath: string | null;
   /** Backing summary; null for local-only draft threads that have not been promoted yet. */
@@ -172,9 +161,7 @@ export interface KanbanCard {
   sortTimestamp: number;
   /** ISO timestamp rendered on the card; null when the card has no activity yet. */
   timestamp: string | null;
-  /** ISO timestamp used for live "Worked for" labels on In Progress cards. */
   activeWorkStartedAt: string | null;
-  /** Shown In Progress ahead of runtime state — renders the "Starting…" affordance. */
   isOptimisticDispatch: boolean;
   /**
    * v2-path attention flags (failed / stuck / awaiting-approval / awaiting-input /
@@ -242,7 +229,6 @@ export interface BuildKanbanBoardInput {
   threads: readonly SidebarThreadSummary[];
   draftThreads: readonly KanbanDraftThreadSnapshot[];
   composerDraftByThreadId: Readonly<Record<string, KanbanComposerDraftSnapshot | undefined>>;
-  /** Manual draft-column card order per project (kanban UI store). */
   draftOrderByProjectId: Readonly<Record<string, readonly string[] | undefined>>;
   /**
    * Maps a thread's stored projectId to the board it should appear on. Used to fold
@@ -313,7 +299,6 @@ export function deriveKanbanColumn(thread: SidebarThreadSummary): KanbanClassicC
   return "done";
 }
 
-/** Projection of a `SidebarThreadSummary` into the shared structural derivation input. */
 function toKanbanThreadDerivationInput(
   thread: SidebarThreadSummary,
   lastActivityTimestampMs?: number | null,
@@ -412,11 +397,6 @@ export function deriveKanbanColumnV2(
   );
 }
 
-/**
- * v2-path attention projection for a thread card. `now` feeds the stuck staleness
- * check. `needsReview` is the per-thread open-PR view (S1-P8) that the shared
- * module also turns into a pill.
- */
 export function deriveKanbanCardAttention(
   thread: SidebarThreadSummary,
   opts: {

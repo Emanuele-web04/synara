@@ -1,9 +1,3 @@
-// FILE: KanbanView.tsx
-// Purpose: Kanban control-center page shell — header chrome plus the nested
-//          overview (all projects) / single-project board navigation.
-// Layer: Kanban route surface
-// Exports: KanbanView (default)
-
 import type { ProjectId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";

@@ -1,9 +1,3 @@
-// FILE: RouteInsetSurface.tsx
-// Purpose: Route-level SidebarInset preset — the straight seam surface for chat-style routes.
-// Layer: Shared app component
-// Exports: RouteInsetSurface
-// Depends on: SidebarInset (ui) and the shared chat surface class constants.
-
 import { type ComponentProps } from "react";
 
 import {

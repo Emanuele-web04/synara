@@ -171,7 +171,6 @@ export function useChatRuntimeModes({
   const handleRuntimeModeChange = useCallback(
     (mode: RuntimeMode) => {
       void persistRuntimeModeChange(mode).then((persisted) => {
-        // A new chat's pick is the access mode every client starts new chats in.
         if (persisted && isLocalDraftThread) setStickyRuntimeMode(mode);
       });
     },

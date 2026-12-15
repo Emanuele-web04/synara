@@ -1,15 +1,3 @@
-// FILE: PullRequestActions.tsx
-// Purpose: The action controls of a pull request's detail, shared by its two hosts (the chat
-//          dock's compact header and the code review page's top bar): the primary pill (Ready
-//          for review, or Merge / Merge stack, inert with a reason while blocked), the Draft /
-//          Ready state items, and the entries of the actions menu (merge method, hand-offs to a
-//          thread, close / reopen). Every glyph that names a pull request state or the merge
-//          comes from the state presentation map, so a control and the state it leads to look
-//          alike. Presentation only: PullRequestDetailPanel owns the queries and runs the actions.
-// Layer: Pull request presentation
-// Exports: PullRequestPrimaryAction, resolvePullRequestPrimaryAction, PullRequestPrimaryButton,
-//          PullRequestDraftStateItems, PullRequestActionMenuItems
-
 import type { PullRequestDetail, PullRequestMergeMethod, ProjectId } from "@synara/contracts";
 import type { ComponentProps } from "react";
 
@@ -56,7 +44,6 @@ export function resolvePullRequestPrimaryAction(
   input: { mergeBlocker: string | null; allowedMethodCount: number; stackCount: number | null },
 ): PullRequestPrimaryAction | null {
   if (detail.state !== "open") return null;
-  // A draft's next step is publishing it; merge only matters once it leaves draft.
   if (detail.isDraft) return { kind: "ready" };
   if (input.mergeBlocker === null && input.allowedMethodCount === 0) return null;
   return {
@@ -177,7 +164,6 @@ export function PullRequestPrimaryButton({
   );
 }
 
-/** Draft / Ready for review, as a radio pair (the header's state pill and the actions menu). */
 export function PullRequestDraftStateItems({
   isDraft,
   disabled,
@@ -210,7 +196,6 @@ export function PullRequestDraftStateItems({
   );
 }
 
-/** Which hand-off to a new thread is being prepared. */
 export type PreparingThreadAction = "send" | "findings" | "conflicts" | null;
 
 /**

@@ -10,7 +10,6 @@ import {
   type SocialLinks,
 } from "@synara/shared/socialLinks";
 
-/** Field text per platform, seeded from the stored usernames. */
 export function seedSocialLinkDrafts(
   links: AccountProfileSocialLinks | null | undefined,
 ): Record<SocialLinkPlatform, string> {

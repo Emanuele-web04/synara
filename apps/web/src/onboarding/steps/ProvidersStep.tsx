@@ -1,10 +1,3 @@
-// FILE: ProvidersStep.tsx
-// Purpose: Agents step of the onboarding: a grid with one cell per runtime, its detection
-//          status, an enable/disable switch for the installed ones (bound to the
-//          server-backed `disabledProviders` setting), guided sign-in for detected but
-//          unauthenticated CLIs, and a setup-guide link for missing ones.
-// Layer: Web UI component
-
 import type { ProviderKind } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 
@@ -22,7 +15,6 @@ import type { ProviderDetection } from "../useProviderDetection";
 import type { ProviderSetup } from "../useProviderSetup";
 import { ONBOARDING_LIVE_COLOR } from "../stage/stageTokens";
 
-/** Status as a dot + word; the dot carries the colour, the copy stays muted. */
 const STATE_PRESENTATION: Record<ProviderSetupState, { label: string; dotClassName: string }> = {
   connected: { label: "chat:connected", dotClassName: "bg-[#317CFF]" },
   "needs-sign-in": { label: "common:needsSignIn", dotClassName: "bg-warning" },

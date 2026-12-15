@@ -1,8 +1,3 @@
-// FILE: providerInstancePresentation.ts
-// Purpose: How a provider account (instance) is named, marked, and told apart in pickers
-//   and settings, including the explicit state of a selection whose account is gone.
-// Layer: Web presentation helper
-
 import { t } from "~/i18n";
 import type { ProviderInstanceId, ProviderKind, ServerProviderStatus } from "@synara/contracts";
 
@@ -19,7 +14,6 @@ export function resolveProviderInstanceLabel(
 
 const ACCENT_COLOR_PATTERN = /^#[0-9a-f]{6}$/iu;
 
-/** Swatches offered when picking an account's accent color. */
 export const PROVIDER_ACCENT_COLOR_SWATCHES = [
   "#2563eb",
   "#16a34a",
@@ -29,7 +23,6 @@ export const PROVIDER_ACCENT_COLOR_SWATCHES = [
   "#0891b2",
 ] as const;
 
-// Only `#rrggbb` is an accent; anything else stored in settings counts as unset.
 export function normalizeProviderAccentColor(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed && ACCENT_COLOR_PATTERN.test(trimmed) ? trimmed.toLowerCase() : undefined;

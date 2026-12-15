@@ -1,12 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: useSubagentStripSource.ts
-// Purpose: Resolves the work-log source behind every subagent surface (composer strip,
-//          Environment panel summary, right-dock Subagents pane): the thread's own
-//          activities, or, while a subagent thread is open, its parent's, so siblings and a
-//          row back to the parent stay visible. Enriches the routed subagent entries with
-//          child-thread status and folds the provider's background confirmations.
-// Layer: Chat hooks
-// Exports: useSubagentStripSource, useSubagentRoster, useThreadSubagentRoster
 
 import { ThreadId, type OrchestrationThreadActivity, type TurnId } from "@synara/contracts";
 import { useEffect, useMemo } from "react";
@@ -280,7 +272,6 @@ export function useSubagentRoster(source: SubagentStripSource): EnvironmentSubag
   );
 }
 
-// Standalone roster for surfaces outside ChatView (the right-dock Subagents pane).
 export function useThreadSubagentRoster(threadId: ThreadId): {
   roster: EnvironmentSubagentRoster;
   source: SubagentStripSource;

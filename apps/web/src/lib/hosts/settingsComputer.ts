@@ -1,6 +1,3 @@
-// Routes host settings to their execution frame and remembers the last live host.
-// The controlling window owns selection and redirects to its own settings sections.
-
 import { useRouter } from "@tanstack/react-router";
 import { useLayoutEffect } from "react";
 import {

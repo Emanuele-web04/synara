@@ -1,10 +1,7 @@
-// FILE: BackgroundTaskRow.tsx
-// Purpose: The transcript row a background task keeps once its tool run is
-//          expanded: "`sleep 20 && echo done` · running", then "finished 20s" /
-//          "failed · exit 1" / "stopped" in place. The transcript never ticks.
-//          Stop is available here only when the chat has no Environment panel.
-// Layer: Web chat presentation component
-// Exports: BackgroundTaskRow, BackgroundTaskStopContext
+// The transcript row a background task keeps once its tool run is
+// expanded: "`sleep 20 && echo done` · running", then "finished 20s" /
+// "failed · exit 1" / "stopped" in place. The transcript never ticks.
+// Stop is available here only when the chat has no Environment panel.
 
 import { createContext, useContext } from "react";
 
@@ -17,7 +14,6 @@ import { Button } from "../ui/button";
 import { describeBackgroundTaskStatus } from "./backgroundTaskRow.logic";
 import { useTranslation } from "~/i18n";
 
-// ChatView supplies Stop only for the transcript that owns the task.
 export const BackgroundTaskStopContext = createContext<((taskId: string) => void) | null>(null);
 
 export function BackgroundTaskRow(props: { task: WorkLogBackgroundTask; fontSizePx: number }) {

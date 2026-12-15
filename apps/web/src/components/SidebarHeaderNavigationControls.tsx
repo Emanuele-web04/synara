@@ -1,8 +1,3 @@
-// FILE: SidebarHeaderNavigationControls.tsx
-// Purpose: Single source for the leading chrome cluster (sidebar toggle + route arrows).
-// Layer: Shared web shell chrome
-// Depends on: Sidebar state plus AppNavigationButtons
-
 import { DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR } from "@synara/shared/desktopChrome";
 import {
   createContext,
@@ -186,7 +181,6 @@ export function SidebarLeadingControlsDock({
     };
   }, [anchor, railSlot, routeColumn]);
 
-  // Phones keep the cluster inside the host header (the drawer floats over content).
   const contextValue = useMemo(
     () => (isMobile ? null : registerAnchor),
     [isMobile, registerAnchor],
@@ -263,10 +257,6 @@ export function DockedNavigationSpace() {
   return useContext(DockedControlsVisible) ? <SidebarLeadingControlsAnchor /> : null;
 }
 
-/**
- * Where a host places the cluster: a reserved box under a
- * {@link SidebarLeadingControlsDock}, the cluster itself anywhere else.
- */
 export function SidebarLeadingControlsSlot({ fallback = false }: { fallback?: boolean }) {
   const register = useContext(LeadingControlsDockContext);
   return register ? (

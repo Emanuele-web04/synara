@@ -12,10 +12,6 @@ import {
 import { resetThreadDetailResumeCursors } from "./threadDetailResumeCursors";
 import { useDeviceStateStore } from "./deviceStateStore";
 import { useComputerStateStore } from "./computerStateStore";
-// FILE: wsNativeApi.ts
-// Purpose: NativeApi implementation backed by the browser WebSocket RPC transport.
-// Layer: Web transport adapter
-// Exports: createWsNativeApi and event subscription helpers for server push channels.
 
 import {
   type AuthBearerBootstrapResult,
@@ -475,7 +471,6 @@ export function onServerSettingsUpdated(
   });
 }
 
-/** Subscribe to keep-awake (caffeinate) state; replays the latest push. */
 export function onServerKeepAwakeUpdated(
   listener: (payload: ServerKeepAwakeUpdatedPayload) => void,
 ): () => void {
@@ -892,7 +887,6 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(WS_METHODS.serverGenerateThreadRecap, input, {
           timeoutMs: null,
         }),
-      // The server bounds generation itself; aborting interrupts it there too.
       generateComposerPrediction: (input, options) =>
         executionRequest(
           WS_METHODS.serverGenerateComposerPrediction,
@@ -1262,7 +1256,6 @@ export function createWsNativeApi(): NativeApi {
       stopRecording: (input) =>
         executionRequest(DEVICE_WS_METHODS.stopRecording, input, { timeoutMs: null }),
       describeUi: (input) => executionRequest(DEVICE_WS_METHODS.describeUi, input),
-      // A scroll loop runs several swipe/describe round-trips on the device.
       scrollToElement: (input) =>
         executionRequest(DEVICE_WS_METHODS.scrollToElement, input, { timeoutMs: null }),
       onEvent: deviceEventListeners.subscribe,

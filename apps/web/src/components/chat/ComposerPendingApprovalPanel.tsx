@@ -1,15 +1,3 @@
-// FILE: ComposerPendingApprovalPanel.tsx
-// Purpose: Detached card, floating just above the composer, that surfaces a pending
-// tool approval — the command / file context plus approve / decline / cancel actions
-// rendered as list-style choice rows. Mirrors ComposerPendingUserInputPanel (same
-// surface, spacing, chips, and scoped keyboard shortcuts) so approvals and AskUserQuestion
-// prompts read as one coherent decision surface instead of the old fused-banner look.
-// A mate's task thread adds "Always allow for <mate>" after Approve (`ruleAction`).
-// Layer: Chat composer UI
-// Exports: ComposerPendingApprovalPanel, ApprovalDetail, parseApprovalDetail,
-//          approvalActionsFor, approvalPromptKey, ApprovalAction, ParsedApproval
-//          (the pieces SynMate's approval card reuses)
-
 import { type ApprovalRequestId, type ProviderApprovalDecision } from "@synara/contracts";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
 import { type KeyboardEvent, useRef } from "react";
@@ -55,7 +43,6 @@ export type ApprovalAction = {
   tone: ComposerChoiceTone;
 };
 
-// Order is the card-local shortcut order (1-4): recommended action first, stop-everything last.
 const APPROVAL_ACTIONS: ReadonlyArray<ApprovalAction> = [
   {
     decision: "accept",
@@ -165,11 +152,9 @@ const KIND_PROMPT: Record<PendingApproval["requestKind"], string> = {
   tool: "chat:approveThisToolCall",
 };
 
-/** What a Computer approval scope asks and offers; undefined for any other approval. */
 const computerScopeOf = (approval: PendingApproval) =>
   approval.approvalScope ? COMPUTER_SCOPES[approval.approvalScope] : undefined;
 
-/** The answers a pending approval offers, in shortcut order (a Computer scope names its own). */
 export function approvalActionsFor(approval: PendingApproval): ReadonlyArray<ApprovalAction> {
   return (
     computerScopeOf(approval)?.actions ??
@@ -177,7 +162,6 @@ export function approvalActionsFor(approval: PendingApproval): ReadonlyArray<App
   );
 }
 
-/** The question a pending approval asks (a Computer scope asks its own). */
 export function approvalPromptKey(approval: PendingApproval): string {
   return computerScopeOf(approval)?.promptKey ?? KIND_PROMPT[approval.requestKind];
 }
@@ -522,7 +506,6 @@ function tryParseJson(value: string): unknown {
  */
 function regexExtractString(payload: string, key: string): string | null {
   const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Anchored to `"key"` followed by a colon and an opening quote.
   const pattern = new RegExp(`"${escapedKey}"\\s*:\\s*"`, "g");
   const match = pattern.exec(payload);
   if (!match) return null;

@@ -1,10 +1,3 @@
-// FILE: useOpenSubagentThread.ts
-// Purpose: Opens a thread from a chat's subagent surfaces (transcript card, Subagents dock,
-//          child-thread links). Subagents open in a split beside the chat that launched them
-//          instead of replacing it; see openSubagentThread.logic.ts for the placement rules.
-// Layer: Chat hooks
-// Exports: useOpenSubagentThread
-
 import type { ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { startTransition, useCallback } from "react";
@@ -15,10 +8,8 @@ import { useSplitViewStore } from "../../splitViewStore";
 import { resolveSubagentOpenPlan, type SubagentOpenPlan } from "./openSubagentThread.logic";
 
 export function useOpenSubagentThread(input: {
-  /** The chat whose surface opens the thread. */
   hostThreadId: ThreadId | null;
   hubMemberIds?: ReadonlySet<ThreadId> | undefined;
-  /** The split view on screen (the route's `splitViewId`), if any. */
   splitViewId: string | null;
   /** Plain navigation for threads that are not subagents (defaults to the chat route). */
   onNavigate?: ((threadId: ThreadId) => void) | undefined;

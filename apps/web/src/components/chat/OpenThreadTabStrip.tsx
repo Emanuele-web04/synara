@@ -1,12 +1,3 @@
-// FILE: OpenThreadTabStrip.tsx
-// Purpose: Browser-style tabs for the open threads, shown in the chat header in place of
-//          the thread title. Owns what is specific to threads: which tabs exist, the close
-//          queue, the optimistic selection, renaming the active thread, and the tab's
-//          context menu (the sidebar's thread menu plus the tab's own close actions).
-// Layer: Chat header UI
-// Depends on: open-thread tab hooks/store, the shared SurfaceContentTabs, and the sidebar's
-//             thread context menu.
-
 import type { ProjectId, ResolvedKeybindingsConfig, ThreadId } from "@synara/contracts";
 import { useEffect, useState, type RefObject } from "react";
 
@@ -78,8 +69,6 @@ export function OpenThreadTabStrip(props: {
   const { handleNewThread, projects } = useHandleNewThread();
   const readRouteThreadId = useReadRouteThreadId();
   const [enqueueClose] = useState(createOpenThreadTabCloseQueue);
-  // The clicked tab paints as active at once, like a selected sidebar row; the
-  // thread itself (a whole chat to render) follows once that frame is on screen.
   const {
     shownKey: shownThreadId,
     select: selectTab,
@@ -146,8 +135,6 @@ export function OpenThreadTabStrip(props: {
             useOpenThreadTabsStore.getState().threadIds.includes(openDraft.threadId);
           return handleNewThread(projectId, {
             fresh: !reuseOpenDraft,
-            // Home and Hubs use their container workspace; ordinary projects keep
-            // their chosen local/worktree default through handleNewThread.
             ...(project && project.kind !== "project"
               ? { envMode: "local" as const, branch: null, worktreePath: null }
               : {}),
@@ -248,17 +235,15 @@ export function OpenThreadTabStrip(props: {
         return {
           key: tab.threadId,
           title: tab.title,
-          icon:
-            // A running thread spins in place of its glyph, like its sidebar row.
-            tab.isRunning ? (
-              <span role="img" aria-label={t("workspace:status_working")} className="inline-flex">
-                <ThreadRunningSpinner className="size-3.5" />
-              </span>
-            ) : tab.isTerminal ? (
-              <TerminalIcon className="size-3.5 text-[var(--color-text-accent)]" />
-            ) : (
-              <ProviderIcon provider={tab.provider} className="size-3.5" />
-            ),
+          icon: tab.isRunning ? (
+            <span role="img" aria-label={t("workspace:status_working")} className="inline-flex">
+              <ThreadRunningSpinner className="size-3.5" />
+            </span>
+          ) : tab.isTerminal ? (
+            <TerminalIcon className="size-3.5 text-[var(--color-text-accent)]" />
+          ) : (
+            <ProviderIcon provider={tab.provider} className="size-3.5" />
+          ),
           onPointerDown: () => {
             if (!active) prewarmThreadDetailForActivation(tab.threadId);
           },

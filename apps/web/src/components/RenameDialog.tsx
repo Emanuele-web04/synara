@@ -1,8 +1,3 @@
-// FILE: RenameDialog.tsx
-// Purpose: Shared single-field dialog for thread/project rename and snooze date entry.
-// Layer: Shared UI component
-// Exports: RenameDialog
-
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import {
@@ -28,7 +23,6 @@ export interface RenameDialogProps {
   placeholder?: string | undefined;
   maxLength?: number | undefined;
   saveLabel?: string | undefined;
-  /** Snooze reuses this dialog with a native date-time field. */
   inputType?: "text" | "datetime-local" | undefined;
   /** Extra gate on Save beyond the empty check, e.g. a date in the future. */
   isValueValid?: ((value: string) => boolean) | undefined;

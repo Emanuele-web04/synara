@@ -1,9 +1,3 @@
-// FILE: ProjectImportHeroScene.tsx
-// Purpose: The import announcement's hero scene: Claude Code and Codex projects travelling
-//          into Synara's project list. Decorative (the band is aria-hidden).
-// Layer: Web project-import UI
-// Exports: ProjectImportHeroScene
-
 import { DIALOG_HERO_ITEM_SHADOW_CLASS_NAME, DialogHeroLink } from "~/components/DialogHeroBand";
 import { ProviderIcon } from "~/components/ProviderIcon";
 import { CheckIcon } from "~/lib/icons";

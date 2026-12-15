@@ -1,8 +1,3 @@
-// FILE: threadDetailPrewarm.ts
-// Purpose: Short-lived thread-detail subscription prewarm controller for navigation intent.
-// Layer: Web subscription utility
-// Exports: Pure controller factory plus a React hook backed by thread-detail retention.
-
 import type { ThreadId } from "@synara/contracts";
 import { useEffect, useRef } from "react";
 import { hasThreadDetailResumeCursor } from "./threadDetailResumeCursors";

@@ -1,8 +1,3 @@
-// FILE: threadVisitedPersistence.ts
-// Purpose: Persists which threads have an unseen completion, plus a watermark, so unread
-//          state survives reloads.
-// Exports: Initial lastVisitedAt resolution for hydration plus the store's writer.
-
 import { hasUnseenCompletion, hasUnseenSnoozeReturn } from "./components/Sidebar.logic";
 import { isPlainObject, sanitizeStringKeyedRecord } from "./persistedRecord";
 import type { AppState } from "./storeState";
@@ -33,8 +28,6 @@ function readPersisted(): PersistedThreadVisitedState {
   if (typeof window === "undefined") return persisted;
   try {
     const raw = window.localStorage.getItem(THREAD_VISITED_STORAGE_KEY);
-    // SAFETY: localStorage is only writable by same-origin scripts; every entry is
-    // validated below and a malformed blob behaves like a first run.
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (isPlainObject(parsed)) {
       persisted = {

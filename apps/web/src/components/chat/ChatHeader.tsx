@@ -1,8 +1,4 @@
 import { ChatComputerLabel } from "../hosts/ComputerPicker";
-// FILE: ChatHeader.tsx
-// Purpose: Renders the chat top bar with project actions and panel toggles.
-// Layer: Chat shell header
-// Depends on: project action controls, git actions, and panel toggle callbacks
 
 import {
   type EditorId,
@@ -140,8 +136,6 @@ interface ChatHeaderProps {
   environment?: EnvironmentToggleState | null;
   projectPanel?: SurfacePanelToggleState | null;
   libraryPanel?: SurfacePanelToggleState | null;
-  // Editor-rail chat controls rendered beside the title: a "new chat" button and
-  // a project chat-history menu. Provided only by the editor workspace chat pane.
   editorChatControls?: {
     projectId: ProjectId;
     activeSurface: "chat" | "terminal";
@@ -324,7 +318,6 @@ function EditorRailTabs(props: {
         activeThreadId: props.activeSurface === "chat" ? readRouteThreadId() : null,
         closeTab: closeThreadTab,
         openTab: props.onOpenChat,
-        // The last chat tab gives way to the terminal tab, which keeps the thread's route.
         replaceLastTab: terminalTabVisible
           ? async () => {
               openTerminalTab();
@@ -641,7 +634,6 @@ export function ChatHeader({
         )}
       >
         {hideSidebarControls ? null : (
-          // The extra end padding keeps the wider gap the collapsed header had (gap-4).
           <SidebarHeaderNavigationControls
             className="md:pe-1"
             collapsedGapClassName="-me-2 sm:-me-3"
@@ -807,7 +799,6 @@ export function ChatHeader({
                     data-handoff-destination="this-thread"
                     onClick={() => onContinueHandoff(target)}
                   >
-                    {/* opacity-100 opts brand icons out of the option row's 80% icon dim. */}
                     {renderProviderIcon(target.provider, "size-3.5 shrink-0 opacity-100")}
                     <span>{target.label}</span>
                   </MenuItem>
@@ -861,7 +852,6 @@ export function ChatHeader({
             Falls back to the legacy controls when no environment is resolved. */}
         {environment ? (
           <>
-            {/* Actions on the left, panel toggles on the right. */}
             {hasActionControls ? <ChatHeaderGroupDivider /> : null}
             <EnvironmentToggle environment={environment} />
             {projectPanel ? (
@@ -884,8 +874,6 @@ export function ChatHeader({
           </>
         ) : (
           <>
-            {/* Open in editor: dedicated split-button with an editor switcher; the project
-                action control sits beside it as its own project command surface. */}
             {!minimalChrome && activeProjectName ? (
               <OpenInPicker
                 keybindings={keybindings}

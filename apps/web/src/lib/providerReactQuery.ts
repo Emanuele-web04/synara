@@ -1,8 +1,3 @@
-// FILE: providerReactQuery.ts
-// Purpose: Builds React Query options for provider-backed orchestration RPC calls.
-// Layer: Web data fetching helpers
-// Depends on: native API bridge, orchestration contracts, and React Query.
-
 import { t } from "~/i18n";
 import {
   OrchestrationGetFullThreadDiffInput,
@@ -25,7 +20,6 @@ interface CheckpointDiffQueryInput {
   toTurnCount: number | null;
   ignoreWhitespace: boolean;
   cacheScope?: string | null;
-  /** Live snapshots are replaced frequently; release unused full patches immediately. */
   liveSnapshot?: boolean;
   enabled?: boolean;
 }

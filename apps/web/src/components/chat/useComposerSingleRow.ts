@@ -1,13 +1,10 @@
-// FILE: useComposerSingleRow.ts
-// Purpose: Decides whether a started thread's composer renders as one pill row
+// Decides whether a started thread's composer renders as one pill row
 // (+ / editor / mic / send) or the full block.
 // A newline, or a draft line wider than the row's editor slot, expands it to the block;
 // it collapses back once the line fits that slot again. The slot width is recorded while
 // the row shows, so the block never collapses into a row that would wrap at once. An empty
 // draft showing a composer prediction is measured by its ghost text and chip instead, so a
 // suggestion that would wrap gets the block's room the same way a long draft does.
-// Layer: Chat composer layout
-// Exports: useComposerSingleRow
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
@@ -22,7 +19,6 @@ const SLOT_FIT_MARGIN_PX = 2;
 
 const cachedLineHeightByElement = new WeakMap<HTMLElement, number>();
 
-/** Natural width of a line's inline content, or Infinity once it wraps. */
 function measureLineWidth(line: Element, lineHeightSource: HTMLElement): number {
   // Selecting the contents (not the block) measures the inline text and chips, not the
   // block box that always spans the editor's full width.
@@ -41,7 +37,6 @@ function measureLineWidth(line: Element, lineHeightSource: HTMLElement): number 
   return rect.width;
 }
 
-/** Natural width of the draft's only line, or Infinity once it spans more than one. */
 function measureDraftLineWidth(editor: HTMLElement): number {
   if (editor.children.length > 1) return Number.POSITIVE_INFINITY;
   const line = editor.children[0];
@@ -79,7 +74,6 @@ export function useComposerSingleRow(input: {
     readonly prediction: string | null;
     readonly surfaceWidth: number;
   } | null>(null);
-  // The editor and surface currently measured, with the observer watching them.
   const attachmentRef = useRef<{
     readonly form: HTMLFormElement;
     readonly editor: HTMLElement;

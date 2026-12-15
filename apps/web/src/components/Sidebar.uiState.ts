@@ -1,8 +1,4 @@
 import { executionStorage } from "../lib/hosts/executionStorage";
-// FILE: Sidebar.uiState.ts
-// Purpose: Persists sidebar-only UI preferences plus the last chat route for restore flows.
-// Layer: Browser storage helper
-// Exports: sidebar UI state read/write helpers.
 
 import { normalizeWorkspaceRootForComparison } from "@synara/shared/threadWorkspace";
 import type { LastThreadRoute } from "../chatRouteRestore";
@@ -10,8 +6,6 @@ import type { ActivityGroupMode, ActivityScopeSelection } from "./SidebarActivit
 
 const SIDEBAR_UI_STATE_STORAGE_KEY = "synara:sidebar-ui:v1";
 
-// Same-tab readers (the Inbox) hear the sidebar's own writes; "storage" events only
-// reach other tabs.
 const sameTabWriteListeners = new Set<() => void>();
 
 export type SidebarUiState = {
@@ -20,11 +14,9 @@ export type SidebarUiState = {
   projectThreadListExtraPagesByCwd: Record<string, number>;
   dismissedThreadStatusKeyByThreadId: Record<string, string>;
   lastThreadRoute: LastThreadRoute | null;
-  /** Swaps the Projects surface for the flat task-feed Activity view. */
   activityViewEnabled: boolean;
   /** Project (or merged chats) the Activity feed is scoped to; null shows every project. */
   activityScope: ActivityScopeSelection;
-  /** Keeps Activity grouping across view remounts and reloads. */
   activityGroupMode: ActivityGroupMode;
 };
 
@@ -71,7 +63,6 @@ function sanitizeProjectThreadListExtraPagesByCwd(
     if (normalizedCwd.length === 0 || extraPages <= 0) {
       continue;
     }
-    // Duplicate cwds that normalize to the same key keep the deepest paging.
     extraPagesByCwd[normalizedCwd] = Math.max(extraPagesByCwd[normalizedCwd] ?? 0, extraPages);
   }
   return extraPagesByCwd;
@@ -201,7 +192,6 @@ export function readSidebarUiStateSnapshot(): SidebarUiState {
   return snapshot;
 }
 
-/** Notifies on every write of the sidebar UI state, from this tab or another. */
 export function subscribeSidebarUiStateWrites(listener: () => void): () => void {
   if (typeof window === "undefined") {
     return () => {};

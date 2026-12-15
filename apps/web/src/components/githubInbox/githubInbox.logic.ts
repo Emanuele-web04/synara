@@ -1,11 +1,3 @@
-// FILE: githubInbox.logic.ts
-// Purpose: Pure logic behind the GitHub inbox page: URL search parsing (including links from the
-//          older pull request page), the effective filters (URL overrides over persisted
-//          settings), the visible-row pipeline over the one list superset, label options,
-//          selection, the active-filter count, and which notes the list needs.
-// Layer: Web domain helpers (no React)
-// Exports: GitHubInboxSearch and helpers, GitHubInboxFilters and helpers, row pipeline helpers
-
 import type {
   GitHubInboxItem,
   GitHubInboxItemKind,
@@ -43,12 +35,6 @@ import {
   type PullRequestListGroupKey,
 } from "~/components/pullRequest/pullRequestList.logic";
 
-// ── URL search ─────────────────────────────────────────────────────────────
-
-/**
- * The inbox URL. Filter fields are one-visit overrides of the persisted filters (a deep link or
- * the sidebar's per-project button); selection fields keep an open item linkable.
- */
 export interface GitHubInboxSearch {
   type?: GitHubInboxKindFilter;
   state?: GitHubInboxStateFilter;
@@ -140,7 +126,6 @@ export function mergeGitHubInboxSearch(
   return compactGitHubInboxSearch({ ...previous, ...patch });
 }
 
-/** Closing the detail (or going back on a narrow window) drops every selection field. */
 export const CLEARED_GITHUB_INBOX_SELECTION = {
   kind: undefined,
   selectedProjectId: undefined,
@@ -228,13 +213,10 @@ export function githubInboxSendTargets(
   return filtered.length > 0 ? filtered : all;
 }
 
-// ── Filters ────────────────────────────────────────────────────────────────
-
 export interface GitHubInboxFilters {
   kind: GitHubInboxKindFilter;
   state: GitHubInboxStateFilter;
   involvement: GitHubInboxInvolvementFilter;
-  /** Empty means every project. */
   projectIds: ProjectId[];
   /** Empty means any label. A row matches when it has any selected label. */
   labels: string[];
@@ -249,7 +231,6 @@ export type GitHubInboxFilterSettings = Pick<
   | "githubInboxLabels"
 >;
 
-/** The filters "Clear filters" returns to: everything the filter bar can mark as changed. */
 export const CLEARED_GITHUB_INBOX_FILTER_SETTINGS = {
   githubInboxKind: "all",
   githubInboxState: "open",
@@ -258,7 +239,6 @@ export const CLEARED_GITHUB_INBOX_FILTER_SETTINGS = {
   githubInboxLabels: [],
 } as const satisfies Partial<GitHubInboxFilterSettings>;
 
-/** Every URL filter override, for dropping them all at once. */
 export const CLEARED_GITHUB_INBOX_FILTER_SEARCH = {
   type: undefined,
   state: undefined,
@@ -289,13 +269,10 @@ export function resolveGitHubInboxFilters(
   };
 }
 
-/** The server list a status filter reads. Merged pull requests live in the closed list. */
 export function githubInboxListState(state: GitHubInboxStateFilter): GitHubInboxState {
   return state === "open" ? "open" : "closed";
 }
 
-/** Filters away from their default (kind, closed state, involvement, projects, labels, text).
- *  Each one is what the filter bar marks as changed and what "Clear filters" resets. */
 export function countActiveGitHubInboxFilters(filters: GitHubInboxFilters, query: string): number {
   return (
     (filters.kind !== "all" ? 1 : 0) +
@@ -307,8 +284,6 @@ export function countActiveGitHubInboxFilters(filters: GitHubInboxFilters, query
   );
 }
 
-// ── Rows ───────────────────────────────────────────────────────────────────
-
 function normalizeLabelName(name: string): string {
   return name.trim().toLowerCase();
 }
@@ -317,7 +292,6 @@ function itemMatchesKind(item: GitHubInboxItem, kind: GitHubInboxKindFilter): bo
   return kind === "all" || item.kind === kind;
 }
 
-/** Merged narrows the closed list to merged pull requests; the other states are whole lists. */
 function itemMatchesState(item: GitHubInboxItem, state: GitHubInboxStateFilter): boolean {
   return state !== "merged" || (item.kind === "pullRequest" && item.state === "merged");
 }
@@ -340,7 +314,6 @@ function scopedInboxItems(
   ).filter((item) => itemMatchesKind(item, filters.kind) && itemMatchesState(item, filters.state));
 }
 
-/** The rows the list shows, pinned first, from the list superset of the current state. */
 export function selectVisibleInboxItems(
   items: ReadonlyArray<GitHubInboxItem>,
   filters: GitHubInboxFilters,
@@ -443,9 +416,6 @@ export function groupVisibleInboxItems(
   return groupPullRequestEntriesPinnedThenAll(items);
 }
 
-// ── Section state ──────────────────────────────────────────────────────────
-
-/** Rows a section shows, and how many more each "Show more" reveals. */
 export const INBOX_SECTION_PAGE_SIZE = 10;
 
 /** The sections that start expanded; the rest start collapsed until the user opens them. */
@@ -537,15 +507,12 @@ export function isGitHubInboxLabelSelected(labels: ReadonlyArray<string>, name: 
   return labels.some((label) => normalizeLabelName(label) === key);
 }
 
-// ── Notes ──────────────────────────────────────────────────────────────────
-
 function inProjectScope(projectIds: ReadonlyArray<ProjectId>, filter: ReadonlyArray<ProjectId>) {
   if (filter.length === 0) return true;
   const selected = new Set(filter);
   return projectIds.some((projectId) => selected.has(projectId));
 }
 
-/** Repositories in scope whose list for the shown kind was cut at the per-repository cap. */
 export function countTruncatedInboxRepositories(
   batches: ReadonlyArray<GitHubInboxRepositoryBatch>,
   filters: Pick<GitHubInboxFilters, "kind" | "state" | "projectIds">,
@@ -565,7 +532,6 @@ export function inboxErrorsInScope(
   return errors.filter((error) => inProjectScope([error.projectId], filters.projectIds));
 }
 
-/** How the list names what it holds, for empty states and notes. */
 export function githubInboxItemNoun(kind: GitHubInboxKindFilter): string {
   if (kind === "pullRequest") return "pull requests";
   if (kind === "issue") return "issues";

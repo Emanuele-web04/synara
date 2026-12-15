@@ -523,14 +523,12 @@ export function shouldHandlePromptHistoryNavigationKey(input: {
   );
 }
 
-// `expandedCursor` is a raw index into `prompt` (see PromptHistoryNavigationResult).
 function isComposerCursorOnFirstLine(prompt: string, expandedCursor: number): boolean {
   const boundedCursor = Math.max(0, Math.min(prompt.length, expandedCursor));
   const firstLineEnd = prompt.indexOf("\n");
   return firstLineEnd < 0 || boundedCursor <= firstLineEnd;
 }
 
-// `expandedCursor` is a raw index into `prompt` (see PromptHistoryNavigationResult).
 function isComposerCursorOnLastLine(prompt: string, expandedCursor: number): boolean {
   const boundedCursor = Math.max(0, Math.min(prompt.length, expandedCursor));
   const lastLineStart = prompt.lastIndexOf("\n") + 1;
@@ -1366,9 +1364,6 @@ export interface PullRequestDialogState {
   key: number;
 }
 
-// Labels for the "New worktree" first-send setup steps, surfaced verbatim in
-// the transcript's transient setup row. Single source — the ordered step list
-// is assembled in `worktreeSetupStepDefinitions`.
 const WORKTREE_SETUP_STEP_LABELS: Record<WorktreeSetupStepId, string> = {
   "create-branch": "Creating branch",
   "create-worktree": "Creating worktree",
@@ -1392,7 +1387,6 @@ export const WORKTREE_SETUP_STEP_ID_BY_PHASE: Record<GitWorktreeSetupPhase, Work
 export interface WorktreeSetupSnapshotOptions {
   setupScriptName?: string | null;
   copyLocalChanges?: boolean;
-  /** The server started cloning dependency trees; keeps that row once it is done. */
   copyDependencies?: boolean;
 }
 
@@ -1517,12 +1511,10 @@ export function createWorktreeSetupResolution(): WorktreeSetupResolution {
 }
 
 export interface WorktreeCreationFlowDeps<Result extends { worktree: { path: string } }> {
-  /** Correlates streamed progress events with this creation request. */
   progressId: string;
   subscribeToProgress: (listener: (event: GitWorktreeSetupProgressEvent) => void) => () => void;
   startCreation: () => Promise<Result>;
   resolution: WorktreeSetupResolution;
-  /** Advances the setup card to the step matching a streamed creation phase. */
   onCreationStep: (stepId: WorktreeSetupStepId) => void;
   removeWorktree: (worktreePath: string) => Promise<unknown>;
 }
@@ -1717,7 +1709,6 @@ export function hasServerAcknowledgedLocalDispatch(input: {
 /** Fail-open bound for the post-ack "awaiting turn start" Thinking bridge. */
 export const LOCAL_DISPATCH_TURN_TAKEOVER_TIMEOUT_MS = 60_000;
 
-/** The exact label set the transcript's working indicator can render. */
 export type WorkingLabel =
   | "Loading"
   | "Thinking"
@@ -1833,11 +1824,9 @@ export interface QueuedSteerGate {
   sawInterruptGap: boolean;
   /** Epoch ms when the gap started; null while the original turn still runs. */
   gapStartedAt: number | null;
-  /** Active turn id at steer time; a different live id means the steered turn started. */
   armedActiveTurnId: string | null;
 }
 
-/** Recovery bound: a healthy interrupt→steered-turn handoff takes ~1-2s. */
 export const QUEUED_STEER_GATE_TIMEOUT_MS = 15_000;
 
 export type QueuedSteerGateTransition =
@@ -2173,7 +2162,6 @@ function turnDispatchModeFields(settings: TurnDispatchSettings) {
   };
 }
 
-/** Settings half of a `thread.turn.start` command payload. */
 export function turnStartDispatchFields(
   settings: TurnDispatchSettings,
   dispatchMode: "queue" | "steer",
@@ -2197,7 +2185,6 @@ export function editAndResendDispatchFields(settings: TurnDispatchSettings) {
   };
 }
 
-/** Settings half of a queued chat turn stored in the composer draft. */
 export function queuedChatTurnDispatchFields(
   settings: TurnDispatchSettings,
   sourceProposedPlan: QueuedComposerChatTurn["sourceProposedPlan"],
@@ -2235,11 +2222,6 @@ export function queuedPlanFollowUpDispatchFields(settings: TurnDispatchSettings)
   };
 }
 
-/**
- * The thread-level half of the settings: what `thread.create` records on a new
- * thread and what the pre-turn persistence call writes back to an existing one.
- */
-/** A new implementation thread starts its own revocation generation. */
 export function planImplementationDispatchSettings(
   settings: TurnDispatchSettings,
 ): TurnDispatchSettings {

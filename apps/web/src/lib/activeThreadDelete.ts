@@ -1,8 +1,3 @@
-// FILE: activeThreadDelete.ts
-// Purpose: Owns the shared server-delete and worktree-cleanup sequence for active threads.
-// Layer: Web orchestration helper
-// Exports: deleteActiveThreadFromClient
-
 import { t } from "~/i18n";
 import type { ThreadId } from "@synara/contracts";
 import { terminalScopeIdsForThread } from "@synara/shared/terminalThreads";

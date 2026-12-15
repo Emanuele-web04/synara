@@ -1,9 +1,3 @@
-// FILE: sidebarNavOrdering.ts
-// Purpose: Names the primary navigation destinations and resolves the shared Kanban/Tasks slot.
-// Layer: Web settings utility
-// Exports: nav item ids and the Kanban/Tasks slot resolver.
-
-/** The rail drops Inbox only where INBOX_ON is off. */
 export const SIDEBAR_NAV_ITEM_IDS = [
   "newThread",
   "inbox",

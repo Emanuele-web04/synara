@@ -1,8 +1,3 @@
-// FILE: accountLogic.ts
-// Purpose: Pure helpers for the account sign-in/onboarding UI — error-code
-// classification of RPC failures and handle/display derivations.
-// Layer: Web account feature logic (no I/O).
-
 import {
   AccountErrorCode as AccountErrorCodeSchema,
   AccountProfileHandle,
@@ -39,7 +34,6 @@ export function sanitizeVerificationCodeInput(value: string): string {
   return value.replace(/[^0-9]/g, "").slice(0, VERIFICATION_CODE_LENGTH);
 }
 
-/** "0:47" — the countdown suffix on the resend link. */
 export function formatResendCountdown(secondsLeft: number): string {
   const clamped = Math.max(0, Math.ceil(secondsLeft));
   const minutes = Math.floor(clamped / 60);
@@ -63,9 +57,7 @@ export function isSignInCancellation(error: unknown): boolean {
   // instead of the transport's wrapper.
   if (error instanceof DOMException && error.name === "AbortError") return true;
   const candidate = error as { _tag?: unknown; code?: unknown; message?: unknown };
-  // The transport's own wrapper for an aborted/timed-out request.
   if (candidate._tag === "WsTransportRequestInterruptedError") return true;
-  // Effect interruption tags, as they appear on the squashed rejection.
   if (candidate._tag === "Interrupted" || candidate._tag === "InterruptedException") return true;
   // The squashed form a fiber interruption reaches a Promise rejection as.
   // Matching the message is deliberate defense-in-depth: this exact runtime
@@ -77,10 +69,6 @@ export function isSignInCancellation(error: unknown): boolean {
   return false;
 }
 
-/**
- * Tags of the errors whose `message` this app authored (server-side mappings
- * write them; see accountRpcErrors.ts). Only these may reach the UI verbatim.
- */
 const TRUSTED_ACCOUNT_ERROR_TAGS: ReadonlySet<string> = new Set(["WsRpcError"]);
 
 /**
@@ -127,19 +115,16 @@ export function handleFormatError(handle: string): string | null {
   return "Use lowercase letters, numbers, and hyphens; start and end with a letter or number.";
 }
 
-/** First grapheme of the display name, uppercased — the avatar fallback glyph. */
 export function accountInitial(name: string): string {
   const first = [...name.trim()][0];
   return first ? first.toUpperCase() : "?";
 }
 
-/** First name only; the sidebar footer row has one line to spend. */
 export function accountFirstName(me: AccountMe): string {
   const display = me.profile?.displayName ?? me.name;
   return display.trim().split(/\s+/)[0] ?? display;
 }
 
-/** Override at build time for another public profile deployment. */
 export function publicProfileUrl(handle: string): string {
   return new URL(
     `/@${encodeURIComponent(handle)}`,
@@ -147,7 +132,6 @@ export function publicProfileUrl(handle: string): string {
   ).href;
 }
 
-/** Schemeless form for inline copy ("trysynara.com/@ada"). */
 export function publicProfileDisplayUrl(handle: string): string {
   return publicProfileUrl(handle).replace(/^https?:\/\//, "");
 }
@@ -165,7 +149,6 @@ export function profileShareUrl(
     : null;
 }
 
-/** How the account status read may be presented, once, for every surface. */
 export interface AccountAvailability {
   /** The signed-in identity, or null while signed out or not yet known. */
   readonly me: AccountMe | null;

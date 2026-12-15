@@ -1,9 +1,3 @@
-// FILE: ConnectionsOtherComputers.tsx
-// Purpose: "Control other devices" — confirmed pairings on this controller,
-//          the window's current destination, and adding a computer.
-// Layer: Settings UI components
-// Exports: ConnectionsOtherComputers
-
 import type { AccountHost } from "@synara/contracts";
 import { useCallback, useState } from "react";
 
@@ -68,7 +62,6 @@ export function ConnectionsOtherComputers() {
     [check],
   );
 
-  /** Open a session to the host and add its projects alongside the local workspace. */
   const connectToHost = async (host: AccountHost) => {
     try {
       const connection = await connections.connect.mutateAsync({ hostId: host.id });

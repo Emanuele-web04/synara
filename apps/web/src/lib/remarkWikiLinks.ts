@@ -148,7 +148,6 @@ function splitWikiLinks(
   return parts;
 }
 
-/** Basic Wiki file links use the workspace root; regular links stay file-relative. */
 export function remarkWikiLinks(options: { root?: string | undefined } = {}) {
   return (tree: Root, file: { value: unknown }) => {
     const source = String(file.value);

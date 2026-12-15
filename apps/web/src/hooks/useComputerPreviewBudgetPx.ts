@@ -1,9 +1,3 @@
-// FILE: useComputerPreviewBudgetPx.ts
-// Purpose: Track the computer preview rail's width budget from the chat column's width,
-//          re-rendering only when the budget itself changes.
-// Layer: Web hook
-// Exports: useComputerPreviewBudgetPx
-
 import { useLayoutEffect, useState } from "react";
 
 import {

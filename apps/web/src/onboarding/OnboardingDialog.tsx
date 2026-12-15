@@ -1,10 +1,3 @@
-// FILE: OnboardingDialog.tsx
-// Purpose: First-run onboarding as a full-window experience: welcome → agents → tasks →
-//          pocket → account → pair → ready, over the character-built landscape. Remote
-//          steps appear only when this build can pair a phone; pairing only once signed in.
-//          Owns step navigation and the per-run results the final receipt reads.
-// Layer: Web UI overlay (mounted once from the root route)
-
 import type { ProjectImportProvider, ProviderKind } from "@synara/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
@@ -64,7 +57,6 @@ const ILLUSTRATION_STAGE_CLASS_NAME = "overflow-hidden bg-background/85";
 
 type Translate = ReturnType<typeof useTranslation>["t"];
 
-/** Counts up to ten read as words ("seven more"); larger ones stay digits. */
 function numberWord(t: Translate, count: number, locale: string): string {
   return count >= 1 && count <= 10
     ? t(`onboarding:numberWord${count}`)
@@ -160,7 +152,6 @@ function OnboardingFlow(props: {
     if (isOnboardingSetupStep(step)) markEngaged();
   }, [markEngaged, step]);
 
-  // A new project finishes the tour, once its creation has fully settled.
   const [finishAfterProject, setFinishAfterProject] = useState(false);
   const { onComplete, projectBusy } = props;
   useEffect(() => {
@@ -447,7 +438,6 @@ function OnboardingFlow(props: {
       tabIndex={-1}
     >
       <OnboardingAsciiBackdrop />
-      {/* Keeps the hero copy legible over the landscape. */}
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-0 h-[400px] bg-linear-to-b from-background/90 via-background/80 via-65% to-transparent"

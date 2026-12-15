@@ -118,9 +118,6 @@ export function useChatWorkLog({
       threadActivities,
     ],
   );
-  // Preserve each launch position for timeline grouping; state-only updates and
-  // progress attach to their owning invocation. The shared roster remains the
-  // source of parent/sibling retention and Environment navigation.
   const workLogEntries = useMemo(
     () => foldSubagentRunWorkEntries(enrichedWorkLogEntries),
     [enrichedWorkLogEntries],

@@ -407,12 +407,10 @@ export function useComposerCommandMenuItems(input: {
   canOfferExportCommand: boolean;
   canOfferDesignCommand: boolean;
   surfaceAppSlashCommands?: ReadonlySet<string>;
-  /** Artifact publishing state reported by provider command discovery. */
   providerArtifacts?: ProviderArtifactsState | undefined;
   dynamicAgents: readonly ProviderAgentDescriptor[];
   threadMentionSources?: ThreadMentionSources;
   mates?: readonly MateMentionSource[] | null;
-  /** Connected connectors this provider's sessions receive. */
   connectors?: readonly McpConnector[];
 }): ComposerCommandItem[] {
   const { t } = useTranslation();
@@ -447,7 +445,6 @@ export function useComposerCommandMenuItems(input: {
     const query = normalizeProviderDiscoveryText(composerTrigger.query);
 
     const agentItems: ComposerCommandItem[] = (() => {
-      // Use dynamic agents when available, fallback to static
       if (dynamicAgents.length > 0) {
         return rankProviderDiscoveryItems(dynamicAgents, query, ({ name, displayName }) => [
           { value: name },
@@ -462,7 +459,6 @@ export function useComposerCommandMenuItems(input: {
           description: displayName,
         }));
       }
-      // Static fallback
       return rankProviderDiscoveryItems(
         getAgentMentionAutocompleteAliases(provider),
         query,
@@ -487,7 +483,6 @@ export function useComposerCommandMenuItems(input: {
       connectorName: connector.name,
       mention: { name: connector.name, path: mcpConnectorMentionPath(connector.serverName) },
       label: connector.name,
-      // Host only: some servers keep an API key in the URL path.
       description:
         connector.transport === "stdio" ? connector.command : new URL(connector.url).host,
     }));
@@ -539,8 +534,6 @@ export function useComposerCommandMenuItems(input: {
       },
       t,
     );
-    // Keep mention suggestions ordered by primary intent: connectors, plugins,
-    // and chats first, then local context, then subagent delegation targets.
     return [
       ...connectorItems,
       ...pluginItems,

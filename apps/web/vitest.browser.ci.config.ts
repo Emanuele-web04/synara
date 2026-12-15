@@ -30,7 +30,6 @@ const sliceByRemainder: Record<ChatProject, readonly number[]> = {
   "chat-workflows": [1, 2, 3, 3, 1, 2, 3, 2, 1],
 };
 
-// Keep EventRouter on shard 9 and move lighter neighbors to spare capacity.
 const componentSequencer = createPinnedShardSequencer({
   10: {
     "src/components/chat/group/GroupSettingsDialog.browser.tsx": 10,
@@ -55,7 +54,6 @@ function sliceCondition(project: ChatProject): string {
   const count = Number(match?.[2]);
   if (!match || index > count || !Object.values(CHAT_SLICE_COUNTS).some((n) => n === count))
     throw new Error(`Invalid VITEST_BROWSER_CHAT_SLICE: ${slice}`);
-  // Vitest also resolves unselected projects with different slice counts.
   if (count !== CHAT_SLICE_COUNTS[project]) return "";
   const owners = sliceByRemainder[project];
   const endings = owners.flatMap((owner, remainder) =>

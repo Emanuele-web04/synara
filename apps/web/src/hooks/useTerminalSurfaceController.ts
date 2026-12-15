@@ -1,5 +1,3 @@
-// Shared lifecycle and metadata for a single terminal panel.
-
 import { t } from "~/i18n";
 import { type ThreadId } from "@synara/contracts";
 import { type TerminalCliKind } from "@synara/shared/terminalThreads";

@@ -1,18 +1,3 @@
-// FILE: MatesCards.tsx
-// Purpose: SynMate's cards in a mate's thread: choice cards (suggestions, proposals, git init,
-//          "Open a pull request for <branch> in <project>?" with Not now / Yes now buttons,
-//          "Merge PR #N into <base>?" with what its Yes did) answered through mates.cardAction
-//          (a confirmed mate proposal settles into the mate it created: its face, "<name>
-//          created", Created, Open); a hand-off as a quiet line in both mates' threads,
-//          "→ Asked <mate>" and "Message from <mate>" (the brief under it as a bubble), that opens
-//          the message sent as a card (HandoffLine; a hand-off's Start / Not now sits under it);
-//          and the quiet "From <mate>" line in a chat a mate wrote to. A hand-off's report draws
-//          nothing: the asking mate's recap answers, and the asked mate's reply stays in its chat. The same cards render in Synara's transcript
-//          when a mate thread opens there (MatesNoticeRow). A choice card's letters answer it
-//          while it has focus.
-// Layer: SynMate thread UI
-// Exports: MatesCard, MessageFromRow, delegationStartCard, isLineCard, createdDrafts
-
 import {
   MateCard,
   type MateCardOutcome,
@@ -43,8 +28,6 @@ const decodeCard = Schema.decodeUnknownOption(MateCard);
 const decodeDelegationNotice = Schema.decodeUnknownOption(MateDelegationNotice);
 const decodeControlNotice = Schema.decodeUnknownOption(MateControlNotice);
 
-// ── Choice cards ─────────────────────────────────────────────────────
-
 function MateChoiceCard({
   card,
   threadId,
@@ -60,7 +43,6 @@ function MateChoiceCard({
   const text = choiceCardText(card, t);
   const created = chosen ? createdDrafts(card, chosen.optionId) : [];
   if (created.length > 0) {
-    // Confirmed, the proposal becomes what it made: one settled card per new mate.
     return (
       <div className="mate-created-list">
         {created.map((draft) => (
@@ -82,7 +64,6 @@ function MateChoiceCard({
   const rows: ChoiceRow[] = (open ? choices : card.options)
     .filter((option) => open || option.id === chosen?.optionId)
     .map((option) => {
-      // Answered, the pick keeps the letter it had (a dismiss had none: a check).
       const place = choices.indexOf(option);
       return {
         id: option.id,
@@ -140,8 +121,6 @@ function isConsentCard(card: MateCard): boolean {
   return card.kind === "ship-pr" && card.task !== undefined;
 }
 
-/** A card's question and answers in the user's language where Synara knows them (a pull request
- * or merge question); else the text the server wrote. */
 function choiceCardText(card: MateCard, t: Translate) {
   const task = card.kind === "ship-pr" ? card.task : undefined;
   if (task) {
@@ -235,10 +214,7 @@ function MateCreatedCard({ draft }: { readonly draft: MateDraft }) {
   );
 }
 
-/** The new mate's face on its settled card. */
 const CREATED_FACE = 28;
-
-// ── Delegations ──────────────────────────────────────────────────────
 
 /**
  * In the target's thread (and in Synara's transcript): the hand-off another mate sent, as its
@@ -309,9 +285,6 @@ export function delegationStartCard(notice: WorkLogMatesNotice): MateCard | null
   return card.kind === "delegation-start" && card.delegationId ? card : null;
 }
 
-// ── Control lines ────────────────────────────────────────────────────
-
-/** "From <mate>" or "Stopped by <mate>" in a chat a mate wrote to or stopped. */
 export function ControlLine({ notice }: { readonly notice: MateControlNotice }) {
   const { t } = useTranslation();
   const mate = useMatesStore((store) => mateById(store.data, notice.mateId));
@@ -327,7 +300,6 @@ export function ControlLine({ notice }: { readonly notice: MateControlNotice }) 
   );
 }
 
-/** One SynMate card for a `mates.*` work-log entry (activity id in `entryId`). */
 export function MatesCard({
   entryId,
   notice,

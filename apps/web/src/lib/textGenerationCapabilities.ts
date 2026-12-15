@@ -1,7 +1,3 @@
-// FILE: textGenerationCapabilities.ts
-// Purpose: Keeps auxiliary text-generation routing aligned with the server's implemented drivers.
-// Layer: Web provider capability helper
-
 import {
   GIT_TEXT_GENERATION_PROVIDERS,
   type ModelSelection,

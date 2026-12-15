@@ -1,13 +1,3 @@
-// FILE: AttachmentCard.tsx
-// Purpose: Shared visual shell for NON-IMAGE composer/transcript attachments —
-//   files, pasted text, and other document-like references. Centralizes the icon
-//   tile, title/subtitle column, and remove affordance so every non-image
-//   attachment reads consistently; each kind supplies its own icon, labels, and
-//   optional subtitle/action. Image attachments stay separate: they render a
-//   thumbnail (see ComposerImageAttachmentChip), not this shell.
-// Layer: Chat composer/transcript presentation
-// Exports: AttachmentCard
-
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -24,9 +14,7 @@ const ATTACHMENT_CARD_SHELL_WITHOUT_REMOVE_CLASS_NAME = "pr-3";
 const ATTACHMENT_CARD_TILE_CLASS_NAME = "size-10 rounded-lg [&>svg]:size-5";
 
 interface AttachmentCardOwnProps {
-  /** Leading glyph rendered inside the rounded tile, which sizes a bare icon to 20px. */
   icon: ReactNode;
-  /** Primary line — truncated to a single row. */
   title: ReactNode;
   /** Optional secondary line (type label, byte count, inline action). */
   subtitle?: ReactNode;

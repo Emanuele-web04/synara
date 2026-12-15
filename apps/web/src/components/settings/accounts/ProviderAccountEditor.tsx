@@ -1,9 +1,3 @@
-// FILE: ProviderAccountEditor.tsx
-// Purpose: One account's detail view on the Accounts page: status and sign-in, identity
-//          (name, accent), runtime, environment, and remove or reset.
-// Layer: Settings UI
-// Exports: ProviderAccountEditor
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderInstanceConfig,
@@ -56,15 +50,12 @@ import { ProviderInstanceEnvironmentEditor } from "./ProviderInstanceEnvironment
 
 export function ProviderAccountEditor(props: {
   config: ProviderInstallSettings;
-  /** The account to edit. */
   accountId: string;
   providerStatusByInstance: ReadonlyMap<string, ServerProviderStatus>;
-  /** Usage snapshots by account, fetched once for the whole Accounts page. */
   usageByInstance: ReadonlyMap<string, ServerProviderUsageSnapshot>;
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
-  /** The shown account was removed. */
   onAccountRemoved: () => void;
 }) {
   const { t } = useTranslation();
@@ -327,7 +318,6 @@ export function ProviderAccountEditor(props: {
   );
 }
 
-// One titled band of the account editor; bands are separated by hairlines.
 function ProviderAccountEditorSection(props: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2 border-b border-[color:var(--color-border)] px-3 py-3 last:border-b-0">

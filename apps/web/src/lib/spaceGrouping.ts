@@ -1,9 +1,7 @@
-// FILE: spaceGrouping.ts
-// Purpose: One ordering, naming, and labelling rule for every list that groups projects by Space.
-// Layer: Spaces presentation utility
+// One ordering, naming, and labelling rule for every list that groups projects by Space.
 // Why: The composer project picker, the sidebar project menu, and the bulk move dialog each
-//      rebuilt "active space first, then Void, then the rest" plus the `Name · Active` label by
-//      hand. Three copies drift; this is the single source they all read from.
+// rebuilt "active space first, then Void, then the rest" plus the `Name · Active` label by
+// hand. Three copies drift; this is the single source they all read from.
 
 import {
   RESERVED_VOID_SPACE_ID,
@@ -23,7 +21,6 @@ import { t } from "~/i18n";
  */
 export const DEFAULT_VOID_SPACE_NAME = "Void";
 export const DEFAULT_VOID_SPACE_ICON = "black-hole";
-/** Fallback for a Space whose icon is unknown, and what the editor opens on. */
 export const DEFAULT_SPACE_ICON: SpaceIconName = "bag";
 
 /** Void may also wear its own black hole, which is not part of the curated Space set. */
@@ -75,7 +72,6 @@ export function resolveActiveSpaceId(
     : null;
 }
 
-/** Narrows a `SpaceId | null` to the string key that stands in for it. */
 export function spaceKey(spaceId: SpaceId | null): string {
   return spaceId ?? VOID_SPACE_KEY;
 }
@@ -85,7 +81,6 @@ export interface SpaceGroup<T> {
   readonly name: string;
   readonly icon: VoidSpaceIconName;
   readonly isActive: boolean;
-  /** Group heading copy, including the active-space marker. */
   readonly label: string;
   readonly items: ReadonlyArray<T>;
   /** Stable React key — `null` (Void) is not usable as one. */
@@ -111,10 +106,6 @@ export function spaceDisplayIcon(
   return spaces.find((space) => space.id === spaceId)?.icon ?? voidSpace.icon;
 }
 
-/**
- * Space ids in the order every grouped project list presents them: the space you are
- * working in first, then Void, then the remaining spaces in their user-defined order.
- */
 export function orderedSpaceIdsForPicker(
   spaces: ReadonlyArray<Space>,
   activeSpaceId: SpaceId | null,
@@ -125,7 +116,6 @@ export function orderedSpaceIdsForPicker(
   return [activeSpaceId, ...rest];
 }
 
-/** Groups any project-shaped list by Space, dropping empty groups. */
 export function groupItemsBySpace<T>(
   input: {
     items: ReadonlyArray<T>;

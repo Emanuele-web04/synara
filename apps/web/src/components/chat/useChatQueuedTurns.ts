@@ -289,7 +289,6 @@ export function useChatQueuedTurns({
       setComposerDraftModelSelection(activeThread.id, queuedTurn.modelSelection);
       setComposerDraftRuntimeMode(activeThread.id, queuedTurn.runtimeMode);
       setComposerDraftInteractionMode(activeThread.id, queuedTurn.interactionMode);
-      // Restore the frozen switch plus its revocation generation.
       const restoredComputerMode = resolveComputerControlMode(
         queuedTurn.computerControlMode,
         queuedTurn.enableComputerControl,
@@ -552,7 +551,6 @@ export function useChatQueuedTurns({
       return () => window.clearTimeout(timer);
     }
     const nextQueuedTurn = queuedComposerTurns[0];
-    // A restored turn waits for its images; their arrival changes the queue and re-runs this.
     if (!nextQueuedTurn || queuedComposerTurnHasPendingImages(nextQueuedTurn)) {
       return;
     }

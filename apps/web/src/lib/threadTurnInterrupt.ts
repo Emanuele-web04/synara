@@ -1,7 +1,4 @@
-// FILE: threadTurnInterrupt.ts
-// Purpose: The one way a surface asks the server to stop a thread's current turn.
-// Layer: Web command helper
-// Exports: interruptThreadTurn
+// The one way a surface asks the server to stop a thread's current turn.
 //
 // Stopping a turn is also how the desktop is handed back: `ComputerManager`
 // releases the exclusive lease the moment the owning thread stops being able to

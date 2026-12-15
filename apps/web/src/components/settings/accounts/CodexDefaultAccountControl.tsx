@@ -1,9 +1,3 @@
-// FILE: CodexDefaultAccountControl.tsx
-// Purpose: The legacy "Codex account for new threads" picker, shown on the default Codex
-//          account while migrated Codex accounts still exist.
-// Layer: Settings UI
-// Exports: CodexDefaultAccountControl
-
 import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
 
 import { getCodexAccountOptions, type AppSettings } from "~/appSettings";
@@ -20,7 +14,6 @@ export function CodexDefaultAccountControl(props: {
 }) {
   const { t } = useTranslation();
 
-  // The default account goes by the provider's name here too, as in the account list.
   const accountOptions = getCodexAccountOptions(props.settings).map((account) =>
     account.isDefault ? { ...account, label: PROVIDER_DISPLAY_NAMES.codex } : account,
   );

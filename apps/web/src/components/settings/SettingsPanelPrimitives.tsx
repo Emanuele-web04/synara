@@ -1,9 +1,3 @@
-// FILE: SettingsPanelPrimitives.tsx
-// Purpose: Shared settings section card and row primitives (Codex-style bordered groups).
-// Layer: Settings UI components
-// Exports: SettingsCard, SettingsSectionShell, SettingsSection, SettingsEmptyState,
-//          SettingsListRow, SettingsRow, SettingsSelectPopup
-
 import { type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -117,10 +111,6 @@ export function SettingsToggleGroup({ title, children }: { title: string; childr
   );
 }
 
-/**
- * One option in a {@link SettingsToggleGroup}: its name and switch on one line. The
- * description stays available as the hover hint; `id` keeps search deep links working.
- */
 export function SettingsToggleItem({
   id,
   title,
@@ -182,7 +172,6 @@ export function SettingsEmptyState({
   );
 }
 
-/** Frosted select dropdown panel with settings `rounded-lg` chrome. */
 export function SettingsSelectPopup({
   align: alignProp,
   alignItemWithTrigger: alignItemWithTriggerProp,

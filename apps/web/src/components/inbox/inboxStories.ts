@@ -1,10 +1,3 @@
-// FILE: inboxStories.ts
-// Purpose: Words for the Inbox recap: a short digest paragraph that tells the day, and
-//          compact tiles (a lead, one value, a short detail) for a glance at each part of it.
-//          A sentence or tile exists only when its data does.
-// Layer: Web inbox logic
-// Exports: buildInboxDigest, buildTaskDigest, buildInboxTiles, digest and tile types
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderKind,
@@ -30,7 +23,6 @@ export type InboxIcon =
 
 export type InboxTone = "good" | "bad";
 
-/** A run of digest text; `strong` runs carry the facts and may lead with an icon. */
 export type DigestPart =
   | { readonly kind: "text"; readonly text: string }
   | {
@@ -54,7 +46,6 @@ export interface InboxTile {
   readonly detail: string;
   readonly detailTone?: InboxTone;
   readonly icon?: InboxIcon;
-  /** Quota left, drawn with the shared usage track. */
   readonly track?: ProviderUsageProgressTrackProps;
 }
 
@@ -116,7 +107,6 @@ function strong(
   };
 }
 
-/** "17% more" / "20% fewer" against yesterday; null when there is nothing to compare. */
 function changeAmount(
   today: number,
   yesterday: number | null | undefined,
@@ -240,7 +230,6 @@ export function buildInboxDigest(input: InboxRecapInput): DigestSentence[] {
       if (share !== null && share < 100) {
         parts.push(text(" carrying "), strong(`${share}%`), text(" of the tokens"));
         if (nextModel) {
-          // "The rest" is only true when a second model is all that is left.
           const onlyTwo = recap.models.length === 2;
           parts.push(
             text(onlyTwo ? " and " : ", ahead of "),
@@ -305,7 +294,6 @@ export function buildInboxDigest(input: InboxRecapInput): DigestSentence[] {
   return sentences;
 }
 
-/** The compact tiles under the digest, in reading order. Details stay one short line. */
 export function buildInboxTiles(
   input: InboxRecapInput & { readonly quota: readonly InboxQuotaSummary[] },
 ): InboxTile[] {

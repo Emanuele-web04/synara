@@ -1,10 +1,3 @@
-// FILE: appRail.logic.ts
-// Purpose: Pure rules for the rail layout's tab strip: item ids, route item order, and
-//          which item is active for a pathname, plus the Spaces panel's section list.
-// Layer: Web shell logic
-// Exports: rail item ids/types, rail item order and visibility, railItemForPathname,
-//          reconcileActiveRailItem, buildRailSpacesSections
-
 import type { ProjectId, SpaceId } from "@synara/contracts";
 
 import {
@@ -49,7 +42,6 @@ export const RAIL_ORDERABLE_ITEM_IDS = [
   "pullRequests",
   "automations",
   "studio",
-  // Mates (Beta), next to Hubs.
   "mates",
 ] as const;
 export type RailOrderableItemId = (typeof RAIL_ORDERABLE_ITEM_IDS)[number];
@@ -85,7 +77,6 @@ export function normalizeHiddenRailItems(hidden: readonly string[]): RailOrderab
 }
 
 export interface RailAvailability {
-  /** Studio needs its section enabled in Settings. */
   readonly studioAvailable: boolean;
   /** Whether this host offers Inbox. */
   readonly inboxAvailable: boolean;
@@ -93,7 +84,6 @@ export interface RailAvailability {
   readonly matesAvailable: boolean;
 }
 
-/** Whether an item exists on this host at all: the rail and its Customize list agree. */
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
   if (id === "studio") return availability.studioAvailable;
   if (id === "mates") return availability.matesAvailable;
@@ -118,7 +108,6 @@ export function buildRailItemOrder(
   );
 }
 
-/** A Space or a single project the user added to the rail from its "…" menu. */
 export type RailShortcut =
   | { readonly kind: "space"; readonly key: string; readonly spaceId: SpaceId | null }
   | { readonly kind: "project"; readonly key: string; readonly projectId: ProjectId };
@@ -213,7 +202,6 @@ function matchesRoute(pathname: string, route: string): boolean {
   return pathname === route || pathname.startsWith(`${route}/`);
 }
 
-/** The route rail item that owns a pathname, or null for thread and chat-index routes. */
 export function railItemForPathname(pathname: string): RailRouteItemId | null {
   if (matchesRoute(pathname, "/canvas")) return "canvas";
   if (matchesRoute(pathname, "/inbox")) return "inbox";

@@ -1,11 +1,9 @@
-// FILE: GroupOverview.tsx
-// Purpose: Section bodies for the Group panel — Threads grouped by live state,
-//          Pull requests opened by group threads, and group-scoped Automations.
-//          The panel hoists the derivation (thread rows, PR rows, automation
-//          scoping) so each row's count and its expanded body read the same data.
-// Layer: Group panel UI
+// Section bodies for the Group panel — Threads grouped by live state,
+// Pull requests opened by group threads, and group-scoped Automations.
+// The panel hoists the derivation (thread rows, PR rows, automation
+// scoping) so each row's count and its expanded body read the same data.
 // Why: Claude Code's Projects Overview lists every thread by live state; this is
-//      Synara's version, derived from the same helpers the sidebar uses.
+// Synara's version, derived from the same helpers the sidebar uses.
 
 import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ThreadId } from "@synara/contracts";
@@ -61,8 +59,6 @@ const GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME = "min-w-0 truncate text-ui font-norma
 
 // Empty states line up with the panel's rows instead of centring in a narrow column.
 const GROUP_PANEL_EMPTY_STATE_CLASS_NAME = "justify-start px-2 py-1 text-left";
-
-// — Threads —
 
 export function GroupThreadsSection({
   sections,
@@ -239,8 +235,6 @@ export function GroupThreadRow({
     undefined,
     formatLocale,
   );
-  // One line per thread: state dot, title, and a quiet trailing meta that gives
-  // way to the actions button on hover. The task line rides in the tooltip.
   const answerable = canSessionAnswerPendingRequests(row.thread.session);
   const action =
     row.state !== "waiting"
@@ -301,8 +295,6 @@ export function GroupThreadRow({
   );
 }
 
-// — Pull requests —
-
 export function GroupPullRequestsSection({
   rows,
   onOpenThread,
@@ -361,8 +353,6 @@ export function GroupPullRequestsSection({
     </div>
   );
 }
-
-// — Automations —
 
 export function GroupAutomationsSection({
   definitions,

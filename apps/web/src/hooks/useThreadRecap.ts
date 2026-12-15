@@ -1,8 +1,3 @@
-// FILE: useThreadRecap.ts
-// Purpose: Idle-generate compact per-thread recaps without wiring into transcript rendering.
-// Layer: React hook
-// Exports: useThreadRecap for the Environment panel.
-
 import type { ModelSelection, ProviderStartOptions, ThreadId } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 

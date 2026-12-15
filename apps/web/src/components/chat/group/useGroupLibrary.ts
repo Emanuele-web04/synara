@@ -1,10 +1,8 @@
-// FILE: useGroupLibrary.ts
-// Purpose: Client state for the group Library panel — per-directory listings,
-//          mutations (mkdir/rename/delete/restore), binary upload, and the
-//          remote-push status pill. Mirrors useProjectAgent's load/mutation
-//          discipline (project-id + generation guards) so a project switch can
-//          never surface another group's library.
-// Layer: Chat UI hooks
+// Client state for the group Library panel — per-directory listings,
+// mutations (mkdir/rename/delete/restore), binary upload, and the
+// remote-push status pill. Mirrors useProjectAgent's load/mutation
+// discipline (project-id + generation guards) so a project switch can
+// never surface another group's library.
 
 import {
   type LibraryCommit,

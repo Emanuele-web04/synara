@@ -495,7 +495,6 @@ export function useComposerSlashCommands(input: {
   const createForkThreadFromSlashCommand = useCallback(
     async (inputOptions?: {
       target?: ForkSlashCommandTarget;
-      /** Fork from a specific turn: imports the transcript up to (and including) this message. */
       throughMessageId?: MessageId | null;
     }) => {
       const api = readNativeApi();
@@ -797,8 +796,6 @@ export function useComposerSlashCommands(input: {
     [runForkThread],
   );
 
-  // Footer fork action: stays in the current environment (a worktree-backed thread
-  // reuses its worktree) and carries the transcript up to the clicked turn.
   const handleForkFromMessage = useCallback(
     (messageId: MessageId) => {
       void runForkThread({ target: "local", throughMessageId: messageId });
@@ -913,7 +910,6 @@ export function useComposerSlashCommands(input: {
         availableBuiltInSlashCommands,
       );
       if (designInvocation?.command === "design") {
-        // Handled with attachments too: a reference image is part of a design brief.
         trackSlashCommand("design");
         if (designCanvasLocked) {
           openDesignLibrary();
@@ -947,7 +943,7 @@ export function useComposerSlashCommands(input: {
         return false;
       }
       if (slashInvocation.command === "computer-use") {
-        if (slashInvocation.args) return false; // The normal send freezes one-turn activation.
+        if (slashInvocation.args) return false;
         toastManager.add({
           type: "info",
           title: t("common:addATaskAfterComputerUse"),
@@ -1186,7 +1182,6 @@ export function useComposerSlashCommands(input: {
       if (!trigger) {
         return;
       }
-      // Commands that insert `/name ` are counted when that text is sent.
       const countedOnSend =
         SLASH_COMMANDS_COUNTED_ON_SEND.has(item.command) ||
         (item.command === "review" &&

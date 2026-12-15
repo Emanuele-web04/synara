@@ -1,9 +1,3 @@
-// FILE: useOptimisticTabSelection.ts
-// Purpose: Paint a clicked tab as selected at once and run the (expensive) switch after
-//          that frame paints, for tab rows whose switch renders a whole surface.
-// Layer: UI hooks
-// Exports: useOptimisticTabSelection
-
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { scheduleAfterNextPaint } from "../components/chat/deferredChatMount";

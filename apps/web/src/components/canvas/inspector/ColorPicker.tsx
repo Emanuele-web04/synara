@@ -1,11 +1,3 @@
-// FILE: ColorPicker.tsx
-// Purpose: The canvas colour picker: a saturation/value area in OKHSV
-//          (uniform hue, the default) or classic HSV (right-click toggles), vertical alpha and
-//          hue sliders, then Previous/New, the Clipped badge, OKLCH/HSL/RGB channel rows with
-//          copy buttons, and a text field that takes any CSS colour, with a format menu.
-// Layer: Canvas editor UI
-// Depends on: inspectorColor (colour spaces), Base UI slider primitive, ui/menu.
-
 import { Slider as SliderPrimitive } from "@base-ui/react/slider";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
@@ -42,7 +34,6 @@ const AREA_SAMPLES = 64;
 const FORMAT_STORAGE_KEY = "synara.canvas.colorFormat";
 const SPACE_STORAGE_KEY = "synara.canvas.colorSpace";
 
-/** Checkerboard under translucent colours. */
 export const CHECKER_STYLE: CSSProperties = {
   backgroundImage: "conic-gradient(#d4d4d4 25%, #ffffff 0 50%, #d4d4d4 0 75%, #ffffff 0)",
   backgroundSize: "8px 8px",
@@ -53,7 +44,6 @@ const cssRgba = (color: Rgba) => `rgba(${color.r}, ${color.g}, ${color.b}, ${col
 const FormatSchema = Schema.Literals(["hex", "rgb", "hsl", "oklch"]);
 const SpaceSchema = Schema.Literals(["okhsv", "hsv"]);
 
-/** Colour space names are the same in every language; Hex is translated. */
 const FORMAT_LABELS: Record<Exclude<ColorFormat, "hex">, string> = {
   oklch: "OKLCH",
   hsl: "HSL",
@@ -73,19 +63,15 @@ export function ColorPicker({
   color: Rgba;
   /** The colour when the picker opened (the Previous swatch); clicking it reverts. */
   previous: Rgba | null;
-  /** The stored colour lies outside sRGB; the badge clamps it. */
   clipped: boolean;
   disabled: boolean;
   /** Live change while dragging (preview; saved once the pointer is up). */
   onChange: (color: Rgba) => void;
-  /** A settled pick: saved now. */
   onCommit: (color: Rgba) => void;
-  /** A typed colour kept as written (a colour wider than sRGB). */
   onCommitText: (text: string) => void;
   onDragStart: () => void;
 }) {
   const { t } = useTranslation();
-  // Per viewer: the picker's choices are a personal preference.
   const [space, setSpace] = useLocalStorage<PickerSpace, PickerSpace>(
     SPACE_STORAGE_KEY,
     "okhsv",
@@ -163,7 +149,6 @@ export function ColorPicker({
   );
 }
 
-/** The hue strip, bottom to top, in the area's space. */
 function hueGradient(space: PickerSpace): string {
   const stops: string[] = [];
   for (let step = 0; step <= 12; step++) {
@@ -177,7 +162,6 @@ function hueGradient(space: PickerSpace): string {
   return `linear-gradient(to top, ${stops.join(", ")})`;
 }
 
-/** Saturation (x) and value (y) at the current hue; arrows move 1%, Shift 10%. */
 function ColorArea({
   space,
   hsv,
@@ -333,10 +317,6 @@ function VerticalSlider({
   );
 }
 
-/**
- * Copies one channel row's colour: the app's copied state (a check for a moment, "Copied" in the
- * tooltip), or the error toast when the clipboard refuses.
- */
 function CopyColorButton({ format, text }: { format: string; text: string }) {
   const { t } = useTranslation();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -363,7 +343,6 @@ function CopyColorButton({ format, text }: { format: string; text: string }) {
   );
 }
 
-/** The right column: Previous/New, Clipped, the channel rows and the text field. */
 function ColorDetails({
   color,
   previous,
@@ -392,7 +371,6 @@ function ColorDetails({
         className="flex h-8 overflow-hidden rounded-md shadow-[inset_0_0_0_1px_var(--border)]"
         style={CHECKER_STYLE}
       >
-        {/* Named on hover by the app's tooltip, as the inspector's icon buttons are. */}
         <Tooltip>
           <TooltipTrigger
             render={

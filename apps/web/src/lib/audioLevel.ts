@@ -1,9 +1,3 @@
-// FILE: audioLevel.ts
-// Purpose: Shared, ref-counted subscription to the desktop's audio level
-//   (the Mac's audio output, the microphone, or both).
-// Layer: Web runtime helper (desktop bridge consumer)
-// Exports: getAudioLevelSubscriber, isAudioLevelAvailable
-
 import type { DesktopAudioLevelSource } from "@synara/contracts";
 import { AUDIO_TRAIL_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { isBetaFeatureOn } from "~/betaFeatures";
@@ -12,7 +6,6 @@ import { isMacNavigatorPlatform } from "./utils";
 type LevelListener = (level: number) => void;
 type LevelSubscriber = (listener: LevelListener) => () => void;
 
-/** A source plus, for the microphone, the Core Audio UID ("" = Mac default input). */
 interface AudioLevelRequest {
   source: DesktopAudioLevelSource;
   microphoneId: string;
@@ -40,7 +33,6 @@ export function isAudioLevelAvailable(): boolean {
   );
 }
 
-// The newest subscriber's request wins; every subscriber reads the same settings.
 function wantedRequest(): AudioLevelRequest | null {
   if (document.visibilityState !== "visible") return null;
   let request: AudioLevelRequest | null = null;
@@ -67,7 +59,6 @@ function syncDesktopSubscription(): void {
     return;
   }
   for (const listener of listeners.keys()) listener(0);
-  // Hiding the window releases at once; losing the last listener waits a beat.
   if (document.visibilityState !== "visible") setDesktopRequest(null);
   else releaseTimer = setTimeout(() => setDesktopRequest(null), RELEASE_DELAY_MS);
 }
@@ -125,7 +116,6 @@ export function getAudioLevelSubscriber(
   source: DesktopAudioLevelSource,
   microphoneId = "",
 ): LevelSubscriber {
-  // The Mac's audio output ignores the microphone choice.
   const request: AudioLevelRequest = {
     source,
     microphoneId: source === "system" ? "" : microphoneId,

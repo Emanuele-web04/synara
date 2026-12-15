@@ -6,12 +6,6 @@ import { showExecutionFolderPicker } from "../lib/hosts/ExecutionFolderPicker";
 import { readAvailableWorkspaceNavigation } from "../lib/hosts/workspaceSessions";
 import { workspaceRoute } from "../lib/hosts/workspaceFrame";
 import { useRemoteProjectSpacesStore } from "../remoteProjectSpacesStore";
-// FILE: CreateProjectDialog.tsx
-// Purpose: Single entry point for adding a project — typed path, source folders
-//          (drag/drop or native browse; extra folders make a multi-folder project),
-//          and destination Space.
-// Layer: Web UI dialog
-// Exports: CreateProjectDialog, CreateProjectSubmitValue
 
 import {
   type GitHubProjectProvisionProgressEvent,
@@ -70,7 +64,6 @@ interface CreateLocalProjectSubmitValue {
   readonly source: "local";
   readonly name: string;
   readonly workspaceRoot: string;
-  /** Extra source folders of a multi-folder project; `workspaceRoot` is the primary one. */
   readonly additionalFolders: ReadonlyArray<string>;
   /** Destination Space; `null` is Void (unassigned). */
   readonly spaceId: SpaceId | null;
@@ -172,7 +165,6 @@ export function CreateProjectDialog(props: {
   const errorId = `${fieldId}-error`;
 
   useEffect(() => {
-    // Seed on the closed -> open transition only, mirroring SpaceEditorDialog.
     if (props.open === openedRef.current) return;
     openedRef.current = props.open;
     if (!props.open) return;
@@ -272,7 +264,6 @@ export function CreateProjectDialog(props: {
     requestAnimationFrame(() => document.getElementById(directoryNameInputId)?.focus());
   };
 
-  // Replaces the primary folder (`path`); the rest keep their order.
   const setFolders = (folders: ReadonlyArray<string>) => {
     const [primary = "", ...rest] = folders;
     setPath(primary);
@@ -359,7 +350,6 @@ export function CreateProjectDialog(props: {
   // anywhere in the window counts (see useWindowFolderDrop).
   const isDropTarget = useWindowFolderDrop({
     enabled: props.open && isElectron && !remote && source === "local",
-    // With a primary folder in place, another dropped folder joins the project.
     onFolder: (dropped) => {
       if (trimmedPath) addAdditionalFolder(dropped);
       else applyPickedFolder(dropped);

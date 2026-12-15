@@ -1,14 +1,3 @@
-// FILE: GitHubInbox.tsx
-// Purpose: The GitHub inbox body under the route header: a resizable list column (filter bar,
-//          involvement sections of pull request and issue rows, notes) beside an inline detail pane. On a narrow
-//          window it shows the list or the detail, with a back control. Filters persist in the
-//          local app settings; URL parameters override them for one visit, and the selection
-//          lives in the URL so an open item stays linkable. The detail's floating composer feeds
-//          the route's side chat dock; Send to agent picks among the projects the item's
-//          repository belongs to.
-// Layer: GitHub inbox presentation
-// Exports: GitHubInbox
-
 import type { GitHubInboxItem, GitHubInboxListError, ProjectId, ThreadId } from "@synara/contracts";
 import { isGitLabRepositoryReference } from "@synara/shared/gitlabRepository";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -105,7 +94,6 @@ import { useTranslation, t, getFormatLocale } from "~/i18n";
 const LIST_MIN_WIDTH = 16 * 16;
 /** Below this the detail header and tab row get cramped; the list gives way before it does. */
 const DETAIL_PREFERRED_MIN_WIDTH = 22 * 16;
-/** The hard floor a drag of the list handle can leave the detail. */
 const DETAIL_MIN_WIDTH = 18 * 16;
 // With the dock open the page is three even columns (list at half of what the dock leaves);
 // without it the list stays a slim column and the detail gets the room for its info column.
@@ -118,11 +106,9 @@ function clampListWidth(width: number, containerWidth: number): number {
   return Math.round(Math.min(max, Math.max(LIST_MIN_WIDTH, width)));
 }
 
-/** A list width set by dragging, for the current dock state only. */
 interface DraggedListWidth {
   dockOpen: boolean;
   width: number;
-  /** Share of the list + detail width, for the separator's value. */
   percent: number;
 }
 
@@ -285,14 +271,12 @@ function GitHubInboxDetail({
   );
 }
 
-/** The route's side chat, as the page uses it. */
 export interface GitHubInboxSidechatHost {
   /** Opens the item's side chat dock (reusing its live chat) without sending anything. */
   ask: (target: GitHubItemAgentTarget) => void;
   /** Sends a question into the item's side chat, starting one when there is none. */
   askQuestion: (target: GitHubItemAgentTarget, question: string) => void;
   askPending: boolean;
-  /** The selected item's side chats, newest first. */
   sidechats: ReadonlyArray<GitHubItemInfoThread>;
   /** Shows one of them in the dock, opening the dock when it is closed. */
   openSidechat: (threadId: ThreadId) => void;
@@ -403,7 +387,6 @@ export function GitHubInbox({
   ).length;
   const noun = githubInboxItemNoun(filters.kind);
 
-  // ── Filters: a change persists and drops that filter's one-visit URL override ──
   const setKind = (kind: GitHubInboxKindFilter) => {
     updateSettings({ githubInboxKind: kind });
     if (search.type !== undefined) onSearchChange({ type: undefined });
@@ -426,9 +409,7 @@ export function GitHubInbox({
     onSearchChange(CLEARED_GITHUB_INBOX_FILTER_SEARCH);
   };
 
-  // ── Rows ──
   const selectItem = (item: GitHubInboxItem) => onSearchChange(githubInboxSelectionForItem(item));
-  // A pasted PR or issue link (or #number) that names one loaded item opens it.
   const pasteReference = (text: string): boolean => {
     const item = resolveInboxItemReference(text, listData?.items ?? []);
     if (!item) return false;
@@ -483,7 +464,6 @@ export function GitHubInbox({
     ) : null;
   };
 
-  // ── Layout ──
   const columnRef = useRef<HTMLElement>(null);
   const [draggedList, setDraggedList] = useState<DraggedListWidth | null>(null);
   // A drag holds only for the dock state it happened in: opening or closing the chat returns the
@@ -683,7 +663,6 @@ export function GitHubInbox({
       {showDetail ? (
         <section
           aria-label={t("git:itemDetails")}
-          // The detail's own parts pad for the chat dock; the page gives them more room.
           className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !isMobile && "px-3 pt-2")}
         >
           {selection ? (

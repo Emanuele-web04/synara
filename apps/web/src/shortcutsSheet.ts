@@ -1,9 +1,3 @@
-// FILE: shortcutsSheet.ts
-// Purpose: Build the shortcut reference sections shown by the keyboard shortcuts sheet, and list
-//          the commands the Settings shortcut editor can bind.
-// Layer: UI helper
-// Depends on: keybinding label resolution, project script command mapping, and platform helpers.
-
 import {
   SPACE_JUMP_KEYBINDING_COMMANDS,
   STATIC_KEYBINDING_COMMANDS,
@@ -50,7 +44,6 @@ interface BuildShortcutSheetSectionsOptions {
   projectScripts: ReadonlyArray<ProjectScript>;
   platform: string;
   context: ShortcutSheetContext;
-  /** List the canvas's own keys: only where the host serves the canvas (Synara Pro). */
   canvas?: boolean;
 }
 
@@ -79,7 +72,6 @@ const SPACE_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   }),
 );
 
-// Tab jumps address the open-thread tab strip from left to right.
 const THREAD_TAB_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   { length: 9 },
   (_, index) => ({
@@ -461,12 +453,7 @@ export interface ShortcutEditorDefinition {
   id: string;
   label: string;
   description: string;
-  /**
-   * Commands the row edits together: one, the aliases of one action, or the nine
-   * members of a numbered family in key order.
-   */
   commands: readonly KeybindingCommand[];
-  /** Set for a numbered family; one single-command definition per number key. */
   members?: readonly ShortcutEditorDefinition[];
 }
 
@@ -532,7 +519,6 @@ export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
   ];
 
   const covered = new Set(definitions.flatMap((definition) => definition.commands));
-  // Keep editor commands aligned with the editing engine available on this host.
   const hidden = new Set(
     NATIVE_EDITOR_ON
       ? []
@@ -556,7 +542,6 @@ function modSlashLabel(platform: string): string {
   return isMacPlatform(platform) ? "⌘/" : "Ctrl+/";
 }
 
-/** Human-readable sheet label for a keybinding command, e.g. `chat.new` → "New thread". */
 export function shortcutSheetCommandLabel(command: KeybindingCommand): string | null {
   for (const definitions of [
     [SIDEBAR_TOGGLE_DEFINITION],

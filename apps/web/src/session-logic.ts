@@ -102,7 +102,6 @@ function formatDuration(durationMs: number): string {
   return formatClockDuration(Math.round(durationMs / 1_000) * 1_000);
 }
 
-// Keep long-running timers compact with days/hours, hours/minutes, or minutes/seconds.
 export function formatClockDuration(durationMs: number): string {
   const elapsedSeconds = Math.max(0, Math.floor(durationMs / 1_000));
   if (elapsedSeconds < 60) return `${elapsedSeconds}s`;
@@ -354,11 +353,9 @@ export function deriveActiveTaskListState(
 interface FoldedActiveTask {
   taskType?: string | undefined;
   isBackgrounded: boolean;
-  /** Spawning tool call of a provider-native subagent. */
   toolUseId?: string | undefined;
   subagentType?: string | undefined;
   workflowTaskId?: string | undefined;
-  /** Turn of the first activity that reported the task. */
   turnId?: TurnId | null | undefined;
 }
 
@@ -537,7 +534,6 @@ export interface RunningSubagentTask {
 
 export interface RunningSubagentTasks {
   running: ReadonlyArray<RunningSubagentTask>;
-  /** `toolUseId ?? taskId` of every agent task the thread started, running or settled. */
   trackedKeys: ReadonlySet<string>;
 }
 

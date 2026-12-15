@@ -1,14 +1,8 @@
-// FILE: composerPickerStyles.ts
-// Purpose: Shared tokens for picker open panels (shell, options, radius) and composer chrome.
-// Layer: UI styling helper
-// Exports: surface/option/radius tokens; open panels via ComposerPickerMenuPopup / ComposerPickerSelectPopup
-
 import { FLOATING_OVERLAY_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import { MUTED_LABEL_TEXT_CLASS_NAME } from "~/surfaceStyles";
 
 export { COMPOSER_PICKER_SIZE, type ComposerPickerSize } from "./composerPickerSize";
 
-/** Soft, dispersed outer shadow for the composer input shell and floating pickers. */
 export const COMPOSER_SURFACE_SHADOW_CLASS_NAME =
   "shadow-[0_4px_18px_-6px_color-mix(in_srgb,var(--foreground)_7%,transparent)] dark:shadow-[0_6px_24px_-10px_rgba(0,0,0,0.30)]";
 
@@ -38,39 +32,29 @@ export const COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME =
 
 export const COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME = `inline-flex cursor-pointer items-center gap-1.5 px-2 py-1 ${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} ${COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME}`;
 
-/** `PickerTriggerButton` override for the chips in the tray above an empty composer
- *  (computer, project / folder): primary text and the same capsule hover. */
 export const COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME = `h-8 px-2 py-1 sm:h-7 sm:px-2.5 ${COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME} ${COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME}`;
 
 /** Caps model-provider submenu height; pairs with the list scroll class below. */
 export const COMPOSER_PICKER_MODEL_SUBMENU_HEIGHT_CLASS_NAME =
   "[--available-height:min(20rem,55vh)]";
 
-/** Sticky search header inside frosted composer picker submenus. */
 export const COMPOSER_PICKER_SEARCH_HEADER_CLASS_NAME =
   "sticky z-20 shrink-0 border-b border-[color:color-mix(in_srgb,var(--foreground)_6%,transparent)] bg-transparent px-1.5 pb-1.5 pt-1";
 
-/** Search field styling inside composer picker submenus. */
 export const COMPOSER_PICKER_SEARCH_INPUT_CLASS_NAME =
   "rounded-lg border-[color:color-mix(in_srgb,var(--foreground)_8%,transparent)] bg-[color-mix(in_srgb,white_92%,transparent)] shadow-none before:hidden has-focus-visible:border-[color:color-mix(in_srgb,var(--foreground)_14%,transparent)] has-focus-visible:ring-0 [&_input]:font-sans [&_input]:placeholder:text-[var(--color-text-foreground-tertiary)]";
 
-/** Scrollable model list body inside searchable provider submenus. */
 export const COMPOSER_PICKER_MODEL_LIST_MAX_HEIGHT_CLASS_NAME =
   "max-h-[min(var(--available-height,20rem),20rem)]";
 
-/** Scroll chrome for long model-provider lists. */
 export const COMPOSER_PICKER_MODEL_LIST_SCROLL_CLASS_NAME = "composer-picker-scroll";
 
-/** Corner radius for picker panel chrome and panel-level surfaces. */
 export const COMPOSER_PICKER_RADIUS_CLASS_NAME = "rounded-[0.875rem]";
 
-/** Tighter corner radius for option rows / selection pills inside picker panels. */
 export const COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME = "rounded-[0.625rem]";
 
-/** Collapsible section headers inside model provider lists. */
 export const COMPOSER_PICKER_MODEL_GROUP_HEADER_CLASS_NAME = `grid w-full grid-cols-[0.75rem_minmax(0,1fr)_2.5rem] items-center gap-x-1.5 ${COMPOSER_PICKER_RADIUS_CLASS_NAME} px-2 py-1 text-left text-ui-xs font-medium text-[var(--color-text-foreground-tertiary)] outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:ring-0`;
 
-/** Indents model row labels under collapsible group headers. */
 export const COMPOSER_PICKER_MODEL_ROW_LABEL_INDENT_CLASS_NAME = "pl-[1.125rem]";
 
 /** Muted accent text for effort labels and empty-landing folder names.
@@ -124,17 +108,13 @@ export const CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME = `${CHAT_BACKGROUND_CLASS_NAM
 export const CHAT_ROUTE_INSET_SHELL_CLASS_NAME =
   "h-dvh min-h-0 overflow-hidden overscroll-y-none text-foreground";
 
-/** Outer viewport shell for the split/single thread content wrapper that carries the card. */
 export const CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME =
   "flex h-dvh min-h-0 min-w-0 flex-1 overflow-hidden";
 
-/** Horizontal padding shared by the transcript and composer columns. */
 export const CHAT_COLUMN_GUTTER_CLASS_NAME =
   "px-[var(--app-density-chat-gutter-x,0.75rem)] sm:px-[var(--app-density-chat-gutter-x-lg,1.25rem)]";
-/** Centers the chat column and applies the shared max width. */
 export const CHAT_COLUMN_FRAME_CLASS_NAME = `mx-auto w-full min-w-0 ${COMPOSER_MAX_WIDTH_CLASS_NAME}`;
 
-/** Max width for the composer shell only; outer wrappers stay full width for shadow bleed. */
 export const COMPOSER_COLUMN_FRAME_CLASS_NAME = CHAT_COLUMN_FRAME_CLASS_NAME;
 
 /**
@@ -162,7 +142,6 @@ export const COMPOSER_INPUT_SHELL_CLASS_NAME =
  *  `--surface-border-strength` knob, so these surfaces can never drift apart. */
 export const RAISED_SURFACE_BORDER_CLASS_NAME = "border-[color:var(--surface-border)]";
 
-/** Shared border for panels stacked above the composer (the queued follow-up rail). */
 export const COMPOSER_STACKED_SURFACE_BORDER_CLASS_NAME =
   "border-[color:var(--composer-stacked-border)]";
 
@@ -180,7 +159,6 @@ export const COMPOSER_INPUT_SURFACE_CLASS_NAME = `chat-composer-surface squircle
  *  window where the blur cannot hide what sits behind the popup, marks it for the cutout. */
 export const APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME = `${FLOATING_OVERLAY_SURFACE_CLASS_NAME} relative overflow-hidden border border-border bg-popover/70 text-popover-foreground before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:backdrop-blur-2xl before:backdrop-saturate-150`;
 
-/** Default floating popup shell (dropdown menus, selects, popovers). */
 export const APP_TRANSLUCENT_POPUP_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME} rounded-2xl shadow-xl`;
 
 /**
@@ -194,16 +172,12 @@ export const APP_TRANSLUCENT_POPUP_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP
  */
 export const APP_TOOLTIP_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME} rounded-lg shadow-xl`;
 
-/** Shared border, radius, and shadow for composer-attached popup panels. */
 export const COMPOSER_PICKER_MENU_SURFACE_CHROME_CLASS_NAME = `border border-border ${COMPOSER_PICKER_RADIUS_CLASS_NAME} ${COMPOSER_SURFACE_SHADOW_CLASS_NAME}`;
 
-/** Visual shell for composer picker dropdown panels (menus attached to the composer). */
 export const COMPOSER_PICKER_MENU_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME} ${COMPOSER_PICKER_MENU_SURFACE_CHROME_CLASS_NAME}`;
 
-/** Scrollable list body inside open picker panels. */
 export const COMPOSER_PICKER_MENU_POPUP_BODY_CLASS_NAME = `relative z-1 w-full min-w-0 overflow-y-auto overscroll-contain ${COMPOSER_PICKER_MODEL_LIST_SCROLL_CLASS_NAME}`;
 
-/** Viewport wrapper for anchored select popups (width follows trigger). */
 export const COMPOSER_PICKER_MENU_POPUP_VIEWPORT_CLASS_NAME =
   "relative min-w-(--anchor-width) max-h-[min(var(--available-height),28rem)]";
 
@@ -219,13 +193,10 @@ export const COMPOSER_PICKER_MENU_OPTION_HIGHLIGHT_CLASS_NAME =
  *  instead of sitting brighter and 2px out of alignment. */
 export const COMPOSER_PICKER_MENU_OPTION_CLASS_NAME = `[&>svg,&>[data-slot=central-icon]]:-mx-0.5 flex cursor-default select-none items-center ${COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME} text-ui text-[var(--color-text-foreground)] outline-none data-disabled:pointer-events-none ${COMPOSER_PICKER_MENU_OPTION_HIGHLIGHT_CLASS_NAME} data-disabled:opacity-64 [&>svg:not([class*='opacity-']),&>[data-slot=central-icon]:not([class*='opacity-'])]:opacity-80 [&>svg,&>[data-slot=central-icon]]:pointer-events-none [&>svg,&>[data-slot=central-icon]]:shrink-0`;
 
-/** Leading glyph of a menu option: one size for every icon in these popups. */
 export const MENU_ICON_CLASS_NAME = "size-3.5 shrink-0";
 
-/** Same as menu options, adapted for select item grid layout. */
 export const COMPOSER_PICKER_SELECT_OPTION_CLASS_NAME = `${COMPOSER_PICKER_MENU_OPTION_CLASS_NAME} grid in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)]`;
 
-/** Same chrome as picker menus, for composer-attached tooltips. */
 export const COMPOSER_PICKER_TOOLTIP_SURFACE_CLASS_NAME = `${COMPOSER_PICKER_MENU_SURFACE_CLASS_NAME} font-normal text-[var(--color-text-foreground)]`;
 
 /** Opaque floating panel for the slash/mention command menu, the + panel and the @local
@@ -248,11 +219,9 @@ export const ENVIRONMENT_PANEL_SURFACE_CLASS_NAME = `relative overflow-hidden ro
 export const ENVIRONMENT_PANEL_OVERLAY_WRAPPER_CLASS_NAME =
   "pointer-events-none absolute inset-y-0 right-0 z-20 flex max-w-full flex-col overflow-x-clip p-3";
 
-/** Slide + inset timing matched to shared disclosure motion (220ms). */
 export const ENVIRONMENT_PANEL_MOTION_CLASS =
   "transition-[translate,opacity] duration-220 ease-out motion-reduce:transition-none";
 
-/** Transcript/composer right inset when the docked Environment card opens. */
 export const ENVIRONMENT_CONTENT_INSET_MOTION_CLASS =
   "transition-[padding-right] duration-220 ease-out motion-reduce:transition-none";
 
@@ -260,7 +229,6 @@ export const ENVIRONMENT_CONTENT_INSET_MOTION_CLASS =
 export const COMPOSER_COMMAND_MENU_FLOATING_WRAPPER_CLASS_NAME =
   "pointer-events-auto absolute inset-x-0 bottom-full z-20 mb-2 overflow-visible px-1 pt-2";
 
-/** Inline command menu slot for compact composers rendered near the top of a scrollable dialog. */
 export const COMPOSER_COMMAND_MENU_INLINE_WRAPPER_CLASS_NAME =
   "pointer-events-auto relative z-20 mb-2 overflow-visible px-1";
 
@@ -273,7 +241,6 @@ export const COMPOSER_COMMAND_MENU_INLINE_WRAPPER_CLASS_NAME =
 export const COMPOSER_COMMAND_MENU_ITEM_CLASS_NAME =
   "flex cursor-pointer select-none items-center gap-2 rounded-xl px-2 py-1 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] data-highlighted:bg-[var(--color-background-button-secondary-hover)]";
 
-/** Active command menu row — keyboard-selected pill fill. */
 export const COMPOSER_COMMAND_MENU_ITEM_ACTIVE_CLASS_NAME =
   "bg-[var(--color-background-button-secondary)] text-[var(--color-text-foreground)]";
 
@@ -287,8 +254,6 @@ export const COMPOSER_INLINE_ACTION_PILL_CLASS_NAME =
 export const RUNTIME_FULL_ACCESS_ACCENT_CLASS_NAME =
   "text-[var(--runtime-full-access-accent)] hover:opacity-85";
 
-/** Minimum composer editor height — two lines at the element's line-height.
- *  `leading-relaxed` (1.625) keeps the input in step with the transcript/bubble leading. */
 export const COMPOSER_EDITOR_LINE_HEIGHT_CLASS_NAME = "leading-relaxed";
 export const COMPOSER_EDITOR_TEXT_CLASS_NAME = "text-chat";
 /** Font, size, and leading shared by the composer editor and its placeholder so the
@@ -304,7 +269,6 @@ export const COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME =
   "min-h-[var(--app-density-composer-editor-min-height,2lh)]";
 /** Lexical wraps lines in `<p>` nodes; reset default margins so text sits flush above the footer. */
 export const COMPOSER_EDITOR_CONTENT_RESET_CLASS_NAME = "[&_p]:m-0";
-/** Shared padding around the composer prompt editor. */
 export const COMPOSER_EDITOR_PADDING_CLASS_NAME = [
   "relative",
   "pl-[var(--app-density-composer-editor-padding-x,0.75rem)]",
@@ -316,14 +280,11 @@ export const COMPOSER_EDITOR_PADDING_CLASS_NAME = [
  *  can never drift apart in size. */
 export const COMPOSER_ACTION_CIRCLE_CLASS_NAME = "size-7 shrink-0 rounded-full sm:size-7";
 
-/** Single-row composer surface: + | editor | mic, send on one grid row (the footer's
- *  clusters join it through `display: contents`). */
 export const COMPOSER_SINGLE_ROW_SURFACE_CLASS_NAME =
   "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 p-1.5";
 /** Editor cell of the single-row composer. Not `relative`, so the command menu anchors to
  *  the full-width surface instead of this cell. */
 export const COMPOSER_SINGLE_ROW_EDITOR_CLASS_NAME = "col-start-2 row-start-1 min-w-0 px-1.5 py-1";
-/** Bottom bar row — flush to the composer shell edges. */
 export const COMPOSER_FOOTER_ROW_CLASS_NAME = [
   "flex items-center justify-between",
   "pl-[var(--app-density-composer-footer-padding,0.375rem)]",

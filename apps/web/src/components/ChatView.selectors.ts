@@ -1,7 +1,3 @@
-// FILE: ChatView.selectors.ts
-// Purpose: Keep ChatView's thread-scoped selectors off the component hot path and out of the render file.
-// Exports: lineage/work-log/running-child selector factories used by ChatView.
-
 import {
   type MessageId,
   ThreadId,

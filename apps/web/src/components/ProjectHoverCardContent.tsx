@@ -1,12 +1,9 @@
-// FILE: ProjectHoverCardContent.tsx
-// Purpose: Interactive hover-card body for sidebar project/folder rows — project
-//          name + pin toggle on the header line, then the chat count, the project
-//          path, and a clickable "Edit project" action.
-// Layer: Sidebar UI component
-// Exports: ProjectHoverCardContent
+// Interactive hover-card body for sidebar project/folder rows — project
+// name + pin toggle on the header line, then the chat count, the project
+// path, and a clickable "Edit project" action.
 // Why: Rendered inside a Base UI PreviewCard (hover-open + interactive), so the
-//      pin and "Edit project" rows are real controls. Spacing/type mirror the
-//      app's menu rows (12px UI font, compact padding) so it reads as native.
+// pin and "Edit project" rows are real controls. Spacing/type mirror the
+// app's menu rows (12px UI font, compact padding) so it reads as native.
 
 import { BotIcon, MessageCircleIcon, SettingsIcon, FolderIcon } from "~/lib/icons";
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";

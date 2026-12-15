@@ -1,18 +1,13 @@
-// FILE: oklab.ts
-// Purpose: sRGB transfer and OKLab conversion shared by the canvas colour picker and the
-//          theme's gray derivation. Pure functions, no DOM.
-// Layer: Web colour math
+// SRGB transfer and OKLab conversion shared by the canvas colour picker and the
+// theme's gray derivation. Pure functions, no DOM.
 // Notes: OKLab follows Björn Ottosson's published definition (public math, MIT reference).
 
-/** Linear-light sRGB; channels in [0, 1] inside the gamut. */
 export type LinearRgb = { r: number; g: number; b: number };
 export type Oklab = { l: number; a: number; b: number };
 
-/** One gamma-encoded sRGB channel in [0, 1] to linear light. */
 export const srgbToLinear = (value: number) =>
   value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 
-/** One linear-light channel in [0, 1] to gamma-encoded sRGB. */
 export const linearToSrgb = (value: number) =>
   value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
 

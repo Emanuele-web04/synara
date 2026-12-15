@@ -5,7 +5,6 @@ import { showCanvasPageMenu } from "./canvasPageContextMenu";
 import { PageListPopover } from "./PageListPopover";
 import { CANVAS_PAGE_TITLE_MAX_LENGTH, useCanvasPageActions } from "./useCanvasPageActions";
 
-/** The page switcher: pick, add, rename, delete, and the page and divider menus. */
 export function CanvasPageMenu({
   work,
   pageId,

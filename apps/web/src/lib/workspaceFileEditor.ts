@@ -1,7 +1,6 @@
 import { t } from "~/i18n";
 import type { ProjectFileEncoding, ProjectFileLineEnding } from "@synara/contracts";
 
-/** On-disk format of a loaded buffer; every save re-encodes with it. */
 export interface WorkspaceFileEditorFormat {
   /** Server-side version of the loaded bytes (`sha256:<hex>` of the raw file). */
   expectedVersion: string;

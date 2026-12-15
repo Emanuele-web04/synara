@@ -1,9 +1,3 @@
-// FILE: AccountFooterControl.tsx
-// Purpose: The rail's account entry point — a signed-in avatar opening the
-// account menu, or a signed-out user icon opening the local-mode menu. Settings
-// lives inside both menus.
-// Layer: Web account feature (sidebar footer).
-
 import { useNavigate } from "@tanstack/react-router";
 import {
   Menu,
@@ -184,8 +178,6 @@ function SignedInFooter() {
               <span>Usage</span>
             </MenuItem>
           )}
-          {/* Saved publication can outlive Alto access. Only offer the online
-              link when the account service confirms the page is available. */}
           {profile ? (
             publicUrl ? (
               <MenuItem

@@ -1,9 +1,3 @@
-// FILE: ProjectImportProjectRow.tsx
-// Purpose: One project in the import list, in fixed lanes (checkbox, name and folder,
-//          status, count, chevron), expanding to its conversations 20 at a time. A moved
-//          folder offers to locate the new one, prefilled with the server's suggestion.
-// Layer: Web UI (project import)
-
 import type { ProjectImportProject, ProjectImportCatalogThread } from "@synara/contracts";
 import { useState } from "react";
 
@@ -31,7 +25,6 @@ import {
 } from "./logic";
 
 export interface ProjectImportThreadPage {
-  /** Conversations loaded beyond the inline ones, newest first. */
   readonly threads: readonly ProjectImportCatalogThread[];
   readonly loading: boolean;
   readonly error: string | null;
@@ -39,7 +32,6 @@ export interface ProjectImportThreadPage {
 
 export function ProjectImportProjectRow(props: {
   readonly project: ProjectImportProject;
-  /** Inline conversations plus loaded pages, for the current archived filter. */
   readonly threads: readonly ProjectImportCatalogThread[];
   readonly page: ProjectImportThreadPage | undefined;
   /** Catalog conversations in the current archived filter still to load. */
@@ -161,7 +153,6 @@ export function ProjectImportProjectRow(props: {
         <span className="flex w-40 shrink-0 justify-end truncate text-right text-ui-sm text-muted-foreground max-sm:hidden">
           {status}
         </span>
-        {/* Pointer shortcut for the same toggle; the name above is the accessible trigger. */}
         <CollapsibleTrigger
           aria-hidden
           tabIndex={-1}

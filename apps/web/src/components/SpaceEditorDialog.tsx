@@ -1,6 +1,3 @@
-// FILE: SpaceEditorDialog.tsx
-// Purpose: Shared create/edit dialog for a Space name and curated Central icon.
-
 import { SPACE_NAME_MAX_LENGTH } from "@synara/contracts";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -242,7 +239,6 @@ export function SpaceEditorDialog(props: {
                     data-space-icon
                     aria-checked={selected}
                     aria-label={t(SPACE_ICON_LABEL_KEYS[option.name])}
-                    // Roving tabindex: the whole grid is one tab stop.
                     tabIndex={selected ? 0 : -1}
                     onClick={() => {
                       setIcon(option.name);

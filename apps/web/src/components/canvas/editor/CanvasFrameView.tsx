@@ -17,7 +17,6 @@ import { FRAME_HOST_ATTRIBUTE } from "./canvasSelection";
 const LABEL_INSET = 6;
 /** The label row's height on screen (22px row and 3px gap), for the room it needs above a frame. */
 export const CANVAS_FRAME_LABEL_HEIGHT = 25;
-/** Below this on-screen width the label keeps its room for the title and drops the size. */
 const LABEL_SIZE_MIN_WIDTH = 160;
 
 /**
@@ -48,17 +47,13 @@ export const CanvasFrameView = memo(function CanvasFrameView({
   selected: boolean;
   hovered: boolean;
   agentActive: boolean;
-  /** Who is writing this frame (the chat's provider), shown beside the label's status dot. */
   agentName?: string | null;
-  /** The work's cover (its library thumbnail): a marker leads the label. */
   cover?: boolean;
   /** Another frame sits where the label would go: the label stays out of its way. */
   labelHidden?: boolean;
-  /** The label hints that a double-click renames the frame. */
   canRename?: boolean;
   /** The layer the user is typing in: it keeps its content while the rest of the frame updates. */
   editingLayerId?: string | null;
-  /** The frame is renamed in its label: the title becomes a field. */
   renaming?: boolean;
   /** The renamed title, or null when renaming was cancelled. */
   onRename?: (frameId: string, title: string | null) => void;
@@ -172,7 +167,6 @@ export const CanvasFrameView = memo(function CanvasFrameView({
           ) : (
             <span className="truncate">{frame.title}</span>
           )}
-          {/* The layers panel's lock glyph, in the label's colour. */}
           {locked && (
             <span
               role="img"
@@ -194,7 +188,6 @@ export const CanvasFrameView = memo(function CanvasFrameView({
             </span>
           )}
         </div>
-        {/* The rain runs leftward from the frame's top-right corner up to the label. */}
         {rain.mounted ? (
           <CanvasAgentRain visible={rain.visible} className="ms-auto flex-1 pe-1" />
         ) : (

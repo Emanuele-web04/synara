@@ -1,11 +1,3 @@
-// FILE: ComposerExtrasPanel.tsx
-// Purpose: Composer `+` panel — one flat "Add" list (files, frontmost app window, goal, and the
-//   plan / debug / fast toggles) rendered with the shared command-menu panel chrome above the
-//   composer. The window row captures the frontmost app directly; its trailing arrow (or
-//   ArrowRight) opens the full window list as a second view.
-// Layer: Chat composer presentation
-// Depends on: ComposerMenuPanel chrome, the AppSnap window picker hook, caller-owned composer state.
-
 import type {
   DesktopAppSnapWindowEntry,
   ProviderInteractionMode,

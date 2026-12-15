@@ -1,7 +1,3 @@
-// FILE: compiler-cache-key.ts
-// Purpose: Fingerprint the inputs shared by the CI archive and React Compiler cache.
-// Layer: Web build config. Runs with Node before workspace dependencies install.
-
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";

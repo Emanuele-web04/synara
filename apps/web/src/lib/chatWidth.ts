@@ -1,8 +1,3 @@
-// FILE: chatWidth.ts
-// Purpose: Chat column width presets (standard / wide / full) exposed as a CSS variable.
-// Layer: Web appearance helper
-// Exports: mode normalization and the CSS variable map consumed by useChatWidth
-
 export const CHAT_WIDTH_MODES = ["standard", "wide", "full"] as const;
 export type ChatWidthMode = (typeof CHAT_WIDTH_MODES)[number];
 

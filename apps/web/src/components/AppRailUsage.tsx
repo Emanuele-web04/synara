@@ -1,10 +1,4 @@
 import { rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
-// FILE: AppRailUsage.tsx
-// Purpose: Provider usage rings at the bottom of the app rail, above Help: the provider glyph inside a
-//          remaining-quota ring, a hover card with every limit, click opens Settings → Usage.
-// Layer: App shell component
-// Depends on: the shared provider-usage menu model and panel content, so the rail reads the
-//             same numbers as the chat header chip, the Environment panel, and Settings.
 
 import { DEFAULT_SERVER_SETTINGS_VIEW, type ServerProviderUsageSnapshot } from "@synara/contracts";
 import { deriveProviderInstances } from "@synara/shared/providerInstances";
@@ -210,7 +204,6 @@ function AppRailUsageRing({
   );
 }
 
-/** Sits above Help: a ring per selected account, with the windows chosen in Settings → Usage. */
 export function AppRailUsage({
   onOpenUsageSettings,
   deferUsage = false,

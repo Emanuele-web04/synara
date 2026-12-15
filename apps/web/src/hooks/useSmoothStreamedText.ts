@@ -1,19 +1,16 @@
-// FILE: useSmoothStreamedText.ts
-// Purpose: Reveal streamed assistant text at a steady, adaptive cadence so tokens appear
-//          fluidly instead of in the ~100ms network clumps that land in the store.
-// Layer: Web UI streaming primitive
-// Exports: useSmoothStreamedText, stepSmoothReveal (pure stepper, unit-tested)
+// Reveal streamed assistant text at a steady, adaptive cadence so tokens appear
+// fluidly instead of in the ~100ms network clumps that land in the store.
 // Why: The transport coalesces deltas into one store update per ~100ms
-//      (apps/web/src/routes/__root.tsx Throttler), so rendering each clump verbatim looks
-//      choppy. This hook drains the already-delivered buffer on requestAnimationFrame at a
-//      velocity that adapts to the backlog, low-pass-smooths that velocity so there are
-//      no jarring speed jumps, and sleeps between bursts once it catches up. It feeds the
-//      same text ChatMarkdown already defers, so the markdown re-parse stays coalesced by
-//      useDeferredValue: this hook governs *cadence*, not parse cost.
-//      The reveal position advances every frame, but React commits are quantized to
-//      MIN_EMIT_INTERVAL_MS: one setState per frame (~120/s on a 120Hz display, each
-//      re-rendering the growing message) is the dominant CPU cost of a streaming turn,
-//      while a ~25/s multi-character reveal is visually equivalent.
+// (apps/web/src/routes/__root.tsx Throttler), so rendering each clump verbatim looks
+// choppy. This hook drains the already-delivered buffer on requestAnimationFrame at a
+// velocity that adapts to the backlog, low-pass-smooths that velocity so there are
+// no jarring speed jumps, and sleeps between bursts once it catches up. It feeds the
+// same text ChatMarkdown already defers, so the markdown re-parse stays coalesced by
+// useDeferredValue: this hook governs *cadence*, not parse cost.
+// The reveal position advances every frame, but React commits are quantized to
+// MIN_EMIT_INTERVAL_MS: one setState per frame (~120/s on a 120Hz display, each
+// re-rendering the growing message) is the dominant CPU cost of a streaming turn,
+// while a ~25/s multi-character reveal is visually equivalent.
 
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "./useMediaQuery";
@@ -24,8 +21,6 @@ const DRAIN_WINDOW_SECONDS = 0.16;
 // Hard ceiling so a single huge flush (e.g. a pasted code block) reveals fast but bounded
 // rather than snapping in all at once.
 const MAX_CHARS_PER_SECOND = 2000;
-// Low-pass factor: how aggressively the live velocity chases the target velocity each
-// frame. Smaller is smoother but laggier; ~0.15 ≈ a ~110ms time constant at 60fps.
 const VELOCITY_LERP = 0.15;
 // Clamp per-frame delta so returning from a backgrounded tab (rAF paused) does not dump
 // the whole backlog in a single frame.
@@ -39,7 +34,6 @@ export const MIN_EMIT_INTERVAL_MS = 40;
  * mutates it in place so the rAF loop allocates nothing per frame.
  */
 export interface SmoothRevealState {
-  /** Revealed character count, accumulated as a float across frames. */
   shown: number;
   /** Smoothed reveal velocity in chars/second. */
   velocity: number;

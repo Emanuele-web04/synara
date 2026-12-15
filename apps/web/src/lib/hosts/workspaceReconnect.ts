@@ -1,8 +1,3 @@
-// FILE: workspaceReconnect.ts
-// Purpose: On-demand reconnect for one connected computer from the controller window.
-// Layer: Web remote-access workspace orchestration
-// Exports: reconnectWorkspaceComputer
-
 import { ensureHostsApi } from "./api";
 import { readWorkspaceSessions, resumeWorkspaceSession } from "./workspaceSessions";
 

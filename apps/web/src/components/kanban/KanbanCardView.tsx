@@ -1,9 +1,3 @@
-// FILE: KanbanCardView.tsx
-// Purpose: Presentational kanban card — title, draft preview, provider/branch/env/PR
-//          meta row with status pill and relative timestamp.
-// Layer: UI component (pure; drag wiring lives in KanbanColumn)
-// Exports: KanbanCardView
-
 import { GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import type { ThreadId } from "@synara/contracts";
 
@@ -33,22 +27,18 @@ import { KanbanStatusIcon } from "./KanbanStatusIcon";
 import { kanbanThreadCardId, refineAttentionFlagsForLivePr, type KanbanCard } from "./kanban.logic";
 import { useTranslation } from "~/i18n";
 
-/** Resolved PR badge per thread from the board root's useThreadPullRequests call. */
 export type KanbanCardPrLookup = ReadonlyMap<ThreadId, ThreadPullRequest>;
 
 export interface KanbanCardViewProps {
   card: KanbanCard;
   onOpen?: (card: KanbanCard) => void;
-  /** Right-click handler — opens the sidebar-style thread/draft context menu. */
   onContextMenu?: (card: KanbanCard, event: React.MouseEvent) => void;
-  /** Keyboard handler — the board uses it for Alt+Arrow draft reorder. */
   onKeyDown?: (card: KanbanCard, event: React.KeyboardEvent) => void;
   prByThreadId: KanbanCardPrLookup;
   /** Rendered inside the DragOverlay — lifted styling, no interactions. */
   isOverlay?: boolean;
   /** The in-column original while its overlay clone is being dragged. */
   isDragSource?: boolean;
-  /** Shared wall-clock tick from the board root for live elapsed labels. */
   nowMs?: number;
 }
 

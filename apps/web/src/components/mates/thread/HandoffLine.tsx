@@ -1,17 +1,14 @@
-// FILE: HandoffLine.tsx
-// Purpose: A hand-off between two mates, in HoloBot's quiet style (thread/MessageFrom.tsx): a
-//          centered muted line, "→ Asked [face] QA" in the asking mate's thread and "Message from
-//          [face] SynMate" in the receiving mate's (the asking mate's face shows while it runs); its
-//          only state word is how it ended badly ("· Failed", "· Stopped"), so a hand-off that
-//          did not finish never reads like one that did. In the receiving mate's thread the brief
-//          follows the line as that
-//          mate's bubble. While the receiving mate waits for the user's Start, Not now and Start sit
-//          under it (A / B answer them while it has focus). A click on the line opens the message
-//          that was sent as a card in a popover: who, when, where it stands, the brief in full,
-//          Open (the other mate's chat) and Stop while it runs. HandoffMessage is the same line,
-//          bubble and card without a delegation (a mate's brief at the top of its task thread).
-// Layer: SynMate thread UI
-// Exports: HandoffLine, HandoffMessage, HandoffStart
+// A hand-off between two mates, in HoloBot's quiet style (thread/MessageFrom.tsx): a
+// centered muted line, "→ Asked [face] QA" in the asking mate's thread and "Message from
+// [face] SynMate" in the receiving mate's (the asking mate's face shows while it runs); its
+// only state word is how it ended badly ("· Failed", "· Stopped"), so a hand-off that
+// did not finish never reads like one that did. In the receiving mate's thread the brief
+// follows the line as that
+// mate's bubble. While the receiving mate waits for the user's Start, Not now and Start sit
+// under it (A / B answer them while it has focus). A click on the line opens the message
+// that was sent as a card in a popover: who, when, where it stands, the brief in full,
+// Open (the other mate's chat) and Stop while it runs. HandoffMessage is the same line,
+// bubble and card without a delegation (a mate's brief at the top of its task thread).
 
 import {
   MATE_DELEGATION_TERMINAL_STATES,
@@ -43,7 +40,6 @@ import { delegationStateKey, delegationTone } from "./stateWords";
 import { useCardAnswer } from "./useCardAnswer";
 import { useStopAction } from "./useStopAction";
 
-/** The delegation's start card, answered under the line in the receiving mate's thread. */
 export interface HandoffStart {
   readonly card: MateCard;
   readonly threadId: ThreadId | null;
@@ -70,10 +66,8 @@ export function HandoffLine({
   readonly brief: string | null;
   /** When the hand-off was sent, for a delegation the snapshot no longer has. */
   readonly createdAt?: string | null;
-  /** Whose thread it sits in: the asking mate's or the receiving mate's. */
   readonly side: "from" | "to";
   readonly start?: HandoffStart | null;
-  /** The thread it is drawn in (links in the brief resolve against it). */
   readonly threadId?: ThreadId | null;
 }) {
   const { t } = useTranslation();
@@ -184,13 +178,11 @@ export function HandoffMessage({
   children,
 }: {
   readonly side: "from" | "to";
-  /** The mate on the other end: the one asked, or the sender. */
   readonly other: Mate | null;
   readonly mood?: Mood;
   readonly brief: string | null;
   readonly sentAt: string | null;
   readonly threadId: ThreadId | null;
-  /** Where it stands, shown on the card. */
   readonly status?: { readonly tone: Tone; readonly label: string } | null;
   /** How it ended badly (Failed, Stopped), shown on the line after the mate's name. */
   readonly ended?: { readonly tone: Tone; readonly label: string } | null;

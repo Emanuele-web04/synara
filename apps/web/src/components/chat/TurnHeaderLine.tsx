@@ -51,7 +51,6 @@ export function TurnHeaderLine(
             {props.nowLabel ?? <LiveElapsedTimer startedAt={props.startedAt} />}
           </span>
         </div>
-        {/* Only "Working for" closes with a hairline; a resumed turn's line stands alone. */}
         {resumedBy ? null : <div aria-hidden className="h-px w-full bg-border" />}
       </div>
     );

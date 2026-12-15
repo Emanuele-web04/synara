@@ -1,7 +1,3 @@
-// FILE: useBrowserAnnotations.ts
-// Purpose: Owns the continuous desktop annotation session and marker projection lifecycle.
-// Layer: BrowserPanel hook
-
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   BrowserAnnotationEvent,

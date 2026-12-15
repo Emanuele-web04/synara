@@ -33,8 +33,6 @@ export function usePreloadRouteChunks() {
   });
 }
 
-/** Runs best-effort chunk warming once the initial workspace snapshot has hydrated and
- *  settled (a fixed delay, then an idle callback), keeping it off the startup path. */
 export function useWarmAfterHydration(warm: () => void) {
   const threadsHydrated = useStore((store) => store.threadsHydrated);
   const warmRef = useRef(warm);

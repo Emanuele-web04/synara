@@ -1,9 +1,3 @@
-// FILE: PullRequestCheckStatusIcon.tsx
-// Purpose: Status glyph for a single pull request check, shared by the Summary tab rows and
-//          the environment checks menu so both surfaces read identically.
-// Layer: Pull request presentation
-// Exports: PullRequestCheckStatusIcon
-
 import type { PullRequestCheckStatus } from "@synara/contracts";
 
 import { CentralIcon } from "~/lib/central-icons";

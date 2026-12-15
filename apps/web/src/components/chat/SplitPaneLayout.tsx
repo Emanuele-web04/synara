@@ -1,7 +1,3 @@
-// FILE: SplitPaneLayout.tsx
-// Purpose: Keeps chat panes mounted in a flat layout and owns split-divider resizing.
-// Layer: Chat surface layout
-
 import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,

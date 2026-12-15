@@ -1,15 +1,3 @@
-// FILE: useCanvasTextEditing.ts
-// Purpose: In-place text editing on the canvas: a text block (plain text, or text with styled
-//          ranges) becomes `plaintext-only` editable with everything selected (or a caret where
-//          the Text tool clicked), Enter (or Esc, ⌘Enter, a blur, a click away) saves it,
-//          Shift+Enter is a newline, Tab and ⇧Tab move to the next or previous text layer, and
-//          ⌘B / ⌘I / ⌘U style the selection (`canvasTextEdit.ts`). One edit session saves
-//          exactly once, however many of those end it, typing and styling as one step; a layer
-//          left empty is deleted in that same step. Focus moving to the inspector keeps the
-//          edit open, so the inspector can style the selected range.
-// Layer: Canvas editor input
-// Exports: useCanvasTextEditing, textEditOperations, nextTextLayer, CanvasTextEditing
-
 import type { CanvasWork, DesignFrame, DesignLayerEdit } from "@synara/contracts";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { isMacPlatform } from "~/lib/utils";
@@ -97,13 +85,11 @@ export function nextTextLayer(
 type Session = {
   item: LayerItem;
   element: HTMLElement | null;
-  /** The edit's styling, history and save, once the element is being typed into. */
   edit: TextEdit | null;
   done: boolean;
   detach: (() => void) | null;
   /** Where the Text tool clicked: the caret goes there instead of selecting everything. */
   caret: { x: number; y: number } | null;
-  /** The Text tool just created this layer (and `ownFrame`: the frame around it). */
   created: boolean;
   ownFrame: boolean;
   settled: Promise<void>;
@@ -126,7 +112,6 @@ export type CanvasTextEditing = {
       ownFrame?: boolean;
     },
   ) => boolean;
-  /** Ends the edit and saves what was typed, once. */
   commit: (options?: { cancel?: boolean }) => Promise<void>;
   /** Resolves once the current edit has ended and been saved (at once when none is open). */
   settled: () => Promise<void>;
@@ -146,11 +131,9 @@ const FORMAT_CODES: Readonly<Record<string, TextFormat>> = {
 };
 const isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
 
-/** The format a ⌘B / ⌘I / ⌘U press toggles in a text edit, or null for any other key. */
 function formatChord(event: KeyboardEvent, mac = isMac): TextFormat | null {
   const mod = mac ? event.metaKey : event.ctrlKey;
   if (!mod || event.altKey) return null;
-  // ⌘⇧X strikes the text through.
   if (event.shiftKey) return event.code === "KeyX" ? "strikethrough" : null;
   return FORMAT_KEYS[event.key.toLowerCase()] ?? FORMAT_CODES[event.code] ?? null;
 }
@@ -166,7 +149,6 @@ export function isCanvasTextEditChord(event: KeyboardEvent, mac = isMac): boolea
   return mod && !event.altKey && (key === "z" || key === "y");
 }
 
-/** The caret at a client point inside `element`, or null when the point misses its text. */
 function caretRangeAt(element: HTMLElement, x: number, y: number): Range | null {
   const shadow = element.getRootNode();
   const at = (

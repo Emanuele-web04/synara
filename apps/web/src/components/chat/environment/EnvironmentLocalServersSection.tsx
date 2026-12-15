@@ -1,8 +1,3 @@
-// FILE: EnvironmentLocalServersSection.tsx
-// Purpose: Environment panel row/menu for active local dev servers with one-click stop actions.
-// Layer: Environment panel section
-// Depends on: server local-server React Query helpers and the shared Environment row skin.
-
 import type { ReactNode } from "react";
 
 import type { ServerLocalServerProcess } from "@synara/contracts";
@@ -32,7 +27,6 @@ function describeServerCount(count: number): string {
   return `${count} server${count === 1 ? "" : "s"} running`;
 }
 
-/** Compact, non-closing icon action used for the menu's Refresh affordance. */
 function LocalServersRefreshButton({
   refreshing,
   onRefresh,
@@ -106,7 +100,6 @@ function LocalServerRow({
   );
 }
 
-/** Centered placeholder for loading / error / empty states inside the menu body. */
 function LocalServersPlaceholder({
   icon,
   title,

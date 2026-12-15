@@ -1,9 +1,3 @@
-// FILE: ProjectSidebarIcon.tsx
-// Purpose: Render a project's glyph: its chosen emoji or icon, its local favicon (logo), or the
-//          standard folder, which opens and closes with the project row.
-// Layer: Sidebar UI component
-// Exports: ProjectSidebarIcon, ProjectEmojiGlyph, ProjectDisclosureChevron
-
 import { useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
 import { CentralIcon } from "~/lib/central-icons";
@@ -89,7 +83,6 @@ type ProjectGlyphProps = {
   appearance?: ProjectAppearance | null | undefined;
 };
 
-/** An emoji, icon, or folder color chosen in Edit project wins over the detected favicon. */
 export function ProjectSidebarIcon({
   cwd,
   expanded,

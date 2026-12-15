@@ -1,8 +1,3 @@
-// FILE: FileAttachmentChip.tsx
-// Purpose: Renders generic file attachments as compact pills or composer cards.
-// Layer: Chat attachment presentation
-// Depends on: shared byte formatting, chat attachment types, and compact chip styles.
-
 import { formatBytes } from "@synara/shared/formatBytes";
 
 import { basenameOfPath, getAttachmentIconName } from "~/file-icons";

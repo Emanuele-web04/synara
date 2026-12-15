@@ -1,11 +1,8 @@
-// FILE: canvasTextEdit.ts
-// Purpose: The styling side of one in-place text edit: ⌘B, ⌘I, ⌘U and the inspector's text
-//          styles on the selected range (or on the whole block when nothing is selected), a local
-//          undo history once the editor has rewritten the element, plain-text paste, and the one
-//          layer edit the commit saves for the typing and the styling together. Styled ranges
-//          are plain spans (`@synara/shared/designCanvasText`); the browser never formats text.
-// Layer: Canvas editor input
-// Exports: createTextEdit, TextEdit, TextFormat
+// The styling side of one in-place text edit: ⌘B, ⌘I, ⌘U and the inspector's text
+// styles on the selected range (or on the whole block when nothing is selected), a local
+// undo history once the editor has rewritten the element, plain-text paste, and the one
+// layer edit the commit saves for the typing and the styling together. Styled ranges
+// are plain spans (`@synara/shared/designCanvasText`); the browser never formats text.
 
 import type { DesignLayerEdit } from "@synara/contracts";
 import { declaredStyles, designStyleKey } from "@synara/shared/designCanvasLayers";
@@ -47,14 +44,12 @@ import type { CanvasTextSegment, CanvasTextSession } from "./canvasTextSession";
 export type TextFormat = "bold" | "italic" | "underline" | "strikethrough";
 
 export type TextEdit = {
-  /** What the inspector reads and styles through. */
   session: CanvasTextSession;
   /** ⌘B / ⌘I / ⌘U / ⌘⇧X: on when any selected character lacks it, else off. */
   toggle: (format: TextFormat) => void;
   /** Undo or redo inside the edit; false leaves it to the browser (nothing was rewritten). */
   history: (direction: "undo" | "redo") => boolean;
   beforeInput: (event: InputEvent) => void;
-  /** Something was typed: the inspector re-reads. */
   input: () => void;
   paste: (text: string) => void;
   /** Remembers the selection while it is inside the element. */
@@ -105,7 +100,6 @@ const FORMAT_INPUTS: Readonly<Record<string, TextFormat>> = {
   formatUnderline: "underline",
   formatStrikeThrough: "strikethrough",
 };
-/** Keystrokes typed within this long, of one kind, undo together. */
 const TYPING_GROUP_MS = 1000;
 const HISTORY_LIMIT = 100;
 const HIGHLIGHT_NAME = "synara-canvas-text";
@@ -137,10 +131,6 @@ const highlights = (): { registry: Highlights; make: (range: Range) => unknown }
   return registry && Highlight ? { registry, make: (range) => new Highlight(range) } : null;
 };
 
-/**
- * Whether the characters an element holds have `format`. Decoration drawn by the block counts
- * for its styled ranges too.
- */
 export function isTextFormatOn(format: TextFormat, owner: HTMLElement, block: HTMLElement) {
   const style = getComputedStyle(owner);
   if (format === "bold") return weightOf(style.fontWeight) >= 600;
@@ -188,9 +178,7 @@ export function textFormatPatch(
 export function createTextEdit(context: {
   item: LayerItem;
   element: HTMLElement;
-  /** The editor as it is now. */
   editor: () => CanvasEditorApi;
-  /** The range or the block's styles changed: the inspector re-reads. */
   changed: () => void;
 }): TextEdit {
   const { item, element } = context;
@@ -207,7 +195,6 @@ export function createTextEdit(context: {
     assetUrl: () => null,
   });
 
-  // The block's styled ranges as rendered: their spans are what the edit reads back.
   const ranges: TextRangeElements = new WeakMap();
   const initial = frameNodes();
   for (const spanId of designTextRangeSpans(initial, item.layerId)) {
@@ -216,11 +203,9 @@ export function createTextEdit(context: {
     if (span && node?.type === "element")
       ranges.set(span, { style: node.attributes.style ?? "", source: spanId });
   }
-  /** The block had styled ranges when the edit began: it saves through the run diff. */
   const startedRich = designTextBlockKind(initial, item.layerId) === "rich";
   /** The edit rewrote the element, so the browser's own undo no longer matches it. */
   let managed = false;
-  /** Styles the edit puts on the block itself, saved with it. */
   let block: Record<string, string | null> = {};
   /** Properties painted on the block so far, so a preview can be taken back. */
   const painted = new Set<string>();
@@ -289,7 +274,6 @@ export function createTextEdit(context: {
     highlight();
   };
 
-  /** Shows a state: the block's styles, and its runs when they differ from what is shown. */
   const show = (state: Snapshot) => {
     block = { ...state.block };
     paintBlock(block);
@@ -307,7 +291,6 @@ export function createTextEdit(context: {
     select(state.selection);
   };
 
-  /** The elements the characters of `selection` sit in: their styled range, or the block. */
   const ownersOf = (current: ReadText, selection: TextSelection): CanvasTextSegment[] => {
     const owners = new Map<HTMLElement, CanvasTextSegment>();
     for (const [node, start] of current.starts) {
@@ -371,8 +354,6 @@ export function createTextEdit(context: {
       for (const [property, value] of Object.entries(normalized))
         if (isDesignTextRangeProperty(property)) rangePart[property] = value;
         else nextBlock[property] = value;
-      // Decoration is drawn by the box that declares it: to style part of it, every range gets
-      // the block's own decoration and the block lets it go.
       if (
         Object.keys(rangePart).some((property) => DESIGN_TEXT_DECORATION_PROPERTIES.has(property))
       ) {
@@ -392,7 +373,6 @@ export function createTextEdit(context: {
       Object.assign(nextBlock, normalized);
       block = nextBlock;
       paintBlock(block);
-      // The whole block takes the value: ranges stop overriding it.
       const cleared = Object.fromEntries(
         Object.keys(normalized)
           .filter((property) => isDesignTextRangeProperty(property))
@@ -519,7 +499,6 @@ export function createTextEdit(context: {
       if (normalizeDesignTextRuns(runs).every((run) => !run.text.trim()))
         return [{ type: "delete", nodeId: item.layerId }];
       if (breaks && collapsesNewlines) style["white-space"] = "pre-wrap";
-      // One range over all of the text is the block's own style.
       const hoisted = hoistDesignTextRuns(runs);
       if (hoisted.style) for (const [property, value] of hoisted.style) style[property] = value;
       const edits =

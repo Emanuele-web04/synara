@@ -1,8 +1,3 @@
-// FILE: useSidebarProjectRunController.ts
-// Purpose: Owns Sidebar project-run discovery, server attribution, dialog state, and lifecycle actions.
-// Layer: Web Sidebar controller hook
-// Exports: useSidebarProjectRunController
-
 import {
   type ProjectDiscoveredScriptTarget,
   type ProjectId,
@@ -47,7 +42,6 @@ export function useSidebarProjectRunController(input: {
   readonly projectById: ReadonlyMap<ProjectId, Project>;
   readonly homeDir: string | null;
   readonly chatWorkspaceRoot: string | null;
-  /** Defers background project-script discovery and local-server polling during initial boot. */
   readonly deferDiscovery?: boolean;
 }) {
   const { t } = useTranslation();

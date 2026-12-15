@@ -1,9 +1,3 @@
-// FILE: ComposerEffortBars.logic.ts
-// Purpose: Turns raw wheel and keyboard input over the composer effort controls (the bars
-//   beside the model trigger and the picker's effort slider) into discrete effort steps.
-// Layer: Chat composer state helpers
-// Depends on: nothing; pure so wheel feel is unit-testable without a browser.
-
 /** Wheel travel, in CSS pixels, that counts as one effort step. One mouse-wheel notch
  *  (about 100px in Chromium, 3 lines in Firefox) steps once; trackpad pans accumulate. */
 export const EFFORT_WHEEL_STEP_PX = 40;
@@ -45,8 +39,6 @@ export function accumulateEffortWheel(
   };
 }
 
-// One step along a ladder of `levelCount` levels from `index`: +1 is more effort, -1 less.
-// Clamps at both ends; null for an empty ladder.
 export function stepEffortLadderIndex(
   index: number,
   direction: 1 | -1,

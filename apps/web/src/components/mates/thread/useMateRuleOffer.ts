@@ -1,11 +1,3 @@
-// FILE: useMateRuleOffer.ts
-// Purpose: Whether a pending approval offers "Always allow for <mate>": the thread is a mate's chat
-//          or one of its task threads, the approval is a command approval, and the thread's
-//          provider hands over the exact command. Shared by SynMate's approval card and Synara's
-//          own approval panel (a task thread opens in the chat view). The server decides again.
-// Layer: SynMate hooks
-// Exports: useMateRuleAction
-
 import type {
   ApprovalRequestId,
   Mate,

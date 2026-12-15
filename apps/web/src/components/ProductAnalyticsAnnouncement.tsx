@@ -1,8 +1,5 @@
-// FILE: ProductAnalyticsAnnouncement.tsx
-// Purpose: One-time startup sheet telling Stable desktop users that product analytics is
-//          on, what it shares and never shares, with a shortcut to Settings › Privacy.
-// Layer: Root web overlay
-// Exports: ProductAnalyticsAnnouncement, PRODUCT_ANALYTICS_ANNOUNCEMENT_STORAGE_KEY
+// One-time startup sheet telling Stable desktop users that product analytics is
+// on, what it shares and never shares, with a shortcut to Settings › Privacy.
 //
 // Shown only while this installation is actually sharing. An installation first seen with
 // sharing off is acknowledged silently: that user already chose in Settings, and turning
@@ -146,7 +143,6 @@ function NoticeGroup({
   );
 }
 
-/** Settings › Privacy in miniature over the launch sheets' orange backdrop: sharing on. */
 function ProductAnalyticsAnnouncementHero() {
   return (
     <div className="absolute inset-0 select-none">

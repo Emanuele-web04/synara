@@ -14,7 +14,6 @@ import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "./composerPickerStyles";
 import { useTranslation } from "~/i18n";
 
-/** Key hint chip in the card footer, sized to the hint text beside it. */
 const HINT_KBD_CLASS_NAME = "h-4 min-w-4 rounded-[4px] px-1 text-ui-xs font-normal leading-none";
 
 const NAV_BUTTON_CLASS_NAME =
@@ -144,14 +143,10 @@ export function UserInputQuestionForm({
   const canGoBack = progress.questionIndex > 0;
   const canGoForward = !progress.isLastQuestion && progress.canAdvance;
   const shortcutCount = Math.min(activeQuestion.options.length, 9);
-  // Digit and Enter hints only hold for the composer-docked card: Enter submits through the
-  // composer below it. Inline cards bring their own submit control.
   const showKeyHints = keyboardShortcuts === "global" && shortcutCount > 0;
 
   return (
     <div
-      // Card padding plus each row's own px-2.5 put the question, number chips, footer and the
-      // composer's text on one left edge.
       className={cn(COMPOSER_INPUT_SURFACE_CLASS_NAME, "overflow-hidden px-1.5 pt-3 pb-1.5")}
       onKeyDown={keyboardShortcuts === "local" ? handleShortcut : undefined}
     >

@@ -1,14 +1,3 @@
-// FILE: workspaceFileOpener.ts
-// Purpose: Context + helpers that let file references rendered deep in the
-//          chat tree (markdown links, mention chips, work-log rows) open in an
-//          in-app workspace file viewer (right-dock file pane or editor pane)
-//          instead of an external editor.
-// Layer: Web UI helpers
-// Exports: WorkspaceFileOpenerContext, useWorkspaceFileOpener,
-//          resolveWorkspaceFileOpenTarget, resolveScratchPreviewFileOpenTarget,
-//          resolveDockFileOpenTarget,
-//          openWorkspaceFileReference, prefetchWorkspaceFile
-
 import { isSupportedLocalPreviewFilePath } from "@synara/shared/localPreviewFiles";
 import {
   isLocalAbsolutePath,
@@ -207,7 +196,6 @@ export async function openWorkspaceFileReference(
   void openWorkspacePathExternally(path).catch(() => undefined);
 }
 
-/** Opens a workspace path with the preferred external editor, if one is available. */
 export function openWorkspacePathExternally(path: string): Promise<void> {
   const api = readNativeApi();
   if (!api) {

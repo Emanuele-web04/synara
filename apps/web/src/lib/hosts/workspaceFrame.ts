@@ -37,7 +37,6 @@ export interface WorkspaceSummary {
   readonly threads: readonly (SidebarThreadSummary & {
     readonly status: ThreadStatusPill | null;
     readonly terminalEntryPoint?: boolean;
-    /** Ephemeral Done/Undo state from this thread's owning runtime. */
     readonly settledOverride?: boolean;
   })[];
   readonly automations?: readonly {
@@ -57,7 +56,6 @@ export interface WorkspaceSummary {
   readonly remoteThreadHandoff?: boolean;
 }
 
-/** A mate as another computer's Mates sidebar lists it: who it is and where it stands. */
 export interface WorkspaceMateSummary extends Pick<
   Mate,
   "id" | "kind" | "name" | "role" | "mascot" | "pinned" | "threadId" | "status"
@@ -67,17 +65,14 @@ export interface WorkspaceMateSummary extends Pick<
   readonly preview: string | null;
 }
 
-/** This computer's newest chat recaps, as another computer's Inbox chat shows them. */
 export interface WorkspaceChatRecapsSummary {
   readonly recaps: readonly ChatRecap[];
   readonly unreadCount: number;
 }
 
 export interface WorkspaceChatRecapActions {
-  /** Each rejects when the computer is gone. */
   markRead(threadIds: readonly ThreadId[]): Promise<void>;
   markAllRead(): Promise<void>;
-  /** Sends the user's reply into a chat on this computer (replyToChat). */
   reply(threadId: ThreadId, text: string): Promise<void>;
 }
 
@@ -129,7 +124,6 @@ export type WorkspaceChatCreationCommand =
   | "chat.newCodex"
   | "chat.newCursor";
 
-/** Sidebar operations execute through the existing controller in the owning frame. */
 export interface WorkspaceSidebarActions {
   renameThread(threadId: ThreadId, title: string): Promise<void>;
   setThreadPinned(threadId: ThreadId, isPinned: boolean): Promise<void>;
@@ -141,15 +135,12 @@ export interface WorkspaceSidebarActions {
   removeEmptyProject?(projectId: ProjectId): Promise<void>;
 }
 
-/** A toast a mate action on another computer asks the controlling window to show. */
 export interface WorkspaceMateNotice {
   readonly type: "success" | "error";
   readonly title: string;
   readonly description?: string;
 }
 
-/** A mate's menu actions, run by the computer the mate is on. Edit and Remove show their sheet
- * and confirmation on that computer's Mates page: open it there first. */
 export interface WorkspaceMateActions {
   /** Each resolves with what to tell the user (shown by the asking window, not this hidden
    * frame); a computer that is gone or a mate that is no longer there rejects. */
@@ -160,7 +151,6 @@ export interface WorkspaceMateActions {
   remove(mateId: string): void;
 }
 
-/** The controlling sidebar resolves the chord with the focused frame's terminal scope. */
 export interface WorkspaceSidebarKeyboardEvent extends KeyboardEvent {
   readonly workspaceShortcutContext?: ShortcutMatchContext;
 }

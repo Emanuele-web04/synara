@@ -165,7 +165,6 @@ export interface ObservedClaudeContextBudget {
   readonly maxTokens: number;
 }
 
-/** The context window a configuration activity applies: "auto" when cleared, else its size. */
 function configuredContextWindowKey(activity: OrchestrationThreadActivity): string {
   const payload = asRecord(activity.payload);
   if (payload?.cleared === true) return "auto";
@@ -401,13 +400,11 @@ export function deriveContextWindowSelectionStatus(input: {
   };
 }
 
-// Budget is runtime evidence; the configured mode remains a separate target.
 export function deriveComposerContextWindowLabel(input: {
   provider: ProviderKind;
   model: string;
   snapshot: ContextWindowSnapshot | null;
   status: ContextWindowSelectionStatus;
-  /** Stable budget from `deriveObservedClaudeContextBudget`; preferred over the snapshot's. */
   observedBudget?: ObservedClaudeContextBudget | null;
 }): string | null {
   if (input.provider !== "claudeAgent") return null;

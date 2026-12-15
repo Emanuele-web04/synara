@@ -1,7 +1,3 @@
-// FILE: storeProjection.ts
-// Purpose: Owns normalized slice writes, sidebar projections, and snapshot integration.
-// Exports: Pure projection transitions used by the facade and orchestration reducer.
-
 import {
   type MessageId,
   type OrchestrationReadModel,
@@ -1557,7 +1553,6 @@ export function applyShellEvent(state: AppState, event: OrchestrationShellStream
       return commitThreadProjection(nextState, event.thread.id);
     }
     case "thread-removed":
-      // Shell removals can be retryable draft rollbacks; explicit delete reconciliation owns tombstones.
       return removeThreadState(state, event.threadId);
   }
 }

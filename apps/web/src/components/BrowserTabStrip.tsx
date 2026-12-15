@@ -1,9 +1,3 @@
-// FILE: BrowserTabStrip.tsx
-// Purpose: Horizontal tab strip for the in-app browser panel (tab pills, new-tab button,
-// chrome status chip). Owns only presentation + keeping the active tab scrolled into view.
-// Layer: Web UI component
-// Depends on: BrowserPanel.logic chrome styles/status, contracts BrowserTabState
-
 import { useLayoutEffect, useRef } from "react";
 import type { BrowserTabState } from "@synara/contracts";
 import { isBlankBrowserTabUrl } from "@synara/shared/browserSession";
@@ -70,7 +64,6 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
           const isActive = tab.id === activeTabId;
           const tabIsBlank = isBlankBrowserTabUrl(tab);
           return (
-            // Pointer-only middle-click close; the tab's buttons carry the keyboard path.
             <div
               key={tab.id}
               role="presentation"

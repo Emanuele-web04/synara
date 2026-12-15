@@ -1,8 +1,3 @@
-// FILE: rightDockStore.logic.ts
-// Purpose: Pure, testable transitions for the right dock (tabbed multi-pane right sidebar).
-// Layer: UI state helpers
-// Exports: dock pane types, default-state factory, and immutable open/close/activate helpers.
-
 import { arrayMove } from "@dnd-kit/sortable";
 import type { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { resolveTabAfterClose } from "./lib/tabStrip";
@@ -37,10 +32,8 @@ export interface RightDockPane {
   kind: RightDockPaneKind;
   // sidechat panes point at the embedded thread.
   threadId: ThreadId | null;
-  // diff panes remember which turn/file they were opened on.
   diffTurnId: TurnId | null;
   diffFilePath: string | null;
-  // file panes preview one workspace-relative file.
   filePath: string | null;
   pullRequestProjectId: ProjectId | null;
   pullRequestRepository: string | null;
@@ -349,7 +342,6 @@ export function closePaneInState(
   return next !== state && next.panes.length === 0 ? createDefaultRightDockState() : next;
 }
 
-/** Drops a dragged tab onto another tab's slot; the active pane and the dock stay as they are. */
 export function movePaneInState(
   state: RightDockThreadState,
   paneId: string,

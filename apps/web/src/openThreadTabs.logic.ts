@@ -1,10 +1,3 @@
-// FILE: openThreadTabs.logic.ts
-// Purpose: Pure helpers for the open-thread tabs: maintaining the ordered open list,
-//          deciding which open threads render as tabs, how each tab is labelled, and
-//          which tab takes over when the active one closes.
-// Layer: UI state logic
-// Exports: open-list transitions, persisted-list normalization, tab derivation, close flow
-
 import type { ProjectId, ProviderKind, ThreadId } from "@synara/contracts";
 import { arrayMove } from "@dnd-kit/sortable";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
@@ -19,9 +12,7 @@ export interface OpenThreadTab {
   projectId: ProjectId;
   title: string;
   provider: ProviderKind;
-  // Terminal-first threads show the terminal glyph, like the chat header and sidebar.
   isTerminal: boolean;
-  // Working or connecting: the tab spins where the sidebar row does.
   isRunning: boolean;
 }
 
@@ -56,10 +47,6 @@ export function removeOpenThreadTab(
     : threadIds;
 }
 
-/**
- * Drops a dragged tab onto another tab's slot in the full open list, retaining hidden
- * tabs and their relative order.
- */
 export function moveOpenThreadTab(
   threadIds: readonly ThreadId[],
   threadId: ThreadId,
@@ -116,7 +103,6 @@ function resolveOpenThreadTab(source: OpenThreadTabSource): OpenThreadTab | null
     return {
       threadId: source.threadId,
       projectId: summary.projectId,
-      // Subagent threads read as their agent, exactly like the sidebar row.
       title: summary.parentThreadId
         ? resolveSubagentPresentationForThread({
             thread: summary,
@@ -195,7 +181,6 @@ export type LastTabReplacement = { ok: true; leavesRoute: boolean } | { ok: fals
 
 export type CloseOpenThreadTabResult = { ok: true } | { ok: false; error: string };
 
-/** The chat header's replacement for its last tab: a fresh chat in that tab's project. */
 export function replaceLastTabWithFreshChat(
   openFreshChat: () => Promise<ThreadId | null>,
 ): () => Promise<LastTabReplacement> {
@@ -250,7 +235,6 @@ export async function closeOpenThreadTab(
   return { ok: true };
 }
 
-/** Which neighbours of a tab its context menu closes; the tab itself always stays. */
 export type OpenThreadTabCloseScope = "left" | "right" | "others";
 
 /**

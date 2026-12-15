@@ -1,8 +1,3 @@
-// FILE: threadSettle.ts
-// Purpose: Dispatches the thread settle/unsettle toggle from the client.
-// Layer: Web orchestration helper
-// Exports: setThreadSettledFromClient
-
 import type { NativeApi, ThreadId } from "@synara/contracts";
 
 import { newCommandId } from "./utils";

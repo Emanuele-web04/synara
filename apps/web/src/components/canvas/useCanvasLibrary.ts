@@ -66,7 +66,6 @@ export function CanvasEventBridge() {
     return ensureNativeApi().canvas.onEvent((event) => {
       if (event.type === "activity") {
         useCanvasActivityStore.getState().record(event);
-        // An agent's canvas work asks for the canvas pane beside its chat.
         useCanvasPaneRequestStore.getState().noteActivity(event);
       } else if (event.type === "render") void answerRender(event);
       else handleCanvasChanged(client, event);

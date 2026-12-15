@@ -1,8 +1,5 @@
-// FILE: useCachedComputerStatus.ts
-// Purpose: Read the desktop backend's status if some other surface has already asked,
-//          without being the thing that asks.
-// Layer: Web data hook
-// Exports: useCachedComputerStatus
+// Read the desktop backend's status if some other surface has already asked,
+// without being the thing that asks.
 //
 // Reading computer status is not free: on macOS `getStatus` resolves the backend,
 // which starts the helper and can put a permission dialog on screen. Surfaces

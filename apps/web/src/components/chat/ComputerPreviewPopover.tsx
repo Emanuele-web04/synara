@@ -1,8 +1,4 @@
-// FILE: ComputerPreviewPopover.tsx
-// Purpose: Ambient in-chat mini preview of the desktop an agent is driving.
-// Layer: Chat surface UI
-// Depends on: computerPreviewStore session machine, computerStateStore thread
-//             state, useComputerImageStream, ComputerPanel.logic helpers.
+// Ambient in-chat mini preview of the desktop an agent is driving.
 //
 // View-only: the card follows the driven content, with a compact activity
 // label and a visible error if its first frame cannot arrive. Close
@@ -68,8 +64,6 @@ export function ComputerPreviewPopover(props: {
   readonly size?: ComputerPreviewCardSize | undefined;
 }) {
   const session = useComputerPreviewStore(selectThreadComputerPreviewSession(props.threadId));
-  // The "Open automatically" preference now governs the ambient preview, which
-  // is what replaced the pane's auto-open. Manual opens are unaffected.
   const { settings } = useAppSettings();
   if (!settings.autoOpenComputerPane || session === undefined) {
     return null;
@@ -120,8 +114,6 @@ function ComputerPreviewPopoverCard(props: {
 
   useThreadComputerStateSeed(threadId);
 
-  // Mounting means the owning thread is on screen: an armed session goes live
-  // here, which is also what animates the card in from its closed state.
   useEffect(() => {
     if (session.phase === "armed") {
       markPreviewLive(threadId);
@@ -167,9 +159,6 @@ function ComputerPreviewPopoverCard(props: {
   const hasVisibleStatus =
     !hasFrame && (streamStatus.kind === "error" || streamStatus.kind === "unsupported");
   const visuallyOpen = open && (hasFrame || hasVisibleStatus);
-
-  // Publish the live footprint for the rail: the chat reserves gutter space
-  // for a frame or a visible first-frame error, at the card's fitted width.
 
   // Aspect follows the live content: the last decoded frame's own size,
   // latched so a source going quiet (tap silence, stills reconnect, a
@@ -341,7 +330,6 @@ function ComputerPreviewViewport(props: {
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 shadow-[inset_0_0_0_1px_rgb(0_0_0/0.45)]"
       />
-      {/* Glass sheen: a faint top-down gloss over the live image. */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-[45%] bg-gradient-to-b from-white/[0.09] via-white/[0.02] to-transparent"

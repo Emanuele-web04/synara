@@ -1,9 +1,3 @@
-// FILE: chatIndexRoute.logic.ts
-// Purpose: The "/" landing's restore policy — which remembered thread route the home-chat
-//          surface may reopen, and under which Space.
-// Layer: Route UI logic helpers
-// Exports: home-chat restore-route resolution.
-
 import type {
   ProjectAgentSummary,
   ProjectId,

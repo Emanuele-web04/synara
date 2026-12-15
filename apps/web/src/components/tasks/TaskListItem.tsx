@@ -1,11 +1,3 @@
-// FILE: TaskListItem.tsx
-// Purpose: One row of the floating Tasks list: the status circle (tap to finish), the title,
-//          one quiet word for its due day or what its agent is doing, and the agent's mark.
-//          Clicking the row opens the task card; right-click has the rest (rename, open or
-//          unlink the chat, delegate, delete).
-// Layer: Tasks UI component
-// Exports: TaskListItem
-
 import type { TodoUpdateInput } from "@synara/contracts";
 import { formatModelDisplayName } from "@synara/shared/model";
 import type { MouseEvent } from "react";
@@ -40,7 +32,6 @@ export function TaskListItem({
 }: {
   row: TaskRowModel;
   selected: boolean;
-  /** Opens the card, which also holds the hand-off form. */
   onSelect: () => void;
   now: Date;
   onUpdate: (input: TodoUpdateInput) => void;
@@ -97,8 +88,6 @@ export function TaskListItem({
   };
 
   return (
-    // Mouse convenience: the whole row opens the card. Keyboard users reach the same through
-    // the title button, which is the row's accessible control.
     <div
       role="listitem"
       aria-current={selected ? "true" : undefined}

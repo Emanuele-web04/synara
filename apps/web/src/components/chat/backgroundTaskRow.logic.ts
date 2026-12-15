@@ -1,9 +1,3 @@
-// FILE: backgroundTaskRow.logic.ts
-// Purpose: Status wording for a background task ("running" → "finished · 20s",
-//          "failed · exit 1"), shared by its transcript row and the right-dock list.
-// Layer: Web chat presentation helpers
-// Exports: describeBackgroundTaskStatus, countBackgroundTasks, backgroundTaskTitle
-
 import { t } from "~/i18n";
 
 import { deriveFriendlyCommandTarget } from "../../lib/toolCallLabel";
@@ -12,7 +6,6 @@ import type { WorkLogBackgroundTask } from "../../workLog";
 
 export interface BackgroundTaskStatusDisplay {
   status: WorkLogBackgroundTask["status"];
-  // "running", "finished", "failed · exit 1", "stopped".
   label: string;
   // Time the task has run (live) or ran; null when unknown.
   elapsed: string | null;
@@ -45,7 +38,6 @@ export function describeBackgroundTaskStatus(
 
 export interface BackgroundTaskCounts {
   running: number;
-  // Every task that ended, however it ended.
   settled: number;
   failed: number;
 }

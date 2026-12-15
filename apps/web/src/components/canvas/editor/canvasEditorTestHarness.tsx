@@ -1,9 +1,3 @@
-// FILE: canvasEditorTestHarness.tsx
-// Purpose: Shared stand-ins for the canvas editor's browser tests: a small in-memory server that
-//          answers the editor's RPCs the way the real store does, a mounted editor, and real
-//          pointer and key events. Test-only; nothing in the app imports it.
-// Layer: Canvas editor tests
-
 import type {
   CanvasCommentThread,
   CanvasEditLayersInput,
@@ -88,7 +82,6 @@ export const workOf = (frames: DesignFrame[], page: Partial<CanvasPage> = {}): C
     {
       id: "page1",
       title: "Page 1",
-      // The frame's origin sits at the viewport's top-left corner, at 100%.
       viewport: { x: 0, y: 0, zoom: 1 },
       frames,
       comments: [],
@@ -202,7 +195,6 @@ export function serveCanvas(native: CanvasNativeMock, initial: CanvasWork) {
           layers,
         };
       } else if (operation.type === "insert_layers") {
-        // Like the store, inserted layers count as created (undo removes them by these IDs).
         createdNodeIds.push(...operation.layers.nodes.map((node) => node.id));
         applied = operation;
       } else if (operation.type === "duplicate" || operation.type === "replace_html")
@@ -310,7 +302,6 @@ export function serveCanvas(native: CanvasNativeMock, initial: CanvasWork) {
   };
 }
 
-/** The editor API of the mounted canvas, for direct calls (undo, run, batch). */
 export const mounted: { editor: CanvasEditorApi | null; commits: number } = {
   editor: null,
   commits: 0,
@@ -455,7 +446,6 @@ export function pointer(
   );
 }
 
-/** A screen point at a viewport-local position (the camera sits at 0,0 100%). */
 export function viewportPoint(root: HTMLElement, x: number, y: number) {
   const box = root.getBoundingClientRect();
   return { x: box.left + x, y: box.top + y };

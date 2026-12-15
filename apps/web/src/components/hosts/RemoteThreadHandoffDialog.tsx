@@ -96,7 +96,6 @@ type HandoffSelection = {
 };
 type HandoffMenuChoice = {
   readonly id: string;
-  /** "{project} on {computer}" for menus that list every destination on one level. */
   readonly label: string;
   readonly project: string;
   readonly computer: string;
@@ -285,7 +284,6 @@ function RemoteThreadHandoffDialog({
   );
   const [model, setModel] = useState<string | null>(null);
 
-  // Only project-scoped provider reads cross a remote frame's owning boundary.
   const destinationDiscovery = (): HandoffDestinationDiscovery | null => {
     if (!destination.session) {
       return {

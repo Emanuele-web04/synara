@@ -108,7 +108,6 @@ function carryEffortOverride(input: {
   );
 }
 
-// The account a group role runs in: the one its selection names, else the provider's default.
 function useSelectionProviderInstanceId(
   settings: AppSettings,
   selection: ModelSelection,

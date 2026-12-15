@@ -1,11 +1,3 @@
-// FILE: useScratchModelCatalog.ts
-// Purpose: The model catalog, runtime mode, picker open state, and model changes behind a
-//          scratch composer draft (see useScratchComposerDraft), so surfaces that start a
-//          chat without the chat composer (Kanban's new-task dialog, the Tasks delegate
-//          form) pick models and runtime modes exactly like chat.
-// Layer: Web UI hook
-// Exports: useScratchModelCatalog, ScratchModelCatalog
-
 import type {
   ModelSlug,
   ProviderInstanceId,
@@ -28,7 +20,6 @@ import { DEFAULT_RUNTIME_MODE } from "../types";
 import type { ScratchModelDraft } from "./useScratchComposerDraft";
 
 export function useScratchModelCatalog(input: {
-  /** The scratch draft whose provider/model selection this catalog serves. */
   readonly draft: ScratchModelDraft;
   readonly providerStatuses: readonly ServerProviderStatus[];
   readonly discoveryCwd: string | null;
@@ -39,7 +30,6 @@ export function useScratchModelCatalog(input: {
     selectedProviderInstanceId,
     selectedModel,
     selectedModelSupportsAutoMode,
-    // The scratch draft's own model setter, which also saves the sticky choice.
     handleProviderModelChange: setScratchProviderModel,
   } = input.draft;
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(DEFAULT_RUNTIME_MODE);

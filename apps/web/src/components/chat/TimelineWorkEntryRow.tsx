@@ -1,8 +1,3 @@
-// FILE: TimelineWorkEntryRow.tsx
-// Purpose: Renders transcript work/tool rows and their inline details.
-// Layer: Web chat presentation component
-// Exports: TimelineWorkEntryRow, EditedFileRowContent
-
 import type { ModelSelection, TurnId } from "@synara/contracts";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 import {
@@ -158,12 +153,6 @@ function workToneIcon(tone: TimelineWorkEntry["tone"]): {
   };
 }
 
-/**
- * Try to extract a clean file path from a detail string that may contain JSON.
- * Handles patterns like:
- *   Read {"file_path":"/Users/foo/bar.ts","offset":10}
- *   {"file_path":"/path/to/file.ts"}
- */
 function extractFilePathFromDetail(detail: string): string | null {
   const plainPathMatch = /^(.+?\.[A-Za-z0-9][A-Za-z0-9._-]*)(?::\d+)?(?::\d+)?$/u.exec(
     detail.trim(),
@@ -197,7 +186,6 @@ function workEntryPreview(workEntry: TimelineWorkEntry): string | null {
 
   if (workEntry.preview) return workEntry.preview;
 
-  // Prefer clean basenames from changedFiles
   if (workEntry.changedFiles && workEntry.changedFiles.length > 0) {
     const names = workEntry.changedFiles.map((p) => basenameOfPath(p));
     if (names.length === 1) return names[0]!;
@@ -208,7 +196,6 @@ function workEntryPreview(workEntry: TimelineWorkEntry): string | null {
     return workEntry.detail ?? workEntry.subagentAction?.prompt ?? null;
   }
 
-  // For detail, try to extract a clean file path first
   if (workEntry.detail) {
     const filePath = extractFilePathFromDetail(workEntry.detail);
     if (filePath) return basenameOfPath(filePath);
@@ -216,7 +203,6 @@ function workEntryPreview(workEntry: TimelineWorkEntry): string | null {
     // For file-related entries, the heading alone is enough — don't show raw JSON
     if (isFileRelated) return null;
 
-    // For other entries, if the detail looks like raw JSON, skip it
     const trimmedDetail = workEntry.detail.trim();
     if (trimmedDetail.startsWith("{") || trimmedDetail.startsWith("[")) return null;
 
@@ -231,7 +217,6 @@ function workEntryPreview(workEntry: TimelineWorkEntry): string | null {
     const readLinesMatch = /^Read\s+(\d+\s+lines?)$/i.exec(trimmedDetail);
     if (readLinesMatch?.[1]) return readLinesMatch[1];
 
-    // Clean, non-JSON detail — show it
     return trimmedDetail;
   }
 
@@ -559,7 +544,6 @@ export interface WorkEntryDisplayParts {
   commandLiteral: string | null;
 }
 
-// Renders a row sentence: plain text, or the heading plus the command chip.
 export function renderWorkEntrySentence(parts: WorkEntryDisplayParts): ReactNode {
   if (parts.commandLiteral === null) {
     return parts.displayText;
@@ -630,7 +614,6 @@ function isProseWorkEntry(workEntry: TimelineWorkEntry): boolean {
 
 function proseWorkEntryText(workEntry: TimelineWorkEntry, displayText: string): string | null {
   const source = workEntry.detail ?? workEntry.preview ?? displayText;
-  // Codex summaries end in an empty `<!-- -->` block separator.
   const text = source.replace(/<!--[\s\S]*?-->/gu, "").trim();
   return text.length > 0 ? text : null;
 }
@@ -781,8 +764,6 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   const providerContextLifecycle = workEntry.providerContextLifecycle;
   const providerHandoff = workEntry.providerHandoff;
   const monitorNotification = workEntry.monitorNotification;
-  // File-read rows open the referenced file in the in-app viewer when the
-  // hosting surface provides an opener (right-dock file pane / editor pane).
   const opener = useWorkspaceFileOpener();
   // Per-file +N/-M parsed from this tool call's own patch, used as a fallback when
   // the turn-diff summary isn't in scope (e.g. standalone work rows) so every
@@ -853,7 +834,6 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
     );
   }
 
-  // A turn's subagents fold into one entry that renders as the subagent card.
   if (workEntry.subagentRun) {
     return <SubagentRunCard workEntry={workEntry} fontSizePx={textFontSizePx} />;
   }
@@ -931,7 +911,6 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   const prefetchReadFile =
     readFilePath && opener?.prefetchFile ? () => opener.prefetchFile?.(readFilePath) : undefined;
 
-  // Use the text font size (matching the UI settings) for tool call rows
   const rowFontSizePx = textFontSizePx;
 
   return (
@@ -1185,7 +1164,6 @@ function AgentActivityOpenSurface(props: {
   onHover?: (() => void) | undefined;
   onOpen?: (() => void) | undefined;
   title?: string | undefined;
-  /** Styled frosted hover tooltip (preferred over the native `title`). */
   tooltip?: ReactNode;
   dataToolDetailTrigger?: boolean | undefined;
 }) {

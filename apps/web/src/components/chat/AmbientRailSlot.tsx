@@ -1,8 +1,5 @@
-// FILE: AmbientRailSlot.tsx
-// Purpose: Positions rail content below the Environment card with a smooth
+// Positions rail content below the Environment card with a smooth
 // slide when the card opens or closes.
-// Layer: Chat surface UI
-// Depends on: React only.
 //
 // The env card closes by sliding away while keeping its flex height, which
 // would strand anything below it under a phantom gap. This slot measures the

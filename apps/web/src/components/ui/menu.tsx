@@ -103,8 +103,6 @@ function MenuPopupBase({
         : null;
 
   const isComposerSurface = surface === "composer";
-  // Composer and bare popups take the caller's className; the default one gives it to the
-  // positioner.
   const popupOwnsClassName = surface !== "default";
 
   return (
@@ -448,8 +446,6 @@ function MenuSub({ keepOpenOnFocusOut: keepOpenOnFocusOutProp, ...props }: MenuS
   );
 }
 
-/** Unstyled submenu trigger for bespoke layouts (e.g. the effort slider card's stacked
- *  model label). Prefer `MenuSubTrigger` for regular option rows. */
 function MenuSubTriggerBase(props: MenuPrimitive.SubmenuTrigger.Props) {
   return <MenuPrimitive.SubmenuTrigger data-slot="menu-sub-trigger-base" {...props} />;
 }

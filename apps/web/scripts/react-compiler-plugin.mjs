@@ -1,9 +1,3 @@
-// FILE: react-compiler-plugin.mjs
-// Purpose: The one definition of the React Compiler Babel plugin, shared by
-//          vite.config.ts and the transform workers so both compile with the
-//          same options. Plain .mjs: worker threads load it without a build.
-// Layer: Web build config
-
 import babel from "@rolldown/plugin-babel";
 import { reactCompilerPreset } from "@vitejs/plugin-react";
 

@@ -1,8 +1,3 @@
-// FILE: useComposerDropzone.ts
-// Purpose: Share composer paste/drop handling for image attachments and file references.
-// Layer: Web composer hook
-// Exports: useComposerDropzone
-
 import { useEffect, useRef, type ClipboardEvent, type DragEvent } from "react";
 
 import { CHAT_FILE_REFERENCE_DRAG_TYPE } from "~/lib/chatReferences";
@@ -108,8 +103,6 @@ function hasContainsMethod(value: unknown): value is { contains: (target: unknow
   );
 }
 
-// Drag events bubble through every child under the bound dropzone. Treat only
-// transitions across the dropzone boundary as state changes.
 export function isComposerDropzoneInternalDragTransition(
   currentTarget: unknown,
   relatedTarget: unknown,

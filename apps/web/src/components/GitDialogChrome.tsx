@@ -1,9 +1,3 @@
-// FILE: GitDialogChrome.tsx
-// Purpose: The shared shell of every git dialog (Create PR, Commit) — popup sizing and
-//          submit chord, the branch heading, the borderless message fields, and the
-//          bottom action rows with their "why is this unavailable" tooltip.
-// Layer: Git dialog UI primitive
-
 import type { ReactNode } from "react";
 import {
   Dialog,
@@ -49,7 +43,6 @@ export function GitDialogShell({
   );
 }
 
-/** Muted context line (branch flow, dialog kind) above the branch the action targets. */
 export function GitDialogHeading({
   eyebrow,
   eyebrowTrailing,
@@ -80,16 +73,13 @@ export function GitDialogHeading({
   );
 }
 
-/** Body between the heading and the action rows. */
 export function GitDialogBody({ children }: { children: ReactNode }) {
   return <DialogPanel className="space-y-1 pt-2">{children}</DialogPanel>;
 }
 
-/** Borderless authoring field (PR title/description, commit message). */
 export const GIT_DIALOG_FIELD_CLASS =
   "w-full bg-transparent py-1 font-system-ui text-ui leading-snug outline-none placeholder:text-[var(--color-text-foreground-tertiary)]";
 
-/** Hairline-separated action strip pinned to the bottom of a git dialog. */
 export function GitDialogActionList({ children }: { children: ReactNode }) {
   return <div className="border-[color:var(--color-border)] border-t p-2">{children}</div>;
 }

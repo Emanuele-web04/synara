@@ -1,8 +1,3 @@
-// FILE: ChatTranscriptPane.tsx
-// Purpose: Isolate the transcript shell so composer state changes do not re-render it unnecessarily.
-// Layer: Chat transcript shell
-// Depends on: MessagesTimeline and ChatView's list-owned scroll contract.
-
 import { type MessageId, type ThreadId, type TurnId } from "@synara/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -56,9 +51,7 @@ interface ChatTranscriptPaneProps {
   activeTurnInProgress: boolean;
   /** Subagent rows with a child still at work, shown at the end of their answer. */
   liveSubagentRunEntryIds?: ReadonlySet<string>;
-  /** What the transcript's subagent cards read from the chat (child threads, controls). */
   subagentRun?: Omit<SubagentRunContextValue, "visibility"> | null;
-  /** The newest card with subagents at work; drives the floating "N running" chip. */
   runningSubagentRun?: { entryId: string; runningCount: number } | null;
   subagentThread?: ComponentProps<typeof MessagesTimeline>["subagentThread"];
   collapseFinishedTurns?: boolean;
@@ -135,14 +128,12 @@ interface ChatTranscriptPaneProps {
   messageChangeSignal?: ComponentProps<typeof MessagesTimeline>["messageChangeSignal"];
   hubWorkItemsByMessageId?: ComponentProps<typeof MessagesTimeline>["hubWorkItemsByMessageId"];
   timestampFormat: TimestampFormat;
-  /** Sound the message trail moves with (macOS desktop setting). */
   messageTrailAudioSource?: MessageTrailAudioSource;
   /** Core Audio UID of the microphone the trail listens to; "" follows the Mac default. */
   messageTrailMicrophoneId?: string;
   turnDiffSummaryByAssistantMessageId: Map<MessageId, TurnDiffSummary>;
   turnTimingByTurnId?: ComponentProps<typeof MessagesTimeline>["turnTimingByTurnId"];
   conversationOnly?: boolean;
-  /** Stored thread-level error, rendered in flow above the transcript. */
   threadError?: string | null;
   recoverableTurnId?: ComponentProps<typeof MessagesTimeline>["recoverableTurnId"];
   turnRecoveryDisabled?: boolean;

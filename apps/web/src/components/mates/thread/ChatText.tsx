@@ -1,14 +1,3 @@
-// FILE: ChatText.tsx
-// Purpose: A message's text in a SynMate bubble (HoloBot's thread/ChatText.tsx). It renders with
-//          Synara's ChatMarkdown, so links, thread:// links, file paths, code blocks, math and the
-//          streamed-text cadence behave as in every Synara chat; thread.css sets it in HoloBot's
-//          ChatText look (the bubble's size and color, tight paragraphs, soft code and links).
-//          A thread link stays on the Mates page: a mate's thread opens that mate, a worker's
-//          thread the task pane. In a mate's words, the first mention of another mate by name
-//          becomes that mate's face and name (HoloBot's inline mention), which opens its chat.
-// Layer: SynMate thread UI
-// Exports: ChatText
-
 import type { ProviderMentionReference, ThreadId } from "@synara/contracts";
 import { useCallback, useMemo, type ReactNode } from "react";
 
@@ -28,7 +17,6 @@ export function ChatText({
   mentions,
 }: {
   readonly text: string;
-  /** Whose words: the user's keep exactly what was typed. */
   readonly tone?: "mate" | "user";
   readonly threadId?: ThreadId | null;
   readonly streaming?: boolean;

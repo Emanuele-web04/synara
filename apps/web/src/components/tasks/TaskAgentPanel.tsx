@@ -1,11 +1,3 @@
-// FILE: TaskAgentPanel.tsx
-// Purpose: What the task card shows once a to-do is with an agent: one soft block per state
-//          — working (with its last steps), needs your OK (Allow / Deny), a question to
-//          answer in the chat, ready for you (the reply), or stopped — headed by the agent's
-//          icon and one line, then the one or two things to do next on a right-aligned row.
-// Layer: Tasks UI component
-// Exports: TaskAgentPanel
-
 import { PROVIDER_DISPLAY_NAMES, type ThreadId, type TodoUpdateInput } from "@synara/contracts";
 import { formatModelDisplayName, storedModelDisplaySlug } from "@synara/shared/model";
 
@@ -79,7 +71,6 @@ export function TaskAgentPanel({
   const awaitsOk = status.kind === "needs" && !approval && !asksQuestion;
   const markDone = () => onUpdate({ id: todo.id, completed: true });
 
-  // The agent's icon and one line open each block; the model and place are its tooltip.
   const headline = (text: string, className?: string) => (
     <div
       className="flex min-w-0 items-center gap-2"

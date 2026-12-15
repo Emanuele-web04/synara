@@ -1,8 +1,3 @@
-// FILE: SnoozeCountdown.tsx
-// Purpose: Live "Returns <time> · 28 min left" label for a snoozed chat.
-// Layer: Shared UI component
-// Exports: SnoozeCountdown
-
 import { useNowMs } from "../hooks/useNowMs";
 import { formatSnoozeRemainingTime } from "../lib/relativeTime";
 import { formatSnoozeDeadline } from "../lib/threadSnooze";

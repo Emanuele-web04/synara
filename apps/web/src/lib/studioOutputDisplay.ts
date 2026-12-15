@@ -1,9 +1,3 @@
-// FILE: studioOutputDisplay.ts
-// Purpose: Presentation helpers for Studio output rows — turn machine-friendly
-//          file names (dated, snake_cased, extensioned) into human-readable labels.
-// Layer: Web presentation utility
-// Exports: humanizeStudioOutputName
-
 const FILE_EXTENSION_PATTERN = /\.[a-z0-9]{1,8}$/i;
 const LEADING_DATE_PREFIX_PATTERN = /^\d{4}-\d{2}-\d{2}[_\-\s]*/;
 

@@ -1,12 +1,3 @@
-// FILE: ComposerInputBanners.tsx
-// Purpose: Picks the contextual banner that renders inside the composer surface.
-// Pending approvals and AskUserQuestion prompts render as detached cards above the composer
-// (see ComposerPendingApprovalPanel / ComposerPendingUserInputPanel), and the thread goal
-// renders as a capsule above the composer (see ComposerGoalHeader), not here.
-// Centralizes precedence and shared banner chrome so callers pass data, not layout.
-// Layer: Chat composer UI
-// Exports: ComposerInputBanners
-
 import { type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -24,7 +15,6 @@ interface ComposerInputBannersProps {
   // Setup-mode control while gathering an automation's task/schedule (the exchange
   // itself renders as bubbles in the transcript).
   automationSetup: { onCancel: () => void } | null;
-  // A snoozed chat stays reachable; this strip explains what sending does.
   snooze: ComponentProps<typeof ComposerSnoozeNotice> | null;
 }
 

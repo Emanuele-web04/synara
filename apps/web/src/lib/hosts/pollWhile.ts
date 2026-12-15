@@ -1,8 +1,3 @@
-// FILE: pollWhile.ts
-// Purpose: Poll for progress while a long request runs, one poll at a time.
-// Layer: Web host feature logic
-// Exports: pollWhile
-
 /**
  * Await `task`, calling `poll` every `intervalMs` until it settles or `signal` aborts. The next
  * poll is scheduled only after the previous one settles, so a slow link never stacks requests.

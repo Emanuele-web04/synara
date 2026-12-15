@@ -1,7 +1,3 @@
-// FILE: CrossTaskOriginLabel.tsx
-// Purpose: Identify the source thread for conversations created by another Synara agent.
-// Layer: Chat transcript UI
-
 import { type ProviderKind, type ThreadId } from "@synara/contracts";
 import { memo, type ReactNode } from "react";
 
@@ -12,7 +8,6 @@ import { useTranslation, t } from "~/i18n";
 export interface CrossTaskOrigin {
   readonly sourceThreadId: ThreadId;
   readonly sourceProvider: ProviderKind | null;
-  /** Set when the source is a group coordinator, so the label names the group. */
   readonly coordinatorGroupName?: string | null | undefined;
 }
 

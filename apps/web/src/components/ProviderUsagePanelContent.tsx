@@ -1,9 +1,3 @@
-// FILE: ProviderUsagePanelContent.tsx
-// Purpose: Render a provider usage summary panel that can show both classic
-// rate-limit rows and archive-derived local usage lines in the same popover.
-// The limit rows are the point of the popover, so reset credits and usage lines
-// sit behind a "Details" toggle whose state persists in app settings.
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderKind,

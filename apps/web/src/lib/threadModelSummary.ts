@@ -1,10 +1,7 @@
-// FILE: threadModelSummary.ts
-// Purpose: Summarize a thread's model selection (provider + model name + reasoning
-//          effort) for read-only surfaces such as the sidebar hover card.
-// Layer: Web presentation helpers
-// Exports: ThreadModelSummary, resolveThreadModelSummary
+// Summarize a thread's model selection (provider + model name + reasoning
+// effort) for read-only surfaces such as the sidebar hover card.
 // Why: Reuses the composer's trait resolution so a thread's model reads exactly
-//      the same wherever it is displayed.
+// the same wherever it is displayed.
 
 import type { ModelSelection, ProviderKind, ProviderModelDescriptor } from "@synara/contracts";
 import { storedModelDisplaySlug } from "@synara/shared/model";
@@ -19,7 +16,6 @@ import { formatProviderModelOptionName, type ProviderOptions } from "~/providerM
 
 export interface ThreadModelSummary {
   provider: ProviderKind;
-  /** Display name of the selected model, e.g. "Sonnet 4.5". */
   modelLabel: string;
   /** Reasoning effort / thinking label, e.g. "High"; null when the model has none. */
   statusLabel: string | null;
@@ -67,7 +63,6 @@ export function resolveThreadModelSummary(
     getComposerTraitSelection(provider, modelSelection.model, "", options, runtimeModel, translate);
   const options = modelSelection.options as ProviderOptions | undefined;
   const selected = traitsFor(options);
-  // Each provider names its effort option differently; the primary select is it.
   const effortDescriptor = selected.primarySelectDescriptor;
   const traits =
     effort && effortDescriptor?.options.some((option) => option.id === effort)

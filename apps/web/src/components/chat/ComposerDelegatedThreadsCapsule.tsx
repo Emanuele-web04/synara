@@ -1,10 +1,3 @@
-// FILE: ComposerDelegatedThreadsCapsule.tsx
-// Purpose: Capsule above the composer while threads this chat created are still at work:
-//          their provider logos side by side, each with its status dot, and "2 threads".
-//          A click opens every created thread as a row above it; a row opens its thread.
-// Layer: Chat composer UI
-// Exports: ComposerDelegatedThreadsCapsule
-
 import type { ThreadId } from "@synara/contracts";
 import { formatModelDisplayName, storedModelDisplaySlug } from "@synara/shared/model";
 import { useMemo } from "react";
@@ -97,7 +90,6 @@ export function ComposerDelegatedThreadsCapsule({
   return (
     <ComposerCapsulePopover
       icon={<DelegatedThreadLogoStack threads={activeThreads} size="mini" max={3} />}
-      // The dots on the logos show what each one is doing; the counts are spoken only.
       label={
         <>
           {t("chat:delegatedThreads_count", { count: activeThreads.length })}
@@ -109,7 +101,6 @@ export function ComposerDelegatedThreadsCapsule({
     >
       {(close) => (
         <DelegatedThreadsPopoverRows
-          // The live ones first, then the rest of the wave in creation order.
           threads={[
             ...activeThreads,
             ...threads.filter((thread) => !isDelegatedThreadActive(thread.status)),

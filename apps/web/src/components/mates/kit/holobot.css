@@ -1,21 +1,18 @@
-/* FILE: holobot.css
-   Purpose: The HoloBot UI kit's tokens and component styles (ported from HoloBot's
-            packages/ui), adapted to Synara: colors, borders, radii, focus and type come from
-            Synara's theme (`--foreground`, `--border`, `--ring`, `--radius-*`, the font size
-            chosen in Settings), used directly; a `--hb-*` token exists only where the kit has
-            its own value (spacing, sizes, washes, bubbles, tones, motion). Buttons, icon
-            buttons, text fields and dialogs are Synara's primitives (controls.tsx, Dialog.tsx);
-            this file keeps their SynMate motion. Everything is scoped to `.hb`: the Mates page,
-            its sidebar panel, dialogs and menus carry it. */
+/* The HoloBot UI kit's tokens and component styles (ported from HoloBot's
+   packages/ui), adapted to Synara: colors, borders, radii, focus and type come from
+   Synara's theme (`--foreground`, `--border`, `--ring`, `--radius-*`, the font size
+   chosen in Settings), used directly; a `--hb-*` token exists only where the kit has
+   its own value (spacing, sizes, washes, bubbles, tones, motion). Buttons, icon
+   buttons, text fields and dialogs are Synara's primitives (controls.tsx, Dialog.tsx);
+   this file keeps their SynMate motion. Everything is scoped to `.hb`: the Mates page,
+   its sidebar panel, dialogs and menus carry it. */
 
 .hb {
-  /* Palette (light): Synara's surfaces in HoloBot's roles. */
   --hb-card: var(--card);
   --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
   /* A quiet fill on a card: a wash of ink, no ring. */
   --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
   --hb-btn-wash-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
-  /* The same for a refusal: a wash of red. */
   --hb-danger-wash: color-mix(in srgb, var(--destructive) 10%, transparent);
   --hb-danger-wash-hover: color-mix(in srgb, var(--destructive) 16%, transparent);
   /* Bubbles: tints over whatever is behind (a glass window included), so they always read; the
@@ -23,7 +20,6 @@
   --hb-user-bubble: color-mix(in srgb, var(--foreground) 16%, transparent);
   --hb-on-user-bubble: var(--foreground);
   --hb-mate-bubble: color-mix(in srgb, var(--foreground) 8%, transparent);
-  /* Borders: Synara's 1px border color; the stronger one for controls and panels. */
   --hb-hairline: 1px;
   --hb-border: var(--border);
   --hb-border-strong: color-mix(in srgb, var(--foreground) 16%, transparent);
@@ -39,7 +35,6 @@
   --hb-tone-good-text: color-mix(in srgb, var(--success) 78%, var(--foreground));
   --hb-tone-bad-text: color-mix(in srgb, var(--destructive) 85%, var(--foreground));
 
-  /* Spacing */
   --hb-gutter: 16px;
   --hb-gutter-lg: 24px;
   --hb-gap: 12px;
@@ -51,7 +46,6 @@
   --hb-bubble-pad: calc(0.625rem + 1px);
   --hb-bubble-pad-x: calc(0.875rem + 1px);
 
-  /* Controls and bars */
   --hb-control: 32px;
   --hb-control-sm: 28px;
   --hb-control-xs: 24px;
@@ -59,45 +53,33 @@
   --hb-badge: 18px;
   --hb-dot: 8px;
   --hb-dot-sm: 6px;
-  /* A lettered answer's box, and the line beside it. */
   --hb-mark: 22px;
-  /* A tall row of a form (an engine row, Add instructions). */
   --hb-row: 52px;
 
-  /* Mascots */
   --hb-avatar-tile: 62px;
   --hb-avatar-row: 44px;
   --hb-avatar-md: 40px;
   --hb-avatar-pill: 22px;
   --hb-avatar-card: 18px;
 
-  /* Radii: Synara's scale (`--radius-md` rows and marks, `--radius-xl` cards, `--radius-2xl`
-     panels, `--radius-3xl` sheets), used directly; between md and xl, the menus' corner. */
   --hb-radius-md: calc(var(--radius) * 1.2);
   --hb-pill: 999px;
 
-  /* Type: Synara's UI family and the sizes chosen in Settings (`--app-font-size-ui*`); the
-     thread's words are exactly the chat size, with the chat's relaxed leading (ChatMarkdown). */
   --hb-line: calc(var(--app-font-size-chat) * 1.5);
   --hb-weight-medium: 500;
   --hb-weight-semibold: 600;
 
-  /* Layout */
   --hb-sessions: 380px;
   --hb-thread-min: 440px;
   --hb-choice: 460px;
 
-  /* Scroll edges: how far content fades under a bar, and the blur under the top strip. */
   --hb-fade: 28px;
   --hb-edge-blur: 6px;
 
-  /* States */
   /* As ui/button's disabled, so a disabled row and a disabled button read the same. */
   --hb-disabled-opacity: 0.64;
 
-  /* Motion: one UI ease-out; a hover arrives in 150ms and leaves in 120ms, a press in 90ms. */
   --hb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* What arrives in the thread: quick out, soft landing. */
   --hb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --hb-arrive: 260ms;
   --hb-arrive-quick: 220ms;
@@ -105,7 +87,6 @@
   --hb-out: 120ms;
   --hb-press: 90ms;
 
-  /* Overlays: the theme's black at the kit's strengths. */
   --hb-scrim: color-mix(in srgb, var(--color-black) 20%, transparent);
   --hb-shadow-dialog:
     0 24px 64px color-mix(in srgb, var(--color-black) 16%, transparent),
@@ -120,7 +101,6 @@
   font-family: var(--font-ui-family);
 }
 
-/* Dark: the same roles, re-valued (HoloBot's dark is its default). */
 .dark .hb,
 .dark.hb {
   --hb-card: color-mix(in srgb, var(--foreground) 6%, var(--background));
@@ -133,8 +113,6 @@
   --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 35%, transparent);
 }
 
-/* Tones: one mapping for every `data-tone` (dots, a hand-off's state): its text, and a dot's
-   color (amber waiting stays the warning color itself). */
 .hb [data-tone="muted"] {
   --hb-tone-text: var(--muted-foreground);
 }
@@ -209,7 +187,6 @@
   display: none;
 }
 :root {
-  /* The mascots' two inks: warm paper and near-black. */
   --hb-paper: #f6f3ee;
   --hb-ink: #17151d;
   --mates-accent: #2b2a30;
@@ -261,13 +238,11 @@
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
 }
-/* The eye's two poses come from Mascot.tsx (`--hb-mate-eye-ahead`, `--hb-mate-eye-aside`). */
 .hb-mate--alive[data-mood="idle"] .hb-mate__eye {
   animation-name: hb-mate-blink, hb-mate-turn;
   animation-duration: 4.2s, 6s;
   animation-timing-function: linear, ease-in-out;
 }
-/* Its looks come from Mascot.tsx (`--hb-mate-eye-look-1` to `-3`), laid on the head. */
 .hb-mate--alive[data-mood="working"] .hb-mate__eye {
   animation-name: hb-mate-work;
   animation-duration: 7.2s;
@@ -322,8 +297,6 @@
     transform: translateY(-5%) scale(0.98, 1.02);
   }
 }
-/* Reads around: ahead, then a dot down and to the left, a shorter bow lower down, a straight
-   line to the left, and back ahead. */
 @keyframes hb-mate-work {
   0%,
   6%,
@@ -397,7 +370,6 @@
   }
 }
 
-/* The count badge and status dots, in their `data-tone`. */
 .hb-dot {
   display: inline-block;
   flex-shrink: 0;
@@ -411,7 +383,6 @@
   height: var(--hb-dot-sm);
 }
 
-/* A titled part of a form. */
 .hb-field {
   display: flex;
   flex-direction: column;
@@ -424,7 +395,6 @@
   gap: 1px;
 }
 
-/* Panes: a column filling its height, a hairline on the side it borders. */
 .hb-pane {
   position: relative;
   z-index: var(--hb-z-raised);
@@ -446,7 +416,6 @@
   border-left: var(--hb-hairline) solid var(--hb-border);
 }
 
-/* A pane's top strip: three slots, the middle one centered on the strip. */
 .hb-strip {
   position: relative;
   z-index: var(--hb-z-strip);
@@ -519,7 +488,6 @@
   text-align: left;
   cursor: pointer;
 }
-/* ui/menu marks the item under the pointer or the arrow keys. */
 .hb-menu__item[data-highlighted] {
   outline: none;
   background: var(--hb-card-hover);

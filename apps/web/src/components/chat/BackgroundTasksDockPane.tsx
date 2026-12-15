@@ -1,12 +1,3 @@
-// FILE: BackgroundTasksDockPane.tsx
-// Purpose: Right-dock list of the thread's background tasks (opened from the
-//          Environment panel summary). Running rows lead with the command and when it
-//          started, with Stop on hover; finished rows show how each one ended. Two lines
-//          per task, truncated, with a static terminal glyph: no spinners, and the time
-//          labels refresh once a minute.
-// Layer: Chat right-dock UI
-// Exports: BackgroundTasksDockPane
-
 import type { ThreadId } from "@synara/contracts";
 
 import { IconButton } from "~/components/ui/icon-button";
@@ -132,7 +123,6 @@ function BackgroundTasksList({
 }) {
   const { t } = useTranslation();
 
-  // Newest first in both sections.
   const running = tasks.filter((task) => task.status === "running").toReversed();
   const finished = tasks.filter((task) => task.status !== "running").toReversed();
 

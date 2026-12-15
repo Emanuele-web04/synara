@@ -6,7 +6,6 @@ import { McpConnectorGlyph } from "./McpConnectorGlyph";
 export const MCP_CONNECTOR_CARD_CLASS_NAME =
   "min-w-0 rounded-xl border border-border bg-[var(--color-background-elevated-primary)] p-4 text-ui";
 
-/** Shared identity for saved connectors and chat proposals. */
 export function McpConnectorCardHeader(props: {
   connector: McpConnector;
   subtitle?: string | undefined;

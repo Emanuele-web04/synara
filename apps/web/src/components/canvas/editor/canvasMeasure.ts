@@ -1,13 +1,5 @@
-// FILE: canvasMeasure.ts
-// Purpose: Rectangle maths and DOM measurement for the canvas editor: screen and world boxes,
-//          the ⌥ distance lines, and how a layer's position is read from its element.
-// Layer: Canvas editor geometry
-// Exports: rect helpers, camera conversions, elementBox, isFreePositioned, positionedOffset,
-//          measureDistances, sizeBadgeText, drawnRect, framesWithBlockedLabels
-
 import type { DesignViewport } from "@synara/contracts";
 
-/** A box in screen pixels (viewport-local) or in world (design) pixels. */
 export type MeasureRect = { x: number; y: number; width: number; height: number };
 export type ScreenRect = MeasureRect;
 export type WorldRect = MeasureRect;
@@ -29,7 +21,6 @@ export const rectFromPoints = (x1: number, y1: number, x2: number, y2: number): 
   height: Math.abs(y2 - y1),
 });
 
-/** How a layer sizes along an axis, as the size badge names it (fixed sizes go unnamed). */
 export type CanvasSizingName = "fixed" | "fit" | "fill" | "relative";
 
 /**
@@ -67,13 +58,8 @@ export function framesWithBlockedLabels(
   return blocked;
 }
 
-/** A click with a draw tool makes a box this size, centred on the click. */
 export const CANVAS_CLICK_DRAW_SIZE = 100;
 
-/**
- * The box a draw tool drags out from `start` to `point`: Shift keeps it square, Alt draws it from
- * the centre outward (both combine).
- */
 export function drawnRect(
   start: { x: number; y: number },
   point: { x: number; y: number },
@@ -121,7 +107,6 @@ export function elementBox(element: Element, origin: Pick<DOMRect, "left" | "top
   } satisfies ScreenRect;
 }
 
-/** Layers placed by `left`/`top` (absolute, or fixed inside the frame) move freely. */
 export const isFreePositioned = (element: Element) => {
   const position = getComputedStyle(element).position;
   return position === "absolute" || position === "fixed";
@@ -196,10 +181,8 @@ export function positionedOffset(element: Element): Point {
   };
 }
 
-/** One axis-aligned distance line in screen space, with its length in design pixels. */
 export type MeasureLine = {
   axis: "x" | "y";
-  /** Horizontal lines run from x1 to x2 at y; vertical lines from y1 to y2 at x. */
   x: number;
   y: number;
   from: number;

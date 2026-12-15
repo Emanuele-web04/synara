@@ -1,8 +1,3 @@
-// FILE: composerSend.ts
-// Purpose: Shared composer send helpers for attachment intake, prompt formatting, and upload payloads.
-// Layer: Web composer utility
-// Depends on: provider/model contracts plus composer draft attachment shapes.
-
 import {
   type ChatFileAttachment,
   type ChatImageAttachment,
@@ -140,7 +135,6 @@ export async function prepareComposerImageAttachmentsFromFiles(input: {
   return { images, error };
 }
 
-// Converts non-image File objects into in-memory file attachment drafts.
 export function buildComposerFileAttachmentsFromFiles(input: {
   files: readonly File[];
   existingAttachmentCount: number;
@@ -372,7 +366,6 @@ export async function stageUploadComposerAttachments(input: {
     throw error;
   }
 
-  // Optional thumbnails share the managed quota. Reserve every original first.
   const thumbnails = createAttachmentThumbnailUploader({
     threadId: input.threadId,
     requestResource,

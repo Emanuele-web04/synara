@@ -1,9 +1,3 @@
-// FILE: BrowserPanel.logic.ts
-// Purpose: Holds address-bar rules plus renderer lifecycle guards for the in-app browser panel.
-// Layer: Component logic helper
-// Exports: address helpers, panel hide scheduling, and one-shot renderer-loss recovery
-// Depends on: shared browser URL rules, browser tab metadata, and thread-local browser history
-
 import {
   BROWSER_BLANK_URL,
   BROWSER_SEARCH_URL_PREFIX,
@@ -482,7 +476,6 @@ export function browserAddressDisplayValue(
   return nextUrl === BROWSER_BLANK_URL ? "" : nextUrl;
 }
 
-// Component-facing alias for the shared desktop/web browser URL normalizer.
 export const normalizeBrowserAddressInput = normalizeBrowserUrlInput;
 
 // A raw file:// URL must never reach Electron's renderer-owned <webview>. Main translates it
@@ -523,7 +516,6 @@ function pushSuggestion(
   suggestions.push(suggestion);
 }
 
-// Builds browser-like suggestions from the typed query, open tabs, and recent history.
 export function buildBrowserAddressSuggestions(
   input: BuildBrowserAddressSuggestionsInput,
 ): BrowserAddressSuggestion[] {

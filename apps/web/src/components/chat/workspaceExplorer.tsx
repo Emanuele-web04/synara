@@ -1,10 +1,3 @@
-// FILE: workspaceExplorer.tsx
-// Purpose: Shared workspace file-tree explorer + file-search building blocks used
-//          by both the full editor view and the right-dock explorer pane.
-// Layer: Chat workspace-browsing UI primitives
-// Exports: WorkspaceFilesSidebar, WorkspaceSearchSidebar, WorkspaceExplorerSidebar,
-//          useExplorerEntryPrefetch, setFileReferenceDragData, ExplorerActivityBarButton.
-
 import type { ProjectEntry, ProjectFileSystemEntry } from "@synara/contracts";
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -328,8 +321,6 @@ function useResultEntryContextMenu(
   };
 }
 
-// Scrollable file-tree body, shared by the standalone files sidebar and the
-// combined explorer sidebar (which shows it whenever the search box is empty).
 function WorkspaceFilesTreeBody(props: {
   workspaceRoot: string | null;
   selectedFilePath: string | null;
@@ -487,8 +478,6 @@ function useWorkspaceFileSearch(
   };
 }
 
-// Search-box header: a fixed, full-width input that selects the top match on
-// Enter and clears (returning to the tree, in the combined sidebar) on Escape.
 function WorkspaceSearchInputHeader(props: {
   query: string;
   search: WorkspaceFileSearchState;

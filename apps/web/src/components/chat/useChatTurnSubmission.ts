@@ -507,7 +507,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         composerFileCommentsForSend.length === 0 &&
         sendableComposerTerminalContexts.length === 0 &&
         sendableComposerPastedTexts.length === 0 &&
-        // Provider mentions are structured turn metadata, and automation definitions persist text only.
         selectedComposerMentionsForSend.length === 0;
       const hasPromptOnlySendableContent = hasNoStructuredComposerContext;
       const handledSlashCommand = await lateSendHandlers.handleStandaloneSlashCommand(
@@ -821,10 +820,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         skills: [...selectedComposerSkillsForSend],
         mentions: [...selectedComposerMentionsForSend],
       };
-      // Trailing blocks are appended innermost-to-outermost: assistant selections,
-      // terminal contexts, file comments, pasted text, pull request contexts, then
-      // browser annotations (outermost). The display extractors unwrap them in the
-      // reverse order.
       const messageTextForSend = appendBrowserAnnotationsToPrompt(
         appendPullRequestContextsToPrompt(
           appendPastedTextsToPrompt(
@@ -1005,8 +1000,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         queuedChatTurn,
         content,
       });
-      // A message the user sends by hand (or steers from the queue) resumes a queue
-      // paused by Stop; it goes first and the queue follows once its turn ends.
       if (sent) resumeQueueAfterSend?.();
       return sent;
     },

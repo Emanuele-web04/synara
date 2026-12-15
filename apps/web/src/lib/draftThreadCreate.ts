@@ -1,10 +1,3 @@
-// FILE: draftThreadCreate.ts
-// Purpose: Creates a standalone draft thread seeded with a prompt and model choice, and
-//          optionally sends it right away. Tasks delegates a to-do through it; Kanban's
-//          new-task dialog builds on createDraftThread.
-// Layer: Web orchestration helper
-// Exports: createDraftThread, createAndDispatchDraftThread, DraftThreadInput
-
 import type {
   AssistantDeliveryMode,
   ModelSelection,

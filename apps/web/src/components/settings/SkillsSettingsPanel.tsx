@@ -1,9 +1,3 @@
-// FILE: SkillsSettingsPanel.tsx
-// Purpose: Settings → Skills panel. Lists every skill from the unified cross-provider
-// catalog (~/.synara/skills plus each provider's skills folder), shows which provider
-// a skill comes from, and lets the user enable/disable each one. Disabled skills are
-// hidden from the composer skill picker on every provider.
-
 import type { ProviderKind, ServerSettings } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -98,7 +92,6 @@ export function SkillsSettingsPanel() {
       .server.updateSettings({ skills: { disabled } })
       .then((nextSettings) => {
         queryClient.setQueryData(serverQueryKeys.settings(), nextSettings);
-        // Composer skill pickers are served filtered by these toggles.
         void queryClient.invalidateQueries({ queryKey: providerDiscoveryQueryKeys.all });
       })
       .catch(() => {

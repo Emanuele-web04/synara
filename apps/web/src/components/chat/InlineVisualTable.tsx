@@ -1,10 +1,3 @@
-// FILE: InlineVisualTable.tsx
-// Purpose: The table block of a native inline visual: hairline rows, tabular numbers,
-//          click-to-sort headers, an emphasized row, status pills, long tables folded to ten
-//          rows, and rows stacked as labeled cards when a wide table meets a narrow visual.
-// Layer: Chat transcript row content
-// Exports: InlineVisualTable
-
 import type { InlineVisualBlock, InlineVisualTone } from "@synara/contracts";
 
 import { ArrowDownIcon, ArrowUpIcon } from "~/lib/icons";
@@ -26,10 +19,8 @@ type TableColumn = TableBlock["columns"][number];
 type ColumnFormat = TableColumn["format"];
 
 const FOLDED_ROWS = 10;
-/** About how many characters of small text fit across a phone-width visual. */
 const NARROW_ROW_CHARACTERS = 40;
 
-/** The sum of each column's longest text: how wide the table's widest row reads. */
 function widestRowLength(block: TableBlock): number {
   return block.columns.reduce(
     (sum, column, index) =>
@@ -53,7 +44,6 @@ export function InlineVisualTable({
   const rows = sortTableRows(block.rows, sort, formatLocale);
   const foldable = rows.length > FOLDED_ROWS + 2;
   const shown = foldable && !expanded ? rows.slice(0, FOLDED_ROWS) : rows;
-  // Numeric columns right-align: declared, or every non-empty cell is a number.
   const numeric = block.columns.map(
     (column, index) =>
       column.format === "number" ||
@@ -209,7 +199,6 @@ function TableCellContent({
   return formatCell(cell, column.format, formatLocale);
 }
 
-/** Status tints as the app's own status pills draw them (Tasks, accounts). */
 const STATUS_PILL_CLASS_NAME: Record<InlineVisualTone, string> = {
   neutral: "bg-muted text-muted-foreground",
   accent: "bg-info/12 text-info",
@@ -218,7 +207,6 @@ const STATUS_PILL_CLASS_NAME: Record<InlineVisualTone, string> = {
   danger: "bg-destructive/12 text-destructive",
 };
 
-/** A status cell: the app's status pill, tinted by its tone. */
 function StatusPill({
   text,
   tone,

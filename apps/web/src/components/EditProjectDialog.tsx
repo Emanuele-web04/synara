@@ -1,9 +1,3 @@
-// FILE: EditProjectDialog.tsx
-// Purpose: Edit a project's local name, its look (emoji, or icon and color), and the extra
-//          source folders of an ordinary project in one place.
-// Layer: UI component
-// Exports: EditProjectDialog, EditProjectValue
-
 import { useEffect, useId, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -47,7 +41,6 @@ export interface EditProjectDialogProps {
    */
   editFolders?: boolean;
   onOpenChange: (open: boolean) => void;
-  /** A rejected save keeps the dialog open and shows the error. */
   onSave: (value: EditProjectValue) => void | Promise<void>;
 }
 
@@ -99,7 +92,6 @@ function EditProjectForm({
   const [isPickingFolder, setIsPickingFolder] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  // The primary folder stays fixed here (Change project path moves it); extra ones come and go.
   const { additionalFolders, addFolder, removeFolder } = useAdditionalProjectFolders({
     primary: cwd,
     initial: initialValue.additionalFolders ?? [],
@@ -109,7 +101,6 @@ function EditProjectForm({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    // Deferred a frame: the dialog moves focus itself on open. Matches RenameDialog.
     const frame = window.requestAnimationFrame(() => {
       const nameInput = document.getElementById(nameInputId);
       if (nameInput instanceof HTMLInputElement) {
@@ -173,8 +164,6 @@ function EditProjectForm({
               void save();
             }}
           >
-            {/* Same field as Add project's folder path: the glyph sits in a leading cell,
-                here as the button that opens the picker. */}
             <InputGroup className={PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME}>
               {/* Rounded and clipped like the field: the button's hover / open fill would otherwise
                 square off past the field's corners. */}

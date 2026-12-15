@@ -1,8 +1,6 @@
-// FILE: ComputerControlDeniedCard.tsx
-// Purpose: Transcript card shown when an agent's desktop tool call was rejected because
-//          the chat has computer control switched off. Replaces the buried tool error
-//          with a one-click way to switch control on and retry.
-// Layer: Chat transcript UI
+// Transcript card shown when an agent's desktop tool call was rejected because
+// the chat has computer control switched off. Replaces the buried tool error
+// with a one-click way to switch control on and retry.
 
 import { ComputerActionCard } from "./ComputerActionCard";
 import { useTranslation } from "~/i18n";

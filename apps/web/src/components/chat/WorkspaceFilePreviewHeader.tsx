@@ -1,17 +1,14 @@
-// FILE: WorkspaceFilePreviewHeader.tsx
-// Purpose: Editor-style header for the shared workspace file preview — a path
-//          breadcrumb (project › …dirs › file) on the left, and an overflow
-//          menu + "Open in editor" split button on the right. Shared by the
-//          right-dock file/explorer panes and the editor center pane so every
-//          surface reads identically. Under width pressure the breadcrumb
-//          collapses whole middle directories behind a single "…" crumb
-//          (never letter-shards like "S… › O…"), keeping the nearest parent
-//          folders and the filename readable; only once every directory is
-//          hidden does the filename itself truncate. The header is a
-//          `header-actions` inline-size query container so the "Open" control
-//          sheds its text label for an icon as the pane narrows.
-// Layer: Chat/editor file-preview UI
-// Exports: WorkspaceFilePreviewHeader
+// Editor-style header for the shared workspace file preview — a path
+// breadcrumb (project › …dirs › file) on the left, and an overflow
+// menu + "Open in editor" split button on the right. Shared by the
+// right-dock file/explorer panes and the editor center pane so every
+// surface reads identically. Under width pressure the breadcrumb
+// collapses whole middle directories behind a single "…" crumb
+// (never letter-shards like "S… › O…"), keeping the nearest parent
+// folders and the filename readable; only once every directory is
+// hidden does the filename itself truncate. The header is a
+// `header-actions` inline-size query container so the "Open" control
+// sheds its text label for an icon as the pane narrows.
 
 import { isWorkspaceRelativePathSafe, joinWorkspaceRelativePath } from "@synara/shared/path";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
@@ -43,7 +40,6 @@ import { useTranslation } from "~/i18n";
 interface WorkspaceFilePreviewHeaderProps {
   workspaceRoot: string | null;
   filePath: string;
-  /** Markdown files get an inline Source/Preview segmented switcher. */
   isMarkdown: boolean;
   /** Optional generalized preview kind; overrides `isMarkdown` when provided. */
   previewKind?: "markdown" | "html" | null;
@@ -62,7 +58,6 @@ interface WorkspaceFilePreviewHeaderProps {
   /** Shown when the preview only holds a partial read of a large file. */
   truncated?: boolean;
   onEditFile?: (() => void) | undefined;
-  /** Marks the currently open source buffer as different from its saved version. */
   dirty?: boolean;
   saveState?: string | undefined;
   saving?: boolean;

@@ -108,7 +108,6 @@ export function serverConfigQueryOptions() {
   return queryOptions({
     queryKey: serverQueryKeys.config(),
     queryFn: async ({ client, queryKey }) => {
-      // An invalidation or refetch means the caller believes the config changed.
       if (client.getQueryData(queryKey) !== undefined) {
         return withWorkspaceKeybindings(await ensureNativeApi().server.getConfig());
       }
@@ -146,7 +145,6 @@ export function computerStatusQueryOptions() {
   });
 }
 
-/** Share one setup request across the settings panel and transcript cards. */
 let computerProvisionInFlight: Promise<ComputerProvisionResult> | undefined;
 export function provisionComputer(): Promise<ComputerProvisionResult> {
   if (computerProvisionInFlight) return computerProvisionInFlight;
@@ -284,8 +282,6 @@ export async function reconcileServerProviderStatuses(
   const hydratedConfig = await loadConfig();
   const latestSnapshot = latestProviderStatusSnapshotByQueryClient.get(queryClient) ?? snapshot;
   queryClient.setQueryData<ServerConfig>(serverQueryKeys.config(), (current) => {
-    // Hydration and another cache writer may both know about a newer probe.
-    // Keep stream membership, but choose the freshest status for each instance.
     const reconciledProviders = mergeProviderStatusSnapshots(
       current?.providers,
       mergeProviderStatusSnapshots(hydratedConfig.providers, latestSnapshot.providers),
@@ -566,8 +562,6 @@ export async function invalidateProviderUsageQueries(queryClient: QueryClient): 
   ]);
 }
 
-// Local profile + shareable-card core statistics. The client passes its own fixed
-// UTC offset; all metrics are computed from Synara's local DB projections.
 export function serverProfileStatsQueryOptions(input: { enabled?: boolean } = {}) {
   const utcOffsetMinutes = -new Date().getTimezoneOffset();
   return queryOptions({
@@ -622,7 +616,6 @@ export function serverRecapQueryOptions(
       if (generatedAtMs >= windowEndMs) return Number.POSITIVE_INFINITY;
       return live ? 60_000 : 0;
     },
-    // Opening the Inbox always shows today's latest numbers.
     refetchOnMount: live ? "always" : true,
     // Recover from exhausted transport capacity while the Inbox is still open.
     refetchInterval: (query) =>

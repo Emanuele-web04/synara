@@ -220,13 +220,11 @@ export function WorkspaceFileEditorDiscardDialog(props: WorkspaceFileEditorDisca
 
 interface WorkspaceFileEditorNoticeBarProps {
   message: string;
-  /** Trailing controls (Reload/Overwrite, Dismiss). */
   actions?: ReactNode;
   /** `alert` for save failures the user must resolve; `status` for advisory notices. */
   role?: "alert" | "status";
 }
 
-/** The editor's full-width notice strip under the header: one line, an icon, trailing actions. */
 export function WorkspaceFileEditorNoticeBar(props: WorkspaceFileEditorNoticeBarProps) {
   return (
     <div

@@ -1,15 +1,3 @@
-// FILE: matesState.logic.ts
-// Purpose: Pure SynMate client state: applies `mates.*` stream events to a snapshot and derives
-//          what the page shows (sidebar order, attention counts, a mate's tasks and delegations).
-// Layer: Web domain logic (no React, no I/O)
-// Exports: MatesData, EMPTY_MATES_DATA, applyMateStreamEvent, reactionKey, orderedMates, mateNeedsYou,
-//          matesNeedsYouCount, matesHasStoppableWork, matesRunningCount, sidebarRowLine,
-//          SidebarRowLine, sidebarRowMark, tasksForMate,
-//          delegationById, mateById, selectedMate, matesPageThreadIds, isMatesPagePath,
-//          matesPageThreadIdsAt, mateByThreadId,
-//          ruleMateForThread,
-//          offersMateRule, altoGrantRetry
-
 import type {
   Mate,
   MateDelegation,
@@ -36,7 +24,6 @@ export interface MatesData {
   readonly settings: MateSettings;
   readonly delegations: readonly MateDelegation[];
   readonly tasks: readonly MatesTask[];
-  /** The user's emoji per message, by `reactionKey`. */
   readonly reactions: Readonly<Record<string, readonly string[]>>;
   /**
    * The host keeps reactions and read marks (`mates.react`, `mates.markRead`). A host that
@@ -54,7 +41,6 @@ export const EMPTY_MATES_DATA: MatesData = {
   messageState: false,
 };
 
-/** The key of a message's reactions in `MatesData.reactions`. */
 export function reactionKey(threadId: string, messageId: string): string {
   return `${threadId}:${messageId}`;
 }
@@ -136,7 +122,6 @@ export function applyMateStreamEvent(data: MatesData, event: MateStreamEvent): M
 
 const byName = (left: Mate, right: Mate) => left.name.localeCompare(right.name);
 
-/** SynMate first, then pinned mates, then the rest; each group by name. */
 export function orderedMates(mates: readonly Mate[]): {
   readonly main: Mate | null;
   readonly pinned: readonly Mate[];
@@ -149,12 +134,10 @@ export function orderedMates(mates: readonly Mate[]): {
   };
 }
 
-/** Waiting on the user: an approval, a question or a proposal to answer. */
 export function mateNeedsYou(mate: Pick<Mate, "status">): boolean {
   return mate.status === "waiting";
 }
 
-/** The rail badge: mates waiting on the user. */
 export function matesNeedsYouCount(data: MatesData): number {
   return data.mates.filter(mateNeedsYou).length;
 }
@@ -176,11 +159,6 @@ export function matesHasStoppableWork(data: MatesData): boolean {
   return matesRunningCount(data) > 0;
 }
 
-/**
- * How many mates Stop all would stop, for its "· 2 running": each mate counted once whether it
- * works or waits for the user, has a task queued or running, or was handed a hand-off that has
- * not ended.
- */
 export function matesRunningCount(data: MatesData): number {
   const running = new Set<string>();
   for (const mate of data.mates) {
@@ -220,7 +198,6 @@ export function sidebarRowMark(
   return unread ? "unread" : null;
 }
 
-/** A mate's tasks, newest first. */
 export function tasksForMate(data: MatesData, mateId: ProjectId): readonly HubWorkItem[] {
   return data.tasks
     .filter((entry) => entry.mateId === mateId)
@@ -237,7 +214,6 @@ export function delegationBrief(delegations: readonly MateDelegation[], id: stri
   return delegations.find((delegation) => delegation.id === id)?.brief ?? null;
 }
 
-/** The task that runs in `threadId` with the mate that owns it, if any. */
 export function taskEntryForThread(
   data: MatesData,
   threadId: string,
@@ -282,7 +258,6 @@ export function matesPageThreadIds(
   return ids;
 }
 
-/** Whether `pathname` is the Mates page. */
 export function isMatesPagePath(pathname: string): boolean {
   return pathname === "/mates" || pathname === "/mates/";
 }

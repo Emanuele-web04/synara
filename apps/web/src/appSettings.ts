@@ -1,8 +1,4 @@
 import { claimLegacyExecutionStorage } from "./lib/hosts/executionStorage";
-// FILE: appSettings.ts
-// Purpose: Normalizes persisted UI settings and maps them to server/provider options.
-// Layer: Web settings state
-// Exports: app setting schema, normalization helpers, provider option builders
 
 import { useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -198,7 +194,6 @@ function persistedKnownIdList<const Ids extends ReadonlyArray<string>>(ids: Ids)
 }
 
 const RailOrderableItemIdList = persistedKnownIdList(RAIL_ORDERABLE_ITEM_IDS);
-/** Where the Tasks entry opens: the to-do list or the Kanban board of chats. */
 export const TasksViewMode = Schema.Literals(["list", "kanban"]);
 export type TasksViewMode = typeof TasksViewMode.Type;
 export const DEFAULT_TASKS_VIEW_MODE: TasksViewMode = "list";
@@ -206,14 +201,12 @@ export const DEFAULT_TASKS_VIEW_MODE: TasksViewMode = "list";
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 export const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
-/** The inbox status filter. Merged is the closed list narrowed to merged pull requests. */
 export const GitHubInboxStateFilter = Schema.Literals(["open", "closed", "merged"]);
 export type GitHubInboxStateFilter = typeof GitHubInboxStateFilter.Type;
 
 /** GitHub inbox kind filter: both kinds, or only pull requests or only issues. */
 export const GitHubInboxKindFilter = Schema.Literals(["all", "pullRequest", "issue"]);
 export type GitHubInboxKindFilter = typeof GitHubInboxKindFilter.Type;
-/** GitHub inbox involvement filter, applied on the client over the loaded superset. */
 export const GitHubInboxInvolvementFilter = Schema.Literals([
   "everything",
   "involved",
@@ -222,13 +215,10 @@ export const GitHubInboxInvolvementFilter = Schema.Literals([
   "assigned",
 ]);
 export type GitHubInboxInvolvementFilter = typeof GitHubInboxInvolvementFilter.Type;
-/** Where a plain click on a GitHub pull request or issue link opens: the built-in review view,
- *  the in-app browser, or the system browser. */
 export const GitHubLinkOpenTarget = Schema.Literals(["app", "browser", "external"]);
 export type GitHubLinkOpenTarget = typeof GitHubLinkOpenTarget.Type;
 export const DEFAULT_GITHUB_LINK_OPEN_TARGET: GitHubLinkOpenTarget = "app";
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
-// Sound the chat message trail moves with (desktop on macOS).
 export const MessageTrailAudioSource = Schema.Literals(["off", "system", "microphone", "both"]);
 export type MessageTrailAudioSource = typeof MessageTrailAudioSource.Type;
 export const DEFAULT_FOLLOW_UP_BEHAVIOR: FollowUpBehavior = "queue";
@@ -378,7 +368,6 @@ const PersistedHiddenModels = Schema.Array(
   ),
 );
 
-/** App icons this renderer offers; every build starts on "default". */
 export type RendererDesktopAppIcon = Exclude<DesktopAppIcon, "beta">;
 
 /**
@@ -404,7 +393,6 @@ export const AppSettingsSchema = Schema.Struct({
   claudeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   claudeEnableArtifacts: Schema.Boolean.pipe(withDefaults(() => false)),
   claudeConfirmColdCacheResume: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Server-backed first-run marker; see ServerSettings.onboardingCompletedAt.
   onboardingCompletedAt: Schema.NullOr(Schema.String).pipe(withDefaults((): string | null => null)),
   claudeHomePath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   uiDensity: UiDensity.pipe(withDefaults(() => DEFAULT_UI_DENSITY)),
@@ -447,7 +435,6 @@ export const AppSettingsSchema = Schema.Struct({
   // open-thread tab strip.
   showOpenThreadTabs: Schema.Boolean.pipe(withDefaults(() => true)),
   showAsciiBackground: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Which empty-chat backdrop shows while `showAsciiBackground` is on.
   emptyChatBackdropStyle: EmptyChatBackdropStyle.pipe(
     withDefaults(() => "temple" as const satisfies EmptyChatBackdropStyle),
   ),
@@ -457,7 +444,6 @@ export const AppSettingsSchema = Schema.Struct({
   confirmThreadDelete: Schema.Boolean.pipe(withDefaults(() => true)),
   // Opt-in: archiving a task also releases its worktree when nothing else uses it.
   archiveDeletesOrphanedWorktree: Schema.Boolean.pipe(withDefaults(() => false)),
-  // Desktop quit dialog: remember interrupted chats and continue them on the next launch.
   resumeChatsAfterQuit: Schema.Boolean.pipe(withDefaults(() => true)),
   // Desktop quit dialog: ask before quitting while chats are running. Off means
   // never ask, and the question itself can turn this off.
@@ -484,11 +470,9 @@ export const AppSettingsSchema = Schema.Struct({
   githubInboxLabels: Schema.Array(Schema.String.check(Schema.isMaxLength(256))).pipe(
     withDefaults(() => []),
   ),
-  // The list sections the user has expanded; the first two start open, the rest collapsed.
   githubInboxExpandedSections: Schema.Array(
     Schema.Literals(["authored", "reviewRequested", "involved", "others"]),
   ).pipe(withDefaults(() => ["authored", "reviewRequested"] as const)),
-  // Server-backed: the inbox also reads each project's other GitHub remotes (fork upstreams).
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
   // Inbox chat recaps (Beta): the server writes a short recap when a chat finishes.
   inboxChatRecapsEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
@@ -508,8 +492,6 @@ export const AppSettingsSchema = Schema.Struct({
   // The view the Tasks entry opens, last picked in its List/Kanban switch.
   // Stable never reads it (Kanban is its only view).
   tasksViewMode: TasksViewMode.pipe(withDefaults(() => DEFAULT_TASKS_VIEW_MODE)),
-  // Rail shortcuts the user added from the rail's "…" menu, in rail order:
-  // "space:<id>" (the Void key for unfiled) or "project:<id>" (see appRail.logic).
   railShortcuts: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).pipe(
     withDefaults(() => []),
   ),
@@ -521,8 +503,6 @@ export const AppSettingsSchema = Schema.Struct({
   // (and the surfaces derived from it: Kanban, Activity, project picker). Runs stay
   // listed on the automation's page and findable via search either way.
   showAutomationRunThreads: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Nest threads an agent created from another thread (synara_create_thread) under that
-  // creator thread in the project sidebar tree.
   nestAgentCreatedThreads: Schema.Boolean.pipe(withDefaults(() => false)),
   // Local-only UI preferences: which optional sections of the chat Environment panel are
   // shown. The git block (Changes/Worktree/branch/Commit and Push) is always visible; these
@@ -557,8 +537,6 @@ export const AppSettingsSchema = Schema.Struct({
   showEnvironmentSubagents: Schema.Boolean.pipe(withDefaults(() => true)),
   showEnvironmentInstructions: Schema.Boolean.pipe(withDefaults(() => false)),
   showEnvironmentNotepad: Schema.Boolean.pipe(withDefaults(() => false)),
-  // Project actions (scripts) section in the Environment panel. The chat top bar runs the
-  // selected project's actions; this section is where the first one gets created and edited.
   showEnvironmentActions: Schema.Boolean.pipe(withDefaults(() => true)),
   // Chat top bar: which action controls sit before the divider. Hiding one keeps its
   // command reachable elsewhere (keybinding, Environment panel, sidebar thread menu).
@@ -567,8 +545,6 @@ export const AppSettingsSchema = Schema.Struct({
   followUpBehavior: FollowUpBehavior.pipe(withDefaults(() => DEFAULT_FOLLOW_UP_BEHAVIOR)),
   voiceEnterBehavior: VoiceEnterBehavior.pipe(withDefaults(() => DEFAULT_VOICE_ENTER_BEHAVIOR)),
   enableAssistantStreaming: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Fold each finished turn's tool calls and intermediate messages behind one
-  // "Worked for…" line. Off keeps every step of finished turns visible.
   collapseFinishedTurns: Schema.Boolean.pipe(withDefaults(() => true)),
   // Started threads: show reasoning effort as a stepped slider card in the composer's
   // model menu instead of radio rows. New chats keep the split model/effort pickers.
@@ -603,7 +579,6 @@ export const AppSettingsSchema = Schema.Struct({
   // Electron `frame` is fixed at window creation, so the desktop main process also
   // persists this value and a relaunch is required for the live window to match.
   useCustomTitleBar: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Electron's rounded corners on that frameless window. Also fixed at window creation.
   useRoundedWindowCorners: Schema.Boolean.pipe(withDefaults(() => true)),
   enableTaskCompletionToasts: Schema.Boolean.pipe(withDefaults(() => true)),
   enableSystemTaskCompletionNotifications: Schema.Boolean.pipe(withDefaults(() => true)),
@@ -650,7 +625,6 @@ export const AppSettingsSchema = Schema.Struct({
   sidebarThreadSortOrder: SidebarThreadSortOrder.pipe(
     withDefaults(() => DEFAULT_SIDEBAR_THREAD_SORT_ORDER),
   ),
-  // With "updated_at" order, float working and unread chats above the rest.
   sidebarThreadAttentionFirst: Schema.Boolean.pipe(withDefaults(() => true)),
   timestampFormat: TimestampFormat.pipe(withDefaults(() => DEFAULT_TIMESTAMP_FORMAT)),
   customCodexModels: Schema.Array(Schema.String).pipe(withDefaults(() => [])),
@@ -671,8 +645,6 @@ export const AppSettingsSchema = Schema.Struct({
     withDefaults(() => "repository" as const),
   ),
   sourceControlCustomInstructions: SourceControlCustomInstructions.pipe(withDefaults(() => "")),
-  // Server-backed: end the description of a pull request Synara creates with a
-  // "Created with Synara" link.
   gitAttributionEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
   uiFontFamily: Schema.String.check(Schema.isMaxLength(256)).pipe(withDefaults(() => "")),
   defaultProvider: PersistedProviderKind.pipe(withDefaults(() => "codex" as const)),
@@ -686,7 +658,6 @@ export const AppSettingsSchema = Schema.Struct({
   // Server-backed provider shutdown policy. Unlike `hiddenProviders`, entries here
   // cannot run discovery, health checks, updates, or new turns until re-enabled.
   disabledProviders: PersistedProviderKindList.pipe(withDefaults(() => [])),
-  // Local-only UI preference: top-level provider order in Settings and the composer picker.
   providerOrder: PersistedProviderKindList.pipe(withDefaults(() => [...DEFAULT_PROVIDER_ORDER])),
   // Deprecated local-only preference kept for backward-compatible decoding.
   // Model-level hiding caused too many edge cases, so the app now normalizes it away.
@@ -1036,7 +1007,6 @@ export interface ProviderInstanceOption {
   readonly provider: ProviderKind;
   readonly driver: ProviderKind;
   readonly label: string;
-  /** User-picked `#rrggbb` marker shown on the account's initials badge. */
   readonly accentColor?: string;
   readonly enabled: boolean;
   readonly isDefault: boolean;
@@ -1253,7 +1223,6 @@ export function resolveNewChatDefault(settings: NewChatDefaultSettings): NewChat
   return resolved;
 }
 
-/** A new-chat default pinned to `provider` on its default account, for explicit provider picks. */
 export function newChatDefaultForProvider(provider: ProviderKind): NewChatDefault {
   return internNewChatDefault(provider, null);
 }
@@ -1368,7 +1337,6 @@ export function getManageableProviderInstances(
 
 export interface ProviderInstancePatch {
   readonly displayName?: string | undefined;
-  /** `null` clears the accent. */
   readonly accentColor?: string | null | undefined;
   readonly enabled?: boolean | undefined;
   readonly environment?: ProviderInstanceEnvironment | undefined;
@@ -1719,7 +1687,6 @@ export function didProviderEnablementChange(
   );
 }
 
-/** Server settings that change which native commands a provider reports. */
 export function didProviderCommandDiscoverySettingsChange(
   previous: Pick<ServerSettingsView, "providers"> | undefined,
   next: Pick<ServerSettingsView, "providers">,
@@ -2789,10 +2756,6 @@ export function mergeProviderStartOptions(
   };
 }
 
-/**
- * Single source of truth for mapping the streaming preference onto the orchestration
- * delivery mode used when dispatching turns (composer, chat, Kanban, and Tasks share this).
- */
 export function resolveAssistantDeliveryMode(
   settings: Pick<AppSettings, "enableAssistantStreaming">,
 ): AssistantDeliveryMode {
@@ -2960,7 +2923,6 @@ export function useAppSettings() {
     const migrationCompleted = hasCompletedServerSettingsMigration();
     const pending = normalizingSettings.get(localSettings);
     if (pending && pending.migrated === migrationCompleted) {
-      // Any subscriber can receive the server settings first.
       pendingServerSettingsMigrationPatchRef.current = pending.patch;
       return;
     }
@@ -3026,7 +2988,6 @@ export function useAppSettings() {
         queryClient.setQueryData(serverQueryKeys.settings(), nextSettings);
         globalThis.localStorage?.setItem(SERVER_SETTINGS_MIGRATION_STORAGE_KEY, "1");
         pendingServerSettingsMigrationPatchRef.current = null;
-        // The server now owns the migrated secrets; drop the local plaintext.
         setSettings((previous) => normalizeStoredAppSettings(previous));
       })
       .catch(() => {

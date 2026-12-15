@@ -1,14 +1,3 @@
-// FILE: remarkComposerChips.ts
-// Purpose: Remark plugin that rewrites composer inline tokens (skills, @-mentions,
-//          agent mentions, bare link chips, and terminal selections) inside markdown
-//          text nodes into custom elements, so user-message markdown renders the exact
-//          same chips as the composer echo. Running inside remark (after parsing) means
-//          tokens typed inside inline code or fenced blocks stay literal for free.
-// Layer: Web chat presentation logic
-// Exports: COMPOSER_CHIP_TAG_NAME, COMPOSER_CHIP_SEGMENT_ATTRIBUTE,
-//          terminal chip constants, ComposerChipSegment,
-//          createComposerChipsRemarkPlugin, parseComposerChipSegment
-
 import type { ProviderMentionReference } from "@synara/contracts";
 import {
   splitPromptIntoDisplaySegments,
@@ -71,7 +60,6 @@ function chipSegmentToNode(segment: ComposerChipSegment): MdastNode {
     type: "composerChip",
     data: {
       hName: COMPOSER_CHIP_TAG_NAME,
-      // hast property `dataSegment` reaches the React component as `data-segment`.
       hProperties: { dataSegment: JSON.stringify(segment) },
     },
     children: [],

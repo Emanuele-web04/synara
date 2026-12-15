@@ -1,11 +1,3 @@
-// FILE: useMateUnread.ts
-// Purpose: A mate's unread state for its sidebar row and tile, and the read marks its open chat
-//          sends: opening the chat marks it read (clearing "Mark as unread"), and so does a reply
-//          that arrives while the chat is open in a focused window (or once the window comes
-//          back). Only on a host that keeps read marks.
-// Layer: SynMate UI hooks
-// Exports: useMateUnread, useMarkMateReadWhileOpen
-
 import type { Mate } from "@synara/contracts";
 import { useEffect, useEffectEvent } from "react";
 
@@ -14,14 +6,12 @@ import { hasMateReplySince, isMateUnread, latestMateReplyAt } from "~/mates/mate
 import { markMateReadSoon } from "~/mates/matesActions";
 import { useMatesStore } from "~/mates/matesStore";
 
-/** Whether `mate` shows as unread. */
 export function useMateUnread(mate: Mate): boolean {
   const messageState = useMatesStore((store) => store.data.messageState);
   const lastReplyAt = useStore((state) => latestMateReplyAt(state, mate));
   return messageState && isMateUnread(mate, lastReplyAt);
 }
 
-/** The user can see the window: it is shown and has focus. */
 function windowAttended(): boolean {
   return document.visibilityState === "visible" && document.hasFocus();
 }

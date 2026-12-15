@@ -179,7 +179,6 @@ export {
   type ScheduleKind,
 };
 
-/** Starter prompts surfaced behind the composer's "Use template" button. */
 export const AUTOMATION_TEMPLATES: readonly {
   readonly label: string;
   readonly name: string;
@@ -245,7 +244,6 @@ export function runStatusVariant(
   }
 }
 
-/** Status-colored dot/icon class for a single run, shared by the detail history and triage rows. */
 export function runStatusDotClassName(status: AutomationRun["status"]): string {
   switch (runStatusVariant(status)) {
     case "success":
@@ -802,11 +800,9 @@ export function useAutomations(onRunStarted?: (threadId: ThreadId) => void) {
   };
 }
 
-/** Subtle labeled pill used in the automation composer toolbar. */
 const CHIP_CLASS = "gap-1.5 rounded-lg px-2 font-normal text-muted-foreground";
 type CadenceOption = { readonly value: string; readonly label: string };
 
-/** Heartbeat run-count presets ("" = unlimited). */
 const MAX_ITERATION_PRESETS: readonly CadenceOption[] = [
   { value: "", label: "automation:maxIterations_unlimited" },
   { value: "10", label: "automation:maxIterations_preset10" },
@@ -1218,8 +1214,6 @@ export function AutomationDialog({
 
         <div className="flex flex-wrap items-center gap-2 px-4 pb-4 pt-1">
           <div className="flex flex-1 flex-wrap items-center gap-0.5">
-            {/* Heartbeat runs inherit the target thread's environment; every other mode
-                opens its own thread and therefore picks one. */}
             {automationRequiresTargetThread(form.mode) ? null : (
               <Menu>
                 <MenuTrigger render={<Button variant="ghost" size="sm" className={CHIP_CLASS} />}>
@@ -1455,8 +1449,6 @@ export function AutomationDialog({
                     </MenuRadioItem>
                   </MenuRadioGroup>
                 </MenuGroup>
-                {/* Only heartbeat continues a thread the user picks; a dedicated automation
-                    creates and keeps its own. */}
                 {automationRequiresTargetThread(form.mode) ? (
                   <>
                     <MenuSeparator />

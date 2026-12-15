@@ -1,7 +1,3 @@
-// FILE: modelFavorites.ts
-// Purpose: Shared storage keys + readers for per-provider favorite model slugs.
-// Layer: Web local-storage helpers used by the model picker and model cycle shortcuts.
-
 import type { ProviderInstanceId, ProviderKind } from "@synara/contracts";
 import { Schema } from "effect";
 
@@ -97,7 +93,6 @@ export function favoriteModelSlugsForInstance(
   );
 }
 
-// Read favorite slugs for cycle order. Failures (SSR, parse errors) return [].
 export function readFavoriteModelSlugs(
   provider: ProviderKind,
   instanceId: ProviderInstanceId = provider,

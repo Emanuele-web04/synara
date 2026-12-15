@@ -1,9 +1,6 @@
-// FILE: PullRequestsUnavailableState.tsx
-// Purpose: Actionable empty state for the pull requests surface when the GitHub CLI is missing,
-//          unauthenticated, rate-limited, or a request otherwise failed — each case gets a short
-//          explanation and a copyable terminal command or reset time instead of a dead end.
-// Layer: Pull request presentation
-// Exports: PullRequestsUnavailableState, isPullRequestsUnavailableError
+// Actionable empty state for the pull requests surface when the GitHub CLI is missing,
+// unauthenticated, rate-limited, or a request otherwise failed — each case gets a short
+// explanation and a copyable terminal command or reset time instead of a dead end.
 
 import { useEffect, useRef, useState } from "react";
 
@@ -46,7 +43,6 @@ function githubCliInstallCommand(platform: string): string | null {
   return null;
 }
 
-/** A single copyable terminal command — the `brew install gh` / `gh auth login` affordances. */
 function CommandLine({ command }: { command: string }) {
   const { t } = useTranslation();
 

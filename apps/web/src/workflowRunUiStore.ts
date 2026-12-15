@@ -1,12 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: workflowRunUiStore.ts
-// Purpose: Persist per-thread workflow-run UI flags (Claude dynamic workflows):
-// which settled workflow task ids the user paused (vs. a plain stop) and which
-// the user dismissed. Neither is derivable from persisted activities — pause is
-// encoded as an ordinary stop, dismissal has no domain event — so this store is
-// the source of truth across reloads.
-// Layer: UI state store
-// Exports: useWorkflowRunUiStore, useWorkflowRunUiThreadState, default-state helper
 
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";
@@ -23,7 +15,6 @@ interface WorkflowRunUiStoreState {
   markPaused: (threadId: ThreadId, workflowTaskId: string) => void;
   unmarkPaused: (threadId: ThreadId, workflowTaskId: string) => void;
   markDismissed: (threadId: ThreadId, workflowTaskId: string) => void;
-  // Drops all tracked flags for a thread (e.g. once the thread itself is deleted).
   clearThread: (threadId: ThreadId) => void;
 }
 

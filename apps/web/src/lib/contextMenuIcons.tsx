@@ -1,9 +1,6 @@
-// FILE: contextMenuIcons.tsx
-// Purpose: Icons for imperative context menus, matching the glyphs the same actions use in React UI.
-// Layer: web UI utility
-// Exports: THREAD_CONTEXT_MENU_ICONS
+// Icons for imperative context menus, matching the glyphs the same actions use in React UI.
 // Why: Native menus cannot render React components, so Central glyphs are passed by basename and
-//      other icon sets are rendered to SVG markup from the same components the app shows.
+// other icon sets are rendered to SVG markup from the same components the app shows.
 
 import { renderStaticMarkup } from "./renderStaticMarkup";
 import type { ReactElement } from "react";
@@ -50,11 +47,9 @@ export const THREAD_CONTEXT_MENU_ICONS = {
   pin: PIN_ICON_NAME,
   clearNotification: BELL_ICON_NAME,
   markUnread: EYE_OPEN_ICON_NAME,
-  // Same glyph as the chat header's Hand off button.
   get handoff(): string {
     return getHandoffIcon();
   },
-  // Fork shares the branch glyph (see GitForkIcon); its targets match the env-mode glyphs.
   get fork(): string {
     return getForkIcon();
   },
@@ -64,11 +59,9 @@ export const THREAD_CONTEXT_MENU_ICONS = {
   get forkWorktree(): string {
     return getForkWorktreeIcon();
   },
-  // Same glyph as the project rows' open folder.
   get group(): string {
     return getGroupIcon();
   },
-  // Same glyph as the composer's snooze notice.
   get snooze(): string {
     return getSnoozeIcon();
   },
@@ -76,11 +69,9 @@ export const THREAD_CONTEXT_MENU_ICONS = {
   get openInTerminal(): string {
     return getOpenInTerminalIcon();
   },
-  // Same glyph as the thread row's hover archive button.
   get archive(): string {
     return getArchiveIcon();
   },
-  // Same glyph as the delete rows in the sidebar project and space menus.
   get delete(): string {
     return getDeleteIcon();
   },

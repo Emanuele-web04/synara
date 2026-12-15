@@ -1,12 +1,3 @@
-// FILE: DelegatedThreads.tsx
-// Purpose: Shared pieces for threads an agent created with synara_create_threads: the
-//          provider logo with its live status badge, the stacked logos of a wave, one
-//          thread row, and the summary line. The transcript card, the Environment panel
-//          and the composer capsule all draw threads with these.
-// Layer: Chat UI
-// Exports: DelegatedThreadLogo, DelegatedThreadLogoStack, DelegatedThreadRow,
-//          useDelegatedThreadCountsLabel
-
 import type { ProviderKind } from "@synara/contracts";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -22,8 +13,6 @@ import { LiveStatusSpinner } from "../ui/spinner";
 
 type LogoSize = "row" | "stack" | "mini";
 
-/** md (10px, with a glyph) sits under a row's logo; sm (an 8px dot, like the sidebar's
- *  unread dot) sits under stacked logos and beside a label. */
 const STATUS_MARK_CLASS_NAME = { md: "size-2.5", sm: "size-2" } as const;
 
 /**

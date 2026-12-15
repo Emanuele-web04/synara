@@ -1,30 +1,24 @@
-// FILE: markdownTableLayout.ts
-// Purpose: Give each column of a rendered markdown table a layout kind so short values
-//          (numbers with units, IDs, short labels) keep their width while text columns wrap,
-//          and keep a number glued to its unit so "3.1–4.9 s" never splits across lines.
-// Layer: Chat markdown rendering (rehype plugin + pure helpers)
-// Exports: classifyTableCell, resolveTableColumnKinds, glueTableCellText, extractTableMarkdown,
-//          rehypeTableLayout
+// Give each column of a rendered markdown table a layout kind so short values
+// (numbers with units, IDs, short labels) keep their width while text columns wrap,
+// and keep a number glued to its unit so "3.1–4.9 s" never splits across lines.
 //
 // The browser's own table layout does the sizing; this only tells it which columns may wrap.
 // One pass over the cells per parse, no DOM measurement. Column kinds, read by index.css:
-//   numeric  every filled cell is a number or range, optionally with a unit: no wrap, end-aligned
-//   short    every filled cell is short (≤ 3 words, ≤ 24 characters): no wrap
-//   label    a short column in a table without a text column: wraps between words only
-//   text     anything longer: takes the remaining width and wraps
+// numeric  every filled cell is a number or range, optionally with a unit: no wrap, end-aligned
+// short    every filled cell is short (≤ 3 words, ≤ 24 characters): no wrap
+// label    a short column in a table without a text column: wraps between words only
+// text     anything longer: takes the remaining width and wraps
 
 export type TableCellKind = "empty" | "numeric" | "short" | "text";
 export type TableColumnKind = "numeric" | "short" | "label" | "text";
 
 const SHORT_CELL_MAX_CHARS = 24;
 const SHORT_CELL_MAX_WORDS = 3;
-// Headers render at 0.86 of the chat size (--text-chat-sm in index.css).
 const HEADER_SIZE_RATIO = 0.86;
 
 const EMPTY_CELL = /^(?:[-–—?]|n\/?a)$/i;
 const NUMBER = String.raw`[$€£¥]?\d[\d,.']*`;
 const UNIT = String.raw`(?:[%×]|[A-Za-zµμ]{1,8}(?:\/[A-Za-zµμ]{1,8})?)`;
-// "290 MB", "3.1–4.9 s", "−49%", "~4–6 s (+1 s)", "16 ms/frame", "$12.50", "1,400".
 const NUMERIC_CELL = new RegExp(
   String.raw`^\(?[~≈<>≤≥±+\-−]?\s?${NUMBER}\s?${UNIT}?(?:\s?[–—-]\s?~?${NUMBER}\s?${UNIT}?)?\)?(?:\s\([^()]{1,16}\))?$`,
   "u",
@@ -48,7 +42,6 @@ export function resolveTableColumnKinds(
     if (filled.length > 0 && filled.every((kind) => kind === "numeric")) return "numeric";
     return filled.includes("text") ? "text" : "short";
   });
-  // Unwrappable short columns are only safe when a text column can give up the width.
   return kinds.includes("text") ? kinds : kinds.map((kind) => (kind === "short" ? "label" : kind));
 }
 
@@ -187,10 +180,6 @@ function layoutTable(table: HastNode, normalizeText?: (value: string) => string)
   }
 }
 
-/**
- * Marks every table's cells with `data-table-column`, empty cells with
- * `data-table-cell="empty"`, and headers wider than their values with `data-table-header="wrap"`.
- */
 export function rehypeTableLayout(normalizeText?: (value: string) => string) {
   const visit = (node: HastNode): void => {
     if (node.type === "element" && node.tagName === "table") {

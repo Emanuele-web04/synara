@@ -1,8 +1,3 @@
-// FILE: projectRunStore.ts
-// Purpose: Client-side projection of the server-owned dev-server registry, keyed by project id.
-// Layer: Web UI state
-// Exports: useProjectRunStore plus helpers for syncing dev-server lifecycle events.
-
 import type { ProjectDevServer, ProjectId } from "@synara/contracts";
 
 /**
@@ -16,9 +11,7 @@ interface ProjectRunStoreState {
   runsByProjectId: Record<ProjectId, ProjectRunState>;
   /** Replace the entire registry from an authoritative server snapshot. */
   replaceAll: (servers: ReadonlyArray<ProjectDevServer>) => void;
-  /** Insert or update a single tracked dev server. */
   upsertRun: (server: ProjectDevServer) => void;
-  /** Drop a tracked dev server by project id. */
   removeRun: (projectId: ProjectId) => void;
 }
 

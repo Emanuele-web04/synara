@@ -1,11 +1,7 @@
-// FILE: terminalSession.ts
-// Purpose: Shared terminal teardown with failure-safe structured closes and
-//          immediate local cleanup for exited or best-effort sessions.
-// Layer: Web terminal runtime helpers
-// Depends on: terminalRuntimeRegistry (xterm instances, loaded on demand),
-//             NativeApi terminal channel.
+// Shared terminal teardown with failure-safe structured closes and
+// immediate local cleanup for exited or best-effort sessions.
 // Note: the id factory lives in `terminalIds.ts` so eager consumers can import
-//       it without anchoring xterm into the initial bundle.
+// it without anchoring xterm into the initial bundle.
 
 import { type NativeApi } from "@synara/contracts";
 

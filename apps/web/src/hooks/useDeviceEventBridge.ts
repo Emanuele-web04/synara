@@ -1,13 +1,3 @@
-// FILE: useDeviceEventBridge.ts
-// Purpose: Capture device events globally and deliver deferred pane requests to a chat surface.
-// Layer: Web event bridge hook
-// Exports: useDeviceEventBridge, useDevicePaneOpenRequests
-// Depends on: nativeApi device.onEvent, deviceStateStore
-//
-// The browser pane gets its open requests over desktop IPC; the device engine
-// lives in apps/server, so the equivalent signal is a WebSocket push and this
-// works in a plain browser tab as well as the desktop app.
-
 import type { DeviceOpenPaneRequestedEvent } from "@synara/contracts";
 import { useEffect, useEffectEvent } from "react";
 

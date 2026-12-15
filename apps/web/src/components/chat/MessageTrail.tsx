@@ -1,16 +1,13 @@
-// FILE: MessageTrail.tsx
-// Purpose: Left-gutter message rail with macOS-Dock-style magnification. The tick
-//   nearest the pointer grows longest (Gaussian falloff on its neighbours) and a
-//   side tooltip shows that one focused message. Built on Synara's existing scroll
-//   engine: `activeStore` carries the current + visible viewport highlights and
-//   `onSelect` jumps (shadcn's scrollToMessage). The hot path writes tick width /
-//   opacity straight to the DOM inside one coalesced rAF — no React state per move
-//   — so it stays smooth and never re-renders the heavy timeline.
-//   With `subscribeAudioLevel`, the resting ticks also ripple with sound (the
-//   Mac's audio output and/or the microphone), outward from the middle of the
-//   visible rail; pointer/keyboard magnification always wins over the wave.
-// Layer: Chat transcript shell (presentation)
-// Depends on: pure magnification math in messageTrail.logic.ts (unit-tested).
+// Left-gutter message rail with macOS-Dock-style magnification. The tick
+// nearest the pointer grows longest (Gaussian falloff on its neighbours) and a
+// side tooltip shows that one focused message. Built on Synara's existing scroll
+// engine: `activeStore` carries the current + visible viewport highlights and
+// `onSelect` jumps (shadcn's scrollToMessage). The hot path writes tick width /
+// opacity straight to the DOM inside one coalesced rAF — no React state per move
+// — so it stays smooth and never re-renders the heavy timeline.
+// With `subscribeAudioLevel`, the resting ticks also ripple with sound (the
+// Mac's audio output and/or the microphone), outward from the middle of the
+// visible rail; pointer/keyboard magnification always wins over the wave.
 
 import { type MessageId } from "@synara/contracts";
 import {
@@ -52,7 +49,6 @@ import { useTranslation } from "~/i18n";
 
 interface MessageTrailProps {
   items: readonly MessageTrailItem[];
-  /** Stable holder for current + visible highlights; only this component re-renders on change. */
   activeStore: ActiveTrailStore;
   onSelect: (messageId: MessageId) => void;
   contentInsetRightPx?: number | undefined;
@@ -60,10 +56,7 @@ interface MessageTrailProps {
   subscribeAudioLevel?: ((listener: (level: number) => void) => () => void) | undefined;
 }
 
-// Leave breathing room between the rail and the selected chat column, including
-// the space reserved by the transcript scrollbar.
 const RAIL_CONTENT_CLEARANCE_PX = 16;
-// Fixed rail box. Ticks grow rightward inside it (left-aligned, like the Dock).
 const RAIL_WIDTH_PX = 56;
 // Cap the scrollable tick viewport a bit below the full pane height so the rail
 // reads as a centered band with breathing room; long histories scroll inside it
@@ -88,8 +81,6 @@ const TICK_ANCHOR_OPACITY = 0.9;
 // Only the single tick directly under the pointer/keyboard focus goes full black —
 // its neighbours just grow in size, they don't darken (no opacity falloff).
 const TICK_FOCUS_OPACITY = 1;
-// Audio wave: each tick lags its inner neighbour by this many frames, and the
-// envelope keeps this much of its height per frame once the sound drops.
 const AUDIO_FRAMES_PER_TICK = 3;
 const AUDIO_RELEASE_PER_FRAME = 0.82;
 const AUDIO_HISTORY_FRAMES = 120;
@@ -152,12 +143,10 @@ export function MessageTrail({
     { length: trailWindow.end - trailWindow.start },
     (_, index) => trailWindow.start + index,
   );
-  // Keep exactly one tab stop mounted when the rail scrolls away from it.
   if (items.length > 0 && (tabStop < trailWindow.start || tabStop >= trailWindow.end)) {
     renderedIndexes.push(tabStop);
   }
 
-  // --- Hot-path refs (read inside rAF; never trigger renders) ---------------
   const rafIdRef = useRef<number | null>(null);
   // Raw viewport-relative pointer Y at the last move; content Y is derived per
   // frame by adding the live scrollTop, so magnification follows rail scrolling.
@@ -167,8 +156,6 @@ export function MessageTrail({
   const viewportTopRef = useRef(0);
   const tooltipIndexRef = useRef(-1);
   const reducedMotionRef = useRef(false);
-  // Audio wave state: latest reported level, smoothed envelope, and its recent
-  // history (newest first) that the travelling wave reads from.
   const audioTargetRef = useRef(0);
   const audioEnvelopeRef = useRef(0);
   const audioHistoryRef = useRef<number[]>([]);
@@ -191,7 +178,6 @@ export function MessageTrail({
     trailWindowRef.current = trailWindow;
   }, [geometry, items, anchorIndex, visibleIndexes, onSelect, visible, trailWindow]);
 
-  // --- Imperative writers ----------------------------------------------------
   const writeStyles = (styles: readonly TickStyle[]) => {
     const refs = tickRefs.current;
     for (let i = 0; i < styles.length; i += 1) {
@@ -258,7 +244,6 @@ export function MessageTrail({
     }
   };
 
-  // Pointer/keyboard away: restore the resting rail (anchor tick highlighted).
   const applyRest = () => {
     const styles = computeRestStyles(
       trailWindowRef.current.end - trailWindowRef.current.start,
@@ -273,7 +258,6 @@ export function MessageTrail({
     hideTooltip();
   };
 
-  // Resting ticks follow the audio wave, centred on the middle of the visible rail.
   const applyAudioWidths = (styles: TickStyle[]) => {
     const history = audioHistoryRef.current;
     const geometryValue = geometryRef.current;
@@ -356,7 +340,6 @@ export function MessageTrail({
     }
   };
 
-  // --- The magnification frame (single coalesced rAF) ------------------------
   const renderFrame = () => {
     rafIdRef.current = null;
     const geometry = geometryRef.current;
@@ -368,8 +351,6 @@ export function MessageTrail({
     if (count === 0) {
       return;
     }
-    // Pointer wins over keyboard focus when both are present. The stored pointer Y
-    // is viewport-relative; add the live scrollTop to land in tick content space.
     let activeY: number | null = null;
     const rawPointerY = latestPointerClientYRef.current;
     if (rawPointerY !== null) {
@@ -506,14 +487,12 @@ export function MessageTrail({
     }
   }, [geometry, layoutTicks, scheduleFrame, trailWindow.start, trailWindow.end]);
 
-  // Refresh idle highlights when the current anchor or visible-message set changes.
   useEffect(() => {
     if (latestPointerClientYRef.current === null && focusOverrideIndexRef.current === null) {
       applyRest();
     }
   }, [anchorIndex, applyRest, visibleIndexes]);
 
-  // Read the motion preference once (continuous width morphing is motion).
   useEffect(() => {
     reducedMotionRef.current =
       typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -553,7 +532,6 @@ export function MessageTrail({
     };
   }, [subscribeAudioLevel, visible]);
 
-  // Going inert (narrow pane / N<=1): stop the loop and clear transient state.
   useEffect(() => {
     if (!visible) {
       const activeElement = document.activeElement;
@@ -571,7 +549,6 @@ export function MessageTrail({
   // stray in-flight frame must be cancelled.
   useEffect(() => cancelFrame, [cancelFrame]);
 
-  // --- Pointer handlers (mouse / pen only; touch must not hijack scroll) -----
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "touch" || !visibleRef.current) {
       return;
@@ -617,7 +594,6 @@ export function MessageTrail({
     }
   };
 
-  // Big hit-area: clicking anywhere on the rail jumps to the nearest tick.
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const geometryValue = geometryRef.current;
     const viewport = viewportRef.current;
@@ -632,7 +608,6 @@ export function MessageTrail({
     }
   };
 
-  // --- Keyboard: one tab stop (roving), arrows move, Enter jumps -------------
   const focusTick = (index: number) => {
     const viewport = viewportRef.current;
     const centerY = geometryRef.current?.centerYs[index];
@@ -691,7 +666,7 @@ export function MessageTrail({
     focusOverrideIndexRef.current = index;
     const geometry = geometryRef.current;
     if (geometry) {
-      showTooltip(index, geometry); // synchronous for screen readers
+      showTooltip(index, geometry);
     }
     scheduleFrame();
   };
@@ -732,7 +707,6 @@ export function MessageTrail({
     >
       {/* Capped, centered, scrollable viewport. `scroll-fade-y` masks the top/bottom
           edges only while there is overflow to scroll (auto-off when it all fits). */}
-      {/* Pointer-only hit area: the roving tick keyboard path lives on the root. */}
       <div
         ref={viewportRef}
         role="presentation"
@@ -802,12 +776,10 @@ export function MessageTrail({
           backgroundColor: "var(--popover)",
         }}
       >
-        {/* The sent message: dark, max two lines (matches the projects/threads card title). */}
         <div
           ref={tooltipMessageRef}
           className="line-clamp-2 text-ui leading-snug font-medium text-foreground"
         />
-        {/* The turn's first reply: muted gray, max three lines. */}
         <div
           ref={tooltipResponseRef}
           className="mt-1 line-clamp-3 text-ui leading-snug text-muted-foreground"

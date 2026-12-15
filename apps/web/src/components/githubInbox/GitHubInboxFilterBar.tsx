@@ -1,11 +1,3 @@
-// FILE: GitHubInboxFilterBar.tsx
-// Purpose: The head of the code review list: the panel title with refresh and one Filter menu,
-//          the search field, the kind tabs with a count each, and, only while something is
-//          filtered, a row of removable chips naming each active filter. Controlled; the page
-//          owns persistence and URL overrides.
-// Layer: GitHub inbox presentation
-// Exports: GitHubInboxFilterBar
-
 import { COARSE_HIT_AREA_TALL_CLASS_NAME, FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import type { GitHubInboxSort, ProjectId } from "@synara/contracts";
 import type { ReactNode } from "react";
@@ -73,7 +65,6 @@ const STATE_OPTIONS: ReadonlyArray<{
   icon: typeof IssueOpenedIcon;
 }> = [
   { value: "open", labelKey: "onboarding:notification_open", icon: IssueOpenedIcon },
-  // Closed includes merged pull requests; Merged shows only those.
   { value: "closed", labelKey: "chat:closed", icon: IssueClosedIcon },
   { value: "merged", labelKey: "git:merged", icon: GitMergedSimpleIcon },
 ];
@@ -105,7 +96,6 @@ const KIND_TABS: ReadonlyArray<{
 ];
 const KIND_VALUES = KIND_TABS.map((tab) => tab.value);
 
-/** Kind as quiet text tabs, in the same fill and ink as the detail's tabs, at list size. */
 function KindTabs({
   value,
   counts,
@@ -165,7 +155,6 @@ function KindTabs({
   );
 }
 
-/** One active filter, named in full, with its own remove button. */
 function ActiveFilterChip({
   label,
   icon,

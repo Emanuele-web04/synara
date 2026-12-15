@@ -1,10 +1,3 @@
-// FILE: OnboardingScreen.tsx
-// Purpose: One full-window onboarding screen: the numbered two-tone hero (muted lead,
-//          strong statement), its description and actions, then the stage below a
-//          full-width hairline. The 1200px column's side guides run from the header to the
-//          bottom edge. Enter triggers the primary action unless focus is on a control.
-// Layer: Web UI layout component
-
 import { useEffect, useEffectEvent, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -19,7 +12,6 @@ export interface OnboardingAction {
   readonly busy?: boolean;
 }
 
-/** The column every screen shares, with its side guides. */
 export const ONBOARDING_COLUMN_CLASS_NAME = "mx-auto w-full max-w-[1200px] border-x border-border";
 
 const INTERACTIVE_TARGET =
@@ -51,13 +43,9 @@ export function OnboardingScreen(props: {
   readonly description: ReactNode;
   readonly primary?: OnboardingAction | undefined;
   readonly secondary?: OnboardingAction | undefined;
-  /** Extra controls beside the actions (a status chip, a path field). */
   readonly actionsExtra?: ReactNode;
-  /** `inline` sits under the description (hero screens); `side` aligns to the right. */
   readonly actionsPlacement?: "inline" | "side";
-  /** Right-hand hero content in place of side actions (the final receipt). */
   readonly aside?: ReactNode;
-  /** Shown under the actions (errors, inline forms). */
   readonly footnote?: ReactNode;
   readonly stageClassName?: string;
   readonly children?: ReactNode;
@@ -154,7 +142,6 @@ function SecondaryButton(props: { action: OnboardingAction }) {
   );
 }
 
-/** A small capsule that reports a live state next to the actions ("Waiting for iPhone"). */
 export function OnboardingStatusChip(props: {
   readonly tone: "live" | "success";
   readonly children: ReactNode;

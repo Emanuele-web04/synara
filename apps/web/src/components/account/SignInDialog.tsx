@@ -1,14 +1,3 @@
-// FILE: SignInDialog.tsx
-// Purpose: "Sign in to Synara" modal — provider SSO through the
-// system browser (authorization code + PKCE with a loopback redirect,
-// server-brokered, deep-linked to Google/Apple/GitHub) and in-app email OTP:
-// the user enters their email, receives a 6-digit code, and enters it in the
-// same dialog. Sign-in and sign-up are one path. Dismissable; a successful
-// sign-in with no profile hands off to the onboarding modal.
-// `SignInPanel` is the same flow without the dialog chrome, embedded by the
-// first-run onboarding.
-// Layer: Web account feature.
-
 import type { AccountSsoProvider, AccountStatus } from "@synara/contracts";
 import { useEffect, useId, useRef, useState, type ComponentType } from "react";
 import { SiApple, SiGithub, SiGoogle } from "react-icons/si";
@@ -56,10 +45,8 @@ export function SignInDialog({ open, onOpenChange, onSignedIn }: SignInDialogPro
   );
 }
 
-/** The waiting state of a PKCE attempt: which one, for the cancel RPC. */
 type SsoWait = { readonly ssoId: string };
 
-/** `dialog` is the standalone sign-in modal; `embedded` sits inside a host surface's card. */
 type SignInPanelVariant = "dialog" | "embedded";
 
 interface SignInPanelProps {
@@ -81,7 +68,6 @@ function SignInPanelTitle(props: { variant: SignInPanelVariant; children: React.
   );
 }
 
-/** The SSO providers in dialog order; each button's accessible name says what it does. */
 const SSO_BUTTONS: readonly {
   readonly provider: AccountSsoProvider;
   readonly label: string;
@@ -117,7 +103,6 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
   // The dialog shows a provider failure under the provider row and leaves the
   // email field valid; the embedded card keeps its single error slot.
   const [errorFromSso, setErrorFromSso] = useState(false);
-  // Stable id linking the email input to its error text for assistive tech.
   const emailErrorId = useId();
   const [ssoWait, setSsoWait] = useState<SsoWait | null>(null);
   // The OTP code-entry step, entered once a code was sent. Only the address
@@ -508,13 +493,10 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
 }
 
 interface CodeEntryStepProps {
-  /** The address the code was sent to, shown in the subtitle. */
   readonly email: string;
   readonly submitting: boolean;
   readonly resending: boolean;
-  /** Redeems the 6 digits. Throws to keep the step open with an inline error. */
   readonly onSubmit: (code: string) => Promise<void>;
-  /** Emails a fresh code, invalidating the old one. */
   readonly onResend: () => Promise<void>;
   readonly onUseDifferentEmail: () => void;
 }
@@ -532,7 +514,6 @@ function useCodeEntry({
 }: Pick<CodeEntryStepProps, "submitting" | "resending" | "onSubmit" | "onResend">) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // Stable id linking the input to its error text for assistive tech.
   const errorId = useId();
   // Flipped by a successful resend, back off on the next countdown render
   // tick after a few seconds; the subtitle swap the design asks for.
@@ -633,7 +614,6 @@ function CodeInput(props: {
   const { inputRef } = entry;
   const bar = props.appearance === "bar";
   return (
-    // Clicking anywhere on the row focuses the input; the cells are presentation only.
     <label
       className={cn(
         "relative flex cursor-text",
@@ -658,7 +638,6 @@ function CodeInput(props: {
         aria-label="Sign-in code"
         aria-invalid={entry.error !== null || undefined}
         aria-describedby={entry.error !== null ? entry.errorId : undefined}
-        // The code field is the only thing to type into on this step.
         autoFocus
         onChange={(event) => entry.handleCodeChange(event.target.value)}
       />
@@ -667,7 +646,6 @@ function CodeInput(props: {
         const digit = entry.code[index];
         return bar ? (
           <span
-            // Fixed slots; the position is the identity of a cell.
             key={index}
             aria-hidden
             className={cn(
@@ -685,7 +663,6 @@ function CodeInput(props: {
           </span>
         ) : (
           <span
-            // Fixed slots; the position is the identity of a box.
             key={index}
             aria-hidden
             className={cn(
@@ -715,7 +692,6 @@ function CodeEntryError(props: { readonly entry: CodeEntry; readonly className?:
   ) : null;
 }
 
-/** The code step of the sign-in dialog: the orbit carries a "code sent" badge. */
 function DialogCodeEntryStep({
   email,
   submitting,
@@ -790,10 +766,6 @@ function DialogCodeEntryStep({
   );
 }
 
-/**
- * The six-box code-entry step ("Check your email") of the embedded sign-in
- * card in the first-run onboarding.
- */
 function CodeEntryStep({
   email,
   submitting,

@@ -1,9 +1,5 @@
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
-// FILE: DesktopSettingsPanels.tsx
-// Purpose: Own settings panels whose behavior depends on browser or desktop-native lifecycles.
-// Layer: Settings UI components
-// Exports: NotificationsSettingsPanel, AppSnapSettingsPanel
 
 import {
   type DesktopAppSnapSettingsPane,

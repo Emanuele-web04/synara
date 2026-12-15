@@ -1,12 +1,4 @@
 import { t } from "~/i18n";
-// FILE: linkContextMenu.ts
-// Purpose: Right-click menu shared by chat links (assistant markdown links and
-//          link chips): open in the built-in review view or in-app browser, open in
-//          the external browser, or copy the URL. Also resolves where a plain click on
-//          a GitHub pull request or issue link goes, from the user's setting.
-// Layer: Web UI helpers
-// Exports: ChatLinkActionsContext, parseGitHubItemUrl, resolveGitHubItemLinkOpener,
-//          resolveGitHubItemClickOpener, showLinkContextMenu
 
 import { isValidGitHubRepositoryNameWithOwner } from "@synara/shared/githubRepository";
 import { createContext } from "react";
@@ -16,13 +8,9 @@ import { copyTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { openExternalLink } from "~/lib/linkChips";
 import { readNativeApi } from "~/nativeApi";
 
-/** In-app destinations a chat surface offers for the links it renders. */
 export interface ChatLinkActions {
-  /** Opens the URL in the thread's in-app browser panel. */
   readonly openInBrowserPanel: (url: string) => void;
-  /** Opens a GitHub pull-request or issue URL in the built-in review view. */
   readonly openGitHubItem?: ((url: string) => void) | undefined;
-  /** The user's setting for a plain click on a pull request or issue link. */
   readonly githubLinkOpenTarget?: GitHubLinkOpenTarget | undefined;
 }
 
@@ -32,7 +20,6 @@ export interface GitHubItemUrl {
   readonly number: number;
 }
 
-/** The pull request or issue a GitHub web URL points at, or null for any other URL. */
 export function parseGitHubItemUrl(url: string | null | undefined): GitHubItemUrl | null {
   const match =
     /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/(pull|issues)\/(\d+)(?:[/?#].*)?$/i.exec(

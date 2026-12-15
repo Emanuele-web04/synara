@@ -1,9 +1,3 @@
-// FILE: SidebarActivityView.tsx
-// Purpose: Task-feed sidebar surface — every thread is a task row (provider + title / a
-//          two-line preview of its latest reply / project + branch) grouped by status, with settle.
-// Layer: Sidebar UI component
-// Exports: SidebarActivityView, ActivityThreadRow, SidebarSnoozedThreadsSection
-
 import {
   useCallback,
   useEffect,
@@ -127,11 +121,9 @@ import {
 import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
 
-// The status glyph and hover actions sit at the right of the title line, the row's first.
 const ACTIVITY_ROW_TITLE_SLOT_CLASS_NAME = "absolute top-2 right-1";
 const ACTIVITY_ROW_ACTIONS_REVEAL_CLASS_NAME =
   "inline-flex opacity-0 transition-opacity group-hover/activity-row:opacity-100 group-focus-within/activity-row:opacity-100";
-// The project line's PR, its own press target above the row's.
 const ACTIVITY_ROW_PULL_REQUEST_CLASS_NAME =
   "pointer-events-auto text-ui-xs min-h-5 min-w-5 shrink-0 justify-center [&_svg]:size-3";
 const ACTIVITY_LIST_BASE_LIMIT = 20;
@@ -240,7 +232,6 @@ export function ActivityThreadRow({
         onRenamePointerUp,
         onContextMenu,
       });
-  // Done rows fade their fill and their content together; the hover actions keep full ink.
   const settledClassName =
     isSettled && "opacity-55 transition-opacity group-hover/activity-row:opacity-85";
   const reply = replyPreview ? (
@@ -263,9 +254,7 @@ export function ActivityThreadRow({
         </span>
       </span>
     ) : null;
-  // The project line, as it always was: the project, then the worktree, the PR and the branch.
   const branch = resolveThreadDisplayBranch(thread);
-  // A worktree is marked beside the title, as on the project list's thread rows.
   const { worktreeBadgeLabel } = resolveThreadEnvironmentPresentation({
     envMode: thread.envMode,
     worktreePath: thread.worktreePath,
@@ -351,8 +340,6 @@ export function ActivityThreadRow({
         onClick={onOpen}
         title={external ? `${thread.title} — ${external.hostName}` : undefined}
         aria-label={external ? `${thread.title}, ${external.hostName}` : thread.title}
-        // Same native drag as the classic thread rows: drop on a chat pane to
-        // split, or on a composer to @mention the chat. The visible row is the image.
         draggable={!external}
         onDragStart={
           external
@@ -384,7 +371,6 @@ export function ActivityThreadRow({
             // Room for the status glyph only when there is one, so a remote row's globe
             // otherwise sits at the edge.
             trailingStatus && !threadJumpLabel && "pr-4",
-            // Local and connected remote rows yield the same space to their three actions.
             (!external || external.entry) &&
               "group-hover/activity-row:pr-[4.25rem] group-focus-within/activity-row:pr-[4.25rem]",
           )}
@@ -515,7 +501,6 @@ export function ActivityThreadRow({
       ) : null}
     </>
   );
-  // Every row, local or on another computer, opens the same hover card.
   const withHoverCard = (children: ReactNode, rowProps?: SidebarThreadRowGestureProps) => (
     <Tooltip>
       <TooltipTrigger
@@ -559,10 +544,6 @@ export function ActivityThreadRow({
   return withHoverCard(rowContent, external ? undefined : rowGestures);
 }
 
-/**
- * One agent-created child under its parent in the Activity feed: a single line (glyph, title,
- * status) hung on the family's stem, which hooks into the last row.
- */
 function ActivityChildThreadRow({
   thread,
   isLast,
@@ -675,7 +656,6 @@ function ActivityChildThreadRow({
   );
 }
 
-/** The same accessible Snoozed section serves Activity and the classic sidebar. */
 export function SidebarSnoozedThreadsSection({
   threads,
   renderThreadRow,
@@ -850,10 +830,6 @@ function ActivityMarkAllReadButton({
   );
 }
 
-/**
- * Header filter control: picks how the feed groups its sections (by time or by
- * project) and hosts "Mark all as read" and "Clear read from Priority" below that choice.
- */
 function ActivityFilterMenu({
   groupMode,
   onChangeGroupMode,
@@ -969,7 +945,6 @@ export function SidebarActivityView({
   onChangeGroupMode: (mode: ActivityGroupMode) => void;
   resolveThreadStatus: (thread: SidebarThreadSummary) => ThreadStatusPill | null;
   onOpenThread: (threadId: ThreadId) => void;
-  /** PR chip click: plain click opens it in the thread, cmd/ctrl/middle-click on GitHub. */
   onOpenThreadPullRequest: (
     event: MouseEvent<HTMLElement>,
     thread: SidebarThreadSummary,
@@ -979,21 +954,13 @@ export function SidebarActivityView({
   onReturnSnoozedThread: (threadId: ThreadId) => void;
   onToggleThreadPinned: (threadId: ThreadId) => void;
   onArchiveThread: (threadId: ThreadId) => void;
-  /** Records a completion or snooze reminder as seen (the classic sidebar's markThreadVisited). */
   onMarkThreadRead: (threadId: ThreadId, readAt?: string) => void;
-  /** Double-click a row (the classic sidebar's rename gesture). */
   onRenameThread: (threadId: ThreadId) => void;
-  /** Touch/pen double-tap fallback for the same rename gesture. */
   onThreadRenamePointerUp: (event: ReactPointerEvent<HTMLElement>, threadId: ThreadId) => void;
-  /** Right-click a row: the full thread menu, including Copy Thread ID. */
   onThreadContextMenu: (threadId: ThreadId, position: SidebarRowContextMenuPosition) => void;
-  /** Right-click a project block header: the same menu a classic project row opens. */
   onProjectContextMenu: (projectId: ProjectId, position: SidebarRowContextMenuPosition) => void;
-  /** Same rich hover card the classic thread rows show at the sidebar edge. */
   renderThreadHoverCard: (thread: SidebarThreadSummary, anchorId: string) => ReactNode;
-  /** Starts a new chat in the current or most recently used ordinary project. */
   onCreateChat: () => void;
-  /** Same "Add project" action the Projects section header runs. */
   onAddProject: () => void;
   /**
    * Agent-created threads fold under their creator, sharing the project list's fold state.
@@ -1015,7 +982,6 @@ export function SidebarActivityView({
   const [projectExtraPagesByKey, setProjectExtraPagesByKey] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
   );
-  // Families whose quiet (done, read) children were revealed with "+N done".
   const [quietChildrenShownRootIds, setQuietChildrenShownRootIds] = useState<ReadonlySet<ThreadId>>(
     () => new Set(),
   );
@@ -1140,7 +1106,6 @@ export function SidebarActivityView({
   );
   const priorityKey = `${groupMode}:${activeScope ?? "all"}:${priorityGeneration}`;
   const previousPriority = storedPriority?.key === priorityKey ? storedPriority.state : null;
-  // Priority leads the time-grouped feed; the project grouping keeps its own blocks.
   const priority = useMemo(
     () =>
       groupMode === "time"
@@ -1166,7 +1131,6 @@ export function SidebarActivityView({
     // late arrivals instead of ranking them.
     if (!threadsHydrated) return;
     if (priority === null) {
-      // Project grouping ends the held order; returning to Time starts a fresh sort.
       setStoredPriority(null);
       return;
     }

@@ -1,11 +1,3 @@
-// FILE: AppRail.tsx
-// Purpose: The rail layout's fixed icon tab strip (Home, Spaces, route destinations, Settings).
-// Layer: App shell component
-// Exports: AppRail, AppRailItem, AppRailPortal, AppRailSlotProvider
-// Depends on: SidebarIconButton and the shared sidebar row tokens. ThreadSidebar owns the
-//             items and their handlers and portals the rail into the slot the route shell
-//             places left of the panel, so no handler moves out of ThreadSidebar.
-
 import {
   type ComponentType,
   createContext,
@@ -48,7 +40,6 @@ export type AppRailGlyphs = { readonly idle: RailGlyph; readonly active: RailGly
 // Glyph components are cached so a shortcut keeps one component identity across renders.
 const glyphCache = new Map<string, AppRailGlyphs>();
 
-/** Rail glyphs for a Central icon name (rail items and Space shortcuts). */
 export function railCentralGlyphs(name: string): AppRailGlyphs {
   const cacheKey = `central:${name}`;
   const cached = glyphCache.get(cacheKey);
@@ -61,7 +52,6 @@ export function railCentralGlyphs(name: string): AppRailGlyphs {
   return glyphs;
 }
 
-/** Rail glyphs for a project shortcut: the same glyph its sidebar row shows. */
 export function railProjectGlyphs(
   cwd: string,
   appearance: ProjectAppearance | null,
@@ -87,7 +77,6 @@ export function railProjectGlyphs(
 /** A rail item whose glyph has no solid twin: the same icon at rest and while active. */
 const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: glyph });
 
-/** Rail items with one glyph at rest and active: Hugeicons strokes, and SynMate's mark. */
 type SingleGlyphRailItemId =
   | "home"
   | "canvas"
@@ -106,13 +95,10 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   automations: sameGlyphs(ClockIcon),
   tasks: sameGlyphs(TasksIcon),
   spaces: sameGlyphs(FoldersIcon),
-  // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
   studio: sameGlyphs(HubIcon),
-  // SynMate: the main mascot's outline.
   mates: sameGlyphs(MatesMarkIcon),
 };
 
-/** Central glyphs matching the Codex rail for the remaining fixed rail items. */
 const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, SingleGlyphRailItemId>, string> = {
   kanban: "columns-3-wide",
   settings: "settings-gear-4",
@@ -127,11 +113,9 @@ export function railItemGlyphs(id: RailItemId): AppRailGlyphs {
   return railCentralGlyphs(RAIL_ITEM_GLYPH_NAMES[id]);
 }
 
-/** The rail's "more" glyph (Codex's "…"). */
 export const RAIL_MORE_GLYPHS = railCentralGlyphs("dot-grid-1x3-horizontal");
 
 export type AppRailItem = {
-  /** A rail item id, or a shortcut key ("space:…" / "project:…"). */
   readonly id: string;
   readonly glyphs: AppRailGlyphs;
   readonly label: string;
@@ -144,22 +128,16 @@ export type AppRailItem = {
 
 type AppRailProps = {
   items: ReadonlyArray<AppRailItem>;
-  /** Spaces and projects the user added from the "…" menu, below the fixed items. */
   shortcuts: ReadonlyArray<AppRailItem>;
   /** The "…" menu trigger, after the shortcuts. */
   moreSlot?: ReactNode;
   bottomItems: ReadonlyArray<AppRailItem>;
-  /** Rendered above the bottom items (the usage rings, then the Help menu like Codex's rail). */
   bottomSlot?: ReactNode;
-  /** Right-click on the rail (offers "Customize"). */
   onContextMenu?: ((event: MouseEvent) => void) | undefined;
 };
 
-/** Rail glyph size, shared with controls rendered into the rail slot (the Help menu). */
 export const APP_RAIL_GLYPH_CLASS_NAME = "size-5";
 
-/** Rail button box and active/idle tone, shared with controls rendered into the rail slot.
- *  Idle glyphs rest on the section-label grey; hover and the active item are full ink. */
 export function appRailButtonClassName(active: boolean): string {
   return cn(
     "size-9 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
@@ -213,10 +191,8 @@ function AppRailButton({ item }: { item: AppRailItem }) {
     />
   );
   return (
-    // The app tour finds rail destinations by their item id.
     <div className="relative shrink-0" data-app-tour={item.id}>
       {button}
-      {/* Same corner dot as the Activity bell's unread marker; the count is in the tooltip. */}
       {item.badge ? (
         <span
           aria-hidden
@@ -227,7 +203,6 @@ function AppRailButton({ item }: { item: AppRailItem }) {
   );
 }
 
-/** The editor view's Files / Diff / Search as rail items (see editorRailStore). */
 function editorRailItem(item: EditorRailItem): AppRailItem {
   return {
     id: `editor:${item.id}`,
@@ -303,7 +278,6 @@ export function AppRail({
 
 const AppRailSlotContext = createContext<HTMLElement | null>(null);
 
-/** Provided by the route shell with the element the rail renders into. */
 export const AppRailSlotProvider = AppRailSlotContext.Provider;
 
 /** The element the rail renders into (null until the shell mounts); anchors rail popovers. */

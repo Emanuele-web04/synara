@@ -1,7 +1,3 @@
-// FILE: storeSelectors.ts
-// Purpose: Stable Zustand selectors for entity lookups and lightweight sidebar projections.
-// Exports: Selector factories used by routes and sidebar-heavy components.
-
 import type { ProjectId, ThreadEnvironmentMode, ThreadId } from "@synara/contracts";
 import { isAutomationRunThread } from "@synara/shared/automationMode";
 import { isSidechatThread, sidechatContextMatchesGitHubItem } from "@synara/shared/sidechatThread";
@@ -118,8 +114,6 @@ export function createAllThreadsSelector(): (state: AppState) => readonly Thread
   };
 }
 
-// Shell fields read by the completion and attention collectors. Streaming timestamps
-// and other shell changes leave notification candidates untouched.
 function notificationShellsEqual(left: ThreadShell | undefined, right: ThreadShell | undefined) {
   return (
     left === right ||
@@ -594,15 +588,12 @@ export function createComposerThreadMentionSourcesSelector(): (
 }
 
 export interface SidebarThreadVisibilityOptions {
-  /** Drop the per-run threads standalone automations create (pinned ones stay). */
   readonly hideAutomationRunThreads?: boolean;
-  /** Explicit access for Snoozed sections and user-initiated search. */
   readonly includeSnoozed?: boolean;
   /** Status aggregation includes hidden children, navigation does not. */
   readonly includeSubagents?: boolean;
 }
 
-/** A snoozed task also hides its subagent subtree, including pinned children. */
 export function collectSnoozedThreadIds(
   threads: readonly Pick<SidebarThreadSummary, "id" | "parentThreadId" | "snoozedUntil">[],
 ): ReadonlySet<ThreadId> {
@@ -625,7 +616,6 @@ export function isSidebarThreadVisible(
   thread: SidebarThreadSummary,
   options?: SidebarThreadVisibilityOptions,
 ): boolean {
-  // Sidechats live in their host's dock (a thread's, or the inbox's for standalone ones).
   if (isSidechatThread(thread)) return false;
   if (thread.parentThreadId && !options?.includeSubagents) return false;
   if (thread.snoozedUntil != null && !options?.includeSnoozed) return false;
@@ -685,8 +675,6 @@ export function createSidechatSummariesForGitHubItemSelector(item: {
   );
 }
 
-// Sidebar lists show top-level threads only. Subagent threads live in the
-// Environment panel, the Subagents dock and their parent's transcript.
 export function createSidebarDisplayThreadsSelector(
   options?: SidebarThreadVisibilityOptions,
 ): (state: AppState) => readonly SidebarThreadSummary[] {

@@ -30,7 +30,6 @@ type Rect = { x: number; y: number; width: number; height: number };
 export const clampZoom = (zoom: number) =>
   Math.min(DESIGN_CANVAS_MAX_ZOOM, Math.max(DESIGN_CANVAS_MIN_ZOOM, zoom));
 
-/** Cursor-anchored zoom: the world point under (x, y) stays under the cursor. */
 export function zoomDesignCanvas(
   view: DesignViewport,
   x: number,
@@ -78,7 +77,6 @@ export const screenToWorld = (view: DesignViewport, x: number, y: number) => ({
 export type DesignRenderContext = {
   /** A displayable URL for a work-owned image, or null when the asset is missing. */
   assetUrl: (id: string) => string | null;
-  /** Lower-cased family names designs use, mapped to the family registered for this canvas. */
   fonts: ReadonlyMap<string, string>;
 };
 
@@ -126,7 +124,6 @@ function rewriteValue(value: string, context: DesignRenderContext): string | nul
   if (blocked) return null;
   return (
     withUrls
-      // Viewport units mean the frame, which is the size container of its content.
       .replace(/(-?\d*\.?\d+)(?:d|s|l)?vh\b/g, "$1cqh")
       .replace(/(-?\d*\.?\d+)(?:d|s|l)?vw\b/g, "$1cqw")
       .replace(/(-?\d*\.?\d+)vmin\b/g, "$1cqmin")
@@ -136,7 +133,6 @@ function rewriteValue(value: string, context: DesignRenderContext): string | nul
   );
 }
 
-/** A font list in authored CSS, with work-specific names resolved by the caller. */
 export function rewriteDesignFontFamily(
   value: string,
   resolve: (name: string) => string | undefined,
@@ -151,7 +147,6 @@ export function rewriteDesignFontFamily(
     .join(", ");
 }
 
-/** Browser-parsed declarations of one inline style, safe to apply in the host document. */
 export function sanitizeDesignStyle(
   style: string,
   context: DesignRenderContext,
@@ -178,7 +173,6 @@ export function sanitizeDesignStyle(
   return result;
 }
 
-/** A rendered element layer: HTML, or an element of an inline SVG. */
 export type DesignLayerElement = HTMLElement | SVGElement;
 
 function applyStyle(element: DesignLayerElement, style: string, context: DesignRenderContext) {
@@ -274,7 +268,6 @@ function writeElementLayer(
     const designDisabled = attributes.has("disabled");
     if (!designDisabled) attributes.set(DESIGN_INERT_CONTROL_ATTRIBUTE, "");
     else attributes.delete(DESIGN_INERT_CONTROL_ATTRIBUTE);
-    // Preserve platform Chrome styling for native controls the design left enabled.
     if (designDisabled || !isNativePaintedControl(node)) attributes.set("disabled", "");
     else {
       attributes.set("tabindex", "-1");
@@ -381,7 +374,6 @@ export function createDesignFrameRenderer(
   const update: DesignFrameRenderer["update"] = (frame, context, { skipLayerId = null } = {}) => {
     let changed = false;
     const contextChanged = context !== lastContext;
-    // The released layer is rewritten from the model: typing may have left anything in it.
     const released = lastSkip !== null && lastSkip !== skipLayerId ? lastSkip : null;
     if (contextChanged || frame.style !== lastStyle) {
       root.removeAttribute("style");
@@ -448,8 +440,6 @@ export function createDesignFrameRenderer(
         if (previous!.node.type === "element") previous!.node.children.forEach(keep);
         return element;
       }
-      // A layer moved into another SVG (or out of one), or that became or stopped being a
-      // styled range, is rewritten in its new role.
       const refresh =
         force ||
         id === released ||
@@ -525,7 +515,6 @@ export function createDesignFrameRenderer(
   };
 }
 
-/** Base styles every frame shares; the frame's own style is applied inline on the root. */
 export const DESIGN_FRAME_BASE_CSS = [
   ":host{all:initial;display:block;position:relative;overflow:clip;contain:strict;container-type:size;}",
   ":host>div{position:relative;width:100%;height:100%;overflow:hidden;box-sizing:border-box;background:#fff;color:#000;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:16px;line-height:normal;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}",
@@ -556,7 +545,6 @@ export function buildDesignFrameRoot(
   return renderer.root;
 }
 
-/** Gives a shadow root the frame stylesheet and a renderer that patches it in place. */
 export function attachDesignFrameRenderer(shadow: ShadowRoot): DesignFrameRenderer {
   const sheet = shadow.ownerDocument.createElement("style");
   sheet.textContent = DESIGN_FRAME_BASE_CSS;
@@ -642,7 +630,6 @@ const faceKey = (asset: CanvasAsset) =>
     asset.font?.unicodeRange ?? "",
   ]);
 
-/** Maps a work's authored families to isolated names shared only by identical face sets. */
 export function designFontMap(assets: readonly CanvasAsset[]): Map<string, string> {
   const groups = new Map<string, { name: string; faces: Set<string> }>();
   for (const asset of assets) {
@@ -675,7 +662,6 @@ export const authoredDesignFontName = (registered: string) =>
 export const isDesignFontRegistered = (asset: CanvasAsset, registeredFamily: string) =>
   registeredFaces.has(`${registeredFamily}:${faceKey(asset)}`);
 
-/** Registers one work font in this document once; text using it re-renders when it loads. */
 export function registerDesignFont(asset: LoadedCanvasAsset, registeredFamily: string): void {
   const key = `${registeredFamily}:${faceKey(asset)}`;
   if (asset.mimeType !== "font/woff2" || registeredFaces.has(key)) return;
@@ -724,11 +710,9 @@ export function exportRenderContext(assets: readonly LoadedCanvasAsset[]): {
   };
 }
 
-/** One frame as a standalone XHTML subtree for SVG foreignObject rasterization. */
 export function buildDesignFrameExport(
   frame: Pick<DesignFrame, "layers" | "style" | "width" | "height">,
   assets: readonly LoadedCanvasAsset[],
-  /** Paint only this layer (a layer export): everything else, frame fill included, is transparent. */
   isolateLayerId?: string,
 ): HTMLElement {
   const { context, fontCss } = exportRenderContext(assets);

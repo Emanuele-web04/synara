@@ -1,8 +1,3 @@
-// FILE: voiceRecorderEncoding.ts
-// Purpose: Converts chunked browser microphone samples directly into normalized mono WAV bytes.
-// Layer: Client audio utility
-// Exports: encodeVoiceRecordingWav, splitVoiceRecordingWav
-
 export interface EncodedVoiceRecordingWav {
   readonly bytes: ArrayBuffer;
   readonly durationMs: number;

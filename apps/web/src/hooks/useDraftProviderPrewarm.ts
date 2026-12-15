@@ -1,8 +1,3 @@
-// FILE: useDraftProviderPrewarm.ts
-// Purpose: Asks the server to launch a local draft's provider runtime while the
-//          person is still typing, so the first send finds it already up.
-// Layer: Web hook (no UI)
-
 import type {
   ModelSelection,
   NativeApi,

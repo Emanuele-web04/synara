@@ -1,11 +1,3 @@
-// FILE: useActivityThreads.ts
-// Purpose: The thread lists the sidebar's Activity view, its unread bell, and the Inbox
-//          read, so every surface agrees on which threads count. A mate's task threads in an
-//          ordinary project are listed in Activity once, but their mate notifies for them, so
-//          the bell, the Inbox and Home's restore target leave them out.
-// Layer: Web hook over the normalized store
-// Exports: useActivityThreads
-
 import { useMemo } from "react";
 
 import type { ProjectAgentSummary, ProjectId } from "@synara/contracts";
@@ -27,15 +19,12 @@ import { useWorkspacePathsStore } from "../workspacePathsStore";
 
 interface ActivityThreads {
   readonly sidebarThreads: readonly SidebarThreadSummary[];
-  /** Every thread except hidden Group coordinators. */
   readonly displaySidebarThreads: readonly SidebarThreadSummary[];
   readonly groupProjectIdSet: ReturnType<typeof collectGroupProjectIds>;
   readonly groupThreads: readonly SidebarThreadSummary[];
   /** The unread bell, the Inbox and Home read this list, so a badge can never point at a row
    *  the lists are hiding. Mates' task threads are left out: their mate notifies for them. */
   readonly visibleNonGroupThreads: readonly SidebarThreadSummary[];
-  /** Activity's rows: also mates' task threads in ordinary projects, and snoozed rows for
-   *  its separate section. */
   readonly activityNonGroupThreads: readonly SidebarThreadSummary[];
 }
 

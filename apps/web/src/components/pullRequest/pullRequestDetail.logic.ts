@@ -1,13 +1,3 @@
-// FILE: pullRequestDetail.logic.ts
-// Purpose: Pure helpers shared by every host of the pull request detail surface (the inbox
-//          route's detail pane and the chat right-dock pane): the canonical
-//          pane identity key, the "PR #n" tab chip label, the plain-language state
-//          descriptor, and the flattened chronological timeline event list.
-// Layer: Web domain helpers (no React)
-// Exports: pullRequestDetailInputKey, pullRequestPaneTabLabel, pullRequestDetailInputFromPane,
-//          describePullRequestState, stripHtmlComments, PullRequestTimelineEvent,
-//          buildPullRequestTimelineEvents
-
 import type {
   PullRequestDetail,
   PullRequestDetailInput,
@@ -24,7 +14,6 @@ export function pullRequestDetailInputKey(input: PullRequestDetailInput): string
   return `${input.projectId}:${input.repository}#${input.number}`;
 }
 
-/** Tab chip label for the right-dock pane tab. */
 export function pullRequestPaneTabLabel(number: number): string {
   return `PR #${number}`;
 }
@@ -58,12 +47,10 @@ export function describePullRequestState(state: PullRequestState, isDraft: boole
   return "Closed";
 }
 
-// stripHtmlComments now lives with the rest of the markdown preprocessing.
 export { stripHtmlComments } from "./pullRequestMarkdown.logic";
 
 export interface PullRequestTimelineEvent {
   id: string;
-  /** ISO timestamp the event sorts by. */
   at: string;
   title: string;
   body: string | null;
@@ -77,7 +64,6 @@ export function githubActorName(
   return actor?.name?.trim() || actor?.login?.trim() || null;
 }
 
-/** A pull request's timeline source; issues have no commits and no merge. */
 export type GitHubItemTimelineSource = Pick<
   PullRequestDetail,
   "createdAt" | "author" | "comments" | "closedAt"
@@ -129,7 +115,6 @@ export function buildPullRequestTimelineEvents(
 
 export type PullRequestMergeStatusTone = "success" | "conflict" | "muted";
 
-/** The Merge status line of the detail's info column, from what GitHub reports. */
 export function describePullRequestMergeStatus(
   detail: Pick<PullRequestDetail, "state" | "isDraft" | "mergeability" | "baseBranch">,
 ): { tone: PullRequestMergeStatusTone; label: string } {
@@ -145,7 +130,6 @@ export function describePullRequestMergeStatus(
   return { tone: "muted", label: "Merge status unknown" };
 }
 
-/** "24 successful", "2 failing, 22 successful": the checks row's one-line summary. */
 export function describePullRequestChecksBrief(
   checks: ReadonlyArray<{
     status: PullRequestDetail["checks"][number]["status"];

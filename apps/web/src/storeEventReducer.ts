@@ -1,7 +1,3 @@
-// FILE: storeEventReducer.ts
-// Purpose: Reduces ordered orchestration domain events into normalized client state.
-// Exports: Normal and hot-path event batch reducers.
-
 import {
   type OrchestrationEvent,
   type OrchestrationPendingInteraction,
@@ -1038,7 +1034,6 @@ function applyOrchestrationEvent(
     }
 
     case "thread.deleted":
-      // Deletion is terminal for both active sidebar rows and archived settings rows.
       return removeDeletedThreadFromClientState(state, event.payload.threadId, event.sequence);
 
     case "thread.meta-updated":
@@ -1955,8 +1950,6 @@ function applyThreadActivityEventBatch(
     state,
     firstEvent.payload.threadId,
     (thread) => {
-      // One accumulator for the whole batch: appending N activities used to re-normalize the
-      // full activity list N times (O(batch x activities)); it is now O(batch) amortised.
       const activityAccumulator = createThreadActivityAccumulator(thread.activities);
       let nextPendingInteractions = thread.pendingInteractions;
       let updatedAt = thread.updatedAt ?? thread.createdAt;

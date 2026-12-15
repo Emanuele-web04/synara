@@ -102,7 +102,6 @@ import {
   PALETTE_TEXT_CLASS,
 } from "./sidebarSearchPaletteStyles";
 
-// Actions that live under the "Settings" heading when the palette is idle.
 const SETTINGS_ACTION_IDS: ReadonlySet<string> = new Set([
   "settings",
   "usage-settings",
@@ -135,7 +134,6 @@ interface SidebarSearchPaletteProps {
   onOpenImportedThread: (threadId: ThreadId) => void;
 }
 
-// Second page of the "Import projects" command: pick which local tool to import from.
 const IMPORT_PROJECTS_SOURCES: readonly {
   id: string;
   labelKey: string;
@@ -249,8 +247,6 @@ function hasTokenPrefixOf(query: string, keyword: string): boolean {
   return queryTokens(query).some((token) => token.length >= 2 && keyword.startsWith(token));
 }
 
-// Keep the palette quiet by default, then expose focused appearance actions
-// once the user is clearly asking about theme modes.
 function buildThemeCommandItems(input: {
   query: string;
   resolvedTheme: "light" | "dark";
@@ -1078,8 +1074,6 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                   </CommandGroup>
                 ) : null}
 
-                {/* Recent threads lead when idle (mirrors the Ctrl+Tab switcher order);
-                    with a query the group turns into the thread matches. */}
                 {!isBrowsing && matchedThreads.length > 0 ? (
                   <CommandGroup>
                     <CommandGroupLabel className={PALETTE_GROUP_LABEL_CLASS}>
@@ -1141,7 +1135,6 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                                   query={query}
                                 />
                               </div>
-                              {/* Keep the idle row compact; metadata search context appears below. */}
                               <span className={cn(PALETTE_META_CLASS, "flex min-w-0 gap-2")}>
                                 <span className="min-w-0 truncate">{thread.projectName}</span>
                                 {thread.host ? (

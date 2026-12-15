@@ -1,24 +1,10 @@
-// FILE: pullRequestText.ts
-// Purpose: Semantic text roles for the pull request surfaces — sizes driven by the app
-//          typography variables so every label tracks the user's font-size setting exactly
-//          like the shared Button/Input controls do, plus the one quiet ink the ambient
-//          metadata shares. Pick the role, not a pixel size or a raw color — fixed text
-//          utilities are banned in this folder.
-// Layer: Pull request presentation
-// Exports: PR_SECTION_TITLE_TEXT_CLASS_NAME, PR_BODY_TEXT_CLASS_NAME, PR_META_TEXT_CLASS_NAME,
-//          PR_FINE_TEXT_CLASS_NAME, PR_QUIET_INK_CLASS_NAME
-
-/** Section titles (the Description / Checks / Comments disclosure headers). */
 export const PR_SECTION_TITLE_TEXT_CLASS_NAME =
   "text-[length:calc(var(--app-font-size-ui-lg,13px)*1.16)]";
 
-/** Emphasized copy one step above the UI base: row titles, markdown bodies, timeline entries. */
 export const PR_BODY_TEXT_CLASS_NAME = "text-ui-lg";
 
-/** Standard UI text: meta rows, section labels, descriptions, empty states. */
 export const PR_META_TEXT_CLASS_NAME = "text-ui";
 
-/** Fine print: timestamps, branch names, counters, file paths, group headers. */
 export const PR_FINE_TEXT_CLASS_NAME = "text-ui-sm";
 
 /** The ink for ambient metadata that frames a pull request without competing with it: author,

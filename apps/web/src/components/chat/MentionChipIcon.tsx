@@ -1,10 +1,3 @@
-// FILE: MentionChipIcon.tsx
-// Purpose: Shared icon renderer for mention chips. Keeps file, folder, and
-//          plugin glyphs identical between Lexical composer chips and React
-//          sent-message chips.
-// Layer: UI shared component/helper
-// Exports: MentionChipIcon, createMentionChipIconElement
-
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 import { getFileIconName, inferEntryKindFromPath } from "~/file-icons";
 import {

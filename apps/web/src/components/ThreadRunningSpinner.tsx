@@ -1,8 +1,3 @@
-// FILE: ThreadRunningSpinner.tsx
-// Purpose: Shared inline running/pulse spinner for sidebar thread status slots.
-// Layer: Sidebar UI primitive
-// Exports: ThreadRunningSpinner, ThreadBackgroundWorkSpinner
-
 import { useRef } from "react";
 
 import { useTimelineSynchronizedAnimations } from "~/lib/animationTimelineSync";
@@ -21,7 +16,6 @@ const LINE_WIDTH = 2;
 const RADIUS = (CANVAS - LINE_WIDTH) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const ARC_LENGTH = (0.72 - 0.16) * CIRCUMFERENCE;
-// Dashed ring for background work: 2-unit dashes over a 4.6-unit period.
 const BACKGROUND_DASH = "2 2.6";
 
 export function ThreadRunningSpinner({ className }: { className?: string }) {

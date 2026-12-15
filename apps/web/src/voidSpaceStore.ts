@@ -1,16 +1,14 @@
 import { executionKey } from "./lib/hosts/executionContext";
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: voidSpaceStore.ts
-// Purpose: Persists what the user calls the group of projects that are in no Space.
-// Layer: Web UI state
+// Persists what the user calls the group of projects that are in no Space.
 // Why: "Void" is Synara's word for "not filed yet", and it is the one Space label a user
-//      cannot rename through the orchestration commands — there is no row behind it. Most
-//      installs leave every project there, so the sidebar's loudest label is also its least
-//      meaningful one (and untranslatable). This keeps a per-install name and icon for it.
+// cannot rename through the orchestration commands — there is no row behind it. Most
+// installs leave every project there, so the sidebar's loudest label is also its least
+// meaningful one (and untranslatable). This keeps a per-install name and icon for it.
 //
-//      Local storage rather than a server setting: this is presentation only, it must resolve
-//      synchronously on first paint (the sidebar header renders the name before any query
-//      settles), and no server-side decision reads it. Windows stay in sync through `storage`.
+// Local storage rather than a server setting: this is presentation only, it must resolve
+// synchronously on first paint (the sidebar header renders the name before any query
+// settles), and no server-side decision reads it. Windows stay in sync through `storage`.
 
 import { SPACE_NAME_MAX_LENGTH } from "@synara/contracts";
 import { create } from "zustand";
@@ -102,7 +100,6 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** Subscribing read for components; the object identity is stable between edits. */
 export function useVoidSpace(): VoidSpacePresentation {
   return useVoidSpaceStore((state) => state.voidSpace);
 }

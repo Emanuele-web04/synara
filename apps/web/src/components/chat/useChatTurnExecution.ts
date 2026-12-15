@@ -243,7 +243,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
       }
       let createdServerThreadForLocalDraft = false;
       let createdWorktreeForSendPath: string | null = null;
-      // Set once the server reports that it started cloning dependency trees.
       let worktreeCopiesDependencies = false;
       let switchedToLocalCheckout = false;
       let turnStartSucceeded = false;
@@ -266,7 +265,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           const worktreePathToRemove = createdWorktreeForSendPath;
           createdWorktreeForSendPath = null;
           if (worktreePathToRemove) {
-            // Best-effort: a leftover worktree is inert and reclaimable later.
             void api.git
               .removeWorktree({
                 cwd: targetProjectCwdForSend,
@@ -883,8 +881,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           }
           if (turnUnsettled) rememberRestoredComposerTurn(threadIdForSend, messageIdForSend);
         }
-        // A handoff refused by the source's background tasks is explained by
-        // the composer notice, which also offers to stop them.
         if (!setupCancelled && !(err instanceof ProviderHandoffBackgroundTasksError)) {
           setThreadError(
             threadIdForSend,

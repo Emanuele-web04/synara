@@ -1,11 +1,3 @@
-// FILE: FontPicker.tsx
-// Purpose: Searchable font family picker for the canvas inspector: fonts already in the work
-//          first, then the Google Fonts catalog, with Favorites (a star per family, kept
-//          per viewer). Picking a catalog font downloads it into the work before the family is
-//          written.
-// Layer: Canvas editor UI
-// Depends on: ui/combobox + PickerPanelShell (same shell as ProjectPicker), react-query.
-
 import type { CanvasFontCatalog, CanvasFontFamily, CanvasWork } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Schema from "effect/Schema";
@@ -42,13 +34,11 @@ import { runCanvasWrite } from "../canvasWorkCache";
 import { fontFamilyValue, isMixed, searchFamilies, type MaybeMixed } from "./inspectorValues";
 import { settleAfter } from "~/lib/settle";
 
-/** Catalog results shown per search; typing narrows the rest. */
 const CATALOG_LIMIT = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FAVORITES_STORAGE_KEY = "synara.canvas.fontFavorites";
 const FavoritesSchema = Schema.Array(Schema.String);
 
-/** Keeps a press on the star from also picking the row it sits in. */
 const stopRowEvent = (event: SyntheticEvent) => {
   event.preventDefault();
   event.stopPropagation();
@@ -56,7 +46,6 @@ const stopRowEvent = (event: SyntheticEvent) => {
 
 export const canvasFontCatalogQueryKey = ["canvas-font-catalog"] as const;
 
-/** The Google Fonts catalog; fetched once per session and kept. */
 export function useCanvasFontCatalog(enabled = true) {
   return useQuery<CanvasFontCatalog>({
     queryKey: canvasFontCatalogQueryKey,
@@ -82,7 +71,6 @@ export function FontPicker({
   onApply,
 }: {
   work: CanvasWork;
-  /** The family as designs name it ("Inter"), or MIXED. */
   value: MaybeMixed<string> | undefined;
   disabled?: boolean;
   /** Writes the `font-family` value; called after a catalog font is installed. */
@@ -246,7 +234,6 @@ export function FontPicker({
       >
         <ComboboxTrigger
           aria-label={t("workspace:canvasInspectorFontFamily")}
-          // The app's select trigger, as every inspector select.
           className={cn(selectTriggerVariants({ size: "xs", variant: "filled" }), "min-w-0")}
           data-disabled={disabled || busy ? "" : undefined}
         >

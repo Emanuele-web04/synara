@@ -1,14 +1,3 @@
-// FILE: AppTour.tsx
-// Purpose: The app tour: the workspace dims, the real control a step is about gets a
-//          ring, and a step card with a small animated scene floats beside it. Next,
-//          Back, the dots and ← → walk the steps; ✕, Escape or a click outside ends it.
-// Layer: Root web overlay (mounted by FeatureTourDialog, which owns when it runs)
-// Exports: AppTour
-//
-// The card is a modal Base UI dialog positioned beside its anchor, so focus is trapped
-// and restored like every other dialog. The spotlight is that dialog's backdrop: a
-// rounded hole cut with a spread shadow, gliding between anchors.
-
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import {
   useEffect,
@@ -35,7 +24,6 @@ const CARD_HEIGHT_ESTIMATE = 330;
 const VIEWPORT_MARGIN = 12;
 const SPOTLIGHT_PADDING = 5;
 const CARET_SIZE = 10;
-/** The card's hero band height (`min-h-36`); a caret beside it takes the band's tint. */
 const CARD_BAND_HEIGHT = 144;
 const GLIDE_CLASS_NAME = "duration-[420ms] ease-[cubic-bezier(0.2,0.8,0.2,1)]";
 
@@ -79,7 +67,6 @@ function useAnchorRect(element: HTMLElement | null): TourRect | null {
     if (!element) return;
     element.scrollIntoView({ block: "nearest", inline: "nearest" });
     const measure = () => {
-      // A control that remounted mid-step keeps the ring where it last was.
       if (!element.isConnected) return;
       const box = element.getBoundingClientRect();
       const rect = { left: box.left, top: box.top, width: box.width, height: box.height };
@@ -280,7 +267,6 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
                 <XIcon />
               </DialogPrimitive.Close>
 
-              {/* The copy below remounts per step; this stable region announces the move. */}
               <p aria-live="polite" aria-atomic="true" className="sr-only">
                 {t("onboarding:appTourStepOf", { current: index + 1, total })}
                 {": "}
@@ -340,7 +326,6 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
   );
 }
 
-/** A small notch on the card's facing edge, pointing at the anchor. */
 function Caret(props: {
   side: "right" | "bottom" | "left" | "top" | "center";
   offset: number;

@@ -1,11 +1,6 @@
 import { readWorkspaceFrame } from "./lib/hosts/workspaceFrame";
 import { executionNamespace } from "./lib/hosts/executionContext";
 import { executionSessionStorage } from "./lib/hosts/executionStorage";
-// FILE: appNavigation.ts
-// Purpose: Owns the TanStack history instance and browser-style app navigation controls.
-// Layer: Web app routing utility
-// Exports: appHistory, route navigation helpers, and navigation availability state
-// Depends on: TanStack Router history and the Electron environment flag
 
 import {
   createBrowserHistory,

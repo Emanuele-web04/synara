@@ -1,10 +1,4 @@
 import { normalizeGitHubPullRequestUrl } from "@synara/shared/githubRepository";
-// FILE: environmentPullRequest.logic.ts
-// Purpose: Pure display/prompt helpers for the Environment panel "Pull request" section —
-//          check-rollup summaries, review-comment display models, the repair prompts that
-//          hand comments / failing checks / conflicts to the agent, and the composer
-//          context cards ("Repair", "Add to chat") that carry those prompts.
-// Layer: Web domain helpers (no React)
 
 import {
   PULL_REQUEST_AUTO_FIX_MAX_ATTEMPTS,
@@ -146,9 +140,9 @@ function stripInlineMarkdown(line: string): string {
   });
   const stripped = protectedLine
     .replace(/!\[\s*badge\s*\]\([^)]*\)/gi, "") // image whose alt is only "Badge" → nothing
-    .replace(/!\[([^\]]*?)(?:\s+badge)?\]\([^)]*\)/gi, "$1") // markdown image → alt text
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // markdown link → link text
-    .replace(/<\/?[a-zA-Z][^<>]*>/g, "") // HTML tags (<sub>, <img …>, <details>, …)
+    .replace(/!\[([^\]]*?)(?:\s+badge)?\]\([^)]*\)/gi, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/<\/?[a-zA-Z][^<>]*>/g, "")
     .replace(/^#{1,6}\s+/, "")
     .replace(/\*\*(.+?)\*\*/g, "$1")
     .replace(/__(.+?)__/g, "$1")
@@ -292,7 +286,6 @@ export function buildFixFailingChecksPrompt(input: {
   ].join("\n\n");
 }
 
-// Repair → Everything: one prompt that covers every actionable item the snapshot reports.
 export function buildRepairEverythingPrompt(input: {
   prNumber: number;
   prUrl: string;
@@ -430,7 +423,6 @@ export interface PullRequestRepairAvailability {
   comments: number;
   failingChecks: number;
   conflicts: boolean;
-  /** Everything the Repair menu could hand off, for the trigger's count badge. */
   total: number;
 }
 
@@ -441,7 +433,6 @@ export interface PullRequestAutoFixDisplay {
   title: string;
 }
 
-/** A chat watches each PR separately; a PR missing from the list has auto-fix off. */
 export function findPullRequestAutoFixState(
   states: ReadonlyArray<PullRequestAutoFixState>,
   pullRequestUrl: string | null | undefined,
@@ -456,7 +447,6 @@ export function findPullRequestAutoFixState(
     : null;
 }
 
-// A paused auto-fix reads as unchecked: ticking it again is how the user resumes.
 export function describePullRequestAutoFix(
   state: PullRequestAutoFixState | null,
 ): PullRequestAutoFixDisplay {
@@ -526,7 +516,6 @@ function joinCardList(parts: ReadonlyArray<string>): string {
   return truncate(parts.join(", "), CARD_SUBTITLE_MAX_LENGTH);
 }
 
-/** Plain-language state line for the reference card and prompt: "Draft", "Open, has conflicts". */
 function describePullRequestState(pr: PullRequestCardSource): string {
   if (pr.state !== "open") {
     return pr.state === "merged" ? "Merged" : "Closed";
@@ -680,28 +669,23 @@ export function buildPullRequestContextCard(input: {
   }
 }
 
-// --- GitHub inbox: Send to agent / Ask cards (pull requests and issues)
-
 const ITEM_PROMPT_BODY_MAX_LENGTH = 6_000;
 const ITEM_PROMPT_COMMENT_MAX_LENGTH = 1_500;
 // The latest discussion matters most; older comments stay on GitHub, linked from the prompt.
 export const ITEM_PROMPT_MAX_COMMENTS = 12;
 
-/** What the inbox knows about a pull request or issue, from either detail. */
 export interface GitHubItemCardSource {
   itemKind: "pullRequest" | "issue";
   number: number;
   title: string;
   url: string;
   repository: string;
-  /** Plain-language state: "Open", "Closed as completed", "Merged", "Draft". */
   stateLabel: string;
   author: string | null;
   labels: ReadonlyArray<string>;
   body: string;
   comments: ReadonlyArray<Pick<PullRequestComment, "author" | "body" | "kind" | "path">>;
   commentsTruncated: boolean;
-  /** Pull requests only. */
   branches?: { head: string; base: string } | undefined;
 }
 
@@ -775,7 +759,6 @@ export function buildGitHubItemReferencePrompt(
   ].join("\n\n");
 }
 
-/** The composer card for an inbox item: "#n title" over "Issue in owner/repo". */
 export function createGitHubItemContextDraft(
   item: GitHubItemCardSource,
   options: { checkedOut: boolean },

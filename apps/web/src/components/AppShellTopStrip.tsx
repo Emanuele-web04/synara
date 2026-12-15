@@ -1,10 +1,3 @@
-// FILE: AppShellTopStrip.tsx
-// Purpose: The rail layout's window-chrome strip over the rail and panel: drag region,
-//          traffic-light gutter, and the leading chrome cluster (sidebar toggle + route
-//          arrows). Route headers own the band to its right; with the panel collapsed the
-//          strip narrows to the rail and the route header normally takes over.
-// Layer: App shell component
-
 import { isElectron } from "~/env";
 import {
   DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,

@@ -1,8 +1,3 @@
-// FILE: threadDetailResumeCursors.ts
-// Purpose: Per-thread resume cursors so resubscribes replay only the event gap.
-// Layer: Web subscription utility
-// Exports: Cursor read/advance/clear helpers and the subscribe-input builder.
-
 import type { OrchestrationSubscribeThreadInput, ThreadId } from "@synara/contracts";
 
 // Invariant: a cursor exists for a thread only while the store's cached detail
@@ -18,7 +13,6 @@ import type { OrchestrationSubscribeThreadInput, ThreadId } from "@synara/contra
 // resetThreadDetailResumeCursors).
 const resumeCursorByThreadId = new Map<ThreadId, number>();
 
-/** Advance-only write for live/replayed events applied on top of cached detail. */
 export function advanceThreadDetailResumeCursor(threadId: ThreadId, sequence: number): void {
   const current = resumeCursorByThreadId.get(threadId);
   if (current === undefined || sequence > current) {

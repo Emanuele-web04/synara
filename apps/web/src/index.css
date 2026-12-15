@@ -23,7 +23,6 @@
   /* Same 50ms step, half the speed: background work that keeps going without you. */
   --animate-spin-stepped-slow: spin-stepped 2.6s steps(52, end) infinite;
   --font-sans: var(--font-ui-family);
-  /* Font sizes that follow the size chosen in Settings (useAppTypography). */
   --text-ui: var(--app-font-size-ui);
   --text-ui-lg: var(--app-font-size-ui-lg);
   /* A page's lede and headline figures: one step above ui-lg, still scaled by Settings. */
@@ -37,7 +36,6 @@
   --text-chat-code: var(--app-font-size-chat-code);
   --text-chat-meta: var(--app-font-size-chat-meta);
   --text-chat-tiny: var(--app-font-size-chat-tiny);
-  /* Inline visual labels and headline figures, scaled from the chat size like the reply. */
   --text-chat-sm: calc(var(--app-font-size-chat) * 0.86);
   --text-chat-display: calc(var(--app-font-size-chat) * 1.6);
   --font-display: var(--font-display-family);
@@ -176,8 +174,6 @@
       0 0 / 100% 100% no-repeat;
   }
 
-  /* Empty chat landing over the dithered backdrop (EmptyChatBackdrop.tsx): a soft halo in
-     the page background keeps the heading and banner legible over the dots. */
   [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] {
     text-shadow:
       0 0 1px var(--background),
@@ -228,7 +224,6 @@
     );
     line-height: 1.15;
   }
-  /* The lead figure: one number set large above the rest. */
   .inline-visual-lead-value {
     font-size: clamp(
       calc(var(--app-font-size-chat) * 2),
@@ -255,7 +250,6 @@
     .inline-visual-stats[data-count="3"] > :last-child {
       grid-column: auto;
     }
-    /* Five cells: three above two wider ones. */
     .inline-visual-stats[data-count="5"] {
       --stat-per-row: 3;
       grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -274,7 +268,6 @@
     }
   }
 
-  /* Compared options sit side by side once each keeps a readable width. */
   .inline-visual-compare {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -412,7 +405,6 @@
     --app-rail-inset-border-hover: color-mix(in srgb, white 18%, transparent);
   }
 
-  /* The panel is the block's left end: border on its outer three sides only. */
   .app-rail-panel {
     margin-bottom: var(--app-rail-inset-gap);
     background: var(--app-rail-panel-background);
@@ -435,7 +427,6 @@
     --app-rail-tab-active-surface: var(--app-glass-raised-surface);
   }
 
-  /* Dark: the raised tint is darker than the coat, so the tab keeps a light ink tint. */
   :root.dark[data-window-translucency="window"] [data-sidebar-layout="rail"] {
     --app-rail-tab-active-surface: color-mix(in srgb, var(--foreground) 8%, transparent);
   }
@@ -589,7 +580,6 @@
   animation: scene-float 6s ease-in-out infinite;
 }
 
-/* A dot travelling along a link: set --scene-travel-x / --scene-travel-y on the element. */
 @keyframes scene-packet {
   0% {
     opacity: 0;
@@ -617,7 +607,6 @@
   animation: scene-packet 2.8s cubic-bezier(0.45, 0, 0.25, 1) infinite;
 }
 
-/* A soft ring that swells and fades around something live. */
 @keyframes scene-halo {
   0% {
     opacity: 0.6;
@@ -635,7 +624,6 @@
   animation: scene-halo 2.8s ease-out infinite;
 }
 
-/* One-shot rise into place; stagger with animation-delay. */
 @keyframes scene-rise {
   from {
     opacity: 0;
@@ -657,7 +645,6 @@
   animation: scene-fade-in 700ms ease-out backwards;
 }
 
-/* Strokes drawn from their start: give the path or line pathLength="1". */
 @keyframes scene-draw {
   from {
     stroke-dashoffset: 1;
@@ -679,7 +666,6 @@
   animation: scene-spin 90s linear infinite;
 }
 
-/* Three items stacked in one slot take turns; delay each by a third of the cycle. */
 @keyframes scene-cycle {
   0% {
     opacity: 0;
@@ -704,7 +690,6 @@
   animation: scene-cycle 4.8s ease-in-out infinite;
 }
 
-/* A toggle switching on once: the knob slides in, the track takes its colour. */
 @keyframes scene-switch-knob {
   from {
     transform: translateX(calc(-1 * var(--scene-switch-travel, 9px)));
@@ -725,7 +710,6 @@
   animation: scene-switch-track 360ms ease-out 900ms backwards;
 }
 
-/* A key pressed at the start of each AppSnap loop. */
 @keyframes scene-keypress {
   0%,
   14%,
@@ -743,7 +727,6 @@
   animation: scene-keypress 4.2s ease-in-out infinite;
 }
 
-/* The snap frame, then its "added" chip: appear, hold, fade, on the keypress loop. */
 @keyframes scene-snap-frame {
   0%,
   12% {
@@ -792,7 +775,6 @@
   animation: scene-snap-chip 4.2s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
 }
 
-/* A status that settles: something running flips to done on a slow loop. */
 @keyframes scene-settle-out {
   0%,
   46% {
@@ -856,7 +838,6 @@
     animation: none;
   }
 
-  /* Reduced motion keeps the first of a cycling slot. */
   .scene-cycle:first-child {
     opacity: 1;
   }
@@ -887,7 +868,6 @@
   }
 }
 
-/* Suppress all transitions during theme changes */
 .no-transitions,
 .no-transitions *,
 .no-transitions *::before,
@@ -896,7 +876,6 @@
   animation-duration: 0s !important;
 }
 
-/* Theme settings contrast slider thumb (range input) */
 .theme-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -964,8 +943,6 @@
 :root {
   color-scheme: light;
   --radius: 0.625rem;
-  /* Depth of the fade where scrolling content meets an edge (transcript, sidebar
-     panel, ScrollArea `scrollFade`). */
   --scroll-edge-fade-size: 1.5rem;
   /* User bubbles (chatTypography.ts). One line: half the bubble height (chat line height +
      py-2.5 + 1px border on each side), a capsule. Wrapped: a softer squircle corner. Both
@@ -997,8 +974,6 @@
   --font-chat-code-family: var(--theme-font-code-family, var(--font-mono-family));
   --terminal-font-family: "JetBrainsMono NFM", "JetBrainsMono NF", "JetBrains Mono", monospace;
   --app-shell-background: transparent;
-  /* Width of the rail layout's fixed icon column (see AppRail): 36px buttons with 7.5px
-     either side. */
   --app-rail-width: calc(3.25rem - 1px);
   /* Short vertical hairline marking a boundary inside a top bar: the rail header divider
      and the dividers between surface tabs share it so they read as the same mark. */
@@ -1050,8 +1025,6 @@
   --status-open: var(--color-decoration-added, var(--success));
   --status-merged: var(--color-indigo-500);
   --status-neutral: var(--color-zinc-500);
-  /* Project palette (Edit project → Icons). Same recipe as the status tints: the plain
-     color in light, a step toward white in dark. */
   --project-red: var(--color-red-500);
   --project-orange: var(--color-orange-500);
   --project-yellow: var(--color-yellow-500);
@@ -1162,7 +1135,6 @@ body {
   letter-spacing: normal;
 }
 
-/* Keep transcript-only code surfaces on the chat-specific coding font stack. */
 .font-chat-code {
   font-family: var(--font-chat-code-family);
 }
@@ -1179,7 +1151,6 @@ body,
   overscroll-behavior-y: none;
 }
 
-/* Preserve inset variant rounding (inherits from the main element) */
 [data-slot="sidebar"][data-variant="inset"]
   ~ [data-slot="sidebar-inset"]
   > [data-slot="sidebar-inset-surface"] {
@@ -1193,7 +1164,6 @@ input {
   font-family: var(--font-mono-family);
 }
 
-/* Window drag region (frameless titlebar) */
 .drag-region {
   -webkit-app-region: drag;
 }
@@ -1344,7 +1314,6 @@ input {
   left: 2px !important;
 }
 
-/* Reasoning select -- clickable label surface */
 label:has(> select#reasoning-effort) {
   position: relative;
 }
@@ -1357,7 +1326,6 @@ label:has(> select#reasoning-effort) select {
   height: 100%;
 }
 
-/* Chat markdown rendering */
 .chat-markdown {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1585,7 +1553,6 @@ label:has(> select#reasoning-effort) select {
   padding-inline-start: 0.8rem;
 }
 
-/* GitHub `> [!NOTE]` alerts (tagged by remarkGithubAlerts). */
 .chat-markdown blockquote[data-github-alert] {
   --github-alert-color: var(--info);
   border-left-width: 3px;
@@ -2151,7 +2118,6 @@ label:has(> select#reasoning-effort) select {
   color: var(--muted-foreground);
 }
 
-/* Documents breathe more than chat replies. */
 .editor-markdown-preview .chat-markdown p,
 .editor-markdown-preview .chat-markdown ul,
 .editor-markdown-preview .chat-markdown ol,
@@ -2170,7 +2136,6 @@ label:has(> select#reasoning-effort) select {
   margin-top: 0.35rem;
 }
 
-/* Local image preview used by editor file and diff views. */
 .local-image-preview {
   position: relative;
   display: flex;
@@ -2231,8 +2196,6 @@ label:has(> select#reasoning-effort) select {
   color: var(--muted-foreground);
 }
 
-/* Shared frosted pill chrome for the preview's hover download button and the
-   error card's download action. */
 .local-image-preview__download,
 .local-image-error__action {
   display: inline-flex;
@@ -2275,7 +2238,6 @@ label:has(> select#reasoning-effort) select {
   opacity: 1;
 }
 
-/* Shared error card used by chat markdown images and editor/diff previews. */
 .local-image-error {
   display: inline-flex;
   align-items: center;
@@ -2289,7 +2251,6 @@ label:has(> select#reasoning-effort) select {
   background: color-mix(in srgb, var(--muted) 35%, transparent);
 }
 
-/* Sits in chat prose: keep paragraph rhythm and match the image card width. */
 .local-image-error--prose {
   margin: 0.55rem 0;
   max-width: min(255px, 100%);
@@ -2326,7 +2287,6 @@ label:has(> select#reasoning-effort) select {
   color: var(--muted-foreground);
 }
 
-/* Pill chrome shared with .local-image-preview__download above. */
 .local-image-error__action {
   gap: 0.35rem;
   flex: 0 0 auto;
@@ -2335,8 +2295,6 @@ label:has(> select#reasoning-effort) select {
   font-weight: 500;
 }
 
-/* In-app PDF viewer (pdf.js canvas + text/link layers). The scroll area centers
-   a stack of page sheets over a muted backdrop, matching the rest of the chrome. */
 .pdf-viewer-scroll {
   display: flex;
   flex-direction: column;
@@ -2360,7 +2318,6 @@ label:has(> select#reasoning-effort) select {
   display: block;
 }
 
-/* pdf.js text layer: transparent, selectable runs positioned over the canvas. */
 .pdf-viewer-page__text-layer {
   --scale-factor: 1;
   position: absolute;
@@ -2404,7 +2361,6 @@ label:has(> select#reasoning-effort) select {
   top: 0;
 }
 
-/* Clickable links (external URLs + internal page jumps) drawn over the canvas. */
 .pdf-viewer-page__link-layer {
   position: absolute;
   inset: 0;
@@ -2452,7 +2408,6 @@ label:has(> select#reasoning-effort) select {
   word-break: break-word;
 }
 
-/* Generated image preview/download card rendered inline from markdown ![alt](file.png) */
 .chat-generated-image {
   position: relative;
   display: inline-block;
@@ -3278,7 +3233,6 @@ label:has(> select#reasoning-effort) select {
   opacity: 1;
 }
 
-/* Shared pill styling for the Expand and Download actions on hover */
 .chat-generated-image__overlay-pill {
   display: inline-flex;
   align-items: center;
@@ -3297,7 +3251,6 @@ label:has(> select#reasoning-effort) select {
   user-select: none;
 }
 
-/* Download pill — placed in the top-right corner with the same padding as the bottom overlay */
 .chat-generated-image__overlay-pill--download {
   position: absolute;
   top: 0.75rem;
@@ -3378,7 +3331,6 @@ label:has(> select#reasoning-effort) select {
   border-bottom: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
   text-align: start;
   vertical-align: top;
-  /* Break between words; only a text column may also break inside one (below). */
   overflow-wrap: break-word;
   word-break: normal;
 }
@@ -3400,7 +3352,6 @@ label:has(> select#reasoning-effort) select {
   border-bottom: 0;
 }
 
-/* Text columns give up width first; the floor stops them collapsing to a letter per line. */
 .chat-markdown td[data-table-column="text"] {
   min-width: 6em;
   overflow-wrap: anywhere;
@@ -3439,7 +3390,6 @@ diffs-container {
   --diffs-header-font-family: var(--font-chat-code-family);
 }
 
-/* Diffs theme bridge (match diff surfaces to app palette) */
 .diff-panel-viewport {
   /* Keep raw patch fallback and any unthemed diff chrome on the coding font stack. */
   font-family: var(--font-chat-code-family);
@@ -3499,7 +3449,6 @@ diffs-container {
       var(--surface-border-strength),
     transparent
   );
-  /* Light keeps rail and input identical; only dark splits them (see below). */
   --composer-stacked-border: var(--surface-border);
 }
 
@@ -3603,13 +3552,11 @@ diffs-container {
    inside the card, so the route wrappers that hold a top bar go transparent (below) and the
    rounded ::before shows through. The block has no shadow: its edge is the 1px border. */
 [data-sidebar-layout="rail"] {
-  /* Route body corners: square only where the panel joins it. */
   --app-rail-block-radii: 0 var(--app-rail-inset-radius) var(--app-rail-inset-radius) 0;
   /* The card's own corners: its top edge is the band, so only the bottom ones round. */
   --app-rail-card-radii: 0 0 var(--app-rail-inset-radius) 0;
 }
 
-/* Embedded content shares the controller's single window coat. */
 :root[data-workspace-frame="true"] body,
 :root[data-workspace-frame="true"] [data-sidebar-layout="rail"] {
   background: transparent;
@@ -3683,12 +3630,10 @@ diffs-container {
   --app-terminal-surface: transparent;
 }
 
-/* xterm's stylesheet backs the viewport with black, normally hidden under the theme fill. */
 :root[data-window-translucency="window"] .xterm .xterm-viewport {
   background-color: transparent;
 }
 
-/* The dock's bottom-right corner is the block's corner. */
 [data-sidebar-layout="rail"] [data-slot="sidebar"][data-side="right"] [data-slot="sidebar-inner"] {
   overflow: hidden;
   border-bottom-right-radius: var(--app-rail-inset-radius);
@@ -3738,8 +3683,6 @@ diffs-container {
   transition: border-width 0s linear 300ms;
 }
 
-/* Short divider on the shell band above the seam, detached from the band's edges, marking
-   where the route header starts next to the panel. Hidden with the panel. */
 [data-sidebar-layout="rail"] .app-rail-header-divider {
   position: absolute;
   top: calc((var(--app-top-strip-height) - var(--app-chrome-divider-height)) / 2);
@@ -3855,7 +3798,6 @@ diffs-container {
   }
 }
 
-/* A covering header reserves just the part of the controls extending past the rail. */
 :root[data-runtime="electron"][data-macos-fullscreen] [data-sidebar-leading-space] {
   margin-left: calc(var(--fullscreen-leading-controls-x) - var(--app-rail-width));
 }
@@ -3885,15 +3827,12 @@ diffs-container {
   }
 }
 
-/* Pull request description/comment prose: long-form reading, roomier than chat bubbles.
-   Composes with .chat-markdown (which zeroes first/last child margins). */
 .pull-request-prose {
   line-height: 1.7;
 }
 .chat-markdown img[data-expandable-image] {
   cursor: zoom-in;
 }
-/* Images sharing a paragraph with prose get their own line (remarkImageRows). */
 .chat-markdown .chat-markdown-image-row {
   display: block;
 }
@@ -4083,7 +4022,6 @@ diffs-container {
   backdrop-filter: none;
 }
 
-/* The stacked rail stays the lighter continuation of the input. */
 :root[data-window-translucency="window"] .chat-composer-stacked-top {
   background: color-mix(in srgb, var(--app-glass-raised-surface) 50%, transparent);
 }
@@ -4102,7 +4040,6 @@ diffs-container {
   background: color-mix(in srgb, var(--composer-tray-tone) 88%, transparent);
 }
 
-/* Interactive raised surfaces (cards, selects) lift one more step on hover. */
 :root[data-window-translucency="window"] .app-glass-raised:is(button, [role="button"]):hover {
   background:
     linear-gradient(var(--app-glass-raised-surface), var(--app-glass-raised-surface)),
@@ -4202,7 +4139,6 @@ diffs-container {
   backdrop-filter: var(--app-composer-picker-backdrop-filter, blur(32px));
 }
 
-/* Density tokens per size modifier (--normal / --small). Width is opt-in below. */
 .composer-picker-menu--normal {
   --picker-menu-body-p: 0.25rem;
   --picker-option-min-h: 1.625rem;
@@ -4246,7 +4182,6 @@ diffs-container {
   max-width: min(11.25rem, 92vw);
 }
 
-/* Size-aware option rows inside composer picker shells. */
 .composer-picker-menu--small [data-slot="menu-item"],
 .composer-picker-menu--small [data-slot="menu-radio-item"],
 .composer-picker-menu--small [data-slot="menu-checkbox-item"],
@@ -4352,7 +4287,6 @@ diffs-container {
   align-items: stretch;
 }
 
-/* Thin scrollbar for long model-provider lists inside picker submenus. */
 .composer-picker-scroll {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--foreground) 13%, transparent) transparent;
@@ -4476,7 +4410,6 @@ diffs-container {
   --canvas-pin-scale: clamp(0.5, calc(var(--canvas-zoom, 1) * 2), 1);
 }
 
-/* Agent activity: the frame outline pulses and the label row's dots fall. */
 @keyframes canvas-agent-pulse {
   0%,
   100% {

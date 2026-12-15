@@ -1,10 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: useTaskAgent.ts
-// Purpose: The live agent state the task inspector shows for a delegated to-do (what the
-//          chat's thread holds: pending requests, recent activity, the latest reply) and the
-//          two things the panel can do to it (answer an approval, stop the turn).
-// Layer: Tasks UI hooks
-// Exports: useTaskAgentThread, useTaskAgentActions
 
 import type {
   ApprovalRequestId,
@@ -36,8 +30,6 @@ const RECENT_ACTIVITY_LIMIT = 4;
 export function useTaskAgentThread(threadId: ThreadId, statusKind: TaskStatusKind) {
   const { t } = useTranslation();
 
-  // Activities and pending requests live on the thread detail, which is only streamed
-  // for subscribed threads — hold one for as long as the inspector shows this chat.
   useEffect(() => retainThreadDetailSubscription(threadId), [threadId]);
   const thread = useStore(useMemo(() => createThreadSelector(threadId), [threadId]));
 
@@ -66,25 +58,22 @@ export function useTaskAgentThread(threadId: ThreadId, statusKind: TaskStatusKin
   const recentActivity = useMemo(() => {
     // Starting on a reused chat: the latest turn there is still earlier, unrelated work.
     if (!thread || !latestTurnId || statusKind === "starting") return [];
-    return (
-      deriveWorkLogEntries(thread.activities, latestTurnId, {
-        visibleTurnIds: new Set([latestTurnId]),
-        activeTurnId: statusKind === "running" ? latestTurnId : null,
-        activeTurnStartedAt: thread.latestTurn?.startedAt ?? null,
-        latestTurnState: thread.latestTurn?.state ?? null,
-        latestTurnCompletedAt: thread.latestTurn?.completedAt ?? null,
-        translate: t,
-      })
-        // Reasoning is the chat's to show; approval rows restate the inline approval card.
-        .filter(
-          (entry) =>
-            entry.tone !== "thinking" &&
-            !isReasoningUpdateWorkEntry(entry) &&
-            entry.activityKind !== "approval.requested" &&
-            entry.activityKind !== "approval.resolved",
-        )
-        .slice(-RECENT_ACTIVITY_LIMIT)
-    );
+    return deriveWorkLogEntries(thread.activities, latestTurnId, {
+      visibleTurnIds: new Set([latestTurnId]),
+      activeTurnId: statusKind === "running" ? latestTurnId : null,
+      activeTurnStartedAt: thread.latestTurn?.startedAt ?? null,
+      latestTurnState: thread.latestTurn?.state ?? null,
+      latestTurnCompletedAt: thread.latestTurn?.completedAt ?? null,
+      translate: t,
+    })
+      .filter(
+        (entry) =>
+          entry.tone !== "thinking" &&
+          !isReasoningUpdateWorkEntry(entry) &&
+          entry.activityKind !== "approval.requested" &&
+          entry.activityKind !== "approval.resolved",
+      )
+      .slice(-RECENT_ACTIVITY_LIMIT);
   }, [latestTurnId, statusKind, thread, t]);
   const latestReply = useMemo(() => {
     if (!thread || statusKind !== "review") return null;
@@ -133,7 +122,6 @@ export function useTaskAgentActions(
             "approval-required",
         });
       } catch (error) {
-        // The chat shows the error too, but this panel is where the user answered.
         toastManager.add({
           type: "error",
           title: t("workspace:couldnTSendYourAnswer"),

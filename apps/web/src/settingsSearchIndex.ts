@@ -1,9 +1,3 @@
-// FILE: settingsSearchIndex.ts
-// Purpose: Declarative, searchable index of settings rows/sections so the sidebar can
-//          surface matches by title/description the same way the editor file search does.
-// Layer: Route/UI support
-// Exports: entry type, the index, section label lookup, and the ranking helper
-
 import { inboxChatOpens } from "~/chatRecaps/chatRecapsStore";
 import { isElectron } from "~/env";
 import { rankProviderDiscoveryItems } from "~/lib/providerDiscovery";
@@ -30,9 +24,7 @@ export interface SettingsSearchEntry {
   id: string;
   section: SettingsSectionId;
   title: string;
-  /** Catalog keys (or, for literal entries, plain words) the query is also matched against. */
   keywords: readonly string[];
-  /** The row's own description key, shown under the title where results have room. */
   description?: string;
   target?: string | null;
   /**
@@ -63,7 +55,6 @@ export interface SettingsSearchAccount {
  * the index answers "does this row render", not "what does it say".
  */
 export interface SettingsSearchContext {
-  /** Configured accounts; each becomes a result that opens its row on Accounts. */
   readonly accounts?: ReadonlyArray<SettingsSearchAccount> | undefined;
   readonly keepAwakeAvailable?: boolean;
 }
@@ -75,19 +66,16 @@ export function settingsSearchEntryTarget(entry: SettingsSearchEntry): string | 
   return entry.target ?? null;
 }
 
-/** Text of a catalog key (or a literal entry's own words) in the given language. */
 function entryText(entry: SettingsSearchEntry, value: string, lng?: string): string {
   if (entry.literal) return value;
   return lng ? i18n.t(value, { lng }) : t(value);
 }
 
-/** One line about a result: the row's description, else its search words. */
 export function settingsSearchEntryDescription(entry: SettingsSearchEntry): string {
   if (entry.literal) return entry.keywords.join(" ");
   return t(entry.description ?? entry.keywords.at(-1) ?? "");
 }
 
-/** The title a result shows: a catalog title translated, an account name as written. */
 export function settingsSearchEntryTitle(entry: SettingsSearchEntry): string {
   return entryText(entry, entry.title);
 }
@@ -194,7 +182,6 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** Rows that exist only on some machines; omitted rows are offered everywhere. */
 export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContext) => boolean>> = {
   "setting-app-icon": () => isElectron,
   "setting-use-custom-title-bar": () => {
@@ -202,7 +189,6 @@ export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContex
     return isElectron && (isWindowsPlatform(platform) || isLinuxPlatform(platform));
   },
   "setting-keep-computer-awake": ({ keepAwakeAvailable }) => keepAwakeAvailable === true,
-  // The quit question only exists in the desktop app.
   "setting-ask-before-quitting": () =>
     typeof window !== "undefined" && Boolean(window.desktopBridge),
   // Only the desktop app can keep the machine awake for remote access.
@@ -230,7 +216,6 @@ function generatedRowEntry(row: GeneratedSettingsSearchRow): SettingsSearchEntry
 // Results that are a page or a group rather than one row (no row to read them from), plus
 // the theme picker, which sits on the page instead of in a row. Everything else is generated.
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
-  // ── Accounts (first, so they win ties with other "account" rows) ─────────────
   {
     id: "accounts:accounts",
     section: "accounts",
@@ -246,10 +231,8 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     target: null,
   },
 
-  // ── Every anchored settings row, read from the settings source ──────────────
   ...GENERATED_SETTINGS_SEARCH_ROWS.map(generatedRowEntry),
 
-  // ── Pages and groups ─────────────────────────────────────────────────────────
   {
     id: "shortcuts:shortcuts",
     section: "shortcuts",
@@ -263,7 +246,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: "providers",
     title: "settings:providers_agentsList",
     description: "settings:chooseVisibleCodingAgentsAndManageTheirInstalledCLI",
-    // The one list that replaced Enabled providers, Available CLIs, and Installed CLIs.
     keywords: [
       "settings:allowBackgroundChecksAndNewTurnsEnablingAProvider",
       "settings:showOrHideInstalledProvidersInThePickerAnd",
@@ -337,7 +319,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: ["settings:everySkillFoundAcrossProvidersWithTogglesToControl"],
     target: null,
   },
-  // ── Mates (Beta) ─────────────────────────────────────────────────────────────
   {
     target: SETTINGS_TARGETS.matesRecap,
     id: "mates:recap",
@@ -447,7 +428,6 @@ export function settingsSectionLabel(section: SettingsSectionId): string {
   return label === undefined ? section : t(label);
 }
 
-/** Fuzzy-rank settings rows for the sidebar search and the command palette. */
 export function rankSettingsSearchEntries(
   query: string,
   limit: number,

@@ -1,7 +1,3 @@
-// FILE: ActivityHeatmap.tsx
-// Purpose: Keep the shared heatmap's dates and tooltip copy in the web app's active locale.
-// Layer: web profile presentation; layout and rendering stay in profile-ui.
-
 import type { ComponentProps } from "react";
 import {
   ActivityHeatmap as SharedActivityHeatmap,

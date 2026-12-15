@@ -1,10 +1,3 @@
-// FILE: GitHubInboxSidechatDock.tsx
-// Purpose: The inbox page's right dock: the selected item's side chat (Ask), rendered by the
-//          same side chat pane the chat thread's dock uses. With no side chat for the item yet,
-//          an open dock offers "Ask about …" instead.
-// Layer: GitHub inbox presentation
-// Exports: GitHubInboxSidechatDock
-
 import { useMemo } from "react";
 
 import { RightDock } from "~/components/chat/RightDock";
@@ -39,7 +32,6 @@ export function GitHubInboxSidechatDock({
   dockState: RightDockThreadState;
   selection: GitHubInboxSelection;
   onAskSelected: () => void;
-  /** A new side chat about the selected item, beside the one shown. */
   onNewSidechat: () => void;
 }) {
   const { t } = useTranslation();

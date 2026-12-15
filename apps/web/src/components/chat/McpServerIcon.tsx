@@ -1,9 +1,6 @@
-// FILE: McpServerIcon.tsx
-// Purpose: The leading icon of an MCP tool-call row: the connector's own icon (vendor mark
-//   or site favicon) for Synara connectors, the vendor mark for a server named after a known
-//   brand (`stripe`, `notion`), and the generic MCP glyph otherwise.
-// Layer: Chat timeline UI
-// Exports: McpServerIcon
+// The leading icon of an MCP tool-call row: the connector's own icon (vendor mark
+// or site favicon) for Synara connectors, the vendor mark for a server named after a known
+// brand (`stripe`, `notion`), and the generic MCP glyph otherwise.
 
 import { MCP_CONNECTOR_SERVER_NAME_SUFFIX } from "@synara/shared/mcpConnectors";
 import { useQuery } from "@tanstack/react-query";
@@ -33,7 +30,6 @@ export function McpServerIcon(props: { serverName: string; className: string }) 
       />
     );
   }
-  // Disconnected connectors and provider-configured servers keep only their name.
   const name = isConnector
     ? props.serverName.slice(0, -MCP_CONNECTOR_SERVER_NAME_SUFFIX.length)
     : props.serverName;

@@ -1,5 +1,3 @@
-// Query definitions for the GitHub inbox: one list query per state and sort (a superset every filter is
-// applied to on the client), the sidebar review badge that shares it, and issue detail.
 import type {
   GitHubInboxListResult,
   GitHubInboxState,
@@ -32,7 +30,6 @@ export const githubInboxQueryKeys = {
 
 /** Poll while the page is visible; the server snapshot (4 minutes) makes most polls free. */
 export const GITHUB_INBOX_POLL_INTERVAL_MS = 5 * 60_000;
-/** The sidebar badge keeps the open list warm this often when the inbox is closed. */
 export const GITHUB_INBOX_BADGE_POLL_INTERVAL_MS = 15 * 60_000;
 /** Pull request and issue detail polling while their pane is visible. */
 export const GITHUB_ITEM_DETAIL_POLL_INTERVAL_MS = 2 * 60_000;

@@ -1,7 +1,4 @@
-// FILE: terminalIds.ts
-// Purpose: Stable id factory for terminal panes/tabs/splits.
-// Layer: Web terminal runtime helpers
-// Depends on: nothing but the shared uuid helper.
+// Stable id factory for terminal panes/tabs/splits.
 //
 // Deliberately a leaf module with no xterm dependency. `randomTerminalId` is
 // needed by eagerly-loaded surfaces (ChatView, the terminal controllers) that
@@ -10,7 +7,6 @@
 
 import { randomUUID } from "~/lib/utils";
 
-// Stable, collision-resistant id for a new terminal pane/tab/split.
 export function randomTerminalId(): string {
   return `terminal-${randomUUID()}`;
 }

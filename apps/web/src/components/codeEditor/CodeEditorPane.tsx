@@ -1,12 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: CodeEditorPane.tsx
-// Purpose: The editable file surface: lazy engine load with a plain-text
-//          fallback, the configured save chord, and the shared props contract
-//          used by the preview, file editor and diff editor panes. All builds
-//          use the same native (Code OSS) engine.
-// Layer: Web editor UI
-// Exports: CodeEditorPane, CodeEditorPaneProps, EditorSurfaceBoundary,
-//          EditorSurfaceRetry, PierreEnginePane, useCodeEditorSaveKeyDownHandler
 
 import { Component, lazy, Suspense, useRef, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,7 +16,6 @@ export { useCodeEditorSaveKeyDownHandler };
 
 const EditorSurface = lazy(() => import("./MonacoEditorSurface"));
 export type EditorSurfaceComponent = typeof EditorSurface;
-// The alternative engine stays lazy when native editing is enabled.
 const PierreFilePane = lazy(() =>
   import("./PierreEditorPanes").then((module) => ({ default: module.PierreCodeEditorPane })),
 );
@@ -33,7 +24,6 @@ const PierreDiffPane = lazy(() =>
 );
 export const PIERRE_ENGINE_PANES = { file: PierreFilePane, diff: PierreDiffPane } as const;
 
-/** Mounts the Pierre pane behind the same loading message as the native surface. */
 export function PierreEnginePane(props: { loading: ReactNode; children: ReactNode }) {
   return <Suspense fallback={props.loading}>{props.children}</Suspense>;
 }

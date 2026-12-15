@@ -1,11 +1,8 @@
-// FILE: MateBubble.tsx
-// Purpose: A mate's words in a bubble: the chat's own bubble (the user's, in the mate's grey), with
-//          its padding and corners: a capsule on one line, squircle corners once it wraps. A mate's
-//          reply is never clamped. Where the thread can open images, the reply's pictures (image
-//          links, Markdown images, image attachments; replyImages.ts) leave the words and show as
-//          small previews under the bubble (ReplyImageRow).
-// Layer: SynMate thread UI
-// Exports: MateBubble, MateArtifactCard
+// A mate's words in a bubble: the chat's own bubble (the user's, in the mate's grey), with
+// its padding and corners: a capsule on one line, squircle corners once it wraps. A mate's
+// reply is never clamped. Where the thread can open images, the reply's pictures (image
+// links, Markdown images, image attachments; replyImages.ts) leave the words and show as
+// small previews under the bubble (ReplyImageRow).
 
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -78,7 +75,6 @@ export function MateBubble({
   readonly artifacts?: readonly InlineVisualActivityPayload[] | undefined;
   readonly threadId?: ThreadId | null;
   readonly streaming?: boolean;
-  /** The reply's own attachments (its images show with the written ones). */
   readonly attachments?: readonly ChatAttachment[] | undefined;
   /** Opens the chat's image viewer; without it the pictures stay in the words as written. */
   readonly onExpandImage?: ((preview: ExpandedImagePreview) => void) | undefined;
@@ -90,7 +86,6 @@ export function MateBubble({
   );
   const words = split?.text ?? text;
   const images = useStableValue(split?.images ?? NO_IMAGES, sameImages);
-  // thread.css sets the bubble's text at the chat size on the bubbles' compact leading.
   const lineHeightPx = getAppTypographyScale(settings.chatFontSizePx).chatPx * 1.38;
   // A reply of pictures alone draws no empty bubble above them.
   const bubble =

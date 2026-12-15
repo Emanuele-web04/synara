@@ -1,8 +1,5 @@
-// FILE: groupProjects.ts
-// Purpose: Classify and create Group container projects. Groups are explicit — never
-//          auto-created. A legacy Studio row is adopted as a group when present.
-// Layer: Web orchestration helper
-// Exports: Group container lookup and creation helpers.
+// Classify and create Group container projects. Groups are explicit — never
+// auto-created. A legacy Studio row is adopted as a group when present.
 
 import { type ProjectId, type ThreadId } from "@synara/contracts";
 import { isWorkspaceRootWithin, workspaceRootsEqual } from "@synara/shared/threadWorkspace";

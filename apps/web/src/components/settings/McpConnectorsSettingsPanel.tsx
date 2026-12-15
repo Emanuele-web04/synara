@@ -1,9 +1,3 @@
-// FILE: McpConnectorsSettingsPanel.tsx
-// Purpose: Settings → Connectors: a searchable catalog laid out in shelves, the
-//   connected services with their actions, and a dialog to add a custom MCP server URL.
-// Layer: Settings UI components
-// Exports: McpConnectorsSettingsPanel
-
 import type { McpConnector } from "@synara/contracts";
 import {
   defaultMcpConnectorName,
@@ -140,7 +134,6 @@ function connectorTarget(
       };
 }
 
-// Host only: some servers put an API key in the URL path.
 function connectorHost(connector: McpConnector): string {
   if (connector.transport === "stdio") return connector.command;
   return new URL(connector.url).host;

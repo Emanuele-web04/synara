@@ -1,7 +1,3 @@
-// FILE: AppIconPicker.tsx
-// Purpose: Render the visual desktop app-icon choices used by Appearance settings.
-// Layer: Settings UI component
-
 import { useState } from "react";
 
 import type { RendererDesktopAppIcon } from "~/appSettings";

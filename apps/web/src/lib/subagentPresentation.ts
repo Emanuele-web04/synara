@@ -1,7 +1,3 @@
-// FILE: subagentPresentation.ts
-// Purpose: Normalizes subagent identity and status (labels, tones, dots) for sidebar/chat UI.
-// Exports: Shared presentation helpers consumed by sidebar rows, chat cards, and thread hydration.
-
 import {
   buildSubagentIdentityDirectory,
   extractSubagentIdentityHints as extractParsedSubagentIdentityHints,
@@ -104,8 +100,6 @@ function fallbackAccentSeed(value: string | null): string | null {
   return basename(normalized);
 }
 
-// Mirrors the server's prompt-derived child title: first non-empty line,
-// whitespace-collapsed, clipped to 60 characters.
 function subagentPromptLabel(prompt: string | null | undefined): string | null {
   const line = prompt
     ?.split(/\r?\n/)
@@ -311,7 +305,6 @@ function resolveSubagentSiblingLabel(input: {
   return index >= 0 ? t("chat:subagent3", { number: index + 1 }) : null;
 }
 
-// Stable 32-bit hash for per-subagent picks (accent color, avatar glyph).
 export function hashLabelSeed(seed: string): number {
   let hash = 0;
   for (const character of seed) {
@@ -340,7 +333,6 @@ export function resolveSubagentPresentation(input: {
   const normalizedTitle = normalizeWhitespace(input.title);
   const parsedTitle = parseBracketedSubagentLabel(normalizedTitle);
   const parsedTitleRole = suppressWorkerTierRole(parsedTitle.role);
-  // Titles persisted as "Nickname [worker-low]" drop the worker-tier suffix.
   const titleWithoutWorkerRole =
     parsedTitle.role !== null && parsedTitleRole === null ? parsedTitle.nickname : normalizedTitle;
   const parsedTitleNickname = isGenericSubagentTitle(parsedTitle.nickname)

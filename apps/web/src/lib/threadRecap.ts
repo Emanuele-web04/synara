@@ -1,8 +1,4 @@
 import { executionStorage } from "./hosts/executionStorage";
-// FILE: threadRecap.ts
-// Purpose: Build compact, low-churn inputs and browser persistence for AI-generated chat recaps.
-// Layer: Client utility
-// Exports: recap source derivation plus per-thread executionStorage cache helpers.
 
 import type { ThreadId } from "@synara/contracts";
 import type { Thread, ChatMessage } from "~/types";

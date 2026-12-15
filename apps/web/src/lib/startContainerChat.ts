@@ -1,9 +1,3 @@
-// FILE: startContainerChat.ts
-// Purpose: Shared "resolve the container project, then open a thread inside it" flow
-//          used by the home-chat and Groups new-chat hooks.
-// Layer: Web orchestration helper
-// Exports: Container-chat startup plus segment-aware fresh-chat dispatch.
-
 import type { ModelSelection, ProjectId, ProviderStartOptions, ThreadId } from "@synara/contracts";
 import type { Project } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";

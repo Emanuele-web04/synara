@@ -1,9 +1,5 @@
 import { claimLegacyExecutionStorage } from "./hosts/executionStorage";
 import { executionKey, readExecutionContext } from "./hosts/executionContext";
-// FILE: composerImageBlobStore.ts
-// Purpose: Persists large composer image blobs outside localStorage.
-// Layer: Browser storage adapter
-// Depends on: IndexedDB structured-clone support for Blob values.
 
 import { awaitIdbRequest, openIndexedDbDatabase, waitForIdbTransaction } from "./indexedDb";
 

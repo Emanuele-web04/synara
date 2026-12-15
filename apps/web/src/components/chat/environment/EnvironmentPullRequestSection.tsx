@@ -1,16 +1,3 @@
-// FILE: EnvironmentPullRequestSection.tsx
-// Purpose: "Pull request" section of the Environment panel — the thread's current PR (its
-//          linked PR, else the checkout branch's PR) as one row (state glyph, title,
-//          live check status) that opens the PR action menu: view / code changes, the
-//          checks and review-comment lists, Repair (hands comments, failing checks, or
-//          conflicts to the composer as context cards), Auto-fix CI, Merge, Status
-//          (draft / ready / close / reopen), Add to chat, and Link / Unlink. Copy link and
-//          Open in GitHub ride on the View PR row. The thread's other linked PRs follow as
-//          compact rows; a thread without any PR offers a single "Link pull request" row.
-// Layer: Environment panel section
-// Depends on: git status/PR-snapshot React Query helpers, the pull request action mutation,
-//             and the shared Environment row skin.
-
 import type {
   GitPullRequestCheck,
   GitPullRequestComment,
@@ -148,7 +135,6 @@ function PullRequestAutoFixToggle(props: {
     autoFixMutation.mutate(
       { threadId, enabled, pullRequestUrl },
       {
-        // Once someone finds the checkbox, the composer hint has done its job.
         onSuccess: () => {
           if (enabled) updateSettings({ dismissedPullRequestAutoFixHint: true });
         },
@@ -317,7 +303,6 @@ function CommentsMenuRow({
 
   const display = describePullRequestComment(comment);
   return (
-    // items-stretch overrides the menu-option default items-center for this column layout.
     <MenuRow
       url={comment.url}
       onOpenUrl={onOpenUrl}
@@ -364,7 +349,6 @@ function MenuPlaceholder({ text }: { text: string }) {
   return <div className="px-3 py-3 text-center text-ui text-muted-foreground">{text}</div>;
 }
 
-/** Menu row label + optional trailing value, laid out like the reference PR menu. */
 function MenuRowLabel({
   icon,
   label,
@@ -394,13 +378,11 @@ export function EnvironmentPullRequestSection({
   onClose,
 }: {
   gitCwd: string | null;
-  /** Gate polling on the panel being open (mirrors the Local Servers section). */
   enabled: boolean;
   activeThreadId: ThreadId | null;
   projectId: ProjectId | null;
   configuredRepositories: ReadonlyArray<{ readonly nameWithOwner: string }>;
   showDiffColors?: boolean;
-  /** Open non-PR URLs in the in-app browser panel. */
   onOpenUrl: (url: string) => void;
   onClose: () => void;
 }) {
@@ -559,7 +541,6 @@ export function EnvironmentPullRequestSection({
   const settledState = displayPr.state !== "open" ? displayPr.state : null;
   const autoFixStates = autoFixQuery.data?.states ?? [];
   const autoFixState = findPullRequestAutoFixState(autoFixStates, displayPr.url);
-  // The other PRs of this PR's stack, each with its own Auto-fix CI checkbox.
   const stackRows =
     autoFixAvailable && detailQuery.data?.stack
       ? detailQuery.data.stack.entries.filter((entry) => entry.number !== displayPr.number)
@@ -1235,7 +1216,6 @@ export function EnvironmentPullRequestSection({
         onConfirm={(action) => {
           if (action.kind === "close") {
             runAction("close");
-            // Re-check against the loaded capabilities: the dialog may outlive a refetch.
           } else if (detail && allowedMergeMethods.includes(action.method)) {
             runAction("merge", action.method);
           }

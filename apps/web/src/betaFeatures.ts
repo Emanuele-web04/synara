@@ -1,8 +1,3 @@
-// FILE: betaFeatures.ts
-// Purpose: The web app's read of the shared pre-release-only feature list.
-// Layer: Route/UI support
-// Exports: isBetaFeatureOn, visibleProviderDescriptors, VISIBLE_PROVIDER_DESCRIPTORS
-
 import {
   ACCOUNT_INBOX_BETA_FEATURE,
   CHAT_RECAPS_BETA_FEATURE,
@@ -31,10 +26,6 @@ const DESKTOP_FLAVOR = desktopFlavorFromProtocol(
 export const isBetaFeatureOn = (feature: string): boolean =>
   isBetaFeatureEnabled(feature, DESKTOP_FLAVOR);
 
-/**
- * Hubs is available in all builds. The shared feature policy also controls
- * server APIs, background work, and whether saved hub folders act as containers.
- */
 export const GROUPS_ON = isBetaFeatureOn(GROUPS_BETA_FEATURE);
 
 /**
@@ -44,9 +35,6 @@ export const GROUPS_ON = isBetaFeatureOn(GROUPS_BETA_FEATURE);
  */
 export const MATES_ON = isBetaFeatureOn(MATES_BETA_FEATURE);
 
-/**
- * Inbox is available in all builds. Tasks within it retain their separate gate.
- */
 export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
 
 /**
@@ -57,12 +45,8 @@ export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
  */
 export const CHAT_RECAPS_ON = isBetaFeatureOn(CHAT_RECAPS_BETA_FEATURE) && INBOX_ON;
 
-/** Account-saved Inbox history is available in all builds. */
 export const ACCOUNT_INBOX_ON = isBetaFeatureOn(ACCOUNT_INBOX_BETA_FEATURE);
 
-/**
- * Auto-fix CI is available in all builds; watching a PR remains opt-in.
- */
 export const PULL_REQUEST_AUTO_FIX_ON = isBetaFeatureOn(PULL_REQUEST_AUTO_FIX_BETA_FEATURE);
 
 /**
@@ -71,13 +55,8 @@ export const PULL_REQUEST_AUTO_FIX_ON = isBetaFeatureOn(PULL_REQUEST_AUTO_FIX_BE
  */
 export const INLINE_VISUALS_ON = isBetaFeatureOn(INLINE_VISUALS_BETA_FEATURE);
 
-/**
- * Connectors are available in all builds, including Settings and `@`
- * mentions for provider sessions that support them.
- */
 export const MCP_CONNECTORS_ON = isBetaFeatureOn(MCP_CONNECTORS_BETA_FEATURE);
 
-/** The native Code OSS engine is enabled in all builds; Pierre remains the gated alternative. */
 export type CodeEditorEngine = "native" | "pierre";
 
 export function codeEditorEngine(
@@ -86,10 +65,6 @@ export function codeEditorEngine(
   return isOn(NATIVE_EDITOR_BETA_FEATURE) ? "native" : "pierre";
 }
 
-/**
- * All builds use the same native editing engine, language-service and
- * debugger controls. The server applies the same shared availability policy.
- */
 export const CODE_EDITOR_ENGINE = codeEditorEngine();
 export const NATIVE_EDITOR_ON = CODE_EDITOR_ENGINE === "native";
 

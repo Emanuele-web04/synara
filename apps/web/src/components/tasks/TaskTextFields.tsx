@@ -1,8 +1,5 @@
-// FILE: TaskTextFields.tsx
-// Purpose: The task card's editable title and notes. Each field saves on blur, only when
-//          the user changed it, so an untouched field never overwrites another window's edit.
-// Layer: Tasks UI component
-// Exports: TaskTextFields
+// The task card's editable title and notes. Each field saves on blur, only when
+// the user changed it, so an untouched field never overwrites another window's edit.
 
 import type { TodoUpdateInput } from "@synara/contracts";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -18,9 +15,7 @@ export function TaskTextFields({
 }: {
   row: TaskRowModel;
   onUpdate: (input: TodoUpdateInput) => void;
-  /** Sits on the title's first line, e.g. the card's Close button. */
   trailing?: ReactNode;
-  /** Puts the cursor in the note once it mounts, for details to hand off with the task. */
   autoFocusNotes?: boolean;
 }) {
   const { t } = useTranslation();

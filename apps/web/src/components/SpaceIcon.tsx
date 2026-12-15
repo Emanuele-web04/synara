@@ -1,6 +1,3 @@
-// FILE: SpaceIcon.tsx
-// Purpose: Renders built-in and custom Space icons through Synara's Central asset renderer.
-
 import { SPACE_ICON_NAMES, type SpaceIconName } from "@synara/contracts";
 
 import { CentralIcon } from "~/lib/central-icons";
@@ -66,7 +63,6 @@ export interface SpaceIconOption {
   readonly label: string;
 }
 
-/** Icon options in the order the picker offers them. */
 export const SPACE_ICON_OPTIONS: ReadonlyArray<SpaceIconOption> = SPACE_ICON_NAMES.map((name) => ({
   name,
   label: SPACE_ICON_LABELS[name],

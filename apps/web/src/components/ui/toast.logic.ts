@@ -7,7 +7,6 @@ export type ToastCopyItem = {
   readonly text: string;
 };
 
-// Compact toasts have no description or actions row.
 export function shouldUseCompactToast(toast: {
   readonly description?: unknown;
   readonly actionProps?: unknown;

@@ -1,13 +1,3 @@
-// FILE: KanbanNewTaskDialog.tsx
-// Purpose: Linear-style "New task" dialog — a compact composer that drafts a task
-//          (prompt + provider/model/effort + permissions + mode + environment + voice)
-//          and drops it into the board's Draft column. Model state is driven through
-//          a scratch composer-draft-store thread so the split model + effort/options
-//          pickers work exactly like a fresh chat composer; the project's regular
-//          composer draft is untouched.
-// Layer: Kanban UI component
-// Exports: KanbanNewTaskDialog
-
 import type { ProjectId, ProviderInteractionMode } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -88,7 +78,6 @@ export interface KanbanNewTaskProjectOption {
 
 export interface KanbanNewTaskDialogProps {
   onOpenChange: (open: boolean) => void;
-  /** Boards available as task destinations, in board display order. */
   projectOptions: ReadonlyArray<KanbanNewTaskProjectOption>;
   initialProjectId: ProjectId | null;
   /** Seeds the "Send as draft" toggle — true when opened from the Draft column's "+". */
@@ -377,7 +366,6 @@ export function KanbanNewTaskDialog({
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-3xl rounded-3xl" onKeyDown={handleSubmitShortcut}>
-        {/* Linear-style breadcrumb header: project chip › title, same type size. */}
         <DialogHeader className="px-4 pt-3.5 pb-0">
           <div className="flex min-w-0 items-center gap-2">
             <KanbanTaskProjectPicker
@@ -395,7 +383,6 @@ export function KanbanNewTaskDialog({
             {t("common:draftAPromptAndPlaceItInTheBoard")}
           </DialogDescription>
         </DialogHeader>
-        {/* Flush, borderless composer body: same Lexical prompt editor and attachment row as chat. */}
         <DialogPanel
           className="px-4 pt-2 pb-2"
           onDragEnter={onComposerDragEnter}
@@ -506,8 +493,6 @@ export function KanbanNewTaskDialog({
                   <ScratchRuntimeControls draft={draft} catalog={catalog} />
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {/* Same split controls as a fresh chat composer: model picker plus
-                      the separate effort/thinking/speed picker. */}
                   <ScratchModelPickers
                     draft={draft}
                     catalog={catalog}

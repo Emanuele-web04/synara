@@ -1,9 +1,3 @@
-// FILE: ComposerModelPickerRow.tsx
-// Purpose: One model row of the composer model picker — name, mod+digit hint, star toggle,
-//   and (for models with an effort ladder, in menu mode) a hover side block that picks model + effort at once.
-// Layer: Chat composer presentation
-// Depends on: composer trait resolution, starred model keys, and shared menu primitives.
-
 import { type ProviderModelDescriptor } from "@synara/contracts";
 
 import { type StarredModel, starredModelSlotKey } from "~/lib/starredModels";
@@ -44,7 +38,6 @@ export function ComposerModelPickerRow(props: {
   providerOptions: ProviderOptions | undefined;
   runtimeModels: ReadonlyArray<ProviderModelDescriptor> | null | undefined;
   prompt: string;
-  /** `starredModelSlotKey`s of every starred preset. */
   starredModelSlots: ReadonlySet<string>;
   onSelect: (row: PickerRow) => void;
   /** Null hides the hover effort side block (the picker's footer slider owns effort). */
@@ -148,7 +141,6 @@ export function ComposerModelPickerRow(props: {
       <MenuItem
         aria-current={row.selected ? "true" : undefined}
         className={rowClassName}
-        // The picker decides whether a pick closes it (slider mode keeps it open).
         closeOnClick={false}
         onClick={() => props.onSelect(row)}
       >
@@ -161,7 +153,6 @@ export function ComposerModelPickerRow(props: {
       <MenuSubTrigger
         aria-current={row.selected ? "true" : undefined}
         className={rowClassName}
-        // Clicking the row keeps the current effort; the side block picks another.
         onClick={() => props.onSelect(row)}
         onKeyDown={(event) => {
           if (event.key !== "Enter") return;

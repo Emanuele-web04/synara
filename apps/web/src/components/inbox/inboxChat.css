@@ -1,12 +1,3 @@
-/* FILE: inboxChat.css
-   Purpose: The Inbox chat (InboxChatView.tsx) on the Mates page's pieces (kit/holobot.css,
-            shell/shell.css, thread/thread.css): the Inbox's face, the chats waiting on the user
-            pinned under the strip, the messages as mate bubbles with the chat's face, status,
-            recap and facts (a click opens the chat), Reply and Open under them, and the floating
-            reply composer. Kit tokens only, so text follows the app's font size. */
-
-/* ── Faces ─────────────────────────────────────────────────────────── */
-
 .hb .inbox-chat__face {
   display: inline-flex;
   flex: none;
@@ -36,7 +27,6 @@
   background: transparent;
   cursor: default;
 }
-/* A chat's provider in the size a mate's mascot takes. */
 .hb .inbox-face {
   display: inline-flex;
   flex: none;
@@ -58,9 +48,6 @@
   height: 12px;
 }
 
-/* ── Waiting on you: pinned under the strip ────────────────────────── */
-
-/* The rows end at the pinned cards' lower edge, as in a chat under its pinned messages. */
 .hb.inbox-chat .thread,
 [data-sidebar-layout="rail"] .hb.inbox-chat .thread {
   clip-path: inset(var(--thread-top) 0 0 0);
@@ -134,12 +121,9 @@
   font-weight: var(--hb-weight-medium);
 }
 
-/* ── Messages ──────────────────────────────────────────────────────── */
-
 .hb .inbox-message-row {
   gap: var(--hb-gap-xs);
 }
-/* A message is the mate's bubble, and a button: it opens the chat it is about. */
 .hb .inbox-message {
   gap: 6px;
   border: 0;
@@ -213,8 +197,6 @@
   justify-content: center;
   padding-top: var(--hb-gap);
 }
-
-/* ── The reply composer, floating over the list's end ──────────────── */
 
 .hb .inbox-composer-frame {
   position: absolute;

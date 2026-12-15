@@ -1,11 +1,3 @@
-// FILE: GitHubLabelChips.tsx
-// Purpose: GitHub labels as small outline badges with the label's color as a dot, shared by the
-//          inbox rows (capped, with a "+N" overflow) and the item header (all of them); the dot
-//          alone marks a label in the inbox's filter menu and chips. Label colors are untrusted
-//          text, so only a validated hex ever reaches a style.
-// Layer: Pull request presentation
-// Exports: GitHubLabelChips, GitHubLabelDot
-
 import type { PullRequestLabel } from "@synara/contracts";
 
 import { Badge } from "~/components/ui/badge";

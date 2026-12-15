@@ -1,8 +1,3 @@
-// FILE: skillsSettingsModel.ts
-// Purpose: Groups duplicate skill copies for Settings -> Skills so shared names render once.
-// Layer: Settings UI logic
-// Exports: origin metadata, canonical skill grouping, and section ordering helpers.
-
 import type { ProviderKind, ProviderSkillDescriptor } from "@synara/contracts";
 import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
 import { DEFAULT_PROVIDER_ORDER } from "~/providerOrdering";

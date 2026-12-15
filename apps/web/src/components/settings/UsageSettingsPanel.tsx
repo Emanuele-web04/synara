@@ -1,10 +1,3 @@
-// FILE: UsageSettingsPanel.tsx
-// Purpose: The Usage pane — Overview (provider limits and display options), Analytics
-//          (cost and tokens over time), and Billing (the Synara Alto plan) when billing
-//          is enabled.
-// Layer: Settings UI components
-// Exports: UsageSettingsPanel
-
 import { type ReactNode, useState } from "react";
 
 import { SegmentedPicker } from "../SegmentedPicker";

@@ -1,8 +1,5 @@
 import { normalizePendingUserInputDrafts } from "./pendingUserInputRecovery";
 import { resolveComputerControlMode } from "./computerControlMode";
-// FILE: composerDraftPersistence.ts
-// Purpose: Owns composer draft schema v6, migrations, partialization, merge normalization, and hydration.
-// Exports: Persist middleware transitions and persisted state type.
 
 import {
   ModelSelection,
@@ -391,7 +388,6 @@ const PersistedComposerDraftStoreState = Schema.Struct({
     Schema.Record(Schema.String, Schema.optional(ModelSelection)),
   ),
   stickyActiveProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
-  // A cache of the server's shared new-chat access mode.
   stickyRuntimeMode: Schema.optionalKey(Schema.NullOr(RuntimeMode)),
 });
 
@@ -1052,8 +1048,6 @@ function normalizePersistedDraftsByThreadId(
     const interactionMode = Schema.is(ProviderInteractionMode)(draftCandidate.interactionMode)
       ? draftCandidate.interactionMode
       : null;
-    // Tri-state: only an explicit boolean is a recorded choice; anything else
-    // means the chat follows the new-chat default.
     const enableComputerControl =
       typeof draftCandidate.enableComputerControl === "boolean"
         ? draftCandidate.enableComputerControl
@@ -1083,7 +1077,6 @@ function normalizePersistedDraftsByThreadId(
       draftCandidate.modelSelectionByProvider &&
       typeof draftCandidate.modelSelectionByProvider === "object"
     ) {
-      // v3 format
       modelSelectionByProvider = normalizePersistedModelSelectionMap(
         draftCandidate.modelSelectionByProvider,
       );

@@ -1,9 +1,3 @@
-// FILE: DebouncedSettingTextInput.tsx
-// Purpose: Text input that keeps keystrokes in local state and commits to global settings on a
-//          debounce (and on blur/unmount). Avoids a full settings commit + monolithic settings
-//          route re-render on every keystroke for fields with no live-preview semantics.
-// Layer: Settings UI components
-
 import { type ComponentProps, useCallback, useEffect, useRef, useState } from "react";
 
 import { Input } from "~/components/ui/input";
@@ -13,9 +7,7 @@ type DebouncedSettingTextInputProps = Omit<
   ComponentProps<typeof Input>,
   "value" | "onChange" | "defaultValue"
 > & {
-  /** Committed settings value. */
   value: string;
-  /** Called with the draft once the debounce elapses, or immediately on blur/unmount. */
   onCommit: (value: string) => void;
   debounceMs?: number;
 };

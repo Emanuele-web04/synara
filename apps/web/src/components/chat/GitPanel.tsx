@@ -1,13 +1,3 @@
-// FILE: GitPanel.tsx
-// Purpose: Source-control staging pane for the right dock (staged/unstaged lists + per-file diff).
-// Layer: Chat right-dock UI
-// Depends on: gitReactQuery (diff queries + stage/unstage mutations), diffRendering (patch parsing),
-//             @pierre/diffs FileDiff for the per-file viewer.
-//
-// The pane derives its cwd like DockTerminalPane (thread worktree or project cwd) and reads the
-// staged/unstaged patches, parsing them into file lists. Stage/unstage are index mutations routed
-// through GitCore; on settle we invalidate the per-cwd git caches so both lists stay in sync.
-
 import { type FileDiffMetadata } from "@pierre/diffs/react";
 import { type ProjectId, type ThreadId } from "@synara/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -240,7 +230,6 @@ export function GitPanel(props: {
     if (!cwd || paths.length === 0) return;
     stageMutation.mutate(paths);
   };
-  // A staged rename also stages its old path's deletion; reset both sides.
   const unstage = (files: FileDiffMetadata[]) => {
     const paths = files.flatMap((file) => resolveFileDiffIndexPaths(file));
     if (!cwd || paths.length === 0) return;

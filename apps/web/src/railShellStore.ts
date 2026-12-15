@@ -1,8 +1,4 @@
 import { executionSessionStorage } from "./lib/hosts/executionStorage";
-// FILE: railShellStore.ts
-// Purpose: Per-window state for the rail layout: the active rail item, which panel the
-//          panel column shows (Home or Spaces), and the Spaces drill-in project.
-// Layer: Web UI store (executionSessionStorage, modeled on spacesUiStore)
 
 import type { ProjectId } from "@synara/contracts";
 import { create } from "zustand";

@@ -1,6 +1,3 @@
-// FILE: ProjectMenuPicker.tsx
-// Purpose: Shared searchable project picker, grouped by the active and other Spaces.
-
 import type { ProjectId, SpaceId } from "@synara/contracts";
 import { Fragment, type ReactElement, type ReactNode, useMemo, useState } from "react";
 
@@ -46,11 +43,9 @@ export function ProjectMenuPicker(props: {
   onProjectIdChange: (projectId: ProjectId) => void;
   /** Rendered through MenuTrigger's `render` slot so each surface owns its trigger chrome. */
   trigger: ReactElement;
-  /** Content merged into the trigger element (label, chevron, …). */
   children?: ReactNode;
   align?: "start" | "center" | "end";
   popupClassName?: string;
-  /** Adds a first row that clears the choice. */
   noneOption?: ProjectMenuPickerNoneOption;
   /** Closes the menu once a row is picked instead of leaving it open. */
   closeOnSelect?: boolean;

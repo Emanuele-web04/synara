@@ -1,7 +1,4 @@
-// FILE: whatsNew/logic.ts
-// Purpose: Pure, stateless helpers for the "What's new" surfaces.
-// Layer: shared UI logic (importable by hook, components, and tests).
-// Depends on: nothing runtime — only types below.
+// Pure, stateless helpers for the "What's new" surfaces.
 //
 // The logic here deliberately avoids React, storage, and the changelog data.
 // That lets us unit-test version arithmetic and selection rules in isolation
@@ -30,10 +27,6 @@ function parseVersion(version: string): readonly [number, number, number] {
   ] as const;
 }
 
-/**
- * Three-way version comparison. Returns a negative number when `a < b`, zero
- * when equal, and a positive number when `a > b`. Suitable for `Array.sort`.
- */
 export function compareVersions(a: string, b: string): number {
   const [majorA, minorA, patchA] = parseVersion(a);
   const [majorB, minorB, patchB] = parseVersion(b);
@@ -61,7 +54,6 @@ export function sortEntriesByVersionDesc(
 export interface WhatsNewInputs {
   /** All changelog entries known at build time. Order is not assumed. */
   readonly entries: readonly WhatsNewEntry[];
-  /** The currently installed app version (`import.meta.env.APP_VERSION`). */
   readonly currentVersion: string;
   /**
    * The last version the user acknowledged. `null` means "never dismissed a

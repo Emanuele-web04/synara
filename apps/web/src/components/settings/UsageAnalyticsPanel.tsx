@@ -1,12 +1,3 @@
-// FILE: UsageAnalyticsPanel.tsx
-// Purpose: The Usage Analytics tab: cost and tokens by day, provider, model, and
-//          project, plus cache use, turn origin, and weekly rhythm. "In Synara" uses
-//          Synara's own records; "This Mac" / "This Device" also reads Claude Code and
-//          Codex session files. Cost is at API rates: the provider's own figure when it
-//          reports one, else the tokens at API list prices.
-// Layer: Web settings feature
-// Exports: UsageAnalyticsPanel
-
 import type { StatsUsageAnalyticsScope } from "@synara/contracts";
 import { formatCompact, formatNumber } from "@synara/profile-ui/formatting";
 import { InsightRow, ModelUsageRow, StatTileGrid } from "@synara/profile-ui/sections";
@@ -57,7 +48,6 @@ function formatUsd(value: number): string {
   return USD.format(value);
 }
 
-/** Axis and tooltip money: whole dollars once amounts are large. */
 function formatUsdShort(value: number): string {
   if (value >= 1000) return `$${formatCompact(value)}`;
   if (value >= 10) return `$${Math.round(value)}`;
@@ -68,7 +58,6 @@ function formatTokens(value: number): string {
   return formatCompact(value);
 }
 
-/** A section heading with a one-line explanation and an optional control on the right. */
 function SectionTitle(props: { title: string; detail?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
@@ -102,7 +91,6 @@ function ShareBar(props: { share: number; color: string }) {
   );
 }
 
-/** The provider's icon; a neutral dot when the provider is unknown. */
 function ProviderMark(props: { provider: UsageAnalyticsProvider }) {
   return props.provider === "unknown" ? (
     <span
@@ -294,7 +282,6 @@ function UsageAnalyticsBody(props: {
       .join(", ");
   const reportedNames = providerNames("reported");
   const estimatedNames = providerNames("estimated");
-  // Providers with unpriced tokens are explained by the notes about those tokens.
   const tokenOnlyNames = view.providers
     .filter(
       (provider) =>

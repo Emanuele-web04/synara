@@ -1,8 +1,5 @@
-// FILE: keybindingEditor.ts
-// Purpose: Model behind Settings → Keybindings: the rows it lists, what a recorded
-//          shortcut would collide with, and the server edits each action sends.
-// Layer: UI helper
-// Depends on: the shortcut definitions, the keybinding matcher, and key capture.
+// Model behind Settings → Keybindings: the rows it lists, what a recorded
+// shortcut would collide with, and the server edits each action sends.
 
 import {
   type KeybindingCommand,
@@ -43,9 +40,7 @@ export interface ShortcutEditorSource {
 
 export interface ShortcutEditorBinding {
   id: string;
-  /** Rendered shortcut, e.g. "⌘N", or "⌘1–9" for a numbered family. */
   label: string;
-  /** One rule, or one per member of a numbered family in key order. */
   rules: readonly ResolvedKeybindingRule[];
 }
 
@@ -54,7 +49,6 @@ export interface ShortcutEditorRow {
   label: string;
   description: string;
   commands: readonly KeybindingCommand[];
-  /** A numbered family is rebound as one modifier combination across the keys 1–9. */
   numbered: boolean;
   bindings: readonly ShortcutEditorBinding[];
   /** False once any of the row's commands differs from what ships. */
@@ -63,7 +57,6 @@ export interface ShortcutEditorRow {
 
 export interface ShortcutEditorConflict {
   rule: ResolvedKeybindingRule;
-  /** Name of the command that holds the shortcut. */
   label: string;
 }
 
@@ -73,7 +66,6 @@ export type ShortcutRecording =
   | {
       status: "ready";
       candidates: readonly ResolvedKeybindingRule[];
-      /** Bindings of other commands the save takes the shortcut from. */
       conflicts: readonly ShortcutEditorConflict[];
     };
 
@@ -155,7 +147,6 @@ function appliesOnPlatform(source: ShortcutEditorSource, rule: ResolvedKeybindin
   return whenConditionsCanHoldTogether([rule.whenAst], platformFacts(source.platform));
 }
 
-/** Bindings of `command` that can fire on this platform, in precedence order. */
 function visibleRules(
   source: ShortcutEditorSource,
   command: KeybindingCommand,
@@ -265,7 +256,6 @@ export function buildShortcutEditorRows(source: ShortcutEditorSource): ShortcutE
   });
 }
 
-/** Rows whose name, description, or shortcut contains the query. */
 export function filterShortcutEditorRows(
   rows: readonly ShortcutEditorRow[],
   query: string,
@@ -467,7 +457,6 @@ function keybindingRule(rule: ResolvedKeybindingRule): KeybindingRule {
   );
 }
 
-/** Takes the shortcut from whoever holds it, then gives it to the row. */
 export function shortcutSaveEdits(
   recording: Extract<ShortcutRecording, { status: "ready" }>,
   replacing: ShortcutEditorBinding | null,
@@ -511,7 +500,6 @@ export function shortcutResetTakeovers(
     .map((rule) => ({ rule, label: commandLabel(rule.command) }));
 }
 
-/** Restores the row's shipped bindings, taking back {@link shortcutResetTakeovers} first. */
 export function shortcutResetEdits(
   source: ShortcutEditorSource,
   row: ShortcutEditorRow,

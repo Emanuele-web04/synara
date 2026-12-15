@@ -1,13 +1,3 @@
-// FILE: chatRecapsStore.ts
-// Purpose: The Inbox chat-recap store (Beta label): this computer's recaps, kept current by the
-//          `inbox.recaps.event` stream (its first event is a snapshot), plus marking read and
-//          loading older pages. Not persisted: the server is the source of truth and resends a
-//          snapshot on every (re)connect.
-// Layer: UI state store
-// Exports: useChatRecapsStore, ChatRecapsStatus, startChatRecapsLiveSync, useChatRecapsLiveSync,
-//          inboxChatOpens, markChatRecapsRead, markAllChatRecapsRead, loadOlderChatRecaps,
-//          replyToChat
-
 import type { ChatRecapStreamEvent, ThreadId } from "@synara/contracts";
 import { useEffect } from "react";
 import { create } from "zustand";
@@ -79,10 +69,6 @@ function failWith(error: unknown): void {
 
 let stopLiveSync: (() => void) | null = null;
 
-/**
- * Listens to the recap stream for the lifetime of the window and loads a first page. Safe to call
- * more than once; returns a stop function for tests.
- */
 export function startChatRecapsLiveSync(): () => void {
   if (!CHAT_RECAPS_ON) return () => undefined;
   if (stopLiveSync) return stopLiveSync;
@@ -143,7 +129,6 @@ export function useChatRecapsLiveSync(): void {
   }, [plan?.granted, status]);
 }
 
-/** Marks every recap of these chats read on this computer; only chats with unread ones are sent. */
 export async function markChatRecapsRead(threadIds: readonly ThreadId[]): Promise<void> {
   const api = readNativeApi();
   if (!api || !CHAT_RECAPS_ON) return;
@@ -181,7 +166,6 @@ export async function replyToChat(threadId: ThreadId, text: string): Promise<voi
   });
 }
 
-/** Loads the next older page, if there is one and none is loading. */
 export async function loadOlderChatRecaps(): Promise<void> {
   const api = readNativeApi();
   const { data, loadingOlder } = useChatRecapsStore.getState();

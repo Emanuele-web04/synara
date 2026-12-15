@@ -6,7 +6,6 @@ import { uiLocalizationResources } from "@synara/shared/uiLocalizationResources"
 import { UI_LOCALES, isUiMessageKey } from "@synara/shared/uiLocale";
 import { registerBootTranslator } from "./bootTranslator";
 
-// The interface is English-only: every message reads the English catalogs.
 export const i18n: I18n = createInstance();
 void i18n.use(initReactI18next).init({
   lng: "en",
@@ -50,7 +49,6 @@ export function useTranslation(): { t: typeof t; locale: string; formatLocale: s
 // Resolved once, like the formatters that used an unspecified `Intl` locale before.
 const SYSTEM_FORMAT_LOCALE = new Intl.DateTimeFormat().resolvedOptions().locale;
 
-/** Dates and numbers follow the system locale, as an unspecified `Intl` locale does. */
 export function getFormatLocale(): string {
   return SYSTEM_FORMAT_LOCALE;
 }

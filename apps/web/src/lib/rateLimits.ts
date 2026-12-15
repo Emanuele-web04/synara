@@ -1,7 +1,3 @@
-// FILE: rateLimits.ts
-// Purpose: Centralizes rate-limit parsing, normalization, formatting, and row derivation
-// for provider runtime events so UI components can stay presentation-only.
-
 import { t } from "~/i18n";
 import type { OrchestrationThread } from "@synara/contracts";
 import { providerUsageLearnMoreHref } from "@synara/shared/providerUsage";
@@ -404,7 +400,6 @@ export function formatRateLimitRemainingPercent(remainingPercent: number | undef
   return `${Math.round(Math.min(100, Math.max(0, remainingPercent)))}%`;
 }
 
-/** Relative reset countdown, e.g. "Resets in 2h 16m" / "Resets in 5d 11h". */
 export function formatRateLimitResetCountdown(resetsAt: string, translate: typeof t = t): string {
   const resetMs = Date.parse(resetsAt);
   if (Number.isNaN(resetMs)) {

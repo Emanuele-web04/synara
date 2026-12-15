@@ -1,11 +1,3 @@
-// FILE: CanvasPagesSection.tsx
-// Purpose: The Pages list above the layer tree: pages with their icons and dividers in one
-//          order. Open a page, add one, rename it in place (double-click or F2), drag pages and
-//          dividers to reorder them (or Alt+Arrow keys), and use their context menus. A splitter
-//          under the list sets its height (double-click fits it to the pages), remembered here.
-// Layer: Canvas editor UI
-// Exports: CanvasPagesSection
-
 import type { CanvasWork } from "@synara/contracts";
 import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "~/i18n";
@@ -33,7 +25,6 @@ import { CanvasPageGlyph } from "./canvasPageIcons";
 import { showCanvasPageMenu } from "./canvasPageContextMenu";
 import { CANVAS_PAGE_TITLE_MAX_LENGTH, useCanvasPageActions } from "./useCanvasPageActions";
 
-/** Page rows line their icons up with the layer rows' (the same empty disclosure lane). */
 const PAGE_ROW_INDENT_PX = treeRowIndent(0);
 const DRAG_TYPE = "text/x-synara-page";
 
@@ -94,7 +85,6 @@ export function CanvasPagesSection({
   const [height, setHeight] = useState(readPagesHeight);
   const items = pages.items;
 
-  /** The list's full height, every page shown. */
   const contentHeight = () => list.current?.scrollHeight ?? height;
   const clampHeight = (next: number) =>
     Math.round(
@@ -142,7 +132,6 @@ export function CanvasPagesSection({
     const at = items.findIndex((item) => item.id === id);
     const item = items[at];
     if (!item) return;
-    // Alt+↑/↓ moves the focused page or divider one step (Synara's keyboard reorder).
     if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
       if (!writable) return;
@@ -273,7 +262,6 @@ export function CanvasPagesSection({
                 data-canvas-page-current={current ? "" : undefined}
                 indent={PAGE_ROW_INDENT_PX}
                 disclosure={null}
-                // The open page is the selected row, like the sidebar's open chat.
                 selected={current}
                 className={cn(dragging === page.id && "opacity-40")}
                 drop={line}

@@ -1,11 +1,9 @@
-// FILE: generate-mates-mascots.ts
-// Purpose: Bakes the SynMate mascots once, at development time, into WebP images the app ships
-//          (src/components/mates/kit/mascots/) and writes their eye placement
-//          (kit/mascotFaces.generated.ts). The app never renders 3D: it shows these images and
-//          moves them with CSS. Run `bun run mates-mascots:generate` after changing the look.
-// Layer: Build tooling
+// Bakes the SynMate mascots once, at development time, into WebP images the app ships
+// (src/components/mates/kit/mascots/) and writes their eye placement
+// (kit/mascotFaces.generated.ts). The app never renders 3D: it shows these images and
+// moves them with CSS. Run `bun run mates-mascots:generate` after changing the look.
 // Inputs: scripts/mates-mascots/outlines.json (HoloBot's mascot outlines and eyes),
-//         scripts/mates-mascots/renderer.js (the WebGL2 baker, run in headless Chromium)
+// scripts/mates-mascots/renderer.js (the WebGL2 baker, run in headless Chromium)
 
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,7 +13,6 @@ import { chromium } from "playwright";
 
 import { MASCOT_TONES, MATES_TONES } from "../src/components/mates/kit/mascotTones";
 
-/** Two masters: small slots (up to 48 css px at 2x) and large ones (up to 128 css px at 2x). */
 const SIZES = [96, 256] as const;
 
 type Outline = {
@@ -30,7 +27,6 @@ const outDir = path.join(kit, "mascots");
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
-/** An eye outline (absolute M/C/Z numbers around its own origin) as a centred ellipse. */
 function eyeEllipse(eyePath: string) {
   const numbers = (eyePath.match(/-?\d*\.?\d+/g) ?? []).map(Number);
   const xs = numbers.filter((_, i) => i % 2 === 0);
@@ -49,7 +45,6 @@ function eyeEllipse(eyePath: string) {
   };
 }
 
-/** How much of its square the figure fills, and how far it sits below centre (view units of 100). */
 const FIGURE_SCALE = 0.95;
 const FIGURE_DROP = 2;
 
@@ -71,7 +66,6 @@ async function main() {
     }
   }
 
-  // SwiftShader keeps the output identical across machines.
   const browser = await chromium.launch({
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });

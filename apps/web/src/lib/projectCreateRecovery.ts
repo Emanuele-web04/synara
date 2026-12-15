@@ -1,7 +1,3 @@
-// FILE: projectCreateRecovery.ts
-// Purpose: Centralizes duplicate `project.create` error parsing and recovery helpers.
-// Exports: duplicate-create error guards plus snapshot matching for import recovery.
-
 import type { OrchestrationReadModel } from "@synara/contracts";
 import { workspaceRootsEqual } from "@synara/shared/threadWorkspace";
 

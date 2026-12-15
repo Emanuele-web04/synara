@@ -1,11 +1,3 @@
-// FILE: panelResize.ts
-// Purpose: Pure DOM helpers for chat/split panel resizing — the drag overlay that
-//          keeps pointer events in the React layer over Electron <webview>s, the
-//          cross-surface occlusion notification, and the composer width feasibility
-//          probe. Extracted from the chat route so the route file holds
-//          orchestration, not low-level DOM measurement.
-// Layer: Web panel layout utilities
-
 import { SINGLE_CHAT_PANE_SCOPE_ID } from "./chatPaneScope";
 import { findNearestMeasurableAncestor } from "./domLayout";
 import { notifyNativeSurfaceOcclusionChange } from "./nativeSurfaceOcclusion";

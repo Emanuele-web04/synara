@@ -1,10 +1,3 @@
-// FILE: UsageAnalyticsCharts.tsx
-// Purpose: The Analytics tab's charts as hand-drawn SVG and HTML: a daily stacked bar
-//          chart, smooth per-provider lines, and a weekday-by-hour grid. All three
-//          share one hover tooltip and one provider legend, which hides or shows series.
-// Layer: Web settings presentation
-// Exports: ChartLegend, ChartTooltip, DailyBarChart, ProviderLineChart, RhythmChart
-
 import { type ReactNode, useState } from "react";
 
 import { useContainerSize } from "~/hooks/useContainerSize";
@@ -27,7 +20,6 @@ const AXIS_GAP = 22;
 
 type Format = (value: number) => string;
 
-/** 1, 2 or 5 times a power of ten, at or above `value`. */
 function niceCeiling(value: number): number {
   if (!(value > 0)) return 1;
   const power = 10 ** Math.floor(Math.log10(value));
@@ -63,8 +55,6 @@ function labelIndexes(count: number): number[] {
     ),
   ];
 }
-
-// ── Shared pieces ──────────────────────────────────────────────────────
 
 export interface ChartTooltipRow {
   readonly key: string;
@@ -252,7 +242,6 @@ function xAxisLabels(
   }));
 }
 
-/** Invisible full-height columns, one per day, that report which day the pointer is over. */
 function HoverColumns(props: {
   count: number;
   left: (index: number) => number;
@@ -262,7 +251,6 @@ function HoverColumns(props: {
 }) {
   return Array.from({ length: props.count }, (_, index) => (
     <rect
-      // Days are positional: the column index is the day.
       key={index}
       x={props.left(index)}
       y={PLOT_TOP}
@@ -274,15 +262,12 @@ function HoverColumns(props: {
   ));
 }
 
-/** The chart wrapper's element and the width to draw at, in pixels. */
 function useChartWidth(fallback: number | undefined) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const size = useContainerSize(element);
   const width = Math.max(MIN_VIEW_WIDTH, Math.round(size?.width ?? fallback ?? DEFAULT_VIEW_WIDTH));
   return { ref: setElement, width };
 }
-
-// ── Charts ─────────────────────────────────────────────────────────────
 
 interface DayChartProps {
   days: ReadonlyArray<UsageAnalyticsDay>;
@@ -291,7 +276,6 @@ interface DayChartProps {
   format: Format;
   /** Width before the first measurement, in pixels. */
   width?: number;
-  /** Drawing height in pixels. */
   height?: number;
 }
 
@@ -325,7 +309,6 @@ export function DailyBarChart(props: DayChartProps) {
           let y = bottom;
           return (
             <g key={day.key} opacity={hovered !== null && hovered !== index ? 0.45 : 1}>
-              {/* Largest provider at the bottom of every stack. */}
               {props.providers.map((provider) => {
                 const h = (amountOf(day.byProvider[provider], props.metric) / max) * plotHeight;
                 if (h < 0.5) return null;
@@ -505,7 +488,6 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 const RHYTHM_ROW_PX = 20;
 
-/** Tokens by local weekday and hour; the busiest hour uses the theme accent. */
 export function RhythmChart(props: {
   rhythm: ReadonlyArray<ReadonlyArray<number>>;
   format: Format;

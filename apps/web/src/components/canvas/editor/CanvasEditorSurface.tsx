@@ -21,7 +21,6 @@ export function CanvasEditorSurface({
   zoomInHeader?: boolean;
   className?: string;
 }) {
-  // `.` / ⌘\: the canvas alone.
   const uiHidden = useCanvasEditorStore((state) => state.uiHidden);
   const showInspector = inspector !== false && !uiHidden;
   return (

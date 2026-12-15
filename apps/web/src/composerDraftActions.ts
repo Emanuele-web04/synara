@@ -1,7 +1,3 @@
-// FILE: composerDraftActions.ts
-// Purpose: Constructs the ComposerDraftStoreState actions while preserving granular thread identity.
-// Exports: Zustand state creator consumed by the public facade.
-
 import {
   type ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -1003,7 +999,6 @@ export const createComposerDraftStoreState =
         const base = existing ?? createEmptyThreadDraft();
         const nextMap = { ...base.modelSelectionByProvider };
         for (const provider of COMPOSER_PROVIDER_KINDS) {
-          // Only touch providers explicitly present in the input
           if (!normalizedOpts || !(provider in normalizedOpts)) continue;
           const opts = normalizedOpts[provider];
           const selectionKey = providerInstanceModelSelectionKey(provider);
@@ -1019,7 +1014,6 @@ export const createComposerDraftStoreState =
               current?.instanceId,
             );
           } else if (current?.options) {
-            // Remove options but keep the selection
             nextMap[selectionKey] = buildModelSelection(
               provider,
               current.model,
@@ -1047,7 +1041,6 @@ export const createComposerDraftStoreState =
       if (normalizedProvider === null) {
         return;
       }
-      // Normalize just this provider's options
       const normalizedOpts = normalizeProviderModelOptions(
         { [normalizedProvider]: nextProviderOptions },
         normalizedProvider,
@@ -1061,7 +1054,6 @@ export const createComposerDraftStoreState =
         const existing = state.draftsByThreadId[threadId];
         const base = existing ?? createEmptyThreadDraft();
 
-        // Update the map entry for this provider
         const nextMap = { ...base.modelSelectionByProvider };
         const selectionKey = providerInstanceModelSelectionKey(
           normalizedProvider,
@@ -1094,7 +1086,6 @@ export const createComposerDraftStoreState =
           );
         }
 
-        // Handle sticky persistence
         let nextStickyMap = state.stickyModelSelectionByProvider;
         let nextStickyActiveProvider = state.stickyActiveProvider;
         if (options?.persistSticky === true) {
@@ -1158,7 +1149,6 @@ export const createComposerDraftStoreState =
             : {}),
         };
       });
-      // Sticky writes are the user's own picks (traits, speed, slash commands).
       if (options?.persistSticky === true) {
         notifyComposerModelSelectionCommitted(threadId);
       }
@@ -1212,8 +1202,6 @@ export const createComposerDraftStoreState =
     },
     setComputerControlMode: (threadId, mode, options) => {
       if (threadId.length === 0) return;
-      // Preserve frozen one-request intent when restoring a queue item or
-      // preparing an explicit invocation; only Settings opt-in uses chat mode.
       set((state) => ({
         draftsByThreadId: {
           ...state.draftsByThreadId,

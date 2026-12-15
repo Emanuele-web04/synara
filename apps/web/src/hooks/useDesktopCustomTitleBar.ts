@@ -1,8 +1,3 @@
-// FILE: useDesktopCustomTitleBar.ts
-// Purpose: Track whether the live Electron window is using the frameless custom title bar.
-// Layer: Shared web shell chrome
-// Depends on: desktop bridge customTitleBar IPC.
-
 import { useEffect, useState } from "react";
 
 import type { DesktopCustomTitleBarState, DesktopWindowButtonLayout } from "@synara/contracts";

@@ -1,12 +1,3 @@
-// FILE: composerImageBlobHydration.ts
-// Purpose: Restores composer images whose bytes are persisted as IndexedDB blobs.
-// Layer: Web composer persistence
-// Depends on: composer draft store and the composer image blob store.
-//
-// Persisted drafts keep only image metadata in localStorage; the bytes live in
-// IndexedDB under a blob key. After a reload these routines read the bytes back
-// and turn each entry into a live composer image again.
-
 import { type ThreadId } from "@synara/contracts";
 
 import { didAppSnapHydrationInputsChange } from "./appSnap.logic";
@@ -196,7 +187,6 @@ export async function hydrateQueuedTurnPendingImages(input: {
   return shouldRetry;
 }
 
-/** True when a store change can add work for the hydrators above. */
 export function didComposerImageBlobInputsChange(
   current: Readonly<Record<string, ComposerThreadDraftState | undefined>>,
   previous: Readonly<Record<string, ComposerThreadDraftState | undefined>>,

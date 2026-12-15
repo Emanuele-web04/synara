@@ -1,7 +1,3 @@
-// FILE: terminalRuntimeTypes.ts
-// Purpose: Shared types and stable identity helpers for persistent terminal runtimes.
-// Layer: Terminal runtime infrastructure
-
 import type { FitAddon } from "@xterm/addon-fit";
 import type { SearchAddon } from "@xterm/addon-search";
 import type { WebglAddon } from "@xterm/addon-webgl";

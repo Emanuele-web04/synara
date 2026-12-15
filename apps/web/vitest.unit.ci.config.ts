@@ -48,7 +48,6 @@ export default mergeConfig(
           test: {
             deps: bundledDeps.deps,
             env: bundledDeps.env,
-            // A fork applies runtime TZ changes to Date for the DST assertions.
             name: "web-local-time",
             include: [localTimeTest],
             pool: "forks",

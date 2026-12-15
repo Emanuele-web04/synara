@@ -1,6 +1,5 @@
 import { addWsTransportStateListener } from "../wsTransportEvents";
 
-/** Delay outage notices, but clear them immediately on recovery. Only owns UI timers. */
 export function subscribeComposerTransportStatus(listener: (message: string | null) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let message: string | null = null;

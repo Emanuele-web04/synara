@@ -22,7 +22,6 @@ export const isLayerItem = (item: CanvasSelectionItem): item is LayerItem => ite
 export type LayerIndex = {
   parent: ReadonlyMap<string, string | null>;
   nodes: ReadonlyMap<string, DesignLayerTree["nodes"][number]>;
-  /** Rich text blocks: indexed as their text alone, their styled-range spans left out. */
   richText: ReadonlySet<string>;
 };
 
@@ -65,7 +64,6 @@ export function indexLayers(tree: DesignLayerTree): LayerIndex {
   return { parent, nodes, richText };
 }
 
-/** Element ancestors from the frame's top level down to `id` itself. */
 export function layerChain(index: LayerIndex, id: string): string[] {
   const chain: string[] = [];
   for (let current: string | null = id; current; current = index.parent.get(current) ?? null)
@@ -73,13 +71,11 @@ export function layerChain(index: LayerIndex, id: string): string[] {
   return chain;
 }
 
-/** Whether a layer carries one of the `data-*` flags (hidden, locked) as `"true"`. */
 export function layerFlag(index: LayerIndex | undefined, id: string, name: string): boolean {
   const node = index?.nodes.get(id);
   return node?.type === "element" && node.attributes[name] === "true";
 }
 
-/** A layer's parent and its siblings in paint order (the frame's roots at the top level). */
 export function layerSiblings(
   index: LayerIndex,
   roots: readonly string[],
@@ -90,7 +86,6 @@ export function layerSiblings(
   return { parentId, siblings: parent?.type === "element" ? parent.children : roots };
 }
 
-/** The element children of a selection item, in paint order (a frame's top-level layers). */
 export function elementChildren(
   index: LayerIndex | undefined,
   roots: readonly string[],
@@ -133,7 +128,6 @@ export function holdsLayers(index: LayerIndex, id: string): boolean {
   );
 }
 
-/** Hit tests allow this much slack around a node, in screen pixels. */
 export const HIT_TOLERANCE = 4;
 
 /** Whether a layer or one of its ancestors is locked (locked nodes are not selectable). */
@@ -144,11 +138,9 @@ export function isLayerLocked(index: LayerIndex | undefined, id: string): boolea
   return false;
 }
 
-/** Whether a layer sits under a locked ancestor (the layers panel's inherited-lock dot). */
 export const inheritsLock = (index: LayerIndex | undefined, id: string) =>
   index !== undefined && isLayerLocked(index, index.parent.get(id) ?? "");
 
-/** Whether a layer or one of its ancestors is hidden. */
 export function isLayerHidden(index: LayerIndex | undefined, id: string): boolean {
   if (!index) return false;
   for (let current: string | null = id; current; current = index.parent.get(current) ?? null)
@@ -210,7 +202,6 @@ export function orderHitStack(
   return { stack: [...order.filter((id) => id !== target), target], target };
 }
 
-/** The layer and frame under a pointer event, from the event's composed path. */
 export function hitFromPath(path: readonly EventTarget[]): {
   frameId: string;
   layerId: string | null;
@@ -267,7 +258,6 @@ export function resolveClickSelection(input: {
   selection: readonly CanvasSelectionItem[];
   deep: boolean;
   measure: (id: string) => { width: number; height: number } | null;
-  /** How deep a selected layer of another frame sits (0 for the top level). */
   depthOf?: (item: LayerItem) => number;
 }): CanvasSelectionItem | null {
   const { frame, index, hitLayerId, selection } = input;
@@ -290,7 +280,6 @@ export function resolveClickSelection(input: {
   const layers = selection.filter(isLayerItem);
   const inside = layers.find((item) => item.frameId === frame.id && inChain.has(item.layerId));
   if (inside) return layer(inside.layerId);
-  // The selection's depth: in this frame first, else in another frame (cousins across frames).
   const reference = layers.find((item) => item.frameId === frame.id) ?? layers[0];
   const depth = !reference
     ? 0
@@ -303,10 +292,6 @@ export function resolveClickSelection(input: {
   return trimmed.length ? layer(trimmed[0]!) : body();
 }
 
-/**
- * The double-click drill: one level deeper toward the layer under the
- * pointer, from the selection in that frame.
- */
 export function resolveDrillSelection(input: {
   frameId: string;
   index: LayerIndex;
@@ -323,11 +308,9 @@ export function resolveDrillSelection(input: {
   return next ? { kind: "layer", frameId, layerId: next } : null;
 }
 
-/** A double-click: the second press within this long and this close. */
 export const DOUBLE_CLICK_MS = 500;
 export const DOUBLE_CLICK_DISTANCE = 5;
 
-/** Whether a press counts as the second click of a double-click. */
 export const isDoubleClick = (
   previous: { time: number; x: number; y: number } | null,
   next: { time: number; x: number; y: number },
@@ -367,7 +350,6 @@ export function layerLabel(index: LayerIndex, id: string): string {
     const layer = index.nodes.get(child);
     return layer?.type === "text" ? [layer.text] : [];
   });
-  // A rich block's runs are one text: a range can end inside a word.
   const text = index.richText.has(id)
     ? texts.join("").replace(/\s+/g, " ").trim()
     : texts
@@ -417,7 +399,6 @@ export function unlockedHitLayer(index: LayerIndex, layerId: string | null): str
   return result;
 }
 
-/** The frame under a world point, front-most first, with the point in that frame's pixels. */
 export function frameAtPoint<F extends Pick<DesignFrame, "x" | "y" | "width" | "height">>(
   frames: readonly F[],
   world: { x: number; y: number },
@@ -472,7 +453,6 @@ export function marqueeSelection(input: {
     const index = input.index(frame.id);
     if (!index) continue;
     const pick = (layerId: string) => picked.push({ kind: "layer", frameId: frame.id, layerId });
-    /** Whether the layer or something inside it was picked. */
     const visit = (layerId: string): boolean => {
       const node = index.nodes.get(layerId);
       if (node?.type !== "element") return false;

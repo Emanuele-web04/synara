@@ -1,7 +1,3 @@
-// FILE: ProviderInstanceEnvironmentEditor.tsx
-// Purpose: Edit process-scoped environment variables for an individual provider instance.
-// Layer: Settings UI components
-
 import { Schema } from "effect";
 import { useState } from "react";
 

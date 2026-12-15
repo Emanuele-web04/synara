@@ -1,7 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: composerDraftStore.ts
-// Purpose: Public Zustand facade for composer drafts, model choices, attachments, and persistence.
-// Exports: Stable composer draft API, hooks, and promotion helpers.
 
 import {
   type ModelSelection,
@@ -136,7 +133,6 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
   ),
 );
 
-/** The access mode a brand-new chat starts in: the shared pick, else the app default. */
 export function resolveNewThreadRuntimeMode(): RuntimeMode {
   return useComposerDraftStore.getState().stickyRuntimeMode ?? DEFAULT_RUNTIME_MODE;
 }

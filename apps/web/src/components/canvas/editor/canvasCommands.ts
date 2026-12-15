@@ -1,12 +1,3 @@
-// FILE: canvasCommands.ts
-// Purpose: Every editor command the keyboard, the context menus, the layers panel and the
-//          tools share: delete, duplicate, copy, arrange, nudge, wrap, flags, selection moves
-//          and creating frames, layers and images. Built once per editor; each command reads
-//          the editor as it is when it runs, so a menu opened right after a click acts on
-//          that click's selection. Every command is one undo step.
-// Layer: Canvas editor commands
-// Exports: makeCanvasCommands, arrangedOrder, reachableFrames, CanvasCommands
-
 import type {
   CanvasFrameLayoutPatch,
   CanvasCopyAssetsInput,
@@ -125,9 +116,7 @@ function movesToward(
 }
 
 export type CanvasCommandOptions = {
-  /** The title of a page's n-th frame ("Frame 3"). */
   frameTitle: (number: number) => string;
-  /** Saves an image asset to the work through the editor's write path. */
   importImage: (input: CanvasImportImageInput) => Promise<unknown>;
   /** Copies referenced work assets before a cross-work paste. */
   copyAssets: (input: CanvasCopyAssetsInput) => Promise<CanvasCopyAssetsResult>;
@@ -157,10 +146,6 @@ function withFreshIds(tree: ReturnType<typeof subtreeOf>): ReturnType<typeof sub
   };
 }
 
-/**
- * The page's frames that select-all, select-others and N / ⇧N reach: hidden frames are off the
- * canvas and locked ones out of reach.
- */
 export const reachableFrames = (frames: readonly DesignFrame[]) =>
   frames.filter((frame) => frame.hidden !== true && frame.locked !== true);
 
@@ -171,7 +156,6 @@ export function makeCanvasCommands(
   const writable = () => !getEditor().readOnly;
   const elementFlag = (item: LayerItem, name: string) =>
     layerFlag(getEditor().layers(item.frameId), item.layerId, name);
-  /** A locked frame, or a locked layer (or one in a locked frame or under a locked parent). */
   const isLocked = (item: CanvasSelectionItem) => {
     const editor = getEditor();
     return (
@@ -314,7 +298,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** ] / [ (front / back) and ⌘] / ⌘[ (one step). Later siblings paint on top. */
   const arrange = (mode: CanvasArrangeMode) =>
     arrangeItems(getEditor().selection.filter(isLayerItem), mode);
 
@@ -336,7 +319,6 @@ export function makeCanvasCommands(
         const framePatches: CanvasFrameLayoutPatch[] = [];
         for (const item of selection) {
           const key = selectionKey(item);
-          // Locked frames and layers stay where they are.
           if (isLocked(item)) continue;
           if (item.kind === "frame") {
             const frame = editor.frame(item.frameId);
@@ -368,7 +350,6 @@ export function makeCanvasCommands(
         if (framePatches.length) await editor.run({ kind: "layout", frames: framePatches });
       })
       .finally(() => {
-        // Once the last save has rendered, positions are read from the canvas again.
         if (--nudgesInFlight === 0)
           requestAnimationFrame(() => {
             if (nudgesInFlight === 0) nudgeTargets.clear();
@@ -376,7 +357,6 @@ export function makeCanvasCommands(
       });
   };
 
-  /** ⌘⌥G (and ⇧A with several layers): wrap siblings in a new flex frame. */
   const wrap = (style = "display:flex;flex-direction:column") => {
     const editor = getEditor();
     const selection = editor.selection.filter((item) => !isLocked(item));
@@ -417,7 +397,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** ⌘⇧G: replace a container with its children, in place. */
   const ungroup = () => {
     const editor = getEditor();
     const { selection } = editor;
@@ -453,7 +432,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** ⌥⇧A / Remove flex: the flex layout and its spacing go; children keep their order. */
   const removeFlex = () => {
     const editor = getEditor();
     const flexed = editor.selection.filter((item) => {
@@ -473,7 +451,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** Whether every selected item clips its content (Clip content). */
   const clips = (items = getEditor().selection) => {
     const editor = getEditor();
     return (
@@ -497,7 +474,6 @@ export function makeCanvasCommands(
     );
   };
 
-  /** Digits: 1 is 10% … 0 is 100%, or an exact percentage from two quick digits. */
   const setOpacity = (percent: number) => {
     const editor = getEditor();
     const value = Math.max(0, Math.min(100, Math.round(percent)));
@@ -509,7 +485,6 @@ export function makeCanvasCommands(
     );
   };
 
-  /** Text layers a typography key acts on: the selected ones, and every one inside a frame. */
   const textTargets = (): LayerItem[] => {
     const editor = getEditor();
     const targets = new Map<string, LayerItem>();
@@ -533,7 +508,6 @@ export function makeCanvasCommands(
     return [...targets.values()];
   };
 
-  /** ⌘⌥L / T / R / J. */
   const alignText = (align: CanvasTextAlign) =>
     getEditor().commitStyles(textTargets(), { "text-align": align });
 
@@ -549,7 +523,6 @@ export function makeCanvasCommands(
       const frame = editor.frame(item.frameId);
       if (!(element instanceof HTMLElement) || !frame) return [];
       const nodes = new Map(frame.layers.nodes.map((node) => [node.id, node]));
-      // The elements holding its characters: the block's own text and each styled range.
       const node = nodes.get(item.layerId);
       const ownText =
         node?.type === "element" &&
@@ -592,10 +565,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /**
-   * The text keys step size, weight, line height and letter spacing: 1 px, 100, 1 px and
-   * 0.5 px, from the values as rendered.
-   */
   const stepText = (step: CanvasTextStep, direction: 1 | -1) => {
     const editor = getEditor();
     return editor.batch(async () => {
@@ -631,7 +600,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** N / ⇧N: the next or previous frame on the page (hidden and locked ones skipped), selected. */
   const stepFrame = (step: 1 | -1) => {
     const editor = getEditor();
     const frames = reachableFrames(editor.page.frames);
@@ -646,7 +614,6 @@ export function makeCanvasCommands(
     return next;
   };
 
-  /** ⌘⌥⇧L: every locked layer on the page unlocks, one undo step. */
   const unlockAll = () => {
     const editor = getEditor();
     return editor.batch(async () => {
@@ -673,7 +640,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** ⇧A: flex on one container, a flex wrapper around several layers. */
   const addFlex = () => {
     const editor = getEditor();
     const editable = editor.selection.filter((item) => !isLocked(item));
@@ -688,7 +654,6 @@ export function makeCanvasCommands(
     return node?.type === "element" ? (node.attributes.style ?? "") : "";
   };
 
-  /** ⌘⌥C / ⌘⌥V: the whole inline style moves from one layer to others. */
   const copyStyles = () => {
     const first = getEditor().selection[0];
     if (first) copiedStyle = styleOf(first);
@@ -708,7 +673,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** Sets a `data-*` flag on layers, one edit per frame. */
   const setFlag = (items: readonly LayerItem[], name: string, on: boolean) => {
     const editor = getEditor();
     return editor.batch(async () => {
@@ -741,7 +705,6 @@ export function makeCanvasCommands(
     if (parent) editor.select([parent]);
   };
 
-  /** Enter and "Select children": the element children (a frame's top-level layers). */
   const selectChildren = () => {
     const editor = getEditor();
     const first = editor.selection[0];
@@ -801,7 +764,6 @@ export function makeCanvasCommands(
     );
   };
 
-  /** Tab / ⇧Tab: the next or previous element sibling, wrapping around. */
   const cycleSibling = (step: 1 | -1) => {
     const editor = getEditor();
     const item = editor.selection[0];
@@ -877,7 +839,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** Reorders a page's frames (back to front), one undo step. */
   const orderFrames = (order: readonly string[]) =>
     getEditor().run({ kind: "layout", frames: [], order });
 
@@ -902,7 +863,6 @@ export function makeCanvasCommands(
     return result && created ? { layerId: created, work: result.work } : null;
   };
 
-  /** A new frame (with optional content), selected; one undo step with its content. */
   const createFrame = (rect: WorldRect, html = "") => {
     const editor = getEditor();
     return editor.batch(async () => {
@@ -926,7 +886,6 @@ export function makeCanvasCommands(
     });
   };
 
-  /** An image file stored as a work asset (the inspector's image fill); null if refused. */
   const importImageAsset = async (file: File): Promise<string | null> => {
     const editor = getEditor();
     if (editor.readOnly) return null;
@@ -940,7 +899,6 @@ export function makeCanvasCommands(
     }
   };
 
-  /** An image placed on the canvas (insert, drop, paste), under the progress toast. */
   const placeImage = async (file: File, at: Point | null, center: Point) => {
     const editor = getEditor();
     if (editor.readOnly) return;
@@ -988,7 +946,6 @@ export function makeCanvasCommands(
     remove,
     duplicate,
     copy,
-    /** Copies, then deletes what was copied. */
     cut: async () => {
       const editor = getEditor();
       const copied = await copy(editor);
@@ -999,7 +956,6 @@ export function makeCanvasCommands(
     arrange,
     nudge,
     wrap,
-    /** ⇧F: the selection wrapped in a plain frame. */
     frameSelection: () => wrap(""),
     ungroup,
     addFlex,

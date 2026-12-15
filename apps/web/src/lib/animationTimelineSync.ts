@@ -1,11 +1,8 @@
-// FILE: animationTimelineSync.ts
-// Purpose: Pin always-on CSS animations to the document timeline origin so every instance
-//          steps in the same frame.
-// Layer: Web UI animation utility
-// Exports: syncAnimationsToTimelineOrigin, useTimelineSynchronizedAnimations
+// Pin always-on CSS animations to the document timeline origin so every instance
+// steps in the same frame.
 // Why: Independently mounted stepped spinners otherwise advance at different moments.
-//      Aligning their phases reduces separate repaint opportunities on the blurred sidebar.
-//      The earlier Chromium probe measured GPU-process CPU, not hardware GPU utilization.
+// Aligning their phases reduces separate repaint opportunities on the blurred sidebar.
+// The earlier Chromium probe measured GPU-process CPU, not hardware GPU utilization.
 
 import { useLayoutEffect, type RefObject } from "react";
 
@@ -28,7 +25,6 @@ export function syncAnimationsToTimelineOrigin(element: Element | null): void {
   }
 }
 
-/** Synchronize the animations of the referenced element once it is mounted. */
 export function useTimelineSynchronizedAnimations(ref: RefObject<Element | null>): void {
   useLayoutEffect(() => {
     syncAnimationsToTimelineOrigin(ref.current);

@@ -1,9 +1,3 @@
-// FILE: ProjectAppearancePicker.tsx
-// Purpose: Popover body for choosing a project's emoji, or its icon and color.
-// Layer: UI component
-// Exports: ProjectAppearancePicker
-// Depends on: projectAppearance (icon set, palette) and projectEmoji (bundled emoji).
-
 import { useId, useMemo, useState, type KeyboardEvent, type RefObject } from "react";
 
 import { CentralIcon } from "~/lib/central-icons";
@@ -31,7 +25,6 @@ type PickerTab = (typeof PICKER_TABS)[number];
 
 const GRID_COLUMNS = 8;
 
-/** One cell of the icon, emoji, and color grids; selection reads as a soft filled square. */
 const CELL_CLASS_NAME =
   "flex aspect-square cursor-pointer items-center justify-center rounded-xl outline-hidden transition-colors hover:bg-foreground/6 focus-visible:ring-2 focus-visible:ring-ring/50";
 const SELECTED_CELL_CLASS_NAME = "bg-foreground/9 hover:bg-foreground/9";
@@ -251,7 +244,6 @@ export function ProjectAppearancePicker({
                       aria-checked={selected}
                       aria-label={t(option.labelKey)}
                       title={t(option.labelKey)}
-                      // Roving tabindex: the grid is one tab stop, entered at the selection.
                       tabIndex={selected || (!selectedIconListed && index === 0) ? 0 : -1}
                       onClick={() => onChange({ kind: "icon", icon: option.name, color })}
                       className={cn(

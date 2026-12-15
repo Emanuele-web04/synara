@@ -1,12 +1,3 @@
-// FILE: whatsNew/useWhatsNew.ts
-// Purpose: React hook that drives the two-stage "What's new" surface:
-//   1. A small popout card (bottom-left) advertising the new release.
-//   2. A dialog with the release notes, opened only when the user taps the card.
-// Persists the "already seen this version" marker in localStorage so the popout
-// doesn't reappear after dismissal.
-// Layer: hook — glue between `logic.ts` (pure rules), the changelog data, and
-// the popout + dialog components.
-
 import { Schema } from "effect";
 import { useEffect, useRef, useState } from "react";
 
@@ -44,9 +35,7 @@ export interface UseWhatsNewResult {
    * dialog should render.
    */
   readonly currentEntry: WhatsNewEntry | null;
-  /** Full curated history, sorted newest-first, for the changelog view. */
   readonly allEntries: readonly WhatsNewEntry[];
-  /** Version the popout / dialog is announcing (the installed build). */
   readonly currentVersion: string;
   /** Whether the bottom-left "New: ..." card should be rendered. */
   readonly isPopoutVisible: boolean;
@@ -196,8 +185,6 @@ export function useWhatsNew(options?: {
   };
 
   const dismissPopout = () => {
-    // X on the card: treat as "I've acknowledged this update". Mark as seen
-    // and hide the popout forever (for this version).
     setDismissed(true);
     markSeen();
   };

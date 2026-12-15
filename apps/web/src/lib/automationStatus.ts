@@ -7,7 +7,6 @@ import type { AutomationDefinition, AutomationSchedule } from "@synara/contracts
  */
 export type AutomationLifecycleState = "active" | "paused" | "scheduled" | "done";
 
-/** A "once" automation fires a single time; every other schedule recurs (or is manual). */
 function isOneTimeSchedule(schedule: AutomationSchedule): boolean {
   return schedule.type === "once";
 }

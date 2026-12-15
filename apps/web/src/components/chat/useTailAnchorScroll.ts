@@ -1,24 +1,22 @@
-// FILE: useTailAnchorScroll.ts
-// Purpose: Slide a just-sent user message to the top of the transcript viewport
-//          and own the scroll until that slide settles.
-// Layer: Chat transcript behavior hook
+// Slide a just-sent user message to the top of the transcript viewport
+// and own the scroll until that slide settles.
 // Why: The space that lets the message anchor at the top while the response
-//      streams below it is reserved natively by LegendList's `anchoredEndSpace`
-//      (configured in MessagesTimeline), which keeps the reserve in sync with
-//      measured row sizes inside the list's own layout pass. This hook performs
-//      the one visible motion — moving the sent message to its anchored
-//      coordinate — as a single frame loop that re-reads that coordinate every
-//      frame. Re-targeting is what keeps the motion glitch-free: the anchor's
-//      position moves while the slide is in flight (the end-space reserve grows,
-//      rows above settle from estimated to measured heights, pre-turn status rows
-//      land), and a fixed-target native smooth scroll would land wrong and then
-//      need a visible correction. The motion is eased in the message's own
-//      visible offset rather than in scrollTop, so it stays on schedule while the
-//      transcript's scroll geometry changes underneath it. While the loop runs,
-//      the shared flag pauses ChatView's auto-follow re-snaps so the motion has a
-//      single scroll owner. After the anchor first lands, corrections snap
-//      instead of easing, so the message is rigidly held rather than drifting
-//      back into place.
+// streams below it is reserved natively by LegendList's `anchoredEndSpace`
+// (configured in MessagesTimeline), which keeps the reserve in sync with
+// measured row sizes inside the list's own layout pass. This hook performs
+// the one visible motion — moving the sent message to its anchored
+// coordinate — as a single frame loop that re-reads that coordinate every
+// frame. Re-targeting is what keeps the motion glitch-free: the anchor's
+// position moves while the slide is in flight (the end-space reserve grows,
+// rows above settle from estimated to measured heights, pre-turn status rows
+// land), and a fixed-target native smooth scroll would land wrong and then
+// need a visible correction. The motion is eased in the message's own
+// visible offset rather than in scrollTop, so it stays on schedule while the
+// transcript's scroll geometry changes underneath it. While the loop runs,
+// the shared flag pauses ChatView's auto-follow re-snaps so the motion has a
+// single scroll owner. After the anchor first lands, corrections snap
+// instead of easing, so the message is rigidly held rather than drifting
+// back into place.
 
 import { type MessageId } from "@synara/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
@@ -69,7 +67,6 @@ interface UseTailAnchorScrollOptions {
   anchorScrollInFlightRef?: RefObject<boolean> | undefined;
   /** Lets the list suspend its own end-follow until the anchor slide is settled. */
   onAnchorSlideFinished?: ((messageId: MessageId) => void) | undefined;
-  /** Changes whenever transcript geometry may have moved the anchor row. */
   contentChangeSignal?: unknown;
   /** Changes only when a real transcript message is added or updated. */
   messageChangeSignal?: unknown;
@@ -150,8 +147,6 @@ export function useTailAnchorScroll({
     }
 
     const anchorId = anchorMessageId;
-    // Steering (and reduced motion) skips the eased approach: the coordinate is
-    // taken immediately and then held.
     const easeToAnchor = animateAnchorSlideRef.current && !prefersReducedMotion();
     if (anchorScrollInFlightRef) {
       anchorScrollInFlightRef.current = true;
@@ -218,7 +213,6 @@ export function useTailAnchorScroll({
       );
     }
 
-    /** One step of the slide. Returns true when the anchor is done moving. */
     function advanceAnchorSlide(now: number): boolean {
       if (disposed) {
         return true;

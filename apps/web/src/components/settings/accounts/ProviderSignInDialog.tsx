@@ -1,12 +1,3 @@
-// FILE: ProviderSignInDialog.tsx
-// Purpose: Guided provider sign-in. The provider's own login runs in the shared isolated
-//          terminal, but the window reads its output and shows what is going on in plain
-//          steps: the browser tab it opened, the wait for approval, a code field when the
-//          login asks for one, and a clear connected / nothing-came-back ending. The raw
-//          terminal stays one click away under "technical details", and is open from the
-//          start for logins that ask their questions in the terminal.
-// Layer: Settings UI
-
 import { ThreadId, type ProviderKind } from "@synara/contracts";
 import { PROVIDER_AUTHENTICATION } from "@synara/shared/providerCliProfiles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -64,7 +55,6 @@ interface ProviderSignInDialogProps {
   provider: ProviderKind;
   instanceId: string;
   accountLabel: string;
-  /** Close as soon as the account is confirmed signed in (guided flows outside Settings). */
   closeWhenAuthenticated?: boolean;
   onClose: () => void;
 }
@@ -74,7 +64,6 @@ function formatElapsed(seconds: number): string {
 }
 
 export default function ProviderSignInDialog(props: ProviderSignInDialogProps) {
-  // Each attempt owns one login session; "Try again" swaps in a fresh one.
   const [attempt, setAttempt] = useState(0);
   const closeRef = useRef<(() => Promise<void>) | null>(null);
   const interactive = PROVIDER_AUTHENTICATION[props.provider].flow === "interactive";
@@ -178,7 +167,6 @@ function ProviderSignInAttempt(
     });
   }, [provider, session]);
 
-  // Open the link once the code prompt follows it: by then the link line is complete.
   useEffect(() => {
     const url = output.url;
     if (!opensLink || !url || !output.asksForCode || linkOpened.current) return;
@@ -204,7 +192,6 @@ function ProviderSignInAttempt(
         setStatusProblem(null);
         if (status?.authStatus === "authenticated") setAccount(status.accountEmail ?? null);
       }
-      // Native account preparation can save its isolated roots server-side.
       void queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
       void queryClient.invalidateQueries({ queryKey: serverQueryKeys.allProviderUsage() });
     })().finally(() => {
@@ -315,7 +302,6 @@ function ProviderSignInAttempt(
   useLayoutEffect(() => {
     closeLatest.current = close;
   });
-  // The dialog shell closes through whichever attempt is mounted.
   const { closeRef } = props;
   useEffect(() => {
     closeRef.current = () => closeLatest.current();
@@ -653,7 +639,6 @@ const LINK_TILE_CLASS_NAME =
 const STEP_LINK_CLASS_NAME =
   "shrink-0 cursor-pointer text-ui-sm text-info-foreground transition-opacity hover:opacity-75 motion-reduce:transition-none";
 
-/** One row of the sign-in checklist: its state mark, then the row's own content. */
 function SignInStep(props: {
   readonly state: "done" | "current" | "warning" | "upcoming";
   /** Shown in the mark while the step is still ahead. */

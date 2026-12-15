@@ -1,17 +1,3 @@
-// FILE: MateSheet.tsx
-// Purpose: The mate sheet (HoloBot's mates/MateSheet.tsx and MateSheetHost.tsx). The host shows a
-//          new mate in steps (NewMateDialog) and the coding team and every edit here. The coding
-//          team makes its missing mates at once; a mate's sheet has its mascot (shape and color),
-//          name and role, then the same rows as New mate (MateFields.tsx: where it works, its chat
-//          engine and its tasks' engine, what it does with new work), the folders it keeps to,
-//          its instructions, pinned skills and whether it is pinned. Create sends `mates.create`
-//          (a request id per submit, reused when the same submit is retried); edit sends only
-//          what changed with `mates.update` and the revision the sheet opened (Reload merges after
-//          a conflict); Remove asks first in SynMate's confirmation (matesActions.ts). SynMate
-//          keeps its name, role, scope and look.
-// Layer: SynMate editor UI
-// Exports: MateSheetHost
-
 import {
   MATE_INSTRUCTIONS_MAX_LENGTH,
   MATE_NAME_MAX_LENGTH,
@@ -108,7 +94,6 @@ function MateSheetSwitch() {
   }, [mateMissing, close]);
 
   if (!open || !target || (target.mode === "edit" && !mate)) return null;
-  // A new mate is made in steps; the coding team and every edit use the whole sheet.
   if (
     target.mode === "create" &&
     target.template?.toLowerCase() !== MATE_EDITOR_CREW_TEMPLATE.toLowerCase()
@@ -158,7 +143,6 @@ function MateSheet({
   const [error, setError] = useState<SaveError | null>(null);
   // The last failed create: a retry of the same payload reuses its request id.
   const failedAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
-  // A removal is running in SynMate's confirmation.
   const removing = useMatesConfirm((store) => store.busy);
   const busy = saving || removing;
   useEffect(() => {
@@ -246,7 +230,6 @@ function MateSheet({
     setError(null);
   };
 
-  // Once removed, the mate leaves the store and the host closes its sheet (mateMissing).
   const remove = () => {
     if (baseMate && !busy) askToRemoveMate(baseMate);
   };

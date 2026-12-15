@@ -1,8 +1,3 @@
-// FILE: useCodeSelectionAction.ts
-// Purpose: Generic highlight -> floating "Add to chat" flow for read-only code
-//          surfaces (file preview, diff view), mirroring the transcript behavior.
-// Layer: Chat selection interaction controller
-
 import { useEffect, useState, type MouseEventHandler } from "react";
 
 import {

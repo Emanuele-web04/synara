@@ -1,10 +1,3 @@
-// FILE: RunningChatsQuitDialog.tsx
-// Purpose: Confirms a desktop quit while chats are running, and lets the person
-//          stop being asked.
-// Layer: Root web overlay
-// Depends on: Base UI alert-dialog primitives, the ⌘P palette surface, the shared running spinner,
-// and the persisted quit app settings.
-
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { useId, useRef, type Ref } from "react";
 
@@ -30,13 +23,11 @@ import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
 export interface RunningChatsQuitDecision {
-  /** Remember the listed chats and continue them automatically on the next launch. */
   readonly resume: boolean;
 }
 
 export interface RunningChatsQuitDialogProps {
   readonly chats: ReadonlyArray<RunningChatQuitSummary> | null;
-  /** Quit was confirmed and is being finalized; the dialog stays visible but inert. */
   readonly quitting?: boolean;
   readonly quietQuit: boolean;
   readonly onQuietQuitChange: (checked: boolean) => void;
@@ -105,7 +96,6 @@ export function RunningChatsQuitDialog({
             className={cn(
               commandDialogPopupClassName,
               uiFont,
-              // Keep the palette's hairline border but drop its inner top highlight/shadow.
               "w-[520px] max-w-[calc(100vw-2rem)] max-h-full text-ui before:shadow-none dark:before:shadow-none",
             )}
           >

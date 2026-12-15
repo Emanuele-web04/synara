@@ -1,13 +1,9 @@
 #!/usr/bin/env node
-// FILE: hugeicon-snippet.mjs
-// Purpose: Print the `createHugeicon(...)` entry for src/lib/hugeicons.tsx from a Hugeicons
-//          name, so adding an icon never means installing the icon package or copying
-//          paths by hand. Fetches only the named icons' own modules from unpkg.
-// Usage: node apps/web/scripts/hugeicon-snippet.mjs plus-sign layout-left [...]
-//        (names as on hugeicons.com, stroke · rounded style)
+// Print the `createHugeicon(...)` entry for src/lib/hugeicons.tsx from a Hugeicons
+// name, so adding an icon never means installing the icon package or copying
+// paths by hand. Fetches only the named icons' own modules from unpkg.
 
 const PACKAGE = "@hugeicons/core-free-icons";
-// Keep in step with the version named in src/lib/hugeicons.tsx.
 const VERSION = "4.3.5";
 const BASE_URL = `https://unpkg.com/${PACKAGE}@${VERSION}`;
 
@@ -35,8 +31,6 @@ function toExportName(name) {
   return pascal.endsWith("Icon") ? pascal : `${pascal}Icon`;
 }
 
-// A few modules keep a different casing than their export name (ArrowDownAZIcon for
-// ArrowDownAzIcon); the package's exports map lists exactly those.
 const packageJson = JSON.parse(await fetchText(`${BASE_URL}/package.json`));
 
 async function loadIconNodes(exportName) {
@@ -47,7 +41,6 @@ async function loadIconNodes(exportName) {
   return module.default;
 }
 
-// A <circle> is drawn as the two-arc path it is equivalent to, since createHugeicon draws paths only.
 function circleToPath({ cx, cy, r, ...rest }) {
   const [x, y, radius] = [Number(cx), Number(cy), Number(r)];
   const d = `M${x - radius} ${y}A${radius} ${radius} 0 1 0 ${x + radius} ${y}A${radius} ${radius} 0 1 0 ${x - radius} ${y}Z`;

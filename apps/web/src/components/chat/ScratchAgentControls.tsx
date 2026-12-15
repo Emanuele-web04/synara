@@ -1,12 +1,3 @@
-// FILE: ScratchAgentControls.tsx
-// Purpose: The agent/model controls shared by the surfaces that start a chat without the
-//          chat composer (Kanban's new-task dialog, the Tasks delegate form): the split
-//          model + effort pickers and the permissions control, all wired to a scratch
-//          composer draft and its model catalog. Each surface keeps its own layout and
-//          wrapper; these render only the controls.
-// Layer: Chat UI component (pickers for composer-less surfaces)
-// Exports: ScratchModelPickers, ScratchRuntimeControls
-
 import type { ServerProviderStatus } from "@synara/contracts";
 
 import { getProviderInstanceOptions, useAppSettings } from "~/appSettings";
@@ -68,7 +59,6 @@ export function ScratchModelPickers({
   );
 }
 
-/** The permissions (runtime mode) control for the scratch draft's provider and model. */
 export function ScratchRuntimeControls({
   draft,
   catalog,

@@ -1,7 +1,3 @@
-// FILE: ComputerSetupRequiredCard.tsx
-// Purpose: Shows the current desktop permission state and an explicit setup action.
-// Layer: Chat transcript UI
-
 import { useQuery } from "@tanstack/react-query";
 import { useProvisionComputer } from "~/hooks/useProvisionComputer";
 import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";

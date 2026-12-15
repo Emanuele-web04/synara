@@ -1,8 +1,4 @@
-// FILE: DeviceFrame.tsx
-// Purpose: SVG device chassis that frames every device-pane state, with working hardware buttons.
-// Layer: Device pane presentation primitive
-// Exports: DeviceScreen, DeviceFrame, DeviceSilhouette, deviceKindFor, screenGeometry
-// Depends on: device contracts for the button names.
+// SVG device chassis that frames every device-pane state, with working hardware buttons.
 //
 // Drawn rather than composited from Apple's bezel artwork: those images are
 // licensed for marketing use, must be used unmodified, and explicitly may not
@@ -37,11 +33,9 @@ type DeviceSpec = {
   pixelW: number;
   pixelH: number;
   screenRadius: number;
-  /** The three concentric band widths, outermost first. */
   frame: number;
   silver: number;
   grey: number;
-  /** How far the side buttons protrude past the outer band. */
   nubProtrude: number;
   nubs: Nub[];
 };
@@ -95,7 +89,6 @@ const SHADOW: CSSProperties = {
   filter: "drop-shadow(0 2px 6px rgb(0 0 0 / 0.2)) drop-shadow(0 12px 32px rgb(0 0 0 / 0.25))",
 };
 
-/** Screen pixels per device point, per kind. */
 export const RESOLUTION_SCALE: Record<DeviceKind, number> = {
   iPhone: 3,
   androidPhone: 1,
@@ -227,7 +220,6 @@ function framePaths(kind: DeviceKind, pixelW?: number, pixelH?: number) {
           edge: `M${W - p} ${at}H${W - 6}Q${W} ${at} ${W} ${capTop}V${capBottom}Q${W} ${at + len} ${W - 6} ${at + len}H${W - p}`,
         };
       case "top": {
-        // A negative `at` is measured from the right edge.
         const x = at >= 0 ? at : W + at - len;
         return {
           fill: `M${x} 0v${p}h${len}V0z`,
@@ -281,7 +273,6 @@ export const DeviceFrame = memo(function DeviceFrame({
       focusable={false}
     >
       <defs>
-        {/* The tight 45/55 stop pair is the specular line down the band. */}
         <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#e8e8ec" />
           <stop offset="45%" stopColor="#bcbcc0" />
@@ -313,7 +304,6 @@ export const DeviceFrame = memo(function DeviceFrame({
   );
 });
 
-/** Solid black body behind the screen. Carries the drop shadow. */
 export const DeviceSilhouette = memo(function DeviceSilhouette({
   kind = "iPhone",
   pixelWidth,
@@ -360,7 +350,6 @@ const NUB_ACTIONS: Record<
   power: { labelKey: "computer:lock", button: "lock" },
 };
 
-/** Direction a pressed nub travels: always into the chassis. */
 const NUB_PRESS_IN: Record<Nub["side"], string> = {
   left: "active:translate-x-[1.5px]",
   right: "active:-translate-x-[1.5px]",

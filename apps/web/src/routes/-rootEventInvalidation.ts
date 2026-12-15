@@ -1,8 +1,3 @@
-// FILE: -rootEventInvalidation.ts
-// Purpose: Classifies streamed orchestration events that invalidate shared query caches.
-// Layer: Root route utility
-// Exports: Event invalidation predicates for provider, project, Git, and Studio output caches.
-
 import {
   STUDIO_OUTPUTS_ACTIVITY_KIND,
   type OrchestrationEvent,
@@ -32,7 +27,6 @@ export function shouldInvalidateProviderQueriesForEvent(event: OrchestrationEven
   return event.type === "thread.reverted" || event.type === "thread.conversation-rolled-back";
 }
 
-/** The thread whose checkpoint diffs and workspace caches a finalized turn diff refreshes. */
 export function getTurnDiffInvalidationThreadIdForEvent(
   event: OrchestrationEvent,
 ): ThreadId | null {
@@ -221,7 +215,6 @@ export function invalidateFinalizedTurnDiffQueries(
   const cwds = new Set<string>();
   let resolvedEveryThread = true;
   for (const threadId of threadIds) {
-    // Prefix of providerQueryKeys.checkpointDiff for this thread.
     void queryClient.invalidateQueries({
       queryKey: [...providerQueryKeys.all, "checkpointDiff", threadId],
     });

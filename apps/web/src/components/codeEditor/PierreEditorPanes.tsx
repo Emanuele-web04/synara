@@ -1,10 +1,3 @@
-// FILE: PierreEditorPanes.tsx
-// Purpose: Alternative editing surfaces when the native editor is disabled
-//          and the editable diff, with the same props contract as the native
-//          panes so the pane chrome does not change between flavors.
-// Layer: Web editor UI (Pierre engine)
-// Exports: PierreCodeEditorPane, PierreCodeDiffEditorPane, usePierreEditorSessionOptions
-
 import { parseDiffFromFile } from "@pierre/diffs";
 import type { EditorOptions } from "@pierre/diffs/edit";
 import { File, FileDiff } from "@pierre/diffs/react";

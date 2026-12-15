@@ -1,14 +1,3 @@
-// FILE: CanvasInspector.tsx
-// Purpose: Right-side design inspector for the canvas editor. Shows the property sections for
-//          the selected frames and layers (or the Page section with nothing selected) from the
-//          top of the column, in this order: Layout (with Flex), Radius, Blending, Fill, SVG (an inline
-//          SVG's colour), Text, Underline, Outline, Text stroke, Border, Shadow, Inner shadow,
-//          Filters, Other styles, Selection colors and Export. Values are computed; edits write
-//          inline CSS.
-// Layer: Canvas editor UI
-// Exports: CanvasInspector
-// Depends on: CanvasEditorContext (must render inside CanvasEditorProvider).
-
 import { useTranslation } from "~/i18n";
 import { FrameToolIcon, ImageIcon, TextToolIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -33,7 +22,6 @@ import {
 import { TextSection, TextStrokeSection, UnderlineSection } from "./TextSection";
 import { selectionKind, selectionName, useInspectorModel } from "./useInspectorModel";
 
-/** The same glyphs as the layers panel rows. */
 const KIND_ICONS = {
   frame: FrameToolIcon,
   container: FrameToolIcon,

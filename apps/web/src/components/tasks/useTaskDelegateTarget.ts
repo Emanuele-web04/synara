@@ -1,10 +1,3 @@
-// FILE: useTaskDelegateTarget.ts
-// Purpose: The "Run in" choice of the Tasks delegate form — a project or a picked
-//          folder — seeded from the to-do's project, then the latest project, then the
-//          first one.
-// Layer: Tasks UI hook
-// Exports: useTaskDelegateTarget, DelegateTarget, TaskDelegateTargetState
-
 import type { ProjectId, Todo } from "@synara/contracts";
 import { useMemo, useState } from "react";
 

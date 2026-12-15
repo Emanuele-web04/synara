@@ -1,15 +1,12 @@
-// FILE: replyImages.ts
-// Purpose: The pictures in a mate's reply, taken out of its words so the thread draws them as small
-//          previews under the bubble (the way the chat sends a user's images apart from the text):
-//          Markdown images (`![Dark](/tmp/shot.png)`, local or remote), ordinary Markdown links to a
-//          local image file (`[Prima](/tmp/before.png)`) and the reply's image attachments. The rest
-//          of the words stay as written: other links, code (fenced or inline), tables and linked
-//          images keep their Markdown, and the "·" or "," that only stood between pictures goes
-//          with them, as does a line or list item left empty. Each picture shows once, in reading
-//          order, under its first label; remote addresses written as plain links stay links, so a
-//          reply never makes the app fetch a URL it did not already load.
-// Layer: SynMate thread logic
-// Exports: splitReplyImages, ReplyImage, ReplyImages
+// The pictures in a mate's reply, taken out of its words so the thread draws them as small
+// previews under the bubble (the way the chat sends a user's images apart from the text):
+// Markdown images (`![Dark](/tmp/shot.png)`, local or remote), ordinary Markdown links to a
+// local image file (`[Prima](/tmp/before.png)`) and the reply's image attachments. The rest
+// of the words stay as written: other links, code (fenced or inline), tables and linked
+// images keep their Markdown, and the "·" or "," that only stood between pictures goes
+// with them, as does a line or list item left empty. Each picture shows once, in reading
+// order, under its first label; remote addresses written as plain links stay links, so a
+// reply never makes the app fetch a URL it did not already load.
 
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
@@ -25,19 +22,14 @@ import {
 import type { ChatAttachment } from "~/types";
 
 export interface ReplyImage {
-  /** Stable across streamed tokens and reopening: the normalized source or the attachment id. */
   readonly key: string;
-  /** What the reply wrote: a local path, a remote address, or the attachment's preview URL. */
   readonly src: string;
-  /** The words the reply gave it (link text or alt text), or the file's name. */
   readonly label: string;
   /** local: a file on the host (or an attachment alias), loaded through the authorized preview
    * route; remote: an address the reply embedded as an image; attachment: an image attachment the
    * reply carries without naming it. */
   readonly kind: "local" | "remote" | "attachment";
-  /** A managed attachment that stands for the written path. */
   readonly attachmentId?: string;
-  /** An attachment's downscaled copy for the tile (`src` stays the original for the viewer). */
   readonly thumbnailSrc?: string;
 }
 
@@ -50,7 +42,6 @@ export interface ReplyImages {
 type ImageAttachment = Extract<ChatAttachment, { type: "image" }>;
 
 const TABLE_ROW = /^\s*\|/;
-/** Marks that only separate pictures ("Prima · Dopo · Dark", "a, b", "a | b"). */
 const SEPARATOR_GAP = /^[\s·•|,/–—]*$/;
 const LEADING_SEPARATOR = /^[ \t]*[·•|,–—]?[ \t]*/;
 const TRAILING_SEPARATOR = /[ \t]*[·•|,–—]?[ \t]*$/;
@@ -66,7 +57,6 @@ interface Found {
   readonly image: ReplyImage;
 }
 
-/** The end of a `[label]` that opens at `open` (its closing bracket), or -1. */
 function labelEnd(line: string, open: number): number {
   let depth = 0;
   for (let index = open; index < line.length; index += 1) {
@@ -87,7 +77,6 @@ function labelEnd(line: string, open: number): number {
   return -1;
 }
 
-/** The destination of `(dest "title")` opening at `open`: the address and the closing paren. */
 function destination(
   line: string,
   open: number,
@@ -137,7 +126,6 @@ function plainLabel(label: string): string {
     .trim();
 }
 
-/** The pictures written on one line (outside code spans), in order. */
 function findOnLine(line: string, attachmentIds: ReadonlyMap<string, string>): readonly Found[] {
   const found: Found[] = [];
   for (let index = 0; index < line.length; index += 1) {
@@ -196,7 +184,6 @@ function findOnLine(line: string, attachmentIds: ReadonlyMap<string, string>): r
 
 /** The line without its pictures, with the separators and spaces that stood around them. */
 function removeFromLine(line: string, found: readonly Found[]): string {
-  // Neighbouring pictures with only separators between them go as one run.
   const runs: { start: number; end: number }[] = [];
   for (const item of found) {
     const last = runs.at(-1);

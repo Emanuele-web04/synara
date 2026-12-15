@@ -1,9 +1,3 @@
-// FILE: ExportSection.tsx
-// Purpose: The inspector's Export section: rows saved on each selected node (size, format,
-//          suffix, PDF quality), the copy menu, Export, and Export combined PDF.
-// Layer: Canvas editor UI
-// Exports: ExportSection
-
 import type { CanvasExportEntry, CanvasExportFormat } from "@synara/contracts";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "~/i18n";
@@ -69,7 +63,6 @@ export function ExportSection({ model }: { model: InspectorModel }) {
   const [pending, setPending] = useState<"files" | "pdf" | null>(null);
   const avif = useAvifSupport();
 
-  /** Writes each node's rows; an empty list removes them, and the section dims. */
   const save = (next: (current: readonly CanvasExportEntry[]) => readonly CanvasExportEntry[]) =>
     void editor.run({
       kind: "exports",
@@ -78,7 +71,6 @@ export function ExportSection({ model }: { model: InspectorModel }) {
         return { key: selectionKey(item), entries: entries.length > 0 ? entries : null };
       }),
     });
-  // Editing a row rewrites the whole list on every selected node.
   const shared = state.kind === "rows" ? state.entries : [];
   const replaceRow = (index: number, entry: CanvasExportEntry) =>
     save(() => shared.map((row, at) => (at === index ? entry : row)));
@@ -251,7 +243,6 @@ function useAvifSupport() {
   return supported;
 }
 
-/** The Size field: free text with x, w, h and p units, arrow steps and a preset menu. */
 function ExportSizeField({
   scale,
   disabled,

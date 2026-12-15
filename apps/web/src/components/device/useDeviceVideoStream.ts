@@ -1,9 +1,3 @@
-// FILE: useDeviceVideoStream.ts
-// Purpose: Drive a WebCodecs H.264 decoder from the device frame socket into a canvas.
-// Layer: Device pane runtime hook
-// Exports: useDeviceVideoStream
-// Depends on: DevicePanel.logic frame gate, deviceFrameSource transport
-
 import type { DeviceGeometry, DeviceUdid } from "@synara/contracts";
 import type { DeviceFrame, DeviceFrameTouchPhase } from "@synara/shared/deviceFrame";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -39,7 +33,6 @@ function hexByte(value: number): string {
  * helper picks a different profile for a larger screen.
  */
 function avcCodecStringFromConfig(payload: Uint8Array): string | null {
-  // Skip a 4- or 3-byte Annex-B start code to reach the NAL header.
   for (let offset = 0; offset + 4 < payload.byteLength; offset += 1) {
     const isLongStart =
       payload[offset] === 0 &&
@@ -53,7 +46,6 @@ function avcCodecStringFromConfig(payload: Uint8Array): string | null {
     const nalOffset = offset + (isLongStart ? 4 : 3);
     const nalHeader = payload[nalOffset];
     if (nalHeader === undefined) continue;
-    // NAL unit type 7 is the sequence parameter set.
     if ((nalHeader & 0x1f) !== 7) continue;
 
     const profile = payload[nalOffset + 1];
@@ -239,8 +231,6 @@ export function useDeviceVideoStream(input: {
     };
 
     const configureDecoder = (frame: DeviceFrame) => {
-      // Same SPS/PPS as the running decoder: keep it. Rebuilding on every
-      // keyframe's config cost a decoder teardown every couple of seconds.
       if (decoder?.state === "configured" && sameBytes(configuredParameterSets, frame.payload)) {
         pendingParameterSets = frame.payload.slice();
         return;

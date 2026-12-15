@@ -1,9 +1,3 @@
-// FILE: useDisclosurePresence.ts
-// Purpose: Keeps a disclosure's content mounted through the shared close transition, so it
-//          slides or folds away instead of vanishing first; opening mounts it at once.
-// Layer: Web hook
-// Exports: useDisclosurePresence
-
 import { useEffect, useState } from "react";
 
 import { DISCLOSURE_CLEANUP_BUFFER_MS, DISCLOSURE_TRANSITION_MS } from "../lib/disclosureMotion";

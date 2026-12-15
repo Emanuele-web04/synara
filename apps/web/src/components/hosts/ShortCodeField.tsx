@@ -1,7 +1,3 @@
-// FILE: ShortCodeField.tsx
-// Purpose: Shared human-compared code input used by device linking and Sync-Key pairing.
-// Layer: Remote-access UI primitive
-
 import { useId } from "react";
 
 import { Input } from "~/components/ui/input";

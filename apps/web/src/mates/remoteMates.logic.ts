@@ -1,11 +1,3 @@
-// FILE: remoteMates.logic.ts
-// Purpose: Where another computer's mate opens and which one its page shows: the controlling
-//          window shows a connected computer's Mates page at
-//          `/remote?environment=<id>&path=/mates?mate=<id>` (SynMate itself without `mate`).
-// Layer: SynMate logic
-// Exports: remoteSelection, remoteMatePath, sidebarMateOrder, openRemoteMate, openSidebarMate,
-//          SidebarMateEntry
-
 import type { Mate } from "@synara/contracts";
 
 import type { WorkspaceMateSummary } from "~/lib/hosts/workspaceFrame";
@@ -15,7 +7,6 @@ import type { WorkspaceSession } from "~/lib/hosts/workspaceSessions";
 import { matesPageSearch } from "./matesNotifications.logic";
 import { mateNeedsYou, orderedMates } from "./matesState.logic";
 
-/** Which remote mate the page shows: `/remote?environment=…&path=/mates?mate=…`. */
 export function remoteSelection(
   pathname: string,
   searchStr: string,
@@ -34,10 +25,8 @@ export function remoteMatePath(mate: Pick<Mate, "id" | "kind">): string {
   return search.mate ? `/mates?mate=${encodeURIComponent(search.mate)}` : "/mates";
 }
 
-/** SynMate and pinned mates show as tiles. */
 const isTile = (entry: SidebarMateEntry) => entry.mate.kind === "main" || entry.mate.pinned;
 
-/** A mate as the Mates sidebar lists it: on this computer, or on a connected one. */
 export type SidebarMateEntry =
   | { readonly where: "here"; readonly mate: Mate }
   | {
@@ -57,7 +46,6 @@ export function sidebarMateOrder(
   sessions: readonly WorkspaceSession[],
 ): {
   readonly tiles: SidebarMateEntry[];
-  /** `needsYou` then `rest`. */
   readonly rows: SidebarMateEntry[];
   readonly needsYou: SidebarMateEntry[];
   readonly rest: SidebarMateEntry[];
@@ -87,7 +75,6 @@ export function sidebarMateOrder(
   };
 }
 
-/** Opens another computer's mate on that computer's Mates page. */
 export function openRemoteMate(entry: {
   readonly session: WorkspaceSession;
   readonly mate: Pick<Mate, "id" | "kind">;
@@ -95,7 +82,6 @@ export function openRemoteMate(entry: {
   openWorkspacePath(entry.session, remoteMatePath(entry.mate));
 }
 
-/** Opens a listed mate: this computer's on its Mates page, another's on that computer. */
 export function openSidebarMate(
   entry: SidebarMateEntry,
   openHere: (mate: Pick<Mate, "id" | "kind">) => void,

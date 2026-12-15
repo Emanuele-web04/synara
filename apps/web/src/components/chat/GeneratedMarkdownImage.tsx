@@ -1,12 +1,9 @@
-// FILE: GeneratedMarkdownImage.tsx
-// Purpose: Renders Codex-generated images embedded in assistant markdown with
-//          loading skeleton, hover overlay (expand/download), and inline error card.
-// Layer: Web chat presentation component
-// Exports: GeneratedMarkdownImage
+// Renders Codex-generated images embedded in assistant markdown with
+// loading skeleton, hover overlay (expand/download), and inline error card.
 // Notes: Pure UI; loading state and the error card are shared with the editor
-//        previews via `~/components/LocalImagePreview`. The image frame uses raw
-//        <button> because it wires into class-based stylesheet selectors
-//        (`chat-generated-image__*`) rather than shadcn Button.
+// previews via `~/components/LocalImagePreview`. The image frame uses raw
+// <button> because it wires into class-based stylesheet selectors
+// (`chat-generated-image__*`) rather than shadcn Button.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";

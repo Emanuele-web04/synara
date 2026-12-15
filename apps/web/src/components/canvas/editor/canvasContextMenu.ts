@@ -20,7 +20,6 @@ import {
   layerLabel,
 } from "./canvasSelection";
 
-/** A "Select layer…" entry: `select-layer:<layer id>`. */
 type SelectLayerAction = `select-layer:${string}`;
 type Action =
   | SelectLayerAction
@@ -63,7 +62,6 @@ type Action =
 /** ⌘V: the browser's paste, which the canvas's paste handler takes (not a guide entry). */
 const PASTE_PRESS = { key: "v", mod: true };
 
-/** The "Adjust text" rows and what each runs: the shortcut of the same key. */
 const TEXT_ACTIONS = {
   "text-bold": ["workspace:canvasShortcutBold", { id: "text-format", format: "bold" }],
   "text-italic": ["workspace:canvasShortcutItalic", { id: "text-format", format: "italic" }],
@@ -90,7 +88,6 @@ type TextAction = keyof typeof TEXT_ACTIONS;
 const isTextAction = (action: string | null): action is TextAction =>
   action !== null && action in TEXT_ACTIONS;
 
-/** Right-click on empty canvas: paste, step through the frames, show or hide the UI. */
 export async function showCanvasEmptyMenu(input: {
   t: typeof translate;
   position: { x: number; y: number };
@@ -149,9 +146,7 @@ export async function showCanvasContextMenu(input: {
   t: typeof translate;
   position: { x: number; y: number };
   onPaste?: ((mode: CanvasPasteMode) => void) | undefined;
-  /** Every layer under the pointer, deepest last (the canvas's "Select layer…"). */
   layersAt?: { frameId: string; layerIds: readonly string[] } | null | undefined;
-  /** Inline rename of the row or frame label. */
   onRename?: ((item: CanvasSelectionItem) => void) | undefined;
 }) {
   const { commands, t } = input;
@@ -161,7 +156,6 @@ export async function showCanvasContextMenu(input: {
   const layers = selection.filter(isLayerItem);
   const writable = !editor.readOnly;
   const flagged = commands.isFlagged;
-  // "Select layer…": the layers under the pointer, deepest first, locked ones left out.
   const under = input.layersAt;
   const underIndex = under ? editor.layers(under.frameId) : undefined;
   const pickable =
@@ -200,7 +194,6 @@ export async function showCanvasContextMenu(input: {
       separatorBefore: pickable.length > 1,
       ...keyOf({ id: "copy" }),
     },
-    // Paste, Paste on top and Paste to replace share one row.
     ...(writable && input.onPaste
       ? contextMenuGroup<Action>({ id: "paste", label: t("workspace:canvasMenuPaste") }, [
           { id: "paste", label: t("workspace:canvasMenuPaste"), ...keyOf(PASTE_PRESS) },
@@ -312,7 +305,6 @@ export async function showCanvasContextMenu(input: {
           ],
         )
       : []),
-    // Text layers (or text inside the selection) get the text keys' formats and alignments.
     ...(writable && commands.hasTextTargets()
       ? [
           {
@@ -370,7 +362,6 @@ export async function showCanvasContextMenu(input: {
       separatorBefore: true,
       ...keyOf({ id: "export-files" }),
     },
-    // The work's cover: one frame can be the work's library thumbnail.
     ...(writable && selection.length === 1 && selection[0]!.kind === "frame"
       ? [
           {

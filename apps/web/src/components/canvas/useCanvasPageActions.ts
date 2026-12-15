@@ -1,9 +1,3 @@
-// FILE: useCanvasPageActions.ts
-// Purpose: Page list operations for a canvas work (pages, dividers, icons, order) with the saved
-//          work written back to the query cache, so every page surface shares one implementation.
-// Layer: Canvas UI hook
-// Exports: useCanvasPageActions, CanvasPageActions, CANVAS_PAGE_LIMIT, CANVAS_PAGE_TITLE_MAX_LENGTH
-
 import {
   CANVAS_MAX_PAGE_DIVIDERS,
   CANVAS_MAX_PAGES,
@@ -56,7 +50,6 @@ export function useCanvasPageActions(
   const after = (id: string) => items[items.findIndex((item) => item.id === id) + 1]?.id ?? null;
   return {
     readOnly,
-    /** Pages and dividers in list order. */
     items,
     canCreate: !readOnly && work.pages.length < CANVAS_PAGE_LIMIT,
     canDelete: !readOnly && work.pages.length > 1,
@@ -81,7 +74,6 @@ export function useCanvasPageActions(
     setIcon: (id: string, icon: CanvasPageIcon | null) => attempt({ type: "set_icon", id, icon }),
     /** The page's canvas colour (`#rrggbb` or `#rrggbbaa`); null goes back to the theme's. */
     setColor: (id: string, color: string | null) => attempt({ type: "set_color", id, color }),
-    /** A divider right below the page or divider `id` (Add divider, Duplicate divider). */
     addDividerBelow: (id: string) =>
       attempt({ type: "add_divider", id: randomUUID(), beforeId: after(id) }),
     removeDivider: (id: string) => attempt({ type: "delete_divider", id }),
@@ -90,7 +82,6 @@ export function useCanvasPageActions(
       if (id === beforeId || after(id) === beforeId) return Promise.resolve();
       return attempt({ type: "move", id, beforeId });
     },
-    /** Asks first; deleting the open page opens the next one, or the previous. */
     remove: async (id: string) => {
       const at = work.pages.findIndex((item) => item.id === id);
       const page = work.pages[at];

@@ -1,9 +1,3 @@
-// FILE: ComposerImageBlobCoordinator.tsx
-// Purpose: Restores blob-backed composer images in every execution context and
-//          sweeps image blobs that no draft or queued turn references anymore.
-// Layer: Root web coordinator
-// Depends on: composer draft store and composer image blob hydration.
-
 import { useEffect } from "react";
 
 import { isComposerImageBlobReferenced, useComposerDraftStore } from "../composerDraftStore";
@@ -19,7 +13,6 @@ import {
 import { normalizeComposerImageSource } from "../lib/composerImageSource";
 
 async function hydrateComposerImageBlobs(isDisposed: () => boolean): Promise<boolean> {
-  // AppSnaps are restored by the AppSnap coordinator, which also caches their app icons.
   await hydratePersistedComposerImageBlobs({
     include: (attachment) => attachment.source?.kind !== "appsnap",
     resolveSource: async (attachment) => normalizeComposerImageSource(attachment.source),

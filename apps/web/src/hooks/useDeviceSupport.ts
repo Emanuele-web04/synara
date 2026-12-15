@@ -1,9 +1,3 @@
-// FILE: useDeviceSupport.ts
-// Purpose: Report whether the connected server can run device (iOS Simulator) sessions.
-// Layer: Web capability hook
-// Exports: useDeviceSupport
-// Depends on: server environment query
-
 import { useQuery } from "@tanstack/react-query";
 
 import { serverEnvironmentQueryOptions } from "~/lib/serverReactQuery";

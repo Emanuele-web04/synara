@@ -1,11 +1,3 @@
-// FILE: DevicePairing.tsx
-// Purpose: The pairing flow behind "Connect a device": one single-use code per opening,
-//          its countdown and replacement, and the requests that still need a manual
-//          approval. Shared by the Connections dialog and the first-run onboarding so
-//          both surfaces run the same state machine.
-// Layer: Settings UI hooks and components
-// Exports: useDevicePairing, PendingDeviceApprovalCard, PairingCode
-
 import { useEffect, useRef, useState } from "react";
 
 import { useAccount } from "~/hooks/useAccount";
@@ -112,8 +104,6 @@ export function useDevicePairing({
   useEffect(() => {
     mounted.current = true;
     const countdown = setInterval(() => setNow(Date.now()), 1_000);
-    // Leaving keeps the code: people close this to type it on the phone. It
-    // expires on its own and can be cancelled from Connections.
     return () => {
       mounted.current = false;
       clearInterval(countdown);

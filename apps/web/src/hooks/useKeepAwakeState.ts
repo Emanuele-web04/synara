@@ -1,8 +1,3 @@
-// FILE: useKeepAwakeState.ts
-// Purpose: Live keep-awake (caffeinate) state pushed by the server.
-// Layer: Web hooks
-// Exports: useKeepAwakeState
-
 import type { ServerKeepAwakeState } from "@synara/contracts";
 import { useEffect, useState } from "react";
 import { onServerKeepAwakeUpdated } from "../wsNativeApi";

@@ -1,10 +1,8 @@
-// FILE: spaceNavigation.ts
-// Purpose: Where selecting a Space lands, and which threads a Space is allowed to land on.
-// Layer: Spaces domain helper
+// Where selecting a Space lands, and which threads a Space is allowed to land on.
 // Why: `isOrdinarySpaceProject` states which *projects* Spaces organize; every Space-scoped
-//      navigation needs the thread-level consequence of that rule. The Space switcher and the
-//      "/" restore landing both make that judgement, and spelling it out separately is exactly
-//      how selecting an empty Space ended up restoring another Space's thread.
+// navigation needs the thread-level consequence of that rule. The Space switcher and the
+// "/" restore landing both make that judgement, and spelling it out separately is exactly
+// how selecting an empty Space ended up restoring another Space's thread.
 
 import type { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
 
@@ -13,7 +11,6 @@ import { isOrdinarySpaceProject } from "~/lib/spaces";
 import type { Project, SidebarThreadSummary } from "~/types";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
-/** Strict membership: a project Spaces organize, filed into `spaceId`. */
 export function isProjectInSpace(
   project: Project | null | undefined,
   spaceId: SpaceId | null,
@@ -49,13 +46,8 @@ export type SpaceSelectionTarget =
   | { readonly kind: "project"; readonly projectId: ProjectId }
   | { readonly kind: "empty"; readonly spaceId: SpaceId | null };
 
-/**
- * Landing policy for a Space switch: the Space's remembered thread, else its remembered project
- * board, else its most recent thread, else the Space itself (empty).
- */
 export function resolveSpaceSelectionTarget(input: {
   spaceId: SpaceId | null;
-  /** Space-assignable projects only; the containers are filtered out by `isProjectInSpace`. */
   projects: readonly Project[];
   projectById: ReadonlyMap<ProjectId, Project>;
   threads: readonly SidebarThreadSummary[];

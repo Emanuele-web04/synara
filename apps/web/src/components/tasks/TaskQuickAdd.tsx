@@ -1,11 +1,3 @@
-// FILE: TaskQuickAdd.tsx
-// Purpose: The list's last row, where a new task is typed: Enter adds it, Tab adds it and
-//          opens its card with the cursor in the note (⌘↵ there hands it to an agent),
-//          Escape clears the line. A title the server
-//          rejects comes back if nothing new was typed.
-// Layer: Tasks UI component
-// Exports: TaskQuickAdd
-
 import { type KeyboardEvent, type RefObject, useState } from "react";
 import { useTranslation } from "~/i18n";
 
@@ -16,7 +8,6 @@ export function TaskQuickAdd({
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   placeholder?: string;
-  /** `open` asks to open the new task's card right away (Tab). */
   onCreate: (title: string, options: { open: boolean; onError: () => void }) => void;
 }) {
   const { t } = useTranslation();
@@ -40,7 +31,6 @@ export function TaskQuickAdd({
       event.preventDefault();
       addTask(false);
     } else if (event.key === "Tab" && !event.shiftKey) {
-      // An empty line keeps Tab's usual focus move.
       if (addTask(true)) event.preventDefault();
     } else if (event.key === "Escape") {
       setDraftTitle("");

@@ -1,8 +1,3 @@
-// FILE: useDiffRouteSearch.ts
-// Purpose: Stable router-search hook for the normalized chat/diff route state.
-// Layer: Web routing hook
-// Exports: useDiffRouteSearch
-
 import { useSearch } from "@tanstack/react-router";
 
 import {

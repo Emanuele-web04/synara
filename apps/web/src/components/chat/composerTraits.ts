@@ -1,8 +1,3 @@
-// FILE: composerTraits.ts
-// Purpose: Centralizes composer trait resolution so menu surfaces read the same model capability state.
-// Layer: Chat composer state helpers
-// Depends on: shared model capability helpers and provider model option types.
-
 import {
   CLAUDE_CODE_MODE_OPTIONS,
   type CodexModelOptions,
@@ -157,8 +152,6 @@ const SOURCE_TRAIT_LABELS: Readonly<Record<string, string>> = {
   fastMode: "Fast Mode",
 };
 
-// Localize Synara's standard presentation, including canonical labels built by
-// its adapters. Explicit labels from other providers and custom overrides stay data.
 function presentTraitDescriptor(
   descriptor: ProviderOptionDescriptor,
   provider: ProviderKind,
@@ -209,7 +202,6 @@ function presentTraitDescriptor(
   };
 }
 
-// Resolve the currently selected composer traits from capabilities plus draft overrides.
 export function getComposerTraitSelection(
   provider: ProviderKind,
   model: string | null | undefined,
@@ -303,11 +295,8 @@ export function getComposerTraitSelection(
   };
 }
 
-/** Resolved composer trait state; the single shape every trait surface reads. */
 export type ComposerTraitSelection = ReturnType<typeof getComposerTraitSelection>;
 
-// Human label for the currently selected reasoning/thinking trait, shared by the
-// composer trigger and any surface that summarizes a thread's model selection.
 export function resolveComposerTraitStatusLabel(
   selection: Pick<
     ReturnType<typeof getComposerTraitSelection>,
@@ -338,7 +327,6 @@ export function supportsComposerFastModeControl(
   return selection.fastModeDescriptor !== null || selection.caps.supportsFastMode;
 }
 
-// Fast mode is only worth surfacing when the model exposes the control and it is on.
 export function showsComposerFastModeBadge(
   selection: Pick<
     ReturnType<typeof getComposerTraitSelection>,
@@ -367,7 +355,6 @@ export function hasVisibleComposerTraitControls(
   );
 }
 
-// Persisted option key for the primary effort ladder when the descriptor is missing.
 function fallbackEffortOptionId(provider: ProviderKind): string {
   if (provider === "opencode") return "variant";
   if (provider === "pi" || provider === "omp") return "thinkingLevel";
@@ -414,8 +401,6 @@ export function planComposerEffortChange(input: {
   return { kind: "options", patch: buildProviderOptionPatch(provider, optionId, nextOption.value) };
 }
 
-// Keyboard cycling changes persisted effort only. Prompt-injected levels belong
-// to explicit prompt edits, and an existing Ultrathink prefix keeps its lock.
 export function planComposerEffortCycle(input: {
   provider: ProviderKind;
   selection: ComposerTraitSelection;
@@ -466,7 +451,6 @@ const EFFORT_MODE_VALUES = new Set<string>(CLAUDE_CODE_MODE_OPTIONS);
 
 export type ComposerOrderedEffortLadder = {
   readonly levels: ReadonlyArray<{ readonly value: string; readonly label: string }>;
-  /** Position of the current effort within `levels`. */
   readonly index: number;
 };
 

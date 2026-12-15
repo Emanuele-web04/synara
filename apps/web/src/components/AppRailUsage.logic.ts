@@ -1,6 +1,3 @@
-// FILE: AppRailUsage.logic.ts
-// Purpose: Pure selection rules for the provider usage rings at the bottom of the app rail.
-
 import { t } from "~/i18n";
 import type { ProviderInstanceId, ProviderKind } from "@synara/contracts";
 import type { ResolvedProviderInstance } from "@synara/shared/providerInstances";
@@ -19,7 +16,6 @@ export interface RailUsageAccount {
   readonly dotted: boolean;
 }
 
-/** Enabled usage-capable accounts, named consistently in Settings and the rail. */
 export function getRailUsageAccounts(
   instances: ReadonlyArray<ResolvedProviderInstance>,
   disabledProviders: ReadonlyArray<ProviderKind> = [],
@@ -114,7 +110,6 @@ export function selectRailUsageRows(
 
 export type RailUsageRingTone = "healthy" | "fair" | "low" | "critical";
 
-/** Remaining quota → ring colour step; the last two match the usage bars' warning/danger. */
 export function railUsageRingTone(remainingPercent: number): RailUsageRingTone {
   if (remainingPercent <= 10) return "critical";
   if (remainingPercent <= 25) return "low";

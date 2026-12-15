@@ -1,8 +1,3 @@
-// FILE: matesIntro.logic.ts
-// Purpose: When the one-time "Say hi to your mates" sheet opens on the Mates page.
-// Layer: Mates UI logic
-// Exports: matesIntroState
-
 import type { MatesStatus } from "../../../mates/matesStore";
 
 /**

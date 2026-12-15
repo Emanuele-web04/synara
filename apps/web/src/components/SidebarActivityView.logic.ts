@@ -1,8 +1,4 @@
 export { resolveActivityDayStartMs } from "@synara/shared/inboxDay";
-// FILE: SidebarActivityView.logic.ts
-// Purpose: Pure grouping/sorting model for the sidebar Activity view (threads as tasks).
-// Exports: eligibility, stable ordering, settle helpers, the view-model builder, and the
-//          Priority ranking behind the section, the bell's dot, and "next needing attention".
 
 import type {
   OrchestrationThreadPullRequest,
@@ -131,10 +127,6 @@ function isParkedActivityDraft(
   );
 }
 
-/**
- * Pinned, draft, and active rows follow human sends; explicitly settled rows keep
- * settlement order. Pinned drafts stay pinned but lead that section.
- */
 export function buildActivityViewModel(input: {
   threads: readonly SidebarThreadSummary[];
   pinnedThreadIdSet: ReadonlySet<ThreadId>;
@@ -243,7 +235,6 @@ export function splitActivityThreadsByDateBucket(
   return buckets;
 }
 
-/** How the feed lays out its sections: calendar buckets or one block per project. */
 export type ActivityGroupMode = "time" | "project";
 
 export type ActivityProjectGroup =
@@ -260,7 +251,6 @@ export type ActivityProjectGroup =
       threads: SidebarThreadSummary[];
     };
 
-/** Groups the feed by project, ordered by each project's most recent human send. */
 export function groupActivityThreadsByProject(
   threads: readonly SidebarThreadSummary[],
   isRealProject: (projectId: ProjectId) => boolean,
@@ -349,7 +339,6 @@ export function collectActivityScopeOptions(
   return options.toSorted((left, right) => right.threadCount - left.threadCount);
 }
 
-/** The project scope the feed is pinned to, or null for every project. */
 export type ActivityScopeSelection = ProjectId | "chats" | null;
 
 /**
@@ -420,7 +409,6 @@ export function mostUrgentActivityPriorityTier(
   return ACTIVITY_PRIORITY_TIER_RANK[right] < ACTIVITY_PRIORITY_TIER_RANK[left] ? right : left;
 }
 
-/** Most urgent tier among a parent's agent-created children. */
 export function resolveChildThreadsTier(
   children: readonly SidebarThreadSummary[],
   resolveTier: ActivityPriorityTierResolver,
@@ -433,7 +421,6 @@ export function resolveChildThreadsTier(
   return tier;
 }
 
-/** A folded parent's chip tint: a child waits on the user, a child has news, or all quiet. */
 export type ChildThreadsTone = "waiting" | "active" | "quiet";
 
 export function resolveChildThreadsTone(tier: ActivityPriorityTier | null): ChildThreadsTone {
@@ -477,16 +464,11 @@ export function resolveActivityRowEmphasis(status: Pick<ThreadStatusPill, "label
 export interface ActivityChildFamilies {
   /** The feed without agent-created threads whose creator is also in the feed. */
   roots: SidebarThreadSummary[];
-  /** Each root's agent-created descendants, depth-first in creation order. */
   childrenByRootId: ReadonlyMap<ThreadId, readonly SidebarThreadSummary[]>;
 }
 
 const NO_THREAD_IDS: ReadonlySet<ThreadId> = new Set();
 
-/**
- * Folds agent-created threads under the top-most creator present in `threads`, the same tree
- * the project list nests. A detached thread (pinned) keeps its own row and its children.
- */
 export function groupActivityChildFamilies(
   threads: readonly SidebarThreadSummary[],
   detachedIds: ReadonlySet<ThreadId> = NO_THREAD_IDS,
@@ -544,7 +526,6 @@ export function splitActivityFamilyChildren(
   return { visible, quietCount };
 }
 
-/** Feed order for keyboard jumps: each root followed by its visible children. */
 export function expandActivityFamilyThreadIds(
   threadIds: readonly ThreadId[],
   visibleChildIdsByRootId: ReadonlyMap<ThreadId, readonly ThreadId[]>,
@@ -584,7 +565,6 @@ export interface ActivityPriorityState {
  * being a candidate (Done, snoozed, archived), and it shows in that section instead.
  */
 export function resolveActivityPriority(input: {
-  /** Threads Priority may hold: the feed's scoped pinned, draft, and active rows. */
   candidates: readonly SidebarThreadSummary[];
   resolveTier: ActivityPriorityTierResolver;
   previous: ActivityPriorityState | null;
@@ -678,7 +658,6 @@ export function activityPriorityStatesEqual(
   );
 }
 
-/** Threads the user owes a look, other than the open one, most urgent first. */
 function collectThreadsNeedingAttention(
   threads: readonly SidebarThreadSummary[],
   activeThreadId: ThreadId | null,
@@ -697,7 +676,6 @@ function collectThreadsNeedingAttention(
   return { threads: needing, tierById };
 }
 
-/** Drives the Activity bell's dot: another thread waits on the user or has unseen work. */
 export function hasActivityNeedingAttention(
   threads: readonly SidebarThreadSummary[],
   activeThreadId: ThreadId | null,
@@ -766,7 +744,6 @@ export function collectVisibleActivityThreadIds(input: {
   projectGroups: readonly (readonly SidebarThreadSummary[])[];
   settledOpen: boolean;
   settled: readonly SidebarThreadSummary[];
-  /** The open thread shown under a collapsed header; mounted whatever the section state. */
   revealed?: {
     pinned: readonly SidebarThreadSummary[];
     earlier: readonly SidebarThreadSummary[];

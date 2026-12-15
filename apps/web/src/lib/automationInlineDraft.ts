@@ -1,9 +1,3 @@
-// FILE: automationInlineDraft.ts
-// Purpose: Commit-on-blur draft state for inline-editable automation fields.
-// Layer: Web lib (React hook)
-// Exports: useCommitDraft — powers the detail page's name/prompt fields and the inline
-// commit text inputs so every commit/revert/rebase behavior stays identical.
-
 import { useEffect, useRef, useState } from "react";
 
 export interface CommitDraftOptions {
@@ -29,11 +23,8 @@ export interface CommitDraftOptions {
 export interface CommitDraft {
   readonly draft: string;
   readonly setDraft: (next: string) => void;
-  /** Commit the pending draft (blur/Enter). Invalid drafts silently revert. */
   readonly commit: () => void;
-  /** Discard the pending draft (Escape). */
   readonly revert: () => void;
-  /** Validation error for the current draft, or null. */
   readonly error: string | null;
 }
 

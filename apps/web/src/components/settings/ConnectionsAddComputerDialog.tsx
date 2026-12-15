@@ -1,9 +1,3 @@
-// FILE: ConnectionsAddComputerDialog.tsx
-// Purpose: "Add" on Control other devices — redeem another computer's pairing
-//          code, compare its identity, and request access from it.
-// Layer: Settings UI components
-// Exports: ConnectionsAddComputerDialog
-
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";

@@ -1,8 +1,3 @@
-// FILE: spaces.ts
-// Purpose: The Spaces domain for the web client — which projects Spaces organize, plus the
-//          durable commands that move them around.
-// Layer: Web domain helper
-
 import {
   SPACE_PROJECTS_ASSIGN_MAX_COUNT,
   type NativeApi,
@@ -79,7 +74,6 @@ export async function reconcilePendingProjectSpaceMoves(): Promise<boolean> {
       pendingProjectSpaceMoves.delete(projectId);
     }
   }
-  // A newer move started during the refresh; leave navigation for its confirmed membership.
   return pendingProjectSpaceMoves.size === 0;
 }
 

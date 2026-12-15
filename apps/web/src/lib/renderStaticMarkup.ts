@@ -1,10 +1,3 @@
-// FILE: renderStaticMarkup.ts
-// Purpose: Minimal synchronous React-element-to-HTML/SVG string serializer for
-//          pure icon components, removing the 414 KB `react-dom/server` bundle
-//          from the production web client.
-// Layer: Web UI utility
-// Exports: renderStaticMarkup
-
 import * as React from "react";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 
@@ -338,7 +331,6 @@ function renderNode(node: ReactNode): string {
           : exotic._currentValue;
       return renderNode((props.children as (value: unknown) => ReactNode)(currentValue));
     }
-    // React 19 renders a context object as its own provider.
     if (exotic.$$typeof === REACT_CONTEXT_TYPE) {
       const previousValue = exotic._currentValue;
       exotic._currentValue = props.value;

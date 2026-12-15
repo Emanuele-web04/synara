@@ -102,8 +102,6 @@ const COMPOSER_TEXT_SCROLL_CLASS_NAME = "max-h-[200px] overflow-y-auto";
 
 const ComposerRemoveTerminalContextContext = createContext<(contextId: string) => void>(() => {});
 
-// Node classes imported from ./composer-nodes
-
 function terminalContextSignature(contexts: ReadonlyArray<TerminalContextDraft>): string {
   return contexts
     .map((context) =>
@@ -544,7 +542,6 @@ interface ComposerPromptEditorProps {
   prediction?: string | null | undefined;
   ariaLabel?: string | undefined;
   className?: string;
-  /** One-line field for the single-row composer: one line tall, placeholder truncated. */
   singleLine?: boolean;
   onRemoveTerminalContext: (contextId: string) => void;
   /**
@@ -1018,8 +1015,6 @@ function ComposerPromptEditorInner({
   }, [disabled, editor]);
 
   useEffect(() => {
-    // ContentEditable commits its editable state separately from setEditable().
-    // Wait for that commit, and preserve any control/window chosen in the meantime.
     if (disabled || !isEditable || !restoreFocusOnEnableRef.current) return;
     restoreFocusOnEnableRef.current = false;
     const rootElement = editor.getRootElement();
@@ -1269,7 +1264,6 @@ function ComposerPromptEditorInner({
             <ContentEditable
               className={cn(
                 "block w-full whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
-                // The shared grid scrolls the ghost and its editable hit area together.
                 !prediction && COMPOSER_TEXT_SCROLL_CLASS_NAME,
                 COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
                 COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME,

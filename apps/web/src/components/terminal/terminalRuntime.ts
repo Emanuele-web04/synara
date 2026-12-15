@@ -1,7 +1,3 @@
-// FILE: terminalRuntime.ts
-// Purpose: Own the long-lived xterm runtime lifecycle behind the terminal runtime registry.
-// Layer: Terminal runtime infrastructure
-
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";

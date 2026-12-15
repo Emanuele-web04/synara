@@ -148,7 +148,6 @@ export function useChatTranscriptScroll({
     settledScrollRequestRef.current += 1;
     settledScrollInFlightRef.current = false;
     programmaticScrollUntilRef.current = 0;
-    // A user scroll gesture takes over from any in-flight tail-anchor slide.
     tailAnchorScrollInFlightRef.current = false;
     const container = legendListRef.current?.getScrollableNode();
     const detached =
@@ -357,8 +356,6 @@ export function useChatTranscriptScroll({
             };
       clearTranscriptAutoFollow();
       pendingScrollGestureRef.current = origin;
-      // Native scrolling can settle on the next rendering pass. Keep one
-      // pending check per gesture burst, preserving ownership from its first event.
       pendingScrollGestureFrameRef.current = window.requestAnimationFrame(() => {
         pendingScrollGestureFrameRef.current = window.requestAnimationFrame(() => {
           pendingScrollGestureFrameRef.current = null;

@@ -1,8 +1,3 @@
-// FILE: SkillSubagentProgress.tsx
-// Purpose: Show live tool progress for the child a running Claude Skill forked.
-// Layer: Chat transcript presentation
-// Depends on: Native child ownership in ProviderRuntimeIngestion and thread detail retention.
-
 import { ThreadId } from "@synara/contracts";
 import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -53,8 +48,6 @@ function RunningSkillSubagentProgress({
   const { childThreadId, activities } = useStore(
     useShallow((state) => {
       const launcher = state.threadShellById?.[threadId];
-      // Native descendants share the provider's root namespace. Other child
-      // chats, such as Hub workers, own their provider runtime.
       const rootThreadId =
         launcher?.creationSource === "provider_native" || threadId.startsWith("subagent:")
           ? launcher?.parentThreadId

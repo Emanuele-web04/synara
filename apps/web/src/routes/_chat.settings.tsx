@@ -1,8 +1,3 @@
-// FILE: _chat.settings.tsx
-// Purpose: Render the dedicated settings experience with its own section sidebar and grouped panels.
-// Layer: Route screen
-// Exports: Settings route component for `/settings`
-
 import type { ProviderKind } from "@synara/contracts";
 import { createFileRoute, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
@@ -77,8 +72,6 @@ import {
 } from "../settingsNavigation";
 import { SETTINGS_PAGE_BACKGROUND_CLASS_NAME } from "../settingsPanelStyles";
 
-// ── Route screen ───────────────────────────────────────────────────────────
-
 function SettingsRoute() {
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const redirecting = useSettingsComputerRoute(normalizeSettingsSection(search.section), search);
@@ -149,13 +142,11 @@ function SettingsRouteView() {
 
   const binding = { settings, defaults, updateSettings };
 
-  // Opening or leaving an account shows its view from the top, like a new page.
   useEffect(() => {
     if (settingsTarget) return;
     contentScrollRef.current?.scrollTo({ top: 0 });
   }, [settingsAccountTarget, settingsTarget]);
 
-  // Deep links and sidebar search targets all resolve to stable DOM ids in the active panel.
   useEffect(() => {
     if (!settingsTarget) return;
     const frame = window.requestAnimationFrame(() => {

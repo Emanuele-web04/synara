@@ -1,16 +1,3 @@
-// FILE: TaskCard.tsx
-// Purpose: A Hub task in a mate's thread (HoloBot's thread/TaskCard.tsx): the head (who works on
-//          it, its title, when it started, its state chip), then what its state calls for, read
-//          from the same state as the chip (stateWords' taskPhase): while it runs, HoloBot's live
-//          line (a pulsing dot, what it does now in plain words, "· 2m 4s · 14 steps"); while it
-//          waits on an approval, SynMate's approval card right in the card; once it ended, its
-//          plan as a checklist (long plans fold their finished lines) and its summary. The foot
-//          says where the plan is ("Step 1 of 1", or "1 of 1 step" once ended) or why it is
-//          queued, with small Stop (projectAgent.resolveWorker, as the Hub's own stop does) and
-//          Open (its own thread in the right pane) capsules.
-// Layer: SynMate thread UI
-// Exports: TaskCard
-
 import type { Mate, HubWorkItem, HubWorkProgressStep } from "@synara/contracts";
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { useMemo } from "react";
@@ -104,19 +91,16 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
   const { t } = useTranslation();
   const openTask = useOpenTask();
   const { stopping, stop: runStop } = useStopAction();
-  // One state for the chip and for what the card shows under its head.
   const phase = taskPhase(task.state);
   const steps = task.progress?.steps ?? [];
   const worker = task.workerThreadId;
   const progressLine = task.progress?.summary?.trim() || null;
   const live = useWorkerLive(worker, phase === "live");
-  // What it does now: its own progress line, else its newest tool step, else its plan's step.
   const liveText =
     progressLine ??
     live.step ??
     steps.find((step) => step.status === "inProgress")?.text ??
     t(taskStateKey(task.state));
-  // Waiting: the approval it waits on, answered right here.
   const waiting = useThreadPendingApprovals(phase === "waiting" ? worker : null);
   const approval = waiting.approvals?.[0] ?? null;
   const responder = useThreadApprovalResponder(waiting.thread);

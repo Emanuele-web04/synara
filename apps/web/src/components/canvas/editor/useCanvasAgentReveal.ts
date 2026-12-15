@@ -1,12 +1,9 @@
-// FILE: useCanvasAgentReveal.ts
-// Purpose: The canvas shows what an agent is working on. When an agent starts writing to a frame
-//          that is mostly out of view (under a quarter of it on the canvas: a new frame placed
-//          off to the side, or only a sliver of it at an edge), the camera
-//          brings it into view with the frames already in view as context, through the
-//          animated camera. Never while the user is busy with the canvas, and at most once per
-//          agent turn and frame.
-// Layer: Canvas editor camera
-// Exports: useCanvasAgentReveal, mostlyOutOfView, CANVAS_REVEAL_IDLE_MS
+// The canvas shows what an agent is working on. When an agent starts writing to a frame
+// that is mostly out of view (under a quarter of it on the canvas: a new frame placed
+// off to the side, or only a sliver of it at an edge), the camera
+// brings it into view with the frames already in view as context, through the
+// animated camera. Never while the user is busy with the canvas, and at most once per
+// agent turn and frame.
 
 import type { DesignFrame, DesignViewport } from "@synara/contracts";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
@@ -18,7 +15,6 @@ import type { useCanvasCameraCommands } from "./useCanvasCamera";
 export const CANVAS_REVEAL_IDLE_MS = 1500;
 /** A reveal that would zoom out below this share of the zoom drops the context frames. */
 const MIN_CONTEXT_ZOOM_SHARE = 0.5;
-/** A frame with less of its area than this on the canvas counts as out of view. */
 export const CANVAS_REVEAL_MIN_VISIBLE_SHARE = 0.25;
 
 type Rect = Pick<DesignFrame, "x" | "y" | "width" | "height">;
@@ -64,7 +60,6 @@ export function mostlyOutOfView(
   return visibleShare(bounds, view, width, height) < CANVAS_REVEAL_MIN_VISIBLE_SHARE;
 }
 
-/** Focus in a field of the editor (the inspector, a rename, the canvas's own popups). */
 function editingAField(root: HTMLElement): boolean {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement)) return false;
@@ -89,13 +84,11 @@ export function useCanvasAgentReveal({
   root: RefObject<HTMLElement | null>;
   workId: string;
   pageId: string;
-  /** The page's frames as shown (hidden ones left out). */
   frames: readonly (Rect & { id: string })[];
   /** False until this client placed the camera on the page (first-open fit comes first). */
   cameraPlaced: boolean;
   camera: { get: () => DesignViewport };
   commands: ReturnType<typeof useCanvasCameraCommands>;
-  /** The user is mid-gesture, typing into a text layer or writing a comment. */
   busy: () => boolean;
 }) {
   const latest = useRef({ frames, cameraPlaced, commands, busy });
@@ -107,7 +100,6 @@ export function useCanvasAgentReveal({
   const lastInput = useRef(0);
   const checkNow = useRef<() => void>(() => {});
 
-  // Any press, key or wheel on the canvas counts as the user being at work.
   useEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -175,7 +167,6 @@ export function useCanvasAgentReveal({
     checkNow.current = check;
     check();
     return useCanvasActivityStore.subscribe(check);
-    // `frames` is read through `latest`; a new frame re-runs the check below.
   }, [camera, key, root]);
 
   // The frame an agent is writing can land after its activity: check once it does.

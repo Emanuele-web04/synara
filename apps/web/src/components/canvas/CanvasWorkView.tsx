@@ -123,7 +123,6 @@ export default function CanvasWorkView({
     [activeChat, navigate, workId],
   );
   const openLibrary = useCallback(() => void navigate({ to: "/canvas" }), [navigate]);
-  // `.` hides the panels; ⌥1 and ⌘R on a layer bring the Layers tab up.
   const uiHidden = useCanvasEditorStore((state) => state.uiHidden);
   const panelRequest = useCanvasEditorStore((state) => state.panelRequest);
   // Each new request is acted on once, during render (a fresh request is a new object). Starting
@@ -137,7 +136,6 @@ export default function CanvasWorkView({
     (threadId: ThreadId | null) => setActiveChat(threadId),
     [],
   );
-  // The top bar's zoom menu drives the canvas in the editor body below it.
   const body = useRef<HTMLDivElement>(null);
   const viewportElement = useCallback(
     () => body.current?.querySelector<HTMLElement>("[data-canvas-viewport]") ?? null,
@@ -163,7 +161,6 @@ export default function CanvasWorkView({
         `${snapshot.title.replace(/[/\\]/g, "-")}.synara-canvas.json`,
       );
     });
-  /** The page as PNG or the work as PDF: rendered under the app's progress toast. */
   const exportWork = (format: "png" | "pdf") =>
     runCanvasJob(
       t("workspace:canvasExporting"),
@@ -194,7 +191,6 @@ export default function CanvasWorkView({
       },
     );
 
-  // The work's own controls, at the end of the top bar.
   const actionsLabel = work ? t("workspace:canvasActions", { title: work.title }) : "";
   const actions = work ? (
     <>
@@ -257,7 +253,6 @@ export default function CanvasWorkView({
           </MenuItem>
           <MenuItem
             disabled={readOnly && !work.archivedAt}
-            // Archiving offers the app's compact Undo, as archiving a chat does.
             onClick={() => void setArchived(!work.archivedAt)}
           >
             {readOnly && !work.archivedAt
@@ -271,7 +266,6 @@ export default function CanvasWorkView({
     </>
   ) : null;
 
-  /** The top bar: back, the title and the page picker on the left, `trailing` on the right. */
   const header = (trailing: ReactNode) => (
     <RouteSurfaceHeader>
       <div className="no-drag flex min-w-0 flex-1 items-center gap-1">

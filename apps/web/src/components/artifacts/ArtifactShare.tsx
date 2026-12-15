@@ -41,7 +41,6 @@ export function useArtifactPublication(
     queryFn: () => request("status"),
     enabled,
     retry: false,
-    // Keep publication status warm across scroll/popover toggles within staleTime.
     gcTime: 5 * 60_000,
     staleTime: 30_000,
   });

@@ -1,14 +1,3 @@
-// FILE: MatesIntro.tsx
-// Purpose: The one-time "Say hi to your mates" sheet on the Mates page: six mates ringed around
-//          SynMate hop in a wave, looking about, and SynMate greets with ^ ^ eyes; Create your first mate opens the editor.
-// Layer: Mates UI
-// Exports: MatesIntro, MATES_INTRO_STORAGE_KEY
-//
-// Shown once, to a user whose only mate is SynMate. A user who already made mates is
-// acknowledged silently. The sheet is the shared AnnouncementSheet ("feature": capsule actions);
-// only the hero is drawn here. The motion is CSS only (matesIntro.css) and holds still under
-// reduced motion, where the mates simply stand, SynMate with happy eyes.
-
 import { MATE_MASCOT_COLORS, type MateMascotShape } from "@synara/contracts";
 import { Schema } from "effect";
 import type { CSSProperties } from "react";
@@ -37,7 +26,6 @@ type IntroMate = {
   readonly lead?: true;
 };
 
-/** SynMate in the centre, six mates around it clockwise from the top left (offsets in px). */
 const RING: ReadonlyArray<IntroMate> = [
   { shape: "synara", color: MATE_MASCOT_COLORS[0], x: 0, y: 0, lead: true },
   { shape: "circle", color: MATE_MASCOT_COLORS[0], x: -78, y: -84 },

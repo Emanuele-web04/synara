@@ -1,13 +1,3 @@
-// FILE: EnvironmentPanel.tsx
-// Purpose: Codex-style "Environment" panel. Consolidates the chat-header diff toggle,
-//          the composer-footer env/branch pickers, the header git actions, and the
-//          "Open in editor" controls into one vertical list of full-width rows. Always
-//          rendered as the same rounded floating card; the only difference is whether it
-//          overlays pinned top-right of the chat column (p-3 gutters). Full-width single
-//          chat also reserves transcript/composer inset; split panes and an open right dock
-//          use floating overlay only. The card surface and content are identical either way.
-// Layer: Environment panel container
-
 import { SidePanelOverlay } from "~/components/chat/SidePanelOverlay";
 import type {
   AutomationDefinition,
@@ -124,7 +114,6 @@ export interface EnvironmentPanelProps {
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   activeThreadId: ThreadId | null;
-  /** Active provider for the usage row (same chip the header shows). */
   activeProvider: ProviderKind;
   /**
    * Whether the active thread is a group chat. Group chats show the Output section:
@@ -137,7 +126,6 @@ export interface EnvironmentPanelProps {
   showGitActions: boolean;
   /** Current diff-panel open state, so the "Changes" row reflects/toggles it. */
   diffOpen: boolean;
-  /** Heartbeat automations whose target is the active thread. */
   threadAutomations: readonly EnvironmentAutomationPanelItem[];
   /** Child side chats for a host thread. Null suppresses the section in embedded side chats. */
   sidechats: readonly EnvironmentSidechatPanelItem[] | null;
@@ -152,7 +140,6 @@ export interface EnvironmentPanelProps {
   diffTotals: RepoDiffTotals;
   /** Env/branch picker config; null for sidechats that keep their assigned workspace. */
   branchToolbar: Omit<BranchToolbarProps, "variant"> | null;
-  /** Compact idle-generated chat memory for the top of the panel. */
   recap?: {
     readonly text: string | null;
     readonly status: "idle" | "pending" | "error";
@@ -164,21 +151,16 @@ export interface EnvironmentPanelProps {
    * stacks under the card; see AmbientRailSlot for the closed-state slide.
    */
   railBottom?: ReactNode;
-  /** Per-thread pinned-message checklist (server-synced). */
   pinnedMessages: readonly PinnedMessage[];
   /** Live text of pinned messages still present in the transcript (for labels/availability). */
   pinnedMessageTextById: ReadonlyMap<MessageId, string>;
-  /** Per-thread freeform scratchpad notes (server-synced). */
   notes: string;
   /** Active project whose local instructions should be edited. */
   activeProjectId: ProjectId | null;
-  /** Per-project freeform instructions, persisted locally and optionally copied into notes. */
   projectInstructions: string;
   /** Whether the current thread is server-backed enough to accept notepad updates. */
   canCopyProjectInstructionsToNotes: boolean;
-  /** Persist local project instruction edits. */
   onProjectInstructionsChange: (projectId: ProjectId, instructions: string) => void;
-  /** Copy/append current project instructions into the active thread's notepad. */
   onCopyProjectInstructionsToNotes: () => void;
   /**
    * The active project's actions (scripts), shown in the Actions section — the one place the
@@ -195,19 +177,12 @@ export interface EnvironmentPanelProps {
     ) => Promise<void> | void;
     readonly onDeleteScript: (scriptId: string) => Promise<void> | void;
   };
-  /** Toggle the Diff panel/route (same handler the header diff toggle used). */
   onToggleDiff: () => void;
-  /** Open the shared automation editor for a thread-bound automation row. */
   onOpenAutomation: (definition: AutomationDefinition) => void;
-  /** Open the repository URL in the in-app browser panel. */
   onOpenGithubRepository?: (url: string) => void;
-  /** Open a thread this chat created (the Threads section). */
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
-  /** Scroll the transcript to a pinned message. */
   onJumpToPinnedMessage: (messageId: MessageId) => void;
-  /** Toggle a pinned message's done state (strikethrough; stays pinned). */
   onTogglePinnedMessageDone: (messageId: MessageId) => void;
-  /** Remove a message from the pinned checklist. */
   onUnpinMessage: (messageId: MessageId) => void;
   /** Set (`null` clears to auto) a pinned message's label. */
   onRenamePinnedMessage: (messageId: MessageId, label: string | null) => void;
@@ -217,7 +192,6 @@ export interface EnvironmentPanelProps {
   onOpenEditorView?: (() => void) | null;
   /** Dismiss the panel overlay — invoked after actions that open the dock. */
   onClose: () => void;
-  /** Registers the panel's "Commit and Push" row as the target for the global shortcut. */
   onRegisterCommitAndPushTrigger?: (trigger: (() => void) | null) => void;
 }
 

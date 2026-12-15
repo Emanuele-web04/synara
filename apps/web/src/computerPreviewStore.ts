@@ -1,8 +1,4 @@
-// FILE: computerPreviewStore.ts
-// Purpose: Per-thread session state behind the in-chat computer preview popover.
-// Layer: Web UI state store
-// Exports: useComputerPreviewStore, selectThreadComputerPreviewSession
-// Depends on: ComputerPreviewPopover.logic phase transitions
+// Per-thread session state behind the in-chat computer preview popover.
 //
 // The session machine is the popover's memory: a surface request or a drive
 // turn arms the owning thread whether or not its chat is on screen, so
@@ -24,7 +20,6 @@ import {
 
 interface ComputerPreviewStore {
   sessionsByThreadId: Record<string, ComputerPreviewSession | undefined>;
-  /** Last observed drive state per thread; its edges arm and end sessions. */
   agentActiveByThreadId: Record<string, boolean | undefined>;
   /**
    * Live layout footprint per thread, published by the mounted card: whether
@@ -38,13 +33,9 @@ interface ComputerPreviewStore {
    * the rail; the rail then reserves no gutter for it.
    */
   floatingByThreadId: Record<string, ComputerPreviewFloatingPosition | undefined>;
-  /** `computer.open-pane-requested` arrived for this thread's own lease. */
   requestPreviewSurface: (threadId: ThreadId) => void;
-  /** Any thread-state write (push or seed); edges are detected inside. */
   noteThreadComputerState: (state: ThreadComputerState) => void;
-  /** Newest spoken action label; an action is itself evidence of driving. */
   noteThreadActionLabel: (threadId: ThreadId, label: string) => void;
-  /** The owning thread's chat surface is rendering the popover. */
   markPreviewLive: (threadId: ThreadId) => void;
   /** The user closed the preview; it stays hidden until the task ends. */
   hidePreviewForTask: (threadId: ThreadId) => void;
@@ -73,7 +64,6 @@ export interface ComputerPreviewLayout {
   readonly floating?: boolean | undefined;
 }
 
-/** Top-left of a detached card in viewport CSS pixels. */
 export interface ComputerPreviewFloatingPosition {
   readonly x: number;
   readonly y: number;

@@ -2,7 +2,6 @@ import { controlAccountScope } from "./controlQueryScope";
 import type { AutomationFormState } from "../automationForm";
 import { randomUUID } from "../utils";
 
-/** Only portable draft fields cross computers; project, thread and provider belong to the owner. */
 export type WorkspaceAutomationDraft = Omit<
   AutomationFormState,
   "projectId" | "targetThreadId" | "modelSelection"

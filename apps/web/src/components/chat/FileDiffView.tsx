@@ -1,11 +1,3 @@
-// FILE: FileDiffView.tsx
-// Purpose: Shared diff viewer chrome — a virtualized scroll surface plus a themed
-//          per-file card — used by both the turn/repo DiffPanel and the source
-//          control GitPanel so they share font/theme behavior, the Synara file
-//          header, and the @pierre/diffs `unsafeCSS` theming.
-// Layer: Chat/diff UI primitives
-// Depends on: @pierre/diffs FileDiff/Virtualizer, diffRendering (theme + unsafeCSS), FileDiffHeader
-
 import {
   FileDiff,
   type FileDiffMetadata,
@@ -51,7 +43,6 @@ export function FileDiffCard(props: {
   diffStyle?: "unified" | "split";
   overflow?: "scroll" | "wrap";
   collapsed?: boolean;
-  /** Trailing header chrome (actions menu, collapse chevron). */
   renderHeaderTrailing?: () => ReactNode;
   onLineClick?: ((line: DiffLineClickProps) => void) | undefined;
 }) {

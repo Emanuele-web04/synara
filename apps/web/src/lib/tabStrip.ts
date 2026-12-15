@@ -1,9 +1,3 @@
-// FILE: tabStrip.ts
-// Purpose: Behavior shared by every horizontal tab row (right dock panes, open threads,
-//          terminals, the in-app browser): which tab takes over when the active one closes,
-//          and scrolling a tab into view inside its own strip.
-// Layer: Web UI helpers
-
 /**
  * Browser-style successor for a closed tab: the tab that slides into the closed slot (its
  * right neighbor), or the new last tab when the closed one was last. `remaining` is the

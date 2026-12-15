@@ -17,7 +17,6 @@ import { useStore } from "../store";
 import type { Project, ProjectScript, Thread } from "../types";
 import { t, useTranslation } from "~/i18n";
 
-/** Success toast for one handoff. Module scope: its ternaries live outside the caller's `try`. */
 function reportThreadHandoffSuccess(
   targetMode: "local" | "worktree",
   result: { conflictsDetected: boolean; message?: string | null },

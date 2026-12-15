@@ -47,8 +47,6 @@ function summaryFromOverview(
       ? overview.workers.filter((worker) => worker.needsYou).map((worker) => worker.threadId)
       : previous?.needsYouThreadIds,
     linkedProjectIds: overview.linkedProjectIds,
-    // The goal text the dialog writes lives on the config; the authorized goal
-    // row is a separate signal — either one counts as "has a goal".
     hasGoal: overview.goal !== null || (overview.config?.goal?.trim().length ?? 0) > 0,
     instructionsConfigured: previous?.instructionsConfigured,
   };
@@ -192,7 +190,6 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
       return;
     }
     if (event.type === "document-head-updated") {
-      // instructions.md content feeds the "Write instructions" chip state.
       if (event.head.logicalPath === "instructions.md") {
         scheduleProjectAgentSummariesRefresh();
       }

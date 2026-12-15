@@ -1,8 +1,3 @@
-// FILE: SecretRequestCard.tsx
-// Purpose: Lets the user send a one-time credential directly to the host.
-// Layer: Chat transcript card
-// Exports: SecretRequestCard
-
 import { ThreadId } from "@synara/contracts";
 import { useState } from "react";
 

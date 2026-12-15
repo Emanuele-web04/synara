@@ -1,11 +1,8 @@
-// FILE: PullRequestRow.tsx
-// Purpose: One row of the code review list, for a pull request or an issue, in two lines: the
-//          title (up to two lines, full title on hover), then a kind/state glyph, the author (the
-//          same label as the detail header), the relative time, and the number muted at the
-//          end. A sibling pin control never opens the detail; GitLab issues have none,
-//          because pins are kept per GitHub repository.
-// Layer: Pull request presentation
-// Exports: PullRequestRow, githubInboxItemLabel
+// One row of the code review list, for a pull request or an issue, in two lines: the
+// title (up to two lines, full title on hover), then a kind/state glyph, the author (the
+// same label as the detail header), the relative time, and the number muted at the
+// end. A sibling pin control never opens the detail; GitLab issues have none,
+// because pins are kept per GitHub repository.
 
 import type { GitHubInboxItem, GitHubInboxSort } from "@synara/contracts";
 import { pullRequestListProjectContexts } from "@synara/shared/githubRepository";
@@ -26,7 +23,6 @@ import { GitHubItemStateGlyph } from "./PullRequestStateGlyph";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useTranslation, t } from "~/i18n";
 
-/** How a row names its item in accessible labels: "pull request #42", "issue #7". */
 export function githubInboxItemLabel(item: Pick<GitHubInboxItem, "kind" | "number">): string {
   return t("git:symbol2", {
     value0: item.kind === "issue" ? t("settings:issue") : t("chat:pullRequest"),

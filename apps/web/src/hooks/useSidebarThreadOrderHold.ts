@@ -1,8 +1,5 @@
-// FILE: useSidebarThreadOrderHold.ts
-// Purpose: Hold the sidebar thread order while the user is aiming at it, so a
-//          row never moves between pointing at a chat and clicking it.
-// Layer: Web hook
-// Exports: useIsPointerWithin, useHeldSidebarThreadSortKeys
+// Hold the sidebar thread order while the user is aiming at it, so a
+// row never moves between pointing at a chat and clicking it.
 
 import { useEffect, useMemo, useState } from "react";
 

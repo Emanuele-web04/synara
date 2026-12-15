@@ -1,12 +1,10 @@
-// FILE: rpcRequestQueue.ts
-// Purpose: Client-side FIFO slots per unary RPC class, mirroring server admission.
-// Layer: Web transport helper
+// Client-side FIFO slots per unary RPC class, mirroring server admission.
 // Why: The server rejects a request when its class budget is in use, and the
-//      transport used to re-send every 250 ms until a slot freed, so each waiting
-//      caller cost about four rejected round trips a second. Waiting here sends
-//      nothing, and slots are granted in arrival order.
-//      Written from scratch: @tanstack/pacer's AsyncQueuer has no acquire/release
-//      or per-waiter abort, and Effect's Semaphore does not grant in FIFO order.
+// transport used to re-send every 250 ms until a slot freed, so each waiting
+// caller cost about four rejected round trips a second. Waiting here sends
+// nothing, and slots are granted in arrival order.
+// Written from scratch: @tanstack/pacer's AsyncQueuer has no acquire/release
+// or per-waiter abort, and Effect's Semaphore does not grant in FIFO order.
 
 export class RpcRequestQueueWaitExpiredError extends Error {
   constructor(readonly lane: string) {

@@ -1,9 +1,3 @@
-// FILE: PairingQrCode.tsx
-// Purpose: The pairing link as a QR code drawn with round modules, rounded finder
-//          squares and the Synara mark in its centre.
-// Layer: Settings UI components
-// Exports: PairingQrCode
-
 import { SynaraLogo } from "@synara/profile-ui/logo";
 import { useMemo } from "react";
 import { encode, QrCodeDataType } from "uqr";
@@ -22,7 +16,6 @@ const FINDER_SIZE = 7;
 function pairingQrGeometry(value: string) {
   const qr = encode(value, { ecc: "M", border: 0 });
   const size = qr.size;
-  // An odd span keeps the cleared square centred on a module.
   const logoSpan = Math.round(size * 0.2) | 1;
   const logoStart = (size - logoSpan) / 2;
   const insideLogo = (x: number, y: number) =>
@@ -58,7 +51,6 @@ export function PairingQrCode({
   pixelSize?: number;
 }) {
   const qr = useMemo(() => pairingQrGeometry(value), [value]);
-  // The mark sits inside the cleared square with a module of breathing room.
   const logoPixels = ((qr.logoSpan - 1.5) / qr.size) * pixelSize;
   return (
     <div

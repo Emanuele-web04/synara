@@ -1,12 +1,3 @@
-// FILE: groupWorkerRouting.ts
-// Purpose: Resolves and applies a Group's coordinator worker-routing defaults
-//          for a new chat draft. Kept apart from groupProjects.ts so the
-//          container classifiers stay light for broadly-imported modules like
-//          lib/spaces.ts.
-// Layer: Web orchestration helper
-// Exports: resolveGroupWorkerRoutingDefaults, applyGroupWorkerRoutingDefaults,
-//          resolveGroupContainerThreadDefaults
-
 import { type ProjectId, type ServerProviderStatus, type ThreadId } from "@synara/contracts";
 
 import { useComposerDraftStore } from "../composerDraftStore";

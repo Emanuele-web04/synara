@@ -1,11 +1,3 @@
-// FILE: PullRequestChecksRing.tsx
-// Purpose: Segmented stroke-circle summarizing a PR's check outcomes at a glance — arc length
-//          proportional to each bucket (green passed, red failed/cancelled, amber running,
-//          muted skipped/neutral), with small gaps between segments like the reference
-//          design's checks donut. Replaces a static glyph in the Checks meta row.
-// Layer: Pull request presentation
-// Exports: PullRequestChecksRing
-
 import type { PullRequestCheck, PullRequestCheckStatus } from "@synara/contracts";
 
 import { cn } from "~/lib/utils";
@@ -41,7 +33,6 @@ const VIEW_BOX = 16;
 const RADIUS = 6.25;
 const STROKE_WIDTH = 2.4;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
-// Gap between segments, in circumference units; only applied when >1 bucket is present.
 const SEGMENT_GAP = 2;
 
 export function PullRequestChecksRing({
@@ -75,7 +66,6 @@ export function PullRequestChecksRing({
   return (
     <svg
       viewBox={`0 0 ${VIEW_BOX} ${VIEW_BOX}`}
-      // Start segments at 12 o'clock like the reference donut.
       className={cn("size-3.5 shrink-0 -rotate-90", className)}
       aria-hidden="true"
     >

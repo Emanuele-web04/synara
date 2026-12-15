@@ -1,10 +1,3 @@
-// FILE: canvasPageContextMenu.ts
-// Purpose: The page list's context menus, shared by the Pages section and the page switcher:
-//          a page has Rename, Add divider, Page icon (one row, a submenu) and Delete; a divider
-//          has Duplicate and Delete.
-// Layer: Canvas UI
-// Exports: showCanvasPageMenu
-
 import type { CanvasPage, CanvasPageIcon, ContextMenuItem } from "@synara/contracts";
 import type { CanvasPageListItem } from "@synara/shared/designCanvasPages";
 import type { t as translate } from "~/i18n";
@@ -46,7 +39,6 @@ export async function showCanvasPageMenu(input: {
           },
         ]
       : [
-          // F2 renames the focused page row (the Pages list and the page switcher).
           {
             id: "rename",
             label: t("workspace:canvasRenamePage"),

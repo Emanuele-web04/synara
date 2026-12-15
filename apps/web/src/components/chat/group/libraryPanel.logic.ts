@@ -1,8 +1,3 @@
-// FILE: libraryPanel.logic.ts
-// Purpose: Pure helpers for the group Library panel — sort/filter/flatten of the
-//          per-directory entry listing the `projectAgent.library.*` RPCs return.
-// Layer: Chat UI logic (framework-free)
-
 import type { LibraryEntry } from "@synara/contracts";
 
 import { getFileIconName } from "~/file-icons";
@@ -102,7 +97,6 @@ export function entryMatchesLibraryFilters(
   return true;
 }
 
-// Click-to-sort: same key flips direction, a new key starts ascending.
 export function nextLibrarySort(current: LibrarySortState, key: LibrarySortKey): LibrarySortState {
   if (current.key !== key) return { key, direction: "asc" };
   return { key, direction: current.direction === "asc" ? "desc" : "asc" };
@@ -121,7 +115,6 @@ export function toggleLibraryDirectory(
   return next;
 }
 
-// Directory contents keyed by directory relative path ("" is the root).
 export type LibraryEntriesByDirectory = ReadonlyMap<string, readonly LibraryEntry[]>;
 
 function flattenInto(

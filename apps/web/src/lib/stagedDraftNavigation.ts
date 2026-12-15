@@ -1,8 +1,3 @@
-// FILE: stagedDraftNavigation.ts
-// Purpose: Serializes draft-route creation per project slot and finalizes staged drafts only
-//          after their destination route actually commits.
-// Layer: Web navigation orchestration
-
 /**
  * Repeated clicks and shortcuts within this window join the attempt already in flight. A
  * navigation that has not settled by then is treated as lost, so a later "New thread" starts
@@ -23,7 +18,6 @@ export function draftNavigationSlotKey(projectId: string, entryPoint: string): s
   return `${projectId}\u0000${entryPoint}`;
 }
 
-/** Coalesces repeated clicks/shortcuts that target the same project + entry-point slot. */
 export function runDraftNavigationOnce<T>(
   slotKey: string,
   run: (signal: AbortSignal) => Promise<T>,

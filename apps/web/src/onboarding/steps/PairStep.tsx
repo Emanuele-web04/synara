@@ -1,9 +1,3 @@
-// FILE: PairStep.tsx
-// Purpose: "Connect your iPhone" screen of the onboarding: a live single-use pairing code
-//          (QR and short code) from the shared Connections flow, the approvals it may
-//          need, and the iPhone's real scanner screen beside it.
-// Layer: Web UI component
-
 import { useEffect } from "react";
 
 import {

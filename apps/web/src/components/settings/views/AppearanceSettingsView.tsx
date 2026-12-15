@@ -1,8 +1,3 @@
-// FILE: AppearanceSettingsView.tsx
-// Purpose: Settings › Appearance: theme, app icon and title bar, chat effects, typography, density.
-// Layer: Settings view
-// Exports: AppearanceSettingsView
-
 import { type DesktopAudioInputDevice } from "@synara/contracts";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -148,7 +143,6 @@ function MessageTrailMicrophoneRow({
 
   const [devices, setDevices] = useState<readonly DesktopAudioInputDevice[]>([]);
 
-  // Listing only reads device names; plugging a device in or out refreshes it.
   useEffect(() => {
     const audioLevel = window.desktopBridge?.audioLevel;
     if (!audioLevel) return;

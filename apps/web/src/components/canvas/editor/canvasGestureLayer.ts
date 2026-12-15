@@ -1,9 +1,6 @@
-// FILE: canvasGestureLayer.ts
-// Purpose: What a gesture draws while the pointer moves (the marquee and what it would select,
-//          a layout drop bar, a shape being drawn), written straight to the DOM so a gesture
-//          never re-renders the canvas. Screen pixels, relative to the viewport.
-// Layer: Canvas editor UI (imperative)
-// Exports: createCanvasGestureLayer, CanvasGestureLayer, FlowDrop
+// What a gesture draws while the pointer moves (the marquee and what it would select,
+// a layout drop bar, a shape being drawn), written straight to the DOM so a gesture
+// never re-renders the canvas. Screen pixels, relative to the viewport.
 
 import { fillMeasureChip, type MeasureChipContent } from "./CanvasMeasureChip";
 import type { Point, ScreenRect } from "./canvasMeasure";
@@ -15,7 +12,6 @@ export type FlowDrop = {
   beforeId: string | undefined;
   line: ScreenRect;
   container: ScreenRect;
-  /** The pointer, where the drag chip follows it. */
   pointer: Point;
   /** The dragged layer's name and where it would go: a step in its layout or a new parent. */
   label: string;
@@ -85,7 +81,6 @@ export function createCanvasGestureLayer(container: HTMLElement) {
         showChip(count, { x: pointer.x + 15, y: pointer.y + 11 });
       else hide(chip);
     },
-    /** A layout move's drop bar, its end dots and the drag chip. */
     drop(drop: FlowDrop | null) {
       if (!drop) return hide(dropLine, ...dropEnds, chip);
       const { line } = drop;
@@ -108,12 +103,10 @@ export function createCanvasGestureLayer(container: HTMLElement) {
       show(target);
       if (label && pointer) showChip({ label }, { x: pointer.x + 12, y: pointer.y + 18 });
     },
-    /** A value beside the pointer (a spacing handle's padding or gap). */
     value(content: MeasureChipContent | null, pointer?: Point) {
       if (!content || !pointer) return hide(chip);
       showChip(content, { x: pointer.x + 12, y: pointer.y + 18 });
     },
-    /** The frame or shape being drawn. */
     draw(rect: ScreenRect | null) {
       if (!rect) return hide(draw);
       place(draw, rect);

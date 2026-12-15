@@ -1,11 +1,3 @@
-// FILE: layoutActions.ts
-// Purpose: The Layout section's selection actions, shared by its buttons and the canvas's
-//          keyboard: align and distribute freely placed items, resize to fit or fill, and
-//          resize by a step (⌘ arrows). Each acts on an inspector model of the selection.
-// Layer: Canvas editor logic
-// Exports: alignSelection, distributeSelection, resizeSelectionTo, resizeSelectionBy,
-//          isFreeformSelection
-
 import type { CanvasFrameLayoutPatch } from "@synara/contracts";
 import {
   DESIGN_FRAME_MAX_HEIGHT,
@@ -30,7 +22,6 @@ import { insetOf, positionPatch, sizeInputPatch, sizingModeOf } from "./layoutPa
 const isAbsolute = (target: InspectorTarget) =>
   target.computed.position === "absolute" || target.computed.position === "fixed";
 
-/** Several frames, or several absolutely placed layers: the items align and distribute. */
 export function isFreeformSelection(model: InspectorModel): boolean {
   const frames = model.targets.filter((target) => target.isFrame);
   const layers = model.targets.filter((target) => !target.isFrame);
@@ -41,7 +32,6 @@ export function isFreeformSelection(model: InspectorModel): boolean {
   );
 }
 
-/** A layer's border box in world pixels (frames add their position on the board). */
 function worldBox(model: InspectorModel, target: InspectorTarget): Box {
   if (target.isFrame) {
     const { x, y, width, height } = target.frame;
@@ -59,7 +49,6 @@ function worldBox(model: InspectorModel, target: InspectorTarget): Box {
   };
 }
 
-/** Moves each target by its shift: frames through the layout, layers through their insets. */
 function applyShifts(model: InspectorModel, shifts: readonly Shift[]) {
   const { targets, editor } = model;
   if (targets.every((target) => target.isFrame)) {
@@ -121,7 +110,6 @@ export function resizeSelectionTo(
   );
 }
 
-/** ⌘ arrows: width and height grow or shrink by a step; layers take a fixed size. */
 export function resizeSelectionBy(model: InspectorModel, dw: number, dh: number): Promise<void> {
   if (model.readOnly || model.targets.length === 0) return Promise.resolve();
   const frames = model.targets.filter((target) => target.isFrame);

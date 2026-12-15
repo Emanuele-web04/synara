@@ -1,10 +1,3 @@
-// FILE: IphoneMock.tsx
-// Purpose: An iPhone showing Synara for iOS as it really looks: the Inbox (agent cards,
-//          today's recap, projects, the floating composer) and the pairing scanner. Values
-//          follow SynaraIOS (InboxView, InboxAgentCards, QRScannerView) at device points,
-//          with sample data in place of a real account.
-// Layer: Web UI illustration (aria-hidden; always dark, like the iOS app's screens here)
-
 import type { ReactNode } from "react";
 
 import { APP_BASE_NAME } from "~/branding";
@@ -26,7 +19,6 @@ import {
 } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 
-/** iPhone 17 Pro screen, in points. */
 export const IPHONE_SCREEN_WIDTH = 402;
 export const IPHONE_SCREEN_HEIGHT = 874;
 const BEZEL = 12;
@@ -54,7 +46,6 @@ export function IphoneMock(props: { readonly children: ReactNode; readonly class
         )}
       >
         {props.children}
-        {/* Dynamic Island and home indicator sit above every screen. */}
         <span className="absolute top-[11px] left-1/2 h-[37px] w-[126px] -translate-x-1/2 rounded-full bg-black" />
         <span className="absolute bottom-[8px] left-1/2 h-[5px] w-[140px] -translate-x-1/2 rounded-full bg-white/70" />
       </div>
@@ -156,7 +147,6 @@ const SAMPLE_PROJECTS = [
   { name: "design-system", count: 1 },
 ] as const;
 
-/** Synara for iOS: Inbox. `needsYou` lights the card an approval is waiting in. */
 export function IosInboxScreen(props: {
   readonly host: string;
   readonly needsYou?: number;
@@ -189,7 +179,6 @@ export function IosInboxScreen(props: {
           ))}
         </span>
       </div>
-      {/* A landed notification covers the toolbar; the title starts clear of it. */}
       <div
         className={cn(
           "flex flex-col gap-[6px] px-[20px] pb-[16px]",
@@ -267,7 +256,6 @@ export function IosInboxScreen(props: {
           ))}
         </ul>
       </div>
-      {/* The floating composer, glass over the list. */}
       <div className="absolute inset-x-[14px] bottom-[28px] flex h-[56px] items-center gap-[10px] rounded-full border border-white/12 bg-[#262626]/85 px-[8px] shadow-[0_10px_30px_rgb(0_0_0/0.45)] backdrop-blur-xl">
         <span className="flex size-[42px] items-center justify-center rounded-full bg-white/8">
           <PlusIcon className="size-[22px] text-white/80" />
@@ -283,7 +271,6 @@ export function IosInboxScreen(props: {
   );
 }
 
-/** An iOS notification banner from Synara, as it lands over the Inbox. */
 export function IosNotificationBanner(props: { readonly title: string; readonly body: string }) {
   const { t } = useTranslation();
   return (
@@ -300,7 +287,6 @@ export function IosNotificationBanner(props: { readonly title: string; readonly 
   );
 }
 
-/** Synara for iOS: the pairing scanner (QRScannerView) looking at this computer's code. */
 export function IosScannerScreen(props: { readonly viewfinder: ReactNode }) {
   const { t } = useTranslation();
   return (

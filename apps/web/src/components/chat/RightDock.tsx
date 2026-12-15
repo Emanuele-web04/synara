@@ -1,9 +1,5 @@
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
-// FILE: RightDock.tsx
-// Purpose: Tabbed multi-pane right sidebar shell (browser, diff, terminal, sidechat, git).
-// Layer: Chat right-dock UI
-// Depends on: ui/sidebar primitive, right-dock pane metadata, and a caller-provided pane renderer.
 
 import {
   type CSSProperties,
@@ -89,8 +85,6 @@ interface RightDockProps {
   widthStorageKey?: string;
   shouldAcceptWidth: (context: { nextWidth: number; wrapper: HTMLElement }) => boolean;
   paneLabelOverrides?: Record<string, string | undefined>;
-  // Per-pane tab glyph overrides (same shape as label overrides) — e.g. a pull request pane
-  // swapping the generic kind icon for its live state glyph.
   paneIconOverrides?: Record<string, ReactNode | undefined>;
   addMenuKinds: readonly RightDockPaneKind[];
   launcherItems?: readonly RightDockLauncherItem[];
@@ -255,7 +249,6 @@ export function RightDock(props: RightDockProps) {
   const activePaneKind = activePane?.kind ?? null;
   const widthStorageKey = props.widthStorageKey;
   const shouldAcceptWidth = props.shouldAcceptWidth;
-  // Keep persisted-width restoration out of unrelated parent/streaming renders.
   const resizable = useMemo(
     () => ({
       minWidth,

@@ -1,7 +1,3 @@
-// FILE: profileFormatting.ts
-// Purpose: Apply the web app's active locale to the shared, public-profile-safe formatters.
-// Layer: web profile presentation; shared numeric/date behavior stays in profile-ui.
-
 import {
   formatCompact as compact,
   formatHourLabel as hourLabel,

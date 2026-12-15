@@ -1,9 +1,3 @@
-// FILE: InlineVisualFrame.tsx
-// Purpose: One agent-published inline visual in the transcript: fetches its document, runs it
-//          in a sandboxed srcdoc frame, and bridges size, theme, and scroll intent.
-// Layer: Chat transcript row content
-// Exports: InlineVisualFrame
-
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
 import {
   buildInlineVisualDocument,
@@ -209,7 +203,6 @@ function InlineVisualDocument({
       if (message === undefined) return;
       if (message.type === "size") {
         pendingHeight = clampInlineVisualHeight(message.height);
-        // Bound expensive transcript remeasurement to ten updates per second.
         if (heightTimer === undefined) {
           heightTimer = setTimeout(() => {
             heightTimer = undefined;

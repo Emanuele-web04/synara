@@ -2,7 +2,6 @@ import type { CanvasStreamEvent, ThreadId } from "@synara/contracts";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 
-/** One selected object on a page: a whole frame, or a layer inside it. */
 export type CanvasSelectionItem =
   | { kind: "frame"; frameId: string }
   | { kind: "layer"; frameId: string; layerId: string };
@@ -15,15 +14,10 @@ export type CanvasTool = "move" | "hand" | "frame" | "rectangle" | "text" | "com
 type PageSelection = { workId: string; pageId: string; items: readonly CanvasSelectionItem[] };
 export type CanvasPanelRequest = {
   kind: "layers" | "collapse" | "rename";
-  /** The selection key of the row to rename. */
   key?: string;
   nonce: number;
 };
 
-/**
- * What an undo or redo changed, for the canvas to bring into view on its page once that page
- * shows. The nonce makes the same request twice count twice.
- */
 export type CanvasRevealRequest = {
   workId: string;
   pageId: string;
@@ -32,7 +26,6 @@ export type CanvasRevealRequest = {
 };
 
 type CanvasEditorState = {
-  /** The latest selection per work; the composer chip and inspector read it. */
   selection: Readonly<Record<string, PageSelection>>;
   tool: CanvasTool;
   setSelection: (workId: string, pageId: string, items: readonly CanvasSelectionItem[]) => void;
@@ -52,18 +45,12 @@ type CanvasEditorState = {
   /** `.` / ⌘\\: the canvas alone, without its panels and tools. */
   uiHidden: boolean;
   toggleUi: () => void;
-  /** ⇧C: comment pins hidden on the canvas. */
   commentsHidden: boolean;
   toggleComments: () => void;
-  /**
-   * A request the layers panel acts on: show it (⌥1), collapse every row (⌥L), or rename a
-   * row inline (⌘R). The nonce makes the same request twice count twice.
-   */
   panelRequest: CanvasPanelRequest | null;
   requestPanel: (request: Omit<CanvasPanelRequest, "nonce">) => void;
   revealRequest: CanvasRevealRequest | null;
   requestReveal: (request: Omit<CanvasRevealRequest, "nonce">) => void;
-  /** Which work is open beside which chat (side pane or full layout), by mount count. */
   shownBeside: Readonly<Record<string, { workId: string; count: number }>>;
   showBeside: (threadId: ThreadId, workId: string) => () => void;
 };
@@ -131,7 +118,6 @@ export const useCanvasEditorStore = create<CanvasEditorState>((set) => ({
 type Activity = { threadId: ThreadId; expiresAt: number };
 type ActivityEvent = Extract<CanvasStreamEvent, { type: "activity" }>;
 export type CanvasAgentActivityKind = NonNullable<ActivityEvent["kind"]>;
-/** The latest thing an agent did to one layer (or, under FRAME_ACTIVITY_KEY, a whole frame). */
 export type CanvasLayerActivity = {
   threadId: ThreadId;
   kind: CanvasAgentActivityKind;
@@ -142,9 +128,7 @@ export type CanvasLayerActivity = {
 /** The `layers` key for activity on a frame as a whole (layer IDs are never empty). */
 export const FRAME_ACTIVITY_KEY = "";
 type ActivityState = {
-  /** Frames an agent wrote, edited or deleted in: the frame outline and label badge. */
   frames: Readonly<Record<string, Readonly<Record<string, Activity>>>>;
-  /** Per page and frame, the latest activity of every kind (reads included) per layer ID. */
   layers: Readonly<
     Record<string, Readonly<Record<string, Readonly<Record<string, CanvasLayerActivity>>>>>
   >;
@@ -213,7 +197,6 @@ export const useCanvasActivityStore = create<ActivityState>((set) => ({
     }),
 }));
 
-/** A canvas an agent is working on, to show in a side pane beside the chat that writes it. */
 export type CanvasPaneOpenRequest = { threadId: ThreadId; workId: string; pageId: string };
 
 /** Per thread, the works whose pane was already asked for during that thread's current turn. */
@@ -252,7 +235,6 @@ type CanvasPaneRequestState = {
   take: () => CanvasPaneOpenRequest[];
 };
 
-/** Agent canvas work waiting to be shown beside its chat (see canvasPaneRequestFor). */
 export const useCanvasPaneRequestStore = create<CanvasPaneRequestState>((set, get) => ({
   surfaced: {},
   pending: [],
@@ -280,7 +262,6 @@ export const useCanvasPaneRequestStore = create<CanvasPaneRequestState>((set, ge
   },
 }));
 
-/** One frame's live layer activity (FRAME_ACTIVITY_KEY for the frame itself) at `now`. */
 export function canvasLayerActivity(
   state: Pick<ActivityState, "layers">,
   workId: string,
@@ -295,7 +276,6 @@ export function canvasLayerActivity(
   );
 }
 
-/** Frame IDs with a live agent badge on this page; re-evaluates as badges expire. */
 export function useActiveAgentFrames(workId: string, pageId: string | undefined) {
   const page = useCanvasActivityStore((state) =>
     pageId ? state.frames[frameKey(workId, pageId)] : undefined,

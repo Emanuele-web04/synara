@@ -1,7 +1,3 @@
-// FILE: composerDraftModels.ts
-// Purpose: Normalizes provider-scoped model selections and resolves effective composer models.
-// Exports: Model state helpers used by persistence, actions, and the public facade.
-
 import {
   GROK_REASONING_EFFORT_OPTIONS,
   ProviderInstanceId,
@@ -766,7 +762,6 @@ export function legacyToModelSelectionByProvider(
   modelOptions: ProviderModelOptions | null | undefined,
 ): ModelSelectionByProviderInstance {
   const result: ModelSelectionByProviderInstance = {};
-  // Add entries from the options bag (for non-active providers)
   if (modelOptions) {
     for (const provider of COMPOSER_PROVIDER_KINDS) {
       const options = modelOptions[provider];
@@ -950,7 +945,6 @@ export function resolvePreferredComposerModelSelection(input: {
           ),
         )
       : undefined;
-  // Ignore an account that resolves to a different agent than the default one.
   const defaultAccountInstanceId =
     defaultInstanceId &&
     (input.resolveProviderForInstanceId?.(defaultInstanceId) ??

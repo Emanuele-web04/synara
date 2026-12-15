@@ -1,7 +1,3 @@
-// FILE: SyncKeyPairingPanel.tsx
-// Purpose: The two-device Sync-Key transfer flow inside Connections settings.
-// Layer: Settings UI components
-
 import { useId, useReducer, useRef } from "react";
 
 import { ShortCodeField } from "~/components/hosts/ShortCodeField";

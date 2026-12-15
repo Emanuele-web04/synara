@@ -1,8 +1,3 @@
-// FILE: threadUnblock.ts
-// Purpose: Abandons the provider delivery blockers that quarantine a thread.
-// Layer: Web orchestration helper
-// Exports: unblockThreadFromClient, describeThreadUnblockResult, isProviderDeliveryReconciliationConflict, resolveThreadUnblockTarget, type ThreadUnblockResult
-
 import { t } from "~/i18n";
 import type { NativeApi, ThreadId } from "@synara/contracts";
 
@@ -20,9 +15,7 @@ type ThreadUnblockApi = Pick<
 export type ThreadUnblockResult =
   /** At least one blocker was abandoned, so the thread accepts commands again. */
   | { readonly kind: "unblocked"; readonly reconciledCount: number }
-  /** Nothing was blocking the thread anymore. */
   | { readonly kind: "already-clear" }
-  /** Every blocker changed state concurrently (another client or a restart settled it). */
   | { readonly kind: "resolved-elsewhere" };
 
 /**

@@ -1,7 +1,3 @@
-// FILE: types.ts
-// Purpose: Shared web-app view models for threads, projects, terminal layout, and sidebar rows.
-// Exports: Runtime UI types consumed across store, routes, and components.
-
 import type {
   ModelSelection,
   MessageDispatchOrigin,
@@ -53,14 +49,12 @@ export type ProjectScript = ContractProjectScript;
 
 export interface ChatImageAttachment {
   type: "image";
-  /** Decoded source alias supplied by the host for inline assistant images. */
   sourcePath?: string;
   id: string;
   name: string;
   mimeType: string;
   sizeBytes: number;
   previewUrl?: string;
-  /** Downscaled copy for transcript tiles; `previewUrl` stays the original. */
   thumbnailUrl?: string;
 }
 
@@ -91,7 +85,6 @@ export interface ChatMessage {
   id: MessageId;
   role: "user" | "assistant" | "system";
   text: string;
-  /** Slices of streamed assistant text between row-making provider events. */
   textSegments?: OrchestrationMessageTextSegment[];
   asyncUserInput?: import("@synara/contracts").AsyncUserInput;
   attachments?: ChatAttachment[];
@@ -185,7 +178,6 @@ export interface Project {
   createdAt?: string | undefined;
   updatedAt?: string | undefined;
   scripts: ProjectScript[];
-  /** Extra source folders of a multi-folder project; `cwd` is the primary one. */
   additionalFolders?: ReadonlyArray<string>;
 }
 
@@ -267,9 +259,7 @@ export interface Thread extends ThreadWorkspaceState {
   /** Latest authoritative event/snapshot carrying the recovery, including cancellation. */
   usageLimitRecoverySequence?: number;
   claudeCacheReview?: PendingClaudeCacheReview | null;
-  /** Client projection cursor shared by shell and detail cache-review updates. */
   claudeCacheReviewSequence?: number;
-  /** Last snapshot/event sequence carrying snooze metadata. */
   snoozeSequence?: number;
   lastKnownPr?: OrchestrationThreadPullRequest | null;
   pullRequests?: ReadonlyArray<OrchestrationThreadPullRequestLink>;
@@ -280,7 +270,6 @@ export interface Thread extends ThreadWorkspaceState {
   hasActionableProposedPlan?: boolean;
   /** Server-authoritative outstanding background tasks; absent from older servers. */
   pendingBackgroundTaskCount?: number;
-  /** Server-derived head of the newest assistant reply; only thread shells carry it. */
   latestReplyPreview?: string;
   pendingInteractions?: OrchestrationPendingInteraction[];
   turnDiffSummaries: TurnDiffSummary[];
@@ -331,7 +320,6 @@ export interface ThreadShell extends ThreadWorkspaceState {
   usageLimitRecoverySequence?: number;
   claudeCacheReview?: PendingClaudeCacheReview | null;
   claudeCacheReviewSequence?: number;
-  /** Last snapshot/event sequence carrying snooze metadata. */
   snoozeSequence?: number;
   lastKnownPr?: OrchestrationThreadPullRequest | null;
   pullRequests?: ReadonlyArray<OrchestrationThreadPullRequestLink>;
@@ -379,7 +367,6 @@ export interface SidebarThreadSummary {
   lastVisitedAt?: string | undefined;
   parentThreadId?: ThreadId | null;
   creationSource?: ThreadCreationSource | null;
-  /** For a nested subagent, the subagent thread that launched it. */
   sourceThreadId?: ThreadId | null;
   subagentAgentId?: string | null;
   subagentNickname?: string | null;
@@ -401,11 +388,9 @@ export interface SidebarThreadSummary {
   handoff?: ThreadHandoff | null;
   lastKnownPr?: OrchestrationThreadPullRequest | null;
   pullRequests?: ReadonlyArray<OrchestrationThreadPullRequestLink>;
-  /** Plain-text head of the newest assistant reply, for list rows. */
   latestReplyPreview?: string;
 }
 
-/** Lightweight composer identity that ignores live turn/status churn. */
 export interface ComposerThreadMentionSource {
   id: ThreadId;
   projectId: ProjectId;

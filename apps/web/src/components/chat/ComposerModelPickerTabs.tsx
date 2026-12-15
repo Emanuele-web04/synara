@@ -1,9 +1,3 @@
-// FILE: ComposerModelPickerTabs.tsx
-// Purpose: Icon tab strip of the composer model picker — starred presets, one tab per
-//   account of every offered provider, and a shortcut to provider settings.
-// Layer: Chat composer presentation
-// Depends on: provider icons/availability helpers and tooltip primitives.
-
 import { providerAccountNeedsSignIn } from "~/lib/providerSetupStatus";
 import {
   type ProviderInstanceId,

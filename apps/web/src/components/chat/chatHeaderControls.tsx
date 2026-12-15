@@ -1,15 +1,10 @@
-// FILE: chatHeaderControls.tsx
-// Purpose: Single source of truth for chat-header toolbar control sizing, radius,
-//          and tone so text buttons, icon-only buttons, and toggles line up on one
-//          baseline regardless of the underlying Button/Toggle variant.
-// Layer: Chat header UI primitive
-// Exports: ChatHeaderButton, ChatHeaderIconButton, tone helper, and the raw class
-//          tokens for call sites that can't use the wrappers (e.g. Toggle, segmented
-//          groups, render-prop triggers, right-dock tabs).
+// Single source of truth for chat-header toolbar control sizing, radius,
+// and tone so text buttons, icon-only buttons, and toggles line up on one
+// baseline regardless of the underlying Button/Toggle variant.
 // Why: The header previously mixed three heights (24/28/32px) and two radii because
-//      each control leaned on a different Button size + variant compound. Centralizing
-//      the chrome here keeps the row visually coherent and lets new controls opt in
-//      with one import instead of re-deriving the magic classes.
+// each control leaned on a different Button size + variant compound. Centralizing
+// the chrome here keeps the row visually coherent and lets new controls opt in
+// with one import instead of re-deriving the magic classes.
 
 import type { DraggableSyntheticListeners } from "@dnd-kit/core";
 import {
@@ -98,18 +93,13 @@ export const CHAT_SURFACE_HEADER_ROW_CLASS_NAME = cn(
 export const CHAT_HEADER_ICON_STRENGTH_CLASS_NAME =
   "text-[var(--color-text-foreground)] [&_svg]:!opacity-100";
 
-/** Fixed control height + radius for every header toolbar control; `squircle` turns the
- *  radius into continuous corners where supported and keeps it as the fallback. */
 export const CHAT_HEADER_CONTROL_CLASS_NAME = "!h-7 shrink-0 rounded-lg squircle";
 
-/** Idle text tone for flat header/dock controls (toggles, tabs, chrome icon buttons). */
 export const CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME = "text-muted-foreground";
 
-/** Active/pressed flat background shared by header toggles and dock tabs. */
 export const CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME =
   "bg-[var(--color-background-button-secondary)] text-[var(--color-text-foreground)]";
 
-/** Hover treatment for idle flat surface controls. */
 export const CHAT_SURFACE_CONTROL_HOVER_CLASS_NAME =
   "hover:bg-[var(--color-background-button-secondary-hover)] hover:text-[var(--color-text-foreground)]";
 
@@ -147,7 +137,6 @@ export const CHAT_SURFACE_CHIP_ICON_CLASS_NAME = cn(
   "opacity-70",
 );
 
-/** Renders any chip glyph with the shared {@link CHAT_SURFACE_CHIP_ICON_CLASS_NAME} treatment. */
 export function SurfaceChipIcon({
   icon: Icon,
   className,
@@ -184,7 +173,6 @@ export function useHorizontalWheelScroll(stripRef: RefObject<HTMLElement | null>
   }, [stripRef]);
 }
 
-/** Header diff toggle — shared chip skin + Toggle's pressed text treatment. */
 export const CHAT_HEADER_TOGGLE_CLASS_NAME = cn(
   CHAT_SURFACE_CHIP_CLASS_NAME,
   "data-pressed:text-[var(--color-text-foreground)]",
@@ -209,7 +197,6 @@ export const DOCK_TAB_ICON_SLOT_CLASS_NAME =
 export const DOCK_TAB_ICON_HOVER_HIDE_CLASS_NAME =
   "transition-opacity group-hover/dock-tab:opacity-0 group-focus-within/dock-tab:opacity-0";
 
-/** Hover glyph: thicker X centered inside the disc. */
 export const DOCK_TAB_CLOSE_GLYPH_CLASS_NAME =
   "absolute size-3.5 shrink-0 opacity-0 transition-opacity group-hover/dock-tab:opacity-100 group-focus-within/dock-tab:opacity-100";
 
@@ -225,10 +212,6 @@ const SURFACE_TAB_SELECT_FOCUS_CLASS_NAME =
 /** Marks the selected chip so {@link SurfaceTabStrip} can keep it scrolled into view. */
 const SURFACE_TAB_ACTIVE_SELECTOR = "[data-surface-tab-active]";
 
-/**
- * `element` as a tooltip trigger when there is a tooltip, else as it is. Tab strips sit at the
- * top of their surface, so the tooltip opens below.
- */
 function withTooltip(tooltip: ReactNode, element: ReactElement): ReactElement {
   if (tooltip === undefined || tooltip === null) return element;
   return (
@@ -292,7 +275,6 @@ export function SurfaceTabChip({
   label: ReactNode;
   active?: boolean | undefined;
   title?: string | undefined;
-  /** The select button's tooltip (a label with its shortcut), in place of the native title. */
   tooltip?: ReactNode;
   leading?: ReactNode;
   trailing?: ReactNode;
@@ -300,10 +282,7 @@ export function SurfaceTabChip({
   labelClassName?: string | undefined;
   closeLabel?: string | undefined;
   closePlacement?: "icon" | "trailing" | undefined;
-  // Tool toggles announce selection as pressed; navigation tabs (one per route) as the
-  // current page; chips of a `role="tablist"` strip that switch panels as selected tabs.
   selectionAria?: "pressed" | "current" | "tab" | undefined;
-  /** With `selectionAria="tab"`: the tab's id and the id of the panel it shows. */
   tabId?: string | undefined;
   tabPanelId?: string | undefined;
   onSelect?: (() => void) | undefined;
@@ -327,7 +306,6 @@ export function SurfaceTabChip({
     event.stopPropagation();
     onClose?.();
   };
-  // `relative` lets a call site overlay a second glyph on the slot (the reorder grip).
   const glyph = (
     <span className="relative flex size-4 shrink-0 items-center justify-center">{icon}</span>
   );
@@ -377,7 +355,6 @@ export function SurfaceTabChip({
       data-surface-tab=""
       data-surface-tab-active={active ? "" : undefined}
       className={cn(
-        // `relative` anchors the strip's between-tab divider (see SurfaceTabStrip).
         "group/dock-tab relative [-webkit-app-region:no-drag]",
         trailingClose
           ? cn(
@@ -574,7 +551,6 @@ export const DOCK_HEADER_ICON_BUTTON_CLASS = CHAT_HEADER_ICON_CONTROL_CLASS_NAME
  *  against the shared divider (drops the end radius + the doubled end border). */
 export const CHAT_HEADER_SPLIT_LEADING_CLASS_NAME = "rounded-e-none border-e-0";
 
-/** Flatten the leading edge of a split-button's trailing (chevron) control. */
 export const CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME = "rounded-s-none border-s-0";
 
 /**
@@ -599,13 +575,10 @@ export function ChatHeaderSplitGroup({
   );
 }
 
-/** Hairline separator between a split-button's leading and trailing controls. */
 export function ChatHeaderSplitDivider() {
   return <div aria-hidden="true" className="w-px self-stretch bg-border" />;
 }
 
-/** Short hairline between groups of header controls (actions | panel toggles): the same
- *  top-bar mark as the rail header divider and the divider between tabs. */
 export function ChatHeaderGroupDivider() {
   return (
     <div
@@ -622,7 +595,6 @@ export type { DiffRenderMode } from "../../diffRenderMode";
  *  that sit in the same cluster. */
 export type ChatHeaderControlTone = "plain" | "outline" | "surface";
 
-/** Maps a header tone onto the shared Button variant taxonomy. */
 export function chatHeaderControlVariant(
   tone: ChatHeaderControlTone,
 ): NonNullable<ComponentProps<typeof Button>["variant"]> {
@@ -702,7 +674,6 @@ export const ChatHeaderIconButton = forwardRef<HTMLButtonElement, ChatHeaderIcon
   },
 );
 
-/** State for the right-side surface panel toggles (Group panel, Library panel). */
 export interface SurfacePanelToggleState {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -716,8 +687,6 @@ const SURFACE_PANEL_TOGGLE_CLASS_NAME = cn(
   "!size-7 [&_svg,&_[data-slot=central-icon]]:mx-0",
 );
 
-/** Header chip that opens/closes a right-side surface panel — the shared form of
- *  what used to be identical ProjectToggle/LibraryToggle implementations. */
 export function SurfacePanelToggle({
   state,
   icon,

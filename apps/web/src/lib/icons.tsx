@@ -100,7 +100,6 @@ function centralIconWrapper(name: string, variant?: CentralIconVariant): LucideI
 export const AppsIcon: LucideIcon = (props) => (
   <RiApps2Line className={props.className} style={props.style} />
 );
-// Composer stacked-panel glyphs (subagent strip / workflow run card).
 export const BackgroundTrayIcon: LucideIcon = centralIconWrapper("arrow-down-wall");
 export const ContextCompactionIcon: LucideIcon = centralIconWrapper("arrows-hide");
 export const BackToParentIcon: LucideIcon = centralIconWrapper("arrow-share-left");
@@ -113,9 +112,7 @@ export const ImportThreadIcon: LucideIcon = centralIconWrapper("import");
 export const UsageGaugeIcon: LucideIcon = centralIconWrapper("gauge");
 export const BugReportIcon: LucideIcon = centralIconWrapper("bug");
 export const UserIcon: LucideIcon = centralIconWrapper("user");
-/** The "+" affordance behind every add/create action (Add project, activity header). */
 export const AddPlusIcon: LucideIcon = centralIconWrapper("plus-medium");
-/** 2x3 dot grip for drag-to-reorder handles (provider rows, sidebar nav customize). */
 export const DragHandleIcon: LucideIcon = centralIconWrapper("dot-grid-2x3");
 export const EraserIcon: LucideIcon = centralIconWrapper("eraser");
 export const ArrowLeftIcon = adaptIcon(IconArrowLeft);
@@ -158,13 +155,9 @@ export const ChangesIcon = centralIconWrapper("changes");
 export const KEYBINDINGS_ICON_NAME = "shortcut";
 export const KeyboardIcon: LucideIcon = centralIconWrapper(KEYBINDINGS_ICON_NAME);
 export const COPY_ICON_NAME = "square-behind-square-6";
-// The in-app copy glyph is the mirrored Hugeicons copy; COPY_ICON_NAME stays the Central name
-// native context menus resolve by name.
 export { Copy01MirroredIcon as CopyIcon } from "./hugeicons";
 export const LightbulbIcon = adaptIcon(IconBulb);
 export const LinkIcon = centralIconWrapper("chain-link-3");
-// Pull request menu glyphs: a text page for "View PR", the Central GitHub mark for the
-// inline "Open in GitHub" button, and a plus bubble for "Add to chat".
 export const PageTextIcon: LucideIcon = centralIconWrapper("page-text");
 export const GitHubMarkIcon: LucideIcon = centralIconWrapper("github");
 export const ChatBubblePlusIcon: LucideIcon = centralIconWrapper("bubble-plus");
@@ -200,12 +193,8 @@ export const GitHubIcon: LucideIcon = (props) => (
 export const IssueOpenedIcon: LucideIcon = centralIconWrapper("record");
 export const IssueClosedIcon: LucideIcon = centralIconWrapper("circle-check");
 export const IssueNotPlannedIcon: LucideIcon = centralIconWrapper("circle-ban-sign");
-// Three descending-width lines — the app's one "filter controls" glyph (pull
-// request list filters, and anywhere else that opens a filter popover).
 export const FilterIcon: LucideIcon = centralIconWrapper("filter-2");
-// GitHub labels (the code review label filter).
 export const TagIcon: LucideIcon = centralIconWrapper("tag");
-// Two-person glyph for "reviewers"/"people" rows (pull request meta grid).
 export const UsersIcon: LucideIcon = centralIconWrapper("user-group");
 // One globe for the whole app (browser rows, web search, favicon fallback,
 // local servers): the Central glyph, so it matches the other work-row icons.
@@ -214,12 +203,9 @@ export const WebSearchIcon: LucideIcon = GlobeIcon;
 // Hosts — the machines an account can reach. A rack rather than a
 // laptop: a host is as often a VPS as it is someone's desk.
 export const ServerIcon: LucideIcon = centralIconWrapper("server");
-// Handset glyph for the iOS Simulator dock pane.
 export const DeviceMobileIcon: LucideIcon = centralIconWrapper("phone");
-// Connections device rows: a paired iPad, and any paired computer.
 export const DeviceTabletIcon: LucideIcon = centralIconWrapper("tablet");
 export const DeviceComputerIcon: LucideIcon = centralIconWrapper("macbook");
-// Hardware-button glyphs for the simulator's control rail.
 export const DeviceHomeIcon: LucideIcon = centralIconWrapper("home");
 export const DeviceShutterIcon: LucideIcon = centralIconWrapper("camera-1");
 // Simulator toolbar: start/stop a screen recording, turn the view, power the
@@ -239,12 +225,10 @@ export const PluginIcon: LucideIcon = centralIconWrapper("puzzle");
 // terminal, skill cube) it sits beside, instead of the Tabler wrench it used to be.
 export const HammerIcon: LucideIcon = centralIconWrapper("hammer");
 export const HistoryIcon = adaptIcon(IconHistory);
-/** Hand a to-do to an agent. */
 export const DelegateIcon: LucideIcon = centralIconWrapper("sparkles-two");
 export const CalendarIcon: LucideIcon = centralIconWrapper("calendar-1");
 export const InfoIcon = adaptIcon(IconInfoCircle);
 export const KanbanIcon = centralIconWrapper("columns-3-wide");
-/** Take-control affordance for the computer dock pane. */
 export const CursorClickIcon: LucideIcon = centralIconWrapper("cursor-click");
 export const ListChecksIcon = adaptIcon(IconListCheck);
 export const ListTodoIcon = adaptIcon(IconListDetails);
@@ -279,7 +263,6 @@ export const PauseOutlineIcon: LucideIcon = centralIconWrapper("pause");
 export const PlayOutlineIcon: LucideIcon = centralIconWrapper("play");
 /** Outline trash can from the Central set (Trash2 is the legacy Tabler glyph). */
 export const TrashCanIcon: LucideIcon = centralIconWrapper("trash-can");
-// Persistent thread goal ("Pursuing goal" strip, /goal surfaces).
 export const GoalIcon: LucideIcon = centralIconWrapper("target-arrow");
 export const Plus = adaptIcon(IconPlus);
 export const PlusIcon = adaptIcon(IconPlus);
@@ -305,8 +288,6 @@ export const SquareSplitVertical: LucideIcon = (props) => (
   <PiSquareSplitVertical className={props.className} style={props.style} />
 );
 const TemporaryThreadGlyph = centralIconWrapper("bubble-annotation-5");
-// Dotted "annotation" chat bubble — the temporary thread marker shown on the
-// composer toggle and beside temporary threads in the sidebar.
 export const TemporaryThreadIcon: LucideIcon = ({ className, ...props }) => (
   <TemporaryThreadGlyph className={cn("size-3.5 shrink-0", className)} {...props} />
 );
@@ -327,7 +308,6 @@ export const ZapIcon = adaptIcon(IconBolt);
 // trait badges, the effort-header toggle, the /fast command) renders this one solid
 // lightning bolt from the Central fill set instead of mixing Tabler/Ionicons bolts.
 export const FastModeIcon: LucideIcon = centralIconWrapper("zap", "fill");
-// Outline twin of FastModeIcon (Central reversed set) for the inactive toggle state.
 export const FastModeOutlineIcon: LucideIcon = centralIconWrapper("zap");
 
 const fastModeZapMask = `url("${getCentralIconUrl("zap", "fill")}")`;
@@ -336,7 +316,6 @@ const ultrafastEchoMask: CSSProperties = {
   maskSize: "0.875rem 0.875rem",
   maskPosition: "0.25rem center, 0.1rem center",
   maskRepeat: "no-repeat",
-  // Cut a shifted copy of the foreground out of the rear bolt, leaving a clear gap.
   maskComposite: "subtract",
 };
 
@@ -375,18 +354,14 @@ export {
   Download01Icon as UpdateDownloadIcon,
   ExpandIcon as PanelExpandIcon,
   EraserIcon as ClearReadIcon,
-  // Sidebar Activity header: its filter menu and the direct Mark all as read beside it.
   FilterHorizontalIcon as ActivityFilterIcon,
   TickDouble02Icon as MarkAllReadIcon,
   Folder02Icon as FolderOpenIcon,
   FolderAddIcon,
   FolderClosedIcon as FolderIcon,
   BookOpen01Icon as BookIcon,
-  // Transcript file reads (rows and collapsed read groups) wear the page.
   File01Icon as FileReadIcon,
-  // A transcript tool-call group that mixes kinds.
   Layers01Icon as ToolGroupMixedIcon,
-  // Generic (dynamic) tool-call rows in the transcript.
   ToolsIcon as ToolCallIcon,
   GiftIcon,
   MessageEdit01Icon as FeedbackIcon,
@@ -407,7 +382,6 @@ export {
   InboxIcon,
   Camera01Icon,
   CornerDownRightIcon as SteerIcon,
-  // Agent-created child threads nested under their creator.
   CornerDownRightIcon as ChildThreadsIcon,
   Key01Icon,
   MoreHorizontalIcon,
@@ -421,7 +395,6 @@ export {
   SquareIcon as CheckboxUncheckedIcon,
   SplitIcon as WorktreeIcon,
   SquareTerminalIcon as TerminalIcon,
-  // Merged pull requests (the PR-state glyph); merge *actions* keep GitMergeIcon.
   WorkflowCircle06Icon as GitMergedSimpleIcon,
 } from "./hugeicons";
 
@@ -441,7 +414,6 @@ export {
   Comment01Icon as CommentIcon,
   Undo03Icon as UndoIcon,
   Redo03Icon as RedoIcon,
-  // Inline SVG layers and the Vector page icon.
   PenTool03Icon as VectorIcon,
   ViewIcon as VisibleIcon,
   ViewOffSlashIcon as HiddenIcon,
@@ -471,7 +443,6 @@ export {
   ArrowUpToLineIcon as PaddingTopIcon,
   ArrowRightToLineIcon as PaddingRightIcon,
   ArrowDownToLineIcon as PaddingBottomIcon,
-  // Per-side padding, shadow spread and outline offset.
   ArrowAllDirectionIcon as AllSidesIcon,
   SquareRoundCornerIcon as CornerRadiusIcon,
   BorderNone02Icon as IndividualCornersIcon,
@@ -493,7 +464,6 @@ export {
   Copy01Icon,
   Tick02Icon,
   CheckmarkCircle02Icon as ResolveIcon,
-  // Restore a turn's changes, reopen a resolved comment.
   UndoIcon as RestoreIcon,
   MinusSignIcon,
   DragDropVerticalIcon,
@@ -519,12 +489,9 @@ export {
   SparklesIcon,
   Archive02Icon as ArchiveBoxIcon,
   File02Icon as PageIcon,
-  // Attached files and pasted-text cards in the composer and transcript.
   File02Icon as AttachedFileIcon,
   Delete02Icon as DeleteIcon,
   PencilEdit02Icon as RenameIcon,
-  // Open the docked canvas at full size, and back to the chat's pane: diagonal arrows, unlike
-  // the dock's own maximize (PanelExpandIcon).
   ArrowExpand01Icon as OpenFullSizeIcon,
   ArrowShrink02Icon as CollapseToPaneIcon,
 } from "./hugeicons";

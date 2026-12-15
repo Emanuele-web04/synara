@@ -1,11 +1,3 @@
-// FILE: editorRailStore.ts
-// Purpose: The editor view's Files / Diff / Search items for the fixed rail.
-//          The editor workspace publishes them while it is mounted; the rail
-//          renders them as a group under the fixed items, so the editor view
-//          has one icon column instead of its own activity bar next to the rail.
-// Layer: Web UI store (per window, not persisted)
-// Exports: useEditorRailStore, EditorRailItem
-
 import type { ComponentType } from "react";
 import { create } from "zustand";
 

@@ -1,12 +1,3 @@
-// FILE: SurfaceContentTabs.tsx
-// Purpose: Browser-style content tabs shared by the open-thread strip in the chat header
-//          and the right dock's pane strip. Tabs are comfortable while few are open, shrink
-//          together as more open, and scroll behind an edge fade once they reach their
-//          minimum width. Tabs scrolled out of view are listed in an overflow menu. Dragging
-//          a tab reorders it; holding it near an edge scrolls the hidden tabs in.
-// Layer: Chat surface UI primitive
-// Depends on: the shared SurfaceTabStrip + SurfaceTabChip and dnd-kit's sortable preset.
-
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
@@ -57,7 +48,6 @@ const CONTENT_TAB_ACTIVE_CLASS_NAME =
 
 export interface SurfaceContentTab<Key extends string> {
   key: Key;
-  /** The tab's label, also its tooltip and the name its close button announces. */
   title: string;
   icon: ReactNode;
   /** Omitted for a tab that cannot switch to anything: its label renders as static text. */
@@ -81,12 +71,10 @@ function SortableSurfaceTabChip({
   return (
     <SurfaceTabChip
       {...chipProps}
-      // The hand opens over a tab and closes on it once pressed, through the whole drag.
       labelClassName={cn(
         labelClassName,
         sortable.isDragging ? "cursor-grabbing" : "cursor-grab active:cursor-grabbing",
       )}
-      // Hovering swaps the tab's glyph for the reorder grip, in the same slot.
       icon={
         <>
           <span
@@ -111,7 +99,6 @@ function SortableSurfaceTabChip({
         style: {
           transform: CSS.Translate.toString(sortable.transform),
           transition: sortable.transition,
-          // The dragged tab rides above the neighbours sliding out of its way.
           ...(sortable.isDragging ? { zIndex: 1 } : {}),
         },
         listeners: sortable.listeners && {
@@ -150,7 +137,6 @@ export function SurfaceContentTabs<Key extends string>(props: {
   // pointer leaves the strip (like browser tabs), so the next X lands under the cursor
   // instead of the widened neighbour's title.
   const [frozenTabWidthPx, setFrozenTabWidthPx] = useState<number | null>(null);
-  // Indexes of tabs scrolled (even partly) out of the strip, listed in the overflow menu.
   const [hiddenTabIndexes, setHiddenTabIndexes] = useState<readonly number[]>([]);
   const tabCount = tabs.length;
   useLayoutEffect(() => {

@@ -7,13 +7,6 @@ export type {
   InboxSlotId,
   InboxTimeRange,
 } from "@synara/shared/inboxDay";
-// FILE: inbox.logic.ts
-// Purpose: Pure rules for the Inbox page: the working day, its hours and its morning/
-//          afternoon/evening slots, the recap per slot, and the threads that need the user.
-// Layer: Web inbox logic
-// Exports: resolveInboxDay, recapInputForRange, summarizeInboxSlots, sumRecapBefore,
-//          compareWithYesterday, modelIconProvider, collectNeedsYouItems,
-//          countNeedsYouActions, groupInboxThreads, selectInboxTasks
 
 import type { ProviderKind, StatsGetRecapResult, ThreadId } from "@synara/contracts";
 
@@ -28,7 +21,6 @@ export function recapTokens(bucket: Pick<RecapBucket, "tokens">): number {
   return bucket.tokens.user + bucket.tokens.automation + bucket.tokens.agent;
 }
 
-/** The recap's hourly buckets by start time, so an hour finds its own bucket. */
 export function recapBucketsByStart(recap: StatsGetRecapResult): ReadonlyMap<number, RecapBucket> {
   return new Map(recap.slots.map((bucket) => [Date.parse(bucket.from), bucket]));
 }
@@ -83,7 +75,6 @@ export function summarizeInboxSlots(
         future: hour.future,
       })),
     };
-    // Agent time counts: a turn that started earlier can keep a slot busy on its own.
     const idle =
       summary.prompts === 0 &&
       summary.turns === 0 &&
@@ -101,7 +92,6 @@ export interface RecapTotals {
   readonly agentWorkMs: number;
 }
 
-/** The comparison cutoff for the same local clock time on the previous day. */
 export function previousDayCutoffMs(asOfMs: number): number {
   const previous = new Date(asOfMs);
   previous.setDate(previous.getDate() - 1);
@@ -251,7 +241,6 @@ export function countNeedsYouActions(
 }
 
 export interface InboxThreadGroups {
-  /** Approvals, questions, and plans, most urgent first. */
   readonly needsYou: readonly NeedsYouItem[];
   readonly working: readonly SidebarThreadSummary[];
   /** Completions the user has not opened yet. */
@@ -263,7 +252,6 @@ const byLatestUpdate = (left: SidebarThreadSummary, right: SidebarThreadSummary)
   (Date.parse(right.updatedAt ?? "") || 0) - (Date.parse(left.updatedAt ?? "") || 0) ||
   left.id.localeCompare(right.id);
 
-/** Splits the activity threads into the Inbox lists; a thread lands in at most one. */
 export function groupInboxThreads(
   threads: readonly SidebarThreadSummary[],
   dismissed: DismissedThreadStatusKeys = NO_DISMISSALS,
@@ -287,7 +275,6 @@ export function groupInboxThreads(
 }
 
 export interface InboxTasks {
-  /** Open to-dos that count today, in the Tasks list's order. */
   readonly open: readonly TaskRowModel[];
   /** To-dos finished during this working day, newest first. */
   readonly doneToday: readonly TaskRowModel[];

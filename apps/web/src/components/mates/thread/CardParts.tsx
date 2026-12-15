@@ -1,20 +1,10 @@
-// FILE: CardParts.tsx
-// Purpose: The pieces every work card in a mate's thread shares (the task, the merge proof, a
-//          hand-off's message): the head (faces, a title with a quiet line under it, the state
-//          chip on the right), the one checklist
-//          mark (a task's steps, the proof's checks), and "5m ago" that keeps itself current.
-// Layer: SynMate thread UI
-// Exports: CardHead, CARD_FACE, StatusMark, MarkShape, MarkTone, useTimeAgo
-
 import type { ReactNode } from "react";
 
 import { useNowMs } from "~/hooks/useNowMs";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 
-/** The faces' size in a card's head and folded line. */
 export const CARD_FACE = 22;
 
-/** Faces (or one face), the title and a quiet line under it, the state chip on the right. */
 export function CardHead({
   faces,
   title,
@@ -38,7 +28,6 @@ export function CardHead({
   );
 }
 
-/** The relative times on the cards move on once a minute (half a minute keeps "now" honest). */
 const TIME_TICK_MS = 30_000;
 
 /** "5m ago" for `iso`, kept current while the card shows (null without a time). */
@@ -49,10 +38,8 @@ export function useTimeAgo(iso: string | null | undefined): string | null {
 
 /** A mark's shape: done, failed, under way (a ring with a dot), not yet (an empty ring). */
 export type MarkShape = "check" | "cross" | "dot" | "ring";
-/** Its color: the text's ink, or a tone's. */
 export type MarkTone = "ink" | "good" | "bad" | "attention" | "muted";
 
-/** The one checklist mark every card uses: a task's steps, the proof's checks, a report's end. */
 export function StatusMark({
   shape,
   tone = "ink",

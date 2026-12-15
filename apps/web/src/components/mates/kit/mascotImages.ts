@@ -1,9 +1,3 @@
-// FILE: mascotImages.ts
-// Purpose: The baked mascot bodies (scripts/generate-mates-mascots.ts) by shape, tone and size,
-//          shared by the live mascot and the mate notification icon.
-// Layer: SynMate kit
-// Exports: mascotImageUrl
-
 import type { MateMascotShape } from "@synara/contracts";
 
 const images = import.meta.glob<string>("./mascots/*.webp", {
@@ -12,7 +6,6 @@ const images = import.meta.glob<string>("./mascots/*.webp", {
   import: "default",
 });
 
-/** The baked body for `shape` in `tone` ("ink"/"paper" for SynMate), sharp at `px` css pixels. */
 export function mascotImageUrl(
   shape: MateMascotShape,
   tone: string,

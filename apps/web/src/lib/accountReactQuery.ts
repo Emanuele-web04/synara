@@ -7,9 +7,6 @@ import {
 import { remoteHostQueryKeys } from "./hosts/queries";
 import { readExecutionContext } from "./hosts/executionContext";
 import { deactivateHost } from "./hosts/activeHost";
-// FILE: accountReactQuery.ts
-// Purpose: React Query options and invalidation for the Synara account session.
-// Layer: Web data-fetching (see serverReactQuery.ts for the conventions).
 
 import type { AccountStatus, UsageSummary } from "@synara/contracts";
 import { hashKey, queryOptions, type QueryClient } from "@tanstack/react-query";
@@ -82,7 +79,6 @@ function accountStatusRefetchInterval(): number {
  */
 export const ACCOUNT_STATUS_RETRY_LIMIT = 6;
 
-/** Backoff for {@link ACCOUNT_STATUS_RETRY_LIMIT}; `attemptIndex` starts at 0. */
 export function accountStatusRetryDelayMs(attemptIndex: number): number {
   return Math.min(1_000 * 2 ** Math.max(0, attemptIndex), 32_000);
 }

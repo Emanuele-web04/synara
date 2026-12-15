@@ -1,14 +1,3 @@
-// FILE: SubagentsDockPane.tsx
-// Purpose: Right-dock list of every subagent the host thread spawned (opened from the
-//          Environment panel summary). "Active" rows show what each run is doing with a
-//          model/effort, ticking time and stop/background on hover; "Done" rows retain
-//          the model/effort and show when they finished,
-//          with totals and the result in the tooltip. From a subagent thread it lists the
-//          siblings plus a row back to the parent. Selecting a subagent opens it in a
-//          split beside this chat; the parent row returns to the parent with this list.
-// Layer: Chat right-dock UI
-// Exports: SubagentsDockPane, SubagentsList (the presentational list it renders)
-
 import type { ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -181,7 +170,6 @@ function DoneSubagentRow({
 }) {
   const { t, formatLocale } = useTranslation();
 
-  // A finished run reads as done; only failures and stops name their outcome.
   const outcome =
     item.statusKind === "failed" || item.statusKind === "stopped" ? item.statusLabel : null;
   const finishedAgo = finishedAgoLabel(item, nowMs, t, formatLocale);
@@ -295,7 +283,6 @@ export function SubagentsDockPane({
   onOpenThread,
 }: {
   hostThreadId: ThreadId;
-  /** The split view this dock sits in, so subagents open beside the host pane. */
   splitViewId?: string | null;
   onOpenThread?: (threadId: ThreadId) => void;
 }) {

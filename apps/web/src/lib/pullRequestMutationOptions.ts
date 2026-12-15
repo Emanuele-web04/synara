@@ -422,8 +422,6 @@ export function pullRequestEditTitleMutationOptions(queryClient: QueryClient) {
 export function pullRequestsForceRefreshMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationKey: pullRequestMutationKeys.forceRefresh,
-    // State-changing actions and snapshots are serialized; pins remain concurrent and are
-    // merged field-by-field through the retained identity protection below.
     scope: { id: PULL_REQUEST_ACTION_REFRESH_SCOPE_ID },
     networkMode: "always",
     mutationFn: (input: { state: GitHubInboxState; sort?: GitHubInboxSort }) =>
@@ -469,7 +467,6 @@ export function pullRequestsForceRefreshMutationOptions(queryClient: QueryClient
   });
 }
 
-/** Auto-fix CI switch; shared by the PR menu checkbox and the composer hint. */
 export function pullRequestSetAutoFixMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: (input: PullRequestAutoFixSetInput) =>

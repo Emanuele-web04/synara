@@ -1,10 +1,7 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: openThreadTabsStore.ts
-// Purpose: Persist which threads are open as tabs, in tab order. The single source of
-//          truth for "open threads": the chat header strip and the editor rail both read
-//          it; the active tab is never stored (it is always the thread on screen).
-// Layer: UI state store
-// Exports: useOpenThreadTabsStore
+// Persist which threads are open as tabs, in tab order. The single source of
+// truth for "open threads": the chat header strip and the editor rail both read
+// it; the active tab is never stored (it is always the thread on screen).
 
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";

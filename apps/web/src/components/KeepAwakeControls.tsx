@@ -22,9 +22,7 @@ export function KeepAwakeSettingsSection({
   mode: KeepAwakeMode;
   defaultMode: KeepAwakeMode;
   onSelectMode: (mode: KeepAwakeMode) => void;
-  /** Section heading key (Settings › General › Power). */
   title: string;
-  /** Further power rows in the same card (the desktop's remote-access keep-awake). */
   extraRows?: ReactNode;
 }) {
   const { t } = useTranslation();

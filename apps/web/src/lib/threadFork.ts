@@ -1,8 +1,3 @@
-// FILE: threadFork.ts
-// Purpose: Dispatches the fork command shared by `/fork`, message-footer forks, and thread menus.
-// Layer: Web domain helper
-// Exports: canForkThread, dispatchThreadFork, FORK_THREAD_TARGET_LABELS
-
 import type {
   MessageId,
   ModelSelection,
@@ -21,7 +16,6 @@ import {
 } from "./threadHandoff";
 import { newCommandId, newThreadId } from "./utils";
 
-/** Menu wording for the two fork targets, shared by every fork menu. */
 export const FORK_THREAD_TARGET_LABELS: Record<ForkThreadTarget, string> = {
   local: "Fork Into Local",
   worktree: "Fork Into New Worktree",
@@ -45,10 +39,6 @@ export function canForkThread(input: {
   );
 }
 
-/**
- * Creates the forked thread on the server and returns its id. Callers own the
- * shell-snapshot sync, navigation, and error surfacing for their surface.
- */
 export async function dispatchThreadFork(input: {
   api: NativeApi;
   sourceThread: Thread;
@@ -58,7 +48,6 @@ export async function dispatchThreadFork(input: {
   modelSelection: ModelSelection;
   runtimeMode: RuntimeMode;
   interactionMode: ProviderInteractionMode;
-  /** Fork from a specific turn: imports the transcript up to (and including) this message. */
   throughMessageId?: MessageId | null;
 }): Promise<ThreadId> {
   const { sourceThread } = input;

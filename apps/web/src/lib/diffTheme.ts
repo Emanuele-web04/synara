@@ -1,7 +1,3 @@
-// FILE: diffTheme.ts
-// Purpose: Pure diff theme, hashing, path, and unified-diff stat helpers with zero heavy runtime imports.
-// Layer: Web diff utilities
-
 export const DIFF_THEME_NAMES = {
   // Keep diff syntax highlighting on the bundled GitHub themes for better parity with git tooling.
   light: "github-light",
@@ -176,7 +172,6 @@ export function fileDiffStatsByPath(patch: string | undefined): Map<string, File
     newRemaining = 0;
   };
 
-  // Returns true when the line belonged to the hunk body the header announced.
   const consumeCountedHunkLine = (line: string): boolean => {
     const marker = line.length === 0 ? SPACE : line.charCodeAt(0);
     if (marker === PLUS && newRemaining > 0) {

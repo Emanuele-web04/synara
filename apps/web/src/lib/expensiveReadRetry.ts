@@ -1,13 +1,3 @@
-// FILE: expensiveReadRetry.ts
-// Purpose: Shared retry policy for WebSocket RPC capacity backpressure.
-// Layer: Web data-fetching helpers
-// The transport queues unary calls against the server's per-class budgets
-// (rpcRequestQueue.ts) and reports a retryable capacity error when no slot frees
-// in time. The server still rejects saturated calls before the handler runs
-// (retryable: true, retryAfterMs: 250), for example right after a cancelled
-// request; the transport retries those in place. Callers must honor that
-// contract instead of treating capacity as a hard failure.
-
 import {
   WS_REQUEST_CAPACITY_EXCEEDED_CODES,
   WS_REQUEST_CAPACITY_RETRY_AFTER_MS,

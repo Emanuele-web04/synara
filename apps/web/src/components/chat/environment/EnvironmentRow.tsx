@@ -1,10 +1,3 @@
-// FILE: EnvironmentRow.tsx
-// Purpose: Shared full-width menu-style row for the Environment panel — one leading
-//          glyph, a truncating label, and an optional right-aligned trailing slot
-//          (diff stats, a picker caret, or a value). Every panel entry and every
-//          relocated picker trigger reuses this skin so the rows line up on one grid.
-// Layer: Environment panel UI primitive
-
 import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
@@ -34,16 +27,13 @@ export const ENVIRONMENT_ROW_CLASS_NAME = cn(
   "disabled:pointer-events-none disabled:opacity-50",
 );
 
-/** Leading glyph treatment shared by every row (matches label color, fixed 16px). */
 export const ENVIRONMENT_ROW_ICON_CLASS_NAME =
   "size-4 shrink-0 text-[var(--color-text-foreground)]";
 
-/** Right-aligned caret for rows that open a picker or menu. */
 export function EnvironmentRowChevron({ className }: { className?: string }) {
   return <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0 opacity-60", className)} />;
 }
 
-/** Top-of-card title (e.g. "Environment"). */
 export function EnvironmentPanelTitle({ children }: { children: ReactNode }) {
   return <p className={ENVIRONMENT_PANEL_TITLE_CLASS_NAME}>{children}</p>;
 }
@@ -57,12 +47,10 @@ export function EnvironmentSectionDivider() {
   return <div className="my-1 border-t border-[color:var(--color-border-light)]" />;
 }
 
-/** Small muted label that introduces a group of rows (e.g. "Editor", "Recap"). */
 export function EnvironmentSectionLabel({ children }: { children: ReactNode }) {
   return <p className={ENVIRONMENT_PANEL_SECTION_LABEL_CLASS_NAME}>{children}</p>;
 }
 
-/** Section label plus one or more rows beneath it — shared by Editor, Usage, Repository, etc. */
 export function EnvironmentLabeledSection({
   label,
   children,
@@ -138,7 +126,6 @@ export function EnvironmentRowBody({
   icon: ReactNode;
   label: ReactNode;
   trailing?: ReactNode;
-  /** Skip the 16px icon gutter — for cramped dock/diff header pickers. */
   compact?: boolean;
 }) {
   const compact = compactProp ?? false;
@@ -161,7 +148,6 @@ type EnvironmentRowProps = Omit<ComponentPropsWithoutRef<"button">, "children"> 
   icon: ReactNode;
   label: ReactNode;
   trailing?: ReactNode;
-  /** Let a wider leading glyph (e.g. an avatar) size its own gutter. */
   compact?: boolean;
 };
 

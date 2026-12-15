@@ -1,8 +1,3 @@
-// FILE: persistedRecord.ts
-// Purpose: Shared helpers for validating untrusted persisted (localStorage) state.
-// Layer: Web UI state utilities
-// Exports: plain-object guard and a string-keyed record sanitizer used by stores.
-
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

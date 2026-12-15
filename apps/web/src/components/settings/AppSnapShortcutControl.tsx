@@ -1,6 +1,3 @@
-// FILE: AppSnapShortcutControl.tsx
-// Purpose: Record, validate, and save AppSnap's global two-key shortcut.
-
 import {
   type DesktopAppSnapKeyChord,
   type DesktopAppSnapShortcut,
@@ -35,7 +32,6 @@ type ShortcutCheckState =
 
 interface CaptureState {
   capturing: boolean;
-  /** Physical modifier codes currently held, in press order. */
   heldModifierCodes: readonly string[];
   /** Guidance after an invalid press; capture stays active so the user can retry. */
   hint: string | null;

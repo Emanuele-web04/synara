@@ -1,9 +1,3 @@
-// FILE: ComposerModelMenuTrigger.tsx
-// Purpose: The composer footer's "provider icon · model · effort" menu trigger, shared by
-//   every picker that opens from it so label degradation and the shortcut tooltip stay identical.
-// Layer: Chat composer presentation
-// Depends on: menu/tooltip primitives, provider icons, and composer picker text tokens.
-
 import type { ProviderKind } from "@synara/contracts";
 import { useState } from "react";
 
@@ -47,9 +41,7 @@ export function ComposerModelMenuTrigger(props: {
   showsUltrafastBadge?: boolean | undefined;
   /** Fast mode was requested but is not serving; the badge turns into a muted outline. */
   fastModeNotice?: FastModeNotice | null | undefined;
-  /** Narrow footer: the account name collapses to its colored dot. */
   collapseAccountName?: boolean | undefined;
-  /** Narrow footer: the context-window label ("1M") hides. */
   hideContextWindowLabel?: boolean | undefined;
   disabled?: boolean | undefined;
   isMenuOpen: boolean;
@@ -121,7 +113,6 @@ export function ComposerModelMenuTrigger(props: {
           <ProviderIcon
             aria-hidden="true"
             className={cn(
-              // opacity-100 opts out of the Button base's [&_svg]:opacity-80 dimming.
               "size-3.5 shrink-0 opacity-100",
               getProviderIconClassName(props.provider, "text-[var(--color-text-foreground)]"),
             )}

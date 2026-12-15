@@ -1,9 +1,3 @@
-// FILE: draftFallbackModelSelection.ts
-// Purpose: The model selection a new chat or project starts on before anything else
-//          picks one: the project default, else the new-chat default agent and account.
-// Layer: Web model-selection helper
-// Exports: resolveDraftFallbackModelSelection
-
 import { DEFAULT_MODEL_BY_PROVIDER, type ModelSelection } from "@synara/contracts";
 import { getDefaultModel } from "@synara/shared/model";
 

@@ -1,9 +1,3 @@
-// FILE: agentCursorDesktopSync.ts
-// Purpose: Mirror the agent cursor colors to the desktop main process, which
-//          persists them and pushes them to the running Cua driver. A plain
-//          browser has no bridge, so every path here is a no-op there.
-// Layer: Settings UI wiring
-
 import type { DesktopAgentCursorStyle } from "@synara/contracts";
 import { useEffect } from "react";
 

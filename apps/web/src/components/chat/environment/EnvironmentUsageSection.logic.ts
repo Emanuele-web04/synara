@@ -1,6 +1,3 @@
-// FILE: EnvironmentUsageSection.logic.ts
-// Purpose: Pure compact-summary decisions for provider rows in the Environment panel.
-
 import { t } from "~/i18n";
 import { rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
 import type { ServerProviderUsageSnapshot } from "@synara/contracts";

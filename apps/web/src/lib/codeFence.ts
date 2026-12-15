@@ -1,16 +1,7 @@
-// FILE: codeFence.ts
-// Purpose: Parse markdown code-fence info strings into a highlighter language plus
-//          optional file-reference metadata (Cursor-style `startLine:endLine:path`).
-// Layer: web chat markdown helper
-// Exports: parseCodeFenceInfo, type CodeFenceInfo
-// Depends on: @pierre/diffs filename→language map (shared with the diff renderer)
-//             and the shared path basename helper (file-icons).
-
 import { basenameOfPath } from "../file-icons";
 import { resolveLanguageFromFileName } from "./fileLanguageMap";
 
 export interface CodeFenceInfo {
-  /** Highlighter language id (a valid Shiki language/alias, falling back to "text"). */
   readonly language: string;
   /** True when the fence info encodes a file reference rather than a bare language. */
   readonly isFileReference: boolean;
@@ -81,7 +72,6 @@ export function parseCodeFenceInfo(rawInfo: string): CodeFenceInfo {
     }
   }
 
-  // A bare path (contains a separator) is treated as an un-ranged file reference.
   if (info.includes("/") || info.includes("\\")) {
     return fileReferenceInfo(info, null);
   }

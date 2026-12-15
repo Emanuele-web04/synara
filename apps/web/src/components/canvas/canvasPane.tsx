@@ -37,7 +37,6 @@ import {
 } from "./canvasWorkCache";
 import { useCanvasLibrary } from "./useCanvasLibrary";
 
-/** Opens a work in a chat's right dock, next to that chat. */
 export function openCanvasPane(threadId: ThreadId, workId: string, pageId?: string | null) {
   useRightDockStore
     .getState()
@@ -123,7 +122,6 @@ export function canvasDockPaneIcons(
   };
 }
 
-/** Seeds a chat's composer with a canvas request and focuses it; the user sends it. */
 export function askInChat(threadId: ThreadId, prompt: string) {
   const store = useComposerDraftStore.getState();
   const current = store.draftsByThreadId?.[threadId]?.prompt?.trim();
@@ -150,7 +148,6 @@ export function showCanvasArchiveUndo(
     onUndo: async () => {
       try {
         await ensureNativeApi().canvas.update({ id: input.id, archived: false });
-        // The library lists and this work; other cached works are unchanged.
         await client.invalidateQueries({
           queryKey: canvasQueryKey,
           predicate: (query) => query.queryKey[1] !== "work" || query.queryKey[2] === input.id,
@@ -206,7 +203,6 @@ export function CanvasHeaderStatus({
   workId: string;
   readOnly: boolean;
   connection: ReturnType<typeof useCanvasLibrary>;
-  /** An archived work's Restore, beside "Archived" (the same restore as the work's menu). */
   onRestore?: (() => Promise<void>) | undefined;
 }) {
   const { t } = useTranslation();
@@ -341,7 +337,6 @@ export function CanvasWorkTitle({
   workId: string;
   title: string;
   editable: boolean;
-  /** The full layout's page heading (`h1`); the side pane's title is a plain span. */
   heading?: boolean;
   className?: string;
   reload: () => Promise<unknown>;
@@ -362,7 +357,6 @@ export function CanvasWorkTitle({
     <>
       <Tooltip
         open={tooltipOpen}
-        // Only a title cut short has anything more to show.
         onOpenChange={(open) => {
           const node = element.current;
           setTooltipOpen(open && node !== null && node.scrollWidth > node.clientWidth);
@@ -392,7 +386,6 @@ export function CanvasWorkTitle({
               title: t("workspace:canvasOperationFailed"),
               description: cause instanceof Error ? cause.message : undefined,
             });
-            // The dialog stays open with the typed name.
             throw cause;
           }
         }}

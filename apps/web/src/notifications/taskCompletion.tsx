@@ -1,8 +1,4 @@
 import { canvasDockHostId } from "~/rightDockStore.logic";
-// FILE: taskCompletion.tsx
-// Purpose: Bridges thread completion and attention-needed events to in-app toasts and OS notifications.
-// Layer: Notification runtime
-// Exports: TaskCompletionNotifications and browser permission helpers
 
 import { ThreadId, type Mate } from "@synara/contracts";
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
@@ -107,7 +103,6 @@ interface ThreadNotificationCopy {
 /** Who a system notification comes from when it is not the app: a mate, shown by its mascot. */
 type NotificationSender = Pick<Mate, "mascot">;
 
-/** Mates (Beta): the line a mate that starts waiting on the user notifies with. */
 function mateWaitText(reason: MateWaitReason): string {
   switch (reason.kind) {
     case "start":
@@ -285,8 +280,6 @@ export function TaskCompletionNotifications() {
   const router = useRouter();
   const previousThreadsRef = useRef<readonly Thread[]>([]);
   const previousTerminalStateRef = useRef(terminalStateByThreadId);
-  // Lazy state init: evaluated once, keeping the impure Date.now() call out
-  // of re-renders (useRef(Date.now()) re-evaluates its argument every render).
   const [runtimeStartedAtMs] = useState(() => Date.now());
   const readyRef = useRef(false);
   const notifiedCompletionKeysRef = useRef(new Set<string>());
@@ -389,7 +382,6 @@ export function TaskCompletionNotifications() {
           useStore.getState().threadShellById?.[mate.threadId],
         );
         const copy = { title: mate.name, body: mateWaitText(reason) };
-        // A task's request opens next to the mate's chat, in the task pane.
         const threadId =
           reason.kind === "task" && reason.threadId ? reason.threadId : mate.threadId;
         if (settings.enableTaskCompletionToasts && !isMateOnScreen(mate, pageThreadIds)) {
@@ -508,7 +500,6 @@ export function TaskCompletionNotifications() {
       enabled: settings.enableSystemTaskCompletionNotifications,
       isWindowForeground: isWindowForeground(),
     });
-    // The Mates page's chat and task count as on screen like a chat route's thread.
     const shouldToast = (threadId: Thread["id"]) =>
       shouldShowThreadNotificationToast({ threadId, visibleThreadIds });
 
@@ -539,13 +530,11 @@ export function TaskCompletionNotifications() {
         deliver(buildTaskCompletionCopy(completion));
         continue;
       }
-      // Mates (Beta): a mate's chat notifies as the mate, with the opening line of its reply.
       if (completion.assistantSummary !== null) {
         deliver(buildMateCompletionCopy(mate, completion));
         continue;
       }
       void awaitMateReply(completion.threadId, completion.turnId).then((reply) => {
-        // A later turn started meanwhile (a queued follow-up, say): it notifies when it settles.
         if (reply.kind === "superseded") return;
         // The mate may have handed work out or started a task since: that work's report notifies.
         const current = mateCompletionNotice(
@@ -564,7 +553,6 @@ export function TaskCompletionNotifications() {
     }
 
     for (const candidate of inputNeededCandidates) {
-      // A mate's request (its chat's or one of its tasks') notifies through its waiting status.
       if (MATES_ON && matesPageForThread(useMatesStore.getState().data, candidate.threadId)) {
         continue;
       }

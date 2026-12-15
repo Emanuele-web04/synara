@@ -1,11 +1,3 @@
-// FILE: PullRequestSummaryTab.tsx
-// Purpose: The Summary body of a GitHub item's detail, in the chat dock and on the code review
-//          page alike: the description as markdown, then the comments with their composer. The
-//          header and info card come from GitHubItemHeader and GitHubItemInfo; the detail query,
-//          actions, and tab switching stay in the detail panels.
-// Layer: Pull request presentation
-// Exports: PullRequestPageSummary, GitHubItemPageSummary, GitHubItemComments
-
 import type { PullRequestComment, PullRequestDetail } from "@synara/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -38,7 +30,6 @@ export function GitHubItemPageSummary({
   body: string;
   workspaceRoot: string;
   commentCount: number;
-  /** The comments section's content, usually a GitHubItemComments. */
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -124,7 +115,6 @@ function PullRequestComments({ detail }: { detail: PullRequestDetail }) {
   );
 }
 
-/** The pull request's Summary body on the code review page. */
 export function PullRequestPageSummary({ detail }: { detail: PullRequestDetail }) {
   return (
     <GitHubItemPageSummary

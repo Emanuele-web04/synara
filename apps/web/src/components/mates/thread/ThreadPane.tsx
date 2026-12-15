@@ -1,25 +1,3 @@
-// FILE: ThreadPane.tsx
-// Purpose: A mate's thread on the Mates page (HoloBot's thread/TopBar.tsx and ThreadPane.tsx):
-//          the rows scroll under a floating top strip (on the left, in a narrow window, "‹" back
-//          to the mate list, then the name pill with the mate's
-//          face and name, which opens and closes the mate's info panel docked on the right,
-//          MateInfoPanel; on the right only the chat's model
-//          and access controls, which ChatView draws there instead of under the composer; the
-//          mate's default engine, projects and start mode live in its sheet) and Synara's own
-//          composer floats over their end: the pane is Synara's ChatView for the mate's thread, with
-//          HoloBot's rows (MessageList) in its transcript's place and the mate's approval tray
-//          (ApprovalTray) over the composer for its waiting task threads. The strip publishes its
-//          height (--thread-top) and the composer's comes from ChatView, so the list keeps its
-//          first and last rows clear of them and fades only where it runs under them; the
-//          thread's error banner (Synara's own, drawn by the rows) sits under the strip.
-//          Diffs and browser links open in the thread's own view, thread links in the SynMate
-//          page. While open it keeps the mate's read mark current (useMarkMateReadWhileOpen),
-//          having kept the mark it opened with for the rows' "New" divider. Until the mate's
-//          thread reaches the app's threads (a new mate, SynMate on first launch) the chat shows
-//          the loading state under the strip.
-// Layer: SynMate thread UI
-// Exports: ThreadPane, ThreadStrip, useBarHeights (the Inbox chat shares it)
-
 import type { Mate, ThreadId } from "@synara/contracts";
 import {
   useCallback,
@@ -66,7 +44,6 @@ import type { TranscriptEdges } from "./Transcript";
 import { useMateAnswering } from "./useMateThread";
 import "./thread.css";
 
-/** The top strip's height, published on the pane: the list keeps its first row clear of it. */
 export function useBarHeights(
   pane: RefObject<HTMLElement | null>,
   top: RefObject<HTMLElement | null>,
@@ -113,7 +90,6 @@ export function ThreadStrip({
   );
 }
 
-/** In a narrow window, where the mate list is hidden: "‹" opens it again (HoloBot's back). */
 function BackToMates() {
   const { t } = useTranslation();
   const sidebar = useOptionalSidebar();
@@ -143,7 +119,6 @@ function TopBar({
   readonly answering: boolean;
   readonly infoOpen: boolean;
   readonly onToggleInfo: () => void;
-  /** Where ChatView draws the chat's controls. */
   readonly controlsRef: (element: HTMLDivElement | null) => void;
 }) {
   const { t } = useTranslation();
@@ -218,7 +193,6 @@ export function ThreadPane({
         : null,
     [reply, accent, mate.threadId],
   );
-  // ChatView draws the composer (Synara's own) and hands its transcript's place to the rows.
   const renderTranscript = useCallback(
     (slot: ChatTranscriptSlotInput) => (
       <MessageList
@@ -231,7 +205,6 @@ export function ThreadPane({
     ),
     [bannerTarget, mate, readAtOnOpen],
   );
-  // The mate's task threads waiting on an approval: its tray over the composer.
   const renderHubApprovals = useCallback(
     (hub: HubPendingApprovalsProps) => <ApprovalTray mate={mate} {...hub} />,
     [mate],
@@ -245,7 +218,6 @@ export function ThreadPane({
         data-under-top={edges.top || undefined}
         data-under-bottom={edges.bottom || undefined}
       >
-        {/* A stop's result shows at its top-right corner (matesActions' cornerNotice). */}
         <div className="thread-pane__top" ref={top} data-mates-toast-anchor="">
           <TopBar
             mate={mate}

@@ -6,7 +6,6 @@ export interface FastModeNotice {
   readonly kind: "blocked" | "cooldown";
   /** Short value shown where the selection would read "Fast". */
   readonly label: string;
-  /** Full sentence for tooltips and menu notes. */
   readonly detail: string;
 }
 

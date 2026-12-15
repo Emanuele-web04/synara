@@ -1,6 +1,3 @@
-// FILE: useRouteSpaceSync.ts
-// Purpose: Synchronize the selected Space only when route identity actually changes.
-
 import type { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
 import { useEffect } from "react";
 

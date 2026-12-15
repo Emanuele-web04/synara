@@ -1,8 +1,3 @@
-// FILE: desktopWindowTranslucency.ts
-// Purpose: Reads how the desktop window backs the translucent shell, as announced by preload.
-// Layer: Web desktop-capability helper
-// Exports: readDesktopWindowTranslucency
-
 import type { DesktopWindowTranslucency } from "@synara/contracts";
 import { readWorkspaceFrame } from "./hosts/workspaceFrame";
 import { isMacNavigatorPlatform } from "./utils";

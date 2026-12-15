@@ -1,13 +1,3 @@
-// FILE: MateFields.tsx
-// Purpose: A mate's working defaults as one control each, shared by New mate (its "Where does it
-//          start?" step) and the mate sheet (Edit, the coding team): where it works (every
-//          project, or the ones checked), its engine (the task engine also offers "Tasks use
-//          the chat engine"), what it does with new work (each choice says what it means), and
-//          the folders it keeps to (a labelled field with its hint). The menus are rows: the
-//          setting's name, its value, a chevron; a hairline between rows.
-// Layer: SynMate editor UI
-// Exports: MateFieldRows, ProjectsField, EngineField, AutonomyField, FoldersField
-
 import type { MateAutonomy, ModelSelection, ProjectId } from "@synara/contracts";
 import type { ReactNode } from "react";
 
@@ -24,12 +14,10 @@ import { chooseAllProjects, projectsSummary, toggleMateProject } from "./newMate
 import type { useMateProjects } from "./useMateProjects";
 import "./mates.css";
 
-/** The rows of a mate's defaults, a hairline between them. */
 export function MateFieldRows({ children }: { readonly children: ReactNode }) {
   return <div className="mate-rows">{children}</div>;
 }
 
-/** One setting as a row that opens its menu. */
 function MenuRow({
   label,
   value,
@@ -177,7 +165,6 @@ export function EngineField({
   );
 }
 
-/** What it does when work is handed to it: start on its own, or ask first. */
 export function AutonomyField({
   value,
   onChange,
@@ -227,7 +214,6 @@ export function AutonomyField({
   );
 }
 
-/** The folders it keeps to inside its projects: comma-separated globs, optional. */
 export function FoldersField({
   value,
   onChange,

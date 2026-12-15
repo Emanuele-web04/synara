@@ -8,7 +8,6 @@ export interface StateStorage<R = unknown> {
 }
 
 export interface DeferredPersistStorage<S> extends PersistStorage<S> {
-  /** Serialize the latest captured state and write it through synchronously. */
   flush: () => void;
 }
 

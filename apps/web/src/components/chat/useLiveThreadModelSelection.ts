@@ -1,10 +1,3 @@
-// FILE: useLiveThreadModelSelection.ts
-// Purpose: Connects a chat composer to the shared thread model-selection sync, so
-//          its model, effort and speed and the phone's stay in step live. A mate's
-//          chat passes the mate's engine sync and its saved engine instead.
-// Layer: Chat composer hook
-// Exports: useLiveThreadModelSelection
-
 import type { ModelSelection, ThreadId } from "@synara/contracts";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 

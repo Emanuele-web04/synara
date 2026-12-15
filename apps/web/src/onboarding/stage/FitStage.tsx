@@ -1,8 +1,6 @@
-// FILE: FitStage.tsx
-// Purpose: Lays an onboarding illustration out on a fixed design canvas and scales it down
-//          (never up) to fit the stage, so the composition keeps its proportions on any
-//          window size instead of reflowing.
-// Layer: Web UI layout primitive
+// Lays an onboarding illustration out on a fixed design canvas and scales it down
+// (never up) to fit the stage, so the composition keeps its proportions on any
+// window size instead of reflowing.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 

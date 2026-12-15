@@ -1,9 +1,3 @@
-// FILE: mateEditorStore.ts
-// Purpose: Opens and closes the mate editor from anywhere in the window (the Mates page, the
-//          panel, cards). `MateEditorHost` renders whatever this store points at.
-// Layer: UI state store
-// Exports: useMateEditor, MateEditorTarget
-
 import { ProjectId } from "@synara/contracts";
 import { create } from "zustand";
 
@@ -24,7 +18,6 @@ interface MateEditorState {
   readonly open: boolean;
   /** Kept after `close()` so the sheet keeps its content while it animates out. */
   readonly target: MateEditorTarget | null;
-  /** Bumped on every open: a fresh form per open. */
   readonly session: number;
   /** A save or remove is in flight: Escape and the backdrop do not close the sheet. */
   readonly busy: boolean;

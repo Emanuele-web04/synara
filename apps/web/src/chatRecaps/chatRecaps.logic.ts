@@ -1,12 +1,3 @@
-// FILE: chatRecaps.logic.ts
-// Purpose: Pure rules for Inbox chat recaps (Beta): folding the `inbox.recaps.*` stream into the
-//          client's data, and laying the recaps of this computer and connected ones out as the
-//          Inbox chat's messages (oldest first, a day line where the day changes).
-// Layer: Web logic (no React, no stores)
-// Exports: ChatRecapsData, EMPTY_CHAT_RECAPS, applyChatRecapEvent, mergeChatRecapsPage,
-//          orderedChatRecaps, threadHasUnreadRecap, InboxChatRow, InboxChatSource,
-//          buildInboxChatRows
-
 import type {
   ChatRecap,
   ChatRecapStreamEvent,
@@ -56,7 +47,6 @@ export function applyChatRecapEvent(
         unreadCount: event.unreadCount,
       };
     case "recaps-read": {
-      // Reading a chat reads every message about it.
       const threads = new Set<string>(event.threadIds);
       const byId = { ...data.byId };
       for (const [id, recap] of Object.entries(byId)) {
@@ -89,7 +79,6 @@ export function mergeChatRecapsPage(
 const oldestFirst = (left: ChatRecap, right: ChatRecap) =>
   left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
 
-/** Oldest first, as a chat reads. */
 export function orderedChatRecaps(data: ChatRecapsData): ChatRecap[] {
   return Object.values(data.byId).toSorted(oldestFirst);
 }
@@ -101,13 +90,11 @@ export function threadHasUnreadRecap(data: ChatRecapsData, threadId: ThreadId): 
   );
 }
 
-/** The recaps one computer holds; `hostKey` is null on this computer. */
 export interface InboxChatSource {
   readonly hostKey: string | null;
   readonly recaps: readonly ChatRecap[];
 }
 
-/** A row of the Inbox chat: a day line, or a message about one chat on one computer. */
 export type InboxChatRow =
   | { readonly kind: "day"; readonly key: string; readonly at: string }
   | {
@@ -117,7 +104,6 @@ export type InboxChatRow =
       readonly recap: ChatRecap;
     };
 
-/** The local calendar day a time falls in, for the day lines. */
 const dayOf = (at: string): string => {
   const date = new Date(at);
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;

@@ -1,11 +1,8 @@
-// FILE: ComposerUsageLimitCapsules.tsx
-// Purpose: Provider usage limits above the composer. A reached limit opens a card on its
+// Provider usage limits above the composer. A reached limit opens a card on its
 // own (like Claude Code's limit prompt and the cache-review card): reset time, usage
 // windows, auto-resume switches, and Change model. Collapsing it leaves a capsule that
 // reopens it; resuming and approaching-limit states stay compact capsules.
 // The clock only re-renders labels; it never dispatches work.
-// Layer: Chat composer UI
-// Exports: ComposerUsageLimitCapsules, ComposerUsageLimitCard, usageLimitCardKey
 
 import {
   PROVIDER_DISPLAY_NAMES,
@@ -56,7 +53,6 @@ const WARNING_ICON_CLASS_NAME = "size-3.5 shrink-0 text-warning";
  *  still "00:29"); a weekly reset carries its weekday. */
 const RESET_TIME_ONLY_WITHIN_MS = 12 * 3_600_000;
 
-/** Clock time in the user's timestamp format (the transcript's own helper). */
 function formatResetTime(
   resetMs: number,
   nowMs: number,
@@ -142,10 +138,8 @@ interface ComposerUsageLimitCapsulesProps extends UsageLimitInputs {
   onCancelRecovery: () => void;
 }
 
-/** Capsule-row presence: the approaching tip, live resume progress, or the collapsed card. */
 const wholePercentFormatters = new Map<string, Intl.NumberFormat>();
 
-/** Formats a 0–1 ratio as a whole percent; formatters are cached per locale. */
 function formatWholePercent(locale: string, value: number): string {
   let formatter = wholePercentFormatters.get(locale);
   if (!formatter) {
@@ -483,7 +477,6 @@ function UsageLimitSwitchRow({
   );
 }
 
-/** Live usage windows for the limited account, from the same snapshot as Environment → Usage. */
 function UsageLimitWindows({
   provider,
   instanceId,

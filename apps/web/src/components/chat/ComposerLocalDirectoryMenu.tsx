@@ -1,8 +1,3 @@
-// FILE: ComposerLocalDirectoryMenu.tsx
-// Purpose: Render the inline composer popup used for browsing local files and folders after `@local`.
-// Layer: Chat composer UI
-// Depends on: the same Command primitives used by ComposerCommandMenu so both pickers share chrome.
-
 import type { ProjectFileSystemEntry, ProjectLocalSearchEntry } from "@synara/contracts";
 import type { Ref } from "react";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -49,7 +44,6 @@ function directoryMenuRowClassName(isHighlighted: boolean): string {
   );
 }
 
-/** Compact icon/text affordance in the menu header (go up, use this folder). */
 const DIRECTORY_MENU_HEADER_ACTION_CLASS_NAME = cn(
   "shrink-0 rounded-md text-[var(--color-text-foreground-tertiary)]",
   ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME,
@@ -227,8 +221,6 @@ export function ComposerLocalDirectoryMenu(props: {
 
   const normalizedFilter = filter.trim();
   const lowerFilter = normalizedFilter.toLowerCase();
-  // Dotfiles are hidden by default, but unhide them as soon as the user opts
-  // in by typing a leading `.` - devs want `.config`/`.ssh` to be reachable.
   const includeDotfiles = normalizedFilter.startsWith(".");
   const folders: ProjectFileSystemEntry[] = [];
   const files: ProjectFileSystemEntry[] = [];

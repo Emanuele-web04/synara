@@ -1,8 +1,3 @@
-// FILE: ChatPaneDropOverlay.tsx
-// Purpose: Renders the 4-quadrant drop-zone overlay used to split a chat surface by dragging a sidebar thread.
-// Layer: UI component (route surfaces wrap it around <ChatView /> or empty-state placeholders)
-// Exports: ChatPaneDropOverlay component, drag MIME constant, drop-zone helpers used by tests
-
 import { useEffect, useRef, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 import { type ThreadId } from "@synara/contracts";
 
@@ -82,7 +77,6 @@ export function getDropZoneFromPointer(
       : chooseAllowedZone("right", "left", isZoneAllowed);
   }
 
-  // VS Code-style regions: favor left/right on wide panes, top/bottom on tall panes.
   const preferHorizontal = rect.width >= rect.height;
   const chooseHorizontal = () =>
     relX < 0.5
@@ -122,7 +116,6 @@ function parseThreadDragPayload(event: ReactDragEvent): ThreadDragPayload | null
   return readThreadDragPayload(event.dataTransfer);
 }
 
-// Applies the same thread constraints for hover feedback and the final drop.
 export function isThreadDragPayloadAllowed(
   payload: ThreadDragPayload,
   rules: ThreadDropRules,

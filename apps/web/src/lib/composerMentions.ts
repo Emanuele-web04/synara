@@ -1,8 +1,3 @@
-// FILE: composerMentions.ts
-// Purpose: Share parsing/formatting helpers for `@...` composer mentions, including quoted paths.
-// Layer: Web composer helper
-// Exports: mention token formatters plus regex helpers used by composer parsing and prompt sync.
-
 import type { ProviderMentionReference, ProviderSkillReference } from "@synara/contracts";
 import { isMcpConnectorMentionPath } from "@synara/shared/mcpConnectors";
 import {

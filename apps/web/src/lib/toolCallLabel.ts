@@ -1,9 +1,3 @@
-// FILE: toolCallLabel.ts
-// Purpose: Normalizes generic tool-call titles and humanizes command executions for timeline rows.
-// Layer: UI utility
-// Exports: deriveReadableToolTitle, deriveReadableCommandDisplay, deriveFriendlyCommandTarget, command icon classifiers, deriveInlineCommandCall, deriveLiteralCommand, deriveCommandReadTargets, normalizeCompactToolLabel, isGenericToolTitle, extractWebFetchUrl
-// Depends on: @synara/contracts tool lifecycle item types
-
 import type { ToolLifecycleItemType } from "@synara/contracts";
 import { t } from "~/i18n";
 import { BROWSER_TOOL_TITLES } from "@synara/shared/browserAutomationPresentation";
@@ -77,7 +71,6 @@ export function extractWebFetchUrl(input: {
   return null;
 }
 
-// Turns internal MCP identifiers into readable inline labels for timeline rows.
 function humanizeMcpToolIdentifier(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed.startsWith("mcp__")) {
@@ -134,7 +127,6 @@ export function parseMcpToolPair(
   return { server: trimmed.slice(0, separator), tool: trimmed.slice(separator + 1) };
 }
 
-/** Humanized `server: tool` label for an MCP tool identifier, or null. */
 export function humanizeMcpToolPair(value: string): string | null {
   const pair = parseMcpToolPair(value);
   return pair ? humanizeMcpServerTool(pair.server, pair.tool) : null;
@@ -142,7 +134,6 @@ export function humanizeMcpToolPair(value: string): string | null {
 
 const CODE_MODE_TOOL_NAMES = new Set(["execute", "executecode", "codemode", "codemodeexecute"]);
 
-/** Whether a provider tool name is a Code Mode script wrapper such as `execute`. */
 export function isCodeModeToolName(value: string | null | undefined): boolean {
   return CODE_MODE_TOOL_NAMES.has(value?.toLowerCase().replace(/[^a-z]/g, "") ?? "");
 }
@@ -1329,9 +1320,6 @@ function resolveSynaraMcpToolPresentation(
         translate,
       );
     }
-    // Free-text summaries (e.g. reconciler activity lines) can begin with the
-    // word "Synara" and normalize into a fake tool identifier; only
-    // identifier-shaped candidates may take an invented fallback presentation.
     if (/\s/.test(candidate.trim())) {
       continue;
     }
@@ -1425,7 +1413,6 @@ export function deriveReadableToolTitle(
     : null;
   const commandLike = input.itemType === "command_execution" || input.requestKind === "command";
 
-  // Derive a verbal label from requestKind when the title is generic
   const requestKindLabel = humanizeRequestKind(input.requestKind, input.itemType, translate);
 
   if (normalizedTitle.length > 0 && !isGenericToolTitle(normalizedTitle)) {
@@ -1609,7 +1596,6 @@ function extractMcpServerToolDescriptor(value: unknown, depth: number): string |
   return pair ? humanizeMcpServerTool(pair.server, pair.tool) : null;
 }
 
-// Codex reports MCP calls as `{ server, tool }` somewhere inside the payload.
 function findMcpServerToolPair(
   value: unknown,
   depth: number,
@@ -1650,10 +1636,6 @@ function findMcpServerToolPair(
   return null;
 }
 
-/**
- * The MCP server behind a tool call: Claude names tools `mcp__<server>__<tool>`,
- * Codex reports a `{ server, tool }` pair in the payload. Null for other tools.
- */
 export function extractMcpServerName(
   toolName: string | null | undefined,
   payload: unknown,
@@ -1969,7 +1951,6 @@ const SHELL_WRAPPER_PREFIXES = [
   "sh -c ",
 ];
 
-// Pipes, chains, redirects, background jobs and substitutions outside quotes.
 function hasUnquotedShellOperator(value: string): boolean {
   let quote: '"' | "'" | null = null;
   for (let index = 0; index < value.length; index += 1) {

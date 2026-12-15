@@ -1,8 +1,3 @@
-// FILE: useCommittedPathname.ts
-// Purpose: Pathname of the route that is actually rendered, for shell code that also reads params.
-// Layer: Web routing hook
-// Exports: resolveCommittedPathname, useCommittedPathname
-
 import { useRouter, useRouterState } from "@tanstack/react-router";
 
 interface CommittedPathnameRouterState {

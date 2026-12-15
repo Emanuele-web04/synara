@@ -1,12 +1,9 @@
-// FILE: newDivider.ts
-// Purpose: Where the "New" divider goes in a mate's thread: before the first row the mate (or a
-//          mate handing it work) added after the user last read the chat (the mate's `readAt`,
-//          taken when the chat opens). Only when the mate replied since, as the unread mark
-//          counts; never for the user's own messages. A row without its own time (a task card,
-//          a card whose activity time is unknown) goes with the next row that has one; a SynMate card takes its activity's
-//          time.
-// Layer: SynMate thread UI (pure)
-// Exports: newDividerRowKey
+// Where the "New" divider goes in a mate's thread: before the first row the mate (or a
+// mate handing it work) added after the user last read the chat (the mate's `readAt`,
+// taken when the chat opens). Only when the mate replied since, as the unread mark
+// counts; never for the user's own messages. A row without its own time (a task card,
+// a card whose activity time is unknown) goes with the next row that has one; a SynMate card takes its activity's
+// time.
 
 import type { MateThreadRow } from "~/mates/mateThread.logic";
 

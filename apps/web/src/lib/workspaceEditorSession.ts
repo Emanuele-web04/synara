@@ -241,7 +241,6 @@ export function getWorkspaceEditorSession(client: QueryClient, cwd: string, rela
   return session;
 }
 
-/** Read-only snapshots include dirty documents whose editor surface has been unmounted. */
 export function getUnsavedWorkspaceEditorDocuments(client: QueryClient, cwd: string) {
   return [...(sessions.get(client)?.values() ?? [])]
     .filter((session) => session.cwd === cwd && (session.dirty || session.saving))

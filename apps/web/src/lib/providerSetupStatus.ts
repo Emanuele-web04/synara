@@ -30,7 +30,6 @@ export type ProviderAccountStatusTone = "ready" | "warning" | "error" | "idle";
 
 export interface ProviderAccountStatusSummary {
   readonly tone: ProviderAccountStatusTone;
-  /** Short state title shown on the account's row. */
   readonly headline: string;
   /** The server's diagnosis, when it adds something the headline does not say. */
   readonly detail: string | null;

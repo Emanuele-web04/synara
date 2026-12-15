@@ -1,9 +1,3 @@
-// FILE: useDesktopTopBarGutter.ts
-// Purpose: Decide when desktop top bars must clear the window controls: macOS traffic
-//          lights at the top-left, and the frameless caption buttons on either side.
-// Layer: Shared web shell chrome
-// Depends on: sidebar context, electron env detection.
-
 import {
   DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR,
   resolveMacDesktopTopBarTrafficLightGutterCssPx,
@@ -40,7 +34,6 @@ function withTopBarClass(gutterClassName: string | null): string {
     : RAIL_LAYOUT_TOP_BAR_CLASS;
 }
 
-/** Width of one renderer-drawn caption button (see `DesktopWindowControls`). */
 export const DESKTOP_CAPTION_BUTTON_WIDTH_PX = 46;
 
 /**

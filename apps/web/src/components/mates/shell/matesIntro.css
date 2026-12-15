@@ -1,11 +1,3 @@
-/* FILE: matesIntro.css
-   Purpose: The "Say hi to your mates" hero: SynMate in the middle of a soft band, six mates
-            ringed around it. They hop in a wave, clockwise, SynMate last: each crouches, jumps and
-            lands with a squash. The six keep their idle eyes, blinking and glancing about;
-            SynMate turns its eyes to ^ ^ at the top and settles into the happy bounce from
-            holobot.css. Transforms and opacity only; nothing moves under reduced
-            motion. */
-
 .mates-intro {
   position: absolute;
   inset: 0;
@@ -15,7 +7,6 @@
     var(--background) 100%
   );
 }
-/* Each mate is placed by its centre (left/top come from the component). */
 .mates-intro__mate {
   --mates-intro-lift: 16px;
   position: absolute;

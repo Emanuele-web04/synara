@@ -1,9 +1,3 @@
-// FILE: useSubagentRunControls.ts
-// Purpose: Per-run subagent controls (run in background, stop) shared by the composer
-//          strip and the right-dock Subagents pane, so both dispatch through one seam.
-// Layer: Chat hooks
-// Exports: useSubagentRunControls
-
 import type { ThreadId } from "@synara/contracts";
 import { useCallback } from "react";
 

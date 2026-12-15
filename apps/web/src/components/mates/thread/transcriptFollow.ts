@@ -1,17 +1,12 @@
-// FILE: transcriptFollow.ts
-// Purpose: The follow-tail rules of a mate thread's transcript (HoloBot's thread/Transcript.tsx),
-//          kept pure so they are tested without a browser. While the reader is at the end the
-//          list stays there as rows come and grow (a reply, the typing row, a card, the composer
-//          growing); an upward scroll leaves the tail and nothing but the reader (scrolling back
-//          to the end) or an explicit jump (Send, the round "latest" button) follows again. Rows
-//          growing, work, reconnects and pending approvals never re-arm a detached reader.
-// Layer: SynMate thread view logic (pure)
-// Exports: TAIL_SLACK, FAR, ScrollMetrics, FollowState, initialFollow, afterScroll,
-//          shouldPin, showsLatest
+// The follow-tail rules of a mate thread's transcript (HoloBot's thread/Transcript.tsx),
+// kept pure so they are tested without a browser. While the reader is at the end the
+// list stays there as rows come and grow (a reply, the typing row, a card, the composer
+// growing); an upward scroll leaves the tail and nothing but the reader (scrolling back
+// to the end) or an explicit jump (Send, the round "latest" button) follows again. Rows
+// growing, work, reconnects and pending approvals never re-arm a detached reader.
 
 import { getScrollContainerDistanceFromBottom as below } from "~/chat-scroll";
 
-/** Within this many pixels of the end counts as at the end. */
 export const TAIL_SLACK = 48;
 /** The jump to the latest shows once the list is this far above its end, and hides again
  * only near the end, so it never blinks while a reply comes in. */
@@ -24,15 +19,12 @@ export interface ScrollMetrics {
 }
 
 export interface FollowState {
-  /** The end stays in view as the content grows. */
   readonly following: boolean;
-  /** The scroll position at the last scroll event (an upward move leaves the tail). */
   readonly lastTop: number;
 }
 
 export const initialFollow: FollowState = { following: true, lastTop: 0 };
 
-/** A scroll event: an upward move off the end leaves the tail; reaching the end follows again. */
 export function afterScroll(state: FollowState, metrics: ScrollMetrics): FollowState {
   const rest = below(metrics);
   if (metrics.scrollTop < state.lastTop && rest > 1) {

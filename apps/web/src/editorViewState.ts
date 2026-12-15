@@ -1,8 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: editorViewState.ts
-// Purpose: Persists per-thread editor workspace view state (expanded explorer
-//          directories, center mode) so re-entering the editor view restores it.
-// Layer: Web UI state persistence
 
 const EDITOR_VIEW_STATE_STORAGE_KEY = "synara.editor.viewStateByThreadId";
 const MAX_PERSISTED_THREADS = 50;

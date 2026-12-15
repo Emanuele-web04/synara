@@ -1,8 +1,3 @@
-// FILE: projectCreation.ts
-// Purpose: Shared project-create flow for UI entrypoints that need duplicate recovery.
-// Layer: Web orchestration helper
-// Exports: createOrRecoverProjectFromPath
-
 import {
   type NativeApi,
   type OrchestrationShellSnapshot,
@@ -40,7 +35,6 @@ export async function createOrRecoverProjectFromPath(input: {
   api: NativeApi;
   workspaceRoot: string;
   name?: string;
-  /** Extra source folders of a multi-folder project; `workspaceRoot` is the primary one. */
   additionalFolders?: ReadonlyArray<string>;
   createIfMissing?: boolean;
   /** Overrides the active-space default; `null` files the project in Void. */

@@ -1,12 +1,3 @@
-// FILE: bubbleInk.ts
-// Purpose: The fill and text color of a user bubble in the mate's accent: white text, as in a
-//          messaging app, on the accent darkened just enough for white to read at 4.5:1 (a bright
-//          orange #ff6b0d becomes a deep orange near #c2410c; an accent that already reads keeps
-//          its color). Teal and yellow keep their own color and its older ink (white from 3:1,
-//          else near-black): the user kept them (darkened, the yellow read as a muddy gold).
-// Layer: SynMate thread UI (pure)
-// Exports: BUBBLE_TEXT_CONTRAST, contrastWithWhite, bubbleColors
-
 import { relativeLuminance } from "~/lib/relativeLuminance";
 
 import { MASCOT_TONES } from "../kit/mascotTones";
@@ -21,10 +12,8 @@ const KEPT_ACCENTS: ReadonlySet<string> = new Set(
   ),
 );
 
-/** WCAG AA for body text. */
 export const BUBBLE_TEXT_CONTRAST = 4.5;
 
-/** The contrast of white text on `hex` (`#rrggbb`), or null for anything else. */
 export function contrastWithWhite(hex: string): number | null {
   const luminance = relativeLuminance(hex);
   return luminance === null ? null : 1.05 / (luminance + 0.05);
@@ -33,7 +22,6 @@ export function contrastWithWhite(hex: string): number | null {
 const toHex = (channels: readonly number[]) =>
   `#${channels.map((value) => Math.round(value).toString(16).padStart(2, "0")).join("")}`;
 
-/** `hex` scaled toward black by `factor` (1: as it is), keeping its hue. */
 function darkened(hex: string, factor: number): string {
   const value = Number.parseInt(hex.replace(/^#/u, ""), 16);
   return toHex([(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff].map((c) => c * factor));

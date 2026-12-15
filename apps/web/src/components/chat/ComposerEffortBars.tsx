@@ -1,11 +1,3 @@
-// FILE: ComposerEffortBars.tsx
-// Purpose: Rising bars beside the composer model trigger that show the reasoning effort and
-//   change it: the mouse wheel steps it, a click sets a level, the arrow keys step it, and
-//   hovering a bar previews its level.
-// Layer: Chat composer presentation
-// Depends on: composer trait ladder/step planning, the trait commit hook, the shared effort
-//   wheel hook, and the shared tooltip.
-
 import type { ProviderInstanceId, ProviderKind, ThreadId } from "@synara/contracts";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useRef, useState } from "react";
 
@@ -46,7 +38,6 @@ type ComposerEffortBarsProps = {
 const MIN_BAR_HEIGHT_PERCENT = 40;
 const LEVEL_INDEX_ATTRIBUTE = "data-effort-level-index";
 
-// The picker resolves the ladder once for both the bars and the adjacent label width.
 export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   const { t } = useTranslation();
   const { provider, selection, prompt, ladder } = props;
@@ -183,7 +174,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
         ))}
       </TooltipTrigger>
       <TooltipPopup side="top" sideOffset={6} variant="picker">
-        {/* Highest effort on top, matching the wheel: scrolling up means more effort. */}
         <span data-slot="composer-effort-ladder" className="flex flex-col py-0.5">
           {levels
             .map((level, levelIndex) => ({ level, levelIndex }))
@@ -194,7 +184,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
                 <span
                   key={level.value}
                   data-active-level={isActive ? "" : undefined}
-                  // The hovered bar's row lights up like a hovered menu item.
                   data-highlighted={levelIndex === shownPreviewIndex ? "" : undefined}
                   className={cn(
                     "-mx-1 flex items-center gap-1.5 ps-1 pe-2 text-ui-sm leading-5",
@@ -217,7 +206,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   );
 }
 
-// Ladder index of the bar an event landed on, or null when it missed every bar.
 function resolveBarIndex(target: EventTarget | null): number | null {
   if (!(target instanceof Element)) return null;
   const bar = target.closest(`[${LEVEL_INDEX_ATTRIBUTE}]`);

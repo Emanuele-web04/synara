@@ -240,7 +240,6 @@ export function useProjectAgent(input: {
       return;
     }
     pending.inFlight = true;
-    // Each pass re-reads the project; a queued burst runs as one more listing.
     drainThreadIndexRefreshes(pending, async () => {
       const api = readNativeApi();
       const projectId = projectIdRef.current;

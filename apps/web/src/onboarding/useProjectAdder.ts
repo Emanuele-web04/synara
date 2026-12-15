@@ -1,9 +1,3 @@
-// FILE: useProjectAdder.ts
-// Purpose: First-project actions for the onboarding's last step: browse (desktop), drop a
-//          folder anywhere in the window, or submit a typed path. Every route goes through
-//          the shared create-or-recover flow.
-// Layer: Web UI hook
-
 import type { ProjectId } from "@synara/contracts";
 import { useEffect, useState } from "react";
 
@@ -55,7 +49,6 @@ export function useProjectAdder(props: {
         const result = await createOrRecoverProjectFromPath({
           api,
           workspaceRoot,
-          // Files the project in Void; the sidebar follows it once the tour closes.
           spaceId: null,
           newChatDefault: resolveNewChatDefault(settings),
           loadSnapshot: () => api.orchestration.getShellSnapshot().catch(() => null),

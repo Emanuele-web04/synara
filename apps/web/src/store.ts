@@ -1,6 +1,4 @@
-// FILE: store.ts
-// Purpose: Public Zustand facade for normalized orchestration state and local UI actions.
-// Exports: Stable store API plus pure transitions re-exported from focused modules.
+// Public Zustand facade for normalized orchestration state and local UI actions.
 
 import { Fragment, type ReactNode, createElement, useEffect } from "react";
 import {
@@ -286,8 +284,6 @@ export function setThreadWorkspace(
     };
   });
 }
-
-// ── Zustand store ────────────────────────────────────────────────────
 
 interface AppStore extends AppState {
   syncServerShellSnapshot: (snapshot: OrchestrationShellSnapshot) => void;

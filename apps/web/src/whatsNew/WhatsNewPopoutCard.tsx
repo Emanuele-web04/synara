@@ -1,10 +1,3 @@
-// FILE: whatsNew/WhatsNewPopoutCard.tsx
-// Purpose: Post-update "popout" card that lives in the bottom-left corner of
-// the app after an upgrade. Clicking the card body opens the release-notes
-// dialog; clicking the ✕ dismisses the update silently. Matches the
-// IndieDevs `UpdateCard` pattern but themed for our dark-first surface.
-// Layer: overlay — rendered once from the root route next to the dialog.
-
 import { useEffect, useState, type KeyboardEvent } from "react";
 
 import { XIcon } from "~/lib/icons";
@@ -21,8 +14,8 @@ import { useTranslation } from "~/i18n";
 // which a ResizeObserver catches — the fixed container only translates.
 const LEFT_SIDEBAR_GAP_SELECTOR =
   "[data-slot='sidebar'][data-side='left'] [data-slot='sidebar-gap']";
-const CARD_EDGE_INSET_PX = 12; // matches the card's `left-3`; mirrored on the right
-const CARD_MIN_WIDTH_PX = 176; // floor for readability (min sidebar is 13rem)
+const CARD_EDGE_INSET_PX = 12;
+const CARD_MIN_WIDTH_PX = 176;
 const CARD_MAX_WIDTH_PX = 288; // cap so a very wide sidebar doesn't grow a billboard
 const CARD_FALLBACK_WIDTH_PX = 256; // no expanded left sidebar to fit (mobile, collapsed)
 

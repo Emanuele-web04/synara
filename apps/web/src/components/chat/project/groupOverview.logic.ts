@@ -1,10 +1,3 @@
-// FILE: groupOverview.logic.ts
-// Purpose: Pure derivation of the Group panel Overview — which sidebar thread
-//          summaries belong to a group, how they partition into live-state sections,
-//          which pull requests and automations the group owns, and whether any member
-//          thread needs the user's attention (drives the header + sidebar dot).
-// Layer: Group overview logic
-
 import type { AutomationDefinition, ProjectId, ProjectTask, ThreadId } from "@synara/contracts";
 
 import type { AppState } from "../../../storeState";
@@ -121,7 +114,6 @@ export function buildGroupThreadRows(input: {
   readonly projectNameById: ReadonlyMap<ProjectId, string>;
   readonly groupProjectId: ProjectId;
   readonly groupProjectName: string;
-  /** Managed workers the recovery ladder flagged "Waiting on you". */
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
 }): GroupThreadRow[] {
   const rows: GroupThreadRow[] = [];
@@ -218,11 +210,6 @@ export function collectGroupPullRequestRows(input: {
   return rows;
 }
 
-/**
- * The group's automations: anything targeting the group project, plus runs the
- * coordinator or member threads started (`sourceThreadId`) or continue into
- * (`targetThreadId`).
- */
 export function collectGroupAutomations(input: {
   readonly definitions: readonly AutomationDefinition[];
   readonly groupProjectId: ProjectId;

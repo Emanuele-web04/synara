@@ -1,9 +1,3 @@
-// FILE: enrollment.ts
-// Purpose: The consent decision for a newly registered host, and the device-code
-//          normalization the approval field applies as you type.
-// Layer: Web remote-access feature logic.
-// Exports: shouldPromptForDiscoverability, normalizeDeviceUserCode, and friends.
-
 import { DEVICE_USER_CODE_ALPHABET } from "@synara/contracts";
 
 import type { HostEnrollment } from "./api";
@@ -54,7 +48,6 @@ export function shouldPromptForDiscoverability(
   return { prompt: true };
 }
 
-/** Codes are always 8 characters (`LinkDeviceApproveRequest`). */
 export const DEVICE_USER_CODE_LENGTH = 8;
 
 /** The display form: `ABCD-EFGH`, so an 8-character code is readable aloud. */
@@ -62,7 +55,6 @@ export const DEVICE_USER_CODE_GROUP_SIZE = 4;
 
 const ALPHABET = new Set(DEVICE_USER_CODE_ALPHABET);
 
-/** Shared input rule for every human-compared code using Synara's alphabet. */
 export function normalizeUnambiguousCode(raw: string, maxLength: number): string {
   let normalized = "";
   for (const character of raw.toUpperCase()) {
@@ -89,7 +81,6 @@ export function normalizeDeviceUserCode(raw: string): string {
   return normalizeUnambiguousCode(raw, DEVICE_USER_CODE_LENGTH);
 }
 
-/** Groups a normalized code for character-by-character comparison. */
 export function formatUnambiguousCode(normalized: string, groupSize: number): string {
   const groups: string[] = [];
   for (let index = 0; index < normalized.length; index += groupSize) {
@@ -98,12 +89,10 @@ export function formatUnambiguousCode(normalized: string, groupSize: number): st
   return groups.join("-");
 }
 
-/** `ABCDEFGH` → `ABCD-EFGH`; partial input groups as far as it goes. */
 export function formatDeviceUserCode(normalized: string): string {
   return formatUnambiguousCode(normalized, DEVICE_USER_CODE_GROUP_SIZE);
 }
 
-/** Whether a normalized code is complete enough to submit. */
 export function isCompleteDeviceUserCode(normalized: string): boolean {
   return normalized.length === DEVICE_USER_CODE_LENGTH;
 }

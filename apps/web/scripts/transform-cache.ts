@@ -1,9 +1,3 @@
-// FILE: transform-cache.ts
-// Purpose: Persist one Vite plugin's transform results between CI runs.
-// Layer: Web build config. Erasable TypeScript only: the CI pre-warm
-//        (prewarm-transform-cache.ts) loads it directly with Node and Bun.
-// Depends on: Node crypto and filesystem.
-
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,7 +24,6 @@ export function isCachedTransform(value: unknown): value is CachedTransform {
   );
 }
 
-/** Everything one entry is keyed by: the plugin's salt and what Vite passes to the hook. */
 export interface TransformCacheKeyInput {
   readonly salt: string;
   readonly environment: string;
@@ -66,7 +59,6 @@ async function readEntry(entryPath: string): Promise<CachedTransform | undefined
   }
 }
 
-/** The exact bytes of an entry. Every writer, the pre-warm included, uses this. */
 export function serializeTransformCacheEntry(result: CachedTransform): string {
   return JSON.stringify({ code: result.code, map: result.map ?? null });
 }

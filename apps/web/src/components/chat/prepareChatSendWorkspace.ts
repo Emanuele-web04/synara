@@ -322,7 +322,6 @@ export async function prepareChatSendWorkspace({
     try {
       currentActiveGitBranchForSend = await fetchCheckoutBranch(queryClient, gitBranchSourceCwd);
       if (currentActiveGitBranchForSend === null) {
-        // Git's branch list omits an unborn branch. Status preserves its name for resume.
         const status = await queryClient.fetchQuery({
           ...gitStatusQueryOptions(gitBranchSourceCwd),
           staleTime: 0,
@@ -355,8 +354,6 @@ export async function prepareChatSendWorkspace({
     ? setupProjectScript(targetProjectScriptsForSend)
     : null;
   const worktreeSetupScriptName = setupScriptForWorktree?.name ?? null;
-  // Branching off the checkout's current branch also carries its uncommitted
-  // changes into the worktree, which the setup card surfaces as its own step.
   const worktreeCopiesLocalChanges =
     Boolean(baseBranchForWorktree) && baseBranchForWorktree === worktreeSourceBranch;
   return {

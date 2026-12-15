@@ -1,10 +1,3 @@
-// FILE: ChatPaneKeepAlive.tsx
-// Purpose: Keep a chat pane's React subtree (and its DOM) alive while the surface that hosts
-//          it changes, so going between the single chat surface and a split view does not
-//          remount the chat.
-// Layer: Chat surface primitive
-// Exports: ChatPaneKeepAliveProvider, KeptChatPane, KeptChatPanesHold, ChatPaneBody
-
 import {
   createContext,
   useContext,
@@ -336,7 +329,6 @@ export function KeptChatPane({
     };
   }, [keepAlive, slotKey]);
 
-  // Every render: hand the latest children to the pane, which re-renders them in its host.
   useLayoutEffect(() => {
     threadIdRef.current = threadId;
     const pane = paneRef.current;

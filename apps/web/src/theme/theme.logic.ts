@@ -1,8 +1,3 @@
-// FILE: theme.logic.ts
-// Purpose: Owns the Codex-style theme model, share-string parsing, and derived CSS token math.
-// Layer: Web appearance domain logic
-// Exports: Theme types, normalization helpers, import/export utilities, and CSS variable builders.
-
 import {
   DESKTOP_WINDOW_BLUR_RADIUS_MAX,
   DESKTOP_WINDOW_BLUR_RADIUS_MIN,
@@ -52,7 +47,6 @@ export interface ThemePack {
  * so Codex share strings keep their format. Only applies when `opaqueWindows` is off.
  */
 export interface WindowTranslucency {
-  /** Glass fill strength, WINDOW_TRANSLUCENCY_OPACITY_MIN to 100 (solid tint). */
   opacity: number;
   /**
    * Desktop blur radius behind the window in points, DESKTOP_WINDOW_BLUR_RADIUS_MIN to
@@ -71,7 +65,6 @@ export interface ThemeState {
   chromeThemes: Record<ThemeVariant, ChromeTheme>;
   codeThemeIds: Record<ThemeVariant, string>;
   mode: ThemeMode;
-  /** Ignore the theme pack's custom UI font and let the native system stack apply. */
   systemUiFont: boolean;
   translucency: Record<ThemeVariant, WindowTranslucency>;
 }
@@ -177,8 +170,6 @@ const CONTRAST_CURVE_BASELINE: Record<ThemeVariant, number> = {
   dark: 60,
   light: 45,
 };
-// Normalized strength of Codex's default light contrast (45 on the slider): the lowest the
-// light tertiary text tone goes.
 const LIGHT_TERTIARY_CONTRAST_FLOOR = CONTRAST_CURVE_BASELINE.light / 100;
 // Secondary and tertiary text and icons take their hue from a faintly cool version of the
 // ink: a pure neutral gray reads warm next to a warm accent. The shift is an OKLab offset
@@ -311,7 +302,6 @@ export const DEFAULT_CHROME_THEME_BY_VARIANT: Record<ThemeVariant, ChromeTheme> 
   },
 };
 
-// Full-window glass defaults shared by light and dark themes.
 export const DEFAULT_WINDOW_TRANSLUCENCY_BY_VARIANT: Record<ThemeVariant, WindowTranslucency> = {
   dark: { opacity: 90, blur: 64, sidebarOnly: false },
   light: { opacity: 90, blur: 64, sidebarOnly: false },
@@ -360,8 +350,6 @@ export const DEFAULT_THEME_STATE: ThemeState = {
   translucency: DEFAULT_WINDOW_TRANSLUCENCY_BY_VARIANT,
 };
 
-// ─── Theme catalog helpers ────────────────────────────────────────────────
-
 export function isThemeMode(value: unknown): value is ThemeMode {
   return value === "light" || value === "dark" || value === "system";
 }
@@ -390,8 +378,6 @@ export function normalizeCodeThemeId(
     typeof codeThemeId === "string" ? codeThemeId.trim().toLowerCase() : "";
   return isCodeThemeAvailable(normalizedCodeThemeId, variant) ? normalizedCodeThemeId : fallback;
 }
-
-// ─── Theme normalization ──────────────────────────────────────────────────
 
 export function normalizeThemeFonts(value: unknown): ThemeFonts {
   const fonts = isRecord(value) ? value : {};
@@ -548,8 +534,6 @@ export function serializeThemeState(state: ThemeState): string {
   return JSON.stringify(state);
 }
 
-// ─── Share-string import / export ─────────────────────────────────────────
-
 export function createThemeShareString(variant: ThemeVariant, pack: ThemePack): string {
   return `${THEME_SHARE_PREFIX}${JSON.stringify({
     codeThemeId: pack.codeThemeId,
@@ -627,8 +611,6 @@ export function updateThemePackFromShareString(
     },
   };
 }
-
-// ─── Granular pack mutators ───────────────────────────────────────────────
 
 export function updateChromeTheme(
   state: ThemeState,
@@ -806,7 +788,6 @@ export function resolveThemePack(state: ThemeState, variant: ThemeVariant): Them
   };
 }
 
-/** Publish the raw chrome accent for both appearances, normalized to six-digit hex. */
 export function resolveProfileThemeAccent(state: ThemeState): { light: string; dark: string } {
   return {
     light: resolveThemePack(state, "light").theme.accent,
@@ -829,8 +810,6 @@ export function areThemePacksEqual(left: ThemePack, right: ThemePack): boolean {
     left.theme.surface === right.theme.surface
   );
 }
-
-// ─── Theme derivation ─────────────────────────────────────────────────────
 
 export function resolveThemeVariant(mode: ThemeMode, systemDark: boolean): ThemeVariant {
   if (mode === "system") {
@@ -883,7 +862,6 @@ export function buildThemeCssVariables(
     variant === "dark"
       ? readCodexVariable("--color-background-control-opaque")
       : "color-mix(in oklab, var(--color-background-control) 90%, transparent)";
-  // Floating surfaces share the composer's fill, tracking the coat on whole-window glass.
   const raisedGlass = RAISED_GLASS_OPACITY_BY_VARIANT[variant];
   const raisedGlassOpacity = Math.round(raisedGlass.floor + translucentOpacity * raisedGlass.ratio);
   const raisedGlassSurface = `color-mix(in srgb, var(--popover) ${raisedGlassOpacity}%, transparent)`;
@@ -1103,8 +1081,6 @@ function buildCodexCssVariables(
     "--color-background-panel": panelBackground,
     "--color-background-surface": theme.theme.surface,
     "--color-background-surface-under": theme.surfaceUnder,
-    // The user message bubble has always reused the subtle secondary surface
-    // (theme ink at ~4% over the background); keep it sourced from there.
     "--color-background-user-message": derivedTokens.buttonSecondaryBackground,
     "--color-border": derivedTokens.border,
     "--color-border-opaque": derivedTokens.borderOpaque,
@@ -1132,7 +1108,6 @@ function buildCodexCssVariables(
     "--color-text-button-tertiary": derivedTokens.textButtonTertiary,
     "--color-text-foreground": derivedTokens.textForeground,
     "--color-text-foreground-secondary": derivedTokens.textForegroundSecondary,
-    // Codex's everyday secondary text (`--color-text-secondary`): ink at a fixed 65%.
     "--color-text-secondary": formatRgba(theme.grayInk, 0.65),
     "--color-text-foreground-tertiary": derivedTokens.textForegroundTertiary,
     "--vscode-terminal-ansiBlack": derivedTokens.textForegroundTertiary,
@@ -1479,8 +1454,6 @@ function normalizeContrastStrength(value: number, variant: ThemeVariant): number
   return baselineRatio + (curvedValue - baselineRatio) * CONTRAST_CURVE_ABOVE_BASELINE;
 }
 
-// ─── Parsing helpers ──────────────────────────────────────────────────────
-
 function parseThemeSharePayload(value: unknown): ThemeSharePayload {
   if (!isRecord(value)) {
     throw new Error("Theme share payload must be an object.");
@@ -1617,8 +1590,6 @@ function normalizeFontSelection(value: unknown): string | null {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
-// ─── Color math ───────────────────────────────────────────────────────────
 
 function parseHexColor(value: string): RgbColor {
   const hexValue = value.slice(1);

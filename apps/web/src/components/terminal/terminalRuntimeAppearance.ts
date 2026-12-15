@@ -1,7 +1,3 @@
-// FILE: terminalRuntimeAppearance.ts
-// Purpose: Resolve terminal theme, font, and system-message styling from app chrome tokens.
-// Layer: Terminal runtime infrastructure
-
 import { Terminal, type ITheme } from "@xterm/xterm";
 
 const FALLBACK_MONO_FONT_FAMILY =
@@ -128,7 +124,6 @@ export function getTerminalBoldFontWeight(): number {
   return TERMINAL_BOLD_FONT_WEIGHT;
 }
 
-// 1 leaves colors untouched; the dark theme keeps its palette as designed.
 export function getTerminalMinimumContrastRatio(): number {
   if (typeof document === "undefined" || document.documentElement.classList.contains("dark")) {
     return 1;

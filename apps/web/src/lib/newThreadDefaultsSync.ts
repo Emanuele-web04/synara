@@ -1,11 +1,3 @@
-// FILE: newThreadDefaultsSync.ts
-// Purpose: Keeps this window's new-chat defaults (each provider's last model and
-//          options, the starting provider, the access mode) in step with the copy
-//          the server shares with every client, so a change made on the phone
-//          shows here live and a change made here reaches the phone.
-// Layer: Web app state sync
-// Exports: createNewThreadDefaultsSync and its pure helpers
-
 import type {
   ModelSelection,
   NewThreadDefaults,
@@ -79,7 +71,6 @@ export function changedNewThreadDefaultsFields(
   return fields;
 }
 
-/** A patch carrying this client's current value for each written field. */
 export function newThreadDefaultsPatch(
   local: SharedNewThreadDefaults,
   fields: Iterable<NewThreadDefaultsField>,
@@ -129,7 +120,6 @@ export function mergeNewThreadDefaults(
 }
 
 export interface NewThreadDefaultsSync {
-  /** Feeds the server's current copy: the first read and every later settings update. */
   receive: (server: NewThreadDefaults) => void;
   dispose: () => void;
 }
@@ -150,7 +140,6 @@ export function createNewThreadDefaultsSync(input: {
   store: NewThreadDefaultsStore;
   write: (patch: NewThreadDefaultsPatch) => Promise<NewThreadDefaults | undefined>;
 }): NewThreadDefaultsSync {
-  // The latest copy pushed by the server, in the server's own order.
   let server: SharedNewThreadDefaults | null = null;
   let disposed = false;
   let adoptingServer = false;
@@ -199,7 +188,6 @@ export function createNewThreadDefaultsSync(input: {
       },
       () => {
         settle();
-        // A refused write leaves the server's copy in charge again.
         if (!disposed && server) adopt(server);
       },
     );
@@ -214,7 +202,6 @@ export function createNewThreadDefaultsSync(input: {
     // Before the first server read there is nothing to diff against; that read
     // decides between adopting the server's copy and migrating this one.
     if (adoptingServer || server === null || disposed) return;
-    // Most store updates (typing, attachments) leave the defaults untouched.
     if (
       state.stickyModelSelectionByProvider === previous.stickyModelSelectionByProvider &&
       state.stickyActiveProvider === previous.stickyActiveProvider &&

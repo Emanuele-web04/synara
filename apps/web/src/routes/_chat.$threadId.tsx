@@ -1,7 +1,3 @@
-// FILE: _chat.$threadId.tsx
-// Purpose: Resolve the active thread route into either a single chat surface or a persisted split view.
-// Layer: Route container
-
 import { type ProjectId, ThreadId } from "@synara/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -35,8 +31,6 @@ const SplitChatSurface = lazy(() =>
   })),
 );
 
-// The single and split surfaces swap below this provider, which keeps the chat they both
-// show mounted across the swap.
 function ChatThreadRouteView() {
   return (
     <ChatPaneKeepAliveProvider>

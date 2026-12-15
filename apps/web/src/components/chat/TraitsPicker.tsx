@@ -1,8 +1,3 @@
-// FILE: TraitsPicker.tsx
-// Purpose: Renders composer trait controls for effort, thinking, and fast mode across menu surfaces.
-// Layer: Chat composer presentation
-// Depends on: shared trait resolution helpers, provider model option updates, and shared menu primitives.
-
 import {
   type OpenCodeModelOptions,
   type ProviderAgentDescriptor,
@@ -135,7 +130,6 @@ export function resolveTraitsTriggerSummary(
         ? translate("chat:traitsPicker_fast")
         : translate("settings:reasoningModes_default")
       : null);
-  // Only departures from the default context window earn a label.
   const contextWindowLabel =
     contextWindowOptions.length > 1 && contextWindow !== defaultContextWindow
       ? (contextWindowOptions.find((option) => option.value === contextWindow)?.label ?? null)
@@ -544,8 +538,6 @@ export const TraitsPicker = memo(function TraitsPicker({
   onOpenChange?: (open: boolean) => void;
   onSelectionCommitted?: () => void;
   shortcutLabel?: string | null;
-  // Icon-only trigger (gear + chevron) for narrow composers; the effort/context
-  // summary moves to title/sr-only.
   hideLabel?: boolean;
 }) {
   const { t } = useTranslation();

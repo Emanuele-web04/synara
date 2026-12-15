@@ -1,15 +1,3 @@
-// FILE: WorkflowRunCard.logic.ts
-// Purpose: Derives the workflow run panel (Claude dynamic workflows) from task
-// activities: the workflow header plus one row per member agent with status and
-// elapsed-time snapshots. Workflow agents surface through the workflow task's own
-// progress descriptions ("<phase>: <label>"); phases parsed from the script meta
-// build the phase rail, and the persisted runId/scriptPath from the launch result
-// drive pause/resume on settled runs.
-// Layer: Chat composer logic
-// Exports: deriveWorkflowRunState, WorkflowRunState, WorkflowAgentRow,
-// workflowElapsedMs, buildWorkflowResumePrompt, and the shared collectTaskSnapshots
-// fold (also read by the Environment panel's subagent roster)
-
 import { ThreadId, type OrchestrationThreadActivity } from "@synara/contracts";
 
 import { orderedActivities } from "../../session-logic";
@@ -28,11 +16,8 @@ export interface WorkflowAgentRow {
   durationMs: number | null;
   startedAt: string;
   threadId: ThreadId | null;
-  // Raw model id (live transcript > final snapshot > planned script opts).
   model: string | null;
   modelLabel: string | undefined;
-  // Reasoning effort, same precedence as model (live transcript > final
-  // snapshot > planned script opts).
   effortLabel: string | null;
   promptPreview: string | null;
   recentToolNames: string[];
@@ -54,7 +39,6 @@ export interface WorkflowRunState {
   startedAt: string;
   status: "running" | "paused" | "completed" | "failed" | "stopped";
   settled: boolean;
-  // User hit Pause (vs. a plain stop): the settled card presents as paused.
   pausedByUser: boolean;
   // Persisted launch identifiers; both present means the run can be resumed.
   runId: string | null;
@@ -101,7 +85,6 @@ interface WorkflowFinalAgent {
   promptPreview: string | null;
 }
 
-// Live per-agent snapshot from the server's transcript-directory poller.
 interface WorkflowLiveAgent {
   agentId: string;
   label: string | null;
@@ -303,8 +286,6 @@ function completionStatus(status: string | null): TaskSnapshot["status"] {
   return status === "failed" ? "failed" : status === "stopped" ? "stopped" : "completed";
 }
 
-// Folds the task lifecycle activities into one snapshot per task id. Later
-// activities win on status/usage; identity fields stick from task.started.
 export function collectTaskSnapshots(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): Map<string, TaskSnapshot> {
@@ -593,8 +574,6 @@ export function deriveWorkflowRunState(input: {
     };
   });
 
-  // Progress rows: one per distinct label from the workflow's own progress
-  // events; the latest entry decides the run's current phase.
   const progressByLabel = new Map<string, { phase: string | null; firstAt: string }>();
   for (const entry of workflow.progress) {
     const existing = progressByLabel.get(entry.label);
@@ -767,8 +746,6 @@ export function deriveWorkflowRunState(input: {
     }
   }
 
-  // Phase rail: meta phases in declared order, then phases only seen live, with
-  // the "Other" bucket trailing.
   const orderedPhases: Array<{ title: string; detail: string | null }> = [
     ...(workflow.phases ?? []),
   ];

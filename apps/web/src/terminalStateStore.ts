@@ -695,7 +695,6 @@ function closeThreadTerminal(state: ThreadTerminalState, terminalId: string): Th
     });
   }
 
-  // Late exit/close requests belong to the old PTY, including across reloads.
   const replacementId = randomTerminalId();
   return normalizeThreadTerminalState({
     ...createDefaultThreadTerminalState(),

@@ -1,9 +1,3 @@
-// FILE: RunningChatsQuitCoordinator.tsx
-// Purpose: Answers Electron quit requests with the running-chats confirmation, and
-//          quits straight away when nothing is running and the question is off.
-// Layer: Root web coordinator
-// Depends on: Desktop bridge quit IPC, the orchestration store, and the quit-resume RPC.
-
 import {
   ORCHESTRATION_WS_METHODS,
   ThreadId,
@@ -208,7 +202,6 @@ export function RunningChatsQuitCoordinator() {
       return;
     }
     if (committed && quietQuit) {
-      // The renderer can close as soon as main receives the allow reply.
       flushSync(() => updateSettings({ askBeforeQuitting: false }));
     }
     clearQuestion();
@@ -266,8 +259,6 @@ export function RunningChatsQuitCoordinator() {
     });
   }, [clearQuestion, commitAndStopChats]);
 
-  // A repeated ⌘Q confirms the same open question, including the choices
-  // currently set in it.
   const confirmRepeat = useEffectEvent((reference: DesktopQuitConfirmationReference) => {
     if (pendingRequestIdRef.current !== reference.requestId) return;
     void settle({ resume: settings.resumeChatsAfterQuit });

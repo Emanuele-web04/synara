@@ -1,7 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: storePersistence.ts
-// Purpose: Persists project-only renderer preferences without depending on the Zustand facade.
-// Exports: Persistence I/O plus read-only remembered project UI state.
 
 import { normalizeWorkspaceRootForComparison } from "@synara/shared/threadWorkspace";
 
@@ -147,8 +144,6 @@ export function readPersistedState(initialState: AppState): AppState {
       resetRememberedProjectState();
       return initialState;
     }
-    // SAFETY: executionStorage is only writable by same-origin scripts. We validate the
-    // persisted shape below, discarding any malformed entries and falling back to defaults.
     const parsed = JSON.parse(raw) as {
       expandedProjectCwds?: string[];
       projectOrderCwds?: string[];

@@ -1,8 +1,4 @@
 import { readExecutionContext } from "~/lib/hosts/executionContext";
-// FILE: AppSnapCoordinator.tsx
-// Purpose: Routes native macOS AppSnaps into the correct Synara composer draft.
-// Layer: Root web coordinator
-// Depends on: Desktop bridge, focused chat context, and existing composer attachment intake.
 
 import {
   type DesktopAppSnapCapture,
@@ -143,7 +139,6 @@ function LocalAppSnapCoordinator() {
     };
     hydratePersistedAppSnapsRef.current = enqueueHydration;
 
-    // Orphaned blobs are swept by ComposerImageBlobCoordinator for every image kind.
     void enqueueHydration();
     const unsubscribe = useComposerDraftStore.subscribe((state, previousState) => {
       if (didAppSnapHydrationInputsChange(state.draftsByThreadId, previousState.draftsByThreadId)) {

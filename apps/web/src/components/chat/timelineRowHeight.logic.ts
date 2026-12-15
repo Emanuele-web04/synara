@@ -1,12 +1,3 @@
-// FILE: timelineRowHeight.logic.ts
-// Purpose: Size hints for transcript rows the virtualizer has not measured yet.
-//          A content-aware estimate keeps the scroll range close to the real
-//          transcript. Validated plain-message measurements can survive remounts;
-//          mutable rows are re-estimated instead of borrowing stale geometry.
-// Layer: Web chat presentation helpers
-// Exports: estimateTimelineRowHeight, createTimelineRowHeightEstimator,
-//          rememberTimelineRowHeight, TimelineRowHeightLayout
-
 import { getChatTranscriptUserMessageLineHeightPx } from "./chatTypography";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { USER_MESSAGE_COLLAPSED_MAX_LINES } from "./userMessageCollapse";
@@ -23,8 +14,6 @@ export interface TimelineRowHeightLayout {
   readonly fontKey?: string;
 }
 
-// Calibrated against measured rows of real transcripts at the default 13px chat font
-// and the 46rem column: median error about 3%, total transcript height within 1%.
 const GLYPH_WIDTH_EM = 0.5;
 const PROSE_LINE_HEIGHT_EM = 1.7;
 const PARAGRAPH_GAP_EM = 1.4;
@@ -32,7 +21,6 @@ const CODE_LINE_HEIGHT_EM = 1.55;
 const CODE_BLOCK_CHROME_PX = 40;
 const USER_BUBBLE_WIDTH_RATIO = 0.75;
 const USER_CHROME_PX = 64;
-// "Show more" under a clamped user message: one chat-sized line plus its top margin.
 const USER_SHOW_MORE_EM = 1.625;
 const USER_SHOW_MORE_MARGIN_PX = 4;
 const ASSISTANT_CHROME_PX = 50;
@@ -41,7 +29,6 @@ const CHANGED_FILES_CARD_PX = 50;
 const CHANGED_FILE_ROW_PX = 42;
 const MAX_ESTIMATED_CHANGED_FILE_ROWS = 8;
 const ATTACHMENT_STRIP_PX = 140;
-// A 24px work row plus its 14px row padding; each further row adds 24px + 14px gap.
 const WORK_ROW_PX = 38;
 const WORK_ENTRY_PX = 38;
 const MAX_ESTIMATED_WORK_ENTRIES = 4;
@@ -54,7 +41,6 @@ const WORKTREE_SETUP_ROW_PX = 48;
 const WORKTREE_SETUP_STEP_PX = 32;
 const MIN_ROW_HEIGHT_PX = 24;
 
-/** Height of Markdown-ish text laid out in `widthPx`, counting fences and blank lines. */
 function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): number {
   const sample = text.length > MAX_TEXT_SAMPLE_CHARS ? text.slice(0, MAX_TEXT_SAMPLE_CHARS) : text;
   const charsPerLine = Math.max(8, Math.floor(widthPx / (fontSizePx * GLYPH_WIDTH_EM)));
@@ -109,7 +95,6 @@ export function estimateTimelineRowHeight(
     case "message": {
       const { message } = row;
       if (message.role === "user") {
-        // Long user messages render collapsed to a fixed number of lines.
         const clampPx =
           USER_MESSAGE_COLLAPSED_MAX_LINES *
           getChatTranscriptUserMessageLineHeightPx(chatFontSizePx);
@@ -253,7 +238,6 @@ export function rememberTimelineRowHeight(
   }
 }
 
-/** Cache estimates per immutable row, and reuse only validated plain-row measurements. */
 export function createTimelineRowHeightEstimator(
   getLayout: () => TimelineRowHeightLayout,
   options: TimelineRowHeightCacheOptions = {},

@@ -1,11 +1,3 @@
-// FILE: ProviderGuidedSignIn.tsx
-// Purpose: One account's sign-in for surfaces outside Settings (onboarding, the chat
-//          provider banner, the composer model picker). Mounting it starts the same
-//          isolated login Settings runs, so nobody has to know the CLI's login command;
-//          it closes itself once the account is confirmed signed in.
-// Layer: Shared provider UI
-// Exports: ProviderGuidedSignIn
-
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useAppSettings } from "~/appSettings";

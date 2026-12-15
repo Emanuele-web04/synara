@@ -72,13 +72,11 @@ const dialogCapsuleSecondaryButtonClassName = "px-4 text-ui-lg sm:text-ui-lg";
 const dialogCapsulePrimaryButtonClassName =
   "px-4 text-ui-lg transition-opacity hover:scale-100 sm:text-ui-lg";
 
-/** Shared label style for form fields inside dialogs (SpaceEditorDialog, CreateProjectDialog). */
 const dialogFieldLabelClassName = "text-ui-sm font-medium text-muted-foreground";
 
 const dialogPanelFieldClassName =
   "[&_[data-slot=textarea-control]]:min-h-24 [&_[data-slot=textarea-control]_[data-slot=textarea]]:px-2.5 [&_[data-slot=textarea-control]_[data-slot=textarea]]:py-2";
 
-/** Edge-to-edge surface for full-window flows (the first-run onboarding). */
 const dialogFullScreenPopupClassName =
   "row-start-1 h-full max-h-none w-full max-w-none rounded-none border-0 shadow-none dark:shadow-none";
 
@@ -95,7 +93,6 @@ function DialogPopup({
   bottomStickOnMobile?: boolean;
   /** Fill the whole window instead of floating a centered card. */
   fullScreen?: boolean;
-  /** Restyles the scrim, for a surface with its own (SynMate's lighter one). */
   backdropClassName?: string;
 }) {
   const { t } = useTranslation();

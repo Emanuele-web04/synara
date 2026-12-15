@@ -1,7 +1,3 @@
-// FILE: pinnedMessages.ts
-// Purpose: Pure transforms + dispatch helpers for per-thread pinned messages and notes.
-// Layer: Chat environment panel + message timeline helpers.
-
 import {
   PINNED_MESSAGE_LABEL_MAX_CHARS,
   type MessageId,
@@ -112,7 +108,6 @@ export function setPinDone(
   return setPinnedMessageDone(pins, messageId, done);
 }
 
-/** Set (or clear, with `null`) a pin's user-provided label. Empty input clears it. */
 export function setPinLabel(
   pins: readonly PinnedMessage[] | undefined,
   messageId: MessageId,

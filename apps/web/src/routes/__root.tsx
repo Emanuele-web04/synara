@@ -1492,8 +1492,6 @@ function EventRouter() {
     [speculativeRestoredThreadId, visibleThreadIds],
   );
   const sidebarThreadSummaryById = useStore((store) => store.sidebarThreadSummaryById);
-  // Only visible and retained threads participate in the lease decision.
-  // Streaming updates replace the summary index even for a single row.
   const sidechatThreadIdSet = useMemo(
     () =>
       new Set(
@@ -1630,7 +1628,6 @@ function EventRouter() {
     let shellSubscriptionGeneration = 0;
     let shellSnapshotReceivedGeneration = -1;
     let pendingShellEvents: OrchestrationShellStreamEvent[] = [];
-    // Every per-thread subscription field lives here; see -threadSubscriptionRegistry.
     const threadStates = new ThreadSubscriptionRegistry();
     let nextThreadSubscriptionGeneration = 0;
     let reconcileThreadSubscriptionsChain = Promise.resolve();
@@ -2230,7 +2227,6 @@ function EventRouter() {
         return;
       }
       const drained: OrchestrationEvent[] = [];
-      // Deleting the entry being visited is safe during Map iteration.
       for (const [threadId, events] of pendingBackgroundDomainEventsByThread) {
         if (!isThreadDetailVisible(threadId)) continue;
         pendingBackgroundDomainEventsByThread.delete(threadId);
@@ -2282,8 +2278,6 @@ function EventRouter() {
         }
       }
       if (pendingProjectFileInvalidationThreadIds.size > 0) {
-        // Mid-turn file-change activities: refresh the editor file tree and
-        // open file preview for just the affected workspaces.
         const currentState = useStore.getState();
         const fileChangeCwds = new Set<string>();
         for (const threadId of pendingProjectFileInvalidationThreadIds) {
@@ -2427,8 +2421,6 @@ function EventRouter() {
           pendingBackgroundDomainEventsByThread.set(eventThreadId, [event]);
         }
       } else {
-        // Preserve per-thread event order: drain any buffered background deltas
-        // for this thread ahead of a non-deferrable lifecycle/settled event.
         if (eventThreadId !== null) {
           const buffered = pendingBackgroundDomainEventsByThread.get(eventThreadId);
           if (buffered && buffered.length > 0) {
@@ -3779,6 +3771,5 @@ function DesktopProjectBootstrap() {
     };
   }, [needsRecovery, projects, recoveryAttemptGate, syncServerReadModel, threadIds]);
 
-  // Desktop hydration normally runs through EventRouter project + orchestration sync.
   return null;
 }

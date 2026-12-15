@@ -1,10 +1,3 @@
-// FILE: CanvasProLocked.tsx
-// Purpose: What every canvas entry point shows while the host refuses the canvas without
-//          Synara Pro: a short explanation and Upgrade to Alto (Pro) (the plan section of Settings ›
-//          Usage & limits). No canvas data is read; it reappears once Pro is back.
-// Layer: Canvas UI
-// Exports: CanvasProLockedState, CanvasRouteGate, CanvasDockPaneLocked
-
 import type { ThreadId } from "@synara/contracts";
 import type { ReactNode } from "react";
 import { useTranslation } from "~/i18n";

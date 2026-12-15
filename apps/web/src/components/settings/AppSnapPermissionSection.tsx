@@ -1,10 +1,3 @@
-// FILE: AppSnapPermissionSection.tsx
-// Purpose: The single guided macOS permission checklist — per-pane Grant buttons that deep-link
-//          System Settings, run the floating GrantCoach, and poll until the grant lands. Shared
-//          by AppSnap (Input Monitoring + Screen Recording) and Computer control
-//          (Accessibility + Screen Recording + Input Monitoring).
-// Layer: Settings UI component
-
 import {
   type DesktopAppSnapPermission,
   type DesktopAppSnapPermissionKind,
@@ -185,7 +178,6 @@ export function AppSnapPermissionSection({
 }: {
   readonly panes: readonly AppSnapPermissionPaneDescriptor[];
   readonly permissionKinds?: readonly DesktopAppSnapPermissionKind[];
-  /** Feature name used in the granted toast, e.g. "AppSnap" or "Computer control". */
   readonly feature: string;
   readonly state: DesktopAppSnapState;
   readonly onStateChange: (state: DesktopAppSnapState) => void;

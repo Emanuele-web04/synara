@@ -1,16 +1,10 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: kanbanUiStore.ts
-// Purpose: Persists kanban control-center UI state (manual draft-card order per project)
-//          plus the ephemeral optimistic-dispatch overlay for drag-to-In-Progress drops.
-// Layer: UI state store
-// Exports: useKanbanUiStore
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import type { KanbanOptimisticDispatchSnapshot } from "./components/kanban/kanban.logic";
 
-/** Which kanban board the user sees: the classic 3-column escape hatch or the v2 board. */
 export type KanbanViewMode = "classic" | "v2";
 
 interface KanbanUiStoreState {
@@ -18,7 +12,6 @@ interface KanbanUiStoreState {
   draftOrderByProjectId: Record<string, string[]>;
   setDraftOrder: (projectId: string, order: readonly string[]) => void;
   clearDraftOrder: (projectId: string) => void;
-  /** Board flavor: classic 3-column escape hatch vs v2 attention-first board. */
   kanbanViewMode: KanbanViewMode;
   setKanbanViewMode: (mode: KanbanViewMode) => void;
   /** v2-only needs-review filter (S1-P8): narrows cards to those with an open PR. */

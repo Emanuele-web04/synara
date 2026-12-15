@@ -1,8 +1,3 @@
-// FILE: runningChatsQuitConfirmation.ts
-// Purpose: Lists in-progress chats and builds the desktop quit confirmation copy.
-// Layer: UI logic helper
-// Depends on: Sidebar-equivalent "working" signals (running/connecting/live tail).
-
 import { t } from "~/i18n";
 
 export interface RunningChatQuitCandidate {
@@ -99,7 +94,6 @@ export function runningChatsQuitCopy(
   };
 }
 
-/** The ordinary user turn dispatched on each remembered chat at the next launch. */
 export function quitResumeContinuationPrompt(appName = "Synara"): string {
   return `${appName} was closed while this chat was still running. Continue where you left off.`;
 }

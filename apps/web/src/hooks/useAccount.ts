@@ -1,8 +1,3 @@
-// FILE: useAccount.ts
-// Purpose: The account session as the web app consumes it — status query plus
-// sign-in/out and profile mutations, each of which settles the status cache.
-// Layer: Web account feature hook.
-
 import type {
   AccountDeleteInput,
   AccountAuthenticateOtpInput,
@@ -28,7 +23,6 @@ import { ensureNativeApi } from "~/nativeApi";
 import { isBetaFeatureOn } from "~/betaFeatures";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 
-// Shared by every hook instance in this window, including dialogs and footer.
 export const ACCOUNT_STATUS_WRITE_KEY = ["account", "status-write"] as const;
 
 const mutationGenerations = new WeakMap<QueryClient, number>();
@@ -159,7 +153,6 @@ export function useAccount() {
     scope: { id: "account-profile" },
     mutationFn: async (input: AccountUpdateProfileInput) => {
       const api = ensureNativeApi();
-      // Onboarding, profile settings, and background sync share this write path.
       return api.account.updateProfile({ ...input, themeAccent: readProfileThemeAccent() });
     },
     onSuccess: (me: AccountMe, _input, fence) => {

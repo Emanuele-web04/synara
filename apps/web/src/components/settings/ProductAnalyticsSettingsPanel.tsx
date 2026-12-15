@@ -1,5 +1,3 @@
-// Purpose: Shows this installation's product analytics choice through the desktop bridge.
-// Remote also uses this choice for its separate diagnostics sender.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   productAnalyticsBridge,

@@ -1,8 +1,3 @@
-// FILE: dockTerminalScope.ts
-// Purpose: Derive a stable, isolated terminal scope id for right-dock terminals.
-// Layer: Terminal scope helpers
-// Exports: dock terminal scope prefix + id factory shared by the dock pane and cleanup.
-
 import type { ThreadId } from "@synara/contracts";
 import { dockTerminalScopeId } from "@synara/shared/terminalThreads";
 

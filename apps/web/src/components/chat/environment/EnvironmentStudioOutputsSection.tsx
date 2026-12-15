@@ -1,13 +1,3 @@
-// FILE: EnvironmentStudioOutputsSection.tsx
-// Purpose: Environment panel section listing the files THIS Studio chat produced anywhere
-//          under the Studio root (attributed server-side from checkpoints, file-change
-//          activities, or per-turn output capture). Click opens the file in the in-app
-//          side panel viewer; meta/ctrl-click (or an unviewable file) reveals it in the
-//          Finder instead. The section renders nothing until the chat has actually
-//          produced output, so non-producing chats keep a clean panel.
-// Layer: Environment panel section
-// Depends on: studio.listThreadOutputs WS method + shell.showInFolder.
-
 import type { StudioOutputEntry, ThreadId } from "@synara/contracts";
 import { isSupportedLocalImagePath } from "@synara/shared/localPreviewFiles";
 import { useQuery } from "@tanstack/react-query";

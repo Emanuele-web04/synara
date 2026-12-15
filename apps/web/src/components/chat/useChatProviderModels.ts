@@ -52,7 +52,6 @@ interface ChatProviderModelsInput {
   activeProject: Project | undefined;
   composerDraft: ReturnType<typeof useComposerThreadDraft>;
   settings: AppSettings;
-  /** Agent new chats start on (see useNewChatDefault). */
   newChatDefault: NewChatDefault;
   resolvedThreadWorktreePath: string | null;
   // The picker may leave the thread's provider: picking another one hands the
@@ -95,7 +94,6 @@ export function useChatProviderModels({
   const hasProviderLockingActivity = Boolean(
     activeThread && threadHasProviderLockingActivity(activeThread),
   );
-  // The provider the thread's conversation runs on.
   const boundProvider: ProviderKind | null = hasProviderLockingActivity
     ? (sessionProvider ?? threadProvider ?? selectedProviderByThreadId ?? null)
     : null;
@@ -109,7 +107,6 @@ export function useChatProviderModels({
           ? activeThread.modelSelection.instanceId
           : undefined) ??
         boundProvider);
-  // A provider explicitly picked over the bound one is a pending handoff.
   const handoffProvider: ProviderKind | null =
     allowProviderHandoff === true &&
     boundProvider !== null &&
@@ -117,7 +114,6 @@ export function useChatProviderModels({
     selectedProviderByThreadId !== boundProvider
       ? selectedProviderByThreadId
       : null;
-  // So is another account of the bound provider.
   const handoffAccountPending =
     allowProviderHandoff === true &&
     boundProvider !== null &&
@@ -186,8 +182,6 @@ export function useChatProviderModels({
     selectedProvider,
     candidateInstanceId,
   );
-  // An explicit enabled choice can report its own setup error; only implicit
-  // selection may switch to a healthy sibling.
   const usableFallback =
     providerStatusesReconciled && candidateInstanceId !== configuredInstanceId
       ? findUsableProviderStatus(
@@ -266,7 +260,6 @@ export function useChatProviderModels({
   } = useProviderModelCatalog({
     selectedProvider,
     selectedProviderInstanceId,
-    // Browsing a provider tab requests just that account through refreshModels.
     discoveryEnabled: false,
     cwd: providerModelDiscoveryCwd,
     modelHintByProvider: composerModelHintByProvider,

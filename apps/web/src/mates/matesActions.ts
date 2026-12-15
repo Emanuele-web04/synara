@@ -1,18 +1,3 @@
-// FILE: matesActions.ts
-// Purpose: SynMate's one-shot actions, shared by the sidebar (its foot and a mate's menu), the mate
-//          sheet, the mate chat and the desktop app menu: pin a mate, stop one mate or all of them,
-//          remove a mate, mark a mate read or unread, react to a message, make a command approval a
-//          mate's rule or remove one.
-//          Each applies the server's answer to the store and reports failures in a toast (a stop's
-//          result in the open mate chat's top-right corner). Stop
-//          all and Remove ask first, always in SynMate's own confirmation (MatesConfirmDialog
-//          renders the question kept here), whichever surface asked.
-// Layer: SynMate client actions (I/O through the native API)
-// Exports: setMatePinned, stopMates, removeMate, setMateUnread, markMateReadSoon, reactToMessage,
-//          addMateRule, removeMateRule,
-//          useMatesConfirm, MatesConfirmRequest, askToStopAllMates, askToRemoveMate,
-//          cancelMatesConfirm, confirmMatesAction
-
 import type { ApprovalRequestId, Mate, ProjectId, ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
@@ -33,8 +18,6 @@ const toastNotice: MatesNotify = (notice) => {
   toastManager.add(notice);
 };
 
-/** The open mate chat's top strip (ThreadPane marks it): a stop's result shows at its top-right
- * corner, clear of the transcript. */
 const CORNER_ANCHOR = "[data-mates-toast-anchor]";
 
 /** A stop's result in the open mate chat's top-right corner; the app's toast when no mate chat is
@@ -103,7 +86,6 @@ export async function stopMates(
   }
 }
 
-/** Removes `mate` on the server and from the store; throws what the server answered. */
 export async function removeMate(mate: Pick<Mate, "id">): Promise<void> {
   const api = readNativeApi();
   if (!api) return;
@@ -122,7 +104,6 @@ function cancelMarkMateRead(mateId: ProjectId): void {
   pendingMarkReads.delete(mateId);
 }
 
-/** Marks `mate` read (or unread) from its menu; a failure is reported in a toast. */
 export async function setMateUnread(
   mate: Pick<Mate, "id">,
   unread: boolean,
@@ -228,7 +209,6 @@ export async function addMateRule(input: {
   }
 }
 
-/** Removes `mate`'s rule for `command` (it asks again); a failure is reported in a toast. */
 export async function removeMateRule(mate: Pick<Mate, "id">, command: string): Promise<void> {
   const api = readNativeApi();
   if (!api) return;
@@ -244,7 +224,6 @@ export async function removeMateRule(mate: Pick<Mate, "id">, command: string): P
   }
 }
 
-/** What the confirmation asks about: stopping every mate, or removing one. */
 export type MatesConfirmRequest =
   | { readonly kind: "stop-all" }
   | { readonly kind: "remove"; readonly mate: Pick<Mate, "id" | "name"> };

@@ -1,8 +1,3 @@
-// FILE: threadHandoff.ts
-// Purpose: Builds client-side handoff commands and imported transcript payloads.
-// Layer: Web handoff utilities
-// Exports: target-provider, title, transcript, and model-selection helpers.
-
 import { t } from "~/i18n";
 import {
   EventId,
@@ -110,7 +105,6 @@ export function resolveThreadHandoffBadgeLabel(thread: Pick<Thread, "handoff">):
   });
 }
 
-// Preserve the visible source thread name when creating the destination thread.
 export function resolveThreadHandoffTitle(thread: Pick<Thread, "title">): string {
   const title = thread.title.trim().replace(/\s+/g, " ");
   return title.length > 0 ? title : "Handoff";
@@ -152,7 +146,6 @@ export function buildThreadHandoffImportedMessages(
                   name: attachment.name,
                   mimeType: attachment.mimeType,
                   sizeBytes: attachment.sizeBytes,
-                  // Keep the host's decoded alias with the snapshot when its source file is gone.
                   ...(attachment.type === "image" && attachment.sourcePath !== undefined
                     ? { sourcePath: attachment.sourcePath }
                     : {}),
@@ -346,9 +339,7 @@ export function deriveBlockedProviderHandoff(
 }
 
 export interface ThreadHandoffAvailability {
-  // "Hand off thread" — create a new thread on another provider.
   readonly providerHandoff: boolean;
-  // "Hand off to new worktree" / "Hand off to local" — move the same thread's workspace.
   readonly workspaceHandoff: boolean;
 }
 

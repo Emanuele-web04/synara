@@ -1,7 +1,3 @@
-// FILE: liveActivityPresentation.ts
-// Purpose: Provider-agnostic labels and live timing for normalized transcript activity.
-// Layer: Web presentation helper
-
 import { useSyncExternalStore } from "react";
 import { t } from "~/i18n";
 

@@ -1,8 +1,3 @@
-// FILE: diffRendering.ts
-// Purpose: Shared helpers for rendering, caching, copying, and summarizing git patches.
-// Layer: Web diff utilities
-// Depends on: @pierre/diffs patch parsing
-
 import { parsePatchFiles } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import {
@@ -373,7 +368,6 @@ export function hasUneditableGitMode(fileDiff: FileDiffMetadata): boolean {
   return UNEDITABLE_GIT_MODES.has(fileDiff.mode ?? fileDiff.prevMode ?? "");
 }
 
-// Stable identity for a parsed file diff, used as a React key and selection id.
 export function buildFileDiffRenderKey(fileDiff: FileDiffMetadata): string {
   return fileDiff.cacheKey ?? `${fileDiff.prevName ?? "none"}:${fileDiff.name}`;
 }
@@ -386,7 +380,6 @@ export function sortFileDiffsByPath(files: ReadonlyArray<FileDiffMetadata>): Fil
   return files.toSorted(compareFileDiffByPath);
 }
 
-// Summarize parsed hunks for compact, consistent diff stats across panel chrome.
 export function summarizeFileDiffStats(files: ReadonlyArray<FileDiffMetadata>): {
   additions: number;
   deletions: number;

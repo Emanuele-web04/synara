@@ -1,9 +1,3 @@
-// FILE: sidechatCreation.ts
-// Purpose: Own the sidechat create/start/snapshot lifecycle independently of composer state:
-//          forked sidechats (a source thread's /side) and standalone ones (the inbox's Ask
-//          about a GitHub item, with no source thread).
-// Layer: Chat orchestration
-
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@synara/contracts";
 import { buildThreadHandoffImportedMessages } from "./threadHandoff";
 import type {
@@ -23,7 +17,6 @@ import { newCommandId, newMessageId, newThreadId } from "./utils";
 import type { Project, Thread } from "../types";
 
 const SIDECHAT_MISSING_GRACE_MS = 15_000;
-// Reserve space for the Effect JSON RPC envelope, including request and trace metadata.
 const LEGACY_SIDECHAT_COMMAND_MAX_BYTES = MAX_WEBSOCKET_MESSAGE_BYTES - 1024;
 type SidechatPaneRetention = { kind: "syncing" } | { kind: "grace"; untilMs: number };
 const sidechatPaneRetentionByThreadId = new Map<ThreadId, SidechatPaneRetention>();

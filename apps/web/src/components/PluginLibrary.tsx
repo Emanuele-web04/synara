@@ -1,8 +1,3 @@
-// FILE: PluginLibrary.tsx
-// Purpose: Hosts the plugin and skill browser surfaced from provider discovery APIs.
-// Layer: Route-level screen
-// Exports: PluginLibrary
-
 import { COARSE_HIT_AREA_CLASS_NAME, FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import {
   PROVIDER_DISPLAY_NAMES,
@@ -60,8 +55,6 @@ import {
 import { Skeleton } from "./ui/skeleton";
 import { useTranslation, t } from "~/i18n";
 
-// ── Types ──────────────────────────────────────────────────────────────────
-
 type DiscoveryTab = "plugins" | "skills";
 type ProviderCapabilities = { plugins: boolean; skills: boolean };
 type PluginEntry = {
@@ -71,14 +64,10 @@ type PluginEntry = {
   isFeatured: boolean;
 };
 
-// ── Constants ──────────────────────────────────────────────────────────────
-
 const PROVIDER_ICON: Record<ProviderKind, React.FC<React.SVGProps<SVGSVGElement>>> = {
   ...PROVIDER_ICON_COMPONENT_BY_PROVIDER,
   codex: HammerIcon,
 };
-
-// ── Utilities ──────────────────────────────────────────────────────────────
 
 function pluginEntryKey(entry: Pick<PluginEntry, "marketplacePath" | "plugin">): string {
   return `${entry.marketplacePath}::${entry.plugin.name}`;
@@ -113,7 +102,6 @@ function resolvePluginBrand(plugin: ProviderPluginDescriptor): BrandArtwork | un
   return undefined;
 }
 
-/** Stable hue 0–359 from a string, for consistent per-item icon colors. */
 function nameToHue(name: string): number {
   let h = 0;
   for (let i = 0; i < name.length; i++) {
@@ -121,8 +109,6 @@ function nameToHue(name: string): number {
   }
   return Math.abs(h) % 360;
 }
-
-// ── Icon glyphs ────────────────────────────────────────────────────────────
 
 function PluginGlyph({ plugin }: { plugin: ProviderPluginDescriptor }) {
   const accent = resolvePluginAccent(plugin);
@@ -197,8 +183,6 @@ function SkillGlyph({ skill }: { skill: ProviderSkillDescriptor }) {
     </span>
   );
 }
-
-// ── UI controls ────────────────────────────────────────────────────────────
 
 function TabButton({
   label,
@@ -293,8 +277,6 @@ function InstalledStatus({ installed }: { installed: boolean }) {
   );
 }
 
-// ── Grid items ─────────────────────────────────────────────────────────────
-
 function PluginGridItem({ entry }: { entry: PluginEntry }) {
   const description =
     entry.plugin.interface?.shortDescription ??
@@ -338,8 +320,6 @@ function SkillGridItem({ skill }: { skill: ProviderSkillDescriptor }) {
 function SectionHeader({ title }: { title: string }) {
   return <h2 className="px-3 pb-1 pt-2 text-[15px] font-semibold text-foreground">{title}</h2>;
 }
-
-// ── Main component ─────────────────────────────────────────────────────────
 
 export function PluginLibrary(props?: {
   readonly cwd?: string | null;
@@ -537,8 +517,6 @@ export function PluginLibrary(props?: {
     ? rankProviderDiscoveryItems(discoveredSkills, skillSearchQuery, buildSkillSearchFields)
     : discoveredSkills;
 
-  // ── Render ───────────────────────────────────────────────────────────────
-
   const tabsAndProviderPicker = (
     <>
       <div className="flex items-end gap-3">
@@ -554,8 +532,6 @@ export function PluginLibrary(props?: {
         />
       </div>
       <div className="flex-1" />
-      {/* Scrolls sideways when the providers outgrow the bar; the block padding leaves room
-          for the pills' coarse-pointer hit areas inside the scroller. */}
       <div className="-my-2 min-w-0 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="inline-flex rounded-full border border-border bg-background/60 p-0.5">
           {enabledProviderOrder.map((provider) => {
@@ -587,7 +563,6 @@ export function PluginLibrary(props?: {
 
   const body = (
     <div className={embedded ? undefined : "min-h-0 flex-1 overflow-y-auto"}>
-      {/* Hero */}
       {!embedded ? (
         <div className="px-6 py-10 text-center">
           <h1 className="text-[28px] font-semibold text-foreground">
@@ -598,7 +573,6 @@ export function PluginLibrary(props?: {
         </div>
       ) : null}
 
-      {/* Search */}
       <div className="mx-auto max-w-2xl px-6 pb-6">
         <InputGroup className="rounded-xl bg-background/70 shadow-xs">
           <InputGroupAddon>
@@ -621,7 +595,6 @@ export function PluginLibrary(props?: {
         </InputGroup>
       </div>
 
-      {/* Warnings */}
       {((!discoveryCwd && selectedTab === "skills") ||
         (selectedTab === "plugins" && !!pluginsQuery.data?.remoteSyncError) ||
         (selectedTab === "plugins" &&
@@ -644,7 +617,6 @@ export function PluginLibrary(props?: {
         </div>
       )}
 
-      {/* Grid content */}
       <div className="px-3 pb-10 sm:px-5">
         {selectedTab === "plugins" ? (
           <>
@@ -744,7 +716,6 @@ export function PluginLibrary(props?: {
       surfaceClassName={CHAT_BACKGROUND_CLASS_NAME}
     >
       <div className="flex h-full flex-col">
-        {/* ── Top nav ───────────────────────────────────────────────────── */}
         <div
           className={cn(
             "drag-region flex shrink-0 items-center gap-3 border-b border-border px-4 sm:px-6",

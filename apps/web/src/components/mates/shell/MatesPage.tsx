@@ -1,15 +1,3 @@
-// FILE: MatesPage.tsx
-// Purpose: The Mates page (HoloBot's shell/Shell.tsx inside Synara's frame): the selected mate's
-//          thread (`?mate=`; SynMate without it, or when it names a mate that is gone) and, when a
-//          task is open (`?task=`), its own thread in the right pane. When the window is too
-//          narrow for both, the task pane lies over the thread behind a scrim that closes it;
-//          narrower than a phone's width it takes the whole page. The mate sheet opens over it
-//          (`?new=mate`: New mate at its Mate step, then the parameter is dropped). Loading, a
-//          failed load (with Retry) and a host without SynMate each have their own state.
-//          Synara's app rail and sidebar panel (MatesSidebar) stay around it.
-// Layer: SynMate UI (route component for /mates)
-// Exports: default MatesPage, PageState (the Inbox chat shares it)
-
 import { ThreadId } from "@synara/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -48,10 +36,6 @@ import "./shell.css";
 /** Under this width the task pane covers the whole page instead of most of it. */
 const FULL_TASK_PANE_WIDTH = 480;
 
-/**
- * How the task pane sits: beside the thread (null), over its right edge ("over"), or over the
- * whole page ("full"), from the page's width and the panes' least widths.
- */
 function useTaskPaneFit(root: React.RefObject<HTMLElement | null>): "over" | "full" | null {
   const [fit, setFit] = useState<"over" | "full" | null>(null);
   useLayoutEffect(() => {
@@ -135,7 +119,6 @@ export default function MatesPage() {
     if (!next.retry) return;
     retryMatesLoad();
   }, [plan?.granted, status]);
-  // Step one chose this computer on another computer's page: go on from the Mate step.
   const navigate = useNavigate();
   useEffect(() => {
     if (search.new !== "mate") return;
@@ -200,8 +183,6 @@ export default function MatesPage() {
   return (
     <div
       ref={root}
-      // Synara's route card: in the rail layout the page sits in the inset block under the
-      // shell band, like every other route, its top strip on the band.
       className={cn("hb mates-shell", CHAT_CONTENT_CARD_CLASS_NAME)}
       data-narrow={taskOver ? fit : undefined}
     >

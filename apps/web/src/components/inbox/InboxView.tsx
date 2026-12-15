@@ -1,11 +1,3 @@
-// FILE: InboxView.tsx
-// Purpose: The Inbox page (all builds): a task column (what needs the user, what is running,
-//          what finished, and today's to-dos) beside the day told as short written cards ("Your best model
-//          was ..."). Cards and groups exist only when the user's data does, and the grid
-//          closes the gaps they leave. Colors come from the theme.
-// Layer: Inbox route surface
-// Exports: InboxView (default)
-
 import type {
   SavedInboxRecap,
   ServerProviderUsageSnapshot,
@@ -157,7 +149,6 @@ function Tile({ className, children }: { className?: string | undefined; childre
   return <section className={cn("min-w-0 rounded-2xl bg-muted", className)}>{children}</section>;
 }
 
-/** A provider logo or project favicon sized by the caller (text-sized in the digest). */
 function InboxGlyph({
   icon,
   projectById,
@@ -187,7 +178,6 @@ const TONE_CLASS_NAME: Record<InboxTone, string> = {
   bad: "text-destructive",
 };
 
-/** Morning, afternoon, and evening side by side, each with its prompts and hourly bars. */
 function SlotColumns({ slots }: { slots: readonly InboxSlotSummary[] }) {
   const { t, formatLocale } = useTranslation();
 
@@ -232,7 +222,6 @@ function SlotColumns({ slots }: { slots: readonly InboxSlotSummary[] }) {
   );
 }
 
-// A part's key is its offset in the sentence: stable for the same text, unique within it.
 function keyedParts(parts: readonly DigestPart[]) {
   let offset = 0;
   return parts.map((part) => {
@@ -326,7 +315,6 @@ function tokenLine(values: readonly number[], count: number, max: number): strin
 function TokenSpark({ today, hoursInDay }: { today: readonly number[]; hoursInDay: number }) {
   const max = Math.max(1, ...today);
   return (
-    // Only where the tile has room beside the value; on a phone the number matters more.
     <svg
       viewBox="0 0 64 20"
       className="ml-auto hidden h-5 w-16 shrink-0 text-foreground @2xl:block"
@@ -344,7 +332,6 @@ function TokenSpark({ today, hoursInDay }: { today: readonly number[]; hoursInDa
   );
 }
 
-/** One compact tile: a quiet lead, the value with its logo, and one short line. */
 function CompactTile({
   tile,
   projectById,
@@ -646,7 +633,6 @@ export default function InboxView() {
     ...githubInboxReviewBadgeQueryOptions(settings.githubInboxSort),
     enabled: inboxAvailable && projects.some((project) => project.kind === "project"),
   });
-  // Shares the ["automations"] cache the sidebar keeps live.
   const automationsQuery = useQuery({
     queryKey: automationQueryKey,
     queryFn: () => ensureNativeApi().automation.list({}),
@@ -696,11 +682,9 @@ export default function InboxView() {
   };
   const dateLabel = new Intl.DateTimeFormat(formatLocale, LONG_DATE_OPTIONS).format(nowMs);
 
-  // Today's to-dos, where the connected server offers Tasks.
   const tasksAvailable = useTasksSurfaceEnabled() && inboxAvailable;
   const { todos } = useTodoList(tasksAvailable);
   const todoMutations = useTodoMutations();
-  // Ticks faster than the page: a just-linked chat settles from Starting to missing.
   const taskNowMs = useNowMs(tasksAvailable, 15_000);
   const now = useMemo(() => new Date(taskNowMs), [taskNowMs]);
   const taskRows = useTaskRows(todos, now);
@@ -762,7 +746,6 @@ export default function InboxView() {
           mutations={todoMutations}
           className="@container"
         >
-          {/* Nearly the whole page, with the same room on every side. */}
           <div className="mx-auto flex w-full max-w-[1760px] flex-col gap-5 p-5 @2xl:gap-7 @2xl:p-8 @5xl:p-10">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">

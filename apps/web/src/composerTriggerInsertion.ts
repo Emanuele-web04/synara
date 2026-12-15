@@ -1,8 +1,5 @@
-// FILE: composerTriggerInsertion.ts
-// Purpose: Pure helpers that normalise the text around a composer trigger replacement
-//          so back-to-back chips stay separated and a trailing space is never doubled.
-// Layer: Composer logic utilities (no DOM, no React)
-// Exports: ensureLeadingSpaceForReplacement, extendReplacementRangeForTrailingSpace
+// Pure helpers that normalise the text around a composer trigger replacement
+// so back-to-back chips stay separated and a trailing space is never doubled.
 
 // If the replacement ends with a trailing space and the character at `rangeEnd`
 // is already a space, swallow it so the composer never ends up with two spaces

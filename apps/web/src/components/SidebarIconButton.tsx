@@ -1,13 +1,10 @@
-// FILE: SidebarIconButton.tsx
-// Purpose: Single square icon-button primitive shared by every sidebar control
-//          (section headers, project headers, and row hover actions).
-// Layer: Sidebar UI primitive
-// Exports: SidebarIconButton, SidebarIconButtonSize
+// Single square icon-button primitive shared by every sidebar control
+// (section headers, project headers, and row hover actions).
 // Why: The sidebar had ~7 near-identical `sidebar-icon-button inline-flex size-N`
-//      + `<Icon size-3.5>` buttons, several redundantly wrapped in their own
-//      Tooltip/MenuTrigger blocks. This collapses them into one variant-driven
-//      button so size, hover tone, tooltip, and the optional menu-trigger element
-//      stay consistent in one place.
+// + `<Icon size-3.5>` buttons, several redundantly wrapped in their own
+// Tooltip/MenuTrigger blocks. This collapses them into one variant-driven
+// button so size, hover tone, tooltip, and the optional menu-trigger element
+// stay consistent in one place.
 
 import {
   cloneElement,
@@ -30,7 +27,6 @@ const SLOT_SIZE = {
    * controlled onboarding tooltip) and reuses this token instead of hardcoding it.
    */
   header: "size-6 rounded-md",
-  /** Surface picker row. */
   lg: "size-7",
 } as const;
 
@@ -46,9 +42,7 @@ type TooltipSide = "top" | "right" | "bottom" | "left";
 export type SidebarIconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
   /** Optional content for controls that share the sidebar hit target, such as update progress. */
   children?: ReactNode;
-  // Accepts both our LucideIcon adapters and raw react-icons glyphs.
   icon: ComponentType<{ className?: string }>;
-  // Always rendered as the accessible name (aria-label).
   label: string;
   /** Tailwind glyph scale; ignored when `iconClassName` is set. */
   glyph?: SidebarGlyphVariant;

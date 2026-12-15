@@ -1,10 +1,3 @@
-// FILE: useTodos.ts
-// Purpose: React Query access to the Tasks view's to-dos — the cached list, optimistic
-//          create/update/delete mutations, the live event subscription, and the rows
-//          joined with each linked chat's live status.
-// Layer: Tasks UI hooks
-// Exports: useTodoList, useTodoMutations, useTodoEventSubscription, useTaskRows
-
 import type {
   Todo,
   TodoCreateInput,
@@ -98,7 +91,6 @@ const withLaterPendingUpdates = (todo: Todo, settled: TodoUpdateInput): Todo => 
     .reduce(applyPendingUpdate, todo);
 };
 
-/** Keep only pending edited fields over server events; unrelated remote changes stay live. */
 function applyTodoEventHoldingEdits(
   prev: TodoListResult | undefined,
   event: Parameters<typeof applyTodoEvent>[1],
@@ -154,7 +146,6 @@ export function useTodoList(enabled = true) {
   };
 }
 
-/** Keeps the shared ["todos"] cache live. Mount once, where the app shell lives. */
 export function useTodoEventSubscription(enabled = true) {
   const queryClient = useQueryClient();
   useEffect(() => {
@@ -252,7 +243,6 @@ export function useTodoMutations() {
       await cancelListFetch();
       const previous = readTodo(input.id);
       if (previous) {
-        // Keep the stored updatedAt: the server's reply is newer and replaces this copy.
         const optimistic = applyPendingUpdate(previous, pending);
         setList((todos) => todos.map((todo) => (todo.id === input.id ? optimistic : todo)));
       }
@@ -336,7 +326,6 @@ export function useTodoMutations() {
   };
 }
 
-/** Every to-do joined with its linked chat and the status that chat implies. */
 /** `now` lets a just-linked chat read as Starting until its link settles; omit it where only attention counts. */
 export function useTaskRows(todos: readonly Todo[], now?: Date): TaskRowModel[] {
   // The sidebar uses this hook even with no to-dos. Unrelated chat activity must not

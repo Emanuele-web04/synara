@@ -1,12 +1,8 @@
-// FILE: LocalImagePreview.tsx
-// Purpose: Shared local-image loading state and error card, plus the panel
-//          preview surface used by editor file and diff views.
-// Layer: Web UI primitive
-// Exports: useLocalImagePreview, useLocalImageDownloadClick, LocalImageErrorCard,
-//          LocalImagePreview
+// Shared local-image loading state and error card, plus the panel
+// preview surface used by editor file and diff views.
 // Notes: Pure UI; image URL building lives in `~/lib/localImageUrls`. The chat
-//        markdown variant (`GeneratedMarkdownImage`) composes the same hook and
-//        error card with its own inline frame/overlay rendering.
+// markdown variant (`GeneratedMarkdownImage`) composes the same hook and
+// error card with its own inline frame/overlay rendering.
 
 import { type ComponentProps, type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 
@@ -184,7 +180,6 @@ export function useLocalImageDownloadClick(input: {
 // defaults to images; other media (e.g. LocalVideoPreview) pass their own.
 export function LocalImageErrorCard(props: {
   downloadUrl: string;
-  /** `downloadName` from useLocalImagePreview. */
   downloadName: string;
   className?: string | undefined;
   title?: string | undefined;

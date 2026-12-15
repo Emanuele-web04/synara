@@ -1,7 +1,5 @@
-// FILE: FeatureTourDialog.tsx
-// Purpose: Runs the app tour when the user replays it from Settings. It never starts on
-//          its own: first launch shows only onboarding. The tour itself is AppTour.
-// Layer: Root web overlay
+// Runs the app tour when the user replays it from Settings. It never starts on
+// its own: first launch shows only onboarding. The tour itself is AppTour.
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -58,7 +56,6 @@ export function FeatureTourDialog() {
   const otherDialog = useOtherDialogOpen(replay);
   const [ready, setReady] = useState(false);
   const blocked = startupBlocking || importing || otherDialog;
-  // The quiet interval lets a closing dialog's exit animation settle first.
   useEffect(() => {
     if (!replay || blocked || owner !== null || ready) return;
     const timer = window.setTimeout(() => setReady(true), 350);

@@ -1,10 +1,3 @@
-// FILE: ProvidersSettingsPanel.tsx
-// Purpose: Settings → Providers. The drag-sortable Agents list with enablement, picker
-//          visibility, provider-wide CLI options, and updates; process priority; and
-//          provider update checks. Accounts live on the Accounts page.
-// Layer: Settings panel
-// Exports: ProvidersSettingsPanel, ProvidersSettingsPanelProps
-
 import {
   TURN_IDLE_TIMEOUT_CHOICES,
   PROVIDER_DISPLAY_NAMES,
@@ -110,7 +103,6 @@ export type ProvidersSettingsPanelProps = AppSettingsBinding & {
   readonly providerTarget?: ProviderKind | null;
   readonly resetEpoch: number;
   readonly updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
-  /** Opens the Accounts page on one provider's accounts. */
   readonly onManageAccounts: (provider: ProviderKind) => void;
 };
 
@@ -245,7 +237,6 @@ export function ProvidersSettingsPanel({
     new Set(settings.disabledProviders),
     new Set(defaults.disabledProviders),
   );
-  // Only what the Agents list resets: accounts are the Accounts page's.
   const agentsListDirty =
     providerEnablementDirty ||
     !setsEqual(new Set(settings.hiddenProviders), new Set(defaults.hiddenProviders)) ||
@@ -410,7 +401,6 @@ export function ProvidersSettingsPanel({
     updateSettings({
       hiddenProviders: defaults.hiddenProviders,
       providerOrder: defaults.providerOrder,
-      // Provider-wide CLI options only; accounts stay as they are.
       ...createProviderCliFieldsResetPatch(defaults),
     });
     setOpenInstallProviders(createClosedProviderInstallDisclosureState());

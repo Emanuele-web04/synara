@@ -1,12 +1,3 @@
-// FILE: composerComputerControlHint.ts
-// Purpose: Visibility rule and copy for the composer hint that suggests Medium
-//   effort while a chat drives the desktop. Desktop turns are dominated by
-//   per-step model think time, and the act loop ("look at the screenshot, click
-//   the obvious thing") reads the same at Medium as at High.
-// Layer: Chat composer state helpers
-// Exports: shouldShowComputerControlEffortHint + hint constants
-// Depends on: resolved composer trait selection (composerTraits)
-
 import { type ProviderKind } from "@synara/contracts";
 
 import type { ComposerTraitSelection } from "./composerTraits";
@@ -32,7 +23,6 @@ export interface ComputerControlEffortHintInput {
   readonly enableComputerControl: boolean;
   /** Server-side desktop control availability; a tip about speed is noise without it. */
   readonly computerControlAvailable: boolean;
-  /** `dismissedComputerControlEffortHint` — set by both the apply and dismiss actions. */
   readonly dismissed: boolean;
   readonly provider: ProviderKind;
   readonly traits: ComputerControlEffortHintTraits;
@@ -53,7 +43,6 @@ export function shouldShowComputerControlEffortHint(
     return false;
   }
   const { effort, defaultEffort, effortLevels, ultrathinkPromptControlled } = input.traits;
-  // A prompt-driven mode (Ultrathink) owns effort; the picker refuses changes too.
   if (ultrathinkPromptControlled) {
     return false;
   }

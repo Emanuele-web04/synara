@@ -1,13 +1,3 @@
-// FILE: ComposerCapsule.tsx
-// Purpose: Floating capsules above the composer input. Activity that used to stack as
-// w-14/15 strips (live changes, tasks, workflow, goal, tips, running agents,
-// reconnecting) collapses into one compact pill each, in a wrapping row that floats over
-// the transcript. A capsule can act on click, carry trailing actions, or open its full
-// panel in a popover above it. Queued follow-ups stay a stacked panel.
-// Layer: Chat composer UI
-// Exports: ComposerCapsuleRow, ComposerCapsule, ComposerCapsulePopover,
-// COMPOSER_CAPSULE_ACTION_CLASS_NAME
-
 import { useRef, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -32,7 +22,6 @@ const COMPOSER_CAPSULE_CLASS_NAME = [
 const COMPOSER_CAPSULE_INTERACTIVE_CLASS_NAME =
   "cursor-pointer outline-none after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:transition-colors hover:text-foreground hover:after:bg-[var(--color-background-button-secondary-hover)] focus-visible:ring-1 focus-visible:ring-ring/60 data-popup-open:text-foreground data-popup-open:after:bg-[var(--color-background-button-secondary-hover)]";
 
-/** Text action inside a capsule (tip "Turn on", "Use Medium"). */
 export const COMPOSER_CAPSULE_ACTION_CLASS_NAME = cn(
   COMPOSER_INLINE_ACTION_PILL_CLASS_NAME,
   "rounded-full px-2 py-0 text-ui-sm leading-5",
@@ -44,8 +33,6 @@ export function ComposerCapsuleRow({ children }: { children: ReactNode }) {
   return (
     <div
       data-composer-capsule-row=""
-      // Clicks between capsules fall through to the transcript under the overlay; the row
-      // disappears (with its gap) when every capsule renders null.
       className="pointer-events-none flex min-w-0 flex-wrap items-center gap-1.5 pb-2 empty:hidden"
     >
       {children}
@@ -58,12 +45,10 @@ interface ComposerCapsuleProps {
   children: ReactNode;
   /** Makes the whole capsule a button. Ignored when `actions` are present. */
   onClick?: (() => void) | undefined;
-  /** Trailing controls (tip action, dismiss) beside the label. */
   actions?: ReactNode;
   title?: string | undefined;
   /** Accessible name when the visible label is abbreviated (an action-style capsule). */
   ariaLabel?: string | undefined;
-  /** Text direction for the label, for user or provider-authored content. */
   contentDir?: "auto" | "ltr" | "rtl" | undefined;
   role?: string;
   testId?: string;
@@ -132,7 +117,6 @@ interface ComposerCapsulePopoverProps {
   title?: string | undefined;
   testId?: string;
   popupTestId?: string;
-  /** The full panel. A function receives `close` for actions that hand focus back. */
   children: ReactNode | ((close: () => void) => ReactNode);
 }
 

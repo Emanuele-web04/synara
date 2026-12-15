@@ -1,12 +1,9 @@
-// FILE: useCanvasGestures.ts
-// Purpose: The canvas's pointer gestures: pan, click and drag to select and move, resize
-//          handles, flex spacing handles, marquee, drawing frames, shapes and text, comments and
-//          double-click. A gesture lives in a ref and writes its preview straight to the DOM
-//          (camera, frame wrappers, layer styles, the overlay, the gesture layer, the live
-//          geometry the inspector reads): the canvas renders when a gesture starts and when it
-//          settles, never while the pointer moves.
-// Layer: Canvas editor input
-// Exports: useCanvasGestures, CanvasFrameDrafts, CanvasPendingComment
+// The canvas's pointer gestures: pan, click and drag to select and move, resize
+// handles, flex spacing handles, marquee, drawing frames, shapes and text, comments and
+// double-click. A gesture lives in a ref and writes its preview straight to the DOM
+// (camera, frame wrappers, layer styles, the overlay, the gesture layer, the live
+// geometry the inspector reads): the canvas renders when a gesture starts and when it
+// settles, never while the pointer moves.
 
 import type { CanvasFrameLayoutPatch, DesignFrame, DesignViewport } from "@synara/contracts";
 import {
@@ -118,16 +115,11 @@ type Gesture =
       collapse: boolean;
       items: readonly CanvasSelectionItem[];
       dragging: boolean;
-      /** Frames and freely placed layers that move, by selection key. */
       moving: Map<string, Moving & { item: CanvasSelectionItem }>;
-      /** Overlay boxes that follow the drag: what moves, and selected layers inside a moving frame. */
       boxes: Set<string>;
-      /** Cmd/Ctrl press: a drag becomes a marquee that reaches into containers. */
       deep: boolean;
-      /** One flow (non-absolute) layer: dragging reorders it inside its layout. */
       flow: LayerItem | null;
       drop: FlowDrop | null;
-      /** One free layer dragged over another container moves into it on release. */
       reparent: ParentDrop | null;
     }
   | {
@@ -139,11 +131,8 @@ type Gesture =
       last: Last | null;
       item: CanvasSelectionItem;
       handle: ResizeHandle;
-      /** Frames: x/y/size; layers: left/top and offset size. */
       origin: WorldRect;
-      /** The layer's world box as the overlay measured it, which a preview is relative to. */
       measured: WorldRect | null;
-      /** The layer's rotation in degrees: its handles resize along its own axes. */
       angle: number;
       free: boolean;
       wrapper: HTMLElement | null;
@@ -157,7 +146,6 @@ type Gesture =
       world: Point;
       item: LayerItem;
       handle: SpacingHandle;
-      /** The CSS property written: a padding side, or the gap along the main axis. */
       property: string;
       origin: number;
       row: boolean;
@@ -173,7 +161,6 @@ type Gesture =
       prior: readonly CanvasSelectionItem[] | null;
       /** The selection before the gesture, so the net change is one undo step. */
       before: readonly CanvasSelectionItem[];
-      /** The last pointer position: holding Space moves the marquee with it. */
       last: Point;
     }
   | {
@@ -182,13 +169,11 @@ type Gesture =
       x: number;
       y: number;
       tool: "frame" | "rectangle" | "text";
-      /** The last pointer position: holding Space moves the box's origin with it. */
       last: Point;
       modifiers: { shift: boolean; alt: boolean };
     }
   | { type: "comment"; pointer: number; x: number; y: number; pending: CanvasPendingComment };
 
-/** The element that positions a frame on the world (its label and shadow host live in it). */
 function frameWrapper(editor: Pick<CanvasEditorApi, "elementFor">, frameId: string) {
   const root = editor.elementFor({ kind: "frame", frameId });
   const owner = root?.getRootNode();
@@ -214,7 +199,6 @@ const clampFrameSize = (result: WorldRect) => ({
   ),
 });
 
-/** Runs `task` once per animation frame with the latest arguments it was scheduled with. */
 function frameThrottle<A extends unknown[]>(task: (...args: A) => void) {
   let pending: A | null = null;
   let id = 0;
@@ -269,11 +253,9 @@ export function useCanvasGestures(input: {
   root: RefObject<HTMLDivElement | null>;
   gestureLayer: RefObject<CanvasGestureLayer | null>;
   overlay: RefObject<CanvasOverlayHandle | null>;
-  /** The page's frames as shown (drafts applied). */
   frames: readonly DesignFrame[];
   tool: CanvasTool;
   panning: boolean;
-  /** Space is held: a marquee in progress moves with the pointer. */
   spaceHeld: () => boolean;
   setDrafts: Dispatch<SetStateAction<CanvasFrameDrafts>>;
   setHover: Dispatch<SetStateAction<CanvasSelectionItem | null>>;
@@ -283,14 +265,8 @@ export function useCanvasGestures(input: {
   /** A Comment tool click outside every frame, where a comment cannot attach. */
   onCommentMissed: () => void;
   onRenameFrame: (frameId: string) => void;
-  /**
-   * A resize handle was double-clicked: its axes fit the content (fill the parent with Alt).
-   * `axes` are the handle's: a corner both, an edge one.
-   */
   onHandleDoubleClick?: (axes: readonly ("width" | "height")[], fill: boolean) => void;
-  /** The placeholder of a new text layer. */
   newText: string;
-  /** The marquee's "N selected" chip. */
   countLabel: (count: number) => string;
 }) {
   const {
@@ -310,7 +286,6 @@ export function useCanvasGestures(input: {
   const gesture = useRef<Gesture | null>(null);
   // The double-click: the press before this one, while it can still be the first click.
   const lastClick = useRef<{ time: number; x: number; y: number } | null>(null);
-  /** The last press on a resize handle, for its double-click. */
   const lastHandlePress = useRef<{ time: number; x: number; y: number; handle: string } | null>(
     null,
   );
@@ -349,7 +324,6 @@ export function useCanvasGestures(input: {
     }
     if (element) element.style.cursor = handle ? getComputedStyle(handle).cursor : "";
   };
-  /** Marks the viewport once the gesture really drags (canvasGestureHidesChrome). */
   const markDragging = (event: { clientX: number; clientY: number; pointerId: number }) => {
     const element = rootRef.current;
     const current = gesture.current;
@@ -372,10 +346,6 @@ export function useCanvasGestures(input: {
   /** The pointer's world position: a drag follows it, so a wheel pan or zoom keeps it in step. */
   const worldAt = (point: Point) => screenToWorld(camera.get(), point.x, point.y);
 
-  /**
-   * The hit test at a client point in one frame: every layer within the tolerance, deepest
-   * last (`orderHitStack`), and the layer a click acts on.
-   */
   const stackAt = (frameId: string, clientX: number, clientY: number) => {
     const current = latest.current.editor;
     const frameRoot = current.elementFor({ kind: "frame", frameId });
@@ -388,7 +358,6 @@ export function useCanvasGestures(input: {
       const id = element.getAttribute(DESIGN_LAYER_ATTRIBUTE);
       return id ? [id] : [];
     });
-    // Layers within the tolerance, inside the topmost one under the pointer (or the frame).
     const scope = exact[0]
       ? current.elementFor({ kind: "layer", frameId, layerId: exact[0] })
       : frameRoot;
@@ -420,7 +389,6 @@ export function useCanvasGestures(input: {
       current.frames,
       screenToWorld(camera.get(), clientX - box.left, clientY - box.top),
     );
-    // A locked frame and everything in it is out of reach.
     if (!located || located.frame.locked) return null;
     const frame = located.frame;
     const index = current.editor.layers(frame.id);
@@ -454,7 +422,6 @@ export function useCanvasGestures(input: {
     latest.current = { editor, frames, countLabel: input.countLabel, resolveHit };
   });
 
-  /** A layer's box as far as it is visible: clipped by clipping ancestors and its frame. */
   const visibleLayerRect = (
     origin: DOMRect,
     clips: Map<Element, boolean>,
@@ -513,7 +480,6 @@ export function useCanvasGestures(input: {
     });
   };
 
-  /** The per-frame throttles: made on first use, kept for the canvas's lifetime. */
   const throttles = () => {
     if (throttled.current == null)
       throttled.current = {
@@ -602,7 +568,6 @@ export function useCanvasGestures(input: {
       rootRef.current.releasePointerCapture(pointerId);
   };
 
-  /** Puts everything a gesture previewed back as it was saved. */
   const revert = (current: Gesture) => {
     const timers = throttles();
     timers.marquee.cancel();
@@ -657,7 +622,6 @@ export function useCanvasGestures(input: {
     return () => window.removeEventListener("blur", blur);
   });
 
-  // Nothing scheduled outlives the canvas.
   useEffect(
     () => () => {
       const timers = throttled.current;
@@ -670,7 +634,6 @@ export function useCanvasGestures(input: {
     [],
   );
 
-  /** A double-click: rename, edit text, or drill in. */
   const doubleClick = (event: React.PointerEvent<HTMLDivElement>, label: string | null) => {
     if (readOnly) return false;
     if (label) {
@@ -687,7 +650,6 @@ export function useCanvasGestures(input: {
       if (hit.target === hit.raw && editableText(editor, deepest) && text.start(deepest))
         return true;
     }
-    // Drill from the selected layer the pointer is in (the deepest one), else from the frame.
     const chain = hit.target ? layerChain(index, hit.target) : [];
     const inChain = new Set(chain);
     const current = selection
@@ -703,7 +665,6 @@ export function useCanvasGestures(input: {
       current,
     });
     if (!next || (current && selectionKey(next) === selectionKey(current))) return false;
-    // Shift keeps the rest of the selection: the drilled layer takes its parent's place.
     select(
       event.shiftKey
         ? [
@@ -785,7 +746,6 @@ export function useCanvasGestures(input: {
           isDoubleClick(previous, click)
         ) {
           lastHandlePress.current = null;
-          // n / s size the height, e / w the width, a corner both.
           const axes = [
             ...(/[ew]/.test(side) ? (["width"] as const) : []),
             ...(/[ns]/.test(side) ? (["height"] as const) : []),
@@ -820,7 +780,6 @@ export function useCanvasGestures(input: {
     const additive = event.shiftKey;
     const deep = isMac ? event.metaKey : event.ctrlKey;
     if (tool === "text" && !readOnly) {
-      // The Text tool puts a caret where it clicks in existing text.
       const hit = resolveHit(event.clientX, event.clientY, true);
       if (hit?.target && hit.target === hit.raw) {
         const item: LayerItem = { kind: "layer", frameId: hit.frameId, layerId: hit.target };
@@ -853,7 +812,6 @@ export function useCanvasGestures(input: {
         editor.openComment(null);
         if (!useCanvasEditorStore.getState().commentsHidden) return;
       }
-      // A read-only work takes no new comments.
       if (readOnly) return;
       const world = worldAt(point);
       const located = frameAtPoint(frames, world);
@@ -868,7 +826,6 @@ export function useCanvasGestures(input: {
         : null;
       const layerWorld = layerBox ? screenToWorldRect(layerBox, camera.get()) : null;
       capture(event.pointerId);
-      // The composer opens on pointer up.
       gesture.current = {
         type: "comment",
         ...start,
@@ -892,7 +849,6 @@ export function useCanvasGestures(input: {
       ? { kind: "frame", frameId: label }
       : (resolveHit(event.clientX, event.clientY, deep)?.item ?? null);
     if (!pressed) {
-      // The net change of the marquee is one undo step.
       const before = selection;
       if (!additive) select([], { record: false });
       capture(event.pointerId);
@@ -973,7 +929,6 @@ export function useCanvasGestures(input: {
     return shift ? constrainToAxis(delta) : delta;
   };
 
-  /** A press's drag at a pointer position: also re-run when the camera moves under it. */
   const movePress = (current: Extract<Gesture, { type: "press" }>, last: Last) => {
     current.last = last;
     if (current.flow) {
@@ -1077,9 +1032,7 @@ export function useCanvasGestures(input: {
       const labelled =
         (event.target as HTMLElement).closest<HTMLElement>("[data-canvas-frame-label]")?.dataset
           .canvasFrameLabel ?? null;
-      // A locked frame's label is out of reach, as a press on it is.
       const label = labelled && !frameById.get(labelled)?.locked ? labelled : null;
-      // The hit test waits for a frame.
       throttles().hover.schedule(
         { x: event.clientX, y: event.clientY },
         label,
@@ -1107,7 +1060,6 @@ export function useCanvasGestures(input: {
         return;
       lastClick.current = null;
       if (!current.dragging && current.deep) {
-        // Cmd/Ctrl-drag selects with a marquee even over content.
         gesture.current = {
           type: "marquee",
           pointer: current.pointer,
@@ -1152,7 +1104,6 @@ export function useCanvasGestures(input: {
       return;
     }
     if (current.type === "marquee") {
-      // Holding Space moves the marquee with the pointer.
       if (input.spaceHeld()) {
         current.x += point.x - current.last.x;
         current.y += point.y - current.last.y;
@@ -1168,8 +1119,6 @@ export function useCanvasGestures(input: {
       return;
     }
     if (current.type === "draw" && current.tool !== "text") {
-      // Space moves the origin with the pointer; Shift squares the box, Alt grows it from the
-      // centre.
       if (input.spaceHeld()) {
         current.x += point.x - current.last.x;
         current.y += point.y - current.last.y;
@@ -1236,7 +1185,6 @@ export function useCanvasGestures(input: {
     await finishDraw(current, point, last.modifiers);
   };
 
-  /** ⌥-drag: copies land where the drag ended; the originals go back. */
   const finishDuplicate = async (current: Extract<Gesture, { type: "press" }>, delta: Point) => {
     const created: CanvasSelectionItem[] = [];
     await editor.batch(async () => {
@@ -1344,7 +1292,6 @@ export function useCanvasGestures(input: {
     }
     const delta = worldDelta(current.world, last.point, last.modifiers.shift);
     if (last.modifiers.alt) {
-      // The originals go back where they were; the copies take the dropped positions.
       for (const { item, origin, wrapper } of current.moving.values())
         if (item.kind === "frame") place(wrapper, origin);
         else editor.discardPreview([item]);
@@ -1367,7 +1314,6 @@ export function useCanvasGestures(input: {
       });
     for (const { item, at } of layers)
       editor.previewStyles([item], { left: `${at.x}px`, top: `${at.y}px` }, { quiet: true });
-    // One free layer dropped over another container moves into it, where it was dropped.
     const reparent =
       layers.length === 1
         ? resolveParentDrop(editor, rootRef.current!, layers[0]!.item, last.client.x, last.client.y)
@@ -1393,13 +1339,11 @@ export function useCanvasGestures(input: {
       if (framePatches.length)
         framesSaved = (await editor.run({ kind: "layout", frames: framePatches })) !== null;
     });
-    // A refused save puts the canvas back to what is saved.
     if (failed.length) editor.discardPreview(failed);
     if (!framesSaved) dropDrafts(framePatches.map((patch) => patch.id));
     if (failed.length || !framesSaved) overlay.current?.settle();
   };
 
-  /** The move into a new parent and the position that keeps the layer where it was dropped. */
   const reparentEdit = (item: LayerItem, target: ParentDrop): DesignLayerEdit[] | null => {
     const element = editor.elementFor(item);
     const frameRoot = editor.elementFor({ kind: "frame", frameId: item.frameId });

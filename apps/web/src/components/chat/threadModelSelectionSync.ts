@@ -1,11 +1,3 @@
-// FILE: threadModelSelectionSync.ts
-// Purpose: Keeps a started chat's composer model, effort and speed in step with the
-//          selection stored on the thread: the user's picks are stored right away,
-//          and a change made on another client (the phone) shows in the composer. A
-//          sync made `acrossProviders` (a mate's engine) stores a change of provider too.
-// Layer: Chat composer logic
-// Exports: createThreadModelSelectionSync, threadModelSelectionToPersist
-
 import type { ModelSelection, ThreadId } from "@synara/contracts";
 
 import { modelSelectionStorageKey } from "../../composerDraftModels";
@@ -21,7 +13,6 @@ export interface ThreadModelSelectionView {
   readonly serverModelSelection: ModelSelection | null | undefined;
   /** What a send would store: the composer's normalized selection. */
   readonly composerModelSelection: ModelSelection;
-  /** The selections the composer's queued turns were queued with. */
   readonly queuedModelSelections: ReadonlyArray<ModelSelection>;
 }
 
@@ -70,11 +61,8 @@ function isPending(state: ThreadSyncState): boolean {
 }
 
 export interface ThreadModelSelectionSync {
-  /** The chat as the composer last rendered it. */
   updateView: (view: ThreadModelSelectionView) => void;
-  /** The user committed a model, effort or speed pick in this chat's composer. */
   committed: (threadId: ThreadId) => void;
-  /** The thread's stored selection may have changed. */
   serverChanged: (threadId: ThreadId) => void;
   /** Stores a pick still waiting out its pause now, as the composer leaves the chat. */
   flush: (threadId: ThreadId) => void;
@@ -112,10 +100,8 @@ export function createThreadModelSelectionSync(deps: {
   const schedule = (threadId: ThreadId) => {
     const state = stateFor(threadId);
     if (!isPending(state)) state.serverAtPendingStart = state.view?.serverModelSelection;
-    // A send in progress stores the composer's selection first; this pick follows it.
     if (state.stopWaitingForSend !== null) return;
     if (state.timer !== null) clearTimeout(state.timer);
-    // The pause folds rapid changes (an effort slider, repeated toggles) into one write.
     state.timer = setTimeout(() => {
       state.timer = null;
       write(threadId);
@@ -161,7 +147,6 @@ export function createThreadModelSelectionSync(deps: {
       (error: unknown) => {
         state.inFlight -= 1;
         deps.reportFailure(error);
-        // A refused change goes back to what the thread actually runs.
         const stored = state.view?.serverModelSelection;
         if (stored && !isPending(state)) deps.showSelection(threadId, stored);
       },
@@ -171,7 +156,6 @@ export function createThreadModelSelectionSync(deps: {
   const show = (threadId: ThreadId) => {
     const state = stateFor(threadId);
     const view = state.view;
-    // Our own pending write is newer than whatever the server reports meanwhile.
     if (!view?.serverModelSelection || isPending(state)) return;
     const stored = view.serverModelSelection;
     // Starting a queued turn stores the selection it was queued with. A pick made

@@ -1,7 +1,4 @@
-// FILE: BrowserPanel.tsx
-// Purpose: Renders the in-app browser chrome and mirrors the native Electron view.
-// Layer: Desktop-only React component
-// Depends on: browserStateStore, nativeApi browser bridge, DiffPanelShell
+// Renders the in-app browser chrome and mirrors the native Electron view.
 //
 // Note: raw <button>s for autocomplete-suggestion rows and tab-title activate
 // regions are intentional — list-row and tab semantics, not shadcn Buttons.
@@ -184,8 +181,6 @@ export function BrowserAnnotationButton(props: {
   );
 }
 
-// The browser itself lives inside a sheet, and toast portals/positioners are just
-// layout containers. Treating either as blockers hides the WebContentsView.
 const NATIVE_BROWSER_NON_OBSCURING_OVERLAY_SELECTOR = [
   "[data-panel-resize-overlay='true']",
   "[data-floating-browser-controls='true']",

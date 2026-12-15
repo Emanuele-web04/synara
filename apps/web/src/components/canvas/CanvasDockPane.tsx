@@ -27,7 +27,6 @@ import {
 } from "./canvasPane";
 import { CanvasPageMenu } from "./CanvasPageMenu";
 
-/** Below this width the side pane shows the canvas alone; Open full size has the full layout. */
 export const INSPECTOR_MIN_PANE_WIDTH = 560;
 /** Below this width the header drops the zoom so the title and page keep their room. */
 const HEADER_ZOOM_MIN_PANE_WIDTH = 420;
@@ -180,7 +179,6 @@ export default function CanvasDockPane({
                   pageId={page.id}
                   onSelect={(next) => openCanvasPane(hostThreadId, work.id, next)}
                 />
-                {/* As in the full layout's header: archived, or updates unavailable. */}
                 <CanvasHeaderStatus
                   workId={work.id}
                   readOnly={readOnly}

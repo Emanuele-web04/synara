@@ -202,7 +202,6 @@ function ComboboxPopup({
   );
 }
 
-// Match Input and Select sizing, including changes to the app typography setting.
 function ComboboxItem({
   className,
   children,

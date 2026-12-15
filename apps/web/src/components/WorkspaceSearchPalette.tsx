@@ -1,9 +1,7 @@
-// FILE: WorkspaceSearchPalette.tsx
-// Purpose: Minimal command-style palette for searching the current project's
-//          files/directories by name and its contents (grep-style snippets).
-//          Deliberately compact: a bare 44px input row, 28px result rows, scalable
-//          UI type, and a single 14px column inset shared by input, label, icons.
-// Layer: Web UI components
+// Minimal command-style palette for searching the current project's
+// files/directories by name and its contents (grep-style snippets).
+// Deliberately compact: a bare 44px input row, 28px result rows, scalable
+// UI type, and a single 14px column inset shared by input, label, icons.
 //
 // Structure: the exported component is a thin dialog shell; all query state
 // lives in the inner content component mounted INSIDE the popup, so Base UI
@@ -63,8 +61,6 @@ const POPUP_CLASS = "max-w-lg border-transparent before:shadow-none dark:before:
 const INPUT_CLASS =
   "font-system-ui h-11 w-full min-w-0 bg-transparent px-3.5 text-ui-lg text-foreground outline-none placeholder:text-muted-foreground";
 
-// The list keeps AutocompleteList's built-in 4px frame; combined with the 10px
-// paddings below, every piece of text lands on the same 14px column.
 const LIST_CLASS = "max-h-[min(30rem,60vh)]";
 
 const GROUP_LABEL_CLASS = "px-2.5 pt-1.5 pb-1 font-normal text-ui-sm text-muted-foreground";
@@ -116,7 +112,6 @@ interface WorkspaceSearchPaletteProps {
   cwd: string | null;
   homeDir: string | null;
   onOpenFile: (relativePath: string) => void;
-  /** Directory results open in the right-dock explorer, revealed in its tree. */
   onOpenDirectory: (relativePath: string) => void;
 }
 

@@ -1,9 +1,3 @@
-// FILE: useInPageGlassOverlay.ts
-// Purpose: Registers a floating in-page surface's wrapper with the glass overlay cutout, so
-//          the content beside it is cut out from under it on a whole-window glass shell.
-// Layer: Desktop window material hook
-// Exports: useInPageGlassOverlay
-
 import { useEffect, useRef } from "react";
 
 import { registerInPageGlassOverlay } from "~/lib/glassOverlayCutout";

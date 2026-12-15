@@ -1,12 +1,3 @@
-// FILE: remoteAccess.ts
-// Purpose: The owner `remoteAccess` RPC as the Connections settings use it — the
-//          call helper plus the pure labels and filters its rows render.
-// Layer: Web remote-access feature logic
-// Exports: callRemoteAccess, RemoteHostState, RemotePairingCode, remoteDeviceKind,
-//          trustedDeviceActivityLabel, activeTrustedDevices, countdownLabel,
-//          remoteAccessErrorMessage
-//          (pairing link, fingerprint and pending-device helpers: @synara/shared/remotePairing)
-
 import type {
   RemoteAccessRequest,
   RemoteAccessResult,
@@ -40,7 +31,6 @@ export function remoteAccessErrorMessage(cause: unknown, fallback: string): stri
 
 export type RemoteDeviceKind = "phone" | "tablet" | "computer";
 
-/** Device labels come from the device itself ("iOS 27.0.1 iPhone", "Ada's MacBook"). */
 export function remoteDeviceKind(label: string): RemoteDeviceKind {
   if (/\bipad/i.test(label)) return "tablet";
   if (/\b(iphone|ios|android|phone)\b/i.test(label)) return "phone";

@@ -1,11 +1,3 @@
-// FILE: SidebarGroupsSurface.logic.ts
-// Purpose: Pure helpers for the Groups sidebar surface — coordinator row labels,
-//          empty states, and new-chat target resolution.
-// Layer: Web view logic (no React)
-// Exports: isGroupThreadRoute, isMateTaskThread, resolveGroupCoordinatorRowLabel,
-//          resolveGroupsListEmptyState, resolveGroupChatTargetProjectId,
-//          activateThreadWhenHydrated
-
 import type { ProjectAgentSummary, ProjectId, ThreadId } from "@synara/contracts";
 
 import { resolveGroupCoordinatorDisplayName } from "../lib/groupCoordinatorName";
@@ -55,7 +47,6 @@ export function isMateTaskThread(
 ): boolean {
   const { mateProjectIds, threadId } = input;
   if (!mateProjectIds || mateProjectIds.size === 0 || threadId === null) return false;
-  // Its own project is a Hub, or an ordinary Hub also has it: Hubs lists it.
   if (isGroupThreadRoute(input)) return false;
   for (const mateProjectId of mateProjectIds) {
     if (input.summariesByProjectId.get(mateProjectId)?.memberThreadIds?.includes(threadId)) {

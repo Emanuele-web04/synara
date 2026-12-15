@@ -1,10 +1,3 @@
-// FILE: useThreadPullRequests.ts
-// Purpose: Shared PR-badge source for thread rows (sidebar tree, activity view, kanban
-//          cards). Polls live git status per checkout plus the stored PR reference per
-//          thread, then resolves which PR each thread row should surface.
-// Layer: UI state hook (resolution rules live in Sidebar.logic.ts)
-// Exports: useThreadPullRequests, resolveThreadPullRequestFallback, toThreadPullRequest
-
 import type {
   GitStatusResult,
   OrchestrationThreadPullRequest,

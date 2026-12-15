@@ -1,9 +1,3 @@
-// FILE: useInspectorModel.ts
-// Purpose: Reads the selected frames and layers for the inspector (computed values from the
-//          live DOM, stored inline declarations from the model) and applies style patches.
-// Layer: Canvas editor state
-// Depends on: CanvasEditorContext (preview/commit), canvasSelection helpers.
-
 import type { DesignFrame } from "@synara/contracts";
 import { isDesignSvgLayer } from "@synara/shared/designCanvasLayers";
 import { designSvgUsesCurrentColor } from "@synara/shared/designCanvasSvg";
@@ -182,7 +176,6 @@ export type InspectorTarget = {
   frame: DesignFrame;
   isFrame: boolean;
   computed: Readonly<Record<ComputedProperty, string>>;
-  /** Stored inline declarations, in order; `declared` keeps the winning value per property. */
   declarations: readonly Declaration[];
   declared: ReadonlyMap<string, string>;
   /** A longhand as the stored style specifies it, shorthands expanded ("" when unset). */
@@ -199,9 +192,7 @@ export type InspectorTarget = {
   } | null;
   /** The padding box an absolute layer is placed in (its offset parent); null for frames. */
   containing: { width: number; height: number } | null;
-  /** Has its own text content (the Text section applies). */
   hasText: boolean;
-  /** Can hold laid-out children (the Flex controls apply). */
   container: boolean;
   /** An inline SVG layer, and whether it paints with `currentColor` (its `color` recolors it). */
   svg: { currentColor: boolean } | null;
@@ -312,7 +303,6 @@ export type InspectorModel = {
   commit: (source: PatchSource, targets?: readonly InspectorTarget[]) => Promise<void>;
 };
 
-/** The model over `targets`, outside React (keyboard commands build one when they run). */
 export function makeInspectorModel(
   editor: CanvasEditorApi,
   targets: readonly InspectorTarget[],
@@ -352,7 +342,6 @@ function readEditableTargets(editor: CanvasEditorApi, selection: readonly Canvas
   });
 }
 
-/** The model of the editor's current selection, read now. */
 export function inspectorModelOf(editor: CanvasEditorApi): InspectorModel {
   return makeInspectorModel(editor, readEditableTargets(editor, editor.selection));
 }
@@ -371,7 +360,6 @@ export function useInspectorModel(): InspectorModel {
   return useMemo(() => makeInspectorModel(editor, targets), [editor, readOnly, targets]);
 }
 
-/** What a styled range reads from its own element; everything else is the block's. */
 const RANGE_COMPUTED: readonly ComputedProperty[] = [
   "font-family",
   "font-weight",
@@ -395,7 +383,6 @@ const RANGE_DECORATION: readonly ComputedProperty[] = [
   "text-decoration-thickness",
 ];
 
-/** The selected characters of one styled range, read as a target of their own. */
 function rangeTarget(
   block: InspectorTarget,
   blockStyle: string,
@@ -458,7 +445,6 @@ export function useTextEditingModel(model: InspectorModel): InspectorModel {
   }, [model, session, version]);
 }
 
-/** The single selected frame or layer's name, as the layers panel shows it; null for several. */
 export function selectionName(model: InspectorModel): string | null {
   const [first] = model.targets;
   if (!first || model.targets.length > 1) return null;
@@ -467,7 +453,6 @@ export function selectionName(model: InspectorModel): string | null {
   return index ? layerLabel(index, first.item.layerId) : first.frame.title;
 }
 
-/** What the single selection is, for the header glyph and its tag ("button"). */
 export function selectionKind(
   model: InspectorModel,
 ): { kind: "frame" | "image" | "text" | "container" | "svg"; tag: string | null } | null {
@@ -479,8 +464,6 @@ export function selectionKind(
   if (first.svg) return { kind: "svg", tag };
   return { kind: first.container ? "container" : "text", tag };
 }
-
-// ── DOM helpers ──────────────────────────────────────────────────────────
 
 let colorContext: CanvasRenderingContext2D | null | undefined;
 
@@ -527,7 +510,6 @@ export function collectFrameColors(root: HTMLElement, limit = 14): string[] {
     .map(([color]) => color);
 }
 
-/** The positioned wrapper of a frame on the board, for live geometry previews. */
 function frameWrapper(editor: CanvasEditorApi, frameId: string): HTMLElement | null {
   const root = editor.elementFor({ kind: "frame", frameId });
   const host =
@@ -537,7 +519,6 @@ function frameWrapper(editor: CanvasEditorApi, frameId: string): HTMLElement | n
 
 export type FrameGeometry = { x: number; y: number; width: number; height: number };
 
-/** Moves or resizes a frame on screen only; the next render (or `restore`) puts it back. */
 export function previewFrameGeometry(
   editor: CanvasEditorApi,
   frameId: string,

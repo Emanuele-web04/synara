@@ -1,9 +1,3 @@
-// FILE: ProjectImportDestinationMenu.tsx
-// Purpose: "Continues with <account>": picks the account an imported copy continues with,
-//          among the destinations the server allows for its store. Shared by the import
-//          dialog's sources rail and the Import a chat card.
-// Layer: Web UI (project import)
-
 import type {
   ProjectImportDestination,
   ProjectImportProvider,

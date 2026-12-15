@@ -1,9 +1,3 @@
-// FILE: useTaskDelegateChat.ts
-// Purpose: The "Chat" choice of the Tasks delegate form — a new chat, or one of the recent
-//          chats that can still take this to-do.
-// Layer: Tasks UI hook
-// Exports: useTaskDelegateChat, TaskDelegateChatState
-
 import type { ThreadId, Todo } from "@synara/contracts";
 import { useMemo, useState } from "react";
 

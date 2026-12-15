@@ -28,11 +28,9 @@ export function useSidechatShortcut({
   revealSidechat,
   onHidden,
 }: {
-  /** The dock host: a thread id, or the GitHub inbox's dock id. */
   threadId: RightDockHostId;
   enabled: boolean;
   keybindings: ResolvedKeybindingsConfig;
-  /** This host's sidechats, newest first. */
   sidechats: readonly { id: ThreadId; sidechatExpiredAt?: string | null }[];
   createSidechat: () => Promise<void>;
   revealSidechat: () => void;

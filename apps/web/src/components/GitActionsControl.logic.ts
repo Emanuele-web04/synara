@@ -543,7 +543,6 @@ export interface GitCommitDialogAction {
   id: GitCommitDialogActionId;
   label: string;
   icon: GitGlyphName;
-  /** Stacked action to dispatch; `create_pr` hands off to the Create PR dialog. */
   action: "commit" | "push" | "commit_push" | "create_pr";
   /** Commit onto a freshly created feature branch instead of the current one. */
   featureBranch: boolean;
@@ -995,5 +994,4 @@ export function resolveLiveThreadBranchUpdate(input: {
   };
 }
 
-// Re-export from shared for backwards compatibility in this module's exports
 export { resolveAutoFeatureBranchName } from "@synara/shared/git";

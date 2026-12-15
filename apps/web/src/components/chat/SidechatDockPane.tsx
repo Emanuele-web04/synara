@@ -1,11 +1,3 @@
-// FILE: SidechatDockPane.tsx
-// Purpose: The right-dock side chat pane, shared by every dock host: the chat thread's dock
-//          (forked sidechats) and the GitHub inbox's dock (standalone sidechats about an item).
-//          Renders the embedded chat, and prunes panes whose thread disappeared once the
-//          creation-sync grace window has passed.
-// Layer: Chat right-dock UI
-// Exports: SidechatDockPane, useSidechatDockPanePruning
-
 import type { ThreadId } from "@synara/contracts";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -42,7 +34,6 @@ export function SidechatDockPane({
   runtimeMode: DockPaneRuntimeMode;
   /** Whether the embedded thread has reached the shell projection yet. */
   threadExists: boolean;
-  /** Canvas hosts a primary chat; other dock hosts retain their existing focus behavior. */
   isFocusedPane?: boolean;
 }) {
   const { t } = useTranslation();

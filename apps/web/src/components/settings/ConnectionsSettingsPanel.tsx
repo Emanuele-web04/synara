@@ -1,9 +1,3 @@
-// FILE: ConnectionsSettingsPanel.tsx
-// Purpose: The Connections pane — three tabs: devices that control this computer,
-//          computers this one controls, and SSH.
-// Layer: Settings UI components
-// Exports: ConnectionsSettingsPanel
-
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";

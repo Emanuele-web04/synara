@@ -1,10 +1,3 @@
-// FILE: PullRequestDisclosureSection.tsx
-// Purpose: The collapsible section the GitHub item details are built from (Description, Checks,
-//          Comments): a hairline-topped heading with the chevron riding to its right and an
-//          optional count, over the shared Collapsible (and its disclosure motion).
-// Layer: Pull request presentation
-// Exports: PullRequestDisclosureSection
-
 import { useState, type ReactNode } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";

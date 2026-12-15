@@ -1,10 +1,3 @@
-// FILE: ImportChatPanel.tsx
-// Purpose: "Import a chat" inside the command palette. One field takes a conversation
-//          ID, `claude --resume <id>`, `codex resume <id>`, a transcript path or title
-//          text; Synara finds the account, store and project folder by itself and shows
-//          them before copying. Empty input lists recent conversations from other tools.
-// Layer: Web UI (project import)
-
 import { Autocomplete as AutocompletePrimitive } from "@base-ui/react/autocomplete";
 import type {
   ProjectId,
@@ -66,7 +59,6 @@ export function ImportChatPanel(props: {
   readonly onClose: () => void;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onImportProjects: () => void;
-  /** Opens the account + ID form for agents other than Codex and Claude Code. */
   readonly otherAgents: { readonly names: string; readonly open: () => void } | null;
 }) {
   const { t } = useTranslation();

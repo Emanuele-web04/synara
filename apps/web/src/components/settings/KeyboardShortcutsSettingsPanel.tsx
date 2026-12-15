@@ -1,9 +1,3 @@
-// FILE: KeyboardShortcutsSettingsPanel.tsx
-// Purpose: Settings → Keybindings: every built-in command with its shortcuts, each one
-//          changed, added, or removed in place, plus the reset back to what ships.
-// Layer: Settings UI components
-// Depends on: the shortcut editor model, the recorder dialog, server keybindings config, and the Kbd pill.
-
 import type {
   ResolvedKeybindingsConfig,
   ServerConfig,
@@ -44,7 +38,6 @@ import { useTranslation } from "~/i18n";
 // Stable empty reference while the server config query is still loading.
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 
-/** The live bindings as editor rows, and the one call that changes them. */
 function useShortcutEditor() {
   const { t } = useTranslation();
 
@@ -87,7 +80,6 @@ function useShortcutEditor() {
   };
 }
 
-/** Header action for the Keybindings section: puts every built-in shortcut back. */
 export function KeyboardShortcutsResetButton() {
   return readWorkspaceFrame() ? null : <LocalKeyboardShortcutsResetButton />;
 }

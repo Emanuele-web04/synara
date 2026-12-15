@@ -283,8 +283,6 @@ export function SingleChatSurface(props: {
     baseRev: DiffEditBaseRev;
     returnMode: "file" | "diff";
   } | null>(null);
-  // This route component is reused across thread navigations; reload the
-  // persisted editor view state when the thread changes.
   const editorViewStateThreadIdRef = useRef(props.threadId);
   useEffect(() => {
     if (editorViewStateThreadIdRef.current === props.threadId) {
@@ -649,9 +647,6 @@ export function SingleChatSurface(props: {
         requestExplorerReveal(props.threadId, directoryPath);
         return true;
       }
-      // In-workspace references map to relative paths for the file-read RPC;
-      // binary previews in a session's scratch workspace (outside the chat
-      // workspace) open by absolute path through the local-image route.
       const targetPath = resolveDockFileOpenTarget(path, workspaceRoot);
       if (!targetPath) {
         return false;
@@ -947,7 +942,6 @@ export function SingleChatSurface(props: {
   const pullRequestPaneStateIcon = usePullRequestPaneStateIcon(
     pullRequestPane ? pullRequestDetailInputFromPane(pullRequestPane) : null,
   );
-  // The canvas tab shows when an agent is working on its work, even from behind another tab.
   const canvasPaneIcons = useMemo(
     () => (canvasAccess === "granted" ? canvasDockPaneIcons(dockState.panes) : undefined),
     [canvasAccess, dockState.panes],

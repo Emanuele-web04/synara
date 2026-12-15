@@ -31,7 +31,6 @@ export function workspaceThreadKey(environmentId: string, threadId: string): str
   return JSON.stringify([environmentId, threadId]);
 }
 
-/** Shared paging keeps remote project rows and keyboard destinations in the same order. */
 export function deriveWorkspaceProjectThreadRows(input: {
   entry: WorkspaceProjectEntry;
   sortOrder: SidebarThreadSortOrder;
@@ -147,7 +146,6 @@ export function mergeSidebarProjects(input: {
       const bIndex = order.get(b.key);
       if (aIndex !== undefined || bIndex !== undefined)
         return (aIndex ?? Number.MAX_SAFE_INTEGER) - (bIndex ?? Number.MAX_SAFE_INTEGER);
-      // Preserve local manual order; every connected row can be moved in the same list.
       return fallbackOrder.get(a.key)! - fallbackOrder.get(b.key)!;
     }
     const left = timestamps.get(a.key)!;
@@ -166,7 +164,6 @@ export function mergeSidebarChats(input: {
   sessions: readonly WorkspaceSession[];
   section: "chats" | "studio";
   sortOrder: SidebarThreadSortOrder;
-  /** Attention-first and held pointer-order keys, shared with the local sidebar lists. */
   sortOptions?: SidebarThreadSortOptions;
 }): WorkspaceThreadEntry[] {
   const entries: WorkspaceThreadEntry[] = [];

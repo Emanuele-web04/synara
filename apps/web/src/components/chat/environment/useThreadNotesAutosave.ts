@@ -1,8 +1,3 @@
-// FILE: useThreadNotesAutosave.ts
-// Purpose: Own the notepad debounce/save/reconcile lifecycle for one thread instance.
-// Layer: Environment panel hook
-// Exports: useThreadNotesAutosave
-
 import { useCallback, useEffect, useRef, useState, type ChangeEventHandler } from "react";
 import type { ThreadId } from "@synara/contracts";
 

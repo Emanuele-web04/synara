@@ -1,10 +1,3 @@
-// FILE: linkChips.ts
-// Purpose: Single source of truth for turning URLs/domains into inline link
-//          chips — normalizing bare domains, GitHub-aware shortening, the icon
-//          variant (github vs favicon), and opening links externally. Shared by
-//          the composer Lexical link node and read-only message chips.
-// Layer: UI utilities
-
 import { readNativeApi } from "~/nativeApi";
 
 const LINK_BODY_SOURCE = String.raw`[^\s<>()\[\]]+`;
@@ -119,7 +112,6 @@ export function parseBareComposerLink(text: string): string | null {
 }
 
 export interface LinkChipDescriptor {
-  /** Display label: shortened GitHub reference, or the de-schemed URL. */
   label: string;
   /** Whether to show the GitHub mark (true) or the globe icon (false). */
   isGitHub: boolean;
@@ -190,7 +182,6 @@ export function describeLinkChip(url: string): LinkChipDescriptor {
   return { label: prettifyUrl(url), isGitHub: false };
 }
 
-/** Opens a URL in the user's external browser, falling back to a new tab. */
 export function openExternalLink(url: string): void {
   const href = normalizeComposerLinkUrl(url) ?? url;
   const api = readNativeApi();

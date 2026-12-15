@@ -1,11 +1,3 @@
-// FILE: mateMentions.logic.ts
-// Purpose: Turns the first plain-text mention of another mate in a mate's message into a link to
-//          that mate's chat (`[Name](thread://id)`), so SynMate draws it as the mate's face and name
-//          (HoloBot's inline mention). Code (fenced and inline), existing links and URLs are left
-//          alone; names match whole words, longest first, case as written.
-// Layer: SynMate logic
-// Exports: linkMateMentions, MateMentionTarget
-
 import type { Mate, ProviderMentionReference } from "@synara/contracts";
 import { mateIdFromMentionPath } from "@synara/shared/threadMentions";
 import {
@@ -58,7 +50,6 @@ function escapeLabel(text: string): string {
 }
 
 function mapUnprotectedText(text: string, transform: (part: string) => string): string {
-  // Split into editable plain runs and protected spans, kept in order.
   const parts: { readonly text: string; readonly plain: boolean }[] = [];
   let cursor = 0;
   for (const match of text.matchAll(PROTECTED)) {

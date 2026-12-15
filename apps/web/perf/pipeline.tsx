@@ -1,20 +1,3 @@
-// FILE: perf/pipeline.tsx
-// Purpose: Pipeline-mode performance harness. Unlike perf/main.tsx (which sets component
-//          state directly), this harness drives real orchestration domain events through
-//          the production reducer -> zustand store -> selectors -> workLog/timeline
-//          derivations -> ChatTranscriptPane, so per-flush store and derivation costs are
-//          measured on the same code path the app runs while a thread streams.
-// Layer: Perf tooling (dev-only page, not shipped in the app bundle)
-// Exposes: window.__synaraPipelinePerf { runStream, runQuiet, scrollCycle, snapshot, resetMetrics }
-//
-// URL params:
-//   messages=<n>      settled seed messages (default 200)
-//   working=0         render as idle instead of mid-turn
-//   instrument=1      patch getBoundingClientRect to count layout reads (keep OFF for
-//                     uninstrumented timing runs — instrumented and timing runs are
-//                     separate by design)
-//   animations=off, shimmer=off, scrollFade=off   style cost toggles (see metrics.ts)
-
 import "../src/index.css";
 
 import { MessageId, ThreadId, TurnId } from "@synara/contracts";
@@ -194,10 +177,6 @@ if (typeof PerformanceObserver !== "undefined") {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Store seeding: a long settled transcript in the REAL normalized store
-// ---------------------------------------------------------------------------
-
 function seedStore(messageCount: number): void {
   const messages: ChatMessage[] = [];
   for (let index = 0; index < messageCount; index += 1) {
@@ -241,10 +220,6 @@ seedStore(seedMessageCount);
 useStore.subscribe(() => {
   metrics.storeCommits += 1;
 });
-
-// ---------------------------------------------------------------------------
-// Event drivers: dispatch real domain events through the production reducer
-// ---------------------------------------------------------------------------
 
 let eventSequence = 1_000;
 
@@ -311,8 +286,6 @@ function readStreamedMessageText(): string | null {
 
 let lastDispatchedText = "";
 
-/** Diagnostic for finalTextMatches failures: where does the stored message diverge
- *  from the last dispatched text? */
 function debugStreamText() {
   const stored = readStreamedMessageText();
   const expected = lastDispatchedText;
@@ -471,10 +444,6 @@ window.__synaraPipelinePerf = {
   debugStreamText,
 };
 
-// ---------------------------------------------------------------------------
-// Component: real selector + real ChatView derivation chain -> real pane
-// ---------------------------------------------------------------------------
-
 function PipelineHarness() {
   const selectThread = useMemo(() => createThreadSelector(THREAD_ID), []);
   const thread = useStore(selectThread);
@@ -484,8 +453,6 @@ function PipelineHarness() {
   const activities = thread?.activities ?? EMPTY_ACTIVITIES;
   const proposedPlans = thread?.proposedPlans ?? EMPTY_PROPOSED_PLANS;
 
-  // Same derivation chain ChatView runs per store flush (workLog entries from
-  // activities, then merged timeline entries), memoized on the same identities.
   const workEntries = useMemo(
     () =>
       deriveWorkLogEntries(activities, working ? STREAM_TURN_ID : undefined, {

@@ -1,22 +1,12 @@
-/**
- * Zustand store for sidebar thread multi-selection state.
- *
- * Supports Cmd/Ctrl+Click (toggle individual), Shift+Click (range select),
- * and bulk actions on the selected set.
- */
-
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
 export interface ThreadSelectionState {
-  /** Currently selected thread IDs. */
   selectedThreadIds: ReadonlySet<ThreadId>;
-  /** The thread ID that anchors shift-click range selection. */
   anchorThreadId: ThreadId | null;
 }
 
 interface ThreadSelectionStore extends ThreadSelectionState {
-  /** Toggle a single thread in the selection (Cmd/Ctrl+Click). */
   toggleThread: (threadId: ThreadId) => void;
   /**
    * Select a range of threads (Shift+Click).
@@ -24,7 +14,6 @@ interface ThreadSelectionStore extends ThreadSelectionState {
    * so the store can compute which threads fall between anchor and target.
    */
   rangeSelectTo: (threadId: ThreadId, orderedThreadIds: readonly ThreadId[]) => void;
-  /** Clear all selection state. */
   clearSelection: () => void;
   /** Remove specific thread IDs from the selection (e.g. after deletion). */
   removeFromSelection: (threadIds: readonly ThreadId[]) => void;

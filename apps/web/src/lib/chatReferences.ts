@@ -1,8 +1,3 @@
-// FILE: chatReferences.ts
-// Purpose: Build file/line references and canned prompts, and append them to a
-//          thread's composer draft so panels outside ChatView can talk to the chatbox.
-// Layer: Web UI utility
-
 import { t } from "~/i18n";
 import { CHAT_ASSISTANT_SELECTION_TEXT_MAX_CHARS, type ThreadId } from "@synara/contracts";
 
@@ -185,7 +180,6 @@ function columnsOnLastLine(text: string): number {
   return text.length - (text.lastIndexOf("\n") + 1);
 }
 
-// Pure line-range math, separated from the DOM selection plumbing for testability.
 export function computeSelectionLineRange(
   prefixText: string,
   selectedText: string,
@@ -228,8 +222,6 @@ export function normalizeSelectionSnippet(text: string): string | null {
   return normalized.length === 0 ? null : normalized;
 }
 
-// The current window selection scoped to `container`: null when collapsed,
-// reaching outside the container, or whitespace-only.
 function getSelectionRangeWithin(
   container: HTMLElement,
 ): { selection: Selection; range: Range; selectedText: string } | null {

@@ -1,19 +1,15 @@
-// FILE: ComputerPreviewPopover.logic.ts
-// Purpose: Phase machine for the in-chat computer preview popover.
-// Layer: Web chat surface logic
-// Exports: ComputerPreviewSession phases, transitions, and labels
-// Depends on: contracts types only (pure)
+// Phase machine for the in-chat computer preview popover.
 //
 // The popover is the ambient computer surface: it appears inside the chat of
 // the thread whose agent is driving the desktop. Phases, not booleans:
 //
-//   armed           a surface request or a drive turn started; the owning
-//                   thread may not be on screen yet.
-//   live            armed and now being rendered by the viewed thread's chat
-//                   surface (the only place the popover may draw).
-//   hidden-for-task the user closed it; it stays closed until the task ends
-//                   and re-arms on the next turn or lease.
-//   ended           the drive turn ended (lease released, agent idle).
+// armed           a surface request or a drive turn started; the owning
+// thread may not be on screen yet.
+// live            armed and now being rendered by the viewed thread's chat
+// surface (the only place the popover may draw).
+// hidden-for-task the user closed it; it stays closed until the task ends
+// and re-arms on the next turn or lease.
+// ended           the drive turn ended (lease released, agent idle).
 //
 // Per-thread memory arms a session on the owning thread whether or not it is
 // visible, so background agent work never steals the chat the user is reading.
@@ -22,7 +18,6 @@ import type { ThreadComputerState, ThreadId } from "@synara/contracts";
 
 export type ComputerPreviewPhase = "armed" | "live" | "hidden-for-task" | "ended";
 
-/** In-chat preview footprint. Compact is the default: small and glanceable. */
 export type ComputerPreviewCardSize = "compact" | "large";
 
 export interface ComputerPreviewCardCaps {
@@ -30,14 +25,12 @@ export interface ComputerPreviewCardCaps {
   readonly maxWidthPx: number;
 }
 
-/** Width bounds per footprint, shared by the card fit and the rail budget. */
 export function computerPreviewCardCaps(size: ComputerPreviewCardSize): ComputerPreviewCardCaps {
   return size === "large"
     ? { minWidthPx: 240, maxWidthPx: 560 }
     : { minWidthPx: 240, maxWidthPx: 400 };
 }
 
-/** Viewport clearance kept around a detached floating card on every edge. */
 export const COMPUTER_PREVIEW_FLOAT_MARGIN_PX = 8;
 
 /**
@@ -110,7 +103,6 @@ const SLOT_BOTTOM_RESERVE_PX = 120;
 export function computerPreviewCardFitWidth(input: {
   readonly floating: boolean;
   readonly caps: ComputerPreviewCardCaps;
-  /** Host-supplied rail budget (the maxWidthPx prop); overrides slot measure. */
   readonly railBudgetPx: number | undefined;
   /** Measured slot; callers pass fallbacks before the first observation. */
   readonly slotWidthPx: number;
@@ -208,14 +200,12 @@ export function computerPreviewPhaseOnSurfaceRequest(
   return "armed";
 }
 
-/** Mounting is the visibility gate: an armed session goes live once rendered. */
 export function computerPreviewPhaseOnViewed(
   phase: ComputerPreviewPhase | undefined,
 ): ComputerPreviewPhase | undefined {
   return phase === "armed" ? "live" : phase;
 }
 
-/** The close control hides for the rest of the task, from any visible phase. */
 export function computerPreviewPhaseOnHide(
   phase: ComputerPreviewPhase | undefined,
 ): ComputerPreviewPhase | undefined {
@@ -245,7 +235,6 @@ export function computerPreviewStatusLabel(input: {
   return input.lastActionLabel;
 }
 
-/** The frame source currently allowed to draw the preview canvas. */
 export type ComputerPreviewFrameSource = "tap" | "stills" | "none";
 
 /**

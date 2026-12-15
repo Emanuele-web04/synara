@@ -1,8 +1,3 @@
-// FILE: pinning.logic.ts
-// Purpose: Shared immutable helpers for sidebar pin id order, pruning, and optimistic merges.
-// Layer: UI state logic
-// Exports: pinned id normalization, mutation helpers, and pinned item derivation.
-
 export type PinLimitResult<TId extends string> = {
   pinnedIds: TId[];
   changed: boolean;
@@ -67,7 +62,6 @@ export function prunePinnedIds<TId extends string>(
   return normalizePinnedIds(ids).filter((id) => allowedIdSet.has(id));
 }
 
-// Persisted order wins when present; server-only pins are appended in current sidebar order.
 export function derivePinnedIds<
   TId extends string,
   TItem extends { id: TId; isPinned?: boolean | undefined },

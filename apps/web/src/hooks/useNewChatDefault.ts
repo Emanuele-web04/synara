@@ -1,8 +1,3 @@
-// FILE: useNewChatDefault.ts
-// Purpose: The agent and account new chats start on, as a render-stable value.
-// Layer: Web UI hook
-// Exports: useNewChatDefault
-
 import {
   type NewChatDefault,
   type NewChatDefaultSettings,

@@ -1,16 +1,3 @@
-// FILE: useComputerEventBridge.ts
-// Purpose: Capture computer events globally and arm the in-chat preview sessions.
-// Layer: Web event bridge hook
-// Exports: useComputerEventBridge
-// Depends on: nativeApi computer.onEvent, computerStateStore, computerPreviewStore
-//
-// Mirrors useDeviceEventBridge: the computer engine lives in apps/server, so the
-// open-pane signal is a WebSocket push and this works in a plain browser tab as
-// well as the desktop app.
-//
-// `computer.open-pane-requested` arms the owning thread's preview session.
-// The in-chat popover is the only Computer surface.
-
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 

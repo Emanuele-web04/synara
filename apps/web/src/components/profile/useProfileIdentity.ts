@@ -1,13 +1,3 @@
-// FILE: useProfileIdentity.ts
-// Purpose: The profile identity as one seam — account-aware when signed in
-// (me.profile is the source of truth and edits write through
-// account.updateProfile / account.uploadAvatar), localStorage-only when
-// signed out. Name/handle/color are always mirrored into localStorage as the
-// offline cache; the avatar photo is NOT — signed in it lives on the account
-// (profile.avatarUrl), and the localStorage photo remains purely the
-// signed-out experience, neither migrated nor deleted.
-// Layer: web profile feature.
-
 import type { AccountProfile, UpdatableAvatarSource } from "@synara/contracts";
 import { deriveInitials } from "@synara/profile-ui/formatting";
 import { useAccount } from "~/hooks/useAccount";
@@ -77,7 +67,6 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
       ? (signedInMe.profile.avatarUrl ?? null)
       : (signedInMe.image ?? null)
     : localImage;
-  /** The identity provider's picture, offered as an avatar choice when set. */
   const ssoImage = me?.image ?? null;
 
   /**
@@ -134,14 +123,12 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
     await account.uploadAvatar.mutateAsync({ bytes, contentType });
   };
 
-  /** Deletes the uploaded avatar object; the source reverts to "sso". */
   const removeUploadedAvatar = async (): Promise<void> => {
     await account.deleteAvatar.mutateAsync();
   };
 
   return {
     name,
-    /** Placeholder-avatar glyphs derived from the resolved `name`. */
     initials,
     handle,
     avatarColor,

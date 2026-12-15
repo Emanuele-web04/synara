@@ -1,9 +1,3 @@
-// FILE: parallel-transform.ts
-// Purpose: Runs one Vite plugin's transform hook on worker threads so a
-//          single-threaded compiler pass uses every core.
-// Layer: Web build config
-// Depends on: Node worker threads.
-
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 
@@ -27,7 +21,6 @@ type WorkerReply =
   | { readonly taskId: number; readonly kind: "transform-error"; readonly error: TransformFailure }
   | { readonly taskId: number; readonly kind: "crash"; readonly message: string };
 
-/** The part of `worker_threads.Worker` the pool uses; tests substitute it. */
 export interface TransformWorker {
   postMessage(message: unknown): void;
   on(event: "message", listener: (reply: WorkerReply) => void): unknown;
@@ -64,10 +57,6 @@ type TransformHandler = (
   options?: { moduleType?: string },
 ) => unknown;
 
-/**
- * How many transform workers to start. One core stays with the bundler's own
- * thread; `SYNARA_WEB_TRANSFORM_WORKERS=0` keeps the pass on the main thread.
- */
 export function transformWorkerCount(
   env: Readonly<Record<string, string | undefined>> = process.env,
   cores: number = availableParallelism(),
@@ -230,7 +219,6 @@ export function withParallelTransform<T extends { readonly name: string; transfo
   });
 }
 
-/** Starts a real worker thread from a module URL. */
 export function threadWorkerFactory(workerUrl: URL): () => TransformWorker {
   return () => new Worker(workerUrl) as unknown as TransformWorker;
 }

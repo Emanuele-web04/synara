@@ -1,8 +1,5 @@
-// FILE: queuedComposerPause.ts
-// Purpose: Decide whether a thread's composer queue is paused because the turn
-//          before it was stopped by the user, failed, or hit a usage limit.
-// Layer: Web queue policy (pure)
-// Exports: deriveQueuedComposerPause, QueuedComposerPause, QueuedComposerPauseReason
+// Decide whether a thread's composer queue is paused because the turn
+// before it was stopped by the user, failed, or hit a usage limit.
 //
 // A stop is recorded explicitly (`queueStoppedTurnId`, set by the Stop action)
 // because providers can settle a stopped turn as "completed", and the server can

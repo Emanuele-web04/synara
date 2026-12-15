@@ -1,8 +1,3 @@
-// FILE: useKanbanTaskSubmit.ts
-// Purpose: Owns the kanban new-task dialog's draft/create/send lifecycle.
-// Layer: Kanban UI hook
-// Exports: useKanbanTaskSubmit
-
 import type {
   AssistantDeliveryMode,
   ModelSlug,
@@ -153,7 +148,6 @@ export function useKanbanTaskSubmit(input: UseKanbanTaskSubmitInput) {
       return;
     }
 
-    // Send now: create + promote + dispatch straight to In Progress.
     const sendAvailability = await resolveProviderSendAvailabilityWithRefresh({
       provider: modelSelection.provider,
       instanceId: modelSelection.instanceId ?? selectedProviderInstanceId,

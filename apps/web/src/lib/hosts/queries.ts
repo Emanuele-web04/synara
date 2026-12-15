@@ -1,8 +1,4 @@
 import { controlAccountScope } from "./controlQueryScope";
-// FILE: queries.ts
-// Purpose: React Query options and invalidation for hosts, devices, and the
-//          local enrollment state.
-// Layer: Web data-fetching (see accountReactQuery.ts for the conventions).
 
 import type {
   AccountDevice,
@@ -58,7 +54,6 @@ export function hostsQueryOptions(input: { enabled?: boolean } = {}) {
   });
 }
 
-/** The signed-in user's registered devices, newest activity first. */
 export function devicesQueryOptions(input: { enabled?: boolean } = {}) {
   return queryOptions({
     queryKey: remoteHostQueryKeys.devices(),

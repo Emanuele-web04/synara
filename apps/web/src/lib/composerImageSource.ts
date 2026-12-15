@@ -1,7 +1,3 @@
-// FILE: composerImageSource.ts
-// Purpose: Describes provenance shown on composer image attachments.
-// Layer: Web composer domain
-
 export interface ComposerAppSnapSource {
   kind: "appsnap";
   captureId: string;

@@ -1,9 +1,3 @@
-// FILE: automationInlineFields.tsx
-// Purpose: Row and inline-control primitives for the automation detail page.
-// Layer: Web components (automation)
-// Exports: DetailGroup/DetailRow/StatusValue/EditRow layout rows plus the inline
-// commit-on-change controls (select, toggle, time, commit-on-blur text input).
-
 import type { AutomationMode, AutomationWorktreeMode } from "@synara/contracts";
 
 import { CentralIcon } from "~/lib/central-icons";

@@ -1,14 +1,3 @@
-// FILE: GitHubItemPageLayout.tsx
-// Purpose: The shell of a GitHub item's detail on the code review page, one for pull requests and
-//          issues: a top bar (back on a narrow window, the tabs, then the actions at the right),
-//          the loading / unavailable / not found states, and the tab bodies. The Summary body
-//          scrolls in one reading column: the header, the info card, then the item's own
-//          content, at every pane width. Every tab floats the question composer over its bottom.
-// Layer: Pull request presentation
-// Exports: GitHubItemDetailPage, GitHubItemTabs, GitHubItemPageBody, GitHubItemTabBody,
-//          GitHubItemPageIconActions, GitHubItemAskComposer, GitHubItemPageHost,
-//          PullRequestDetailSkeleton
-
 import { useInPageGlassOverlay } from "~/hooks/useInPageGlassOverlay";
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import { useState, type ReactNode } from "react";
@@ -36,11 +25,8 @@ import { copyPullRequestLink } from "./PullRequestConfirmActionDialog";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { useTranslation } from "~/i18n";
 
-/** What the code review page gives a detail panel beyond the item itself. */
 export interface GitHubItemPageHost {
-  /** The list row's pin, for the top bar's pin control. */
   pin?: { pinned: boolean; onToggle: () => void } | undefined;
-  /** The item's side chats, for the Threads row. */
   threads: ReadonlyArray<GitHubItemInfoThread>;
   /** Shows that side chat in the dock, opening the dock when it is closed. */
   onOpenThread?: ((id: ThreadId) => void) | undefined;
@@ -71,7 +57,6 @@ export function PullRequestDetailSkeleton() {
   );
 }
 
-/** The floating composer of a detail page, wired to the host's side chat. */
 export function GitHubItemAskComposer({
   noun,
   defaultProjectId,
@@ -133,7 +118,6 @@ export interface GitHubItemTabOption<T extends string> {
  */
 export const TOP_BAR_TRACK_CLASS_NAME = "bg-[var(--color-background-button-secondary)]";
 
-/** A round 28px icon button on the top bar track. */
 const TOP_BAR_ICON_BUTTON_CLASS_NAME = "size-7 rounded-full sm:size-7";
 
 /**
@@ -153,7 +137,6 @@ export function GitHubItemTabs<T extends string>({
   tabs: ReadonlyArray<GitHubItemTabOption<T>>;
   value: T;
   onChange: (value: T) => void;
-  /** Accessible name of the row ("Pull request detail tabs"). */
   label: string;
   appearance?: "chips" | "segmented";
   className?: string;
@@ -196,8 +179,6 @@ export function GitHubItemTabs<T extends string>({
   );
 }
 
-/** Pin, copy link, and open on GitHub: the quiet icon actions at the top bar's right, grouped
- *  on one rounded track. */
 export function GitHubItemPageIconActions({
   url,
   itemLabel,
@@ -206,7 +187,6 @@ export function GitHubItemPageIconActions({
   openIcon,
 }: {
   url: string;
-  /** "pull request #12", for the pin control's accessible name. */
   itemLabel: string;
   pin: { pinned: boolean; onToggle: () => void } | undefined;
   /** The external link's name; defaults to "Open on GitHub". */
@@ -337,7 +317,6 @@ export function GitHubItemDetailPage({
   );
 }
 
-/** Floats the question composer over the bottom right of a tab body. */
 function FloatingComposerSlot({ composer }: { composer: ReactNode }) {
   // The composer floats over the tab body; on a glass window that body is cut out from under
   // it, so it can take the same raised tint as the chat composer (see index.css).
@@ -354,7 +333,6 @@ function FloatingComposerSlot({ composer }: { composer: ReactNode }) {
   );
 }
 
-/** The Summary body: the header, the info card, and the item's own content, in one column. */
 export function GitHubItemPageBody({
   header,
   info,
@@ -362,7 +340,6 @@ export function GitHubItemPageBody({
   composer,
 }: {
   header: ReactNode;
-  /** The info card, under the header. */
   info: ReactNode;
   children: ReactNode;
   composer?: ReactNode;
@@ -381,7 +358,6 @@ export function GitHubItemPageBody({
   );
 }
 
-/** Any other tab (Changes, Timeline): a one-line title over the tab's own scrolling content. */
 export function GitHubItemTabBody({
   glyph,
   title,

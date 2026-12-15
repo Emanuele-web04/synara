@@ -1,13 +1,3 @@
-// FILE: controls.tsx
-// Purpose: The SynMate kit's small controls, thin wrappers over Synara's primitives: capsule
-//          buttons (ui/button; the primary one is an ink pill), round icon buttons
-//          (ui/icon-button), a capsule text field (ui/input), the status chip
-//          (ui/status-chip), HoloBot's dots, titled field, pane and a pane's top strip.
-//          Switches and choices are Synara's own (ui/switch, the settings controls).
-// Layer: SynMate kit
-// Exports: CapsuleButton, ButtonKind, RetryButton, IconButton, StatusChip, Tone, Dot, DotTone,
-//          TextField, Field, Pane, Strip
-
 import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -20,8 +10,6 @@ import { cn } from "~/lib/utils";
 
 import { Icon, type IconName } from "./Icon";
 import "./holobot.css";
-
-// ── Buttons ──────────────────────────────────────────────────────────
 
 /** primary: an ink pill; normal: a quiet filled capsule; danger: red ink on the same fill; ghost: no fill until hovered. */
 export type ButtonKind = "primary" | "normal" | "danger" | "ghost";
@@ -51,11 +39,8 @@ export function CapsuleButton({
   ...rest
 }: Omit<ComponentProps<typeof Button>, "variant" | "size" | "shape"> & {
   readonly kind: ButtonKind;
-  /** The answer that was chosen: keeps full opacity and an outline. */
   readonly chosen?: boolean | undefined;
-  /** A 28 px pill. */
   readonly compact?: boolean | undefined;
-  /** A 24 px pill. */
   readonly small?: boolean | undefined;
   /** Its action is under way: a spinner before the label, and it cannot be pressed again. */
   readonly loading?: boolean | undefined;
@@ -70,7 +55,6 @@ export function CapsuleButton({
       shape="capsule"
       className={cn(
         "hb-btn",
-        // A capsule keeps its label off the round ends: about half its height on each side.
         small ? "px-3" : compact ? "px-3.5" : "px-4",
         kindClassName,
         chosen && "ring-1 ring-foreground/45 ring-inset disabled:opacity-100",
@@ -129,9 +113,6 @@ export function IconButton({
   );
 }
 
-// ── Chips, counts and dots ───────────────────────────────────────────
-
-/** Color family of a status chip or a dot (holobot.css maps a dot's `data-tone`). */
 export type Tone = "muted" | "active" | "attention" | "good" | "bad";
 
 /** Each tone in the colors of Synara's own Tasks pills (TaskGlyphs' STATUS_TONE), except
@@ -164,9 +145,6 @@ export function Dot({ tone, small }: { readonly tone: DotTone; readonly small?: 
   return <span className={cn("hb-dot", small && "hb-dot--sm")} data-tone={tone} aria-hidden />;
 }
 
-// ── Fields ───────────────────────────────────────────────────────────
-
-/** A one-line text field in a capsule (ui/input), its value as a string. */
 export function TextField({
   value,
   onChange,
@@ -189,7 +167,6 @@ export function TextField({
   );
 }
 
-/** A titled part of a form: a small title, an optional hint under it, then the control. */
 export function Field({
   title,
   hint,
@@ -213,9 +190,6 @@ export function Field({
   );
 }
 
-// ── Panes ────────────────────────────────────────────────────────────
-
-/** A pane of the window: a column filling its height, a hairline on the side it borders. */
 export function Pane({
   edge = "none",
   width = "fill",
@@ -241,7 +215,6 @@ export function Pane({
   );
 }
 
-/** A pane's top strip: `leading` left, `trailing` right, an empty middle between them. */
 export function Strip({
   leading,
   trailing,

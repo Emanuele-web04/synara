@@ -1,11 +1,9 @@
-// FILE: -threadDetailSnapshotOrdering.ts
-// Purpose: Ordering rules between thread-detail snapshots, the pre-snapshot event
-//          buffer, and the applied per-thread cursor.
-// Layer: Web EventRouter helper (pure)
+// Ordering rules between thread-detail snapshots, the pre-snapshot event
+// buffer, and the applied per-thread cursor.
 // Why: The event router applies stream events, stream snapshots, and projection
-//      reads that race each other. A snapshot must never move the cursor behind
-//      events the store already consumed, and events dropped from the bounded
-//      pre-snapshot buffer must never leave an unnoticed hole in the transcript.
+// reads that race each other. A snapshot must never move the cursor behind
+// events the store already consumed, and events dropped from the bounded
+// pre-snapshot buffer must never leave an unnoticed hole in the transcript.
 
 /**
  * Whether a thread-stream snapshot may replace the cached detail.

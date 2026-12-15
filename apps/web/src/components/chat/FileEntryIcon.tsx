@@ -1,8 +1,3 @@
-// FILE: FileEntryIcon.tsx
-// Purpose: Shared file/folder glyph primitive for composer, diff, editor, and timeline rows.
-// Layer: Chat/shared UI
-// Exports: FileEntryIcon
-
 import { getAttachmentIconName, getFileIconName } from "../../file-icons";
 import { CentralIcon } from "~/lib/central-icons";
 import { cn } from "~/lib/utils";
@@ -62,8 +57,6 @@ export const FileEntryIcon = function FileEntryIcon(props: {
   colorMode?: "file" | "inherit" | undefined;
   expanded?: boolean | undefined;
 }) {
-  // Match the look of the local filepath picker: directories always render the
-  // shared closed/open folder glyph.
   if (props.kind === "directory") {
     const FolderGlyph = props.expanded ? FolderOpenIcon : FolderIcon;
     return (

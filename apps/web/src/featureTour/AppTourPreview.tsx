@@ -1,10 +1,3 @@
-// FILE: AppTourPreview.tsx
-// Purpose: One small animated scene per app tour step, drawn inside the card's hero band
-//          with the workspace's own glyphs and surface tokens. No live chats or provider
-//          requests: sample titles reuse the onboarding stage's translated samples.
-// Layer: Web UI illustration (aria-hidden through the band)
-// Exports: AppTourPreview
-
 import type { CSSProperties, ReactNode } from "react";
 
 import { DIALOG_HERO_ITEM_SHADOW_CLASS_NAME } from "~/components/DialogHeroBand";
@@ -44,7 +37,6 @@ function SkeletonLine(props: { readonly className?: string }) {
   return <span className={cn("block h-1.5 rounded-full bg-foreground/10", props.className)} />;
 }
 
-/** A composer whose agent picker cycles through the first three agents. */
 function NewThreadPreview() {
   const agents = VISIBLE_PROVIDER_DESCRIPTORS.slice(0, 3);
   return (
@@ -99,7 +91,6 @@ function Row(props: {
   );
 }
 
-/** Something waiting on you, something running that settles to done, something done. */
 function ActivityPreview() {
   const { t } = useTranslation();
   const [waiting, running, done] = SAMPLE_TASKS;
@@ -139,7 +130,6 @@ function ActivityPreview() {
   );
 }
 
-/** A to-do that ticks off, and one handed to an agent. */
 function TasksPreview() {
   const { t } = useTranslation();
   const [first, second, third] = SAMPLE_TASKS;
@@ -179,7 +169,6 @@ function TasksPreview() {
   );
 }
 
-/** Today's stack: tasks, a review request, and the recap, fanned and floating. */
 function InboxPreview() {
   const cards = [
     {
@@ -226,7 +215,6 @@ function InboxPreview() {
   );
 }
 
-/** A pull request with its diff, and an agent review that settles to done. */
 function ReviewPreview() {
   const { t } = useTranslation();
   return (

@@ -1,12 +1,3 @@
-// FILE: PullRequestCommentComposer.tsx
-// Purpose: Inline "Leave a comment" pill at the bottom of a GitHub item's Comments section. Posts
-//          through the comment mutation its host passes in (pull request or issue), as the
-//          authenticated GitHub user (hence the GitHub glyph in the leading slot); the mutation
-//          owns revalidating the detail and the lists. Enter submits; Shift+Enter breaks a line
-//          (comments accept markdown).
-// Layer: Pull request presentation
-// Exports: PullRequestCommentComposer, GitHubCommentTarget, GitHubCommentMutation
-
 import { GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import type { PullRequestDetailInput } from "@synara/contracts";
 import { useRef, useState } from "react";
@@ -17,13 +8,11 @@ import { PR_BODY_TEXT_CLASS_NAME } from "./pullRequestText";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
-/** The item a comment goes to. Pull requests and issues share one number space per repository. */
 export type GitHubCommentTarget = Pick<
   PullRequestDetailInput,
   "projectId" | "repository" | "number"
 >;
 
-/** The slice of a React Query comment mutation the composer drives. */
 export interface GitHubCommentMutation {
   mutateAsync: (input: GitHubCommentTarget & { body: string }) => Promise<unknown>;
   isPending: boolean;

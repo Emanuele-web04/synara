@@ -1,12 +1,3 @@
-// FILE: PullRequestMarkdown.tsx
-// Purpose: Shared renderer for PR descriptions and comment bodies — GitHub-flavored bodies
-//          pass through the pure preprocessing (template comments stripped, `<br>` tags
-//          resolved) and `<details>` blocks render as native closed disclosures instead of
-//          leaking literal tags and boilerplate walls into the view. Images open in the
-//          shared fullscreen preview, navigable across the whole body.
-// Layer: Pull request presentation
-// Exports: PullRequestMarkdown
-
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -36,10 +27,8 @@ function DetailsSection({
   body: string;
   cwd: string;
   onImageExpand: ImageExpandHandler;
-  /** The body's prose classes, shared with the sections around it. */
   className: string;
 }) {
-  // Closed by default, matching GitHub: these blocks are boilerplate by convention.
   const [open, setOpen] = useState(false);
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="my-2">
@@ -79,7 +68,6 @@ export function PullRequestMarkdown({
   /** Rendered (as markdown) when the prepared body is empty. */
   fallback: string;
   cwd: string;
-  /** `page`: the code review page's description, with document-sized headings. */
   appearance?: "default" | "page";
 }) {
   const proseClassName = cn(

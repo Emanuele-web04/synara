@@ -1,13 +1,3 @@
-// FILE: PullRequestDetailPanel.tsx
-// Purpose: Orchestrator for the pull request detail surface — owns the queries, gh-backed
-//          actions (merge/ready/draft/close/reopen, fix findings, resolve conflicts, Send to
-//          agent), the tab state, and the confirm dialogs. Two hosts, one look: the chat thread's
-//          right dock (the default) and the code review page (`layout="page"`), both in the GitHub
-//          item page shell shared with issues. The action controls themselves live in
-//          PullRequestActions; Summary, Timeline, and Changes render in their own tab components.
-// Layer: Pull request presentation
-// Exports: PullRequestDetailPanel
-
 import type {
   PullRequestAction,
   PullRequestDetailInput,
@@ -103,8 +93,6 @@ const ACTION_SUCCESS_LABELS: Record<PullRequestAction, string> = {
   approve: "Pull request approved",
 };
 
-// The chevron half of a page top bar split pill (Approve, Merge): the pill's height, a narrow
-// width, and the hairline it shares with the label half.
 const PAGE_SPLIT_CHEVRON_CLASS_NAME = "h-8 border-s px-2 sm:h-8";
 
 // Lazy: the diff renderer + worker pool are heavyweight and only needed on the Code tab.
@@ -129,7 +117,6 @@ export function PullRequestDetailPanel({
    *  "page": the code review page, with pin, Send to agent, and the side chat composer. */
   layout?: "dock" | "page";
   onClose?: () => void;
-  /** Page layout on a narrow window: return to the list. */
   onBack?: () => void;
   onSelectPullRequest?: (number: number) => void;
   pollingEnabled?: boolean;
@@ -138,7 +125,6 @@ export function PullRequestDetailPanel({
   /** The host's side chat for this pull request. Absent hides Ask. */
   onAsk?: ((target: GitHubItemAgentTarget) => void) | undefined;
   askPending?: boolean;
-  /** Page layout: pin, side chat threads, and the floating composer, from the code review page. */
   pageHost?: GitHubItemPageHost;
 }) {
   const { t } = useTranslation();
@@ -233,7 +219,6 @@ export function PullRequestDetailPanel({
       });
   };
 
-  // The detail shows the new title at once; a refusal puts the old one back and says why.
   const renameTitle = (title: string) => {
     editTitleMutation.mutate(
       { projectId: input.projectId, repository: input.repository, number: input.number, title },
@@ -459,7 +444,6 @@ export function PullRequestDetailPanel({
           additions={detail.additions}
           deletions={detail.deletions}
           tone="diff"
-          // Kept at every width: how much a pull request changes is read at a glance.
           className="text-ui-sm"
         />
       ) : null,

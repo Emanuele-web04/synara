@@ -1,9 +1,3 @@
-// FILE: shareCardExport.ts
-// Purpose: Fully offline rendering of the share card to a PNG, plus clipboard copy,
-// file download, and social-intent URLs. No data leaves the device to BUILD the image;
-// opening a social composer is an explicit, user-initiated action.
-// Layer: web profile feature.
-
 import { toBlob } from "html-to-image";
 import { copyPngBlobToDesktopClipboard } from "~/lib/desktopClipboard";
 import { readNativeApi } from "~/nativeApi";
@@ -56,7 +50,6 @@ export async function copyImageToClipboard(blob: Blob): Promise<boolean> {
   }
 }
 
-// Opens an external URL via the desktop shell when available, else a new browser tab.
 export function openExternalUrl(url: string): void {
   const api = readNativeApi();
   if (api?.shell?.openExternal) {

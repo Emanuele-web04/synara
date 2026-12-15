@@ -1,8 +1,3 @@
-// FILE: deletedThreadClientReconciliation.ts
-// Purpose: Keeps thread-delete UI state responsive after the server accepts deletion.
-// Layer: Web orchestration helper
-// Exports: reconcileDeletedThreadFromClient, reconcileDeletedThreadsFromClient
-
 import type { ThreadId } from "@synara/contracts";
 import { useDiffRenderModeStore } from "../diffRenderModeStore";
 import { clearDeletedThreadComposerTurnSettlement } from "./composerTurnSettlement";

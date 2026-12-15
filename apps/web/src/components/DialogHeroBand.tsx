@@ -1,10 +1,3 @@
-// FILE: DialogHeroBand.tsx
-// Purpose: The decorative band that opens a dialog: a faint dot grid with a soft sky glow
-//          under a small scene. Shared by Add a device, the announcement sheets, and the
-//          app tour cards so every one of them opens the same way.
-// Layer: Web UI primitive
-// Exports: DialogHeroBand, DIALOG_HERO_ITEM_SHADOW_CLASS_NAME, DIALOG_HERO_TILE_CLASS_NAME
-
 import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -15,11 +8,9 @@ const HERO_BACKGROUND: CSSProperties = {
   backgroundSize: "100% 100%, 14px 14px",
 };
 
-/** Lift for the objects standing in the band (devices, windows, tiles). */
 export const DIALOG_HERO_ITEM_SHADOW_CLASS_NAME =
   "shadow-[0_12px_32px_-12px_rgba(0,0,0,0.25)] dark:shadow-[0_16px_40px_-12px_rgba(0,0,0,0.7)]";
 
-/** A 64px app tile standing in the band. */
 export const DIALOG_HERO_TILE_CLASS_NAME = cn(
   "flex size-16 shrink-0 items-center justify-center rounded-[18px] border border-border bg-popover text-foreground",
   DIALOG_HERO_ITEM_SHADOW_CLASS_NAME,

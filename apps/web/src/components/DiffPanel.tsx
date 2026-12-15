@@ -1,7 +1,3 @@
-// FILE: DiffPanel.tsx
-// Purpose: Coordinates diff-panel data sources, toolbar state, and patch body rendering.
-// Layer: Diff panel container
-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ThreadId, type ResolvedKeybindingsConfig, type TurnId } from "@synara/contracts";
@@ -1097,7 +1093,6 @@ export default function DiffPanel({
     [diffViewKind, onEditFile, repoDiffCompareRef, repoDiffScope],
   );
 
-  // Per-file header actions that talk to the active thread's composer draft.
   const diffFileChatActions = useMemo(
     () =>
       activeThreadId
@@ -1126,7 +1121,6 @@ export default function DiffPanel({
   // checkpoint snapshots, and index-backed scopes number lines by the index.
   const blameEnabled =
     diffViewKind === "repo" && repoDiffScope !== "staged" && repoDiffScope !== "unstaged";
-  // Adjusted during render: leaving a blame-capable view drops the open blame target.
   if (!blameEnabled && blameTarget !== null) {
     setBlameTarget(null);
   }

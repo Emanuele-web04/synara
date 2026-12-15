@@ -63,7 +63,7 @@ export function useComputerControlModeChange({
             startPermissionSetup: (kinds) => appSnap.startPermissionSetup(kinds),
             isCurrent: current,
           });
-          if (!ready) return; // Keep Settings/its floating guide in front.
+          if (!ready) return;
         }
         if (current()) focusComposer();
       })().catch((error) => {

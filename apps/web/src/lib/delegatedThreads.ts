@@ -1,10 +1,3 @@
-// FILE: delegatedThreads.ts
-// Purpose: Live state of the threads an agent created with synara_create_threads, read
-//          from the sidebar summaries, so the transcript card, the Environment panel and
-//          the composer capsule agree on what is running.
-// Layer: Web presentation logic
-// Exports: status/elapsed/count helpers and the creator's-threads selector
-
 import type { ThreadId } from "@synara/contracts";
 
 import { canSessionAnswerPendingRequests } from "../session-logic";
@@ -67,7 +60,6 @@ export interface DelegatedThreadTiming {
   readonly status: DelegatedThreadStatus | null;
 }
 
-/** The latest turn's span: it ends now while the thread is active, at completion after. */
 function delegatedThreadSpan(
   { summary, status }: DelegatedThreadTiming,
   nowMs: number,
@@ -114,7 +106,6 @@ export interface DelegatedThreadStatusCount {
   readonly count: number;
 }
 
-/** Non-zero counts per status, in {@link DELEGATED_THREAD_STATUS_ORDER}. */
 export function countDelegatedThreadStatuses(
   statuses: ReadonlyArray<DelegatedThreadStatus | null>,
 ): DelegatedThreadStatusCount[] {

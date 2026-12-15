@@ -1,10 +1,8 @@
-// FILE: spaceIconSuggestion.ts
-// Purpose: Picks a Space icon from the name the user is typing, so creation is one field.
-// Layer: Web presentation utility
+// Picks a Space icon from the name the user is typing, so creation is one field.
 // Why: The icon grid made "make a space" a two-decision dialog. The name already says
-//      what the space is about; matching it to the curated set (with a stable fallback
-//      so the same name always lands on the same icon) removes the second decision
-//      while the grid stays available as a manual override.
+// what the space is about; matching it to the curated set (with a stable fallback
+// so the same name always lands on the same icon) removes the second decision
+// while the grid stays available as a manual override.
 
 import { SPACE_ICON_NAMES, type SpaceIconName } from "@synara/contracts";
 

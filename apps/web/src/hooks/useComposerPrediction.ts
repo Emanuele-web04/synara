@@ -1,10 +1,3 @@
-// FILE: useComposerPrediction.ts
-// Purpose: Requests one predicted next message per settled turn for the chat in the main view,
-//          retries a request that got no answer a few times, keeps the result in memory, and
-//          exposes it to the composer as ghost text and to the accept keys.
-// Layer: React hook
-// Exports: useComposerPrediction, ComposerPredictionController
-
 import {
   useCallback,
   useEffect,
@@ -26,7 +19,6 @@ import {
 import { readNativeApi } from "~/nativeApi";
 
 export interface ComposerPredictionController {
-  /** The prediction the composer shows right now, read at key time. */
   readonly readVisible: () => VisibleComposerPrediction | null;
   /** The live store entry for a key, so a handler never trusts stale render state. */
   readonly readEntry: (key: string) => ComposerPredictionEntry | undefined;
@@ -64,7 +56,6 @@ export function useComposerPrediction(input: {
     [key],
   );
   const entry = useSyncExternalStore(composerPredictionStore.subscribe, readKeyEntry, readKeyEntry);
-  // Typing only hides a ready suggestion: it shows again once the composer is empty again.
   const suggestion = canShow && entry?.status === "ready" ? entry.suggestion : null;
   const entryStatus = entry?.status ?? null;
   const unansweredAttempts = entry?.status === "unavailable" ? entry.attempts : 0;

@@ -1,12 +1,6 @@
-// FILE: SidebarMetaChip.tsx
-// Purpose: Tooltip-backed meta badges shown on thread rows (handoff, fork, temporary, etc.).
-// Layer: Sidebar UI primitive
-// Exports: SidebarMetaChip, SidebarMetaChipStack, SidebarMetaChipPlaceholder
-
 import type { ReactNode } from "react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
-// Match the hover actions' 20px slots and 8px gap; glyphs match the provider avatar.
 const CHIP_SLOT =
   "inline-flex size-5 shrink-0 items-center justify-center [&_svg]:size-3 [&_[data-slot=central-icon]]:size-3";
 

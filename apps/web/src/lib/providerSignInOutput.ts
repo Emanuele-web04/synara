@@ -1,9 +1,3 @@
-// FILE: providerSignInOutput.ts
-// Purpose: Reads what a provider CLI's login printed, so the sign-in window can offer the
-//          login link and the code field itself instead of showing a raw terminal.
-// Layer: Web domain helper (no React, no I/O)
-// Exports: stripTerminalControl, parseProviderSignInOutput, readProviderSignInCode
-
 import type { ProviderKind } from "@synara/contracts";
 
 export interface ProviderSignInOutput {
@@ -72,18 +66,15 @@ function isAgySignInUrl(url: URL): boolean {
   );
 }
 
-/** Which printed links a provider's login may offer as its sign-in page. */
 const SIGN_IN_URL_FILTERS: Partial<Record<ProviderKind, (url: URL) => boolean>> = {
   antigravity: isAgySignInUrl,
 };
 
-/** agy takes the bare code, or the address of its callback page with the code in it. */
 function readAgyCode(pasted: string): string | null {
   let url: URL;
   try {
     url = new URL(pasted);
   } catch {
-    // A bare code has no spaces.
     return /\s/.test(pasted) ? null : pasted;
   }
   return `${url.origin}${url.pathname}` === AGY_CALLBACK && url.searchParams.get("code")
@@ -123,7 +114,6 @@ export function stripTerminalControl(raw: string): string {
  */
 function readWrappedUrl(lines: readonly string[], lineIndex: number, start: number): string {
   let url = (lines[lineIndex] ?? "").slice(start).split(/\s/)[0] ?? "";
-  // Only a line the link ran to the end of can continue on the next one.
   if ((lines[lineIndex] ?? "").slice(start) !== url) return url;
   for (let next = lineIndex + 1; next < lines.length; next += 1) {
     const line = lines[next] ?? "";

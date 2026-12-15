@@ -1,10 +1,3 @@
-// FILE: bootTranslator.ts
-// Purpose: Minimal synchronous translator for pre-React bootstrap screens so
-//          `bootstrap.ts` does not pull the full localization catalog (~474 KB)
-//          into the initial entry bundle.
-// Layer: Web bootstrap i18n bridge
-// Exports: registerBootTranslator, t
-
 const BOOT_FALLBACK_MESSAGES: Readonly<Record<string, string>> = {
   "common:signedOutSynara": "Signed out · Synara",
   "common:sessionClosed": "Session closed",
@@ -22,7 +15,6 @@ type BootTranslator = (message: string) => string;
 
 let registeredTranslator: BootTranslator | null = null;
 
-/** Registers the full `~/i18n` translator once the main application bundle initializes. */
 export function registerBootTranslator(translator: BootTranslator): void {
   registeredTranslator = translator;
 }

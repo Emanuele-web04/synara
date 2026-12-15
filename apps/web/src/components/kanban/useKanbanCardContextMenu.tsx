@@ -1,11 +1,3 @@
-// FILE: useKanbanCardContextMenu.tsx
-// Purpose: Right-click context menu for kanban cards, mirroring the sidebar thread
-//          menu (rename / pin / copy path / copy id / archive / delete). Reuses the
-//          same shared primitives the sidebar uses (native contextMenu, clipboard,
-//          worktree cleanup, rename flow) instead of duplicating its action logic.
-// Layer: Kanban UI hook
-// Exports: useKanbanCardContextMenu
-
 import { THREAD_GOAL_MAX_CHARS, type ThreadId } from "@synara/contracts";
 import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import { KANBAN_COLUMN_V2_LABELS } from "@synara/shared/kanban";
@@ -57,14 +49,11 @@ interface RenameTarget {
 }
 
 export interface KanbanCardContextMenuController {
-  /** Attach to each card's `onContextMenu`. */
   onCardContextMenu: (
     card: KanbanCard,
     event: MouseEvent,
-    /** Valid destinations and their actions, owned by the project board's drop path. */
     moves?: readonly { column: KanbanColumnKey; onMove: () => void }[],
   ) => void;
-  /** Render once near the board root. */
   renameDialog: React.ReactNode;
 }
 
@@ -145,7 +134,6 @@ export function useKanbanCardContextMenu(): KanbanCardContextMenuController {
       clearDraftThread(card.threadId);
       return;
     }
-    // A settled thread can have a separate draft card for its unsent composer prompt.
     if (isKanbanDraftOnlyCard(card)) {
       clearComposerContent(card.threadId);
       return;

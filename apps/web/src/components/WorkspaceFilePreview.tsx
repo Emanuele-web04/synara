@@ -1,10 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: WorkspaceFilePreview.tsx
-// Purpose: Shared single-file preview (code with syntax highlighting, parsed
-//          markdown, images, videos, PDFs) for workspace files plus absolute local
-//          file references reused by editor and right-dock panes.
-// Layer: Web chat presentation component
-// Exports: WorkspaceFilePreview, isMarkdownPreviewablePath, isHtmlPreviewablePath
 
 import type { ProjectFileChangeEvent, ProjectReadFileResult } from "@synara/contracts";
 import {
@@ -286,8 +280,6 @@ type EditableFileContentsProps = {
 };
 
 function EditableFileContents(props: EditableFileContentsProps) {
-  // Preserve the established large-file budget and keep the selected engine
-  // mounted when edits shrink the document or Markdown switches to Preview.
   const [plainText] = useState(
     () =>
       props.contents.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS ||
@@ -467,7 +459,6 @@ export interface WorkspaceFilePreviewProps {
    * way. Use the controlled mode to preserve choices across preview remounts.
    */
   markdownPreviewDefault?: boolean;
-  /** Controlled mode for surfaces that preserve choices across preview remounts. */
   markdownPreviewEnabled?: boolean;
   onMarkdownPreviewChange?: (rendered: boolean) => void;
   /**
@@ -476,7 +467,6 @@ export interface WorkspaceFilePreviewProps {
    */
   htmlPreviewEnabled?: boolean;
   onHtmlPreviewChange?: (rendered: boolean) => void;
-  /** Enables guarded editing for complete, supported files inside the workspace. */
   editable?: boolean;
   /** Keeps the file watcher bounded to a currently visible preview surface. */
   liveRevalidationEnabled?: boolean;

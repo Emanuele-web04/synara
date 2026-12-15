@@ -1,9 +1,3 @@
-// FILE: FilterPillGroup.tsx
-// Purpose: Plain text pill group for list scope filters (chip background on the active
-//          option only) — the pull requests involvement/state tabs and the Tasks filters.
-// Layer: Shared list presentation
-// Exports: FilterPillGroup
-
 import { COARSE_HIT_AREA_CLASS_NAME, FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import { CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME } from "~/components/chat/chatHeaderControls";
 import { cn } from "~/lib/utils";

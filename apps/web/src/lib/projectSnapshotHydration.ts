@@ -1,9 +1,6 @@
-// FILE: projectSnapshotHydration.ts
-// Purpose: Wait for the first shell snapshot before container ensure/prewarm flows decide
-//          whether to create a project — an unhydrated (empty) local store must never be
-//          mistaken for "the container doesn't exist yet".
-// Layer: Web orchestration helper
-// Exports: waitForProjectSnapshotHydration, shared by the chat and Groups container flows.
+// Wait for the first shell snapshot before container ensure/prewarm flows decide
+// whether to create a project — an unhydrated (empty) local store must never be
+// mistaken for "the container doesn't exist yet".
 
 import { useStore } from "../store";
 

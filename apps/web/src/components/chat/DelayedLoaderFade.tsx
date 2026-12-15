@@ -1,9 +1,3 @@
-// FILE: DelayedLoaderFade.tsx
-// Purpose: Fade a loading indicator in after a short delay, so a wait that resolves within
-//          a few frames shows only the calm background instead of flashing a spinner.
-// Layer: Chat surface UI
-// Exports: DelayedLoaderFade
-
 import type { ReactNode } from "react";
 
 export function DelayedLoaderFade(props: { children: ReactNode }) {

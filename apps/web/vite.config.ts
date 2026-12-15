@@ -1,8 +1,3 @@
-// FILE: vite.config.ts
-// Purpose: Builds the Synara web client and controls diagnostic source maps.
-// Layer: Web build config
-// Depends on: Vite, Tailwind, React compiler, TanStack Router.
-
 import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -171,8 +166,6 @@ function precompressPlugin(): Plugin {
             await Promise.all([removeStale(`${file}.gz`), removeStale(`${file}.br`)]);
             return;
           }
-          // Max-quality brotli on thousands of small files dominates plugin
-          // wall-clock; below 16 KiB quality 9 is byte-for-byte competitive.
           const brotliQuality =
             source.byteLength < 16 * 1024 ? 9 : zlib.constants.BROTLI_MAX_QUALITY;
           const [gzipped, brotlied] = await Promise.all([
@@ -299,7 +292,6 @@ export default defineConfig({
     ],
   },
   define: {
-    // In dev mode, tell the web app where the WebSocket server lives
     "import.meta.env.VITE_WS_URL": JSON.stringify(process.env.VITE_WS_URL ?? ""),
     "import.meta.env.APP_VERSION": JSON.stringify(pkg.version),
   },

@@ -1,8 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: splitViewStore.ts
-// Purpose: Persists split chat surfaces as a recursive pane tree (depth-cap 2 = up to 2x2 grid).
-// Layer: UI state store
-// Exports: pane/split types, tree-aware selectors, and id-based mutation helpers used by sidebar and route surfaces
 
 import { type ProjectId, type ThreadId, type TurnId } from "@synara/contracts";
 import { create } from "zustand";
@@ -26,7 +22,6 @@ import {
 export type SplitViewId = string;
 export type PaneId = string;
 export type SplitDirection = "horizontal" | "vertical";
-// "first" maps to the top/left side of a split; "second" maps to the bottom/right side.
 export type SplitDropSide = "first" | "second";
 
 export interface SplitViewPanePanelState {
@@ -311,8 +306,6 @@ function resolveNextSourceThreadId(input: {
   return null;
 }
 
-// --- selectors ---
-
 // Returns the threadId of the focused leaf, falling back to the first non-empty leaf when the
 // focused pane is empty (so the UI never shows an "empty" thread when something is open elsewhere).
 export function resolveSplitViewFocusedThreadId(splitView: SplitView): ThreadId | null {
@@ -353,8 +346,6 @@ export function selectSplitView(splitViewId: SplitViewId | null) {
   return (store: SplitViewStore) =>
     splitViewId ? (store.splitViewsById[splitViewId] ?? null) : null;
 }
-
-// --- store ---
 
 export const useSplitViewStore = create<SplitViewStore>()(
   persist(

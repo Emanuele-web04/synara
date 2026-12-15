@@ -1,9 +1,3 @@
-// FILE: AppIconTile.tsx
-// Purpose: App-icon tiles joined by connector dots, used by the connector consent
-//   dialog.
-// Layer: Web UI primitive
-// Exports: AppIconTile, ConnectorDots, APP_ICON_TILE_SIZE_CLASSES
-
 import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -46,7 +40,6 @@ export const APP_ICON_TILE_SIZE_CLASSES: Record<
 export function AppIconTile(props: {
   children: ReactNode;
   size: AppIconTileSize;
-  // Edge that carries the highlight; the ring fades toward the opposite edge.
   glow: "left" | "right";
   glowColor: string;
   className?: string;
@@ -79,7 +72,6 @@ export function AppIconTile(props: {
   );
 }
 
-/** Three dots between two tiles; `dotClassNames` styles each dot, nearest first. */
 export function ConnectorDots(props: {
   size: AppIconTileSize;
   dotClassNames: readonly [string, string, string];

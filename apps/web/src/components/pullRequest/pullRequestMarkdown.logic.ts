@@ -1,13 +1,3 @@
-// FILE: pullRequestMarkdown.logic.ts
-// Purpose: Pure GitHub-flavored preprocessing for PR descriptions and comments. Bot and
-//          template bodies lean on raw HTML that the chat renderer escapes into visible tags:
-//          `<details>/<summary>` blocks become structured sections a component can render as
-//          native collapsibles, and standalone `<br>` tags become newlines. Both passes are
-//          fence-aware so code samples survive verbatim.
-// Layer: Web domain helpers (no React)
-// Exports: PullRequestMarkdownSection, stripHtmlComments, preparePullRequestMarkdown,
-//          splitPullRequestMarkdownSections, pullRequestMarkdownPreview
-
 const FENCE_PATTERN = /```[\s\S]*?```|~~~[\s\S]*?~~~/g;
 const FENCED_CODE_SPLIT_PATTERN = /(```[\s\S]*?```|~~~[\s\S]*?~~~)/;
 const HTML_COMMENT_PATTERN = /<!--[\s\S]*?-->/g;
@@ -64,8 +54,6 @@ export function preparePullRequestMarkdown(markdown: string): string {
     .trim();
 }
 
-/** Plain-text preview for compact surfaces (the Timeline): details boilerplate dropped,
- *  markdown/HTML syntax resolved to readable text, whitespace collapsed. */
 export function pullRequestMarkdownPreview(markdown: string): string {
   const sections = splitPullRequestMarkdownSections(preparePullRequestMarkdown(markdown));
   const text = sections

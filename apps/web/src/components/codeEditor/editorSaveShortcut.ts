@@ -1,8 +1,3 @@
-// FILE: editorSaveShortcut.ts
-// Purpose: The capture-phase save chord shared by every editing surface and engine.
-// Layer: Web editor runtime
-// Exports: useCodeEditorSaveKeyDownHandler
-
 import { useQuery } from "@tanstack/react-query";
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useCallback, useLayoutEffect, useRef, type KeyboardEvent } from "react";

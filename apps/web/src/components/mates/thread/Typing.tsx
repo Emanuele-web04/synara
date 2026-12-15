@@ -1,13 +1,3 @@
-// FILE: Typing.tsx
-// Purpose: The typing row while a mate answers (HoloBot's thread/Typing.tsx): a bubble of three
-//          rising dots and, under it, small, the mate's face at work and one step in plain words
-//          ("Checking the changes", stepWords.ts) under the main chat's shimmer. Brief general
-//          wording bridges gaps between real steps. In the mate's thread and in a hand-off's
-//          exchange (HandoffLine).
-//          The Inbox chat shows a chat still working with its own face and words.
-// Layer: SynMate thread UI
-// Exports: Typing
-
 import type { Mate } from "@synara/contracts";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -140,8 +130,6 @@ export function Typing({
         </div>
         <p className={cn("typing__step", MUTED_LABEL_TEXT_CLASS_NAME)}>
           {face ?? <MateFace mate={mate} size={14} mood="working" />}
-          {/* The main chat's working line: one shimmer, in step with every other status
-              animation. */}
           <span ref={syncAnimationsToTimelineOrigin} className="typing__label shimmer-group">
             <span className="typing__doing">
               {doing}

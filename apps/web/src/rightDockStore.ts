@@ -1,9 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: rightDockStore.ts
-// Purpose: Persist the tabbed right-dock state (open panes + active tab) per host: a chat
-//          thread, or the GitHub inbox (GITHUB_INBOX_DOCK_HOST_ID).
-// Layer: UI state store
-// Exports: dock store hook, per-thread selector, and stable default snapshot.
 
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";

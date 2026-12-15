@@ -104,7 +104,6 @@ export function providerStatusInstanceKey(
   return status.instanceId ?? status.provider;
 }
 
-/** Statuses keyed by the account (provider instance) they describe. */
 export function providerStatusesByInstance(
   statuses: readonly ServerProviderStatus[],
 ): Map<string, ServerProviderStatus> {
@@ -156,7 +155,6 @@ export function findProviderStatus(
   return statuses.find((status) => (status.driver ?? status.provider) === provider) ?? null;
 }
 
-/** Prefer the requested account when usable, then an enabled sibling of the same provider. */
 export function findUsableProviderStatus(
   statuses: readonly ServerProviderStatus[],
   provider: ProviderKind,
@@ -327,7 +325,6 @@ export function resolveVoiceTranscriptionTarget(input: {
   return status ? { instanceId: fallbackInstanceId, status } : null;
 }
 
-// Shared send gate used by chat, Kanban, shortcuts, and handoff flows.
 export function resolveProviderSendAvailability(input: {
   readonly provider: ProviderKind;
   readonly instanceId?: ProviderInstanceId | null | undefined;

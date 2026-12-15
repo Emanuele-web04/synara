@@ -1,10 +1,3 @@
-// FILE: CanvasLibraryView.tsx
-// Purpose: The canvas library: Recent, Files and Archive, grid or list, search, thumbnails (the
-//          work's cover frame, else its first frame, with the fonts and images it uses) and each
-//          work's or folder's menu (Open, Rename, Duplicate, Move to, Project, Archive or Restore).
-// Layer: Canvas UI route
-// Exports: default CanvasLibraryView
-
 import type {
   CanvasFolder,
   CanvasListInput,
@@ -85,10 +78,6 @@ function readView(): View {
   }
 }
 
-/**
- * The work's thumbnail, scaled to fit `height` px (and the container's width), on the canvas
- * backdrop with the fonts and images its frame uses.
- */
 function CanvasPreview({ work, height }: { work: CanvasWorkSummary; height: number }) {
   const context = useCanvasPreviewContext(work.id, work.previewAssets);
   const container = useRef<HTMLDivElement>(null);
@@ -119,7 +108,6 @@ function CanvasPreview({ work, height }: { work: CanvasWorkSummary; height: numb
           </div>
         </div>
       ) : (
-        // An empty work's mark, sized to its well: the list's small thumbnail gets a small one.
         <CanvasIcon
           className={cn(
             "text-[var(--color-text-foreground-tertiary)]",
@@ -139,10 +127,6 @@ function WorkAgentIndicator({ workId }: { workId: string }) {
   return <CanvasAgentIndicator active={useActiveAgentPages(workId).size > 0} scope="work" />;
 }
 
-/**
- * The library's first load: placeholder cards or rows in the shape of the works to come, with
- * the app's skeleton shimmer.
- */
 function CanvasLibrarySkeleton({ view, label }: { view: View; label: string }) {
   const placeholders = ["1", "2", "3", "4", "5", "6"];
   return (
@@ -176,10 +160,8 @@ function CanvasLibrarySkeleton({ view, label }: { view: View; label: string }) {
   );
 }
 
-/** Creating a work or a folder (renaming has its own dialog). */
 type DialogState = { kind: "work" | "folder"; id: string };
 
-/** Refreshes the list and folders; cached works update from their own change events. */
 const refreshList = (client: QueryClient) =>
   client.invalidateQueries({
     queryKey: canvasQueryKey,
@@ -251,7 +233,6 @@ export default function CanvasLibraryView() {
   }, [view]);
   const archived = section === "archive";
   const searching = debouncedSearch !== "";
-  // Recent lists every work by its last change; Files one folder (a search looks everywhere).
   const input: CanvasListInput = {
     archived,
     search: debouncedSearch,
@@ -318,7 +299,6 @@ export default function CanvasLibraryView() {
     fields: Omit<CanvasResourceUpdateInput, "id">,
   ) =>
     void action(failedTitle, () => ensureNativeApi().canvas.update({ ...fields, id: resource.id }));
-  /** Archives a work or folder and offers Undo, as archiving a chat does. */
   const archive = (resource: Resource) =>
     void action(t("workspace:canvasArchiveFailed", { title: resource.title }), async () => {
       await ensureNativeApi().canvas.update({ id: resource.id, archived: true });
@@ -333,10 +313,6 @@ export default function CanvasLibraryView() {
       });
     });
 
-  /**
-   * A work's or folder's menu: behind its "…" button, or at `anchor`, where a right-click on its
-   * card, row or folder card opened it.
-   */
   const resourceMenu = (
     resource: Resource,
     anchor?: ReturnType<typeof createClientPointMenuAnchor>,
@@ -345,7 +321,6 @@ export default function CanvasLibraryView() {
     const moveFailed = t("workspace:canvasMoveFailed", { title: resource.title });
     const blockedByFolder = archived && !resource.archivedAt;
     const blocked = resource.kind === "folder" ? descendantsOf(resource.id, folders) : new Set();
-    // Folders as their tree: a subfolder sits under its parent, indented a level.
     const destinations = canvasFolderTree(
       folders.filter((folder) => !folder.archivedAt && !blocked.has(folder.id)),
     );
@@ -467,7 +442,6 @@ export default function CanvasLibraryView() {
       </Menu>
     );
   };
-  /** A right-click on a card, row or folder card: its menu at the pointer, as in the sidebar. */
   const openContextMenu = (resource: Resource) => (event: MouseEvent) => {
     event.preventDefault();
     setContextMenu({ resource, position: { x: event.clientX, y: event.clientY } });
@@ -555,7 +529,6 @@ export default function CanvasLibraryView() {
             </div>
           </div>
         </RouteSurfaceHeader>
-        {/* 256px cards 24px apart, on the route card's own surface. */}
         <div className="flex min-h-0 flex-1 flex-col overflow-auto p-5 text-foreground sm:p-8">
           <div className="mx-auto w-full max-w-6xl space-y-6">
             <div className="flex flex-wrap items-center gap-3">
@@ -678,7 +651,6 @@ export default function CanvasLibraryView() {
                 {shownFolders.length > 0 && (
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-6">
                     {shownFolders.map((folder) => (
-                      // The card tints inside its border on hover, as a work card's title row does.
                       <div
                         key={folder.id}
                         data-canvas-folder={folder.id}
@@ -702,9 +674,6 @@ export default function CanvasLibraryView() {
                 )}
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-6">
                   {works.map((work) => (
-                    // The whole card opens the work (the thumbnail's button reaches over it), and
-                    // its title row tints on hover, as the chat's canvas card does; the menu
-                    // stays its own button.
                     <article
                       key={work.id}
                       className="group/work-card relative overflow-hidden rounded-lg border border-border bg-card p-1"

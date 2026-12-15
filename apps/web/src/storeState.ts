@@ -1,7 +1,3 @@
-// FILE: storeState.ts
-// Purpose: Defines the normalized web-store state shape and stable empty slice sentinels.
-// Exports: AppState, its initial value, and immutable empty normalized records.
-
 import type { MessageId, ThreadId, TurnId } from "@synara/contracts";
 
 import type {
@@ -41,7 +37,6 @@ export interface AppState {
   turnDiffIdsByThreadId?: Record<ThreadId, TurnId[]>;
   turnDiffSummaryByThreadId?: Record<ThreadId, Record<TurnId, Thread["turnDiffSummaries"][number]>>;
   threadDetailSyncById?: Record<ThreadId, ThreadDetailSyncState>;
-  /** Last rollback/revert incorporated by a detail snapshot or live event. */
   threadDetailRevisionSequenceById?: Record<ThreadId, number>;
   /**
    * Deletion tombstones, keyed by id, valued by the snapshot sequence at (or after) which the

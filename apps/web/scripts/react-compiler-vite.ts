@@ -1,5 +1,3 @@
-// FILE: react-compiler-vite.ts
-// Purpose: Configure the React Compiler transform, workers and cache for Vite.
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Plugin, PluginOption } from "vite";
@@ -12,7 +10,6 @@ import {
 import { createReactCompilerPlugin } from "./react-compiler-plugin.mjs";
 import { withTransformCache } from "./transform-cache";
 
-// Browser tests and the Desktop CI build opt into separate cache namespaces.
 const testTransformCacheDirectory =
   process.env.VITEST === "true" ? process.env.SYNARA_WEB_TRANSFORM_CACHE_DIR?.trim() : undefined;
 

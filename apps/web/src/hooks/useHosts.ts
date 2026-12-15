@@ -1,9 +1,3 @@
-// FILE: useHosts.ts
-// Purpose: Hosts and devices as the web app consumes them — the directory
-//          query plus the owner-only mutations, each settling its cache.
-// Layer: Web remote-access feature hook.
-// Exports: useHosts, useDevices
-
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { canManageHost, ensureHostsApi } from "~/lib/hosts/api";
@@ -72,7 +66,6 @@ export function useHosts(input: { enabled: boolean }) {
   } as const;
 }
 
-/** The user's registered devices and the one destructive thing you do to one. */
 export function useDevices(input: { enabled: boolean }) {
   const queryClient = useQueryClient();
   const devicesQuery = useQuery(devicesQueryOptions({ enabled: input.enabled }));
@@ -98,7 +91,6 @@ export function useDevices(input: { enabled: boolean }) {
   } as const;
 }
 
-/** Live sessions currently served by this host process and the owner's kill switch. */
 export function useHostSessions(input: { enabled: boolean }) {
   const queryClient = useQueryClient();
   const sessionsQuery = useQuery(sessionsQueryOptions({ enabled: input.enabled }));

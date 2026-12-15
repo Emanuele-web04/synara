@@ -1,10 +1,3 @@
-// FILE: ComposerEffortSliderCard.tsx
-// Purpose: Slider-style effort control for the composer model picker's footer (fast toggle,
-//   effort label, reset, and a stepped slider).
-// Layer: Chat composer presentation
-// Depends on: shared trait resolution + effort-change planning, the trait commit hook,
-//   the shared effort wheel hook, and the shared Slider primitive.
-
 import type {
   ProviderInstanceId,
   ProviderKind,

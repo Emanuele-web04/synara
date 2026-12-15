@@ -1,11 +1,3 @@
-// FILE: DevicePanel.tsx
-// Purpose: Interactive iOS Simulator dock pane — live video, input injection, device picker, setup states.
-// Layer: Right-dock pane component
-// Depends on: deviceStateStore, nativeApi device namespace, useDeviceVideoStream, DevicePanel.logic
-//
-// Unlike BrowserPanel there is no native view to position: the simulator paints
-// into a canvas we own, so no bounds sync or occlusion machinery is needed.
-
 import type {
   DeviceDescriptor,
   DeviceHardwareButton,
@@ -115,7 +107,6 @@ export default function DevicePanel(props: {
   const [bootLimit, setBootLimit] = useState<{
     readonly limit: number;
     readonly candidates: readonly DeviceDescriptor[];
-    /** Retried automatically once the user frees a slot. */
     readonly pendingUdid: DeviceUdid;
     /** Named in the dialog, so the trade being offered is concrete. */
     readonly pendingName: string;
@@ -349,8 +340,6 @@ export default function DevicePanel(props: {
     [attachedDevice, runDeviceAction],
   );
 
-  // ── Recording ──────────────────────────────────────────────────────
-
   const [recording, setRecording] = useState(createDeviceRecordingState);
 
   // A recording belongs to the device it was started on. When that device goes
@@ -443,8 +432,6 @@ export default function DevicePanel(props: {
       });
     }, "Could not save the screenshot");
   }, [attachedDevice, runDeviceAction, t]);
-
-  // ── Pointer input ──────────────────────────────────────────────────
 
   // Active pointer contact. When the uncompressed frame socket is open, touches
   // stream live (`down` / rAF-coalesced `move` / `up`) so dragging and scrolling
@@ -681,8 +668,6 @@ export default function DevicePanel(props: {
     [finishPointer],
   );
 
-  // ── Keyboard passthrough ───────────────────────────────────────────
-
   const handleKey = useCallback(
     (event: React.KeyboardEvent<HTMLCanvasElement>, direction: "down" | "up") => {
       if (!attachedDevice) return;
@@ -690,7 +675,6 @@ export default function DevicePanel(props: {
       const hardwareButton = resolveDeviceHardwareButtonShortcut(event);
       if (hardwareButton) {
         event.preventDefault();
-        // Fire once per chord, on the way down.
         if (direction === "down") pressButton(hardwareButton);
         return;
       }
@@ -715,8 +699,6 @@ export default function DevicePanel(props: {
     },
     [attachedDevice, pressButton],
   );
-
-  // ── Toolbar ────────────────────────────────────────────────────────
 
   const deviceControlsDisabled = !attachedDevice || attachedDevice.state !== "booted" || busy;
 
@@ -744,8 +726,6 @@ export default function DevicePanel(props: {
     },
     [detachDevice, pressButton, saveScreenshot, toggleRecording],
   );
-
-  // ── Render ─────────────────────────────────────────────────────────
 
   // Nothing is selectable until the backend can list devices, so a blocked pane
   // shows the pane's name where the picker would be rather than a menu whose
@@ -998,7 +978,6 @@ export default function DevicePanel(props: {
 
 function DeviceVideoOverlay(props: {
   status: ReturnType<typeof useDeviceVideoStream>["status"];
-  /** What the pane is waiting on, from the server's attach phase. */
   label: string;
   runtimeMode: DockPaneRuntimeMode;
   onRequestLive?: () => void;

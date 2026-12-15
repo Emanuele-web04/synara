@@ -1,9 +1,3 @@
-// FILE: ComposerPredictionGhost.tsx
-// Purpose: The composer prediction's ghost text: the dimmed suggestion followed by the Tab key
-//          chip, wrapping in the editor's grid cell so the composer grows with the full suggestion.
-// Layer: Composer UI
-// Exports: ComposerPredictionGhost
-
 import { COMPOSER_PREDICTION_ACCEPT_KEY_LABEL } from "~/lib/composerPrediction";
 import { cn } from "~/lib/utils";
 import {

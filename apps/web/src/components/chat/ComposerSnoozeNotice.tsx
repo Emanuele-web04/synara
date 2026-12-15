@@ -1,9 +1,3 @@
-// FILE: ComposerSnoozeNotice.tsx
-// Purpose: Composer strip for a snoozed chat: when it returns, how long is left,
-//          that sending cancels the reminder, and Return now / Change time.
-// Layer: Chat composer UI
-// Exports: ComposerSnoozeNotice
-
 import { useState } from "react";
 
 import { ClockIcon } from "~/lib/icons";

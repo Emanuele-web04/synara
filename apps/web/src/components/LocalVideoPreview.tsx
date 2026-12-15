@@ -1,14 +1,11 @@
-// FILE: LocalVideoPreview.tsx
-// Purpose: Native <video> preview for local video files served by the
-//          /api/local-image route, in the file preview pane ("panel") and inline
-//          in chat markdown ("inline").
-// Layer: Web UI primitive
-// Exports: LocalVideoPreview
+// Native <video> preview for local video files served by the
+// /api/local-image route, in the file preview pane ("panel") and inline
+// in chat markdown ("inline").
 // Notes: The element points straight at the preview URL so playback streams
-//        through HTTP Range requests; video bytes are never buffered into a Blob.
-//        URL building, download handling and the error card are shared with
-//        `LocalImagePreview`. Hosts proxied through the desktop frame cannot
-//        stream, so they get the error card with a Download action instead.
+// through HTTP Range requests; video bytes are never buffered into a Blob.
+// URL building, download handling and the error card are shared with
+// `LocalImagePreview`. Hosts proxied through the desktop frame cannot
+// stream, so they get the error card with a Download action instead.
 
 import { type SyntheticEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -39,7 +36,6 @@ export interface LocalVideoPreviewProps {
   previewGrant?: string | null | undefined;
   canonicalPath?: string | undefined;
   cacheKey?: string | number | undefined;
-  /** "panel" fills the file preview pane; "inline" reserves a fixed 16:9 box in chat prose. */
   variant?: "panel" | "inline";
   /** Accessible name for the player; defaults to the file name. */
   label?: string | undefined;

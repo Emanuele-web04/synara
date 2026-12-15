@@ -48,7 +48,6 @@ function splitImageRows(paragraph: Paragraph): void {
       index += 1;
       continue;
     }
-    // Images separated only by whitespace or line breaks share one row.
     let end = index + 1;
     let lastImage = index;
     while (

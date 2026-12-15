@@ -1,9 +1,3 @@
-// FILE: usageAnalytics.logic.ts
-// Purpose: Turns the server's UTC-hour usage rows into the Analytics tab's local
-//          days, provider and model totals, projects, and weekday-by-hour rhythm.
-// Layer: Web settings logic (pure)
-// Exports: range windows, buildUsageAnalyticsView, provider series colors
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderKind,
@@ -25,7 +19,6 @@ export const USAGE_ANALYTICS_RANGE_DAYS: Record<UsageAnalyticsRange, number> = {
   "1y": 365,
 };
 
-/** One series color per provider, the same in every chart. */
 export const PROVIDER_SERIES_COLOR: Record<UsageAnalyticsProvider, string> = {
   claudeAgent: "#D97757",
   codex: "var(--foreground)",
@@ -49,7 +42,6 @@ export interface UsageAnalyticsDeviceScopeLabels {
   readonly inlineLabel: string;
 }
 
-/** Scope copy for local session files: Mac on macOS, Device elsewhere. */
 export function usageAnalyticsDeviceScopeLabels(
   platform: string = getNavigatorPlatform(),
 ): UsageAnalyticsDeviceScopeLabels {
@@ -58,7 +50,6 @@ export function usageAnalyticsDeviceScopeLabels(
     : { pickerLabel: "This Device", inlineLabel: "this device" };
 }
 
-/** Local `YYYY-MM-DD` for an instant. */
 export function localDayKey(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -169,7 +160,6 @@ export interface UsageAnalyticsView {
   readonly sessionFileProviders: ReadonlyArray<ProviderKind>;
   /** Tokens in this period that needed an estimate and got none. */
   readonly unpriced: {
-    /** No API list price for these models. */
     readonly tokens: number;
     readonly models: ReadonlyArray<string>;
     /** No input/output split recorded (deleted or older chats). */
@@ -182,12 +172,10 @@ function emptyTotals(): UsageAnalyticsTotals {
   return { tokens: 0, cacheReadTokens: 0, costUsd: 0, turns: 0, failedTurns: 0 };
 }
 
-/** Monday-first weekday index for a local date. */
 function mondayWeekday(date: Date): number {
   return (date.getDay() + 6) % 7;
 }
 
-/** Most tokens first, then cost, then turns. */
 function byActivity<T extends { tokens: number; costUsd: number; turns: number }>(
   left: T,
   right: T,
@@ -320,7 +308,6 @@ export function buildUsageAnalyticsView(
     totals.costUsd += row.costUsd;
     const provider = providerFor(row.provider);
     provider.costUsd += row.costUsd;
-    // A provider's own figure outranks an estimate.
     if (provider.costSource !== "reported") provider.costSource = row.source;
     modelFor(row.provider, row.model).costUsd += row.costUsd;
     projectFor(row.projectId).costUsd += row.costUsd;
@@ -360,7 +347,6 @@ export function buildUsageAnalyticsView(
   };
 }
 
-/** Percent change from `previous` to `current`, or null when there is no base. */
 export function percentChange(current: number, previous: number | null | undefined): number | null {
   if (previous === null || previous === undefined || previous <= 0) return null;
   return Math.round(((current - previous) / previous) * 100);

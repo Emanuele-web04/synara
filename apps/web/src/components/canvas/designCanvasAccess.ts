@@ -1,8 +1,3 @@
-// FILE: designCanvasAccess.ts
-// Purpose: The web's read of whether this host serves the design canvas (Synara Pro).
-// Layer: Canvas UI support
-// Exports: DesignCanvasAccessState, designCanvasAccessFromConfig, useDesignCanvasAccess
-
 import type { ServerConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";

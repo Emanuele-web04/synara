@@ -14,7 +14,6 @@ import {
 } from "../session-logic";
 import { useTranslation } from "~/i18n";
 
-/** Request Claude's native command through the normal durable user-turn path. */
 export function useClaudeContextCompaction({
   threadId,
   disabledReason,

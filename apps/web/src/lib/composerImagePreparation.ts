@@ -1,7 +1,4 @@
 import { MODEL_SCREEN_IMAGE_MAX_DIMENSION } from "@synara/shared/modelImageBudget";
-// FILE: composerImagePreparation.ts
-// Purpose: Normalize oversized composer images without decoding unbounded pixels on the UI thread.
-// Layer: Web composer utility
 
 import {
   ATTACHMENT_THUMBNAIL_MAX_BYTES,
@@ -452,7 +449,6 @@ export async function prepareComposerImageFile(file: File): Promise<File> {
   }
 }
 
-/** Model-facing copy only; the draft keeps its original capture. */
 export async function prepareModelScreenImage(file: File): Promise<File> {
   const dimensions = await readImageDimensions(file);
   if (Math.max(dimensions.width, dimensions.height) <= MODEL_SCREEN_IMAGE_MAX_DIMENSION)

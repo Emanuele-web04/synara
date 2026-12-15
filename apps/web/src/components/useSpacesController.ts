@@ -1,10 +1,8 @@
-// FILE: useSpacesController.ts
-// Purpose: All Space selection, editing, deletion, and assignment behavior behind the sidebar.
-// Layer: Sidebar controller hook
+// All Space selection, editing, deletion, and assignment behavior behind the sidebar.
 // Why: Sidebar.tsx is the largest component in the app; the Spaces feature is a
-//      self-contained unit of handlers, dialog state, and sync effects. One seam here
-//      (inputs in, handlers out) keeps it reviewable instead of interleaved through an
-//      8k-line component.
+// self-contained unit of handlers, dialog state, and sync effects. One seam here
+// (inputs in, handlers out) keeps it reviewable instead of interleaved through an
+// 8k-line component.
 
 import type { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -67,7 +65,6 @@ export function useSpacesController(input: {
   activeRouteProject: Project | null;
   activeRouteProjectId: ProjectId | null;
   activateThreadFromSidebarIntent: (threadId: ThreadId) => void;
-  /** Space moves are offered from the project context menu; the menu closes on action. */
   onCloseProjectContextMenu: () => void;
 }) {
   const {

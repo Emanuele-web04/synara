@@ -1,13 +1,3 @@
-// FILE: ComposerSubagentStrip.logic.ts
-// Purpose: Derives subagent rows (identity, status, task-control handle) from
-// enriched work log entries. The thread-level set mirrors the active-task-list
-// scoping (live turn wins; a prior set stays only while some subagent still
-// works) and drives Stop all, Ctrl+B and the "N running" chip; the transcript
-// card builds its rows from the same row items.
-// Layer: Chat logic
-// Exports: deriveComposerSubagentStripItems, toSubagentStripItem,
-// mergeSubagentSnapshots, and the row types
-
 import { ThreadId, type TurnId } from "@synara/contracts";
 import { t } from "~/i18n";
 
@@ -24,7 +14,6 @@ export interface ComposerSubagentStripItem {
   kind: "subagent";
   key: string;
   threadId: ThreadId;
-  // Task tool_use_id: the handle for per-run task control (background/stop).
   providerThreadId: string;
   primaryLabel: string;
   fullLabel: string;
@@ -155,8 +144,6 @@ export function toSubagentStripItem(
     statusKind,
     isActive: statusKind === "running",
     isViewed: viewedThreadId !== null && threadId === viewedThreadId,
-    // Confirmed patches key by the Task tool_use_id — the same handle the
-    // background command dispatches with — which can differ from the row key.
     accentColor: presentation.accentColor,
     isBackground:
       subagent.background === true ||
@@ -184,7 +171,6 @@ export function collectSubagentStripItems(
   );
 }
 
-// Rows the header stop-all control targets: running subagent rows only.
 export function collectRunningSubagentStripItems(
   rows: ReadonlyArray<ComposerSubagentStripRow>,
 ): ComposerSubagentStripItem[] {
@@ -230,7 +216,6 @@ function withParentRow(
 export function deriveComposerSubagentStripItems(input: {
   workEntries: ReadonlyArray<WorkLogEntry>;
   liveTurnId: TurnId | null;
-  // Task tool_use_ids the provider confirmed as backgrounded (task_updated patches).
   backgroundedProviderThreadIds?: ReadonlySet<string>;
   // The open thread when it is one of the subagents (marks its row as viewed).
   viewedThreadId?: ThreadId | null;

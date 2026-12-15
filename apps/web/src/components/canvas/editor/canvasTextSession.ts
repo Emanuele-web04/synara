@@ -1,17 +1,13 @@
-// FILE: canvasTextSession.ts
-// Purpose: The text block being edited in place, for readers outside the canvas. The inspector's
-//          Text, Underline and Text stroke sections read the selected range through it and style
-//          that range (or the whole block) through the open edit, which saves it all as one step
-//          when editing ends. A small external store like canvasLiveGeometry: a caret move
-//          re-renders only the inspector sections that subscribe, never the canvas. It also tells
-//          the edit when a press or a focus move went to the inspector, so editing stays open.
-// Layer: Canvas editor state
-// Exports: canvasTextSession, useCanvasTextSession, CanvasTextSession, CanvasTextSegment
+// The text block being edited in place, for readers outside the canvas. The inspector's
+// Text, Underline and Text stroke sections read the selected range through it and style
+// that range (or the whole block) through the open edit, which saves it all as one step
+// when editing ends. A small external store like canvasLiveGeometry: a caret move
+// re-renders only the inspector sections that subscribe, never the canvas. It also tells
+// the edit when a press or a focus move went to the inspector, so editing stays open.
 
 import { useSyncExternalStore } from "react";
 import type { LayerItem } from "./canvasSelection";
 
-/** One element the selected characters sit in: a styled range, or the block's own text. */
 export type CanvasTextSegment = {
   element: HTMLElement;
   /** The range's stored declarations; empty for the block's own text. */
@@ -20,7 +16,6 @@ export type CanvasTextSegment = {
 
 export type CanvasTextSession = {
   item: LayerItem;
-  /** The block's element. */
   element: HTMLElement;
   /** The elements the selected characters sit in, or null when nothing is selected (a caret). */
   segments: () => CanvasTextSegment[] | null;
@@ -38,7 +33,6 @@ const listeners = new Set<() => void>();
 const notify = () => {
   for (const listener of listeners) listener();
 };
-/** The last press inside the inspector (its popups included), and when it happened. */
 let inspectorPress: { event: Event | null; at: number } = { event: null, at: -Infinity };
 /** A press counts for a focus change this soon after it. */
 const PRESS_FOCUS_MS = 500;
@@ -55,7 +49,6 @@ export const canvasTextSession = {
   clear(session: CanvasTextSession) {
     if (snapshot.session === session) canvasTextSession.set(null);
   },
-  /** The range or the block's styles changed. */
   changed(session: CanvasTextSession) {
     if (snapshot.session !== session) return;
     snapshot = { session, version: snapshot.version + 1 };

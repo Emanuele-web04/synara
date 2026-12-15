@@ -1,10 +1,3 @@
-// FILE: canvasAssets.ts
-// Purpose: Work assets arrive as metadata; their bytes load once per content hash through
-//          `canvas.getAsset`, then become blob URLs (images) or registered faces (fonts).
-// Layer: Canvas data
-// Exports: loadCanvasAsset, loadCanvasAssets, useCanvasAssetUrls, useCanvasFonts,
-//          useCanvasPreviewContext
-
 import type { CanvasAsset } from "@synara/contracts";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -33,7 +26,6 @@ function evict() {
   }
 }
 
-/** One asset's bytes, fetched once per content hash and shared by every work that has it. */
 export function loadCanvasAsset(workId: string, asset: CanvasAsset): Promise<LoadedCanvasAsset> {
   let entry = loaded.get(asset.sha256);
   if (entry) {
@@ -68,7 +60,6 @@ export async function loadCanvasAssets(
   return settled.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
 }
 
-/** Blob URLs for a work's images; the resolver changes once the images have loaded. */
 export function useCanvasAssetUrls(workId: string, assets: readonly CanvasAsset[] | undefined) {
   const images = useMemo(
     () => (assets ?? []).filter((asset) => asset.mimeType !== "font/woff2"),
@@ -100,7 +91,6 @@ export function useCanvasAssetUrls(workId: string, assets: readonly CanvasAsset[
   return useMemo(() => (id: string) => urls.get(id) ?? null, [urls]);
 }
 
-/** The design-name mapping of a work's fonts; each face registers once its bytes arrive. */
 export function useCanvasFonts(workId: string, assets: readonly CanvasAsset[] | undefined) {
   const fonts = useMemo(() => designFontMap(assets ?? []), [assets]);
   useEffect(() => {

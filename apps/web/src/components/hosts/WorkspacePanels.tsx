@@ -154,8 +154,6 @@ async function persistProjectPin(
   }
 }
 
-/** Runs a mate action here and hands its toasts back to the window that asked: this frame may
- * be hidden behind another page. */
 async function collectMateNotices(
   run: (notify: MatesNotify) => Promise<void>,
 ): Promise<WorkspaceMateNotice[]> {
@@ -432,7 +430,6 @@ function WorkspacePanel({
 const subscribeWithoutFrame = () => () => {};
 const readWithoutFrame = () => null;
 
-/** Only shell controls cross this bridge; execution state remains owned by the frame. */
 export function useWorkspaceSidebarControls() {
   const sidebar = readWorkspaceFrame()?.controller.sidebar;
   return useSyncExternalStore(
@@ -496,7 +493,6 @@ const readServerGitHubProvisioningCapability = () => false;
 const readFolderCreationCapability = () =>
   readNativeApiServerCapability(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY);
 
-/** Runs inside the host's own router, stores, query client, event router, and transport. */
 export function WorkspaceFrameNavigation() {
   const frame = readWorkspaceFrame();
   const githubProvisioningAvailable = useSyncExternalStore(

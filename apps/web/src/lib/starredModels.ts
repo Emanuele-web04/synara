@@ -1,9 +1,3 @@
-// FILE: starredModels.ts
-// Purpose: Storage schema + pure helpers for starred model presets
-//          (provider account + model + traits).
-// Layer: Web local-storage helpers used by the composer model picker and model cycle shortcuts.
-// Depends on: legacy per-provider favorite slugs (modelFavorites) for the one-time seed.
-
 import type { ProviderKind } from "@synara/contracts";
 import { Schema } from "effect";
 
@@ -41,7 +35,6 @@ export interface StarredModel {
 
 export type StoredStarredModel = typeof StarredModelSchema.Type;
 
-/** The account a preset runs in; the default account shares the provider's id. */
 export function starredModelInstanceId(
   entry: Pick<StoredStarredModel, "provider" | "instanceId">,
 ): string {
@@ -54,7 +47,6 @@ export function starredModelKey(
     "provider" | "instanceId" | "model" | "effort" | "fastMode" | "serviceTier" | "thinking"
   >,
 ): string {
-  // JSON keeps the key unambiguous: model slugs may contain any separator character.
   return JSON.stringify([
     entry.provider,
     starredModelInstanceId(entry),
@@ -108,7 +100,6 @@ export function toggleStarredModel(
     : [...normalized, entry];
 }
 
-// Removes every preset of a model, whatever traits each one pins.
 export function unstarModel(
   current: ReadonlyArray<StoredStarredModel>,
   entry: Pick<StoredStarredModel, "provider" | "instanceId" | "model">,

@@ -1,7 +1,3 @@
-// FILE: chatProjects.ts
-// Purpose: Reuse one hidden home-scoped chat project as the backing container for chat rows.
-// Layer: Web orchestration helper
-
 import { type ProjectId } from "@synara/contracts";
 import { matchesLegacyHomeChatWorkspaceRoot } from "@synara/shared/projectContainers";
 import { isWorkspaceRootWithin, workspaceRootsEqual } from "@synara/shared/threadWorkspace";

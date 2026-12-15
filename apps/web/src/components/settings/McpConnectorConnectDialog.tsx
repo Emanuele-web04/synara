@@ -1,9 +1,3 @@
-// FILE: McpConnectorConnectDialog.tsx
-// Purpose: Consent dialog shown before Synara signs in to a connector: what the user
-//   controls, the risk, and what data flows where, then a capsule to continue.
-// Layer: Settings UI components
-// Exports: McpConnectorConnectDialog, McpConnectorTarget
-
 import { MCP_CONNECTOR_CLIENT_REQUIRED_ERROR_CODE, type McpConnector } from "@synara/contracts";
 import { normalizeMcpConnectorUrl } from "@synara/shared/mcpConnectors";
 import { useMutation, useQuery } from "@tanstack/react-query";

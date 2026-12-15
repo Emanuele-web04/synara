@@ -237,7 +237,6 @@ export type ComposerCommandItem =
   | {
       id: string;
       type: "connector";
-      /** Display name, also what picks the brand mark or favicon. */
       connectorName: string;
       mention: ProviderMentionReference;
       label: string;

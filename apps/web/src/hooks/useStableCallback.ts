@@ -1,9 +1,3 @@
-// FILE: useStableCallback.ts
-// Purpose: Give an event handler one identity for the life of its component while it
-//          always runs the latest closure.
-// Layer: UI hooks
-// Exports: useStableCallback
-
 import { useCallback, useLayoutEffect, useRef } from "react";
 
 /**

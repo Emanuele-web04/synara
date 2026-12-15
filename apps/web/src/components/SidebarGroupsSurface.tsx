@@ -1,10 +1,3 @@
-// FILE: SidebarGroupsSurface.tsx
-// Purpose: Groups sidebar surface — a "New group" action plus one expandable row per
-//          group container (coordinator row first, then the group's chats). Threads in a
-//          group are started by its coordinator. Replaces the old flat Studio list.
-// Layer: Web component
-// Exports: SidebarGroupsSurface
-
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Textarea } from "./ui/textarea";
 import {
@@ -159,8 +152,6 @@ export function SidebarGroupsSurface({
     }
     return map;
   }, [projects]);
-  // One shared selector answers "which groups have a thread Waiting on you" for
-  // every row — the chat-header Group toggle reads the same result.
   const attentionGroups = useMemo(() => {
     const groups = new Map<ProjectId, GroupNeedsAttentionGroup>();
     for (const project of groupProjects) {
@@ -327,7 +318,6 @@ export function SidebarGroupsSurface({
       );
       if (api !== readNativeApi()?.projectAgent) return;
       useProjectAgentSummariesStore.getState().applyOverview(overview);
-      // Setup is done: the next Hub starts from a fresh project.
       if (attempt.current === currentAttempt) attempt.current = null;
       if (overview.config) (onCreated ?? onOpenThread)(overview.config.coordinatorThreadId);
       else onOpenGroupSettings(projectId, "onboarding");

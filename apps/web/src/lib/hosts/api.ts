@@ -1,9 +1,3 @@
-// FILE: api.ts
-// Purpose: The remote-host surface the web app consumes — hosts, devices, the
-//          device-code approval, and the grant that opens a session.
-// Layer: Web remote-access feature port.
-// Exports: HostsApi and the capability probe that produces one.
-
 import type {
   RemoteAccessRequest,
   RemoteAccessResult,
@@ -56,7 +50,6 @@ export interface HostsApi {
     input: RemoteAccessRequest,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<RemoteAccessResult>;
-  /** Owner rows plus discoverable rows of the active workspace. */
   listHosts: () => Promise<{ readonly hosts: readonly AccountHost[] }>;
   /** Owner-only. Rejects for a host the caller does not own. */
   updateHost: (input: {
@@ -64,19 +57,15 @@ export interface HostsApi {
     readonly discoverable?: boolean;
     readonly name?: string;
   }) => Promise<AccountHost>;
-  /** Owner-only, and irreversible: the host and its stored secrets both go. */
   deleteHost: (input: { readonly hostId: string }) => Promise<void>;
   listDevices: () => Promise<{ readonly devices: readonly AccountDevice[] }>;
-  /** Refuses the device key from here on and drops its live sessions. */
   revokeDevice: (input: { readonly deviceId: string }) => Promise<void>;
   /** The owner half of the headless device-code flow (ADR 0015). */
   approveDeviceLink: (input: { readonly userCode: string }) => Promise<void>;
   /** A short-lived, device-bound grant this client presents to the host. */
   requestGrant: (input: { readonly hostId: string }) => Promise<{ readonly grant: string }>;
   enrollment: () => Promise<HostEnrollment>;
-  /** Sign-out's counterpart: removes this machine's key from the directory. */
   unlinkLocalHost: () => Promise<void>;
-  /** Live sessions served by this host process; owner-only. */
   listSessions: () => Promise<{ readonly sessions: readonly HostSession[] }>;
   /** Ends one live session. Missing/already-closed ids are idempotent. */
   endSession: (input: { readonly sessionId: string }) => Promise<void>;

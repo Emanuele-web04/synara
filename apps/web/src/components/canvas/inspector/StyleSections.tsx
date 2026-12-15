@@ -1,7 +1,3 @@
-// FILE: StyleSections.tsx
-// Purpose: Inspector Radius, Blending, SVG, Outline, Border and Other styles sections.
-// Layer: Canvas editor UI
-
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
 import {
@@ -47,19 +43,15 @@ import { resolveCssColor, type InspectorModel, type InspectorTarget } from "./us
 const pxOf = (value: string) => parseFloat(value) || 0;
 const TRANSPARENT = { r: 0, g: 0, b: 0, a: 0 };
 
-/** Length text for a typed value; keywords other than none/auto are ignored. */
 function lengthOrNull(input: CssInput): string | null | undefined {
   if (input.kind === "length") return formatLength(Math.max(0, input.value), input.unit);
   return input.keyword === "none" || input.keyword === "auto" ? null : undefined;
 }
 
-/** The swatches in the color popover come from the first selected frame. */
 export function frameRootOf(model: InspectorModel) {
   const first = model.targets[0];
   return () => (first ? model.editor.elementFor({ kind: "frame", frameId: first.frame.id }) : null);
 }
-
-// ── Radius ───────────────────────────────────────────────────────────────
 
 const CORNER_ICON_ROTATION = {
   "top-left": "",
@@ -147,8 +139,6 @@ export function RadiusSection({ model }: { model: InspectorModel }) {
   );
 }
 
-// ── Blending ─────────────────────────────────────────────────────────────
-
 export const BLEND_MODES = [
   ["normal", "workspace:canvasInspectorBlendNormal"],
   ["darken", "workspace:canvasInspectorBlendDarken"],
@@ -210,8 +200,6 @@ export function BlendingSection({ model }: { model: InspectorModel }) {
   );
 }
 
-// ── SVG ──────────────────────────────────────────────────────────────────
-
 /**
  * An inline SVG painted with `currentColor` takes its colour from its `color` (the icon's
  * colour). Shown only for such SVGs; an SVG with
@@ -241,8 +229,6 @@ export function SvgSection({ model }: { model: InspectorModel }) {
   );
 }
 
-// ── Border ───────────────────────────────────────────────────────────────
-
 const BORDER_RESET: StylePatch = {
   border: null,
   "border-width": null,
@@ -262,13 +248,11 @@ const borderWidths = (target: InspectorTarget) =>
   Object.fromEntries(
     SIDES.map((side) => [side, pxOf(target.computed[`border-${side}-width`])]),
   ) as Record<Side, number>;
-/** The first side that draws a border; its width, style and color stand for the border. */
 const activeSide = (target: InspectorTarget): Side => {
   const widths = borderWidths(target);
   return SIDES.find((side) => widths[side] > 0) ?? "top";
 };
 
-/** Every border longhand of a target as computed, compared across nodes. */
 const borderLonghands = (target: InspectorTarget): StylePatch =>
   Object.fromEntries(
     SIDES.flatMap((side) => {
@@ -411,8 +395,6 @@ export function BorderSection({ model }: { model: InspectorModel }) {
   );
 }
 
-// ── Outline ──────────────────────────────────────────────────────────────
-
 const OUTLINE_RESET: StylePatch = {
   outline: null,
   "outline-style": null,
@@ -428,7 +410,6 @@ export const outlineTargets = (model: InspectorModel) =>
 const hasOutline = (target: InspectorTarget) =>
   target.computed["outline-style"] !== "none" && pxOf(target.computed["outline-width"]) > 0;
 
-/** The outline as four values: style, colour, width and offset. */
 const outlineOf = (target: InspectorTarget): StylePatch => ({
   "outline-style": hasOutline(target) ? target.computed["outline-style"] : "none",
   "outline-width": `${formatNumber(pxOf(target.computed["outline-width"]))}px`,
@@ -542,8 +523,6 @@ export function OutlineSection({ model }: { model: InspectorModel }) {
     </InspectorSection>
   );
 }
-
-// ── Other styles ─────────────────────────────────────────────────────────
 
 export function OtherStylesSection({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();

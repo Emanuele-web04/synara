@@ -1,13 +1,3 @@
-// FILE: TaskHandOff.tsx
-// Purpose: The task card's "Hand it to an agent" controls: which agent and model, where it
-//          runs, and Start. The agent gets the to-do's title and note, so there is no second
-//          prompt to fill in. The rest — reusing an existing chat, access — sits behind "More
-//          options". Model state rides on a scratch composer draft so the shared composer
-//          pickers work unchanged; the start logic lives in useTaskDelegation. The card can
-//          start it too (⌘↵ anywhere on it) through `startRef`.
-// Layer: Tasks UI component
-// Exports: TaskHandOff
-
 import type { Todo, TodoUpdateInput } from "@synara/contracts";
 import { applyClaudePromptEffortPrefix, isClaudeUltrathinkPrompt } from "@synara/shared/model";
 import { useQuery } from "@tanstack/react-query";

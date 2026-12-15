@@ -1,32 +1,18 @@
-// FILE: canvasShortcuts.ts
-// Purpose: The canvas keyboard map: which key press means which editor command (in
-//          precedence order), which key events the canvas may handle at all, how a
-//          shortcut is spelled for this platform, and the guide of documented presses that
-//          tooltips and the app's shortcuts sheet read.
-// Layer: Canvas editor input
-// Exports: matchCanvasShortcut, canvasKeyOf, isCanvasKeyTarget, canvasShortcutLabel,
-//          canvasShortcutLabelFor, canvasMenuShortcut, canvasShortcutSheetRows,
-//          canvasKeyOfPress, CANVAS_SHORTCUT_GUIDE, types
-
 import type { KeybindingShortcut } from "@synara/contracts";
 import { formatShortcutLabel } from "~/keybindings";
 import { isMacPlatform } from "~/lib/utils";
 import type { CanvasTool } from "../canvasStores";
 
-/** A key press with the platform's command modifier resolved (⌘ on macOS, Ctrl elsewhere). */
 export type CanvasKey = {
-  /** `KeyboardEvent.key`, lower-cased. */
   key: string;
   code: string;
   mod: boolean;
   shift: boolean;
   alt: boolean;
-  /** The physical Ctrl key (Ctrl+Esc deselects on every platform). */
   ctrl: boolean;
 };
 
 export type CanvasShortcutContext = {
-  /** How many items are selected. */
   selection: number;
   /** Exactly one layer (not a frame) is selected. */
   singleLayer: boolean;
@@ -37,11 +23,8 @@ export type CanvasShortcutContext = {
 
 export type CanvasArrangeMode = "front" | "back" | "forward" | "backward";
 export type CanvasTextAlign = "left" | "center" | "right" | "justify";
-/** ⌘B, ⌘I, ⌘U and ⌘⇧X. */
 export type CanvasTextFormat = "bold" | "italic" | "underline" | "strikethrough";
-/** The Layout section's align buttons. */
 export type CanvasAlignMode = "left" | "center" | "right" | "top" | "middle" | "bottom";
-/** Typography steps of the text keys: size, weight, line height and letter spacing. */
 export type CanvasTextStep = "size" | "weight" | "line-height" | "letter-spacing";
 
 export type CanvasShortcut =
@@ -97,10 +80,8 @@ export type CanvasShortcut =
   | { id: "resize-to"; mode: "fit" | "fill" }
   | { id: "resize-by"; dw: number; dh: number };
 
-/** Arrow keys nudge by one design pixel, eight with Shift. */
 export const CANVAS_NUDGE_STEP = 1;
 export const CANVAS_NUDGE_SHIFT_STEP = 8;
-/** A second digit within this long makes an exact opacity (4, 5 → 45%). */
 export const CANVAS_OPACITY_DIGIT_MS = 600;
 
 const TOOL_KEYS: Readonly<Record<string, CanvasTool>> = {
@@ -132,7 +113,6 @@ const TEXT_FORMAT_CODES: Readonly<Record<string, CanvasTextFormat>> = {
   KeyI: "italic",
   KeyU: "underline",
 };
-/** ⌥A left, ⌥D right, ⌥W top, ⌥S bottom, ⌥H horizontal centres, ⌥V vertical centres. */
 const ALIGN_CODES: Readonly<Record<string, CanvasAlignMode>> = {
   KeyA: "left",
   KeyD: "right",
@@ -148,7 +128,6 @@ const ARROW_STEPS: Readonly<Record<string, readonly [number, number]>> = {
   arrowdown: [0, 1],
 };
 const digitOf = (code: string) => (/^(Digit|Numpad)[0-9]$/.test(code) ? Number(code.at(-1)) : null);
-/** `>` and `<` in the text keys are the Period and Comma keys. */
 const angleStep = (code: string): 1 | -1 | null =>
   code === "Period" ? 1 : code === "Comma" ? -1 : null;
 const only = (k: CanvasKey, mods: Partial<Record<"mod" | "shift" | "alt", boolean>>) =>
@@ -162,9 +141,7 @@ const only = (k: CanvasKey, mods: Partial<Record<"mod" | "shift" | "alt", boolea
  * that picks between them is noted on that line.
  */
 const RULES: readonly Rule[] = [
-  // ⌘⇧E exports the selection, else every node on the page with export rows.
   (k) => (k.mod && k.shift && k.key === "e" ? { id: "export-files" } : null),
-  // ⌘⌥⇧R resizes the selected layers to fit their content, ⌘⌥⇧F to fill their parent.
   (k, c) =>
     only(k, { mod: true, alt: true, shift: true }) &&
     (k.code === "KeyR" || k.code === "KeyF") &&
@@ -184,24 +161,19 @@ const RULES: readonly Rule[] = [
     !c.readOnly
       ? { id: "distribute", axis: k.code === "KeyH" ? "x" : "y" }
       : null,
-  // ⌥A / ⌥D / ⌥W / ⌥S / ⌥H / ⌥V align several items on an edge or a centre.
   (k, c) =>
     only(k, { alt: true }) && !k.ctrl && ALIGN_CODES[k.code] && c.selection > 1 && !c.readOnly
       ? { id: "align", mode: ALIGN_CODES[k.code]! }
       : null,
-  // ⇧⌘C copies the selection as a PNG.
   (k, c) => (k.mod && k.shift && k.key === "c" && c.selection ? { id: "copy-png" } : null),
-  // ⌥T copies one node as React with Tailwind, ⌥R as React with inline styles.
   (k, c) =>
     only(k, { alt: true }) && (k.code === "KeyT" || k.code === "KeyR") && c.selection === 1
       ? { id: "copy-code", format: k.code === "KeyT" ? "tailwind" : "css" }
       : null,
   (k) => (k.mod && k.key === "z" ? { id: k.shift ? "redo" : "undo" } : null),
   (k) => (k.mod && k.key === "y" ? { id: "redo" } : null),
-  // ⌘⇧D opens the dashboard (the canvas library).
   (k) => (only(k, { mod: true, shift: true }) && k.code === "KeyD" ? { id: "dashboard" } : null),
   (k) => (k.mod && !k.shift && k.key === "d" ? { id: "duplicate" } : null),
-  // ⌘⌥⇧L unlocks everything on the page; ⌘⇧L locks; ⌘⌥L/T/R/J align text.
   (k) =>
     only(k, { mod: true, alt: true, shift: true }) && k.code === "KeyL"
       ? { id: "unlock-all" }
@@ -210,8 +182,6 @@ const RULES: readonly Rule[] = [
     only(k, { mod: true, alt: true }) && TEXT_ALIGN_CODES[k.code] && c.selection && !c.readOnly
       ? { id: "text-align", align: TEXT_ALIGN_CODES[k.code]! }
       : null,
-  // ⌘B / ⌘I / ⌘U bold, italicize or underline the selected text layers (the text being edited
-  // handles its own, on its selection).
   (k, c) =>
     only(k, { mod: true }) && TEXT_FORMAT_CODES[k.code] && c.selection && !c.readOnly
       ? { id: "text-format", format: TEXT_FORMAT_CODES[k.code]! }
@@ -221,7 +191,6 @@ const RULES: readonly Rule[] = [
     only(k, { mod: true, shift: true }) && k.code === "KeyX" && c.selection && !c.readOnly
       ? { id: "text-format", format: "strikethrough" }
       : null,
-  // ⌘⇧. / ⌘⇧, font size, ⌘⌥. / ⌘⌥, weight, ⌥⇧. / ⌥⇧, line height, ⌥. / ⌥, letter spacing.
   (k, c) => {
     const direction = angleStep(k.code);
     if (direction === null || !c.selection || c.readOnly) return null;
@@ -232,16 +201,13 @@ const RULES: readonly Rule[] = [
     if (only(k, { alt: true })) return { id: "text-step", step: "letter-spacing", direction };
     return null;
   },
-  // ⌘⌥C / ⌘⌥V copy and paste styles; ⌘⌥G wraps in a frame, ⌘⇧G or ⌘⌫ ungroups.
   (k, c) => (k.mod && k.alt && k.code === "KeyC" && c.selection ? { id: "copy-styles" } : null),
   (k, c) => (k.mod && k.alt && k.code === "KeyV" && c.selection ? { id: "paste-styles" } : null),
   (k, c) => (k.mod && k.alt && k.code === "KeyG" && c.selection ? { id: "wrap" } : null),
   (k, c) => (k.mod && k.shift && k.key === "g" && c.selection ? { id: "ungroup" } : null),
   (k, c) => (k.mod && k.key === "backspace" && c.selection ? { id: "ungroup" } : null),
-  // ⌘⇧H hides, ⌘⇧L locks.
   (k, c) => (k.mod && k.shift && k.key === "h" && c.selection ? { id: "toggle-hidden" } : null),
   (k, c) => (k.mod && k.shift && k.key === "l" && c.selection ? { id: "toggle-locked" } : null),
-  // ⌘⇧V pastes on top of the selection, ⌘⇧R pastes in its place.
   (k) =>
     only(k, { mod: true, shift: true }) && (k.code === "KeyV" || k.code === "KeyR")
       ? { id: "paste-special", mode: k.code === "KeyV" ? "on-top" : "replace" }
@@ -253,12 +219,10 @@ const RULES: readonly Rule[] = [
   // ⌘⇧A selects the others; ⌘A the selected layer's siblings, otherwise every frame.
   (k, c) => (k.mod && k.shift && k.key === "a" && c.selection ? { id: "select-others" } : null),
   (k) => (k.mod && k.key === "a" ? { id: "select-all" } : null),
-  // ⌘\ shows or hides the UI.
   (k) => (only(k, { mod: true }) && k.key === "\\" ? { id: "toggle-ui" } : null),
   (k) => (k.mod && (k.key === "=" || k.key === "+") ? { id: "zoom", factor: 1.25 } : null),
   (k) => (k.mod && k.key === "-" ? { id: "zoom", factor: 0.8 } : null),
   (k) => (only(k, { mod: true }) && k.code === "Digit0" ? { id: "zoom-100" } : null),
-  // ⇧0 100%, ⇧1 fit all, ⇧2 fit selection. Matched by key code: ⇧0 types ")".
   (k) => (only(k, { shift: true }) ? (ZOOM_DIGITS[k.code] ?? null) : null),
   // Plain digits mean opacity or zoom: with a selection they set opacity, without one 0, 1 and
   // 2 zoom.
@@ -268,35 +232,28 @@ const RULES: readonly Rule[] = [
     if (c.selection && !c.readOnly) return { id: "opacity-digit", digit };
     return ZOOM_DIGITS[`Digit${digit}`] ?? null;
   },
-  // Plain + (or =) and - zoom too.
   (k) =>
     !k.mod && !k.alt && (k.key === "=" || k.key === "+")
       ? { id: "zoom", factor: 1.25 }
       : !k.mod && !k.alt && !k.shift && k.key === "-"
         ? { id: "zoom", factor: 0.8 }
         : null,
-  // PageUp / PageDown move between pages; N / ⇧N between frames.
   (k) =>
     only(k, {}) && (k.key === "pageup" || k.key === "pagedown")
       ? { id: "page", step: k.key === "pagedown" ? 1 : -1 }
       : null,
   (k) =>
     !k.mod && !k.alt && k.code === "KeyN" ? { id: "frame-step", step: k.shift ? -1 : 1 } : null,
-  // . shows or hides the UI; ⌥1 shows Layers; ⌥L collapses every layer.
   (k) => (only(k, {}) && k.code === "Period" ? { id: "toggle-ui" } : null),
   (k) => (only(k, { alt: true }) && k.code === "Digit1" ? { id: "show-layers" } : null),
   (k) => (only(k, { alt: true }) && k.code === "KeyL" ? { id: "collapse-layers" } : null),
-  // ⇧C shows or hides comments.
   (k) => (only(k, { shift: true }) && k.code === "KeyC" ? { id: "toggle-comments" } : null),
   (k) => (k.key === "backspace" || k.key === "delete" ? { id: "delete" } : null),
-  // Esc backs out one step; ⇧Esc (or ⌃Esc) deselects at once.
   (k) => (k.key === "escape" ? { id: "escape", deselect: k.ctrl || k.shift } : null),
-  // ⇧Enter or \ selects the parent.
   (k) => ((k.key === "enter" && k.shift) || k.key === "\\" ? { id: "select-parent" } : null),
   (k) => (k.key === "enter" ? { id: "enter" } : null),
   (k, c) =>
     k.key === "tab" && c.singleLayer ? { id: "cycle-sibling", step: k.shift ? -1 : 1 } : null,
-  // ⇧A adds flex to a container, or wraps several layers in a flex frame; ⌥⇧A removes flex.
   (k, c) =>
     only(k, { alt: true, shift: true }) && k.code === "KeyA" && c.selection && !c.readOnly
       ? { id: "remove-flex" }
@@ -305,7 +262,6 @@ const RULES: readonly Rule[] = [
     only(k, { shift: true }) && k.key === "a" && c.selection && !c.readOnly
       ? { id: "add-flex" }
       : null,
-  // ⇧F frames the selection; ⌥C clips content.
   (k, c) =>
     only(k, { shift: true }) && k.code === "KeyF" && c.selection && !c.readOnly
       ? { id: "frame-selection" }
@@ -314,7 +270,6 @@ const RULES: readonly Rule[] = [
     only(k, { alt: true }) && k.code === "KeyC" && c.selection && !c.readOnly
       ? { id: "clip-content" }
       : null,
-  // ] / [ bring to front / send to back (also ⌘⌥] / ⌘⌥[); ⌘] / ⌘[ move one step.
   (k, c) => {
     if ((k.code !== "BracketLeft" && k.code !== "BracketRight") || !c.selection) return null;
     const right = k.code === "BracketRight";
@@ -324,12 +279,10 @@ const RULES: readonly Rule[] = [
       mode: step ? (right ? "forward" : "backward") : right ? "front" : "back",
     };
   },
-  // ⌘⌥↑ / ⌘⌥↓ also move one step through the layer order.
   (k, c) =>
     k.mod && k.alt && (k.key === "arrowup" || k.key === "arrowdown") && c.selection
       ? { id: "arrange", mode: k.key === "arrowup" ? "forward" : "backward" }
       : null,
-  // ⌘ arrows resize the selection's width and height by a pixel, ⇧ by the large step.
   (k, c) => {
     const arrow = ARROW_STEPS[k.key];
     if (!arrow || !k.mod || k.alt || !c.selection || c.readOnly) return null;
@@ -392,10 +345,6 @@ export function isCanvasKeyTarget(target: EventTarget | null, root: HTMLElement)
   );
 }
 
-/**
- * A canvas shortcut spelled for this platform: "⇧⌘Z" on macOS, "Ctrl+Shift+Z" elsewhere.
- * `modKey` is ⌘ on macOS and Ctrl elsewhere, matching the viewport's key handling.
- */
 export function canvasShortcutLabel(
   key: string,
   modifiers: Partial<Omit<KeybindingShortcut, "key">> = {},
@@ -411,9 +360,6 @@ export function canvasShortcutLabel(
   });
 }
 
-/* ------------------------------------------------------------------ the guide */
-
-/** One press of a documented shortcut: the key (lower case) and its modifiers. */
 export type CanvasShortcutPress = {
   key: string;
   mod?: boolean;
@@ -425,7 +371,6 @@ export type CanvasShortcutPress = {
 
 export type CanvasShortcutGuideEntry = {
   shortcut: CanvasShortcut;
-  /** A `workspace:` (or `common:`) translation key naming what it does. */
   label: string;
   press: CanvasShortcutPress;
   /** What the editor needs for the press to mean this (more than one item, nothing selected). */
@@ -792,7 +737,6 @@ function pressShortcut(pressed: CanvasShortcutPress, platform: string): Keybindi
   };
 }
 
-/** A guide press spelled for `platform`, or null when the platform has no such press. */
 function pressLabel(pressed: CanvasShortcutPress, platform: string): string | null {
   const shortcut = pressShortcut(pressed, platform);
   return shortcut ? formatShortcutLabel(shortcut, platform) : null;

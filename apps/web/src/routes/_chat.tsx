@@ -641,7 +641,6 @@ function ChatRouteLayout() {
   const selectRailPanelItem = useRailShellStore((store) => store.selectPanelItem);
   const railHidesPanel = !railItemShowsPanel(railActiveItem);
   const resolvedSidebarOpen = isEditorView || railHidesPanel ? false : sidebarOpen;
-  // Toggling the panel open on a full-width route brings back the current panel item.
   const handleSidebarOpenChange = useCallback(
     (open: boolean) => {
       if (open && railHidesPanel) {
@@ -651,13 +650,10 @@ function ChatRouteLayout() {
     },
     [railHidesPanel, railPanelView, selectRailPanelItem],
   );
-  // ThreadSidebar portals its AppRail into this element, left of the panel.
   const [railSlot, setRailSlot] = useState<HTMLDivElement | null>(null);
   // The route column slides with the panel; the leading controls dock needs it to stay put.
   const [routeColumn, setRouteColumn] = useState<HTMLDivElement | null>(null);
 
-  // The thread sidebar always lives on the left; the right dock is a separate surface.
-  // It fills its clipping wrapper and sits on the panel tone.
   const sidebarElement = (
     <Sidebar
       side="left"

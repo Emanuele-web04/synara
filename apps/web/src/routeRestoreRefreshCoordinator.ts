@@ -11,7 +11,6 @@ export const EMPTY_ROUTE_PROJECTION_POLL_INTERVAL_MS = 500;
 let activeEmptyRouteRestoreRefreshHandler: EmptyRouteRestoreRefreshHandler | null = null;
 let activeShellSnapshotRefreshHandler: ((minSequence: number) => Promise<boolean>) | null = null;
 
-/** Keep receipt-fenced refreshes behind EventRouter's live shell ordering. */
 export function registerShellSnapshotRefresh(
   handler: (minSequence: number) => Promise<boolean>,
 ): () => void {

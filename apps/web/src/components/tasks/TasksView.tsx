@@ -1,11 +1,3 @@
-// FILE: TasksView.tsx
-// Purpose: The Tasks route — one calm list of everything to do, any of which can be handed to
-//          an agent. Open to-dos come first (what needs the user, then what's working, then
-//          the rest), a line at the end adds a new one, and finished ones fade out below.
-//          Selecting a to-do opens its card, floating beside the list.
-// Layer: Tasks route surface
-// Exports: TasksView (default)
-
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -38,7 +30,6 @@ export default function TasksView() {
   }, [navigate, tasksSurfaceEnabled]);
   const { todos, isLoading, isError, refetch } = useTodoList();
   const mutations = useTodoMutations();
-  // Ticks relative times, and lets a just-linked chat settle from Starting to missing.
   const nowMs = useNowMs(true, 15_000);
   const now = useMemo(() => new Date(nowMs), [nowMs]);
   const rows = useTaskRows(todos, now);

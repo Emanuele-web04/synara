@@ -1,7 +1,6 @@
 import { readWorkspaceFrame, workspaceRoute } from "./workspaceFrame";
 import { addWorkspaceSession } from "./workspaceSessions";
 import { recoverBeforeLocalEscape } from "./executionSwitch";
-// Window selection contains only controller-verified identity metadata.
 import type { RemoteExecutionScope } from "@synara/contracts";
 
 const ACTIVE_HOST_STORAGE_KEY = "synara:active-host:v1";
@@ -10,7 +9,6 @@ export interface ActiveHost {
   readonly executionScope?: RemoteExecutionScope;
   readonly hostId: string;
   readonly hostName: string;
-  /** The shell's local upgrade path for this host's bridged session. */
   readonly wsPath: string;
 }
 

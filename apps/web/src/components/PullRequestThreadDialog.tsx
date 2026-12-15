@@ -32,7 +32,6 @@ type PullRequestThreadDialogProps = {
   onOpenChange: (open: boolean) => void;
 } & (
   | {
-      /** Check the PR out into a new draft thread (local branch or worktree). */
       mode?: "checkout";
       onPrepared: (input: {
         branch: string;

@@ -1,13 +1,3 @@
-// FILE: useCanvasCamera.ts
-// Purpose: The canvas camera in use: zoom steps, 100%, fit and centre commands for every
-//          control (keyboard, zoom menu, layers panel, comments), animated through the live
-//          camera, interpolated per frame; and the viewport's own camera
-//          wiring: the live transform, wheel pan and zoom (pinch told apart from a held
-//          Ctrl), and first-open placement.
-// Layer: Canvas editor camera
-// Exports: useCanvasCameraCommands, useCanvasViewportCamera, selectionWorldRects,
-//          animateCanvasCamera, CANVAS_WHEEL_SETTLE_MS, CANVAS_CAMERA_ANIMATION_MS
-
 import type { DesignFrame, DesignViewport } from "@synara/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { fitDesignCanvas, zoomDesignCanvas } from "~/lib/designCanvas";
@@ -17,9 +7,7 @@ import { elementBox, screenToWorldRect, type WorldRect } from "./canvasMeasure";
 
 /** A wheel pan or zoom is committed once the wheel has been still this long. */
 export const CANVAS_WHEEL_SETTLE_MS = 150;
-/** How long a camera move from a command takes. */
 export const CANVAS_CAMERA_ANIMATION_MS = 200;
-/** Wheel zoom per pixel of delta: a pinch sends small deltas, a mouse wheel large ones. */
 const PINCH_ZOOM_RATE = 0.01;
 const WHEEL_ZOOM_RATE = 0.002;
 
@@ -49,7 +37,6 @@ export function animateCanvasCamera(
     animations.delete(camera);
   };
   const step = (now: number) => {
-    // Someone else moved the camera: leave it where they put it.
     if (camera.get() !== shown) return stop();
     const progress = Math.min(1, (now - start) / CANVAS_CAMERA_ANIMATION_MS);
     const eased = 1 - (1 - progress) ** 3;
@@ -69,7 +56,6 @@ export function animateCanvasCamera(
   animations.set(camera, stop);
   frame = requestAnimationFrame(step);
 }
-/** Fitting never zooms past 200%. */
 const FIT_MAX_ZOOM = 2;
 /**
  * After the first fit on a page, a canvas that is still taking its size (a side pane opening, its
@@ -84,7 +70,6 @@ const shownFrames = (frames: readonly DesignFrame[]) =>
 const sameView = (a: DesignViewport, b: DesignViewport) =>
   Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.zoom - b.zoom) < 1e-6;
 
-/** Where the selection is, in world pixels: frames from the model, layers as rendered. */
 export function selectionWorldRects(
   editor: Pick<CanvasEditorApi, "elementFor" | "frame" | "camera">,
   items: readonly CanvasSelectionItem[],
@@ -136,12 +121,10 @@ export function useCanvasCameraCommands(element: () => HTMLElement | null) {
         go({ zoom, x: width / 2 - point.x * zoom, y: height / 2 - point.y * zoom });
       },
       zoomBy,
-      /** To an absolute zoom around the centre (the zoom field). */
       zoomTo: (zoom: number) => zoomBy(zoom / camera.get().zoom),
       actualSize: () => zoomBy(1 / camera.get().zoom),
       /** ⇧1: every frame on the canvas (hidden frames are not on it). */
       fitAll: () => fit(shownFrames(editor.page.frames)),
-      /** ⇧2: the selected frames and layers, else everything (hidden frames left out). */
       fitSelection: () => {
         const viewport = element();
         const shown = editor.selection.filter(
@@ -168,7 +151,6 @@ export function useCanvasViewportCamera({
 }: {
   root: RefObject<HTMLElement | null>;
   world: RefObject<HTMLElement | null>;
-  /** A pan gesture owns the camera; the wheel waits. */
   pausedWheel: () => boolean;
 }) {
   const editor = useCanvasEditor();

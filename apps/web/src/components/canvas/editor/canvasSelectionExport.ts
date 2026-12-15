@@ -19,7 +19,6 @@ import type { CanvasEditorApi } from "./CanvasEditorContext";
 import { isTextOnly, layerLabel } from "./canvasSelection";
 import { runCanvasJob } from "./canvasToasts";
 
-/** A frame or layer ready to render, with its box on the canvas for ordering and copying. */
 export type CanvasExportNode = {
   item: CanvasSelectionItem;
   label: string;
@@ -27,11 +26,9 @@ export type CanvasExportNode = {
   origin: { x: number; y: number };
 };
 
-/** The rows saved on a node, kept in each node's own data. */
 export const exportEntriesOf = (editor: CanvasEditorApi, item: CanvasSelectionItem) =>
   editor.page.exportSettings?.[selectionKey(item)];
 
-/** The file label: the layer name, else the first 20 characters of its text. */
 export function exportNodeLabel(editor: CanvasEditorApi, item: CanvasSelectionItem): string {
   const frame = editor.frame(item.frameId);
   if (item.kind === "frame") return frame?.title ?? "Frame";
@@ -101,7 +98,6 @@ export function exportNodes(
   });
 }
 
-/** ⌘⇧E: the selection, else every node on the page that has export rows. */
 export function exportShortcutItems(editor: CanvasEditorApi): CanvasSelectionItem[] {
   if (editor.selection.length > 0) return [...editor.selection];
   return Object.keys(editor.page.exportSettings ?? {}).flatMap((key): CanvasSelectionItem[] => {
@@ -124,7 +120,6 @@ export async function exportNodeFiles(
 ): Promise<number> {
   const nodes = exportNodes(editor, items);
   if (nodes.length === 0) return 0;
-  // The exporter's module and the work's assets load at once.
   const [{ exportCanvasTarget, exportCanvasTargetsPdf }, assets] = await Promise.all([
     import("~/lib/canvasExport"),
     loadCanvasAssets(editor.work.id, editor.work.assets),
@@ -145,7 +140,6 @@ export async function exportNodeFiles(
   return files;
 }
 
-/** "Export combined PDF": one page per node, in reading order. */
 export async function exportCombinedPdf(
   editor: CanvasEditorApi,
   items: readonly CanvasSelectionItem[],
@@ -172,14 +166,12 @@ export async function exportCombinedPdf(
   return 1;
 }
 
-/** ⇧⌘C: the selection at the screen's pixel ratio, composited when several. */
 export async function copySelectionAsPng(
   editor: CanvasEditorApi,
   items: readonly CanvasSelectionItem[],
 ) {
   const nodes = exportNodes(editor, items);
   if (nodes.length === 0) return false;
-  // The exporter's module and the work's assets load at once, then the image renders.
   const png = Promise.all([
     import("~/lib/canvasExport"),
     loadCanvasAssets(editor.work.id, editor.work.assets),
@@ -198,7 +190,6 @@ export async function copySelectionAsPng(
   return true;
 }
 
-/** ⌥R and ⌥T: one node as a React component, with inline styles or Tailwind. */
 export async function copySelectionAsCode(
   editor: CanvasEditorApi,
   item: CanvasSelectionItem,
@@ -222,10 +213,6 @@ export async function copySelectionAsCode(
 const clipboardDenied = (cause: unknown) =>
   cause instanceof DOMException && cause.name === "NotAllowedError";
 
-/**
- * The shared feedback for export and copy commands, wherever they are started. Exports run
- * under the app's progress toast, which turns into their success or error toast.
- */
 export function makeCanvasExportActions(editor: CanvasEditorApi, t: typeof translate) {
   const failure = (title: string) => (cause: unknown) => ({
     title: clipboardDenied(cause) ? t("workspace:canvasClipboardDenied") : title,

@@ -1,9 +1,3 @@
-// FILE: canvasExportSettings.ts
-// Purpose: The export row rules: size strings, suffixes, default and added rows, file
-//          names, the pixel budget and combined-PDF page order. Pure, so it is unit tested.
-// Layer: Web utility
-// Exports: export row helpers used by the inspector, the canvas commands and canvasExport
-
 import type { CanvasExportEntry, CanvasExportFormat } from "@synara/contracts";
 
 export type CanvasExportUnit = "x" | "w" | "h" | "p";
@@ -22,10 +16,6 @@ export const MAX_EXPORT_PIXELS = MAX_EXPORT_SIDE * MAX_EXPORT_SIDE;
 
 const SCALE_PATTERN = /^(\d+(?:\.\d+)?|\.\d+)(x|w|h|p|px)?$/;
 
-/**
- * Reads what was typed in the Size field: `2`, `2x`, `512w`, `512px` (a width), `512h` or
- * `1080p` (the shorter side). Widths and heights are whole pixels; zero is refused.
- */
 export function parseExportScale(text: string): { scale: string } | { error: "zero" | "invalid" } {
   const match = SCALE_PATTERN.exec(text.trim().toLowerCase().replace(/\s+/g, ""));
   if (!match) return { error: "invalid" };
@@ -44,7 +34,6 @@ export function readExportScale(scale: string): { value: number; unit: CanvasExp
   return { value: Number(parsed.scale.slice(0, -1)), unit };
 }
 
-/** Arrow keys step to the next whole number, or by 0.25 below 1x. */
 export function stepExportScale(scale: string, direction: 1 | -1): string {
   const { value, unit } = readExportScale(scale);
   if (unit !== "x") return `${Math.max(1, Math.trunc(value) + direction)}${unit}`;
@@ -60,7 +49,6 @@ export function stepExportScale(scale: string, direction: 1 | -1): string {
   return `${Math.max(quarter, next)}x`;
 }
 
-/** The factor that turns the node's box into the output size, inside the pixel budget. */
 export function exportScaleFactor(box: { width: number; height: number }, scale: string): number {
   const width = Math.max(1, box.width);
   const height = Math.max(1, box.height);
@@ -87,7 +75,6 @@ export function exportOutputSize(box: { width: number; height: number }, scale: 
 
 export const defaultExportSuffix = (scale: string) => (scale === "1x" ? "" : `@${scale}`);
 
-/** Spaces are trimmed and collapsed in the suffix field. */
 export const normalizeExportSuffix = (suffix: string) => suffix.trim().replace(/\s+/g, " ");
 
 /**
@@ -122,7 +109,6 @@ export function withExportFormat(
   };
 }
 
-/** The default row: 2x `@2x` in the preferred format, or 1x for PDF. */
 export function defaultExportEntry(format: CanvasExportFormat): CanvasExportEntry {
   return format === "pdf"
     ? { format, scale: "1x", suffix: "" }
@@ -178,7 +164,6 @@ export function exportRowsState(
 
 const EXPORT_LABEL_TEXT_LENGTH = 20;
 
-/** A text layer's export label: its first 20 characters, then an ellipsis. */
 export function textExportLabel(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > EXPORT_LABEL_TEXT_LENGTH
@@ -188,7 +173,6 @@ export function textExportLabel(text: string): string {
 
 export const exportFileExtension = (format: CanvasExportFormat) => format;
 
-/** `<label><suffix>.<ext>`, with leading dots stripped and path separators replaced. */
 export function exportFileName(label: string, suffix: string, format: CanvasExportFormat): string {
   const name = [...`${label}${suffix}`]
     .filter((char) => char.charCodeAt(0) > 0x1f && char !== "\u007f")
@@ -201,7 +185,6 @@ export function exportFileName(label: string, suffix: string, format: CanvasExpo
 
 const QUALITY_RANK: Record<CanvasExportQuality, number> = { low: 0, medium: 1, high: 2 };
 
-/** A combined PDF uses the best quality set on any of the nodes' PDF rows (default High). */
 export function combinedPdfQuality(
   lists: readonly (readonly CanvasExportEntry[] | undefined)[],
 ): CanvasExportQuality {
@@ -256,7 +239,6 @@ export const PDF_QUALITY_SETTINGS: Record<
 const PREFERRED_FORMAT_KEY = "synara:canvas-export-format";
 const FORMATS: readonly CanvasExportFormat[] = ["png", "jpg", "webp", "avif", "pdf"];
 
-/** The last format picked, per user, kept in local storage. */
 export function preferredExportFormat(): CanvasExportFormat {
   try {
     const stored = localStorage.getItem(PREFERRED_FORMAT_KEY);

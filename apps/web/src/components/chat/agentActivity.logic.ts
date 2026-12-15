@@ -1,8 +1,3 @@
-// FILE: agentActivity.logic.ts
-// Purpose: Derive compact transcript rows and full-detail models for agent activity.
-// Layer: Chat presentation helpers
-// Exports: agent activity detection, formatting, and timeline compaction
-
 import type { ProviderKind } from "@synara/contracts";
 import { normalizeCompactToolLabel } from "../../lib/toolCallLabel";
 import type { WorkLogEntry } from "../../session-logic";
@@ -82,7 +77,6 @@ export function isAgentActivityWorkEntry(entry: WorkLogEntry): boolean {
   );
 }
 
-// Unmapped provider events keep their native type as the title and a safe detail as preview.
 export function isUnmappedProviderEventWorkEntry(
   entry: Pick<WorkLogEntry, "activityKind">,
 ): boolean {
@@ -146,7 +140,6 @@ export function formatAgentActivityEntrySummary(entry: WorkLogEntry): string | n
   return normalizeOptionalText(entry.preview);
 }
 
-// Follow the lifetime of the upstream work log, including a return to a cached thread.
 const activityTimelineByEntries = new WeakMap<
   ReadonlyArray<WorkLogEntry>,
   {

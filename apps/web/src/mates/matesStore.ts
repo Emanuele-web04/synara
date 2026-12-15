@@ -1,11 +1,3 @@
-// FILE: matesStore.ts
-// Purpose: The SynMate client store: the live `mates.*` data for the whole window, kept current by
-//          the `mates.event` stream (its first event is a snapshot). Not persisted: the server is
-//          the source of truth and resends a snapshot on every (re)connect.
-// Layer: UI state store
-// Exports: useMatesStore, MatesStatus, startMatesLiveSync, useMatesLiveSync,
-//          restartMatesLiveSync, ensureMatesMain, retryMatesLoad, errorCodeOf, messageOf
-
 import type { MateStreamEvent } from "@synara/contracts";
 import { useEffect } from "react";
 import { create } from "zustand";
@@ -60,7 +52,6 @@ const SUBSCRIPTION_PATTERN = /SUBSCRIPTION_REQUIRED|requires? (?:an active )?Syn
 
 export { errorCodeOf };
 
-/** The error's own message, as SynMate's toasts and states show it. */
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
@@ -98,10 +89,6 @@ function failLoad(error: unknown) {
 
 let stopLiveSync: (() => void) | null = null;
 
-/**
- * Listens to the SynMate stream for the lifetime of the window and loads a first snapshot.
- * Safe to call more than once; returns a stop function for tests.
- */
 export function startMatesLiveSync(): () => void {
   if (!MATES_ON) return () => undefined;
   if (stopLiveSync) return stopLiveSync;

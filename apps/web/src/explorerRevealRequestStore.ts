@@ -1,16 +1,7 @@
-// FILE: explorerRevealRequestStore.ts
-// Purpose: Lets surfaces outside the right dock (e.g. the Cmd+P search palette)
-//          ask a thread's explorer pane to reveal a directory in its file tree.
-//          Mirrors composerFocusRequestStore: a per-thread request with a
-//          monotonic nonce, consumed by the pane whenever it is (or becomes)
-//          mounted.
-// Layer: Web UI state store
-
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
 export interface ExplorerRevealRequest {
-  /** Workspace-relative directory path to expand in the tree. */
   path: string;
   /** Monotonic per thread so re-revealing the same path still fires the effect. */
   nonce: number;

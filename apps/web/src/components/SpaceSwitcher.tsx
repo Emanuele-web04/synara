@@ -1,6 +1,3 @@
-// FILE: SpaceSwitcher.tsx
-// Purpose: Arc-style horizontal Space tabs with reordering and tab management.
-
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -48,7 +45,6 @@ import { useTranslation } from "~/i18n";
 
 export type SpaceActivityTone = "attention" | "running" | "completed";
 
-/** HTML5 drag payload for filing a project by dropping it onto a space tab. */
 export const PROJECT_SPACE_DRAG_MIME = "application/x-synara-project";
 
 function readDraggedProjectId(event: DragEvent): ProjectId | null {
@@ -112,7 +108,6 @@ function SpaceActivityDot({ tone }: { tone: SpaceActivityTone }) {
     <span
       aria-hidden="true"
       className={cn(
-        // The ring punches the dot out of the tab surface beneath it.
         "pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full ring-2 ring-[var(--sidebar)]",
         SPACE_ACTIVITY_DOT_CLASS_NAME[tone],
       )}
@@ -138,17 +133,14 @@ function SpaceTab(props: {
   name: string;
   /** Extra tooltip/spoken context that the icon alone cannot carry (Void). */
   hint?: string;
-  /** Rendered jump-chord label (e.g. "⌘⌥2") appended to the tooltip. */
   shortcutLabel?: string | null;
   active: boolean;
   activityTone: SpaceActivityTone | null;
   onSelect: () => void;
-  /** Opens the name/icon editor. Double-click is the discoverable half of the context menu. */
   onEdit: () => void;
   /** Second tooltip line naming the pointer gestures this tab supports. */
   gestureHint?: string;
   onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
-  /** Files the dragged project into this tab's space. */
   onProjectDrop?: (projectId: ProjectId) => void;
   sortable?: SpaceTabSortable;
 }) {
@@ -199,7 +191,6 @@ function SpaceTab(props: {
             role="tab"
             data-space-tab
             aria-selected={props.active}
-            // Roving tabindex: the strip is one tab stop, arrows move within it.
             tabIndex={props.active ? 0 : -1}
             aria-label={[props.name, props.hint, toneLabel].filter(Boolean).join(", ")}
             onClick={props.onSelect}
@@ -316,8 +307,6 @@ function useTabStripOverflow(dependencyKey: string) {
 
     update();
     node.addEventListener("scroll", update, { passive: true });
-    // Catches the strip being resized by the sidebar; `dependencyKey` covers tabs
-    // being added or removed, which leaves the scroller's own box unchanged.
     const observer = new ResizeObserver(update);
     observer.observe(node);
     return () => {
@@ -413,7 +402,6 @@ interface SpaceSwitcherProps {
   onRenameVoid: (name: string) => void;
   onResetVoid: () => void;
   onDropProject: (projectId: ProjectId, spaceId: SpaceId | null) => void;
-  /** Jump-chord label for a tab position (0 = Void), shown in the tab tooltip. */
   jumpShortcutLabelForTab?: (tabIndex: number) => string | null;
 }
 

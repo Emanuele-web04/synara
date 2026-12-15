@@ -1,8 +1,4 @@
 import { localizedProviderUsageNeedsAuthDetail } from "~/lib/providerUsageDisplay";
-// FILE: ProviderUsageSettingsPanel.tsx
-// Purpose: Settings → Usage panel. One card per supported provider account showing live remaining
-// quota/credits with linear progress meters, the provider brand icon, and plan/status pills.
-// Usage is fetched read-only from each CLI's stored credentials by the server.
 
 import { DEFAULT_SERVER_SETTINGS_VIEW, type ServerProviderUsageSnapshot } from "@synara/contracts";
 import { deriveProviderInstances } from "@synara/shared/providerInstances";
@@ -90,7 +86,6 @@ function statusPill(status: ServerProviderUsageSnapshot["status"]): StatusPill |
 export function providerUsageAccountLabel(
   snapshot: Pick<ServerProviderUsageSnapshot, "provider" | "instanceId">,
   account: {
-    /** The account's resolved name. */
     readonly label: string | undefined;
     /** The name the user saved for it, if any. */
     readonly customName: string | undefined;
@@ -212,7 +207,6 @@ export function ProviderUsageSettingsPanel() {
     settings.disabledProviders,
     t,
   );
-  // Disabled accounts keep their saved choice; only deleted accounts are discarded.
   const savedRailUsageInstanceIds = (
     settings.railUsageInstanceIds ?? settings.railUsageProviders
   ).filter((instanceId) => providerInstances.has(instanceId));

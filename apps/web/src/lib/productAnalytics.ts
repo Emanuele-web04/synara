@@ -53,7 +53,6 @@ export function trackReliabilityIssue(code: ReliabilityCode): void {
 const BUILT_IN_SHORTCUTS = new Set<string>(STATIC_KEYBINDING_COMMANDS);
 const countedShortcutEvents = new WeakSet<object>();
 
-/** Counts a resolved shortcut once per key press; numbered jumps share one name. */
 export function trackShortcutCommand(event: object, command: string): void {
   if (countedShortcutEvents.has(event)) return;
   countedShortcutEvents.add(event);
@@ -65,7 +64,6 @@ export function trackShortcutCommand(event: object, command: string): void {
   });
 }
 
-/** Counts a slash command; only built-in names are kept. */
 export function trackSlashCommand(command: string): void {
   const name = command.trim().replace(/^\/+/, "").toLowerCase();
   trackProductAnalytics({
@@ -125,7 +123,6 @@ function count(value: unknown): number | undefined {
     : undefined;
 }
 
-// Provider error codes (Claude SDK assistant errors, Codex error info) to fixed categories.
 const TURN_FAILURE_BY_ERROR_CODE: Record<string, ProductAnalyticsTurnFailure> = {
   edge_blocked: "edge_blocked",
   authentication_failed: "auth",

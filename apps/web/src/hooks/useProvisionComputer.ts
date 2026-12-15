@@ -1,9 +1,5 @@
-// FILE: useProvisionComputer.ts
-// Purpose: The single "Set up computer control" mutation, shared by the chat's setup
-//          card and the Computer settings panel.
-// Layer: Web data hook
-// Exports: useProvisionComputer
-// Depends on: provisionComputer RPC, computerProvisioning copy, toast manager
+// The single "Set up computer control" mutation, shared by the chat's setup
+// card and the Computer settings panel.
 //
 // Provisioning changes the machine — it installs packages, compiles a helper and
 // puts an OS permission dialog on screen — so there must be exactly one of it in

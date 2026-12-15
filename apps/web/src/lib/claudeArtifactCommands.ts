@@ -8,7 +8,6 @@ const CLAUDE_ARTIFACT_COMMANDS = new Set(["design", "slides"]);
 export interface ProviderCommandNotice {
   /** One line shown in the command row, so keyboard users read it without hovering. */
   readonly summary: string;
-  /** Full explanation for the warning tooltip. */
   readonly detail: string;
 }
 

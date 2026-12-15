@@ -62,7 +62,6 @@ export async function readExecutionImageBlob(
   return new Blob(chunks, { type: mimeType });
 }
 
-/** Remote desktop frames receive only image bytes; the controller retains the native broker. */
 export function useExecutionImageSource(
   source: string | undefined,
   lazy = true,

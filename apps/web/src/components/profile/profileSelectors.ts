@@ -1,8 +1,3 @@
-// FILE: profileSelectors.ts
-// Purpose: Shared profile selectors that combine fast core stats with slower
-// token telemetry for profile surfaces and export cards.
-// Layer: web profile feature (pure selection logic, no I/O).
-
 import type {
   ProfileHeatmapCell,
   ProfileStats,
@@ -13,7 +8,6 @@ import type { AccountUsageView } from "~/lib/accountUsageAdapter";
 
 export interface ProfileHeatmapSelection {
   readonly cells: ReadonlyArray<ProfileHeatmapCell>;
-  /** Tooltip noun matching the selected series ("tokens" or "prompts"). */
   readonly unit: "tokens" | "prompts";
 }
 
@@ -42,7 +36,6 @@ export interface ProfileModelUsageEntry {
 export interface ProfileModelUsageSelection {
   readonly entries: ReadonlyArray<ProfileModelUsageEntry>;
   readonly metric: "tokens" | "turns";
-  /** See {@link ProfileTopProviderSelection.unavailableProviders}. */
   readonly unavailableProviders: ReadonlyArray<ProviderKind>;
 }
 
@@ -98,7 +91,6 @@ export interface ShareCardStats {
   readonly heatmapCells: ReadonlyArray<ProfileHeatmapCell>;
 }
 
-/** The This-device share card: same tokens-first series as the profile page. */
 export function selectDeviceShareCardStats(
   stats: ProfileStats,
   tokenStats: ProfileTokenStats | null,

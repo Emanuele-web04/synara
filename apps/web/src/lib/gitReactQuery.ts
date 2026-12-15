@@ -874,7 +874,6 @@ export function gitRunStackedActionMutationOptions(input: {
       prBody?: string;
       prDraft?: boolean;
       allowDirtyWorkingTree?: boolean;
-      /** Thread the action runs for; the server links the PR it creates or pushes to. */
       threadId?: ThreadId;
     },
     Awaited<ReturnType<NativeApi["git"]["runStackedAction"]>>

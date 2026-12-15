@@ -50,13 +50,11 @@ export type ComposerPromptSegment =
       context: TerminalContextDraft | null;
     }
   | {
-      /** Agent mention: @alias - chip for subagent reference (parens are plain text) */
       type: "agent-mention";
       alias: string;
       color: string;
     }
   | {
-      /** URL/domain rendered as a tappable link chip. */
       type: "link";
       url: string;
     };
@@ -187,7 +185,6 @@ function collectInlineTokenMatches(
     includeSlashCommandChips: boolean;
   },
 ): InlineTokenMatch[] {
-  // Every chip starts with @, $ or /, or is a URL or bare domain.
   if (!/[@$/.]/u.test(text)) return [];
   const matches: InlineTokenMatch[] = [];
   const mentionRegex = createComposerMentionTokenRegex({
@@ -218,18 +215,15 @@ function collectInlineTokenMatches(
   // Track positions covered by agent mentions to avoid double-matching
   const agentMentionRanges: Array<{ start: number; end: number }> = [];
 
-  // First, match agent mentions: @alias (just the alias, parens are plain text)
   for (const match of text.matchAll(AGENT_MENTION_TOKEN_REGEX)) {
     const whitespace = match[1] ?? "";
     const alias = match[2] ?? "";
     const matchIndex = match.index ?? 0;
     const start = matchIndex + whitespace.length;
-    const end = start + 1 + alias.length; // @alias
+    const end = start + 1 + alias.length;
 
-    // Skip if this falls inside a URL token
     if (isReserved(start)) continue;
 
-    // Try to resolve the alias
     const resolved = resolveAgentAlias(alias);
     if (!resolved) {
       // Not a valid agent alias, skip - will be handled as regular mention
@@ -247,7 +241,6 @@ function collectInlineTokenMatches(
     });
   }
 
-  // Helper to check if a position is inside an agent mention
   const isInsideAgentMention = (pos: number): boolean =>
     agentMentionRanges.some((range) => pos >= range.start && pos < range.end);
 
@@ -259,7 +252,6 @@ function collectInlineTokenMatches(
     const start = matchIndex + prefix.length;
     const end = start + fullMatch.length - prefix.length;
 
-    // Skip if this overlaps with an agent mention or sits inside a URL
     if (isInsideAgentMention(start) || isReserved(start)) continue;
 
     if (path.length > 0) {
@@ -276,7 +268,6 @@ function collectInlineTokenMatches(
     const start = matchIndex + whitespace.length;
     const end = start + fullMatch.length - whitespace.length;
 
-    // Skip if this overlaps with an agent mention or sits inside a URL
     if (isInsideAgentMention(start) || isReserved(start)) continue;
 
     if (name.length === 0) {

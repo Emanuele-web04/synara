@@ -105,7 +105,6 @@ export function useComposerReferences({
     });
   }, [prompt, updateSelectedComposerMentions]);
 
-  // Provider references are provider-specific; keep draft restores from looking like manual switches.
   useEffect(() => {
     const previous = previousSelectedProviderRef.current;
     previousSelectedProviderRef.current = {

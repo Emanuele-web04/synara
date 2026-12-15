@@ -1,8 +1,3 @@
-// FILE: settingsNavigation.ts
-// Purpose: Share the settings topic taxonomy between the main sidebar and the settings screen.
-// Layer: Route/UI support
-// Exports: section ids, nav items, and search normalization helper
-
 import { MCP_CONNECTORS_BETA_FEATURE, MATES_BETA_FEATURE } from "@synara/shared/betaFeatures";
 
 import { isBetaFeatureOn } from "~/betaFeatures";
@@ -64,7 +59,6 @@ export type SettingsNavItem = {
   group: SettingsNavGroupId;
   label: string;
   description: string;
-  /** Basename of a SVG under `/central-icons-reversed`. */
   icon: string;
   eyebrow: string;
   /**
@@ -91,7 +85,6 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   { id: "system", label: "common:themeOptions_system" },
 ] as const;
 
-/** Sections that exist only where their Beta-only feature is on. */
 const SETTINGS_SECTION_BETA_FEATURES: Partial<Record<SettingsSectionId, string>> = {
   connectors: MCP_CONNECTORS_BETA_FEATURE,
   mates: MATES_BETA_FEATURE,
@@ -315,7 +308,6 @@ export function settingRowAnchorId(title: string): string {
   return `setting-${slug}`;
 }
 
-/** Stable scroll target for one account's row on the Accounts page. */
 export function providerAccountAnchorId(instanceId: string): string {
   return `setting-account-${instanceId.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 }
@@ -334,7 +326,6 @@ export function settingsPageSearch(section: SettingsSectionId | undefined, targe
   };
 }
 
-/** Stable scroll target for one provider's card on the Accounts page. */
 export function providerAccountsSectionId(provider: string): string {
   return `accounts-${provider.toLowerCase()}`;
 }

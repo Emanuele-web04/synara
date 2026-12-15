@@ -1,8 +1,3 @@
-// FILE: MessagesTimeline.tsx
-// Purpose: Renders the chat transcript rows and lets LegendList own scrolling/follow behavior.
-// Layer: Web chat presentation component
-// Exports: MessagesTimeline
-
 import {
   MATE_DELEGATION_MESSAGE_PREFIX,
   type EditorId,
@@ -299,8 +294,6 @@ export interface MessagesTimelineController {
   scrollToWorkEntry: (entryId: string) => void;
 }
 
-// Keeps the origin/steer marker visually attached to the whole sent-message stack.
-// Which marker (if any) applies comes from the shared resolveUserTurnMarker predicate.
 const USER_TURN_MARKER_PRESENTATION: Record<
   UserTurnMarkerKind,
   { readonly Icon: LucideIcon; readonly label: string }
@@ -460,8 +453,6 @@ function WorktreeSetupCard({
 
 interface MessagesTimelineProps {
   hasMessages: boolean;
-  /** Thread-owned namespace for safe reuse of immutable row measurements and of
-   *  the derived row cache (a new scope drops it). */
   heightCacheScope?: string;
   isWorking: boolean;
   workingLabel?: WorkingLabel | undefined;
@@ -471,11 +462,9 @@ interface MessagesTimelineProps {
   /** User setting: false keeps every finished turn expanded instead of folding it. */
   collapseFinishedTurns?: boolean;
   activeTurnStartedAt: string | null;
-  /** Transient "New worktree" setup progress; rendered as an ephemeral step card at the tail. */
   worktreeSetup?: WorktreeSetupSnapshot | null;
   /** Action already chosen from the worktree setup card; disables its buttons while it applies. */
   worktreeSetupPendingAction?: WorktreeSetupResolutionAction | null;
-  /** Resolve the in-flight worktree preparation (cancel the send or fall back to the local checkout). */
   onResolveWorktreeSetup?: (action: WorktreeSetupResolutionAction) => void;
   followLiveOutput?: boolean;
   /** Normal sends ease into their anchor independently of end-follow ownership. */
@@ -485,17 +474,11 @@ interface MessagesTimelineProps {
   listRef?: RefObject<LegendListRef | null>;
   /** Receives the scroll-to-message controller so the Environment panel can jump to a pin. */
   controllerRef?: RefObject<MessagesTimelineController | null>;
-  /** Message ids currently pinned for the active thread (drives the footer pin toggle state). */
   pinnedMessageIds?: ReadonlySet<MessageId>;
-  /** Excludes transient rows from persistent pin affordances. */
   canPinMessage?: (messageId: MessageId) => boolean;
-  /** Toggle a message's pinned state from the assistant footer. */
   onTogglePinMessage?: (messageId: MessageId) => void;
-  /** Fork the thread from the assistant footer, carrying the transcript up to that turn. */
   onForkFromMessage?: (messageId: MessageId) => void;
-  /** Recorded goal achievements; each renders a footer badge on its turn's terminal assistant message. */
   goalAchievements?: readonly ThreadGoalAchievement[];
-  /** User messages inserted locally by send actions, eligible for the subtle enter affordance. */
   enteringUserMessageIds?: ReadonlySet<MessageId>;
   /**
    * Just-sent user message to anchor at the top of the viewport for the live turn.
@@ -508,11 +491,8 @@ interface MessagesTimelineProps {
    * the anchored slide settles; ChatView's auto-follow re-snaps pause while set.
    */
   tailAnchorScrollInFlightRef?: RefObject<boolean> | undefined;
-  /** Provenance for a conversation created from another Synara task. */
   crossTaskOrigin?: CrossTaskOrigin | null;
-  /** Set on a subagent's own thread: its brief renders as a card from the parent. */
   subagentThread?: SubagentThreadPresentation | null;
-  /** Immediate source chat for a forked transcript. */
   forkSource?: ForkSourceReference | null;
   /** Marks the transcript as a temporary chat so user bubbles render the dashed primary outline. */
   isTemporaryThread?: boolean;
@@ -521,9 +501,7 @@ interface MessagesTimelineProps {
   messageChangeSignal?: unknown;
   hubWorkItemsByMessageId?: ReadonlyMap<MessageId, readonly HubWorkItem[]> | undefined;
   turnDiffSummaryByAssistantMessageId: Map<MessageId, TurnDiffSummary>;
-  /** Real start/end/outcome per turn for settled "Worked for" headers. */
   turnTimingByTurnId?: ReadonlyMap<TurnId, TurnTiming> | undefined;
-  /** Coordinator/bot chats hide tool rows and keep a text conversation. */
   conversationOnly?: boolean;
   recoverableTurnId?: TurnId | null;
   turnRecoveryDisabled?: boolean;
@@ -535,11 +513,9 @@ interface MessagesTimelineProps {
   onOpenAgentActivity?: (activityId: string) => void;
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
   onOpenThread?: (threadId: ThreadId) => void;
-  /** Open an automation's detail page from a "created automation" transcript card. */
   onOpenAutomation?: (automationId: string) => void;
   /** Whether the composer currently has computer control on; flips denial cards to their confirmed state. */
   computerControlEnabled?: boolean;
-  /** Switch computer control on from a "computer control denied" transcript card. */
   onEnableComputerControl?: () => void;
   revertTurnCountByUserMessageId: Map<MessageId, number>;
   onRevertUserMessage: (messageId: MessageId) => void;
@@ -559,7 +535,6 @@ interface MessagesTimelineProps {
   onImageExpand: (preview: ExpandedImagePreview) => void;
   onIsAtEndChange?: (isAtEnd: boolean) => void;
   onNavigate?: () => void;
-  /** Emits current + visible sent-message anchors as the viewport scrolls (drives the trail). */
   onTrailHighlightsChange?: (snapshot: ActiveTrailSnapshot) => void;
   onMessagesClickCapture?: ComponentProps<typeof LegendList>["onClickCapture"];
   onMessagesMouseUp?: ComponentProps<typeof LegendList>["onMouseUp"];
@@ -576,9 +551,7 @@ interface MessagesTimelineProps {
    * list's own handlers, so the frame forwards them; they can only detach follow.
    */
   onEmbeddedScrollIntent?: ((upward: boolean) => void) | undefined;
-  /** Sends an inline visual's follow-up choice as the reader's next message. */
   onSendVisualChoice?: ((message: string) => void) | undefined;
-  /** The thread whose transcript this is; inline visual rows fetch their documents with it. */
   threadId?: string | null | undefined;
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
@@ -600,7 +573,6 @@ interface MessagesTimelineProps {
    * style padding, so it can account for the inset in its own end-space math.
    */
   contentInsetBottomPx?: number | undefined;
-  /** Measured distance from the composer's bottom edge to the top of its footer controls. */
   contentInsetBottomClearancePx?: number | undefined;
   /** In-thread find highlight; matching itself lives on projected messages, not the DOM. */
   findHighlight?: ThreadFindHighlight | null;
@@ -840,7 +812,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const [expandedFileChangesByTurnId, setExpandedFileChangesByTurnId] = useState<
     Record<string, boolean>
   >({});
-  // Tracks which turns have their changed-files list expanded past MAX_VISIBLE_CHANGED_FILES.
   const [expandedFileListByTurnId, setExpandedFileListByTurnId] = useState<Record<string, boolean>>(
     {},
   );
@@ -850,7 +821,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const [editingUserMessageId, setEditingUserMessageId] = useState<MessageId | null>(null);
   const [submittingEditedUserMessageId, setSubmittingEditedUserMessageId] =
     useState<MessageId | null>(null);
-  // Transient highlight applied to a message jumped-to from the pinned-message checklist.
   const [highlightedMessageId, setHighlightedMessageId] = useState<MessageId | null>(null);
   // Index achievements by the turn whose completion achieved the goal, so each
   // badge anchors to that turn's terminal assistant message. Last one wins per
@@ -876,7 +846,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     activeFindMatchRef.current = findHighlight?.activeMatch ?? null;
   }, [findHighlight]);
   const observeTimelineRow = useTimelineRowOverlapGuard();
-  // Expanded/editing/context rows own presentation beyond their message content.
   const canRememberRowHeight = useCallback(
     (row: MessagesTimelineRow) =>
       row.kind === "message" &&
@@ -1538,8 +1507,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice }),
     [markdownCwd, onSendVisualChoice],
   );
-  // Replies place visuals in their text with an embed fence; the markdown asks
-  // for the visual by id and draws it right there, as part of the answer.
   const renderInlineVisual = useCallback(
     (visualId: string) => {
       const visual = inlineVisualsById.get(visualId);
@@ -1687,7 +1654,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       return (
         <div
           key={`${keyPrefix}:narration:${row.message.id}:${item.id}`}
-          // The stack's 14px gap is the same step a live turn gives text.
           className={cn("first:pt-0.5", MUTED_LABEL_TEXT_CLASS_NAME)}
           data-chat-find-narration-id={item.message.id}
           data-chat-find-document-id={item.message.id}
@@ -1797,7 +1763,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     )}
                   </div>
                 </CollapsiblePanel>
-                {/* The hairline closes "Worked for"; a resumed turn's line stands alone. */}
                 {row.turnHeader.resumedBy?.length ? null : (
                   <div className="h-px w-full bg-border" />
                 )}
@@ -1852,8 +1817,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       className={cn(
         CHAT_COLUMN_FRAME_CLASS_NAME,
         "px-1 transition-colors duration-500",
-        // The live tail keeps one 14px work-row step above "Thinking" (pb-3 plus the
-        // assistant body's 2px bottom padding), the same rhythm tool rows keep.
         row.kind === "working"
           ? "pb-1"
           : isWorkRowYieldedToLiveToolCall(row, liveToolCallClaim)
@@ -2067,7 +2030,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       {row.kind === "work" &&
         conversationOnly &&
         (() => {
-          // SynMate cards (delegations, choices, reports) read as part of the mate's chat.
           const matesNotices = row.groupedEntries.flatMap((workEntry) =>
             workEntry.matesNotice ? [{ entry: workEntry, notice: workEntry.matesNotice }] : [],
           );
@@ -2491,8 +2453,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         (() => {
           const messageText = resolveAssistantMessageDisplayText(row);
           const buildWorkDisplay = (allWorkEntries: WorkLogEntry[], workGroupId: string | null) => {
-            // The call the working indicator wears is left to it; the rest of its
-            // run stays here, folded into a summary the reader can open.
             const workEntries = withoutLiveToolCallRun(
               allWorkEntries,
               workGroupId !== null && workGroupId === liveToolCallGroupId
@@ -2700,8 +2660,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               display.visibleRenderableToolEntries.length > 0;
             const showStatusBlock = !hasCollapsedWork && display.statusEntries.length > 0;
             if (!showSummaryBlock && !showToolBlock && !showStatusBlock) return null;
-            // Tool rows and status rows (subagents, notices) read as one stack of
-            // 24px rows 14px apart; the text around the stack keeps the same 14px.
             return (
               <div
                 className={cn(
@@ -2715,8 +2673,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       {renderChunks.map((chunk) => {
                         const summary = chunk.summary;
                         if (!summary) {
-                          // Narration-tone entries render in the status block
-                          // below; here they only serve as run boundaries.
                           return chunk.entries
                             .filter((workEntry) => workEntry.tone === "tool")
                             .map(renderInlineToolRow);
@@ -3147,8 +3103,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       </MessageActionButton>
                     ) : null}
                     {showPinToggle ? (
-                      // Same Central pin glyph in both states — the darker tint is what
-                      // signals "this message is pinned".
                       <MessageActionButton
                         label={pinActionLabel("message", messagePinned)}
                         tooltip={
@@ -3165,7 +3119,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       </MessageActionButton>
                     ) : null}
                     {assistantMeta.length > 0 ? (
-                      // Same tone as the Copy / Fork / Pin glyphs beside it and the tool rows.
                       <p className={cn("tabular-nums", MUTED_LABEL_TEXT_CLASS_NAME)}>
                         {assistantMeta}
                       </p>
@@ -3250,8 +3203,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         )}
 
       {row.kind === "working-header" && !conversationOnly && (
-        // Non-collapsible twin of the settled turn header: same tone and size,
-        // but counting up live.
         <TurnHeaderLine
           kind="live"
           startedAt={row.createdAt}
@@ -4031,7 +3982,6 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
   resolvedTheme: "light" | "dark";
 }) {
   const { t } = useTranslation();
-  // The tile shows the small copy; the expanded preview keeps the original.
   const tileUrl = props.image.thumbnailUrl ?? props.image.previewUrl;
 
   const {
@@ -4082,7 +4032,6 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
   );
 });
 
-// Renders read-only user text with the same inline skill pill treatment as the composer.
 function renderFindWrappedText(
   text: string,
   keyPrefix: string,
@@ -4385,7 +4334,6 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   );
 });
 
-// Show answered agent questions inline with the run that requested them.
 function UserInputExchange(props: {
   items: ReadonlyArray<WorkLogUserInputExchangeItem>;
   chatTypographyStyle: CSSProperties;

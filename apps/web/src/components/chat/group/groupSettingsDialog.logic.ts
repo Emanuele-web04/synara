@@ -146,7 +146,6 @@ export function buildGroupSettingsBaseline(input: {
   };
 }
 
-/** Fields configure keeps from the stored row or stamps itself: lifecycle, links, bookkeeping. */
 function settingsConfigFields(config: ProjectAgentConfig) {
   const {
     revision: _revision,
@@ -217,7 +216,6 @@ export function buildGroupConfigureInput(input: {
   readonly expectedRevision?: number | undefined;
   readonly importedInstructions?: string | undefined;
   readonly userDisplayName?: string | undefined;
-  /** The project's server-side title — the stored coordinator name derives from it. */
   readonly projectRemoteName?: string | undefined;
 }): ProjectAgentConfigureInput {
   const { draft, baseline } = input;
@@ -386,7 +384,6 @@ export async function saveGroupSettings(input: {
   }
 }
 
-/** `memory/notes/<timestamp-slug>.md` — timestamp keeps names unique, slug keeps them readable. */
 export function memoryNoteDocumentPath(note: string, now = new Date()): string {
   const slug =
     note

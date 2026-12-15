@@ -1,11 +1,3 @@
-// FILE: SidebarListSection.tsx
-// Purpose: The pieces a sidebar-style list is built from, shared by the sidebar's Activity view
-//          and the code review list: a plain section label, a collapsible section (label +
-//          inline disclosure chevron over the shared disclosure motion), and the "Show more" /
-//          "Show less" paging row. Section-to-section spacing is owned by the parent list.
-// Layer: Sidebar UI primitive
-// Exports: SidebarSectionLabel, SidebarCollapsibleSection, SidebarShowMoreRow
-
 import { Children, type MouseEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -24,12 +16,9 @@ export function SidebarSectionLabel({
   action,
 }: {
   label: string;
-  /** "h2" where the label heads a landmark section (the code review list). */
   as?: "div" | "h2";
   className?: string;
-  /** Project blocks carry the same right-click menu as a classic project row. */
   onContextMenu?: (position: SidebarRowContextMenuPosition) => void;
-  /** A control at the end of the label row, such as Priority's clear-read eraser. */
   action?: ReactNode;
 }) {
   return (
@@ -78,9 +67,7 @@ export function SidebarCollapsibleSection({
   /** Rows kept visible under the header while the section is collapsed (the open thread). */
   revealedChildren?: ReactNode;
   className?: string;
-  /** Aligns the label with rows that pad differently from the sidebar's own. */
   headerClassName?: string;
-  /** Wraps the toggle in a heading where the section is a landmark (the code review list). */
   headingLevel?: 2;
 }) {
   const toggle = (
@@ -111,7 +98,6 @@ export function SidebarCollapsibleSection({
   );
 }
 
-/** Pages a section's rows: "Show more" adds a page, "Show less" takes one back. */
 export function SidebarShowMoreRow({
   canShowMore,
   canShowLess,
@@ -123,7 +109,6 @@ export function SidebarShowMoreRow({
   canShowLess: boolean;
   onShowMore: () => void;
   onShowLess: () => void;
-  /** Padding of the buttons, where the rows above pad differently from the sidebar's own. */
   className?: string;
 }) {
   const { t } = useTranslation();

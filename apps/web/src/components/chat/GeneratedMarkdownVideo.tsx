@@ -1,11 +1,8 @@
-// FILE: GeneratedMarkdownVideo.tsx
-// Purpose: Plays local videos embedded in assistant markdown (`![demo](out/clip.mp4)`)
-//          inline, with the same grant recovery and retry model as
-//          `GeneratedMarkdownImage`.
-// Layer: Web chat presentation component
-// Exports: GeneratedMarkdownVideo
+// Plays local videos embedded in assistant markdown (`![demo](out/clip.mp4)`)
+// inline, with the same grant recovery and retry model as
+// `GeneratedMarkdownImage`.
 // Notes: Rendering lives in `LocalVideoPreview` (variant "inline"); this wrapper
-//        only owns the chat-specific preview grant and Retry behaviour.
+// only owns the chat-specific preview grant and Retry behaviour.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";

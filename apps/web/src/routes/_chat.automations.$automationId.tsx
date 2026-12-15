@@ -138,7 +138,6 @@ const RUN_DATE_TIME_OPTIONS = {
   minute: "2-digit",
 } as const;
 
-// Reference-style absolute timestamp: "Today at 09:00", "Tomorrow at 12:30", "5 May 2026, 09:05".
 function formatRunTimestamp(value: string | null, formatLocale = getFormatLocale()): string {
   if (!value) return "—";
   const date = new Date(value);
@@ -198,8 +197,6 @@ function AutomationDetailView() {
     useDesktopTopBarWindowControlsGutterClassName();
   const projects = useStore((state) => state.projects);
   const threads = useStore(selectAllThreads);
-  // Risky inline edits (local checkout, mode changes that claim or release a thread) are
-  // held here and only patched once confirmed through the anchored popover.
   const [pendingWorktreeChange, setPendingWorktreeChange] = useState<AutomationWorktreeMode | null>(
     null,
   );
@@ -219,8 +216,6 @@ function AutomationDetailView() {
     markRunReadMutation,
     archiveRunMutation,
     runsByAutomationId,
-    // Running an automation keeps the user on this info page; the live run surfaces in
-    // "Previous runs" (click a run there to open its thread), matching the reference UX.
   } = useAutomations();
 
   const definition = data.definitions.find((candidate) => candidate.id === automationId) ?? null;
@@ -325,8 +320,6 @@ function AutomationDetailView() {
   };
   const approvalBusy = updateMutation.isPending || runNowMutation.isPending;
 
-  // Applying a new model selection (model swap or a capability tweak) refreshes the saved
-  // provider start options the same way the model picker does, then patches both at once.
   const applyModelSelection = (nextModelSelection: ModelSelection) => {
     const providerOptions = providerOptionsForAutomationModelSelection(
       definition,
@@ -429,7 +422,6 @@ function AutomationDetailView() {
           CHAT_BACKGROUND_CLASS_NAME,
         )}
       >
-        {/* Left column: breadcrumb header + the prompt. */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <RouteSurfaceHeader windowControlsGutter={false}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-ui-lg [-webkit-app-region:no-drag]">

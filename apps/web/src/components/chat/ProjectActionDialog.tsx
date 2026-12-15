@@ -1,9 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: ProjectActionDialog.tsx
-// Purpose: Add/edit dialog for one project action (script) plus its delete confirmation.
-//          Shared by the chat-header project action control and the Environment panel's
-//          Actions section, so both surfaces create and edit actions the same way.
-// Layer: Project action UI primitive
 
 import {
   type ProjectScript,
@@ -87,7 +82,6 @@ export interface NewProjectScriptInput {
 interface ProjectActionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Existing actions, used to mint a stable id and to validate the keybinding rule. */
   scripts: readonly ProjectScript[];
   keybindings: ResolvedKeybindingsConfig;
   /** `null` opens the dialog in add mode; a script opens it in edit mode. */

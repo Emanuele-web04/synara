@@ -1,9 +1,3 @@
-// FILE: useProjectImportRun.ts
-// Purpose: Runs an import queue with one request per conversation, so progress, "stop
-//          after current" and "retry failed" work between durable imports. Shared by the
-//          import dialog and the onboarding step.
-// Layer: Web hook
-
 import {
   PROJECT_IMPORT_THREAD_PAGE_MAX,
   type ImportProjectResult,
@@ -196,7 +190,6 @@ export function useProjectImportRun(options: {
         if (!mountedRef.current) return;
         const failed = new Map(prepared.failures.map((failure) => [failure.key, failure]));
         const succeeded = new Set<string>();
-        // This batch supersedes earlier failures of the same items and projects.
         const retried = new Set(
           prepared.items.flatMap((item) => [item.key, projectImportItemKey(item.projectKey, "*")]),
         );

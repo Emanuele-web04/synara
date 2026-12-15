@@ -1,7 +1,3 @@
-// FILE: domLayout.ts
-// Purpose: Shared DOM layout-measurement helpers for panel/resize probes.
-// Layer: Web DOM utilities (no React, no app state).
-
 // Finds the nearest ancestor that owns a real, measurable CSS box.
 // Skips ancestors that can never report client-box metrics (`clientWidth` is 0
 // by spec for them regardless of layout):

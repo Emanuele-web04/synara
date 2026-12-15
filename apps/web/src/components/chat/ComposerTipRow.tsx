@@ -1,10 +1,7 @@
 import { useTranslation } from "~/i18n";
-// FILE: ComposerTipRow.tsx
-// Purpose: One-line tip capsule above the composer: icon, message, optional action pill,
+// One-line tip capsule above the composer: icon, message, optional action pill,
 // and dismiss. Mounts and unmounts like its sibling capsules (live changes, goal) rather
 // than animating, so the capsule row never reserves space for a tip that is not showing.
-// Layer: Chat composer UI
-// Exports: ComposerTipRow
 
 import type { ReactNode } from "react";
 

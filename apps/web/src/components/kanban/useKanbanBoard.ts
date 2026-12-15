@@ -1,8 +1,3 @@
-// FILE: useKanbanBoard.ts
-// Purpose: Subscribes to app/composer/kanban stores and derives the memoized kanban board.
-// Layer: UI state hook (projection only — board math lives in kanban.logic.ts)
-// Exports: useKanbanBoard
-
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import { useEffect, useMemo, useRef } from "react";
 

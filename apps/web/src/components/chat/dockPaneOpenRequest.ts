@@ -1,9 +1,3 @@
-// FILE: dockPaneOpenRequest.ts
-// Purpose: One routing rule for every agent-triggered "open my dock pane" request.
-// Layer: Web chat surface logic
-// Exports: routeSingleDockPaneOpenRequest
-// Depends on: nothing (pure)
-
 import type { ThreadId } from "@synara/contracts";
 
 interface DockPaneOpenRequestInput {

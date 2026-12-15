@@ -48,7 +48,6 @@ export function canvasCommentCount(work: Pick<CanvasWork, "pages">): number {
 type Sort = "newest" | "oldest" | "page";
 type Author = "anyone" | "user" | "agent";
 type PageFilter = "any" | "current";
-/** "Show resolved" is remembered per execution host. */
 const SHOW_RESOLVED_KEY = "synara:canvas-comments-show-resolved";
 
 const lastActivity = (thread: CanvasCommentThread) => thread.messages.at(-1)!.createdAt;
@@ -121,7 +120,6 @@ export function CanvasCommentsPanel({ className }: { className?: string }) {
           ? revealCanvasComment(editor, thread)
           : editor.openComment({ threadId: thread.id, pageId: owner.id })
       }
-      // A read-only (archived) work keeps its threads as they are.
       onReopen={owner.id === page.id && !editor.readOnly ? () => void actions.reopen(thread) : null}
     />
   );

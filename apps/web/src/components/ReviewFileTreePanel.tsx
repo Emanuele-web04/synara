@@ -1,11 +1,3 @@
-// FILE: ReviewFileTreePanel.tsx
-// Purpose: Compact, searchable file-tree side panel for the review/diff panel.
-//          Renders the changed files of the active diff as a nested, collapsible
-//          tree and navigates the diff on click. Reuses the diff path helpers,
-//          file-row chrome, file icons, and disclosure motion shared with the
-//          editor explorer instead of duplicating them.
-// Layer: Diff panel UI
-
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import {
   forwardRef,
@@ -77,9 +69,6 @@ const ReviewFileTreeNodes = memo(function ReviewFileTreeNodes(props: {
       {props.nodes.map((node) => {
         if (node.kind === "file") {
           return (
-            // Namespace keys by kind: a diff that replaces a file with a
-            // same-named directory (delete `foo`, add `foo/bar`) yields sibling
-            // file and directory nodes sharing the same path.
             <ReviewTreeRow
               key={`file:${node.path}`}
               depth={props.depth}

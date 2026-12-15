@@ -1,9 +1,3 @@
-// FILE: useProviderModelCatalog.ts
-// Purpose: Shared provider→model option catalog (static + custom + runtime-discovered)
-//          for composer-like surfaces outside ChatView, e.g. the kanban new-task dialog.
-// Layer: Web hooks
-// Exports: useProviderModelCatalog, ProviderModelCatalog, modelQueryOptionsForProviderInstance
-
 import type {
   ProviderAgentDescriptor,
   ProviderInstanceId,
@@ -63,21 +57,16 @@ export interface ProviderModelCatalog {
   runtimeModelsByProviderInstance: Partial<
     Record<ProviderInstanceId, ReadonlyArray<ProviderModelDescriptor>>
   >;
-  /** The runtime descriptor matching `selectedProvider` + its selected-model hint. */
   selectedRuntimeModel: ProviderModelDescriptor | undefined;
-  /** Runtime-discovered agents/modes for the selected provider (opencode/claude/codex). */
   selectedRuntimeAgents: ReadonlyArray<ProviderAgentDescriptor>;
-  /** Loading state used by the selected provider's bootstrap skeleton. */
   selectedProviderModelsLoading: boolean;
   /** Whether the selected provider requires and is still waiting on runtime models. */
   selectedProviderRuntimeModelDiscoveryPending: boolean;
-  /** Discovery failure detail per provider (268 passthrough). */
   discoveryErrorsByProvider: Partial<Record<ProviderKind, string | undefined>>;
 }
 
 const EMPTY_PROVIDER_AGENTS: ReadonlyArray<ProviderAgentDescriptor> = [];
 
-// Module scope: `useQueries` recombines whenever this function's identity changes.
 function selectQueryData<Data>(
   results: ReadonlyArray<{ data: Data | undefined }>,
 ): Array<Data | undefined> {
@@ -148,7 +137,6 @@ export function useProviderModelCatalog(input: {
    * are warm by the time the user browses them.
    */
   discoveryEnabled: boolean;
-  /** Effective cwd for providers whose model catalog can be extended by project resources. */
   cwd?: string | null;
   /** Per-provider selected-model hints so an unknown selection still lists itself. */
   modelHintByProvider?: Partial<Record<ProviderKind, string | null>>;
@@ -373,7 +361,6 @@ export function useProviderModelCatalog(input: {
     return prioritizeSelectedProviderModels();
   }, [selectedProviderModelsQueryHash, selectedProviderModelsEnabled]);
 
-  // Agent/mode discovery (opencode "Agent" picker, claude/codex subagents).
   const claudeDynamicAgentsQuery = useQuery(
     providerAgentsQueryOptions({
       provider: "claudeAgent",
@@ -718,8 +705,6 @@ export function useProviderModelCatalog(input: {
     [selectedDynamicAgents],
   );
 
-  // Discovery failures per provider, surfaced as a subtle inline note by the
-  // model pickers.
   const discoveryErrorsByProvider = useMemo(
     () => ({
       claudeAgent: claudeDynamicModelsQuery.data?.error,

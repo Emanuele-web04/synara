@@ -263,7 +263,6 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
     shortcut: commandShortcut("p", { ctrlKey: true, altKey: true, modKey: false }),
     whenAst: whenAnd(whenNotTerminalFocus, whenNot(whenIdentifier("isMac"))),
   },
-  // Open thread tabs, browser-style; see the server defaults for why the chords differ.
   {
     command: "threadTab.next",
     shortcut: commandShortcut("arrowright", { ctrlKey: true }),
@@ -284,8 +283,6 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
     shortcut: commandShortcut("pageup", { ctrlKey: true, modKey: false }),
     whenAst: whenAnd(whenNotTerminalFocus, whenNot(whenIdentifier("isMac"))),
   },
-  // Terminal focus keeps mod+w for terminal.close and the workspace keeps it for
-  // closeActive; everywhere else it closes the active open-thread tab.
   {
     command: "threadTab.close",
     shortcut: commandShortcut("w"),
@@ -503,7 +500,6 @@ export function isShortcutDispatchSuspended(): boolean {
   return dispatchSuspensions > 0;
 }
 
-/** Decides whether a surface owns one key press (its target, its chord). */
 export type ShortcutClaim = (event: KeyboardEvent) => boolean;
 const shortcutClaims = new Set<ShortcutClaim>();
 
@@ -520,7 +516,6 @@ export function claimShortcuts(claim: ShortcutClaim): () => void {
   };
 }
 
-/** True when a surface claimed this key press (see {@link claimShortcuts}). */
 export function isShortcutClaimed(event: ShortcutEventLike): boolean {
   if (shortcutClaims.size === 0 || typeof KeyboardEvent === "undefined") return false;
   if (!(event instanceof KeyboardEvent)) return false;
@@ -572,7 +567,6 @@ function matchesShortcutModifiers(
   );
 }
 
-/** Whether a key press is exactly `shortcut`, with the same rules as every binding. */
 export function matchesShortcut(
   event: ShortcutEventLike,
   shortcut: KeybindingShortcut,
@@ -624,7 +618,6 @@ function matchesWhenClause(
   return evaluateWhenNode(whenAst, context);
 }
 
-/** Identity of the physical chord a shortcut resolves to on `platform`. */
 export function shortcutConflictKey(
   shortcut: KeybindingShortcut,
   platform = navigator.platform,
@@ -962,7 +955,6 @@ export const CODE_EDITOR_SHORTCUT_CONTEXT: ShortcutMatchOptions = {
   context: { editorFocus: true, terminalFocus: false },
 };
 
-/** The built-in commands the in-app code editor runs from its own keydown handler. */
 export const EDITOR_SHORTCUT_COMMANDS = [
   "editor.commands",
   "editor.rename",

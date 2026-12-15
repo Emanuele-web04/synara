@@ -1,12 +1,3 @@
-// FILE: ProfileSettingsPanel.tsx
-// Purpose: Local-first profile / stats dashboard rendered inside Settings → Profile. Core
-// stats render instantly from a fast SQL RPC; lifetime/peak token figures and the tokens/day
-// heatmap stream in from a second DB-backed RPC. Signed-in users get a
-// This device / Account toggle: the Account view renders the account-wide
-// usage summary through the same sections (device-only rows hidden). Centered,
-// low-chrome layout with an explicit edit mode for the local name + handle.
-// Layer: web profile feature (settings panel body).
-
 import { DeleteAccountControl } from "../account/DeleteAccountControl";
 import { useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -172,7 +163,6 @@ function ProfileContent({
 
   return (
     <div className="flex min-w-0 flex-col gap-7">
-      {/* Action row: scope toggle (signed in) on the left, share/edit on the right. */}
       <div
         className={
           onScopeChange
@@ -217,7 +207,6 @@ function ProfileContent({
         </p>
       ) : null}
 
-      {/* Centered identity header */}
       <header className="flex flex-col items-center gap-3 text-center">
         <ProfileAvatar
           initials={initials}
@@ -277,8 +266,6 @@ function ProfileContent({
     </div>
   );
 }
-
-// ── This device ────────────────────────────────────────────────────────
 
 function DeviceStatsBody({
   stats,
@@ -402,8 +389,6 @@ function DeviceStatsBody({
   );
 }
 
-// ── Account ────────────────────────────────────────────────────────────
-
 function AccountStatsBody({
   usageQuery,
   view,
@@ -416,8 +401,6 @@ function AccountStatsBody({
 
   if (usageQuery.isPending || !view) {
     if (usageQuery.isError) {
-      // Retryable error state; the scope toggle above always lets the user
-      // flip back to This device.
       return (
         <div className="flex flex-col items-center gap-3 py-16 text-center">
           <p className="text-ui-sm text-muted-foreground">Couldn’t load your account stats.</p>
@@ -515,8 +498,6 @@ function AccountStatsSkeleton() {
     </>
   );
 }
-
-// ── Shared sections (device + account views) ──────────────────────────
 
 function HeatmapSection({
   pending,
@@ -674,11 +655,8 @@ function ModelUsageSection({
   );
 }
 
-// ── Small pieces ───────────────────────────────────────────────────────
-
 const oneDecimalFormatters = new Map<string, Intl.NumberFormat>();
 
-/** Formats with at most one decimal; formatters are cached per locale. */
 function formatOneDecimal(locale: string, value: number): string {
   let formatter = oneDecimalFormatters.get(locale);
   if (!formatter) {
@@ -730,7 +708,6 @@ function capitalize(value: string): string {
   return value.length > 0 ? value[0]!.toUpperCase() + value.slice(1) : value;
 }
 
-// Signed-in account actions grouped in one card: identity + sign out, plan, delete.
 function SynaraAccountSection() {
   const { t } = useTranslation();
   const account = useAccount();

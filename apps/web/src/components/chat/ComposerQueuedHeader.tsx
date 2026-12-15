@@ -1,12 +1,3 @@
-// FILE: ComposerQueuedHeader.tsx
-// Purpose: Queued follow-up rows shown as a panel that merges into the top of the
-// composer input (each with Steer / Delete / Edit actions), led by a "Queue paused"
-// notice with Resume / Edit when a stop, failure, or usage limit holds the queue. Rounded only on top with
-// a flat, borderless bottom that fuses flush onto the composer; spans the full composer
-// width while the composer below keeps its own full rounding.
-// Layer: Chat composer UI
-// Exports: ComposerQueuedHeader
-
 import type { QueuedComposerTurn } from "../../composerDraftStore";
 import type { QueuedComposerPause, QueuedComposerPauseReason } from "~/lib/queuedComposerPause";
 import { PauseIcon, SteerIcon } from "~/lib/icons";
@@ -129,9 +120,7 @@ interface ComposerQueuedHeaderProps {
   onResume?: () => void;
   /** The computer owns this wait; queue Resume must not bypass its reset deadline. */
   resumeDisabled?: boolean | undefined;
-  /** Takes the next queued message back into the composer. */
   onEditPaused?: () => void;
-  /** Workspace root used to resolve local file links/mentions inside the parsed preview. */
   cwd?: string | undefined;
 }
 

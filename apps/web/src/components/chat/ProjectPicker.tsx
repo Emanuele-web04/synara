@@ -1,9 +1,5 @@
 import { requestCreateProjectDialog } from "../../lib/hosts/workspaceFrame";
 import { readExecutionContext } from "../../lib/hosts/executionContext";
-// FILE: ProjectPicker.tsx
-// Purpose: Folder selector beneath the new-chat composer for registered projects, home folders,
-//          and the current draft's selected workspace. Other tasks' worktrees stay with those tasks.
-// Layer: Chat / empty-state entrypoint
 
 import {
   Fragment,
@@ -66,9 +62,7 @@ interface ProjectPickerProps {
   onSelectWorkspaceRoot?: ((workspaceRoot: string) => void) | undefined;
   onCreateProjectFromPath?: ((workspaceRoot: string) => void | Promise<void>) | undefined;
   onResetToHome?: (() => void | Promise<void>) | undefined;
-  /** Class override for the trigger button (e.g. tighter height in the composer tray). */
   triggerClassName?: string;
-  /** Visual variant override for the trigger button. */
   triggerVariant?: ComponentProps<typeof PickerTriggerButton>["variant"];
   /**
    * Replaces the default PickerTriggerButton with a custom trigger element (e.g. the inline

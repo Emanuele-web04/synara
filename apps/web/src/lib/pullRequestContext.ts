@@ -1,15 +1,3 @@
-// FILE: pullRequestContext.ts
-// Purpose: Shared helpers for GitHub item context cards — the composer attachment that
-//   "Repair" / "Add to chat" in the PR menu and the inbox's Send to agent / Ask create instead
-//   of pasting a long prompt into the editor. A card is about a pull request or, with
-//   `itemKind: "issue"`, an issue. A card shows a short title + subtitle; its full prompt rides to the
-//   provider in a trailing <pull_request_context> block and is parsed back out to render
-//   the same card in the transcript.
-// Layer: Web composer utility
-// Depends on: nothing (kept import-free so both composer state and message display can
-//   consume it without cycles).
-
-/** What the card asks the agent to do. Drives the icon and the accessible labels. */
 export const PULL_REQUEST_CONTEXT_SCOPES = [
   "reference",
   "comments",
@@ -28,12 +16,9 @@ export interface PullRequestContextDraft {
   scope: PullRequestContextScope;
   /** Absent means a pull request, so drafts and transcripts written earlier still parse. */
   itemKind?: PullRequestContextItemKind;
-  /** The item's number and URL (named for pull requests, which came first). */
   prNumber: number;
   prUrl: string;
-  /** Card headline, e.g. "1 failing check". */
   title: string;
-  /** Card detail line, e.g. "Test, lint, build, and smoke". */
   subtitle: string;
   /** Full prompt handed to the provider; never shown inline. */
   text: string;
@@ -156,8 +141,6 @@ export function formatPullRequestContextTitleSeed(
   return contexts.length === 1 ? `${first.title} on ${itemLabel}` : itemLabel;
 }
 
-// --- Send-time serialization (cards -> trailing block)
-
 export function buildPullRequestContextBlock(
   contexts: ReadonlyArray<PullRequestContextDraft>,
 ): string {
@@ -200,8 +183,6 @@ export function appendPullRequestContextsToPrompt(
   }
   return trimmed.length > 0 ? `${trimmed}\n\n${block}` : block;
 }
-
-// --- Display-time extraction (trailing block -> cards)
 
 function parseEntries(block: string): ParsedPullRequestContextEntry[] {
   try {

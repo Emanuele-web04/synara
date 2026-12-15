@@ -1,16 +1,13 @@
-// FILE: ProofCard.tsx
-// Purpose: The merge proof, HoloBot's signature card (thread/ProofCard.tsx + ProofBadge.tsx):
-//          "Merge PR #12 into main?" with the pull request and what changed (PR #12 · +12 −3 · 4 files), the
-//          proof as a checklist (checks green on the current head, the branch up to date with
-//          its base, no conflicts, the diff's red flags, never trusted away), then its answers:
-//          Merge (primary, only when the server says the proof is ready; the merge is the
-//          user's, asked once more in a dialog), Update branch when behind, Refresh. Shown in a
-//          task's pane when Settings → Mates → Merge proof is on and the task has a pull
-//          request (mates.mergeProof / merge / updateBranch). A card of the same height holds
-//          its place while it loads; it reads the proof again when the task moves on or its pull
-//          request changes, and every 20 s while checks run (for five minutes at most).
-// Layer: SynMate thread UI
-// Exports: ProofCard
+// The merge proof, HoloBot's signature card (thread/ProofCard.tsx + ProofBadge.tsx):
+// "Merge PR #12 into main?" with the pull request and what changed (PR #12 · +12 −3 · 4 files), the
+// proof as a checklist (checks green on the current head, the branch up to date with
+// its base, no conflicts, the diff's red flags, never trusted away), then its answers:
+// Merge (primary, only when the server says the proof is ready; the merge is the
+// user's, asked once more in a dialog), Update branch when behind, Refresh. Shown in a
+// task's pane when Settings → Mates → Merge proof is on and the task has a pull
+// request (mates.mergeProof / merge / updateBranch). A card of the same height holds
+// its place while it loads; it reads the proof again when the task moves on or its pull
+// request changes, and every 20 s while checks run (for five minutes at most).
 
 import type { MateMergeProof, HubWorkState, ThreadId } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
@@ -44,7 +41,6 @@ type Check = { readonly tone: "good" | "bad" | "attention" | "muted"; readonly t
 const PENDING_POLL_MS = 20_000;
 const PENDING_POLLS = 15;
 
-/** The server's "no pull request yet" (mates.mergeProof fails with code `invalid`). */
 function isNoPullRequest(error: unknown): boolean {
   return errorCodeOf(error) === "invalid" || /no pull request/i.test(describeMatesError(error));
 }
@@ -126,7 +122,6 @@ export function ProofCard({
   readonly threadId: ThreadId;
   /** The task's known pull request: a new one reads the proof again. */
   readonly prUrl: string;
-  /** Where the task stands: a change (a push, a finished run) reads the proof again. */
   readonly taskState: HubWorkState | null;
 }) {
   const { t } = useTranslation();
@@ -164,7 +159,6 @@ export function ProofCard({
     loadRef.current = load;
   });
 
-  // A new task, pull request or task state: read the proof again (the card keeps its place).
   useEffect(() => {
     loadRef.current(true);
   }, [threadId, prUrl, taskState]);

@@ -1,8 +1,3 @@
-// FILE: rowHoverReveal.ts
-// Purpose: One rule for rows whose trailing hover actions replace resting content.
-// Layer: UI styling tokens
-// Exports: HoverRevealGroup, HoverActionsGroup, hoverRevealShowClassName, hoverRevealHideClassName
-
 /**
  * Row groups with a hover action strip. Each needs an ancestor carrying the matching
  * `group/<row>` marker. Sidebar rows reveal on pointer hover and focus; menu rows
@@ -10,7 +5,6 @@
  */
 export type HoverRevealGroup = "activity-row" | "project-header" | "thread-row" | "picker-row";
 
-/** Groups that render a trailing action strip through `RowHoverActions`. */
 export type HoverActionsGroup = Extract<HoverRevealGroup, "thread-row" | "picker-row">;
 
 /*

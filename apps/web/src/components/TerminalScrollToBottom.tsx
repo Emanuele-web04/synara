@@ -1,8 +1,3 @@
-// FILE: TerminalScrollToBottom.tsx
-// Purpose: Shows a floating terminal action when output has scrolled away from the bottom.
-// Layer: Terminal presentation component
-// Exports: TerminalScrollToBottom
-
 import type { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import { IconButton } from "~/components/ui/icon-button";

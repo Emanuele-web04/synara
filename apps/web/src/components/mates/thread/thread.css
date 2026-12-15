@@ -1,12 +1,11 @@
-/* FILE: thread.css
-   Purpose: The SynMate thread pane (ported from HoloBot's thread/thread.css and message.css):
-            the floating top strip and banner, the scrolling rows (separators, bubbles, system
-            lines, hand-off lines, cards, report replies) and the typing row, drawn in ChatView's
-            transcript slot over which Synara's own composer floats. The rows fade out only where
-            they run under a bar. One card frame (padding, border, radius) for every card, one
-            radius scale (Synara's), one checklist mark (StatusMark). Every value is a theme variable
-            or a kit token (holobot.css). No `:has()`: the pane carries `data-under-top` / `data-under-bottom`
-            itself. */
+/* The SynMate thread pane (ported from HoloBot's thread/thread.css and message.css):
+   the floating top strip and banner, the scrolling rows (separators, bubbles, system
+   lines, hand-off lines, cards, report replies) and the typing row, drawn in ChatView's
+   transcript slot over which Synara's own composer floats. The rows fade out only where
+   they run under a bar. One card frame (padding, border, radius) for every card, one
+   radius scale (Synara's), one checklist mark (StatusMark). Every value is a theme variable
+   or a kit token (holobot.css). No `:has()`: the pane carries `data-under-top` / `data-under-bottom`
+   itself. */
 
 .hb .thread-pane {
   position: relative;
@@ -16,16 +15,12 @@
   color: var(--foreground);
   /* Published by ThreadPane (the bars' heights); these hold until the first measure. */
   --thread-top: var(--hb-bar);
-  /* The composer's floating height comes from ChatView (MessageList sets it on the list). */
   --thread-bottom: 0px;
   --thread-inline: var(--hb-gutter);
-  /* The rows share Synara's chat column with the composer under them; bubbles and cards grow
-     with it, up to most of its width. */
   --thread-column: min(100cqw, calc(var(--app-chat-max-width, 46rem) + 2 * var(--hb-gutter)));
   --hb-bubble-max: calc((var(--thread-column) - 2 * var(--hb-gutter)) * 0.74);
   /* Cards are as wide as the widest bubble, so their right edges line up. */
   --hb-choice: var(--hb-bubble-max);
-  /* Bubbles: a messaging app's compact leading (a one-line bubble is ~34px tall). */
   --hb-bubble-line: calc(var(--app-font-size-chat) * 1.38);
 }
 /* Calm cards, in a mate's thread and over a task thread's composer: a hairline that is nearly
@@ -75,7 +70,6 @@
   display: block;
 }
 
-/* The top strip: the mate's name on the left, the chat's model and access on the right. */
 .hb .thread-strip {
   grid-template-columns: minmax(0, max-content) 0 minmax(0, 1fr);
 }
@@ -188,7 +182,6 @@
     ),
     var(--hb-notice-ground, var(--background));
 }
-/* In the error card the tint sits on the card's own grey. */
 .hb .proof-card--error {
   --hb-notice-ground: transparent;
 }
@@ -196,7 +189,6 @@
 .hb .proof-card--error [data-slot="alert-description"] {
   color: var(--foreground);
 }
-/* Synara's alerts are tinted glass; over the rows they get the page's ground under the tint. */
 .hb .failure-row [data-slot="alert"] {
   background:
     linear-gradient(
@@ -206,14 +198,12 @@
     var(--background);
 }
 
-/* The mate's thread is Synara's ChatView (its composer, queue and controls) under the strip. */
 .hb .thread-pane__chat {
   display: flex;
   flex: 1;
   min-height: 0;
   flex-direction: column;
 }
-/* The slot ChatView gives the rows: the transcript's place, under the floating composer. */
 .hb .thread-frame {
   position: relative;
   display: flex;
@@ -278,8 +268,6 @@
   text-align: center;
 }
 
-/* Rows */
-/* A day's date between the main chat's hairlines (TranscriptDividerRule). */
 .hb .separator {
   display: flex;
   align-items: center;
@@ -386,7 +374,6 @@
   --thread-inline: 0px;
   --hb-bubble-max: min(36rem, 100%);
 }
-/* The brief under a "Message from" line: the sender's bubble, on the mate's side of the column. */
 .hb .row.handoff__brief {
   align-self: stretch;
   padding-inline: 0;
@@ -427,7 +414,6 @@
 
 .hb .row {
   display: flex;
-  /* Messages from the same side sit close; a new side starts a little further down. */
   padding: var(--hb-gap-xs) var(--thread-inline) 0;
   font-size: var(--app-font-size-chat);
   line-height: var(--hb-line);
@@ -458,8 +444,6 @@
 .hb .row--user {
   justify-content: flex-end;
 }
-/* Bubbles: the mate's words on grey, the user's on the mate's color; a single line reads
-   as a pill and longer messages as a softly rounded block. */
 .hb .bubble {
   min-width: 0;
   max-width: var(--hb-bubble-max);
@@ -468,8 +452,6 @@
   user-select: text;
   -webkit-user-select: text;
 }
-/* Both bubbles take the chat's own corners (UserMessageCollapsibleText: a capsule on one line,
-   squircle corners once it wraps); any other bubble (a worker note) stays a capsule. */
 .hb .bubble:not(.chat-user-message-bubble) {
   padding: var(--hb-bubble-pad) var(--hb-bubble-pad-x);
   border-radius: calc(var(--hb-bubble-line) / 2 + var(--hb-bubble-pad));
@@ -522,11 +504,9 @@
     transition: none;
   }
 }
-/* A worker notice sits in the mate's gray bubble: it is part of what the mate says. */
 .hb .worker-note {
   max-width: var(--hb-bubble-max);
 }
-/* At the bubble's own size and ink, like the mate's words around it. */
 .hb .worker-note > [data-worker-monitor-kind] {
   color: inherit;
   font-size: inherit;
@@ -542,7 +522,6 @@
   gap: var(--hb-gap-sm);
   background: var(--hb-mate-bubble);
 }
-/* Show more / Show less under a long message, in the bubble's own text color. */
 .hb .bubble__more {
   display: block;
   margin-top: var(--hb-gap-xs);
@@ -553,7 +532,6 @@
   font: inherit;
   font-size: var(--app-font-size-ui-sm);
   font-weight: var(--hb-weight-semibold);
-  /* High enough to keep 4.5:1 on the deepened mate colors. */
   opacity: 0.88;
   cursor: pointer;
 }
@@ -575,7 +553,6 @@
   gap: var(--hb-gap-sm);
   max-width: var(--hb-bubble-max);
 }
-/* An image opens the chat's image viewer: one shows at its own shape, several as squares. */
 .hb .message-image {
   display: block;
   padding: 0;
@@ -637,7 +614,6 @@
 .hb .reply-images[data-count="many"] .reply-image__label {
   max-width: 96px;
 }
-/* In a row of tiles the link stands at a tile's height, centered on it. */
 .hb .reply-images[data-count="many"] .reply-image__fallback {
   display: flex;
   align-items: center;
@@ -687,8 +663,6 @@
   right: 6px;
 }
 
-/* The bubble's text: Synara's ChatMarkdown (links, thread links, file paths, code), set in
-   HoloBot's ChatText look: the bubble's own size and color, tight paragraphs, soft code. */
 .hb .bubble .chat-markdown {
   width: auto;
   max-width: 100%;
@@ -750,7 +724,6 @@
 .hb .bubble .chat-markdown ol > li::marker {
   font-variant-numeric: tabular-nums;
 }
-/* File and web links are anchors. A task link opens its thread with a button. */
 .hb .bubble .chat-markdown :is(a, .chat-markdown-thread-link) {
   color: var(--mate-link-accent, var(--mates-accent));
   text-decoration: none;
@@ -783,8 +756,6 @@
   color: color-mix(in srgb, currentColor 88%, transparent);
 }
 
-/* The one card frame: the ask cards (ChoiceCard, QuestionCard, ProofCard) and the task share
-   its width, padding, border, radius and fill. */
 .hb .choice,
 .hb .task-card {
   display: flex;
@@ -812,8 +783,6 @@
 .dark .hb .task-card {
   --hb-card-hover: color-mix(in srgb, var(--foreground) 4%, transparent);
 }
-/* A card that asks: the question is its title, the answers short lettered rows or answer
-   buttons; answered, it dims and keeps the pick. */
 .hb .choice {
   gap: calc(var(--hb-gap-sm) + 2px);
 }
@@ -939,7 +908,6 @@
   line-height: var(--hb-mark);
   overflow-wrap: anywhere;
 }
-/* An answer's description (a question's option, what an approval answer does). */
 .hb .choice__sub {
   font-size: var(--app-font-size-ui-sm);
   line-height: 1.4;
@@ -979,8 +947,6 @@
 .hb .choice--done {
   gap: var(--hb-gap);
 }
-/* A confirmed mate proposal (MatesCards' MateCreatedCard): the new mate's face, "<name> created"
-   over its role and a green Created; under a hairline, when it was added and Open. */
 .hb .mate-created-list {
   display: flex;
   flex-direction: column;
@@ -1194,7 +1160,6 @@
   color: var(--muted-foreground);
 }
 
-/* The merge proof (ProofCard): the PR and what changed, the checklist, the answers. */
 .hb .proof-card__meta {
   margin: 0;
   font-size: var(--app-font-size-ui-sm);
@@ -1208,7 +1173,6 @@
   min-height: 168px;
   gap: var(--hb-gap);
 }
-/* What changed: the app's shared DiffStat, then the file count, on one line. */
 .hb .diffstat {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1238,7 +1202,6 @@
   color: var(--hb-tone-bad-text);
 }
 
-/* A task in a mate's thread: the shared frame (above), its text at the chat's size. */
 .hb .task-card {
   gap: var(--hb-gap);
   font-size: var(--app-font-size-chat);
@@ -1380,7 +1343,6 @@
   padding-left: var(--hb-gap-xs);
   font-size: var(--app-font-size-ui-sm);
 }
-/* The words under the main chat's shimmer (`shimmer-group`, index.css). */
 .hb .typing__label {
   display: flex;
   align-items: center;
@@ -1399,9 +1361,7 @@
   }
 }
 
-/* The right pane's task thread (TaskBar): back, the title, close; then state, place and PR. */
 .hb .task-pane.hb-pane--sessions {
-  /* HoloBot's 380 px pane, wider on a wide window: the worker thread is a full Synara chat. */
   flex: 0 0 clamp(var(--hb-sessions), 40%, 44rem);
   width: auto;
   background: var(--background);
@@ -1446,8 +1406,6 @@
   flex-direction: column;
 }
 
-/* The head every work card shares (CardParts' CardHead): faces, a title with a quiet line
-   under it, the state chip on the right. */
 .hb .card-head {
   display: flex;
   flex: 1;
@@ -1484,7 +1442,6 @@
   line-height: 1.35;
   color: var(--muted-foreground);
 }
-/* A task's plan as a checklist (TaskCard): done lines quiet, the running one in full ink. */
 .hb .steps {
   display: flex;
   flex-direction: column;
@@ -1501,8 +1458,6 @@
   gap: 10px;
   min-width: 0;
 }
-/* The one checklist mark (CardParts' StatusMark): a task's steps, the proof's checks, a
-   report's outcome. Ink for a plan, a tone's color for a verdict. */
 .hb .status-mark {
   flex-shrink: 0;
   margin-top: 1px;
@@ -1542,8 +1497,6 @@
   font-weight: var(--hb-weight-medium);
 }
 
-/* A narrow window (the mate list hidden behind "‹"): bubbles may take most of the column, as in
-   a messaging app on a phone. */
 @container (max-width: 600px) {
   .hb .thread-pane__chat {
     --hb-bubble-max: calc((var(--thread-column) - 2 * var(--hb-gutter)) * 0.85);
@@ -1628,8 +1581,6 @@
   background: currentColor;
 }
 
-/* A settled turn's earlier replies: one quiet outlined capsule on the mate's side ("2 earlier
-   messages ›") that opens them in place (DisclosureRegion's shared motion). */
 .hb .earlier__toggle {
   display: inline-flex;
   align-items: center;
@@ -1650,7 +1601,6 @@
   }
 }
 
-/* The user's side of a turn: Reply and React beside the bubble on hover, the emoji under it. */
 .hb .user-turn {
   display: flex;
   flex-direction: column;
@@ -1663,8 +1613,6 @@
   max-width: 100%;
 }
 
-/* A reply's quote at the top of the bubble: who wrote the message and its first lines, on a
-   lighter band of the bubble's own color. */
 .hb .bubble__quote {
   display: flex;
   flex-direction: column;
@@ -1718,7 +1666,6 @@
   position: relative;
   z-index: var(--hb-z-raised);
 }
-/* Under the user's bubble: its grey, or the mate's colour (MessageList sets the fill). */
 .hb .reactions--user {
   --reaction-fill: var(--hb-user-bubble);
 }
@@ -1741,7 +1688,6 @@
   line-height: 1;
   animation: hb-pop 320ms var(--hb-ease-out) both;
 }
-/* The user's own emoji: a tap takes it back. */
 .hb .reaction--yours {
   border: 0;
   color: inherit;
@@ -1767,7 +1713,6 @@
   }
 }
 
-/* The message a quote was clicked from, brought into view: a brief glow. */
 .hb .row--flash .bubble {
   animation: hb-flash 900ms var(--hb-ease-out);
 }
@@ -1787,7 +1732,6 @@
   }
 }
 
-/* Another mate named in a mate's words: its face and name, in its color; opens its chat. */
 .hb .mention {
   display: inline;
   margin: 0 1px;
@@ -1799,7 +1743,6 @@
   white-space: nowrap;
   cursor: pointer;
 }
-/* The face sits on the text's middle; the name keeps the line's own baseline. */
 .hb .mention > :first-child {
   display: inline-block;
   margin-right: 3px;

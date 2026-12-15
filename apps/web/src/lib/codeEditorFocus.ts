@@ -1,8 +1,3 @@
-// FILE: codeEditorFocus.ts
-// Purpose: Whether the in-app code editor has keyboard focus, so a chord can yield to it.
-// Layer: Web keyboard
-// Exports: CODE_EDITOR_ATTRIBUTE, isCodeEditorFocused
-
 /**
  * Marks a host element of an editable code surface (the native engine, the Pierre
  * engine, and the plain-textarea preview). The editor keeps its own key handling, so

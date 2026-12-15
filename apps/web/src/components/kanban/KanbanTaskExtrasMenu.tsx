@@ -1,8 +1,3 @@
-// FILE: KanbanTaskExtrasMenu.tsx
-// Purpose: Compact plus-menu for kanban task mode/environment toggles.
-// Layer: Kanban UI component
-// Exports: KanbanTaskExtrasMenu
-
 import type { ProviderInteractionMode } from "@synara/contracts";
 
 import {

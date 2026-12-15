@@ -1,9 +1,6 @@
-// FILE: contextMenuGroup.ts
-// Purpose: Collapses related context menu actions into one parent row that opens a submenu.
-// Layer: web UI utility
-// Exports: contextMenuGroup, ContextMenuGroupChild
+// Collapses related context menu actions into one parent row that opens a submenu.
 // Why: Menus stay compact when variants of one action (handoff targets, copy variants, fork
-//      targets, hub moves) share a row instead of each taking a top-level line.
+// targets, hub moves) share a row instead of each taking a top-level line.
 
 import type { ContextMenuItem } from "@synara/contracts";
 

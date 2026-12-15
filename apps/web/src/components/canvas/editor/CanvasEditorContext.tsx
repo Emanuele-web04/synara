@@ -82,7 +82,6 @@ export type CanvasEditorApi = {
   ) => void;
   frame: (frameId: string) => DesignFrame | undefined;
   layers: (frameId: string) => LayerIndex | undefined;
-  /** Live element of a selection item: the frame root for frames, an `SVGElement` for an SVG. */
   elementFor: {
     (item: Extract<CanvasSelectionItem, { kind: "frame" }>): HTMLElement | null;
     (item: CanvasSelectionItem): DesignLayerElement | null;
@@ -101,18 +100,15 @@ export type CanvasEditorApi = {
     patch: StylePatch,
     options?: { quiet?: boolean },
   ) => void;
-  /** Drops live previews on these items: they show their saved styles again. */
   discardPreview: (items: readonly CanvasSelectionItem[]) => void;
   /** Saves a style patch as one undo step. Frames receive frame styles. False if refused. */
   commitStyles: (items: readonly CanvasSelectionItem[], patch: StylePatch) => Promise<boolean>;
   run: (change: CanvasChange, options?: { record?: boolean }) => Promise<CanvasChangeResult | null>;
-  /** Groups every `run` inside `task` into one undo step. */
   batch: <A>(task: () => Promise<A>) => Promise<A>;
   /** Drops cancelled writes from the open batch. Omit the predicate to discard the whole batch. */
   discardBatch: (matches?: (step: CanvasHistoryStep) => boolean) => void;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
-  /** The shared editor commands (keyboard, menus, layers panel, tools). */
   commands: CanvasCommands;
   /** This client's saved camera on the page; it is never written to the shared work. */
   viewport: DesignViewport;
@@ -127,10 +123,6 @@ export type CanvasEditorApi = {
   cameraPlaced: boolean;
   editingText: Extract<CanvasSelectionItem, { kind: "layer" }> | null;
   setEditingText: (item: Extract<CanvasSelectionItem, { kind: "layer" }> | null) => void;
-  /**
-   * Opens a thread by ID (on its page, switching to it; comments hidden with ⇧C show again), or
-   * closes the open one.
-   */
   openComment: (target: { threadId: string; pageId?: string } | null) => void;
   activeCommentId: string | null;
   onAskAgent: ((prompt: string) => void) | null;
@@ -143,7 +135,6 @@ export type CanvasEditorApi = {
    * shortcuts work again.
    */
   focusCanvas: () => void;
-  /** The canvas element `focusCanvas` focuses; CanvasViewport sets it. */
   attachViewport: (element: HTMLElement | null) => void;
 };
 
@@ -159,7 +150,6 @@ export function useCanvasEditor(): CanvasEditorApi {
 
 const mutationId = () => `m_${randomUUID().replaceAll("-", "")}`;
 
-/** The write queue's empty start: a settled promise is safe to share. */
 const IDLE_QUEUE: Promise<unknown> = Promise.resolve();
 
 /**
@@ -303,7 +293,6 @@ export function CanvasEditorProvider({
   const queue = useRef<Promise<unknown>>(IDLE_QUEUE);
   const history = canvasHistoryFor(work.id);
   useEffect(() => holdCanvasHistory(work.id), [work.id]);
-  // This editor's undo groups; another editor on the same work has its own.
   const recorder = useMemo(() => new CanvasHistoryRecorder(history), [history]);
   const storedSelection = useCanvasEditorStore((state) => state.selection[work.id]);
   const setStoredSelection = useCanvasEditorStore((state) => state.setSelection);
@@ -346,9 +335,7 @@ export function CanvasEditorProvider({
     },
     [page.id, readOnly, recorder, setStoredSelection, work.id],
   );
-  // A thread opened from another page's row opens once that page shows.
   const [pendingComment, setPendingComment] = useState<string | null>(null);
-  // Switching pages leaves text editing and open comments behind; each page has its camera.
   const [shownPageId, setShownPageId] = useState(page.id);
   if (shownPageId !== page.id) {
     setShownPageId(page.id);
@@ -556,8 +543,6 @@ export function CanvasEditorProvider({
         );
         if (result.status === "failed") fail(result.cause);
         if (result.status !== "done") return;
-        // The step shows where it happened: on its page (switched to when it is another one),
-        // with what it changed brought into view when it is off screen.
         const { pageId: target } = result.entry;
         const current = latestEditor.current;
         if (target !== current?.page.id && current?.selectPage) current.selectPage(target);
@@ -571,7 +556,6 @@ export function CanvasEditorProvider({
     [enqueue, fail, history, readOnly, send],
   );
 
-  /** Everything `task` changes through `run` becomes one undo step. */
   const batch = useCallback(
     <A,>(task: () => Promise<A>): Promise<A> => recordAsOneStep(recorder, task),
     [recorder],
@@ -630,7 +614,6 @@ export function CanvasEditorProvider({
     [batch, editingText, previewStyles, run],
   );
 
-  // Commands are built once and read the editor as it is when they run.
   const getEditor = useCallback(() => latestEditor.current!, []);
   const commands = useCanvasCommandsApi(getEditor, client, fail, t);
 

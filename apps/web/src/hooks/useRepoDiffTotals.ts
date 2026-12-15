@@ -1,9 +1,3 @@
-// FILE: useRepoDiffTotals.ts
-// Purpose: Resolve the working-tree diff totals (+additions / -deletions) for the
-//          currently selected repo diff scope. Shared by the chat-header diff toggle
-//          badge and the Environment panel "Changes" row so both read the same numbers.
-// Layer: Chat git data hook
-
 import { useQuery } from "@tanstack/react-query";
 
 import { gitWorkingTreeDiffStatsQueryOptions } from "~/lib/gitReactQuery";
@@ -12,7 +6,6 @@ import { useRepoDiffScope } from "~/repoDiffScopeStore";
 export interface RepoDiffTotals {
   additions: number;
   deletions: number;
-  /** Number of files touched in the selected scope. */
   fileCount: number;
   /** True when the working tree has any insertions or deletions in the selected scope. */
   hasChanges: boolean;

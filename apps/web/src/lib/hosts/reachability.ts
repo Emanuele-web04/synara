@@ -1,8 +1,3 @@
-// FILE: reachability.ts
-// Purpose: How a host's last probe reads in the UI.
-// Layer: Web remote-access feature logic.
-// Exports: attempt-based reachability labels and display tokens.
-
 import type { TransportKind } from "@synara/shared/transportRace";
 
 /**

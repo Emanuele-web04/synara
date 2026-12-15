@@ -1,14 +1,11 @@
-// FILE: usePdfPageRender.ts
-// Purpose: Drive the imperative paint pipeline for a single PDF page — HiDPI
-//          canvas render, selectable text layer, and clickable links — keyed on
-//          the active flag and scale. Each pass cancels the previous one so
-//          rapid zooming never races two paints onto the same canvas. While a
-//          page is inactive (far from the viewport) its canvas backing store and
-//          text-layer DOM are released so scrolled-through documents don't
-//          accumulate per-page memory. Lets PdfPageView stay declarative
-//          (refs + JSX only).
-// Layer: Web PDF rendering hook
-// Exports: usePdfPageRender, PdfPageRenderState
+// Drive the imperative paint pipeline for a single PDF page — HiDPI
+// canvas render, selectable text layer, and clickable links — keyed on
+// the active flag and scale. Each pass cancels the previous one so
+// rapid zooming never races two paints onto the same canvas. While a
+// page is inactive (far from the viewport) its canvas backing store and
+// text-layer DOM are released so scrolled-through documents don't
+// accumulate per-page memory. Lets PdfPageView stay declarative
+// (refs + JSX only).
 
 import { type RefObject, useEffect, useRef, useState } from "react";
 
@@ -192,7 +189,6 @@ export function usePdfPageRender(input: {
           patchRender({ links: pageLinks });
         }
       } catch (caught) {
-        // A cancelled render rejects; that is expected on scale change / unmount.
         if (cancelled || isRenderCancellation(caught)) {
           return;
         }

@@ -1,12 +1,9 @@
-// FILE: PullRequestList.tsx
-// Purpose: The GitHub inbox list body — Pinned, then All (or the involvement sections), built
-//          from the sidebar's own list sections: each shows its first page of rows with "Show
-//          more" / "Show less". Pinned and All stay open; involvement sections fold behind their
-//          label. All shows its label only under Pinned, so an unpinned list reads like GitHub's. Rows use repository + number identity because the
-//          list has one row per remote item; selection still retains project context for the
-//          detail.
-// Layer: Pull request presentation
-// Exports: PullRequestList
+// The GitHub inbox list body — Pinned, then All (or the involvement sections), built
+// from the sidebar's own list sections: each shows its first page of rows with "Show
+// more" / "Show less". Pinned and All stay open; involvement sections fold behind their
+// label. All shows its label only under Pinned, so an unpinned list reads like GitHub's. Rows use repository + number identity because the
+// list has one row per remote item; selection still retains project context for the
+// detail.
 
 import type { GitHubInboxItem, GitHubInboxSort, ProjectId } from "@synara/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -24,7 +21,6 @@ import {
 } from "./pullRequestList.logic";
 import { PullRequestRow } from "./PullRequestRow";
 
-/** Rows a section shows first, and how many each "Show more" adds. */
 const SECTION_PAGE_SIZE = 10;
 
 // The list bleeds past the column padding by the rows' own inner padding, so a row's hover

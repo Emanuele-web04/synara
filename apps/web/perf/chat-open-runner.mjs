@@ -36,8 +36,6 @@ const summarize = (runs) =>
 
 const browser = await chromium.launch({ headless: true });
 
-// A fresh context per thread keeps tabs, leases and caches from earlier threads out of
-// the measurement.
 async function newInstrumentedContext() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(() => {

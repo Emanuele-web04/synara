@@ -1,9 +1,3 @@
-// FILE: GroupSettingsDialog.tsx
-// Purpose: Two-pane group settings dialog (General / Memory / Environment / Plugins)
-//          used both for group onboarding and for editing a configured group.
-// Layer: Group settings dialog
-// Exports: GroupSettingsDialog
-
 import type { ModelSelection, ProjectAgentOverview, ProjectId } from "@synara/contracts";
 import { useEffect, useRef, useState, type ComponentType } from "react";
 
@@ -509,8 +503,6 @@ export function GroupSettingsDialog(props: {
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    // Keeping the group also ends onboarding — closing only
-                    // this confirm leaves the setup dialog open to re-prompt.
                     props.onOpenChange(false);
                   }}
                 />

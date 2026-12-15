@@ -1,10 +1,3 @@
-// FILE: CanvasToolbar.tsx
-// Purpose: The floating toolbar over the canvas (V/H, F/R/T and image insert, C, undo and redo,
-//          and the zoom menu where nothing else shows it), bottom-centre on the app's popover
-//          surface, and the zoom menu the app's top bar and pane headers show.
-// Layer: Canvas editor UI
-// Exports: CanvasFloatingToolbar, CanvasZoomMenu
-
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { DISCLOSURE_FADE_MOTION_CLASS } from "~/lib/disclosureMotion";
@@ -58,7 +51,6 @@ const tool = (
   label: string,
 ): ToolEntry => ({ tool: value, key, icon, label });
 
-// The toolbar's groups: navigate, create (insert image sits with the shapes), comment, history.
 const NAVIGATE_TOOLS = [
   tool("move", "v", CursorIcon, "workspace:canvasToolMove"),
   tool("hand", "h", HandIcon, "workspace:canvasToolHand"),
@@ -106,7 +98,6 @@ function ToolTooltip({
   );
 }
 
-/** A one-shot toolbar action (insert image, undo, redo), in the same chrome as the tools. */
 function ActionButton({
   label,
   shortcut,
@@ -157,7 +148,6 @@ export function CanvasFloatingToolbar({
   viewportElement,
   trailing,
 }: {
-  /** The canvas this toolbar drives: inserted images land in its centre, picks focus it. */
   viewportElement: () => HTMLElement | null;
   trailing?: ReactNode;
 }) {
@@ -343,7 +333,6 @@ export function CanvasZoomMenu({
   const zoomLabel = t("workspace:canvasZoomLevel");
   return (
     <Menu open={open} onOpenChange={setOpen}>
-      {/* The app's tooltip names the percentage: below a header, above the canvas's own bar. */}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -384,7 +373,6 @@ export function CanvasZoomMenu({
         <MenuSeparator />
         {fitCommands.map(zoomMenuItem)}
         <MenuSeparator />
-        {/* The ⇧C state: comment pins on the canvas. */}
         <MenuCheckboxItem checked={!commentsHidden} onCheckedChange={() => toggleComments()}>
           {t("workspace:canvasZoomShowComments")}
           <MenuShortcut>{canvasShortcutLabelFor({ id: "toggle-comments" })}</MenuShortcut>

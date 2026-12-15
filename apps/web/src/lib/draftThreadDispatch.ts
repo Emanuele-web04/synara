@@ -1,11 +1,3 @@
-// FILE: draftThreadDispatch.ts
-// Purpose: Sends a local draft thread's composer prompt as the first queued turn —
-//          promotes the draft to a durable thread when needed. Shared by the Tasks view
-//          (delegating a to-do) and Kanban (dropping a Draft card on In Progress).
-// Layer: Web orchestration helper
-// Exports: dispatchDraftThread, DraftThreadDispatchHooks, DraftThreadDispatchResult,
-//          DraftThreadOpenReason
-
 import type {
   AssistantDeliveryMode,
   ModelSelection,
@@ -78,7 +70,6 @@ import { newCommandId, newMessageId, randomUUID } from "./utils";
 export type DraftThreadOpenReason = "empty" | "worktree-pending";
 
 export type DraftThreadDispatchResult =
-  /** The drafted prompt is on its way; runtime events report the thread's progress. */
   | { kind: "dispatched"; warning?: string | undefined; deferred?: true | undefined }
   /** This surface cannot dispatch the draft faithfully — open the chat instead. */
   | { kind: "open-thread"; reason: DraftThreadOpenReason }
@@ -89,7 +80,6 @@ export type DraftThreadDispatchResult =
    */
   | { kind: "error"; message: string; outcomeUnknown?: boolean };
 
-/** Surface-specific side effects around a dispatch, such as Kanban's optimistic card move. */
 export interface DraftThreadDispatchHooks {
   /** Runs right before the first round-trip; `startedAtMs` also stamps the commands. */
   onDispatchStart?: (start: {
@@ -414,8 +404,6 @@ async function dispatchDraftThreadOnce(
   let attemptedTurnStart = false;
   try {
     if (thread === null) {
-      // Local-only draft thread: create the durable thread first, reusing the same
-      // workspace resolution the terminal-first promotion path uses.
       const creationState = resolveTerminalThreadCreationState({
         activeDraftThread: null,
         activeThread: null,

@@ -1,6 +1,4 @@
 import { executionSessionStorage } from "./lib/hosts/executionStorage";
-// FILE: spacesUiStore.ts
-// Purpose: Keeps per-window Space selection and last working-context restoration.
 
 import type { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
 import { create } from "zustand";

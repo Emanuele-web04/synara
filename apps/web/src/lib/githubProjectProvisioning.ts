@@ -8,7 +8,6 @@ import { getDefaultModel } from "@synara/shared/model";
 import { newCommandId, newProjectId } from "./utils";
 import { waitForRecoverableProjectInReadModel } from "./projectCreateRecovery";
 
-/** Local and connected computers register the same server-owned operation. */
 export function buildGitHubProjectProvisionRequest(
   source: Pick<
     GitHubProjectProvisionInput,

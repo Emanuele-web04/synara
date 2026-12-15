@@ -1,9 +1,6 @@
-// FILE: PullRequestAvatar.tsx
-// Purpose: Small circular author avatar shared by the pull request list rows, detail header,
-//          reviewers row, and comment cards — an image when GitHub gives us one, otherwise an
-//          initials fallback so every actor still reads as a person rather than a blank slot.
-// Layer: Pull request presentation
-// Exports: PullRequestAvatar
+// Small circular author avatar shared by the pull request list rows, detail header,
+// reviewers row, and comment cards — an image when GitHub gives us one, otherwise an
+// initials fallback so every actor still reads as a person rather than a blank slot.
 
 import { useState } from "react";
 

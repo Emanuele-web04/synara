@@ -89,7 +89,6 @@ export function shortcutFromKeyboardEvent(
   return { key, ...shortcutModifiersFromKeyboardEvent(event, platform) };
 }
 
-/** The modifiers held during a key event, with the platform's primary one as `mod`. */
 export function shortcutModifiersFromKeyboardEvent(
   event: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "altKey">,
   platform = getNavigatorPlatform(),
@@ -104,7 +103,6 @@ export function shortcutModifiersFromKeyboardEvent(
   };
 }
 
-// Resolved shortcuts spell these two keys out; the config syntax abbreviates them.
 function shortcutKeyFromToken(key: string): string | null {
   const token = normalizeShortcutKeyToken(key);
   if (token === "space") return " ";

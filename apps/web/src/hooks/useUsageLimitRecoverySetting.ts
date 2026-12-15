@@ -1,7 +1,3 @@
-// FILE: useUsageLimitRecoverySetting.ts
-// Purpose: Read and toggle this computer's "resume after usage limits" policy.
-// Layer: Server settings hook shared by Settings → Usage and the composer usage-limit popover.
-
 import { WS_USAGE_LIMIT_RECOVERY_CAPABILITY } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";

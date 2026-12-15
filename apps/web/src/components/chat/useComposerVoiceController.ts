@@ -1,8 +1,3 @@
-// FILE: useComposerVoiceController.ts
-// Purpose: Own the composer voice-note state machine for recording, cancellation, and transcription.
-// Layer: Chat composer hook
-// Depends on: useVoiceRecorder, ChatView voice helper logic, and the native API voice endpoint.
-
 import {
   type ProviderInstanceId,
   type ProviderKind,

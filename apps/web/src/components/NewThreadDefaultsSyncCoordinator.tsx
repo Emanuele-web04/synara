@@ -1,7 +1,3 @@
-// FILE: NewThreadDefaultsSyncCoordinator.tsx
-// Purpose: Runs the shared new-chat defaults sync for the app session.
-// Layer: Web app shell
-
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 

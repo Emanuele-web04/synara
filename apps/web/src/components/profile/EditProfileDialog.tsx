@@ -1,14 +1,3 @@
-// FILE: EditProfileDialog.tsx
-// Purpose: "Edit profile" modal — edits the display name, @handle, avatar, accent color,
-// and (signed in) the optional social accounts shown on the public profile. Drafts are held locally and only committed on Save, with one exception: a photo
-// upload while signed in writes through the account immediately (the bytes have to land
-// somewhere), and only the source *selection* stays a draft.
-// Layer: web profile feature. Signed out, changes persist to localStorage via the parent
-// hooks and the photo is compressed on-device and stored locally. Signed in, the avatar is
-// account state: three choices — the identity provider's picture, an uploaded photo, or
-// the initials placeholder — where sso/placeholder commit through updateProfile on Save
-// and uploads go through account.uploadAvatar.
-
 import { type ReactNode, useRef, useState } from "react";
 import type { AccountProfileAvatarSource, AccountProfileSocialLinks } from "@synara/contracts";
 import { Dialog, DialogClose, DialogPopup, DialogTitle } from "~/components/ui/dialog";
@@ -84,7 +73,6 @@ interface EditProfileDialogProps {
    * whenever `accountProfile` is set; unused signed out.
    */
   readonly onUploadPhoto?: ((dataUrl: string) => Promise<void>) | undefined;
-  /** Removes the uploaded photo from the account (the source reverts to "sso"). */
   readonly onRemoveUploadedPhoto?: (() => Promise<void>) | undefined;
   /** Commits the draft. May reject (account write failure) — the dialog stays open and shows the error. */
   readonly onSave: (next: {
@@ -167,7 +155,6 @@ function EditProfileDialogContent({
   const [draftSource, setDraftSource] = useState<AccountProfileAvatarSource>(
     accountProfile?.avatarSource ?? "sso",
   );
-  // Raw field text per platform; normalized (pasted URLs → usernames) on Save.
   const [draftLinks, setDraftLinks] = useState<Record<SocialLinkPlatform, string>>(() =>
     seedSocialLinkDrafts(accountProfile?.socialLinks),
   );
@@ -307,7 +294,6 @@ function EditProfileDialogContent({
       <DialogTitle className="px-4 pt-4 text-lg">{t("common:editProfile")}</DialogTitle>
 
       <div className="flex flex-col gap-4 px-4 pt-3">
-        {/* Avatar */}
         <div className="flex flex-col items-center gap-3">
           <div className="relative">
             <ProfileAvatar
@@ -397,7 +383,6 @@ function EditProfileDialogContent({
           )}
         </div>
 
-        {/* Fields */}
         <div className="divide-y divide-[color:var(--color-border)] overflow-hidden rounded-xl border border-[color:var(--color-border)]">
           <Field label={t("common:edit_displayName")}>
             <InputGroup className={fieldControlClassName}>
@@ -610,7 +595,6 @@ function AccountAvatarEditor({
   );
 }
 
-/** The signed-out avatar editor: the local photo + accent swatches, unchanged. */
 function LocalAvatarEditor({
   draftImage,
   processing,

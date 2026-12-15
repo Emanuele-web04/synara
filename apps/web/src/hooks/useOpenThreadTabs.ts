@@ -1,11 +1,3 @@
-// FILE: useOpenThreadTabs.ts
-// Purpose: Connect the open-thread tab store to the app: derive display tabs from live
-//          saved thread state, record the thread on screen as open, and switch threads
-//          from a tab the same way the sidebar and Ctrl+Tab switcher do.
-// Layer: UI hooks
-// Exports: useOpenThreadTabs, useRecordOpenThreadTab, useActivateThreadTab,
-//          useReadRouteThreadId
-
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";

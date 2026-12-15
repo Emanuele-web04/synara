@@ -1,9 +1,3 @@
-// FILE: KanbanProjectBoardView.tsx
-// Purpose: Full 4-column board for one project — drag a Draft card onto In Progress to
-//          dispatch its prompt, or reorder drafts; other moves are derived-only.
-// Layer: UI component (owns the board DndContext)
-// Exports: KanbanProjectBoardView
-
 import {
   DndContext,
   DragOverlay,
@@ -61,7 +55,6 @@ function resolveDropColumn(board: KanbanProjectBoard, overId: string): KanbanCol
     }
     return columnDrop.projectId === board.projectId ? columnDrop.column : null;
   }
-  // Sortable draft cards are the only non-column droppables on this board.
   return board.draft.some((card) => card.cardId === overId) ? "draft" : null;
 }
 
@@ -88,7 +81,6 @@ export function KanbanProjectBoardView({
   onNewTask: () => void;
   prByThreadId: KanbanCardPrLookup;
   nowMs?: number;
-  /** v2 four-column layout vs classic 3-column escape hatch. */
   viewMode: "classic" | "v2";
 }) {
   const { t } = useTranslation();
@@ -292,7 +284,6 @@ export function KanbanProjectBoardView({
         if (board.draft.some((draftCard) => draftCard.cardId === overId)) {
           persistVisibleMove(visibleCardIds, activeId, overId);
         } else {
-          // Dropped on the column body itself: move to the end.
           persistVisibleMove(visibleCardIds, activeId, visibleCardIds.at(-1) ?? activeId);
         }
       }

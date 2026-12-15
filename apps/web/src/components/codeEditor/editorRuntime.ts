@@ -1,11 +1,3 @@
-// FILE: editorRuntime.ts
-// Purpose: Load the standalone editor engine once with the editing features
-//          Synara exposes, the JSON/CSS/HTML language workers, and build its
-//          appearance from Synara's theme tokens and the shared Shiki theme.
-// Layer: Web editor runtime
-// Exports: monaco, editorAppearance, EDITOR_LINE_HEIGHT_PX
-// Depends on: editorHighlighting (tokenization), editorProviders (language service bridge).
-
 import * as monaco from "monaco-editor/editor/editor.api";
 // Code OSS editing features. Chrome that duplicates Synara's own surfaces stays
 // out: the command palette and quick-open pickers, the context menu, the inline
@@ -28,8 +20,6 @@ import "monaco-editor/features/folding/register";
 import "monaco-editor/features/format/register";
 import "monaco-editor/features/gotoError/register";
 import "monaco-editor/features/gotoSymbol/register";
-// Go to / peek definition, type definition and references: the feature module
-// above only registers ctrl-click links.
 import "monaco-editor/editor/contrib/gotoSymbol/browser/goToCommands";
 import "monaco-editor/features/hover/register";
 import "monaco-editor/features/inPlaceReplace/register";
@@ -49,8 +39,6 @@ import "monaco-editor/features/smartSelect/register";
 import "monaco-editor/features/snippet/register";
 import "monaco-editor/features/stickyScroll/register";
 import "monaco-editor/features/suggest/register";
-// The completion controller itself only ships with the inline-completions
-// feature, which stays out; register it directly.
 import "monaco-editor/editor/contrib/suggest/browser/suggestController";
 import "monaco-editor/features/toggleTabFocusMode/register";
 import "monaco-editor/features/tokenization/register";
@@ -105,7 +93,6 @@ for (const defaults of [cssDefaults, scssDefaults, lessDefaults])
 const providers = registerEditorProviders();
 if (import.meta.hot) import.meta.hot.dispose(() => providers.dispose());
 
-/** Row height shared with the Pierre previews (`--diffs-line-height`). */
 export const EDITOR_LINE_HEIGHT_PX = 20;
 
 function hex(channel: number) {
@@ -184,7 +171,6 @@ export function editorAppearance(
   const destructive = color("--destructive", "#dc2626");
   const warning = color("--warning", "#d97706");
   const info = color("--info", accent);
-  // Bracket pair colours come from the same GitHub theme Shiki colours the code with.
   const shiki = (name: string, fallback: string) =>
     editorThemeColor(highlighter, theme, name) ?? fallback;
   const name = `synara-${theme}`;

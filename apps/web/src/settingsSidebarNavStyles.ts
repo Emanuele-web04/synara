@@ -1,7 +1,4 @@
-// FILE: settingsSidebarNavStyles.ts
-// Purpose: Settings sidebar navigation layout tokens (section labels, groups).
-// Layer: UI styling helper
-// Exports: settings-specific section tokens; row tokens re-exported from sidebarRowStyles
+// Settings sidebar navigation layout tokens (section labels, groups).
 
 import {
   SIDEBAR_HEADER_LABEL_CLASS_NAME,
@@ -16,7 +13,6 @@ import { SETTINGS_SECTION_LABEL_CLASS_NAME } from "./settingsPanelStyles";
 /** Wrapper for each settings group — break before the next header matches the project list rhythm. */
 export const SETTINGS_SIDEBAR_SECTION_CLASS_NAME = "flex flex-col not-first:mt-3";
 
-/** Section labels ("App", "Synara") — shared with the settings content panel. */
 export const SETTINGS_SIDEBAR_SECTION_LABEL_CLASS_NAME = SETTINGS_SECTION_LABEL_CLASS_NAME;
 
 /** Nav row — same chrome as project/chat sidebar header rows. */

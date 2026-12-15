@@ -1,15 +1,12 @@
-// FILE: useMateThread.ts
-// Purpose: What a mate's thread on the Mates page reads from Synara: the thread (its detail
-//          subscribed while it shows), its rows (mateThread.logic.ts over Synara's timeline
-//          entries, the mate's Hub tasks and the approvals it answered), whether the mate is
-//          answering and what it is doing (one step in plain words), the turn still at work (its
-//          replies stay open), the turns a stop ended, and when each activity happened (by its
-//          entry id: a SynMate card's time).
-//          An automation check-in runs quietly (its SILENT reply never shows) until it does
-//          something: then its typing row and step show like any turn's.
-//          Sending, stopping and the queue are Synara's composer's (ChatView).
-// Layer: SynMate thread hooks
-// Exports: MateThread, useMateThread, useMateAnswering
+// What a mate's thread on the Mates page reads from Synara: the thread (its detail
+// subscribed while it shows), its rows (mateThread.logic.ts over Synara's timeline
+// entries, the mate's Hub tasks and the approvals it answered), whether the mate is
+// answering and what it is doing (one step in plain words), the turn still at work (its
+// replies stay open), the turns a stop ended, and when each activity happened (by its
+// entry id: a SynMate card's time).
+// An automation check-in runs quietly (its SILENT reply never shows) until it does
+// something: then its typing row and step show like any turn's.
+// Sending, stopping and the queue are Synara's composer's (ChatView).
 
 import type { Mate, HubWorkItem, ThreadId, TurnId } from "@synara/contracts";
 import { useEffect, useMemo, useState } from "react";
@@ -36,11 +33,9 @@ const EMPTY_TURN_IDS: ReadonlySet<TurnId> = new Set();
 const EMPTY_WORK: WorkLogEntry[] = [];
 const EMPTY_MESSAGES: readonly ChatMessage[] = [];
 
-/** A session that runs a turn, or is starting one. */
 const isRunningPhase = (phase: ReturnType<typeof derivePhase>) =>
   phase === "running" || phase === "connecting";
 
-/** The mate's chat runs a turn (the face works, the typing row shows). */
 export function useMateAnswering(threadId: ThreadId): boolean {
   return useStore((state) =>
     isRunningPhase(derivePhase(state.threadSessionById?.[threadId] ?? null)),
@@ -49,7 +44,6 @@ export function useMateAnswering(threadId: ThreadId): boolean {
 
 export function useMateThread(mate: Mate, hasPendingTurn = false) {
   const threadId: ThreadId = mate.threadId;
-  // Messages and activities stream only for subscribed threads.
   useEffect(() => retainThreadDetailSubscription(threadId), [threadId]);
   const thread = useStore(useMemo(() => createThreadSelector(threadId), [threadId]));
   const allTasks = useMatesStore((store) => store.data.tasks);

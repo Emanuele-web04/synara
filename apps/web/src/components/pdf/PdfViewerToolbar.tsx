@@ -1,10 +1,3 @@
-// FILE: PdfViewerToolbar.tsx
-// Purpose: Top chrome bar for the in-app PDF viewer. Mirrors the reference UI:
-//          file name + "PDF" label on the left, centered page navigation, and
-//          zoom controls + the shared "Open in editor" split button on the right.
-// Layer: Web PDF viewer chrome
-// Exports: PdfViewerToolbar
-
 import { useState } from "react";
 
 import {
@@ -198,8 +191,6 @@ function PdfPageIndicator({
     if (Number.isFinite(parsed)) {
       const clamped = Math.min(Math.max(parsed, 1), Math.max(numPages, 1));
       onJumpToPage(clamped);
-      // Canonicalize in place for jumps that clamp to the current page: the
-      // keyed remount only resets the draft when the page actually changes.
       setDraft(String(clamped));
     } else {
       setDraft(String(currentPage));

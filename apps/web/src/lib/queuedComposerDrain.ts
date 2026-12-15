@@ -1,11 +1,3 @@
-// FILE: queuedComposerDrain.ts
-// Purpose: Auto-dispatch composer queued turns for every thread, including ones
-//          whose ChatView is unmounted, using the same gates as the open chat.
-// Layer: Web subscription utility
-// Exports: drain gates, bounded retry state, exclusive per-thread send lock,
-//          locked-dispatch helper, steer-gate sharing, stop hold, ChatView
-//          claim/release, watcher start
-
 import type { AssistantDeliveryMode, MessageId, ThreadId } from "@synara/contracts";
 
 import {
@@ -189,7 +181,6 @@ export function holdQueuedComposerTurnsForStop(threadId: ThreadId): () => void {
   };
 }
 
-/** Releases the stop acknowledged by a successful manual send, preserving newer queue controls. */
 export function prepareQueuedComposerResumeAfterSend(threadId: ThreadId): () => void {
   const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
   const stoppedTurnId = draft?.queueStoppedTurnId ?? null;
@@ -564,7 +555,6 @@ function advanceAwaitingTurnStarts(): number | null {
       awaitingTurnStartsByThreadId.delete(threadId);
       continue;
     }
-    // Setup is driven by lifecycle events and can legitimately outlast the deadline.
     if (localDispatch.worktreeSetup) {
       continue;
     }
@@ -583,7 +573,6 @@ function advanceAwaitingTurnStarts(): number | null {
 function advanceSteerGates(): number | null {
   let earliestExpiryMs: number | null = null;
   const now = nowMs();
-  // The loop only deletes or overwrites the visited entry, which Map iteration allows.
   for (const [threadId, gate] of steerGatesByThreadId) {
     const thread = getThreadFromState(useStore.getState(), threadId);
     const transition = resolveQueuedSteerGateTransition({
@@ -681,7 +670,6 @@ function runQueuedComposerDrainPass(): void {
     }
     const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
     const nextQueuedTurn = draft?.queuedTurns[0];
-    // A restored turn waits for its images; their arrival changes the queue and requests a pass.
     if (!nextQueuedTurn || queuedComposerTurnHasPendingImages(nextQueuedTurn)) {
       continue;
     }

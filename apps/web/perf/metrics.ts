@@ -1,8 +1,3 @@
-// FILE: perf/metrics.ts
-// Purpose: Shared measurement helpers for the transcript performance harnesses.
-// Exports: FrameReport, DurationStats, percentile, frameReport, durationStats, nextFrame,
-//          createFrameCollector, sleep, installCostToggleStyles
-
 export type FrameReport = {
   count: number;
   droppedFrames: number;
