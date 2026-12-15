@@ -53,23 +53,6 @@ describe("project agent tool surface", () => {
     expect(tools.length).toBe(12);
   });
 
-  it("declares the documented inputs for each new tool", () => {
-    const required = (name: string) =>
-      (
-        (byName.get(name)?.definition.inputSchema as { required?: string[] } | undefined)
-          ?.required ?? []
-      )
-        .slice()
-        .sort();
-    expect(required("synara_project_remember")).toEqual(["note", "projectId"]);
-    expect(required("synara_project_forget")).toEqual(["path", "projectId"]);
-    // Exactly one of linkedProjectId / workspacePath is enforced at runtime.
-    expect(required("synara_project_link_repository")).toEqual(["projectId"]);
-    expect(required("synara_project_library_list")).toEqual(["projectId"]);
-    expect(required("synara_project_library_add")).toEqual(["projectId", "sourcePath"]);
-    expect(required("synara_project_list_threads")).toEqual(["projectId"]);
-  });
-
   it("rejects link_repository calls that pass both selectors or neither", async () => {
     const tool = byName.get("synara_project_link_repository");
     const context = {

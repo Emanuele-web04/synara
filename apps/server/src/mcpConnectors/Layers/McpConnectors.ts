@@ -62,7 +62,7 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
       clientVersion: version,
       logWarning: (message, fields) => log.warn(message, fields),
     });
-    // Restore only this app's connector document; Stable and Beta have separate homes.
+    // Restore only this app's connector document; each flavor has its own home.
     if (enabled) {
       yield* Effect.promise(() => runtime.init());
       yield* Effect.addFinalizer(() => Effect.promise(() => runtime.dispose()));
@@ -106,20 +106,27 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
               catch: toConnectorError("Could not propose connector removal."),
             })
           : unavailable,
-      resolveProposal: (input) =>
+      resolveProposal: (input, options) =>
         enabled
           ? Effect.tryPromise({
-              try: () => runtime.resolveProposal(input),
+              try: () => runtime.resolveProposal(input, options),
               catch: toConnectorError(
                 "Could not apply the connector proposal. Check Settings → Connectors.",
               ),
             })
           : unavailable,
       list: () => (enabled ? Effect.sync(() => runtime.list()) : unavailable),
-      connect: (input) =>
+      connect: (input, options) =>
         enabled
           ? Effect.tryPromise({
-              try: () => runtime.connect(input),
+              try: () => runtime.connect(input, options),
+              catch: toConnectorError("Synara could not connect this server."),
+            })
+          : unavailable,
+      reconnect: (connectorId, options) =>
+        enabled
+          ? Effect.tryPromise({
+              try: () => runtime.reconnect(connectorId, options),
               catch: toConnectorError("Synara could not connect this server."),
             })
           : unavailable,

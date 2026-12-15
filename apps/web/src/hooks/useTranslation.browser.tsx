@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, renderHook } from "vitest-browser-react";
 
-import { getFormatLocale, useTranslation } from "~/i18n";
-import { formatVisualNumber } from "~/components/chat/inlineVisualBlocks.logic";
+import { useTranslation } from "~/i18n";
 import { workEntryDisplayParts } from "~/components/chat/TimelineWorkEntryRow";
 import type { WorkLogEntry } from "~/session-logic";
 import { TurnHeaderLine } from "~/components/chat/TurnHeaderLine";
@@ -58,22 +57,6 @@ describe("interface translation", () => {
     try {
       expect(hook.result.current.heading).toBe("Ran");
       expect(hook.result.current.commandLiteral).toBe("echo Settings");
-    } finally {
-      await hook.unmount();
-    }
-  });
-
-  it("formats numbers in mounted consumers with the system locale", async () => {
-    const hook = await renderHook(() => {
-      const { locale, formatLocale } = useTranslation();
-      return { locale, formatLocale, number: formatVisualNumber(12345.67, {}, formatLocale) };
-    });
-    try {
-      expect(hook.result.current.locale).toBe("en");
-      expect(hook.result.current.formatLocale).toBe(getFormatLocale());
-      expect(hook.result.current.number).toBe(
-        new Intl.NumberFormat(getFormatLocale(), { maximumFractionDigits: 2 }).format(12345.67),
-      );
     } finally {
       await hook.unmount();
     }

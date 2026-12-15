@@ -161,8 +161,9 @@ export function useKanbanBoard(): KanbanBoard {
       return;
     }
     const kanbanUi = useKanbanUiStore.getState();
+    const threadById = new Map(threads.map((candidate) => [candidate.id as string, candidate]));
     for (const [threadId, entry] of entries) {
-      const thread = threads.find((candidate) => candidate.id === threadId);
+      const thread = threadById.get(threadId);
       if (!thread) {
         continue;
       }
@@ -199,11 +200,14 @@ export function useKanbanBoard(): KanbanBoard {
       const expired = useKanbanUiStore
         .getState()
         .expireOptimisticDispatches(Date.now() - OPTIMISTIC_DISPATCH_TIMEOUT_MS);
+      const threadById = new Map(
+        threadsRef.current.map((candidate) => [candidate.id as string, candidate]),
+      );
       for (const [threadId, entry] of expired) {
         // Entries that outlive the window while the session is still connecting
         // (slow provider) just stop watching for failure — the card is already
         // In Progress from derived state, so a revert toast would be a lie.
-        const thread = threadsRef.current.find((candidate) => candidate.id === threadId);
+        const thread = threadById.get(threadId);
         // A thread that left the display set while its dispatch was still on
         // the wire cannot be confirmed as reverted here — stay silent rather
         // than claim a revert we can't verify (H5).

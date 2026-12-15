@@ -95,6 +95,28 @@ it.each([true, false])(
   },
 );
 
+const startCommitFromMenu = async (push: boolean) => {
+  await page.getByRole("button", { name: "Git action options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await page.getByRole("textbox", { name: "Commit message" }).fill("User supplied message");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: push ? "Commit & push" : /^Commit (?:Ctrl ↵|⌘↵)$/, exact: true })
+    .click();
+};
+
+const expectFailureToast = async (descriptionText: string, title: string) => {
+  await vi.waitFor(() => {
+    const description = Array.from(
+      document.querySelectorAll('[data-slot="toast-description"]'),
+    ).find((element) => element.textContent === descriptionText);
+    expect(description).toBeTruthy();
+    expect(
+      description?.parentElement?.querySelector('[data-slot="toast-title"]')?.textContent,
+    ).toBe(title);
+  });
+};
+
 it("owns failure details per action when the retained control changes workspace", async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const listeners = new Set<(event: GitActionProgressEvent) => void>();
@@ -156,40 +178,20 @@ it("owns failure details per action when the retained control changes workspace"
       });
     }
   };
-  const start = async (push: boolean) => {
-    await page.getByRole("button", { name: "Git action options", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
-    await page.getByRole("textbox", { name: "Commit message" }).fill("User supplied message");
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: push ? "Commit & push" : /^Commit (?:Ctrl ↵|⌘↵)$/, exact: true })
-      .click();
-  };
-  const expectFailure = async (descriptionText: string, title: string) => {
-    await vi.waitFor(() => {
-      const description = Array.from(
-        document.querySelectorAll('[data-slot="toast-description"]'),
-      ).find((element) => element.textContent === descriptionText);
-      expect(description).toBeTruthy();
-      expect(
-        description?.parentElement?.querySelector('[data-slot="toast-title"]')?.textContent,
-      ).toBe(title);
-    });
-  };
   try {
     showWorkspace("/repo/a", "git-workspace-a");
-    await start(false);
+    await startCommitFromMenu(false);
     await vi.waitFor(() => expect(pending).toHaveLength(1));
     expect(pending[0]!.input.cwd).toBe("/repo/a");
     emit(0, "commit");
     showWorkspace("/repo/b", "git-workspace-b");
-    await start(true);
+    await startCommitFromMenu(true);
     await vi.waitFor(() => expect(pending).toHaveLength(2));
     expect(pending[1]!.input.cwd).toBe("/repo/b");
     emit(1, "push");
     pending[0]!.reject(new Error("First workspace commit failed"));
     showWorkspace("/repo/a", "git-workspace-a");
-    await expectFailure("First workspace commit failed", "Commit failed");
+    await expectFailureToast("First workspace commit failed", "Commit failed");
     showWorkspace("/repo/b", "git-workspace-b");
     const secondInput = pending[1]!.input;
     for (const listener of listeners) {
@@ -203,7 +205,7 @@ it("owns failure details per action when the retained control changes workspace"
       });
     }
     pending[1]!.reject(new Error("Git action stream failed"));
-    await expectFailure("Second workspace push failed", "Push failed");
+    await expectFailureToast("Second workspace push failed", "Push failed");
     await vi.waitFor(() =>
       expect(reportIssue).toHaveBeenLastCalledWith(
         expect.objectContaining({ code: "git.push.failed" }),

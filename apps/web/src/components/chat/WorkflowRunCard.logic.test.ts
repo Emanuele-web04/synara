@@ -8,11 +8,7 @@
 import { EventId, type OrchestrationThreadActivity } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
-import {
-  buildWorkflowResumePrompt,
-  deriveWorkflowRunState,
-  workflowElapsedMs,
-} from "./WorkflowRunCard.logic";
+import { deriveWorkflowRunState, workflowElapsedMs } from "./WorkflowRunCard.logic";
 
 function activity(overrides: {
   id: string;
@@ -639,14 +635,6 @@ describe("deriveWorkflowRunState", () => {
       ],
     });
     expect(state?.workflowTaskId).toBe("wf-2");
-  });
-});
-
-describe("buildWorkflowResumePrompt", () => {
-  it("keeps the exact resume phrasing", () => {
-    expect(buildWorkflowResumePrompt("/sessions/abc/workflow-spec.ts", "wf_abc123")).toBe(
-      'Resume the workflow by invoking the Workflow tool with {"scriptPath": "/sessions/abc/workflow-spec.ts", "resumeFromRunId": "wf_abc123"}. Do not modify the script.',
-    );
   });
 });
 

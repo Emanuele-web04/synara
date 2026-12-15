@@ -37,6 +37,10 @@ import { ProviderAdapterValidationError } from "../Errors.ts";
 import { CodexAdapter } from "../Services/CodexAdapter.ts";
 import { ProviderSessionDirectory } from "../Services/ProviderSessionDirectory.ts";
 import { makeCodexAdapterLive } from "./CodexAdapter.ts";
+import {
+  assertAdapterCleanupConformance,
+  assertTerminalOutcomeConformance,
+} from "../testSupport/adapterLifecycleConformance.ts";
 import { makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 
 const asThreadId = (value: string): ThreadId => ThreadId.makeUnsafe(value);
@@ -224,6 +228,40 @@ const providerSessionDirectoryTestLayer = Layer.succeed(ProviderSessionDirectory
 });
 
 const validationManager = new FakeCodexManager();
+it("satisfies shared adapter cleanup conformance", async () => {
+  const manager = new FakeCodexManager();
+  manager.startSession = async (input) => {
+    const session = await manager.startSessionImpl(input);
+    manager.sessionSnapshots.push(session);
+    return session;
+  };
+  manager.hasSession = (id) => manager.sessionSnapshots.some((session) => session.threadId === id);
+  manager.stopSession = async (id) => {
+    manager.sessionSnapshots = manager.sessionSnapshots.filter(
+      (session) => session.threadId !== id,
+    );
+  };
+  manager.stopAll = async () => {
+    manager.sessionSnapshots = [];
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const adapter = yield* CodexAdapter;
+      yield* assertAdapterCleanupConformance(adapter, {
+        provider: "codex",
+        runtimeMode: "full-access",
+      });
+    }).pipe(
+      Effect.provide(
+        makeCodexAdapterLive({ manager }).pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), process.cwd())),
+          Layer.provideMerge(providerSessionDirectoryTestLayer),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+});
 const validationLayer = it.layer(
   makeCodexAdapterLive({ manager: validationManager }).pipe(
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), process.cwd())),
@@ -269,23 +307,6 @@ validationLayer("CodexAdapterLive validation", (it) => {
           `resume ${JSON.stringify(requested)} as ${JSON.stringify(returned)}`,
         );
       }
-    }),
-  );
-
-  it.effect("passes the Hub coordinator tool grant to the Codex manager", () =>
-    Effect.gen(function* () {
-      validationManager.startSessionImpl.mockClear();
-      const adapter = yield* CodexAdapter;
-      yield* adapter.startSession({
-        provider: "codex",
-        threadId: asThreadId("thread-coordinator"),
-        runtimeMode: "approval-required",
-        autoApproveSynaraTools: true,
-      });
-      assert.strictEqual(
-        validationManager.startSessionImpl.mock.calls[0]?.[0].autoApproveSynaraTools,
-        true,
-      );
     }),
   );
 
@@ -400,28 +421,6 @@ validationLayer("CodexAdapterLive validation", (it) => {
         validationManager.startSessionImpl.mock.calls[0]?.[0]?.agentGatewayCapabilityInput,
         { enableComputerControl: true },
       );
-    }),
-  );
-  it.effect("forwards an external fork cursor when starting a session", () =>
-    Effect.gen(function* () {
-      validationManager.startSessionImpl.mockClear();
-      const adapter = yield* CodexAdapter;
-      const forkSourceResumeCursor = { threadId: "external-codex-thread" };
-
-      yield* adapter.startSession({
-        provider: "codex",
-        threadId: asThreadId("thread-import"),
-        forkSourceResumeCursor,
-        runtimeMode: "full-access",
-      });
-
-      assert.deepStrictEqual(validationManager.startSessionImpl.mock.calls[0]?.[0], {
-        provider: "codex",
-        threadId: asThreadId("thread-import"),
-        forkSourceResumeCursor,
-        runtimeMode: "full-access",
-        agentGatewayCapabilityInput: { enableComputerControl: false },
-      });
     }),
   );
   it.effect("explicitly selects Standard when opening a session with Fast disabled", () =>
@@ -2110,6 +2109,7 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
           release();
           const events = yield* Fiber.join(collected);
           assert.equal(events.length, 3);
+          assertTerminalOutcomeConformance(Array.from(events));
           for (const event of events) {
             assert.equal(event.type, "turn.completed");
             assert.equal(event.providerInstanceId, "codex_work");

@@ -242,9 +242,9 @@ export class ServerSettingsService extends ServiceMap.Service<
 }
 
 /**
- * Beta-only providers read as disabled on Stable, projected at the read
- * boundary only — the persisted file and `settingsRef` keep the user's own
- * value so a Beta -> Stable round trip never loses it.
+ * Providers on the pre-release list (BETA_ONLY_FEATURES) read as disabled on
+ * Stable, projected at the read boundary only — the persisted file and
+ * `settingsRef` keep the user's own value so it is never lost.
  */
 export function gateBetaOnlyProviders(
   settings: ServerSettings,
@@ -263,7 +263,7 @@ export function gateBetaOnlyProviders(
     providers[provider] = { ...current, enabled: false };
     changed = true;
   }
-  // Custom provider instances carry their own enabled flag, so a Beta-only
+  // Custom provider instances carry their own enabled flag, so a gated
   // driver must be gated on every instance, not just its built-in entry.
   let instancesChanged = false;
   const providerInstances = Object.fromEntries(
@@ -1307,8 +1307,17 @@ const makeServerSettings = Effect.gen(function* () {
     yield* Deferred.succeed(startedDeferred, undefined).pipe(Effect.orDie);
   });
 
-  const projectSettings = (settings: ServerSettings) =>
-    resolveTextGenerationProvider(gateBetaOnlyProviders(settings));
+  let cachedRawSettings: ServerSettings | undefined;
+  let cachedProjectedSettings: ServerSettings | undefined;
+  const projectSettings = (settings: ServerSettings) => {
+    if (settings === cachedRawSettings && cachedProjectedSettings !== undefined) {
+      return cachedProjectedSettings;
+    }
+    const projected = resolveTextGenerationProvider(gateBetaOnlyProviders(settings));
+    cachedRawSettings = settings;
+    cachedProjectedSettings = projected;
+    return projected;
+  };
   const getSettings = Ref.get(settingsRef).pipe(Effect.map(projectSettings));
   const updateSettings = (
     initialPatch: ServerUpdateSettingsInput,

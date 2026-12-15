@@ -13,6 +13,7 @@ import {
   normalizeFontFamilyCssValue,
   normalizeMonospaceFontFamilyCssValue,
 } from "../lib/fontFamily";
+import { linearToOklab, linearToSrgb, oklabToLinear, srgbToLinear } from "../lib/oklab";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ThemeVariant = "light" | "dark";
@@ -98,6 +99,7 @@ export interface ThemeDerivedTokens {
   accentBackgroundActive: string;
   accentBackgroundHover: string;
   border: string;
+  borderOpaque: string;
   borderFocus: string;
   borderHeavy: string;
   borderLight: string;
@@ -175,6 +177,19 @@ const CONTRAST_CURVE_BASELINE: Record<ThemeVariant, number> = {
   dark: 60,
   light: 45,
 };
+// Normalized strength of Codex's default light contrast (45 on the slider): the lowest the
+// light tertiary text tone goes.
+const LIGHT_TERTIARY_CONTRAST_FLOOR = CONTRAST_CURVE_BASELINE.light / 100;
+// Secondary and tertiary text and icons take their hue from a faintly cool version of the
+// ink: a pure neutral gray reads warm next to a warm accent. The shift is an OKLab offset
+// toward blue, at full strength for a neutral ink and fading to nothing as the ink's own
+// chroma approaches GRAY_INK_OWN_HUE_CHROMA, so themes with a tinted ink keep their hue.
+const GRAY_INK_COOL_SHIFT = { a: -0.003, b: -0.016 };
+const GRAY_INK_OWN_HUE_CHROMA = 0.03;
+// Below this lightness sRGB cannot show the shift, so a near-black ink is lifted to it.
+const GRAY_INK_MIN_LIGHTNESS = 0.16;
+const GRAY_INK_GAMUT_LIGHTNESS_STEP = 0.002;
+const GRAY_INK_GAMUT_MAX_STEPS = 60;
 const SURFACE_UNDER_BASE_ALPHA: Record<ThemeVariant, number> = {
   dark: 0.16,
   light: 0.04,
@@ -962,7 +977,7 @@ export function buildThemeCssVariables(
     "--info-foreground": readCodexVariable("--color-text-accent"),
     "--input": readCodexVariable("--color-background-control-opaque"),
     "--muted": readCodexVariable("--color-background-elevated-secondary"),
-    "--muted-foreground": readCodexVariable("--color-text-foreground-secondary"),
+    "--muted-foreground": readCodexVariable("--color-text-secondary"),
     "--popover": readCodexVariable("--color-background-elevated-primary-opaque"),
     "--popover-foreground": readCodexVariable("--color-text-foreground"),
     "--primary": readCodexVariable("--color-background-button-primary"),
@@ -1036,6 +1051,7 @@ function buildComputedTheme(theme: ChromeTheme, variant: ThemeVariant) {
     contrast,
     editorBackground:
       variant === "light" ? mixRgb(surface, WHITE, 0.12) : mixRgb(surface, ink, 0.07),
+    grayInk: buildGrayInk(ink),
     ink,
     surface,
     surfaceUnder: buildSurfaceUnder(theme, surface, ink, variant),
@@ -1091,6 +1107,7 @@ function buildCodexCssVariables(
     // (theme ink at ~4% over the background); keep it sourced from there.
     "--color-background-user-message": derivedTokens.buttonSecondaryBackground,
     "--color-border": derivedTokens.border,
+    "--color-border-opaque": derivedTokens.borderOpaque,
     "--color-border-focus": derivedTokens.borderFocus,
     "--color-border-heavy": derivedTokens.borderHeavy,
     "--color-border-light": derivedTokens.borderLight,
@@ -1115,6 +1132,8 @@ function buildCodexCssVariables(
     "--color-text-button-tertiary": derivedTokens.textButtonTertiary,
     "--color-text-foreground": derivedTokens.textForeground,
     "--color-text-foreground-secondary": derivedTokens.textForegroundSecondary,
+    // Codex's everyday secondary text (`--color-text-secondary`): ink at a fixed 65%.
+    "--color-text-secondary": formatRgba(theme.grayInk, 0.65),
     "--color-text-foreground-tertiary": derivedTokens.textForegroundTertiary,
     "--vscode-terminal-ansiBlack": derivedTokens.textForegroundTertiary,
     "--vscode-terminal-ansiBlue": theme.theme.accent,
@@ -1272,6 +1291,11 @@ function buildLightDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     // seam (--color-border) and chat/header dividers (--color-border-light) read
     // clearly on white surfaces. Keep the bump small; don't exceed borderHeavy.
     border: formatRgba(theme.ink, 0.09 + theme.contrast * 0.04),
+    // The border composited onto the surface: lines that cross or meet (the tool-call
+    // branches) keep one even tone instead of darkening where they overlap.
+    borderOpaque: formatOpaqueRgb(
+      mixRgb(parseHexColor(theme.theme.surface), theme.ink, 0.09 + theme.contrast * 0.04),
+    ),
     borderFocus: theme.theme.accent,
     borderHeavy: formatRgba(theme.ink, 0.09 + theme.contrast * 0.06),
     borderLight: formatRgba(theme.ink, 0.07 + theme.contrast * 0.02),
@@ -1294,16 +1318,22 @@ function buildLightDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     elevatedSecondaryOpaque: formatOpaqueRgb(elevatedSecondaryBase),
     iconAccent: theme.theme.accent,
     iconPrimary: theme.theme.ink,
-    iconSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    iconTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    iconSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
+    iconTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
     simpleScrim: formatRgba(BLACK, 0.08 + theme.contrast * 0.04),
     textAccent: theme.theme.accent,
     textButtonPrimary: theme.theme.surface,
     textButtonSecondary: theme.theme.ink,
-    textButtonTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    textButtonTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
     textForeground: theme.theme.ink,
-    textForegroundSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    textForegroundTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    textForegroundSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
+    // Tool-call rows, "Worked for" and other chrome labels: never lighter than Codex's
+    // default contrast gives, so they stay legible while the surfaces keep the lighter
+    // low-contrast look.
+    textForegroundTertiary: formatRgba(
+      theme.grayInk,
+      0.45 + Math.max(theme.contrast, LIGHT_TERTIARY_CONTRAST_FLOOR) * 0.1,
+    ),
   };
 }
 
@@ -1318,6 +1348,11 @@ function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     accentBackgroundActive: mixHex("#000000", theme.theme.accent, 0.22 + theme.contrast * 0.12),
     accentBackgroundHover: mixHex("#000000", theme.theme.accent, 0.21 + theme.contrast * 0.1),
     border: formatRgba(theme.ink, 0.1 + theme.contrast * 0.04),
+    // The border composited onto the surface: lines that cross or meet (the tool-call
+    // branches) keep one even tone instead of darkening where they overlap.
+    borderOpaque: formatOpaqueRgb(
+      mixRgb(parseHexColor(theme.theme.surface), theme.ink, 0.1 + theme.contrast * 0.04),
+    ),
     // Opaque, as in the light derivation: at 0.63 alpha a 2px focus ring drew under 3:1
     // against the surface for darker accents (the Codex blue reads 2.56:1).
     borderFocus: formatOpaqueRgb(focusBase),
@@ -1349,8 +1384,8 @@ function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     ),
     iconAccent: formatOpaqueRgb(focusBase),
     iconPrimary: formatRgba(theme.ink, 0.82 + theme.contrast * 0.14),
-    iconSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    iconTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    iconSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
+    iconTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
     simpleScrim: formatRgba(theme.ink, 0.08 + theme.contrast * 0.04),
     // Codex brightens dark accent affordances through the same focus mix used
     // for the border, rather than using the raw accent directly.
@@ -1359,11 +1394,41 @@ function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     // Full ink, as in the light derivation and the stylesheet default: a mix towards the
     // surface left secondary button labels near 3:1 on dark themes.
     textButtonSecondary: theme.theme.ink,
-    textButtonTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    textButtonTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
     textForeground: theme.theme.ink,
-    textForegroundSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    textForegroundTertiary: formatRgba(theme.ink, 0.42 + theme.contrast * 0.13),
+    textForegroundSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
+    textForegroundTertiary: formatRgba(theme.grayInk, 0.42 + theme.contrast * 0.13),
   };
+}
+
+function buildGrayInk(ink: RgbColor): RgbColor {
+  const lab = linearToOklab({
+    r: srgbToLinear(ink.red / 255),
+    g: srgbToLinear(ink.green / 255),
+    b: srgbToLinear(ink.blue / 255),
+  });
+  const strength = Math.max(0, 1 - Math.hypot(lab.a, lab.b) / GRAY_INK_OWN_HUE_CHROMA);
+  if (strength === 0) {
+    return ink;
+  }
+
+  const a = lab.a + GRAY_INK_COOL_SHIFT.a * strength;
+  const b = lab.b + GRAY_INK_COOL_SHIFT.b * strength;
+  let lightness = lab.l + Math.max(0, GRAY_INK_MIN_LIGHTNESS - lab.l) * strength;
+  let linear = oklabToLinear({ a, b, l: lightness });
+  // A near-white ink has no room for more blue: darken it just enough to fit the gamut
+  // instead of clipping, which would bend the hue toward cyan.
+  for (
+    let step = 0;
+    step < GRAY_INK_GAMUT_MAX_STEPS && Math.max(linear.r, linear.g, linear.b) > 1;
+    step += 1
+  ) {
+    lightness -= GRAY_INK_GAMUT_LIGHTNESS_STEP;
+    linear = oklabToLinear({ a, b, l: lightness });
+  }
+
+  const toByte = (value: number) => Math.round(linearToSrgb(Math.min(1, Math.max(0, value))) * 255);
+  return { blue: toByte(linear.b), green: toByte(linear.g), red: toByte(linear.r) };
 }
 
 function buildSurfaceUnder(

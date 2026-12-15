@@ -9,6 +9,11 @@ import { SIDEBAR_TRAILING_ICON_CLASS } from "./sidebarGlyphs";
 import { ThreadArchiveActionButton } from "./ThreadArchiveActionButton";
 import { ThreadPinToggleButton } from "./ThreadPinToggleButton";
 
+function stopActivation(event: MouseEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 /** The same pin, archive and completion controls serve local and remote thread rows. */
 export function ThreadRowQuickActions({
   threadId,
@@ -17,7 +22,7 @@ export function ThreadRowQuickActions({
   isSnoozed = false,
   disabled = false,
   archiveDisabled = false,
-  toneClassName = "text-muted-foreground/42",
+  toneClassName = "text-[var(--color-text-foreground-tertiary)]",
   onTogglePinned,
   onArchive,
   onDone,
@@ -35,10 +40,6 @@ export function ThreadRowQuickActions({
 }) {
   const { t } = useTranslation();
 
-  const stopActivation = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
   const doneLabel = isSnoozed
     ? t("workspace:returnNow")
     : isSettled
@@ -72,7 +73,7 @@ export function ThreadRowQuickActions({
         title={doneLabel}
         disabled={disabled}
         iconClassName={SIDEBAR_TRAILING_ICON_CLASS}
-        className={cn("hover:text-foreground/89", toneClassName)}
+        className={cn("hover:text-foreground", toneClassName)}
         onMouseDown={stopActivation}
         onClick={(event) => {
           stopActivation(event);

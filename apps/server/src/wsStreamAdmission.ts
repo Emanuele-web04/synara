@@ -5,6 +5,8 @@ import { Deferred, Effect, Ref, Stream } from "effect";
 
 export const MAX_STREAMS_PER_RPC_CLIENT = WS_STREAM_LIMITS.totalPerClient;
 export const MAX_THREAD_STREAMS_PER_RPC_CLIENT = WS_STREAM_LIMITS.threadPerClient;
+export const MAX_NON_THREAD_STREAMS_PER_RPC_CLIENT =
+  MAX_STREAMS_PER_RPC_CLIENT - MAX_THREAD_STREAMS_PER_RPC_CLIENT;
 const STREAM_CAPACITY_RETRY_AFTER_MS = 1_000;
 
 export interface WsStreamSubscription {
@@ -109,7 +111,11 @@ export const makeWsStreamAdmission = (
             }
             const active = retainedLeases.size;
             const activeThreads = activeThreadCount(retainedLeases);
-            if (active >= MAX_STREAMS_PER_RPC_CLIENT) {
+            if (
+              active >= MAX_STREAMS_PER_RPC_CLIENT ||
+              (subscription.threadId === undefined &&
+                active - activeThreads >= MAX_NON_THREAD_STREAMS_PER_RPC_CLIENT)
+            ) {
               return [
                 {
                   _tag: "Rejected",
@@ -194,6 +200,7 @@ export const makeWsStreamAdmission = (
             active: outcome.active,
             activeThreads: outcome.activeThreads,
             streamLimit: MAX_STREAMS_PER_RPC_CLIENT,
+            nonThreadLimit: MAX_NON_THREAD_STREAMS_PER_RPC_CLIENT,
             threadLimit: MAX_THREAD_STREAMS_PER_RPC_CLIENT,
             requestedThreadId: subscription.threadId ?? null,
           }),

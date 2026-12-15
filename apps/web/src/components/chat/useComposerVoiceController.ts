@@ -299,33 +299,40 @@ export function useComposerVoiceController(
     // Promise chain instead of async/try-catch-finally: React Compiler does
     // not yet support try/finally, and it would skip optimizing this hook.
     return stopVoiceRecording()
-      .then((payload): Promise<boolean> | boolean => {
+      .then(async (clips) => {
         if (!isCurrentVoiceRequest()) {
           return false;
         }
-        if (!payload) {
+        if (!clips) {
           toastManager.add({
             type: "warning",
             title: "No audio was captured.",
           });
           return false;
         }
-        transcriptionStarted = true;
-        return api.server
-          .transcribeVoice({
+        const transcript: string[] = [];
+        for await (const clip of clips) {
+          if (!isCurrentVoiceRequest()) {
+            return false;
+          }
+          transcriptionStarted = true;
+          const result = await api.server.transcribeVoice({
             provider: "codex",
             providerInstanceId: requestVoiceProviderInstanceId,
             cwd: activeProject.cwd,
             ...(activeThreadId ? { threadId: activeThreadId } : {}),
-            ...payload,
-          })
-          .then((result) => {
-            if (!isCurrentVoiceRequest()) {
-              return false;
-            }
-            onTranscriptReady(result.text);
-            return true;
+            ...clip,
           });
+          if (!isCurrentVoiceRequest()) {
+            return false;
+          }
+          transcript.push(result.text);
+        }
+        if (!isCurrentVoiceRequest()) {
+          return false;
+        }
+        onTranscriptReady(transcript.join(" "));
+        return true;
       })
       .catch((error: unknown) => {
         if (!isCurrentVoiceRequest()) {

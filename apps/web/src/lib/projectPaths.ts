@@ -1,3 +1,4 @@
+import { FILESYSTEM_PATH_MAX_LENGTH, type FilesystemBrowseInput } from "@synara/contracts";
 import {
   isExplicitRelativePath,
   isUncPath,
@@ -38,7 +39,7 @@ function trimTrailingPathSeparators(value: string): string {
   return /^[a-zA-Z]:$/.test(trimmed) ? `${trimmed}\\` : trimmed;
 }
 
-function preferredPathSeparator(value: string): "/" | "\\" {
+export function preferredPathSeparator(value: string): "/" | "\\" {
   const absolutePathKind = getAbsolutePathKind(value);
   if (absolutePathKind === "windows") {
     return "\\";
@@ -70,6 +71,28 @@ export function expandProjectHomePath(value: string, homeDir: string | null): st
 
 export function hasTrailingPathSeparator(value: string): boolean {
   return (getAbsolutePathKind(value) === "unix" ? /\/$/ : /[\\/]$/).test(value);
+}
+
+// Older hosts only resolve a browse request against cwd for explicit relative paths.
+export function folderBrowseInput(partialPath: string, cwd?: string): FilesystemBrowseInput {
+  if (!cwd) return { partialPath };
+
+  const path = partialPath.trim();
+  const windowsRelative = getAbsolutePathKind(cwd) !== "unix" && /^(?:[a-z]:|\\)/i.test(path);
+  if (
+    !path ||
+    path.length + 2 > FILESYSTEM_PATH_MAX_LENGTH ||
+    getAbsolutePathKind(path) ||
+    windowsRelative ||
+    isExplicitRelativePath(path) ||
+    path === "~" ||
+    path.startsWith("~/") ||
+    path.startsWith("~\\")
+  ) {
+    return { partialPath, cwd };
+  }
+
+  return { partialPath: `./${path}`, cwd };
 }
 
 export { isExplicitRelativePath as isExplicitRelativeProjectPath };

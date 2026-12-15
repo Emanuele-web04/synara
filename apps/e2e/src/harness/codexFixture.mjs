@@ -8,11 +8,12 @@ if (process.argv.includes("--version")) {
   console.log("codex-cli 0.134.0");
   process.exit(0);
 }
-const root = process.env.HOME;
+const root = process.env.DESIGN_CANVAS_FIXTURE_ROOT ?? process.env.HOME;
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const record = (value) =>
   fs.appendFileSync(path.join(root, "fixture-provider.jsonl"), `${JSON.stringify(value)}\n`);
 let threadId = "fixture-thread";
+let threadCwd;
 let gatewayAuthorization;
 let turnId;
 let ticker;
@@ -42,6 +43,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     });
   if (request.method.startsWith("thread/")) {
     if (request.method === "thread/start" || request.method === "thread/resume") {
+      threadCwd = request.params?.cwd;
       gatewayAuthorization =
         request.params?.config?.mcp_servers?.synara?.http_headers?.Authorization;
     }
@@ -51,22 +53,47 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (request.method === "turn/start") {
     turnId = `fixture-turn-${Date.now()}`;
     const itemId = `${turnId}-message`;
-    record({ kind: "turn", turnId, pid: process.pid });
-    const approval = JSON.stringify(request.params?.input).includes("APPROVAL FIXTURE");
-    const remoteMcp = JSON.stringify(request.params?.input).includes("REMOTE MCP FIXTURE");
+    const inputText = (request.params?.input ?? [])
+      .map((item) => (typeof item.text === "string" ? item.text : ""))
+      .join("\n");
+    const routing =
+      /<synara_canvas_context>[\s\S]*?workId="([a-zA-Z0-9_-]+)", pageId="([a-zA-Z0-9_-]+)"/.exec(
+        inputText,
+      );
+    record({
+      kind: "turn",
+      turnId,
+      pid: process.pid,
+      ...(routing ? { canvas: { workId: routing[1], pageId: routing[2] } } : {}),
+    });
+    const approval = inputText.includes("APPROVAL FIXTURE");
+    const remoteMcp = inputText.includes("REMOTE MCP FIXTURE");
+    const handoffContinuation = inputText.includes(
+      "Pick up the parser work from the transferred checkout.",
+    );
+    const handoffSource = inputText.includes("Please finish the parser update.");
+    if (handoffContinuation) {
+      record({
+        kind: "handoff-continuation",
+        cwd: threadCwd,
+        hasContext: inputText.includes("<handoff_context>") && handoffSource,
+      });
+    }
     reply({ turn: { id: turnId } });
     setTimeout(() => {
       notify("turn/started", { turn: { id: turnId, status: "inProgress", items: [] } });
       notify("item/started", { item: { type: "agentMessage", id: itemId, text: "" } });
-      notify("item/agentMessage/delta", {
-        itemId,
-        delta: "REMOTE STREAM STARTED",
-      });
+      const initialText = handoffSource
+        ? "The parser changes are staged. I left the newest edit in the working tree for the next pass."
+        : "REMOTE STREAM STARTED";
+      notify("item/agentMessage/delta", { itemId, delta: initialText });
       if (remoteMcp) {
         void (async () => {
           const plan = JSON.parse(
             fs.readFileSync(path.join(root, "mcp-fixture-plan.json"), "utf8"),
           );
+          if (plan.warmupMs)
+            await new Promise((resolve) => setTimeout(resolve, Math.min(plan.warmupMs, 5000)));
           const results = [];
           for (const step of plan.steps) {
             const response = await fetch(plan.endpoint, {
@@ -78,14 +105,24 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
               body: JSON.stringify({
                 jsonrpc: "2.0",
                 id: results.length + 1,
-                method: "tools/call",
-                params: step,
+                method: step.method ?? "tools/call",
+                params: step.params ?? step,
               }),
             });
             results.push({ status: response.status, body: await response.json() });
           }
           // Only tool results are recorded. The thread-scoped bearer never leaves memory.
           fs.writeFileSync(path.join(root, "mcp-fixture-results.json"), JSON.stringify(results));
+          // Optionally settle the turn so the same thread can take another turn.
+          if (plan.completeTurn) {
+            notify("item/completed", {
+              item: { type: "agentMessage", id: itemId, text: "REMOTE STREAM STARTED" },
+            });
+            notify("turn/completed", {
+              turn: { id: turnId, status: "completed", items: [], error: null },
+            });
+            record({ kind: "completed", turnId, pid: process.pid });
+          }
         })().catch(() =>
           fs.writeFileSync(
             path.join(root, "mcp-fixture-results.json"),
@@ -108,7 +145,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         });
         return;
       }
-      let text = "REMOTE STREAM STARTED";
+      let text = initialText;
       let connectorGapRecorded = false;
       ticker = setInterval(() => {
         if (!connectorGapRecorded && fs.existsSync(path.join(root, "connector-gap-fixture"))) {
@@ -120,17 +157,20 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           });
           record({ kind: "connector-gap", turnId, pid: process.pid });
         }
-        if (!fs.existsSync(path.join(root, "finish-fixture-turn"))) return;
+        if (
+          !handoffSource &&
+          !handoffContinuation &&
+          !fs.existsSync(path.join(root, "finish-fixture-turn"))
+        )
+          return;
         clearInterval(ticker);
-        notify("item/agentMessage/delta", {
-          itemId,
-          delta: " — COMPLETED WHILE CONTROLLER WAS STOPPED",
-        });
+        const completion = handoffSource ? "" : " — COMPLETED WHILE CONTROLLER WAS STOPPED";
+        if (completion) notify("item/agentMessage/delta", { itemId, delta: completion });
         notify("item/completed", {
           item: {
             type: "agentMessage",
             id: itemId,
-            text: `${text} — COMPLETED WHILE CONTROLLER WAS STOPPED`,
+            text: `${text}${completion}`,
           },
         });
         notify("turn/completed", {

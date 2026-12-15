@@ -129,7 +129,7 @@ export function TasksIllustration() {
             ONBOARDING_STAGE_CARD_CLASS_NAME,
           )}
         >
-          <div className="flex items-center gap-3 border-b border-foreground/8 px-3 py-2">
+          <div className="flex items-center gap-3 border-b border-border px-3 py-2">
             <span className="flex gap-1.5">
               {[0, 1, 2].map((dot) => (
                 <span key={dot} className="size-2.5 rounded-full bg-foreground/15" />
@@ -141,8 +141,8 @@ export function TasksIllustration() {
           </div>
           <div className="relative flex flex-1 flex-col items-center justify-center gap-2.5 ps-40">
             <span className="size-7 rounded-lg bg-foreground" />
-            <span className="h-7 w-40 rounded-md border border-foreground/12" />
-            <span className="h-7 w-40 rounded-md border border-foreground/12" />
+            <span className="h-7 w-40 rounded-md border border-border" />
+            <span className="h-7 w-40 rounded-md border border-border" />
             <span className="h-7 w-40 rounded-md bg-foreground" />
             <span
               className="absolute right-4 bottom-16 flex items-center gap-1 rounded-full px-2.5 py-1 text-ui-xs text-white shadow-[0_6px_16px_-6px_rgb(49_124_255/0.8)]"
@@ -215,7 +215,7 @@ export function TasksIllustration() {
       {/* The diff of the finished task. */}
       <Positioned x={310} y={78} width={440} riseDelayMs={200}>
         <div className={cn("flex flex-col overflow-hidden", ONBOARDING_STAGE_CARD_CLASS_NAME)}>
-          <div className="flex items-center justify-between border-b border-foreground/8 px-4 py-3">
+          <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <span className="font-mono text-ui-sm text-foreground">{SAMPLE_DIFF_FILE}</span>
             <span className="font-mono text-ui-xs">
               <span className="text-success">+18</span> <span className="text-destructive">−7</span>
@@ -237,7 +237,7 @@ export function TasksIllustration() {
               </span>
             ))}
           </div>
-          <div className="flex items-center justify-between border-t border-foreground/8 px-4 py-2.5">
+          <div className="flex items-center justify-between border-t border-border px-4 py-2.5">
             <span className="text-ui-sm text-muted-foreground">
               {t("onboarding:stageTestsPassed", { count: 24 })}
             </span>
@@ -260,7 +260,7 @@ export function PocketIllustration(props: { readonly host: string }) {
     <div aria-hidden className="relative size-full">
       <Positioned x={20} y={150} width={460} riseDelayMs={80}>
         <div className={cn("flex flex-col", ONBOARDING_STAGE_CARD_CLASS_NAME)}>
-          <div className="flex items-center gap-3 border-b border-foreground/8 px-4 py-3">
+          <div className="flex items-center gap-3 border-b border-border px-4 py-3">
             <WindowDots />
             <span className="text-ui text-foreground">{t(SEED_TASK_TITLE)}</span>
             <span className="flex items-center gap-1 font-mono text-ui-xs text-muted-foreground">
@@ -281,7 +281,7 @@ export function PocketIllustration(props: { readonly host: string }) {
                 <span className="rounded-lg bg-foreground px-3 py-1.5 text-ui-sm text-background">
                   {t("automation:approval_approve")}
                 </span>
-                <span className="rounded-lg border border-foreground/12 px-3 py-1.5 text-ui-sm text-foreground">
+                <span className="rounded-lg border border-border px-3 py-1.5 text-ui-sm text-foreground">
                   {t("common:deny")}
                 </span>
               </span>

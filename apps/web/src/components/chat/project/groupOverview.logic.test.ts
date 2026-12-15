@@ -11,6 +11,7 @@ import {
   collectGroupAutomations,
   collectGroupPullRequestRows,
   collectGroupThreadSummaries,
+  createGroupAttentionCountSelector,
   createGroupNeedsAttentionSelector,
   firstLineOf,
   groupThreadNeedsAttention,
@@ -191,7 +192,7 @@ describe("resolveGroupThreadState", () => {
     ).toBe("idle");
   });
 
-  it("resolves merged/closed PRs, archived threads, and finished tasks", () => {
+  it("keeps live requests visible even after task completion", () => {
     expect(
       resolveGroupThreadState({
         ...base,
@@ -211,7 +212,7 @@ describe("resolveGroupThreadState", () => {
         thread: makeThread({ hasPendingApprovals: true }),
         task: makeTask({ status: "done" }),
       }),
-    ).toBe("resolved");
+    ).toBe("waiting");
     expect(resolveGroupThreadState({ ...base, thread: makeThread(), indexArchived: true })).toBe(
       "resolved",
     );
@@ -330,36 +331,36 @@ describe("collectGroupPullRequestRows", () => {
   });
 });
 
-describe("collectGroupAutomations", () => {
-  const definition = (overrides: Partial<AutomationDefinition>): AutomationDefinition =>
-    ({
-      id: "auto-1",
-      projectId: ProjectId.makeUnsafe("other"),
-      sourceThreadId: null,
-      name: "Automation",
-      prompt: "do it",
-      schedule: { type: "manual" },
-      enabled: true,
-      nextRunAt: null,
-      modelSelection: { provider: "codex", model: "gpt-5.4" },
-      runtimeMode: "local",
-      interactionMode: "chat",
-      worktreeMode: "auto",
-      mode: "new_conversation",
-      targetThreadId: null,
-      maxIterations: null,
-      minimumIntervalSeconds: 60,
-      maxRuntimeSeconds: null,
-      retryPolicy: "once",
-      misfirePolicy: "skip",
-      acknowledgedRisks: [],
-      iterationCount: 0,
-      createdAt: "2026-03-09T10:00:00.000Z",
-      updatedAt: "2026-03-09T10:00:00.000Z",
-      archivedAt: null,
-      ...overrides,
-    }) as AutomationDefinition;
+const definition = (overrides: Partial<AutomationDefinition>): AutomationDefinition =>
+  ({
+    id: "auto-1",
+    projectId: ProjectId.makeUnsafe("other"),
+    sourceThreadId: null,
+    name: "Automation",
+    prompt: "do it",
+    schedule: { type: "manual" },
+    enabled: true,
+    nextRunAt: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" },
+    runtimeMode: "local",
+    interactionMode: "chat",
+    worktreeMode: "auto",
+    mode: "new_conversation",
+    targetThreadId: null,
+    maxIterations: null,
+    minimumIntervalSeconds: 60,
+    maxRuntimeSeconds: null,
+    retryPolicy: "once",
+    misfirePolicy: "skip",
+    acknowledgedRisks: [],
+    iterationCount: 0,
+    createdAt: "2026-03-09T10:00:00.000Z",
+    updatedAt: "2026-03-09T10:00:00.000Z",
+    archivedAt: null,
+    ...overrides,
+  }) as AutomationDefinition;
 
+describe("collectGroupAutomations", () => {
   it("matches the hub project and member threads, skips archived", () => {
     const member = ThreadId.makeUnsafe("t-member");
     const own = definition({ id: "a-own" as never, projectId: GROUP_ID });
@@ -408,14 +409,44 @@ describe("groupThreadNeedsAttention", () => {
   });
 });
 
-describe("createGroupNeedsAttentionSelector", () => {
-  function stateWith(summaries: Record<string, SidebarThreadSummary>) {
-    return {
-      ...useStore.getState(),
-      sidebarThreadSummaryById: summaries,
-    };
-  }
+function stateWith(summaries: Record<string, SidebarThreadSummary>) {
+  return {
+    ...useStore.getState(),
+    sidebarThreadSummaryById: summaries,
+  };
+}
 
+it("counts a linked worker once and ignores its unrelated neighbors and the coordinator", () => {
+  const worker = makeThread({
+    projectId: LINKED_ID,
+    hasPendingApprovals: true,
+    hasPendingUserInput: true,
+  });
+  const other = makeThread({
+    id: ThreadId.makeUnsafe("neighbor"),
+    projectId: LINKED_ID,
+    hasPendingApprovals: true,
+  });
+  const coordinator = makeThread({ id: COORDINATOR_THREAD_ID, hasPendingUserInput: true });
+  const count = createGroupAttentionCountSelector({
+    projectId: GROUP_ID,
+    coordinatorThreadId: COORDINATOR_THREAD_ID,
+    memberThreadIds: new Set([worker.id]),
+  });
+  const summaries = { [worker.id]: worker, [other.id]: other, [coordinator.id]: coordinator };
+  expect(count(stateWith(summaries))).toBe(1);
+  expect(count(stateWith(summaries))).toBe(1);
+  expect(
+    count(
+      stateWith({
+        ...summaries,
+        [worker.id]: { ...worker, hasPendingApprovals: false, hasPendingUserInput: false },
+      }),
+    ),
+  ).toBe(0);
+});
+
+describe("createGroupNeedsAttentionSelector", () => {
   it("flags the hub when a member thread waits, excluding the coordinator", () => {
     const waiting = makeThread({
       id: ThreadId.makeUnsafe("t-waiting"),

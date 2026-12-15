@@ -1,4 +1,6 @@
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { providerProcessPriorityEnabled } from "../../providerProcessPriority";
+import { registerPiNativeCatalog } from "../piNativeCatalog.ts";
 import { refreshPiOpenCodeCatalog } from "../piOpenCodeCatalog";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -13,6 +15,7 @@ import type {
   AgentSessionEvent,
   CreateAgentSessionRuntimeFactory,
   ExtensionUIContext,
+  InlineExtension,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
@@ -207,10 +210,45 @@ const PI_ANTHROPIC_ENSURED_MODEL_TEMPLATES: Record<
   },
 };
 
-type PiModelRegistry = Pick<ModelRegistry, "find" | "getAll" | "getAvailable">;
+type PiModelRegistry = Pick<ModelRegistry, "find" | "getAll">;
 type PiCodingAgentModule = typeof import("@earendil-works/pi-coding-agent");
 type PiAgentRuntime = Awaited<ReturnType<PiCodingAgentModule["createAgentSessionRuntime"]>>;
-type PiShellConfig = ReturnType<PiCodingAgentModule["getShellConfig"]>;
+type PiShellConfig = Omit<ReturnType<PiCodingAgentModule["getShellConfig"]>, "commandTransport"> & {
+  readonly commandTransport?: "argv" | "stdin" | "env";
+};
+
+/**
+ * The Pi CLI supplies these as built-in extensions. SDK hosts must supply them
+ * explicitly; wrapping them as built-ins preserves `noExtensions` and
+ * `-builtin:<name>` disabling instead of making them unconditional inline extensions.
+ */
+export function makePiBuiltInExtensionFactories(
+  sdk: Pick<
+    PiCodingAgentModule,
+    "createCodemodeExtension" | "createToolSearchExtension" | "createMcpExtension"
+  >,
+): InlineExtension[] {
+  return [
+    {
+      name: "codemode",
+      factory: sdk.createCodemodeExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+    {
+      name: "tool-search",
+      factory: sdk.createToolSearchExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+    {
+      name: "mcp",
+      factory: sdk.createMcpExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+  ];
+}
 
 interface PiActiveProcess {
   readonly child: ChildProcess;
@@ -285,10 +323,11 @@ export function makePiBashProcessSupervisor(
         throw new Error(`Invalid timeout: maximum is ${String(2_147_483_647 / 1_000)} seconds`);
       }
       const shell = options.getShellConfig(configuredShellPath);
-      const commandFromStdin = shell.commandTransport === "stdin";
+      const commandTransport = shell.commandTransport ?? "argv";
+      const commandFromStdin = commandTransport === "stdin";
       const child = spawnProcess(
         shell.shell,
-        commandFromStdin ? shell.args : [...shell.args, command],
+        commandTransport === "argv" ? [...shell.args, command] : shell.args,
         {
           cwd,
           lowerPriority: options.lowerPriority ?? true,
@@ -297,6 +336,7 @@ export function makePiBashProcessSupervisor(
             baseEnv: buildProviderProcessEnv({
               driver: PROVIDER,
               env: execution.env ?? process.env,
+              overlay: commandTransport === "env" ? { PI_BASH_COMMAND: command } : undefined,
               ...(options.environment !== undefined ? { environment: options.environment } : {}),
               ...(options.instanceId !== undefined ? { instanceId: options.instanceId } : {}),
               ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
@@ -786,10 +826,16 @@ export function ensurePiAnthropicCatalogModels(
   return result;
 }
 
-export function getPiDiscoverableModels(
-  registry: Pick<ModelRegistry, "getAvailable" | "getAll">,
-): ReadonlyArray<Model<Api>> {
-  return ensurePiAnthropicCatalogModels(registry.getAvailable(), registry.getAll());
+export async function getPiDiscoverableModels(
+  modelRuntime: Pick<ModelRuntime, "getAvailableOfType" | "getModels">,
+  signal?: AbortSignal,
+): Promise<ReadonlyArray<Model<Api>>> {
+  const available = await modelRuntime.getAvailableOfType(
+    "chat",
+    undefined,
+    signal ? { signal } : undefined,
+  );
+  return ensurePiAnthropicCatalogModels(available, modelRuntime.getModels());
 }
 
 /**
@@ -1432,10 +1478,12 @@ function readPiRuntimeApiKeyOverrides(
 export async function applyPiRuntimeApiKeysFromEnvironment(
   runtime: Pick<ModelRuntime, "setRuntimeApiKey">,
   environment: Readonly<NodeJS.ProcessEnv> | undefined,
-): Promise<void> {
-  for (const [provider, _envKey, value] of readPiRuntimeApiKeyOverrides(environment)) {
+): Promise<boolean> {
+  const overrides = readPiRuntimeApiKeyOverrides(environment);
+  for (const [provider, _envKey, value] of overrides) {
     await runtime.setRuntimeApiKey(provider, value);
   }
+  return overrides.length > 0;
 }
 
 interface PiModelRuntimeInternals {
@@ -1811,15 +1859,18 @@ export async function createPiModelRuntime(
     .getModels()
     .filter((model) => model.api === "azure-openai-responses")
     .map((model) => Object.assign({}, model, { provider: "azure-openai-responses" }));
-  runtime.registerNativeProvider({
+  await registerPiNativeCatalog(runtime, {
     ...azure,
     id: "azure-openai-responses",
     name: "Azure OpenAI",
     getModels: () => legacyAzureModels,
     getAllModels: () => legacyAzureModels,
   });
-  await applyPiRuntimeApiKeysFromEnvironment(runtime, runtimeEnvironment);
-  await runtime.refresh({ allowNetwork: false });
+  // The alias must exist before its API key is applied. Only a credential
+  // change needs another offline refresh after registration.
+  if (await applyPiRuntimeApiKeysFromEnvironment(runtime, runtimeEnvironment)) {
+    await runtime.refresh({ allowNetwork: false });
+  }
   await refreshPiOpenCodeCatalog(runtime, importPackage, {
     signal,
     environment: runtimeEnvironment,
@@ -1861,7 +1912,7 @@ export async function refreshPiOpenRouterModels(
   for (const model of live) models.set(model.id, model);
   const otherModels = base.getAllModels?.().filter((model) => !isModelType(model, "chat")) ?? [];
   // Native providers remain below models.json, preserving user model overrides.
-  runtime.registerNativeProvider({
+  await registerPiNativeCatalog(runtime, {
     ...base,
     getModels: () => [...models.values()],
     getAllModels: () => [...models.values(), ...otherModels],
@@ -1872,7 +1923,6 @@ export async function refreshPiOpenRouterModels(
       });
     },
   });
-  await runtime.refresh({ allowNetwork: false });
 }
 
 function modelRegistryFacade(
@@ -3273,7 +3323,10 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
           cwd,
           agentDir,
           modelRuntime,
-          ...(input.noExtensions ? { resourceLoaderOptions: { noExtensions: true } } : {}),
+          resourceLoaderOptions: {
+            extensionFactories: makePiBuiltInExtensionFactories(input.sdk),
+            ...(input.noExtensions ? { noExtensions: true } : {}),
+          },
         });
         const registry = modelRegistryFacade(services.modelRuntime, input.sdk);
         const requested = parseModelReference(input.modelId);
@@ -4033,13 +4086,15 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
             });
             const registry = modelRegistryFacade(services.modelRuntime, piSdk);
             const extensionCount = services.resourceLoader.getExtensions().extensions.length;
-            const models = getPiDiscoverableModels(registry).flatMap((model) => {
-              const descriptor = toPiProviderModelDescriptor(
-                model,
-                registry.getProviderDisplayName.bind(registry),
-              );
-              return descriptor ? [descriptor] : [];
-            });
+            const models = (await getPiDiscoverableModels(services.modelRuntime, signal)).flatMap(
+              (model) => {
+                const descriptor = toPiProviderModelDescriptor(
+                  model,
+                  registry.getProviderDisplayName.bind(registry),
+                );
+                return descriptor ? [descriptor] : [];
+              },
+            );
 
             return {
               models,
@@ -4276,9 +4331,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
       listSkills,
       listCommands,
       getComposerCapabilities,
-      get streamEvents() {
-        return Stream.fromQueue(runtimeEventQueue);
-      },
+      ...freshMappedRuntimeEvents(Stream.fromQueue(runtimeEventQueue), "pi.sdk.event"),
     } satisfies PiAdapterShape;
   });
 

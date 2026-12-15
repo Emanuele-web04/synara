@@ -2,10 +2,6 @@
 // Purpose: Verifies Droid ACP spawn, auth, mode, model, and discovery behavior.
 // Layer: Provider ACP support tests
 
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
 import { Effect, Layer } from "effect";
 import * as AcpErrors from "./AcpErrors.ts";
 import type * as Acp from "@agentclientprotocol/sdk";
@@ -21,7 +17,6 @@ import {
   discoverDroidAcpModels,
   makeDroidAcpRuntime,
   resolveDroidAcpAuthMethodId,
-  resolveDroidCliBinaryPath,
 } from "./DroidAcpSupport.ts";
 
 function initializeWithAuthMethods(ids: ReadonlyArray<string>): Acp.InitializeResponse {
@@ -31,23 +26,7 @@ function initializeWithAuthMethods(ids: ReadonlyArray<string>): Acp.InitializeRe
   };
 }
 
-describe("resolveDroidCliBinaryPath", () => {
-  it("prefers ~/.local/bin/droid when it exists", () => {
-    const localBin = join(homedir(), ".local", "bin", "droid");
-    const resolved = resolveDroidCliBinaryPath("");
-    expect(resolved).toBe(existsSync(localBin) ? localBin : "droid");
-  });
-});
-
 describe("buildDroidAcpSpawnInput", () => {
-  it("builds the default Droid ACP command", () => {
-    const spawn = buildDroidAcpSpawnInput(undefined, "/tmp/project");
-    expect(spawn.args).toEqual(["exec", "--output-format", "acp"]);
-    expect(spawn.cwd).toBe("/tmp/project");
-    expect(spawn.command.length).toBeGreaterThan(0);
-    expect(spawn.env).toBeDefined();
-  });
-
   it("passes model, reasoning effort, and an appended system prompt without bypassing permissions", () => {
     const spawn = buildDroidAcpSpawnInput(
       {

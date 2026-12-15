@@ -53,6 +53,7 @@ import type {
   ProjectDocumentRevision,
   ProjectGoal,
   ProjectId,
+  ProjectManagedWorker,
   ProjectTask,
   ProjectThreadIndexEntry,
   ThreadId,
@@ -62,6 +63,15 @@ import type { Effect, Stream } from "effect";
 
 import type { ProjectAgentServiceError } from "../Errors.ts";
 import type { ProjectAgentPrincipal } from "../principal.ts";
+
+/** Server-side choices a caller makes for one configure call; never sent over the wire. */
+export interface ProjectAgentConfigureOptions {
+  /**
+   * A coordinator model change waits for the coordinator's next turn instead of running a
+   * check-in now (a mate's engine picked in its chat: each pick would otherwise spend a turn).
+   */
+  readonly rebindOnNextTurn?: boolean;
+}
 
 export interface ProjectAgentServiceShape {
   readonly notifyWorkItemChanged?: (input: {
@@ -79,6 +89,7 @@ export interface ProjectAgentServiceShape {
   readonly configure: (
     input: ProjectAgentConfigureInput,
     principal: ProjectAgentPrincipal,
+    options?: ProjectAgentConfigureOptions,
   ) => Effect.Effect<ProjectAgentOverview, ProjectAgentServiceError>;
   readonly linkProject: (
     input: ProjectAgentLinkProjectInput,
@@ -235,7 +246,9 @@ export interface ProjectAgentServiceShape {
      * stall-recovery ladder can re-dispatch it after a restart. */
     readonly prompts?: ReadonlyArray<string | null>;
   }) => Effect.Effect<void, ProjectAgentServiceError>;
-  readonly reconcilePendingWakes: () => Effect.Effect<void, ProjectAgentServiceError>;
+  readonly reconcilePendingWakes: (
+    recordRecoveredRetry?: (threadId: ThreadId, startSequence: number) => void,
+  ) => Effect.Effect<void, ProjectAgentServiceError>;
   readonly inspectWorkerHealth: () => Effect.Effect<void, ProjectAgentServiceError>;
   readonly reportResult: (
     input: ProjectAgentReportResultInput,
@@ -249,10 +262,19 @@ export interface ProjectAgentServiceShape {
     readonly threadId: ThreadId;
     readonly sourceEventId: string;
     readonly eventType: string;
-    /** Checkpoint status carried by `thread.turn-diff-completed` — a diff that
-     * ended `missing`/`error` describes an interrupted turn, never a clean
-     * finish, and must not settle the worker as `completed`. */
+    /** A final Git checkpoint can have no usable baseline. */
     readonly checkpointStatus?: string;
+    readonly checkpointRef?: string;
+    readonly providerTurnSucceeded?: true;
+    readonly providerTurnFailedAt?: string;
+    readonly providerTurnInterruptedAt?: string;
+    readonly expectedWorkerCommandId?: string | null;
+    /** Confirmed status from the event, even if the projection has already advanced. */
+    readonly confirmedInterruption?: {
+      readonly sequence: number;
+      readonly updatedAt: string;
+      readonly lastError: string | null;
+    };
     /** Turn the event belongs to — used to classify coordinator check-in
      * turns for the group activity log. */
     readonly turnId?: string;
@@ -265,11 +287,17 @@ export interface ProjectAgentServiceShape {
    * Turn-ownership signal from the reactor: classifies the originating
    * command (coordinator / ladder / user), clears a latched needs-you on any
    * new turn, and re-arms monitoring on a terminally settled worker when the
-   * new turn is coordinator- or ladder-originated.
+   * new turn is coordinator- or ladder-originated or an explicit Retry.
    */
   readonly recordWorkerTurnRequest: (input: {
     readonly threadId: ThreadId;
     readonly commandId: string | null;
+    readonly messageId?: string;
+    readonly expectedWorkerCommandId?: string | null;
+    readonly retryRecovery?: {
+      readonly worker: Pick<ProjectManagedWorker, "updatedAt" | "settledAt" | "settleOutcome">;
+      readonly preserveCompletion: boolean;
+    };
     readonly dispatchOrigin: string | null;
     readonly turnId: string | null;
     /** Orchestration event type that carried the request
@@ -300,6 +328,10 @@ export interface ProjectAgentServiceShape {
   readonly streamEvents: (
     input: ProjectAgentSubscribeInput,
   ) => Stream.Stream<ProjectAgentStreamEvent, ProjectAgentServiceError>;
+  /** Work-item updates of every Hub, for in-process consumers such as SynMate. */
+  readonly streamWorkItemEvents: () => Stream.Stream<
+    Extract<ProjectAgentStreamEvent, { readonly type: "work-item-upserted" }>
+  >;
 }
 
 export class ProjectAgentService extends ServiceMap.Service<

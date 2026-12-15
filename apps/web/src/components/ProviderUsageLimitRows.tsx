@@ -34,7 +34,7 @@ function ProviderUsagePaceLine({
           <div />
         )}
         {paceDetails.etaText ? (
-          <div className="min-w-0 truncate text-right tabular-nums text-muted-foreground/80">
+          <div className="min-w-0 truncate text-right tabular-nums text-[var(--color-text-foreground-tertiary)]">
             {paceDetails.etaText}
           </div>
         ) : null}

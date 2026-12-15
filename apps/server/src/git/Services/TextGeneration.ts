@@ -112,6 +112,8 @@ export interface ThreadTitleGenerationInput {
   message: string;
   /** Regenerate from durable conversation context instead of a single first-turn prompt. */
   context?: "conversation";
+  /** Word cap for the prompt and the trim; the shared default when omitted. */
+  maxWords?: number;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Model to use for generation. Uses the Git writing default if not specified. */
   model?: string;
@@ -221,6 +223,26 @@ export interface ProjectDigestGenerationResult {
   }>;
 }
 
+export interface MemoryNotesExtractionInput {
+  cwd: string;
+  /** The user's own messages, oldest first; untrusted transcript data. */
+  messages: ReadonlyArray<string>;
+  /** The current memory index (MEMORY.md), so what is already saved is skipped. */
+  memoryIndex: string;
+  codexHomePath?: string;
+  /** Model to use for generation. Uses the Git writing default if not specified. */
+  model?: string;
+  /** Optional provider-aware selection for providers that need more than a raw model slug. */
+  modelSelection?: ModelSelection;
+  /** Optional provider startup overrides, such as custom binary paths or server URLs. */
+  providerOptions?: ProviderStartOptions;
+}
+
+export interface MemoryNotesExtractionResult {
+  /** Candidates only: the caller keeps a note only when its quote is the user's own words. */
+  notes: ReadonlyArray<{ title: string; note: string; quote: string }>;
+}
+
 export type TextGenerationOperation =
   | "generateCommitMessage"
   | "generatePrContent"
@@ -231,7 +253,8 @@ export type TextGenerationOperation =
   | "generateComposerPrediction"
   | "generateProjectDigest"
   | "generateAutomationIntent"
-  | "evaluateAutomationCompletion";
+  | "evaluateAutomationCompletion"
+  | "extractMemoryNotes";
 
 /**
  * TextGenerationShape - Service API for AI-generated Git and thread text.
@@ -302,6 +325,13 @@ export interface TextGenerationShape {
   readonly evaluateAutomationCompletion: (
     input: AutomationCompletionEvaluationInput,
   ) => Effect.Effect<AutomationCompletionEvaluationResult, TextGenerationError>;
+
+  /**
+   * Pick the conventions, preferences and facts worth remembering from a user's messages.
+   */
+  readonly extractMemoryNotes: (
+    input: MemoryNotesExtractionInput,
+  ) => Effect.Effect<MemoryNotesExtractionResult, TextGenerationError>;
 }
 
 /**

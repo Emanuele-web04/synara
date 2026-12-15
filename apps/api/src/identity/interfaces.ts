@@ -13,7 +13,6 @@ import type {
   AccountHost,
   AccountHostEndpoint,
   AccountSsoProvider,
-  DevicePublicKeyJwk,
   HostPublicKeyJwk,
   HostSecretEnvelope,
   InstanceInfo,
@@ -179,7 +178,11 @@ export type InstanceAuthInfo = Omit<InstanceInfo, "version">;
  * implementation a drop-in rather than a client change.
  */
 export type AccountIdentityVerifier = {
-  /** Invalid/expired tokens reject; verification-service faults use IdentityProviderError. */
+  /**
+   * Invalid/expired tokens reject; verification-service faults use IdentityProviderError.
+   * Tokens issued more than `ACCESS_TOKEN_MAX_AGE_SECONDS` ago (or with no
+   * `iat`) reject too: the session-revocation fence relies on that bound.
+   */
   verifyAccessToken(token: string): Promise<VerifiedAccessToken>;
   getUser(userId: string): Promise<IdentityUser>;
   revokeSession(sessionId: string): Promise<void>;
@@ -373,9 +376,15 @@ export type HostKeyRegistry = {
     authorization: string | undefined | null,
     hostId: string,
     endpoints: readonly AccountHostEndpoint[],
+    appVersion?: string,
   ): Promise<AccountHost>;
   unlink(hostId: string): Promise<AccountHost>;
   unlinkWithProof(authorization: string | undefined | null, hostId: string): Promise<AccountHost>;
+  /**
+   * Maintenance: retires a bounded batch of old Remote 1.0.6 host identities
+   * that have a recent replacement or a long-idle managed tunnel.
+   */
+  retireStaleHosts(): Promise<{ superseded: number; abandoned: number }>;
 };
 
 export type DeviceRegistry = {

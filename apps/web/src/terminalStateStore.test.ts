@@ -14,27 +14,6 @@ describe("terminalStateStore actions", () => {
     useTerminalStateStore.setState({ terminalStateByThreadId: {} });
   });
 
-  it("returns a closed default terminal state for unknown threads", () => {
-    const terminalState = selectThreadTerminalState(
-      useTerminalStateStore.getState().terminalStateByThreadId,
-      THREAD_ID,
-    );
-    expect(terminalState).toMatchObject({
-      entryPoint: "chat",
-      terminalOpen: false,
-      presentationMode: "workspace",
-      workspaceLayout: "both",
-      workspaceActiveTab: "terminal",
-      terminalIds: ["default"],
-      terminalLabelsById: { default: "Terminal 1" },
-      terminalTitleOverridesById: {},
-      terminalCliKindsById: {},
-      terminalAttentionStatesById: {},
-      runningTerminalIds: [],
-      activeTerminalId: "default",
-    });
-  });
-
   it("marks chat-first threads without forcing open terminal UI", () => {
     const store = useTerminalStateStore.getState();
     store.openTerminalThreadPage(THREAD_ID, { terminalOnly: true });

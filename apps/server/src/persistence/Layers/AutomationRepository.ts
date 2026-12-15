@@ -7,6 +7,8 @@ import {
   AutomationPermissionSnapshot,
   AutomationRun,
   AutomationSchedule,
+  AutomationWatchGate,
+  AutomationWatchGateState,
   DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES,
   DEFAULT_AUTOMATION_RUNTIME_MODE,
   ModelSelection,
@@ -67,6 +69,7 @@ import {
   RestartAutomationDefinitionLoopInput,
   SetAutomationRunDeferredInput,
   SetAutomationDefinitionNextRunAtInput,
+  SetAutomationWatchGateStateInput,
   UpsertAutomationMemoryInput,
 } from "../Services/AutomationRepository.ts";
 
@@ -105,6 +108,8 @@ const AutomationDefinitionDbRow = Schema.Struct({
   acknowledgedRisks: Schema.fromJsonString(AutomationDefinition.fields.acknowledgedRisks),
   iterationCount: AutomationDefinition.fields.iterationCount,
   managedByProject: Schema.Number,
+  watchGate: Schema.NullOr(Schema.fromJsonString(AutomationWatchGate)),
+  watchGateState: Schema.NullOr(Schema.fromJsonString(AutomationWatchGateState)),
   createdAt: AutomationDefinition.fields.createdAt,
   updatedAt: AutomationDefinition.fields.updatedAt,
   archivedAt: AutomationDefinition.fields.archivedAt,
@@ -171,11 +176,14 @@ const ClaimAutomationIterationInput = Schema.Struct({
 });
 
 function toDefinition(row: AutomationDefinitionDbRow) {
+  const { watchGate, watchGateState, ...rest } = row;
   return decodeDefinition({
-    ...row,
+    ...rest,
     enabled: row.enabled === 1,
     managedByProject: row.managedByProject === 1,
     providerOptions: row.providerOptions ?? undefined,
+    // Only a gated definition carries the gate fields, so ungated ones stay byte-identical.
+    ...(watchGate ? { watchGate, watchGateState } : {}),
   }).pipe(Effect.mapError(toPersistenceDecodeError("AutomationRepository.definitionRowToDomain")));
 }
 
@@ -183,14 +191,13 @@ function toRun(row: AutomationRunDbRow) {
   return decodeRun({
     ...row,
     trigger: { type: row.triggerType },
-    turnId: row.turnId,
   }).pipe(Effect.mapError(toPersistenceDecodeError("AutomationRepository.runRowToDomain")));
 }
 
 const makeAutomationRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Runtime callers opt out of Group-owned work on Stable. Filter before LIMIT
-  // so preserved Beta state cannot starve ordinary automation work.
+  // so preserved gated Group state cannot starve ordinary automation work.
   const projectManagedAutomationIds = sql`
     SELECT automation_id FROM automation_definitions
     WHERE COALESCE(managed_by_project, 0) = 1
@@ -236,6 +243,8 @@ const makeAutomationRepository = Effect.gen(function* () {
           acknowledged_risks_json,
           iteration_count,
           managed_by_project,
+          watch_gate_json,
+          watch_gate_state_json,
           created_at,
           updated_at,
           archived_at
@@ -275,6 +284,8 @@ const makeAutomationRepository = Effect.gen(function* () {
           ${definition.acknowledgedRisks},
           ${definition.iterationCount},
           ${definition.managedByProject},
+          ${definition.watchGate},
+          ${definition.watchGateState},
           ${definition.createdAt},
           ${definition.updatedAt},
           ${definition.archivedAt}
@@ -282,55 +293,61 @@ const makeAutomationRepository = Effect.gen(function* () {
       `,
   });
 
+  const selectDefinitions = sql`
+    SELECT
+      definitions.automation_id AS "id",
+      definitions.project_id AS "projectId",
+      definitions.source_thread_id AS "sourceThreadId",
+      definitions.name,
+      definitions.prompt,
+      definitions.schedule_json AS "schedule",
+      definitions.enabled,
+      definitions.next_run_at AS "nextRunAt",
+      definitions.model_selection_json AS "modelSelection",
+      definitions.provider_options_json AS "providerOptions",
+      definitions.runtime_mode AS "runtimeMode",
+      definitions.interaction_mode AS "interactionMode",
+      definitions.worktree_mode AS "worktreeMode",
+      definitions.mode,
+      definitions.target_thread_id AS "targetThreadId",
+      definitions.proposal_state AS "proposalState",
+      COALESCE(definitions.notification_policy, 'all') AS "notificationPolicy",
+      COALESCE(definitions.heartbeat_cooldown_seconds, 60) AS "heartbeatCooldownSeconds",
+      definitions.max_iterations AS "maxIterations",
+      definitions.stop_on_error AS "stopOnError",
+      definitions.stop_after_consecutive_failures AS "stopAfterConsecutiveFailures",
+      definitions.consecutive_failure_count AS "consecutiveFailureCount",
+      definitions.disabled_reason AS "disabledReason",
+      definitions.disabled_at AS "disabledAt",
+      definitions.completion_policy_json AS "completionPolicy",
+      definitions.completion_policy_version AS "completionPolicyVersion",
+      COALESCE(
+        definitions.completion_policy_updated_at,
+        definitions.updated_at,
+        definitions.created_at,
+        '1970-01-01T00:00:00.000Z'
+      ) AS "completionPolicyUpdatedAt",
+      definitions.minimum_interval_seconds AS "minimumIntervalSeconds",
+      definitions.max_runtime_seconds AS "maxRuntimeSeconds",
+      definitions.retry_policy_json AS "retryPolicy",
+      definitions.misfire_policy AS "misfirePolicy",
+      definitions.acknowledged_risks_json AS "acknowledgedRisks",
+      definitions.iteration_count AS "iterationCount",
+      COALESCE(definitions.managed_by_project, 0) AS "managedByProject",
+      definitions.watch_gate_json AS "watchGate",
+      definitions.watch_gate_state_json AS "watchGateState",
+      definitions.created_at AS "createdAt",
+      definitions.updated_at AS "updatedAt",
+      definitions.archived_at AS "archivedAt"
+    FROM automation_definitions definitions
+  `;
+
   const getDefinitionRow = SqlSchema.findOneOption({
     Request: GetAutomationDefinitionInput,
     Result: AutomationDefinitionDbRow,
     execute: ({ id }) =>
       sql`
-        SELECT
-          automation_id AS "id",
-          project_id AS "projectId",
-          source_thread_id AS "sourceThreadId",
-          name,
-          prompt,
-          schedule_json AS "schedule",
-          enabled,
-          next_run_at AS "nextRunAt",
-          model_selection_json AS "modelSelection",
-          provider_options_json AS "providerOptions",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          worktree_mode AS "worktreeMode",
-          mode,
-          target_thread_id AS "targetThreadId",
-          proposal_state AS "proposalState",
-          COALESCE(notification_policy, 'all') AS "notificationPolicy",
-          COALESCE(heartbeat_cooldown_seconds, 60) AS "heartbeatCooldownSeconds",
-          max_iterations AS "maxIterations",
-          stop_on_error AS "stopOnError",
-          stop_after_consecutive_failures AS "stopAfterConsecutiveFailures",
-          consecutive_failure_count AS "consecutiveFailureCount",
-          disabled_reason AS "disabledReason",
-          disabled_at AS "disabledAt",
-          completion_policy_json AS "completionPolicy",
-          completion_policy_version AS "completionPolicyVersion",
-          COALESCE(
-            completion_policy_updated_at,
-            updated_at,
-            created_at,
-            '1970-01-01T00:00:00.000Z'
-          ) AS "completionPolicyUpdatedAt",
-          minimum_interval_seconds AS "minimumIntervalSeconds",
-          max_runtime_seconds AS "maxRuntimeSeconds",
-          retry_policy_json AS "retryPolicy",
-          misfire_policy AS "misfirePolicy",
-          acknowledged_risks_json AS "acknowledgedRisks",
-          iteration_count AS "iterationCount",
-          COALESCE(managed_by_project, 0) AS "managedByProject",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt"
-        FROM automation_definitions
+        ${selectDefinitions}
         WHERE automation_id = ${id}
       `,
   });
@@ -376,6 +393,11 @@ const makeAutomationRepository = Effect.gen(function* () {
             acknowledged_risks_json = ${definition.acknowledgedRisks},
             iteration_count = ${definition.iterationCount},
             managed_by_project = ${definition.managedByProject},
+            watch_gate_state_json = CASE
+              WHEN watch_gate_json IS ${definition.watchGate} THEN watch_gate_state_json
+              ELSE NULL
+            END,
+            watch_gate_json = ${definition.watchGate},
             updated_at = ${definition.updatedAt},
             archived_at = ${definition.archivedAt}
         WHERE automation_id = ${definition.id}
@@ -409,50 +431,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationDefinitionDbRow,
     execute: ({ projectId, includeArchived }) =>
       sql`
-        SELECT
-          automation_id AS "id",
-          project_id AS "projectId",
-          source_thread_id AS "sourceThreadId",
-          name,
-          prompt,
-          schedule_json AS "schedule",
-          enabled,
-          next_run_at AS "nextRunAt",
-          model_selection_json AS "modelSelection",
-          provider_options_json AS "providerOptions",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          worktree_mode AS "worktreeMode",
-          mode,
-          target_thread_id AS "targetThreadId",
-          proposal_state AS "proposalState",
-          COALESCE(notification_policy, 'all') AS "notificationPolicy",
-          COALESCE(heartbeat_cooldown_seconds, 60) AS "heartbeatCooldownSeconds",
-          max_iterations AS "maxIterations",
-          stop_on_error AS "stopOnError",
-          stop_after_consecutive_failures AS "stopAfterConsecutiveFailures",
-          consecutive_failure_count AS "consecutiveFailureCount",
-          disabled_reason AS "disabledReason",
-          disabled_at AS "disabledAt",
-          completion_policy_json AS "completionPolicy",
-          completion_policy_version AS "completionPolicyVersion",
-          COALESCE(
-            completion_policy_updated_at,
-            updated_at,
-            created_at,
-            '1970-01-01T00:00:00.000Z'
-          ) AS "completionPolicyUpdatedAt",
-          minimum_interval_seconds AS "minimumIntervalSeconds",
-          max_runtime_seconds AS "maxRuntimeSeconds",
-          retry_policy_json AS "retryPolicy",
-          misfire_policy AS "misfirePolicy",
-          acknowledged_risks_json AS "acknowledgedRisks",
-          iteration_count AS "iterationCount",
-          COALESCE(managed_by_project, 0) AS "managedByProject",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt"
-        FROM automation_definitions
+        ${selectDefinitions}
         WHERE (${projectId ?? null} IS NULL OR project_id = ${projectId ?? null})
           AND (${includeArchived ? 1 : 0} = 1 OR archived_at IS NULL)
         ORDER BY updated_at DESC, automation_id ASC
@@ -464,50 +443,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationDefinitionDbRow,
     execute: ({ now, limit, excludeProjectManaged }) =>
       sql`
-        SELECT
-          definitions.automation_id AS "id",
-          definitions.project_id AS "projectId",
-          definitions.source_thread_id AS "sourceThreadId",
-          definitions.name,
-          definitions.prompt,
-          definitions.schedule_json AS "schedule",
-          definitions.enabled,
-          definitions.next_run_at AS "nextRunAt",
-          definitions.model_selection_json AS "modelSelection",
-          definitions.provider_options_json AS "providerOptions",
-          definitions.runtime_mode AS "runtimeMode",
-          definitions.interaction_mode AS "interactionMode",
-          definitions.worktree_mode AS "worktreeMode",
-          definitions.mode,
-          definitions.target_thread_id AS "targetThreadId",
-          definitions.proposal_state AS "proposalState",
-          COALESCE(definitions.notification_policy, 'all') AS "notificationPolicy",
-          COALESCE(definitions.heartbeat_cooldown_seconds, 60) AS "heartbeatCooldownSeconds",
-          definitions.max_iterations AS "maxIterations",
-          definitions.stop_on_error AS "stopOnError",
-          definitions.stop_after_consecutive_failures AS "stopAfterConsecutiveFailures",
-          definitions.consecutive_failure_count AS "consecutiveFailureCount",
-          definitions.disabled_reason AS "disabledReason",
-          definitions.disabled_at AS "disabledAt",
-          definitions.completion_policy_json AS "completionPolicy",
-          definitions.completion_policy_version AS "completionPolicyVersion",
-          COALESCE(
-            definitions.completion_policy_updated_at,
-            definitions.updated_at,
-            definitions.created_at,
-            '1970-01-01T00:00:00.000Z'
-          ) AS "completionPolicyUpdatedAt",
-          definitions.minimum_interval_seconds AS "minimumIntervalSeconds",
-          definitions.max_runtime_seconds AS "maxRuntimeSeconds",
-          definitions.retry_policy_json AS "retryPolicy",
-          definitions.misfire_policy AS "misfirePolicy",
-          definitions.acknowledged_risks_json AS "acknowledgedRisks",
-          definitions.iteration_count AS "iterationCount",
-          COALESCE(definitions.managed_by_project, 0) AS "managedByProject",
-          definitions.created_at AS "createdAt",
-          definitions.updated_at AS "updatedAt",
-          definitions.archived_at AS "archivedAt"
-        FROM automation_definitions definitions
+        ${selectDefinitions}
         WHERE definitions.enabled = 1
           AND definitions.archived_at IS NULL
           AND definitions.proposal_state IS NOT 'pending'
@@ -537,6 +473,17 @@ const makeAutomationRepository = Effect.gen(function* () {
         SET next_run_at = ${nextRunAt},
             updated_at = ${updatedAt}
         WHERE automation_id = ${id}
+      `,
+  });
+
+  const setWatchGateStateRow = SqlSchema.void({
+    Request: SetAutomationWatchGateStateInput,
+    execute: ({ id, gate, state }) =>
+      sql`
+        UPDATE automation_definitions
+        SET watch_gate_state_json = ${state}
+        WHERE automation_id = ${id}
+          AND watch_gate_json = ${gate}
       `,
   });
 
@@ -629,35 +576,39 @@ const makeAutomationRepository = Effect.gen(function* () {
       `,
   });
 
+  const selectRuns = sql`
+    SELECT
+      runs.run_id AS "id",
+      runs.automation_id AS "automationId",
+      runs.project_id AS "projectId",
+      runs.thread_id AS "threadId",
+      runs.turn_id AS "turnId",
+      runs.trigger_type AS "triggerType",
+      runs.status,
+      runs.scheduled_for AS "scheduledFor",
+      runs.deferred_until AS "deferredUntil",
+      runs.claimed_by AS "claimedBy",
+      runs.claimed_at AS "claimedAt",
+      runs.lease_expires_at AS "leaseExpiresAt",
+      runs.started_at AS "startedAt",
+      runs.finished_at AS "finishedAt",
+      runs.thread_create_command_id AS "threadCreateCommandId",
+      runs.turn_start_command_id AS "turnStartCommandId",
+      runs.message_id AS "messageId",
+      runs.error,
+      runs.result_json AS "result",
+      runs.permission_snapshot_json AS "permissionSnapshot",
+      runs.created_at AS "createdAt",
+      runs.updated_at AS "updatedAt"
+    FROM automation_runs runs
+  `;
+
   const getRunRowById = SqlSchema.findOneOption({
     Request: GetAutomationRunInput,
     Result: AutomationRunDbRow,
     execute: ({ id }) =>
       sql`
-        SELECT
-          run_id AS "id",
-          automation_id AS "automationId",
-          project_id AS "projectId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          trigger_type AS "triggerType",
-          status,
-          scheduled_for AS "scheduledFor",
-          deferred_until AS "deferredUntil",
-          claimed_by AS "claimedBy",
-          claimed_at AS "claimedAt",
-          lease_expires_at AS "leaseExpiresAt",
-          started_at AS "startedAt",
-          finished_at AS "finishedAt",
-          thread_create_command_id AS "threadCreateCommandId",
-          turn_start_command_id AS "turnStartCommandId",
-          message_id AS "messageId",
-          error,
-          result_json AS "result",
-          permission_snapshot_json AS "permissionSnapshot",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM automation_runs
+        ${selectRuns}
         WHERE run_id = ${id}
       `,
   });
@@ -667,30 +618,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ automationId }) =>
       sql`
-        SELECT
-          run_id AS "id",
-          automation_id AS "automationId",
-          project_id AS "projectId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          trigger_type AS "triggerType",
-          status,
-          scheduled_for AS "scheduledFor",
-          deferred_until AS "deferredUntil",
-          claimed_by AS "claimedBy",
-          claimed_at AS "claimedAt",
-          lease_expires_at AS "leaseExpiresAt",
-          started_at AS "startedAt",
-          finished_at AS "finishedAt",
-          thread_create_command_id AS "threadCreateCommandId",
-          turn_start_command_id AS "turnStartCommandId",
-          message_id AS "messageId",
-          error,
-          result_json AS "result",
-          permission_snapshot_json AS "permissionSnapshot",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM automation_runs
+        ${selectRuns}
         WHERE automation_id = ${automationId}
           AND status = 'pending'
           AND deferred_until IS NOT NULL
@@ -704,30 +632,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ automationId }) =>
       sql`
-        SELECT
-          run_id AS "id",
-          automation_id AS "automationId",
-          project_id AS "projectId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          trigger_type AS "triggerType",
-          status,
-          scheduled_for AS "scheduledFor",
-          deferred_until AS "deferredUntil",
-          claimed_by AS "claimedBy",
-          claimed_at AS "claimedAt",
-          lease_expires_at AS "leaseExpiresAt",
-          started_at AS "startedAt",
-          finished_at AS "finishedAt",
-          thread_create_command_id AS "threadCreateCommandId",
-          turn_start_command_id AS "turnStartCommandId",
-          message_id AS "messageId",
-          error,
-          result_json AS "result",
-          permission_snapshot_json AS "permissionSnapshot",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM automation_runs
+        ${selectRuns}
         WHERE automation_id = ${automationId}
           AND finished_at IS NOT NULL
         ORDER BY finished_at DESC, run_id DESC
@@ -740,30 +645,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ now, limit, excludeProjectManaged }) =>
       sql`
-        SELECT
-          runs.run_id AS "id",
-          runs.automation_id AS "automationId",
-          runs.project_id AS "projectId",
-          runs.thread_id AS "threadId",
-          runs.turn_id AS "turnId",
-          runs.trigger_type AS "triggerType",
-          runs.status,
-          runs.scheduled_for AS "scheduledFor",
-          runs.deferred_until AS "deferredUntil",
-          runs.claimed_by AS "claimedBy",
-          runs.claimed_at AS "claimedAt",
-          runs.lease_expires_at AS "leaseExpiresAt",
-          runs.started_at AS "startedAt",
-          runs.finished_at AS "finishedAt",
-          runs.thread_create_command_id AS "threadCreateCommandId",
-          runs.turn_start_command_id AS "turnStartCommandId",
-          runs.message_id AS "messageId",
-          runs.error,
-          runs.result_json AS "result",
-          runs.permission_snapshot_json AS "permissionSnapshot",
-          runs.created_at AS "createdAt",
-          runs.updated_at AS "updatedAt"
-        FROM automation_runs runs
+        ${selectRuns}
         INNER JOIN automation_definitions definitions
           ON definitions.automation_id = runs.automation_id
         WHERE runs.status = 'pending'
@@ -782,30 +664,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ automationId, limit }) =>
       sql`
-        SELECT
-          run_id AS "id",
-          automation_id AS "automationId",
-          project_id AS "projectId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          trigger_type AS "triggerType",
-          status,
-          scheduled_for AS "scheduledFor",
-          deferred_until AS "deferredUntil",
-          claimed_by AS "claimedBy",
-          claimed_at AS "claimedAt",
-          lease_expires_at AS "leaseExpiresAt",
-          started_at AS "startedAt",
-          finished_at AS "finishedAt",
-          thread_create_command_id AS "threadCreateCommandId",
-          turn_start_command_id AS "turnStartCommandId",
-          message_id AS "messageId",
-          error,
-          result_json AS "result",
-          permission_snapshot_json AS "permissionSnapshot",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM automation_runs
+        ${selectRuns}
         WHERE automation_id = ${automationId}
         ORDER BY scheduled_for DESC, run_id DESC
         LIMIT ${limit}
@@ -820,30 +679,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ automationId, scheduledFor }) =>
       sql`
-        SELECT
-          run_id AS "id",
-          automation_id AS "automationId",
-          project_id AS "projectId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          trigger_type AS "triggerType",
-          status,
-          scheduled_for AS "scheduledFor",
-          deferred_until AS "deferredUntil",
-          claimed_by AS "claimedBy",
-          claimed_at AS "claimedAt",
-          lease_expires_at AS "leaseExpiresAt",
-          started_at AS "startedAt",
-          finished_at AS "finishedAt",
-          thread_create_command_id AS "threadCreateCommandId",
-          turn_start_command_id AS "turnStartCommandId",
-          message_id AS "messageId",
-          error,
-          result_json AS "result",
-          permission_snapshot_json AS "permissionSnapshot",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM automation_runs
+        ${selectRuns}
         WHERE automation_id = ${automationId}
           AND scheduled_for = ${scheduledFor}
           AND trigger_type = 'scheduled'
@@ -858,30 +694,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ projectId, includeArchived }) =>
       sql`
-        SELECT
-          runs.run_id AS "id",
-          runs.automation_id AS "automationId",
-          runs.project_id AS "projectId",
-          runs.thread_id AS "threadId",
-          runs.turn_id AS "turnId",
-          runs.trigger_type AS "triggerType",
-          runs.status,
-          runs.scheduled_for AS "scheduledFor",
-          runs.deferred_until AS "deferredUntil",
-          runs.claimed_by AS "claimedBy",
-          runs.claimed_at AS "claimedAt",
-          runs.lease_expires_at AS "leaseExpiresAt",
-          runs.started_at AS "startedAt",
-          runs.finished_at AS "finishedAt",
-          runs.thread_create_command_id AS "threadCreateCommandId",
-          runs.turn_start_command_id AS "turnStartCommandId",
-          runs.message_id AS "messageId",
-          runs.error,
-          runs.result_json AS "result",
-          runs.permission_snapshot_json AS "permissionSnapshot",
-          runs.created_at AS "createdAt",
-          runs.updated_at AS "updatedAt"
-        FROM automation_runs runs
+        ${selectRuns}
         INNER JOIN automation_definitions definitions
           ON definitions.automation_id = runs.automation_id
         WHERE (${projectId ?? null} IS NULL OR runs.project_id = ${projectId ?? null})
@@ -1176,30 +989,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ threadId, excludeProjectManaged }) =>
       sql`
-        SELECT
-          run_id AS "id",
-          automation_id AS "automationId",
-          project_id AS "projectId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          trigger_type AS "triggerType",
-          status,
-          scheduled_for AS "scheduledFor",
-          deferred_until AS "deferredUntil",
-          claimed_by AS "claimedBy",
-          claimed_at AS "claimedAt",
-          lease_expires_at AS "leaseExpiresAt",
-          started_at AS "startedAt",
-          finished_at AS "finishedAt",
-          thread_create_command_id AS "threadCreateCommandId",
-          turn_start_command_id AS "turnStartCommandId",
-          message_id AS "messageId",
-          error,
-          result_json AS "result",
-          permission_snapshot_json AS "permissionSnapshot",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM automation_runs
+        ${selectRuns}
         WHERE thread_id = ${threadId}
           AND status IN ('pending', 'claimed', 'running', 'waiting-for-approval')
           ${excludeProjectManaged ? sql`AND automation_id NOT IN (${projectManagedAutomationIds})` : sql``}
@@ -1213,30 +1003,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ limit, afterCreatedAt, afterRunId, excludeProjectManaged }) =>
       sql`
-        SELECT
-          run_id AS "id",
-          automation_id AS "automationId",
-          project_id AS "projectId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          trigger_type AS "triggerType",
-          status,
-          scheduled_for AS "scheduledFor",
-          deferred_until AS "deferredUntil",
-          claimed_by AS "claimedBy",
-          claimed_at AS "claimedAt",
-          lease_expires_at AS "leaseExpiresAt",
-          started_at AS "startedAt",
-          finished_at AS "finishedAt",
-          thread_create_command_id AS "threadCreateCommandId",
-          turn_start_command_id AS "turnStartCommandId",
-          message_id AS "messageId",
-          error,
-          result_json AS "result",
-          permission_snapshot_json AS "permissionSnapshot",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM automation_runs
+        ${selectRuns}
         WHERE status IN ('pending', 'claimed', 'running', 'waiting-for-approval')
           AND NOT (status = 'pending' AND deferred_until IS NOT NULL)
           AND (
@@ -1255,30 +1022,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ limit, excludeProjectManaged }) =>
       sql`
-        SELECT
-          runs.run_id AS "id",
-          runs.automation_id AS "automationId",
-          runs.project_id AS "projectId",
-          runs.thread_id AS "threadId",
-          runs.turn_id AS "turnId",
-          runs.trigger_type AS "triggerType",
-          runs.status,
-          runs.scheduled_for AS "scheduledFor",
-          runs.deferred_until AS "deferredUntil",
-          runs.claimed_by AS "claimedBy",
-          runs.claimed_at AS "claimedAt",
-          runs.lease_expires_at AS "leaseExpiresAt",
-          runs.started_at AS "startedAt",
-          runs.finished_at AS "finishedAt",
-          runs.thread_create_command_id AS "threadCreateCommandId",
-          runs.turn_start_command_id AS "turnStartCommandId",
-          runs.message_id AS "messageId",
-          runs.error,
-          runs.result_json AS "result",
-          runs.permission_snapshot_json AS "permissionSnapshot",
-          runs.created_at AS "createdAt",
-          runs.updated_at AS "updatedAt"
-        FROM automation_runs runs
+        ${selectRuns}
         INNER JOIN automation_pending_completion_evaluations pending
           ON pending.run_id = runs.run_id
         WHERE 1 = 1
@@ -1330,30 +1074,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: AutomationRunDbRow,
     execute: ({ automationId }) =>
       sql`
-        SELECT
-          run_id AS "id",
-          automation_id AS "automationId",
-          project_id AS "projectId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          trigger_type AS "triggerType",
-          status,
-          scheduled_for AS "scheduledFor",
-          deferred_until AS "deferredUntil",
-          claimed_by AS "claimedBy",
-          claimed_at AS "claimedAt",
-          lease_expires_at AS "leaseExpiresAt",
-          started_at AS "startedAt",
-          finished_at AS "finishedAt",
-          thread_create_command_id AS "threadCreateCommandId",
-          turn_start_command_id AS "turnStartCommandId",
-          message_id AS "messageId",
-          error,
-          result_json AS "result",
-          permission_snapshot_json AS "permissionSnapshot",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM automation_runs
+        ${selectRuns}
         WHERE automation_id = ${automationId}
           AND status IN ('pending', 'claimed', 'running', 'waiting-for-approval')
         ORDER BY created_at ASC, run_id ASC
@@ -1618,6 +1339,7 @@ const makeAutomationRepository = Effect.gen(function* () {
       acknowledgedRisks: input.acknowledgedRisks ?? [],
       iterationCount: 0,
       managedByProject: request.managedByProject ?? false,
+      ...(input.watchGate ? { watchGate: input.watchGate, watchGateState: null } : {}),
       createdAt: now,
       updatedAt: now,
       archivedAt: null,
@@ -1631,6 +1353,8 @@ const makeAutomationRepository = Effect.gen(function* () {
       completionPolicy: definition.completionPolicy ?? { type: "none" },
       completionPolicyVersion: definition.completionPolicyVersion ?? 1,
       completionPolicyUpdatedAt: definition.completionPolicyUpdatedAt ?? definition.createdAt,
+      watchGate: definition.watchGate ?? null,
+      watchGateState: null,
     }).pipe(
       Effect.mapError(toPersistenceSqlError("AutomationRepository.createDefinition:query")),
       Effect.as(definition),
@@ -1649,6 +1373,9 @@ const makeAutomationRepository = Effect.gen(function* () {
         completionPolicy: definition.completionPolicy ?? { type: "none" },
         completionPolicyVersion: definition.completionPolicyVersion ?? 1,
         completionPolicyUpdatedAt: definition.completionPolicyUpdatedAt ?? definition.createdAt,
+        watchGate: definition.watchGate ?? null,
+        // Never written by a save: see setWatchGateState.
+        watchGateState: null,
       },
       expectedUpdatedAt,
     }).pipe(
@@ -1683,6 +1410,11 @@ const makeAutomationRepository = Effect.gen(function* () {
   const setDefinitionNextRunAt: AutomationRepositoryShape["setDefinitionNextRunAt"] = (input) =>
     setDefinitionNextRunAtRow(input).pipe(
       Effect.mapError(toPersistenceSqlError("AutomationRepository.setDefinitionNextRunAt:update")),
+    );
+
+  const setWatchGateState: AutomationRepositoryShape["setWatchGateState"] = (input) =>
+    setWatchGateStateRow(input).pipe(
+      Effect.mapError(toPersistenceSqlError("AutomationRepository.setWatchGateState:update")),
     );
 
   const attachDefinitionThread: AutomationRepositoryShape["attachDefinitionThread"] = (input) =>
@@ -1824,6 +1556,12 @@ const makeAutomationRepository = Effect.gen(function* () {
                     nextRunAt: scheduleAdvance.nextRunAt,
                     updatedAt: input.now,
                   });
+            }
+            if (inserted && scheduleAdvance?.watchGateState) {
+              yield* setWatchGateStateRow({
+                id: input.automationId,
+                ...scheduleAdvance.watchGateState,
+              });
             }
             return inserted ? Option.some(run) : Option.none<AutomationRun>();
           }),
@@ -2233,6 +1971,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     getDefinitionById,
     listDueDefinitions,
     setDefinitionNextRunAt,
+    setWatchGateState,
     attachDefinitionThread,
     archiveDefinition,
     list,

@@ -55,6 +55,14 @@ function loadedMarkdown(relativePath: string): ProjectReadFileResult {
   };
 }
 
+function previewRadio() {
+  return page.getByRole("radio", { name: "Preview" });
+}
+
+function sourceRadio() {
+  return page.getByRole("radio", { name: "Source" });
+}
+
 afterEach(() => {
   document.body.innerHTML = "";
 });
@@ -65,8 +73,6 @@ it("remembers each file's markdown view mode when switching between files", asyn
   );
   const restoreNativeApi = installNativeApi({ projects: { readFile } } as unknown as NativeApi);
   const queryClient = makeQueryClient();
-  const previewRadio = () => page.getByRole("radio", { name: "Preview" });
-  const sourceRadio = () => page.getByRole("radio", { name: "Source" });
 
   try {
     const screen = await render(

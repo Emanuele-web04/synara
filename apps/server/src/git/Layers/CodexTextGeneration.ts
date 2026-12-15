@@ -57,6 +57,7 @@ import {
   buildBranchNamePrompt,
   buildAutomationIntentPrompt,
   buildAutomationCompletionEvaluationPrompt,
+  buildMemoryNotesExtractionPrompt,
   buildCommitMessagePrompt,
   buildComposerPredictionPrompt,
   buildDiffSummaryPrompt,
@@ -83,6 +84,8 @@ import {
   CodexTextGenerationAuthError,
   type CodexTextGenerationConfig,
   CodexTextGenerationConfigError,
+  CodexWorkspaceTextGenerationError,
+  parseDroppableRejectedCodexConfigKey,
   prepareCodexTextGenerationAuthSnapshot,
   writePrivateFileString,
 } from "./codexTextGenerationIsolation.ts";
@@ -409,7 +412,12 @@ const makeCodexTextGeneration = Effect.gen(function* () {
           detail: `Auxiliary Codex text generation requires Codex CLI v${MINIMUM_CODEX_TEXT_GENERATION_CLI_VERSION} or newer; found ${versionLabel}.`,
         });
       }
+      return version;
     });
+
+  // `--config` keys each installed CLI refused, keyed by binary and version, so
+  // only the first request after a Codex update pays for the extra attempts.
+  const rejectedCliConfigKeysByCli = new Map<string, ReadonlySet<string>>();
 
   const parsePreparedCodexConfig = (
     operation: TextGenerationOperation,
@@ -430,7 +438,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
 
   const prepareIsolatedCodexHome = (
     operation: TextGenerationOperation,
-    config: CodexTextGenerationConfig,
     authSource: CodexPreparedAuthSource,
     selectedModel: string,
   ): Effect.Effect<
@@ -473,20 +480,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
         ),
       );
 
-      yield* writePrivateFileString(
-        path.join(homePath, "config.toml"),
-        buildCodexTextGenerationRuntimeConfig(config.content, modelCatalogPath),
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Failed to write private isolated Codex provider routing.",
-              cause,
-            }),
-        ),
-      );
-
       yield* Effect.try({
         try: () =>
           prepareCodexTextGenerationAuthSnapshot(authSource, homePath, {
@@ -499,6 +492,9 @@ const makeCodexTextGeneration = Effect.gen(function* () {
               cause instanceof CodexTextGenerationAuthError
                 ? cause.message
                 : "Failed to prepare a private Codex auth snapshot for text generation.",
+            ...(cause instanceof CodexWorkspaceTextGenerationError
+              ? { reason: "codex-workspace-config-unverified" as const }
+              : {}),
             cause,
           }),
       });
@@ -668,7 +664,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
           resolveCodexModel(model, modelSelection) ?? DEFAULT_GIT_TEXT_GENERATION_MODEL;
         const isolatedCodexHome = yield* prepareIsolatedCodexHome(
           operation,
-          isolatedConfig,
           authTracking.authSource,
           selectedModel,
         );
@@ -698,55 +693,101 @@ const makeCodexTextGeneration = Effect.gen(function* () {
                 cause,
               }),
           });
-          yield* verifyCodexTextGenerationVersion(
+          const codexVersion = yield* verifyCodexTextGenerationVersion(
             operation,
             codexBinaryPath,
             isolatedCodexHome.workDirectoryPath,
             env,
           );
-          const args = [
-            "exec",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "-s",
-            "read-only",
-            "--model",
-            selectedModel,
-            ...buildCodexTextGenerationCliConfigArgs(isolatedCodexHome.modelCatalogPath),
-            "--config",
-            `model_reasoning_effort="${resolveCodexReasoningEffort(reasoningEffort)}"`,
-            "--output-schema",
-            schemaPath,
-            "--output-last-message",
-            outputPath,
-            "-",
-          ];
-          const child = yield* spawnProviderProcess(commandSpawner, codexBinaryPath, args, {
-            cwd: isolatedCodexHome.workDirectoryPath,
-            detached: true,
-            env,
-            killSignal: "SIGKILL",
-            stdin: {
-              stream: Stream.make(new TextEncoder().encode(prompt)),
-            },
-          }).pipe(
-            Effect.mapError((cause) =>
-              normalizeCodexError(
-                codexBinaryPath,
-                operation,
-                cause,
-                "Failed to spawn Codex CLI process",
-              ),
+          // Written after the version probe, which does not read it, because
+          // some settings are only valid from a given CLI version onward.
+          yield* writePrivateFileString(
+            path.join(isolatedCodexHome.homePath, "config.toml"),
+            buildCodexTextGenerationRuntimeConfig(
+              isolatedConfig.content,
+              isolatedCodexHome.modelCatalogPath,
+              codexVersion,
+            ),
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new TextGenerationError({
+                  operation,
+                  detail: "Failed to write private isolated Codex provider routing.",
+                  cause,
+                }),
             ),
           );
-          const { exitCode, stdout, stderr } = yield* collectCodexChildResult({
-            binaryPath: codexBinaryPath,
-            child,
-            operation,
-            timeoutMs: timing.requestTimeoutMs,
-            timeoutDetail: "Codex CLI request timed out.",
-          });
+          const cliKey = `${codexBinaryPath}\u0000${codexVersion}`;
+          const runAttempt = (rejectedKeys: ReadonlySet<string>) =>
+            Effect.gen(function* () {
+              const args = [
+                "exec",
+                "--ephemeral",
+                "--skip-git-repo-check",
+                "-s",
+                "read-only",
+                "--model",
+                selectedModel,
+                ...buildCodexTextGenerationCliConfigArgs(
+                  isolatedCodexHome.modelCatalogPath,
+                  codexVersion,
+                  rejectedKeys,
+                ),
+                "--config",
+                `model_reasoning_effort="${resolveCodexReasoningEffort(reasoningEffort)}"`,
+                "--output-schema",
+                schemaPath,
+                "--output-last-message",
+                outputPath,
+                "-",
+              ];
+              const child = yield* spawnProviderProcess(commandSpawner, codexBinaryPath, args, {
+                cwd: isolatedCodexHome.workDirectoryPath,
+                detached: true,
+                env,
+                killSignal: "SIGKILL",
+                stdin: {
+                  stream: Stream.make(new TextEncoder().encode(prompt)),
+                },
+              }).pipe(
+                Effect.mapError((cause) =>
+                  normalizeCodexError(
+                    codexBinaryPath,
+                    operation,
+                    cause,
+                    "Failed to spawn Codex CLI process",
+                  ),
+                ),
+              );
+              return yield* collectCodexChildResult({
+                binaryPath: codexBinaryPath,
+                child,
+                operation,
+                timeoutMs: timing.requestTimeoutMs,
+                timeoutDetail: "Codex CLI request timed out.",
+              });
+            }).pipe(Effect.scoped);
 
+          let rejectedKeys = rejectedCliConfigKeysByCli.get(cliKey) ?? new Set<string>();
+          let result = yield* runAttempt(rejectedKeys);
+          // A stricter CLI names one refused key per run. Each key dropped here
+          // is still set in the private config.toml, and every retry removes a
+          // key from a finite list, so the loop ends.
+          while (result.exitCode !== 0) {
+            const rejectedKey = parseDroppableRejectedCodexConfigKey(result.stderr);
+            if (rejectedKey === undefined || rejectedKeys.has(rejectedKey)) break;
+            rejectedKeys = new Set([...rejectedKeys, rejectedKey]);
+            rejectedCliConfigKeysByCli.set(cliKey, rejectedKeys);
+            yield* Effect.logWarning("codex text generation dropped a refused --config key", {
+              operation,
+              codexVersion,
+              key: rejectedKey,
+            });
+            result = yield* runAttempt(rejectedKeys);
+          }
+
+          const { exitCode, stdout, stderr } = result;
           if (exitCode !== 0) {
             const stderrDetail = stderr.trim();
             const stdoutDetail = stdout.trim();
@@ -906,6 +947,7 @@ const makeCodexTextGeneration = Effect.gen(function* () {
       const { prompt, outputSchemaJson } = buildThreadTitlePrompt({
         message: input.message,
         ...(input.attachments ? { attachments: input.attachments } : {}),
+        ...(input.maxWords !== undefined ? { maxWords: input.maxWords } : {}),
       });
 
       const generated = yield* runCodexJson({
@@ -919,7 +961,7 @@ const makeCodexTextGeneration = Effect.gen(function* () {
       });
 
       return {
-        title: sanitizeGeneratedThreadTitle(generated.title),
+        title: sanitizeGeneratedThreadTitle(generated.title, input.maxWords),
       } satisfies ThreadTitleGenerationResult;
     });
   };
@@ -1032,6 +1074,20 @@ const makeCodexTextGeneration = Effect.gen(function* () {
     });
   };
 
+  const extractMemoryNotes: TextGenerationShape["extractMemoryNotes"] = (input) => {
+    const { prompt, outputSchemaJson } = buildMemoryNotesExtractionPrompt(input);
+    return runCodexJson({
+      operation: "extractMemoryNotes",
+      cwd: input.cwd,
+      prompt,
+      outputSchemaJson,
+      ...(input.codexHomePath ? { codexHomePath: input.codexHomePath } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+    });
+  };
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -1043,6 +1099,7 @@ const makeCodexTextGeneration = Effect.gen(function* () {
     generateProjectDigest,
     generateAutomationIntent,
     evaluateAutomationCompletion,
+    extractMemoryNotes,
   } satisfies TextGenerationShape;
 });
 

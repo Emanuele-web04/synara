@@ -100,6 +100,8 @@ function shouldKeepBuiltInSlashCommandDespiteNativeCollision(
     command === "default" ||
     command === "automation" ||
     command === "computer-use" ||
+    // /design is Synara Design everywhere; it takes the name from Claude's artifact /design.
+    command === "design" ||
     command === "export" ||
     command === "feedback" ||
     // /fork is app-owned everywhere: it creates a Synara thread with fork
@@ -124,6 +126,7 @@ export function shouldHideProviderNativeCommandFromComposerMenu(
     normalizedCommand === "computer-use" ||
     normalizedCommand === "debug" ||
     normalizedCommand === "default" ||
+    (normalizedCommand === "design" && appCommandIsAvailable) ||
     (normalizedCommand === "export" && appCommandIsAvailable) ||
     (normalizedCommand === "feedback" && appCommandIsAvailable) ||
     (normalizedCommand === "fork" && appCommandIsAvailable) ||
@@ -270,6 +273,12 @@ const COMPOSER_SLASH_COMMAND_DEFINITIONS: Record<
     description: "Create a scheduled automation from this prompt",
     source: "app",
   },
+  design: {
+    command: "design",
+    label: "/design",
+    description: "Make a new Synara Design from a brief",
+    source: "app",
+  },
 };
 
 export function isBuiltInComposerSlashCommand(value: string): value is ComposerSlashCommand {
@@ -402,6 +411,11 @@ export function buildSubagentsPrompt(existingPrompt: string): string {
   return trimmedPrompt.length > 0 ? `${trimmedPrompt}\n\n${cannedPrompt}` : cannedPrompt;
 }
 
+/** The turn `/design <brief>` sends: the agent makes a new Synara Design beside the chat. */
+export function buildDesignSlashCommandPrompt(brief: string): string {
+  return `Make a new Synara Design from this brief:\n\n${brief.trim()}`;
+}
+
 export function buildReviewPrompt(input: { target: "changes" | "base-branch" }): string {
   const baseInstruction =
     "Review the local code changes for bugs, risks, behavioural regressions, and missing tests. Findings first, ordered by severity.";
@@ -486,6 +500,8 @@ export function getAvailableComposerSlashCommands(input: {
   canOfferForkCommand: boolean;
   canOfferSideCommand: boolean;
   canOfferExportCommand: boolean;
+  /** Synara Design can open beside this chat (its access is known). */
+  canOfferDesignCommand: boolean;
   providerNativeCommandNames?: ReadonlyArray<string>;
 }): ComposerSlashCommand[] {
   const collidingNativeCommandNames = new Set<ComposerSlashCommand>(
@@ -512,6 +528,7 @@ export function getAvailableComposerSlashCommands(input: {
           ...(input.canOfferReviewCommand ? (["review"] as const) : []),
           ...(input.canOfferForkCommand ? (["fork"] as const) : []),
           ...(input.canOfferSideCommand ? (["side"] as const) : []),
+          ...(input.canOfferDesignCommand ? (["design"] as const) : []),
           "status",
           "subagents",
           "computer-use",
@@ -530,6 +547,8 @@ export function getAvailableComposerSlashCommands(input: {
           // happens in the app rather than being forwarded to Claude's native /export.
           ...(input.canOfferForkCommand ? (["fork"] as const) : []),
           ...(input.canOfferSideCommand ? (["side"] as const) : []),
+          // /design is Synara Design, not Claude's artifact command of the same name.
+          ...(input.canOfferDesignCommand ? (["design"] as const) : []),
           ...(input.canOfferExportCommand ? (["export"] as const) : []),
           "goal",
           "rename",

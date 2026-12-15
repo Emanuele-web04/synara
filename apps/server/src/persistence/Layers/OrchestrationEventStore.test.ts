@@ -3,6 +3,7 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ThreadCreatedPayload,
   ThreadId,
   TurnId,
   type OrchestrationEvent,
@@ -42,6 +43,38 @@ const providerInstanceSettingsLayer = it.layer(
 );
 
 layer("OrchestrationEventStore", (it) => {
+  it.effect("rejects a shell cursor when a purge removes the journal tail or leaves a hole", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.makeUnsafe("shell-resume-test");
+      const at = "2026-10-31T19:30:00.000Z";
+      const append = () =>
+        store.append({
+          type: "thread.unarchived",
+          eventId: EventId.makeUnsafe(crypto.randomUUID()),
+          aggregateKind: "thread",
+          aggregateId: threadId,
+          occurredAt: at,
+          commandId: CommandId.makeUnsafe(crypto.randomUUID()),
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: { threadId, updatedAt: at },
+        });
+      const cursor = (yield* append()).sequence;
+      const removed = (yield* append()).sequence;
+      assert.isTrue(yield* store.hasCompleteShellReplaySuffix(cursor, 1));
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 0));
+      yield* sql`DELETE FROM orchestration_events WHERE sequence = ${removed}`;
+      assert.equal(yield* store.getHighWaterSequence(), cursor);
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 128));
+      const newHead = (yield* append()).sequence;
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 128));
+      assert.isTrue(yield* store.hasCompleteShellReplaySuffix(newHead, 128));
+    }),
+  );
+
   it.effect("finds only this thread's Stops strictly after the source admission sequence", () =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore;
@@ -389,6 +422,27 @@ layer("OrchestrationEventStore", (it) => {
       const eventStore = yield* OrchestrationEventStore;
       const now = "2026-07-20T12:00:00.000Z";
       const threadId = ThreadId.makeUnsafe("thread-diagnostic-page");
+      const creation = yield* eventStore.append({
+        type: "thread.created",
+        eventId: EventId.makeUnsafe("evt-thread-diagnostic-created"),
+        aggregateKind: "thread",
+        aggregateId: threadId,
+        occurredAt: now,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        payload: Schema.decodeUnknownSync(ThreadCreatedPayload)({
+          threadId,
+          projectId: "project-thread-diagnostics",
+          title: "Diagnostics",
+          modelSelection: { provider: "codex", model: "fixture" },
+          branch: null,
+          worktreePath: null,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      });
       const first = yield* eventStore.append({
         type: "thread.archived",
         eventId: EventId.makeUnsafe("evt-thread-diagnostic-first"),
@@ -401,7 +455,7 @@ layer("OrchestrationEventStore", (it) => {
         metadata: {},
         payload: { threadId, archivedAt: now, updatedAt: now },
       });
-      yield* eventStore.append({
+      const unrelated = yield* eventStore.append({
         type: "thread.archived",
         eventId: EventId.makeUnsafe("evt-thread-diagnostic-unrelated"),
         aggregateKind: "thread",
@@ -478,6 +532,34 @@ layer("OrchestrationEventStore", (it) => {
       assert.deepEqual(
         detailCatchup.map((event) => event.sequence),
         [second.sequence],
+      );
+      const range = {
+        threadId,
+        sequenceExclusive: creation.sequence,
+        throughSequenceInclusive: second.sequence,
+        limit: 2,
+      };
+      assert.isFalse(yield* eventStore.canReplayThreadEventsInRange(range));
+      assert.isTrue(yield* eventStore.canReplayThreadEventsInRange({ ...range, limit: 3 }));
+      assert.isFalse(
+        yield* eventStore.canReplayThreadEventsInRange({
+          ...range,
+          sequenceExclusive: creation.sequence - 1,
+          throughSequenceInclusive: creation.sequence - 1,
+        }),
+      );
+      assert.isTrue(
+        yield* eventStore.canReplayThreadEventsInRange({
+          ...range,
+          sequenceExclusive: first.sequence,
+        }),
+      );
+      assert.isTrue(
+        yield* eventStore.canReplayThreadEventsInRange({
+          ...range,
+          throughSequenceInclusive: unrelated.sequence,
+          limit: 1,
+        }),
       );
     }),
   );

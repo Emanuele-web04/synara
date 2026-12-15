@@ -361,6 +361,108 @@ describe("agent gateway stdio proxy", () => {
     }
   });
 
+  it.each([401, 503])("handles bootstrap HTTP %i", async (status) => {
+    const stateDir = mkdtempSync(join(tmpdir(), "synara-stdio-bootstrap-retry-"));
+    const firstBootstrapAnswered = deferred<void>();
+    let bootstrapExchanges = 0;
+    let forwardedRequests = 0;
+    let server: Server | undefined;
+    let child: ChildProcessWithoutNullStreams | undefined;
+
+    try {
+      server = createServer(async (request, response) => {
+        if (request.url === "/mcp/bootstrap") {
+          bootstrapExchanges += 1;
+          expect(request.headers.authorization).toBe("Bearer retry-bootstrap");
+          if (bootstrapExchanges === 1 || status === 401) {
+            response.statusCode = status;
+            response.end();
+            firstBootstrapAnswered.resolve(undefined);
+            return;
+          }
+          response.setHeader("Content-Type", "application/json");
+          response.end(JSON.stringify({ bearerToken: "retried-session-bearer" }));
+          return;
+        }
+        expect(request.headers.authorization).toBe("Bearer retried-session-bearer");
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(Buffer.from(chunk));
+        const message = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id: string };
+        forwardedRequests += 1;
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }));
+      });
+      await new Promise<void>((resolve, reject) => {
+        const onError = (error: Error) => reject(error);
+        server!.once("error", onError);
+        server!.listen(0, "127.0.0.1", () => {
+          server!.off("error", onError);
+          resolve();
+        });
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing test server address");
+
+      const scriptPath = await Effect.runPromise(
+        ensureAgentGatewayStdioProxyScript(stateDir).pipe(Effect.provide(NodeServices.layer)),
+      );
+      child = spawn(process.execPath, [scriptPath], {
+        env: {
+          PATH: process.env.PATH,
+          SYNARA_AGENT_GATEWAY_URL: `http://127.0.0.1:${address.port}/mcp`,
+          SYNARA_AGENT_GATEWAY_BOOTSTRAP_TOKEN: "retry-bootstrap",
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const responses = new Map<string, ReturnType<typeof deferred<Record<string, unknown>>>>();
+      let stdoutBuffer = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdoutBuffer += chunk;
+        let newlineIndex: number;
+        while ((newlineIndex = stdoutBuffer.indexOf("\n")) !== -1) {
+          const line = stdoutBuffer.slice(0, newlineIndex).trim();
+          stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+          if (!line) continue;
+          const message = JSON.parse(line) as Record<string, unknown>;
+          responses.get(String(message.id))?.resolve(message);
+        }
+      });
+      const ping = async (id: string): Promise<Record<string, unknown>> => {
+        const response = deferred<Record<string, unknown>>();
+        responses.set(id, response);
+        child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "ping" })}\n`);
+        return withTimeout(response.promise);
+      };
+
+      await withTimeout(firstBootstrapAnswered.promise);
+      if (status === 401) {
+        for (const id of ["first", "second", "third"]) {
+          expect(await ping(id)).toMatchObject({
+            id,
+            error: { message: expect.stringContaining("HTTP 401") },
+          });
+        }
+        expect(bootstrapExchanges).toBe(1);
+        expect(forwardedRequests).toBe(0);
+      } else {
+        // The first ping can join the eager exchange before the 503 is observed.
+        let recovered = await ping("first");
+        if ("error" in recovered) recovered = await ping("second");
+        expect(recovered).toMatchObject({ jsonrpc: "2.0", result: {} });
+        expect(await ping("third")).toEqual({ jsonrpc: "2.0", id: "third", result: {} });
+        expect(bootstrapExchanges).toBe(2);
+        expect(forwardedRequests).toBe(2);
+      }
+      child.stdin.end();
+      await withTimeout(new Promise<void>((resolve) => child!.once("exit", () => resolve())));
+    } finally {
+      if (child) await stopChild(child);
+      if (server) await closeServer(server);
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
   it("aborts a hung eager bootstrap when stdin closes", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "synara-stdio-bootstrap-abort-"));
     const bootstrapStarted = deferred<void>();

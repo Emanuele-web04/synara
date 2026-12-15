@@ -29,7 +29,7 @@ export interface ProviderAccountSummary {
 }
 
 /**
- * Whether the Accounts page covers an agent at all: offered in this build (Beta-only
+ * Whether the Accounts page covers an agent at all: offered in this build (pre-release-only
  * agents are hidden on Stable) and not disabled.
  */
 export function isProviderOnAccountsPage(

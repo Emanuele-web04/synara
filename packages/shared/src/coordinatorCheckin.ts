@@ -18,20 +18,61 @@ export const isSilentCoordinatorCheckinReply = (text: string): boolean => {
   return normalized.length === 0 || normalized === COORDINATOR_CHECKIN_SILENT_SENTINEL;
 };
 
+/** A reply still streaming in may be the sentinel on its way ("S", "SILEN", "SILENT."): it is
+ * held back while its trimmed text is a case-insensitive prefix of the sentinel (or the sentinel
+ * itself). Empty text is not: nothing has streamed yet. */
+export const isPendingSilentCoordinatorCheckinReply = (text: string): boolean => {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return false;
+  return (
+    COORDINATOR_CHECKIN_SILENT_SENTINEL.startsWith(trimmed.toUpperCase()) ||
+    isSilentCoordinatorCheckinReply(trimmed)
+  );
+};
+
+/** A reply to hide: the sentinel once settled, or what may still become it while it streams. */
+const isSilentReplyMessage = (message: {
+  readonly text: string;
+  readonly streaming?: boolean | undefined;
+}): boolean =>
+  isSilentCoordinatorCheckinReply(message.text) ||
+  (message.streaming === true && isPendingSilentCoordinatorCheckinReply(message.text));
+
 export interface CoordinatorCheckinMessage {
   readonly id: string;
   readonly role: string;
   readonly text: string;
   readonly turnId?: string | null | undefined;
   readonly dispatchOrigin?: string | undefined;
+  /** Still streaming in: a sentinel prefix ("SIL") stays hidden until it settles. */
+  readonly streaming?: boolean | undefined;
 }
 
-/** Check-in turns are the ones whose user message was dispatched by the
- * automation machinery (heartbeat runs), not by the user or the gateway. */
-export const isCoordinatorCheckinUserMessage = (message: {
+/** The id the automation engine gives a run's user message (`automation:<runId>:message`). */
+const AUTOMATION_RUN_MESSAGE_ID_PREFIX = "automation:";
+/** The first line of an automation run's envelope (`Automation: <name>`). */
+const AUTOMATION_RUN_ENVELOPE_PREFIX = "Automation:";
+
+/** A user message the automation machinery dispatched rather than the user or the gateway: an
+ * automation run, a usage-limit resume, a goal continuation, a worker recovery. Its prompt
+ * never shows in a coordinator conversation. */
+export const isAutomationDispatchedUserMessage = (message: {
   readonly role: string;
   readonly dispatchOrigin?: string | undefined;
 }): boolean => message.role === "user" && message.dispatchOrigin === "automation";
+
+/** Check-in turns are the ones an automation run (a Hub heartbeat or wake) started: its message
+ * carries the run's id or envelope. A usage-limit resume or a goal continuation is also
+ * automation-dispatched, but it carries on the work at hand, so it is no check-in. */
+export const isCoordinatorCheckinUserMessage = (message: {
+  readonly id: string;
+  readonly role: string;
+  readonly text: string;
+  readonly dispatchOrigin?: string | undefined;
+}): boolean =>
+  isAutomationDispatchedUserMessage(message) &&
+  (message.id.startsWith(AUTOMATION_RUN_MESSAGE_ID_PREFIX) ||
+    message.text.startsWith(AUTOMATION_RUN_ENVELOPE_PREFIX));
 
 /**
  * Classify a completed turn against the thread's messages: it is a check-in
@@ -66,7 +107,8 @@ export const coordinatorCheckinTurnReport = (input: {
 
 /**
  * Remove check-in turns from a conversation's message list. Automation user
- * messages never render; their assistant replies render only when non-silent.
+ * messages never render; a check-in's assistant replies render only when
+ * non-silent (and not while a streaming one may still become the sentinel).
  * Returns the filtered messages plus the turnIds that are check-ins, so callers
  * can also drop work/plan rows bound to those turns.
  */
@@ -74,6 +116,9 @@ export const suppressCoordinatorCheckinMessages = <T extends CoordinatorCheckinM
   messages: ReadonlyArray<T>,
 ): { readonly messages: T[]; readonly checkinTurnIds: ReadonlySet<string> } => {
   const checkinTurnIds = new Set<string>();
+  // Turns already answered by a check-in reply: a later "SILENT" in the same turn (a
+  // reply first, then the sentinel) is still a silent check-in line.
+  const answeredCheckinTurnIds = new Set<string>();
   const kept: T[] = [];
   let pendingCheckinTurnId: string | null | undefined;
   let checkinOpen = false;
@@ -86,6 +131,9 @@ export const suppressCoordinatorCheckinMessages = <T extends CoordinatorCheckinM
       checkinOpen = true;
       continue;
     }
+    // Another automation turn (a usage-limit resume, a goal continuation) is ordinary work: only
+    // its prompt stays hidden. A check-in still waiting for its reply keeps waiting.
+    if (isAutomationDispatchedUserMessage(message)) continue;
     if (message.role === "user") {
       checkinOpen = false;
       pendingCheckinTurnId = undefined;
@@ -101,10 +149,18 @@ export const suppressCoordinatorCheckinMessages = <T extends CoordinatorCheckinM
       if (matchesCheckinTurn) {
         checkinOpen = false;
         pendingCheckinTurnId = undefined;
-        if (isSilentCoordinatorCheckinReply(message.text)) continue;
+        if (message.turnId) answeredCheckinTurnIds.add(message.turnId);
+        if (isSilentReplyMessage(message)) continue;
       }
       // An assistant message bound to another turn leaves the check-in pending;
       // its own reply is evaluated when it arrives.
+    } else if (
+      message.role === "assistant" &&
+      message.turnId &&
+      answeredCheckinTurnIds.has(message.turnId) &&
+      isSilentReplyMessage(message)
+    ) {
+      continue;
     }
     kept.push(message);
   }

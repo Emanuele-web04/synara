@@ -10,6 +10,8 @@
     "computer-use-fixtures/measurement.ts",
     "computer-use-fixtures/collect-measurement.ts",
     "computer-use-fixtures/measurement.test.ts",
+    "computer-use-fixtures/native-pair*.ts",
+    "computer-use-fixtures/interaction-bench.test.ts",
     "computer-use-fixtures/packaged-client.ts",
     "computer-use-fixtures/packaged-artifact.ts",
     "computer-use-fixtures/packaged-evidence.ts",

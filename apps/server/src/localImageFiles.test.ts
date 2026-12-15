@@ -12,7 +12,11 @@ import { GitCoreLive } from "./git/Layers/GitCore";
 import { listLocalPreviewWorktreeRoots } from "./workspace/localPreviewWorktrees";
 
 import { resolveCodexHomeOverlayAccountSegment } from "./codexHomePaths.ts";
-import { createLocalPreviewGrant, resolveAllowedLocalPreviewFile } from "./localImageFiles.ts";
+import {
+  createLocalPreviewGrant,
+  LocalPreviewPathIsDirectoryError,
+  resolveAllowedLocalPreviewFile,
+} from "./localImageFiles.ts";
 
 const PreviewGitLayer = GitCoreLive.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "synara-preview-git-" })),
@@ -487,6 +491,18 @@ describe("createLocalPreviewGrant relative recovery", () => {
         worktreeRoots: impostorRoots,
         requestedPath: "../linked/result.png",
       }),
+    );
+  });
+
+  it("rejects an existing directory with a typed directory error", async () => {
+    const directory = makeTempDir("synara-preview-directory-");
+    await assert.rejects(
+      createLocalPreviewGrant({ requestedPath: directory }),
+      (error: unknown) => {
+        assert.ok(error instanceof LocalPreviewPathIsDirectoryError);
+        assert.equal(error.message, "This path is a folder, not a file.");
+        return true;
+      },
     );
   });
 

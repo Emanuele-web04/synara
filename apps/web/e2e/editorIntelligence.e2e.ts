@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { NativeApi } from "@synara/contracts";
+import type { NativeApi, ThreadId } from "@synara/contracts";
 import type { EditorDebugStore } from "../src/components/codeEditor/editorDebugStore";
 
 declare global {
@@ -151,6 +151,24 @@ async function seed(page: Page) {
   );
   projectId = seeded.projectId;
   threadId = seeded.threadId;
+  // The dispatch resolves before the shell stream delivers the thread. A thread route the
+  // client does not know yet falls back to "/" while other threads exist, which would undo
+  // the navigation below; wait until the route's own existence check sees the thread.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (id) => {
+          const storePath = "/src/store.ts";
+          const selectorsPath = "/src/storeSelectors.ts";
+          const [{ useStore }, { createThreadExistsSelector }] = (await Promise.all([
+            import(/* @vite-ignore */ storePath),
+            import(/* @vite-ignore */ selectorsPath),
+          ])) as [typeof import("../src/store"), typeof import("../src/storeSelectors")];
+          return createThreadExistsSelector(id as ThreadId)(useStore.getState());
+        }, threadId),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
 }
 async function editorVisible(page: Page, relativePath: string) {
   // Monaco's native EditContext input has no width until it receives focus.

@@ -8,11 +8,13 @@ import {
 } from "@synara/contracts";
 import { sanitizeDiagnosticError } from "@synara/shared/diagnosticsRedaction";
 
+import { recordFeedbackError } from "./feedbackLog";
 export { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
 
 export async function reportHandledIssue(issue: DesktopDiagnosticIssue): Promise<string | null> {
   try {
     if (typeof window === "undefined") return null;
+    recordFeedbackError(issue.code, issue.reason);
     return (await window.desktopBridge?.betaDiagnostics?.reportIssue?.(issue)) ?? null;
   } catch {
     return null;
@@ -34,6 +36,8 @@ export function rendererRpcActivity(
       case ORCHESTRATION_WS_METHODS.importProject:
         return "project.import";
       case ORCHESTRATION_WS_METHODS.listProjectImports:
+      case ORCHESTRATION_WS_METHODS.listProjectImportThreads:
+      case ORCHESTRATION_WS_METHODS.findProjectImportSessions:
         return "project.import.catalog";
       case ORCHESTRATION_WS_METHODS.loadProjectImportHistory:
         return "project.import.preview";

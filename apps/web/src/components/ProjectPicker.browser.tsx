@@ -224,21 +224,21 @@ describe("ProjectPicker workspace choices", () => {
   });
 });
 
-describe("ProjectPicker new projects", () => {
-  function installNativeApi(overrides: { pickFolder?: () => Promise<string | null> }) {
-    const previous = Object.getOwnPropertyDescriptor(window, "nativeApi");
-    Object.defineProperty(window, "nativeApi", {
-      configurable: true,
-      value: {
-        dialogs: { pickFolder: overrides.pickFolder ?? (async () => null) },
-      },
-    });
-    return () => {
-      if (previous) Object.defineProperty(window, "nativeApi", previous);
-      else Reflect.deleteProperty(window, "nativeApi");
-    };
-  }
+function installNativeApi(overrides: { pickFolder?: () => Promise<string | null> }) {
+  const previous = Object.getOwnPropertyDescriptor(window, "nativeApi");
+  Object.defineProperty(window, "nativeApi", {
+    configurable: true,
+    value: {
+      dialogs: { pickFolder: overrides.pickFolder ?? (async () => null) },
+    },
+  });
+  return () => {
+    if (previous) Object.defineProperty(window, "nativeApi", previous);
+    else Reflect.deleteProperty(window, "nativeApi");
+  };
+}
 
+describe("ProjectPicker new projects", () => {
   afterEach(() => {
     useCreateProjectDialogStore.setState({ isOpen: false });
   });

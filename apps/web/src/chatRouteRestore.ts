@@ -10,6 +10,20 @@ export type LastThreadRoute = {
 
 export type EmptyRouteRestoreRecoveryState = "idle" | "pending" | "done";
 
+// Missing-thread recovery belongs to one thread route. Keeping the thread id with the state
+// means a value left by the previous route is never observed for the next one.
+export type ThreadRouteRecoveryState = {
+  readonly threadId: string;
+  readonly state: EmptyRouteRestoreRecoveryState;
+};
+
+export function resolveThreadRouteRecoveryState(
+  recovery: ThreadRouteRecoveryState | null,
+  threadId: string,
+): EmptyRouteRestoreRecoveryState {
+  return recovery !== null && recovery.threadId === threadId ? recovery.state : "idle";
+}
+
 export const EMPTY_ROUTE_RESTORE_FALLBACK_DELAY_MS = 1_800;
 
 export function resolveRestorableThreadRoute(input: {

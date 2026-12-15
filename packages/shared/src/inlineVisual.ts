@@ -3,8 +3,9 @@
 //          messages its bootstrap posts back to the host.
 // Layer: Shared runtime (consumed by the web transcript; contracts own the payload schema)
 // Exports: INLINE_VISUAL_CONTENT_SECURITY_POLICY, buildInlineVisualDocument,
-//          readInlineVisualFrameMessage, inlineVisualThemeMessage, inlineVisualLinkResult,
-//          clampInlineVisualHeight, INLINE_VISUAL_SERIES_COLORS, readInlineVisualEmbedIds
+//          buildHtmlFilePreviewDocument, readInlineVisualFrameMessage,
+//          inlineVisualThemeMessage, inlineVisualLinkResult, clampInlineVisualHeight,
+//          INLINE_VISUAL_SERIES_COLORS, readInlineVisualEmbedIds
 
 import {
   INLINE_VISUAL_EMBED_FENCE,
@@ -12,35 +13,17 @@ import {
   INLINE_VISUAL_MIN_HEIGHT,
 } from "@synara/contracts";
 
-/**
- * The agent's HTML only ever runs inside an opaque-origin frame (`sandbox`
- * without `allow-same-origin`), loaded from `srcdoc` so no URL (and no auth
- * token in one) is visible to it. This policy is the first element of that
- * document, ahead of every agent byte, so it governs all of the page's own
- * scripts and styles. It allows inline code and data: media while blocking
- * remote resource fetches. A document can only add policies, never relax this one.
- *
- * Not covered by CSP, and therefore not claimed: a page navigating its own
- * frame (HTML is desktop-only, where subframe navigation is blocked before
- * loading). The trusted bootstrap removes WebRTC constructors before agent
- * scripts. HTML messages cannot open host URLs; native host links are separate.
- */
-export const INLINE_VISUAL_CONTENT_SECURITY_POLICY = [
-  "default-src 'none'",
-  "script-src 'unsafe-inline'",
-  "style-src 'unsafe-inline'",
-  "img-src data: blob:",
-  "font-src data:",
-  "media-src data: blob:",
-  "connect-src 'none'",
-  "frame-src 'none'",
-  "child-src 'none'",
-  "worker-src 'none'",
-  "object-src 'none'",
-  "manifest-src 'none'",
-  "base-uri 'none'",
-  "form-action 'none'",
-].join("; ");
+import {
+  STOPPED_METHOD,
+  DISABLE_WEBRTC_SCRIPT,
+  MEMORY_STORAGE_SCRIPT,
+  LEADING_DOCTYPE,
+  INLINE_VISUAL_CONTENT_SECURITY_POLICY,
+} from "./htmlFilePreview";
+export {
+  buildHtmlFilePreviewDocument,
+  INLINE_VISUAL_CONTENT_SECURITY_POLICY,
+} from "./htmlFilePreview";
 
 export type InlineVisualAppearance = "light" | "dark";
 
@@ -75,7 +58,6 @@ const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 const OPEN_LINK_METHOD = "ui/open-link";
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
 const SCROLL_INTENT_METHOD = "synara/notifications/scroll-intent";
-const STOPPED_METHOD = "synara/notifications/visual-stopped";
 const MAX_LINK_LENGTH = 2048;
 const THEME_STYLE_ID = "synara-visual-theme";
 const VARIABLE_NAME_PATTERN = /^--[a-z0-9-]+$/;
@@ -191,12 +173,10 @@ function themeCss(theme: InlineVisualTheme): string {
 const BOOTSTRAP_SCRIPT = `(function(){
 var style=document.getElementById(${JSON.stringify(THEME_STYLE_ID)}),base=${JSON.stringify(BASE_CSS)},parentWindow=window.parent,linkId=0;
 function post(message){if(parentWindow&&parentWindow!==window)parentWindow.postMessage(message,"*");}
-// WebRTC ICE bypasses connect-src. Remove capabilities before agent markup; stop parsing if a runtime cannot enforce that boundary.
-try{["RTCPeerConnection","webkitRTCPeerConnection","mozRTCPeerConnection","RTCIceGatherer","RTCIceTransport","RTCDtlsTransport","RTCRtpSender","RTCRtpReceiver","RTCSctpTransport","RTCQuicTransport"].forEach(function(name){Object.defineProperty(window,name,{value:undefined,writable:false,configurable:false});});}catch(error){window.stop();document.documentElement.replaceChildren();post({jsonrpc:"2.0",method:${JSON.stringify(STOPPED_METHOD)}});return;}
+${DISABLE_WEBRTC_SCRIPT}
 function applyTheme(appearance,variables){if(!style||!variables||typeof variables!=="object")return;var css=":root{color-scheme:"+(appearance==="light"?"light":"dark")+";";for(var name in variables){if(${VARIABLE_NAME_PATTERN.toString()}.test(name))css+=name+":"+String(variables[name]).replace(/[;{}<>]/g,"")+";";}style.textContent=css+"}"+base;}
 window.addEventListener("message",function(event){if(event.source!==parentWindow)return;var data=event.data,params=data&&data.params;if(data&&data.jsonrpc==="2.0"&&data.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&params&&params.styles)applyTheme(params.theme,params.styles.variables);});
-function memoryStorage(){var items=new Map();return{get length(){return items.size;},key:function(index){var keys=Array.from(items.keys());return index>=0&&index<keys.length?keys[index]:null;},getItem:function(key){key=String(key);return items.has(key)?items.get(key):null;},setItem:function(key,value){items.set(String(key),String(value));},removeItem:function(key){items.delete(String(key));},clear:function(){items.clear();}};}
-["localStorage","sessionStorage"].forEach(function(name){try{window[name].getItem("");}catch(error){try{Object.defineProperty(window,name,{value:memoryStorage(),configurable:true});}catch(ignored){}}});
+${MEMORY_STORAGE_SCRIPT}
 document.addEventListener("click",function(event){if(!event.isTrusted||event.defaultPrevented)return;var path=event.composedPath(),anchor=null;for(var i=0;i<path.length;i++){var node=path[i];if(node&&node.matches&&node.matches("a[href]")){anchor=node;break;}}if(!anchor)return;var href=anchor.getAttribute("href")||"";event.preventDefault();if(href.charAt(0)==="#"){var target=href.length>1?document.getElementById(decodeURIComponent(href.slice(1))):null;if(target)target.scrollIntoView();return;}var url;try{url=new URL(href);}catch(error){return;}if(url.protocol==="http:"||url.protocol==="https:")post({jsonrpc:"2.0",id:"link-"+(++linkId),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:url.href}});},true);
 var lastHeight=-1;function reportSize(){var root=document.documentElement,height=Math.ceil(root.scrollHeight>root.clientHeight?root.scrollHeight:root.getBoundingClientRect().height);if(height===lastHeight)return;lastHeight=height;post({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:height}});}
 if(window.ResizeObserver){var observer=new ResizeObserver(reportSize);observer.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)observer.observe(document.body);});}
@@ -207,8 +187,6 @@ var touchY=null;window.addEventListener("touchstart",function(event){touchY=even
 window.addEventListener("touchmove",function(event){if(touchY===null||event.touches.length!==1)return;var y=event.touches[0].clientY;if(y!==touchY){scrollIntent(y>touchY);touchY=y;}},{passive:true,capture:true});
 window.addEventListener("keydown",function(event){if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey)return;var target=event.target;if(target&&(target.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName||"")))return;var key=event.key;if(key==="ArrowUp"||key==="PageUp"||key==="Home"||(key===" "&&event.shiftKey))scrollIntent(true);else if(key==="ArrowDown"||key==="PageDown"||key==="End"||key===" ")scrollIntent(false);},true);
 })();`;
-
-const LEADING_DOCTYPE = /^﻿?\s*<!doctype[^>]*>/i;
 
 /**
  * The `srcdoc` for a visual. Policy, theme, and bootstrap come before every

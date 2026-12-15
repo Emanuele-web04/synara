@@ -63,6 +63,23 @@ describe("buildProviderChildEnvironment", () => {
     });
   });
 
+  it("strips control-plane and injection-hook keys in any casing", () => {
+    const env = buildProviderChildEnvironment({
+      provider: "claude",
+      baseEnv: {
+        PATH: "/usr/bin",
+        Synara_Auth_Token: "windows-case-variant",
+        synara_browser_host_capability: "private-desktop-capability",
+        node_options: "--require=/tmp/inject.js",
+        Node_Path: "/tmp/modules",
+        bun_options: "--preload=/tmp/inject.ts",
+        electron_run_as_node: "1",
+      },
+    });
+
+    expect(env).toEqual({ PATH: "/usr/bin" });
+  });
+
   it("admits only explicitly granted capability keys", () => {
     const env = buildProviderChildEnvironment({
       provider: "codex",

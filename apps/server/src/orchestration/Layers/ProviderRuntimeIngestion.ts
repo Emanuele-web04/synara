@@ -9,6 +9,7 @@ import {
   isToolLifecycleItemType,
   MessageId,
   type OrchestrationCheckpointFile,
+  type OrchestrationCommand,
   type OrchestrationEvent,
   type OrchestrationProjectShell,
   type OrchestrationProposedPlanId,
@@ -480,7 +481,8 @@ function reasoningSummaryBufferKey(
   if (
     (event.provider !== "codex" &&
       event.provider !== "antigravity" &&
-      event.provider !== "claudeAgent") ||
+      event.provider !== "claudeAgent" &&
+      event.provider !== "opencode") ||
     !event.itemId
   ) {
     return null;
@@ -488,7 +490,9 @@ function reasoningSummaryBufferKey(
   if (
     event.type === "content.delta" &&
     (event.payload.streamKind === "reasoning_summary_text" ||
-      ((event.provider === "antigravity" || event.provider === "claudeAgent") &&
+      ((event.provider === "antigravity" ||
+        event.provider === "claudeAgent" ||
+        event.provider === "opencode") &&
         event.payload.streamKind === "reasoning_text"))
   ) {
     return [threadId, event.turnId ?? "no-turn", event.itemId].join(":");
@@ -521,11 +525,9 @@ function withBufferedReasoningSummary(
   event: ProviderRuntimeEvent,
   summary: BufferedReasoningSummary | undefined,
 ): ProviderRuntimeEvent {
+  // The caller has already verified the provider through the reasoning buffer key.
   if (
     event.type !== "item.completed" ||
-    (event.provider !== "codex" &&
-      event.provider !== "antigravity" &&
-      event.provider !== "claudeAgent") ||
     event.payload.itemType !== "reasoning" ||
     readableReasoningDetail(event.payload.detail)
   ) {
@@ -1211,6 +1213,19 @@ const make = Effect.gen(function* () {
     return { admitted: true, budgetKey } as const;
   });
 
+  // A rollback may commit between reading the journal and dispatch, even
+  // during restart. Consume only this obsolete write, leaving other work in
+  // the same runtime event (including session cleanup) and retries intact.
+  const dispatchAssistantMessage = (
+    command: Extract<
+      OrchestrationCommand,
+      { type: "thread.message.assistant.delta" | "thread.message.assistant.complete" }
+    >,
+  ) =>
+    orchestrationEngine
+      .dispatch(command)
+      .pipe(Effect.catchTag("OrchestrationTurnRemovedError", () => Effect.void));
+
   const dispatchActivityUpdate = Effect.fnUntraced(function* (
     event: ProviderRuntimeEvent,
     threadId: ThreadId,
@@ -1319,15 +1334,51 @@ const make = Effect.gen(function* () {
   // PERF: cheap counterpart to getThreadDetail for events that never read the
   // heavy thread arrays. Loads only the shell projection and promotes it with
   // empty arrays. See eventNeedsHeavyThreadDetail.
+  // Cache shell details across consecutive `content.delta` events (invalidated
+  // immediately on any non-delta event for the thread or after 500ms) so rapid
+  // token streaming doesn't run a 3-query SQLite transaction per delta.
+  const DELTA_THREAD_SHELL_CACHE_TTL_MS = 500;
+  const deltaThreadShellCache = new Map<
+    ThreadId,
+    {
+      readonly detail: OrchestrationThreadWithoutActivities;
+      readonly expiresAtMs: number;
+    }
+  >();
+
   const getThreadShellDetail = Effect.fnUntraced(function* (
     threadId: ThreadId,
+    options?: { readonly allowDeltaCache?: boolean },
   ): Effect.fn.Return<OrchestrationThreadWithoutActivities | undefined> {
+    if (options?.allowDeltaCache) {
+      const cached = deltaThreadShellCache.get(threadId);
+      if (cached && cached.expiresAtMs > Date.now()) {
+        return cached.detail;
+      }
+      deltaThreadShellCache.delete(threadId);
+    } else {
+      deltaThreadShellCache.delete(threadId);
+    }
     const shell = Option.getOrUndefined(
       yield* projectionSnapshotQuery
         .getThreadShellById(threadId)
         .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
     );
-    return shell ? threadDetailFromShell(shell) : undefined;
+    if (!shell) {
+      deltaThreadShellCache.delete(threadId);
+      return undefined;
+    }
+    const detail = threadDetailFromShell(shell);
+    if (options?.allowDeltaCache) {
+      if (deltaThreadShellCache.size >= 128) {
+        deltaThreadShellCache.clear();
+      }
+      deltaThreadShellCache.set(threadId, {
+        detail,
+        expiresAtMs: Date.now() + DELTA_THREAD_SHELL_CACHE_TTL_MS,
+      });
+    }
+    return detail;
   });
 
   const getProjectShell = Effect.fnUntraced(function* (
@@ -1586,7 +1637,8 @@ const make = Effect.gen(function* () {
                   ),
                   threadId,
                   type: "item.completed",
-                  ...(summary.sourceEvent.provider === "claudeAgent"
+                  ...(summary.sourceEvent.provider === "claudeAgent" ||
+                  summary.sourceEvent.provider === "opencode"
                     ? { createdAt: summary.createdAt }
                     : {}),
                   payload: {
@@ -1719,7 +1771,7 @@ const make = Effect.gen(function* () {
       const spilled = bufferedTextSpilledByMessageKey.has(segmentKey);
       if (segments.length > 1 && !spilled) {
         for (const [segmentIndex, segment] of segments.entries()) {
-          yield* orchestrationEngine.dispatch({
+          yield* dispatchAssistantMessage({
             type: "thread.message.assistant.delta",
             commandId: providerCommandId(
               input.event,
@@ -1739,7 +1791,7 @@ const make = Effect.gen(function* () {
       }
       const bufferedSegmentStartedAt = spilled ? undefined : segments[0]?.startedAt;
       const bufferedSegmentSequence = spilled ? undefined : segments[0]?.sequence;
-      yield* orchestrationEngine.dispatch({
+      yield* dispatchAssistantMessage({
         type: "thread.message.assistant.delta",
         commandId: providerCommandId(input.event, input.tagBase, input.messageId),
         threadId: input.threadId,
@@ -1951,7 +2003,7 @@ const make = Effect.gen(function* () {
       const prepared = yield* stageInlineMessageImages(input.threadId, input.messageId, commandId);
       // Dispatch failures can be retryable or uncertain. Keep staging for the same
       // journal operation to reclaim; abandoned uploads expire through the normal TTL.
-      yield* orchestrationEngine.dispatch({
+      yield* dispatchAssistantMessage({
         type: "thread.message.assistant.complete",
         commandId,
         threadId: input.threadId,
@@ -2057,7 +2109,7 @@ const make = Effect.gen(function* () {
       let dispatchedDelta = false;
       if (missingMarkdown.length > 0) {
         const joined = missingMarkdown.join("\n\n");
-        yield* orchestrationEngine.dispatch({
+        yield* dispatchAssistantMessage({
           type: "thread.message.assistant.delta",
           commandId: providerCommandId(input.event, "generated-image-delta", targetMessageId),
           threadId: input.threadId,
@@ -2485,9 +2537,15 @@ const make = Effect.gen(function* () {
       // shell so high-frequency streaming events don't re-decode the whole
       // transcript. See eventNeedsHeavyThreadDetail for the safety rationale.
       const needsHeavyThreadDetail = eventNeedsHeavyThreadDetail(event);
+      const allowDeltaShellCache = !needsHeavyThreadDetail && event.type === "content.delta";
+      if (!allowDeltaShellCache) {
+        deltaThreadShellCache.delete(event.threadId);
+      }
       const parentThread = needsHeavyThreadDetail
         ? yield* getThreadDetail(event.threadId)
-        : yield* getThreadShellDetail(event.threadId);
+        : yield* getThreadShellDetail(event.threadId, {
+            allowDeltaCache: allowDeltaShellCache,
+          });
       if (!parentThread) return;
 
       // A subagent launched from inside another subagent's conversation (a
@@ -2739,6 +2797,22 @@ const make = Effect.gen(function* () {
         return;
       }
       const thread = targetThreadResolution.thread;
+
+      // A late completion can empty the replacement's buffer if a provider
+      // reuses its item ID. Discard obsolete assistant events before they can
+      // claim a delivery mode or touch message state. Dispatch checks again
+      // in case a rewind commits while this event is being processed.
+      if (
+        ((event.type === "content.delta" && event.payload.streamKind === "assistant_text") ||
+          (event.type === "item.completed" && event.payload.itemType === "assistant_message")) &&
+        event.turnId !== undefined &&
+        (yield* orchestrationEngine.isAssistantTurnRemoved(
+          thread.id,
+          TurnId.makeUnsafe(event.turnId),
+        ))
+      ) {
+        return;
+      }
 
       // A subagent's brief (or a later message it got on resume) arrives as a
       // user-message item on its child thread. Record it there as a message
@@ -3110,6 +3184,12 @@ const make = Effect.gen(function* () {
             }
           }
 
+          const negotiatedSteering =
+            event.type === "turn.started" && event.provider === "antigravity"
+              ? event.payload.supportsNativeTurnSteering
+              : event.type !== "session.exited" && thread.session?.providerName === event.provider
+                ? thread.session.supportsNativeTurnSteering
+                : undefined;
           yield* orchestrationEngine.dispatch({
             type: "thread.session.set",
             ...(terminalRecovery ? { usageLimitRecovery: terminalRecovery } : {}),
@@ -3124,6 +3204,9 @@ const make = Effect.gen(function* () {
                 thread.session?.providerInstanceId ??
                 readModelSelectionProviderInstanceId(thread.modelSelection),
               runtimeMode: thread.session?.runtimeMode ?? "full-access",
+              ...(negotiatedSteering !== undefined
+                ? { supportsNativeTurnSteering: negotiatedSteering }
+                : {}),
               activeTurnId: nextActiveTurnId,
               lastError,
               updatedAt: now,
@@ -3465,7 +3548,7 @@ const make = Effect.gen(function* () {
                 assistantDelta,
               )
             : undefined;
-          yield* orchestrationEngine.dispatch({
+          yield* dispatchAssistantMessage({
             type: "thread.message.assistant.delta",
             commandId,
             threadId: thread.id,
@@ -3497,7 +3580,7 @@ const make = Effect.gen(function* () {
               // Safety valve: flush the whole buffered text to cap memory. The
               // spill is dispatched before any buffer changes so a retry
               // rebuilds the same chunk instead of losing the buffered prefix.
-              yield* orchestrationEngine.dispatch({
+              yield* dispatchAssistantMessage({
                 type: "thread.message.assistant.delta",
                 commandId: providerCommandId(
                   event,
@@ -3551,7 +3634,7 @@ const make = Effect.gen(function* () {
             segmentState.bufferedThroughSequence = runtimeSequence;
           }
         } else {
-          yield* orchestrationEngine.dispatch({
+          yield* dispatchAssistantMessage({
             type: "thread.message.assistant.delta",
             commandId: providerCommandId(event, "assistant-delta", assistantMessageId),
             threadId: thread.id,
@@ -4119,7 +4202,10 @@ const make = Effect.gen(function* () {
       const isNativeSteer =
         event.payload.dispatchMode === "steer" &&
         steerProvider !== undefined &&
-        providerSupportsNativeTurnSteering(steerProvider);
+        providerSupportsNativeTurnSteering(
+          steerProvider,
+          thread?.session?.supportsNativeTurnSteering,
+        );
       let deliveryTurnId: TurnId | undefined;
       if (isNativeSteer) {
         let activeTurnId = thread?.session?.activeTurnId ?? undefined;

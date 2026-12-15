@@ -3,6 +3,7 @@
 // Layer: Shared web shell chrome
 // Depends on: Sidebar state plus AppNavigationButtons
 
+import { DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR } from "@synara/shared/desktopChrome";
 import {
   createContext,
   useCallback,
@@ -14,10 +15,15 @@ import {
   type ReactNode,
 } from "react";
 
+import {
+  DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
+  MACOS_FULLSCREEN_ATTRIBUTE,
+  RAIL_LAYOUT_TOP_BAR_CLASS,
+} from "~/hooks/useDesktopTopBarGutter";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { AppNavigationButtons } from "./AppNavigationButtons";
 import { SIDEBAR_OFFCANVAS_MOTION_CLASS, SidebarTrigger, useSidebar } from "./ui/sidebar";
-import { cn } from "~/lib/utils";
+import { cn, getNavigatorPlatform, isLinuxPlatform, isMacNavigatorPlatform } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
 const LEADING_CONTROLS_CLASS = "flex shrink-0 items-center gap-0.5";
@@ -35,7 +41,7 @@ export function SidebarLeadingControls({ className }: { className?: string }) {
   return (
     <div className={cn(LEADING_CONTROLS_CLASS, className)}>
       <SidebarTrigger
-        className="size-7 shrink-0 text-muted-foreground/75 hover:text-foreground"
+        className="size-7 shrink-0 text-[var(--color-text-foreground-tertiary)] hover:text-foreground"
         aria-label={t("workspace:sidebar_toggleThreadSidebar")}
       />
       <AppNavigationButtons className="ms-0" />
@@ -72,8 +78,9 @@ function pendingLeadingPaddingShift(anchor: HTMLElement, boundary: HTMLElement):
   return shift;
 }
 
-type RegisterLeadingControlsAnchor = (element: HTMLElement) => () => void;
+type RegisterLeadingControlsAnchor = (element: HTMLElement, fallback: boolean) => () => void;
 
+const DockedControlsVisible = createContext(false);
 const LeadingControlsDockContext = createContext<RegisterLeadingControlsAnchor | null>(null);
 
 /**
@@ -95,11 +102,12 @@ export function SidebarLeadingControlsDock({
   railSlot: HTMLElement | null;
   children: ReactNode;
 }) {
-  const { isMobile } = useSidebar();
+  const { isMobile, open } = useSidebar();
   const anchors = useRef(new Set<HTMLElement>());
+  const fallbackAnchor = useRef<HTMLElement | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number; animate: boolean } | null>(null);
-  const registerAnchor = useCallback<RegisterLeadingControlsAnchor>((element) => {
+  const registerAnchor = useCallback<RegisterLeadingControlsAnchor>((element, fallback) => {
     const selectLeadingAnchor = () => {
       // Split panes reserve several boxes; shell chrome belongs to the first header.
       let leading: HTMLElement | null = null;
@@ -111,11 +119,13 @@ export function SidebarLeadingControlsDock({
           leading = candidate;
         }
       }
-      setAnchor(leading);
+      setAnchor(leading ?? fallbackAnchor.current);
     };
-    anchors.current.add(element);
+    if (fallback) fallbackAnchor.current = element;
+    else anchors.current.add(element);
     selectLeadingAnchor();
     return () => {
+      if (fallbackAnchor.current === element) fallbackAnchor.current = null;
       anchors.current.delete(element);
       selectLeadingAnchor();
     };
@@ -126,15 +136,18 @@ export function SidebarLeadingControlsDock({
       setPosition(null);
       return;
     }
+    const routeAnchor = routeColumn && railSlot && routeColumn.contains(anchor);
+    const routeSlot = routeAnchor ? anchor.closest("[data-sidebar-leading-slot]") : null;
+    // Only the route header that owns the dock may borrow space over the rail.
+    routeSlot?.setAttribute("data-docked", "");
     const measure = () => {
       const rect = anchor.getBoundingClientRect();
-      const x =
-        routeColumn && railSlot && routeColumn.contains(anchor)
-          ? rect.left -
-            routeColumn.getBoundingClientRect().left +
-            railSlot.getBoundingClientRect().right +
-            pendingLeadingPaddingShift(anchor, routeColumn)
-          : rect.left;
+      const x = routeAnchor
+        ? rect.left -
+          routeColumn.getBoundingClientRect().left +
+          railSlot.getBoundingClientRect().right +
+          pendingLeadingPaddingShift(anchor, routeColumn)
+        : rect.left;
       const y = rect.top;
       setPosition((current) =>
         current && current.x === x && current.y === y ? current : { x, y, animate: !!current },
@@ -142,7 +155,35 @@ export function SidebarLeadingControlsDock({
     };
     measure();
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+
+    // Fullscreen on macOS and the GNOME layout reply can move the anchor without a resize.
+    const topBar =
+      isDesktopPresentation && (isMacNavigatorPlatform() || isLinuxPlatform(getNavigatorPlatform()))
+        ? anchor.closest(`.app-shell-top-strip, .${RAIL_LAYOUT_TOP_BAR_CLASS}`)
+        : null;
+    let gutterObserver: MutationObserver | undefined;
+    if (topBar) {
+      const root = document.documentElement;
+      const readGutter = () =>
+        !root.hasAttribute(MACOS_FULLSCREEN_ATTRIBUTE) &&
+        topBar.classList.contains(DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS)
+          ? root.style.getPropertyValue(DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR)
+          : null;
+      let gutter = readGutter();
+      gutterObserver = new MutationObserver(() => {
+        const nextGutter = readGutter();
+        if (nextGutter === gutter) return;
+        gutter = nextGutter;
+        measure();
+      });
+      gutterObserver.observe(topBar, { attributeFilter: ["class"] });
+      gutterObserver.observe(root, { attributeFilter: ["style", MACOS_FULLSCREEN_ATTRIBUTE] });
+    }
+    return () => {
+      routeSlot?.removeAttribute("data-docked");
+      gutterObserver?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   }, [anchor, railSlot, routeColumn]);
 
   // Phones keep the cluster inside the host header (the drawer floats over content).
@@ -165,12 +206,17 @@ export function SidebarLeadingControlsDock({
                 SIDEBAR_OFFCANVAS_MOTION_CLASS,
               ),
           )}
-          style={{ transform: `translate3d(${position.x}px, ${position.y}px, 0)` }}
+          data-sidebar-leading-rail={railSlot ? "" : undefined}
+          style={{
+            transform: `translate3d(var(--fullscreen-leading-controls-x, ${position.x}px), ${position.y}px, 0)`,
+          }}
         >
           <SidebarLeadingControls />
         </div>
       ) : null}
-      {children}
+      <DockedControlsVisible.Provider value={!isMobile && !open && !!anchor}>
+        {children}
+      </DockedControlsVisible.Provider>
     </LeadingControlsDockContext.Provider>
   );
 }
@@ -181,19 +227,22 @@ export function SidebarLeadingControlsDock({
 function SidebarLeadingControlsAnchor({
   register,
   active = true,
+  fallback = false,
 }: {
-  register: RegisterLeadingControlsAnchor;
+  register?: RegisterLeadingControlsAnchor;
   active?: boolean;
+  fallback?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(
-    () => (active && ref.current ? register(ref.current) : undefined),
-    [active, register],
+    () => (active && ref.current ? register?.(ref.current, fallback) : undefined),
+    [active, fallback, register],
   );
 
   return (
     <div
       ref={ref}
+      data-sidebar-leading-space={!register ? "" : undefined}
       aria-hidden
       className={cn(LEADING_CONTROLS_CLASS, active && "[-webkit-app-region:no-drag]")}
     >
@@ -208,14 +257,20 @@ function SidebarLeadingControlsAnchor({
   );
 }
 
+/** Headers covering the chat (editor and maximized panels) leave room for the existing
+ * dock without claiming its position, even under the right panel's own SidebarProvider. */
+export function DockedNavigationSpace() {
+  return useContext(DockedControlsVisible) ? <SidebarLeadingControlsAnchor /> : null;
+}
+
 /**
  * Where a host places the cluster: a reserved box under a
  * {@link SidebarLeadingControlsDock}, the cluster itself anywhere else.
  */
-export function SidebarLeadingControlsSlot() {
+export function SidebarLeadingControlsSlot({ fallback = false }: { fallback?: boolean }) {
   const register = useContext(LeadingControlsDockContext);
   return register ? (
-    <SidebarLeadingControlsAnchor register={register} />
+    <SidebarLeadingControlsAnchor register={register} fallback={fallback} />
   ) : (
     <SidebarLeadingControls />
   );
@@ -249,8 +304,9 @@ export function SidebarHeaderNavigationControls({
   return (
     <div
       aria-hidden
+      data-sidebar-leading-slot
       className={cn(
-        "grid shrink-0 transition-[grid-template-columns,margin] motion-reduce:transition-none",
+        "grid shrink-0 transition-[grid-template-columns,margin-inline-end] motion-reduce:transition-none",
         SIDEBAR_OFFCANVAS_MOTION_CLASS,
         shown ? "grid-cols-[1fr]" : cn("grid-cols-[0fr]", collapsedGapClassName),
       )}

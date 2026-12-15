@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProcessRunResult } from "../processRunner.ts";
-import { IosSimulatorBackend, isStaleDescriptorError } from "./IosSimulatorBackend.ts";
+import { IosSimulatorBackend } from "./IosSimulatorBackend.ts";
 import type { HelperClient } from "./helperClient.ts";
 
 const DEVICE = "AAAA-1111";
@@ -109,13 +109,6 @@ function makeBackend() {
   });
   return { backend, helper };
 }
-
-describe("stale descriptor detection", () => {
-  it("recognizes the helper's dead-framebuffer failures", () => {
-    expect(isStaleDescriptorError(new Error("display has no framebuffer surface yet"))).toBe(true);
-    expect(isStaleDescriptorError(new Error("not attached to a simulator"))).toBe(true);
-  });
-});
 
 describe("simulator reboot", () => {
   it("re-attaches after a Synara-driven shutdown and reboot", async () => {

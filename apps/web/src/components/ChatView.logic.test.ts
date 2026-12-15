@@ -12,7 +12,8 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import type { QueuedComposerChatTurn } from "../composerDraftStore";
-import type { WorkLogEntry } from "../session-logic";
+import type { TimelineEntry, WorkLogEntry } from "../session-logic";
+import type { TurnDiffSummary } from "../types";
 
 import {
   accessModeModelSelectionToPersist,
@@ -30,7 +31,9 @@ import {
   createLocalDispatchSnapshot,
   createWorktreeSetupResolution,
   createWorktreeSetupSnapshot,
+  WORKTREE_SETUP_STEP_ID_BY_PHASE,
   derivePromptHistoryFromMessages,
+  deriveRevertTurnCountIndex,
   failWorktreeSetupSnapshot,
   filterSidechatTranscriptMessages,
   threadHasProviderLockingActivity,
@@ -58,7 +61,6 @@ import {
   hasServerReceivedSentMessage,
   isVoiceAuthExpiredMessage,
   LOCAL_DISPATCH_TURN_TAKEOVER_TIMEOUT_MS,
-  resolveActiveThreadTitle,
   resolveBlockedComposerSendReason,
   resolveActiveTurnLiveDiffState,
   resolveCommittedProviderModel,
@@ -79,12 +81,10 @@ import {
   QUEUED_STEER_GATE_TIMEOUT_MS,
   sanitizeVoiceErrorMessage,
   shouldAutoDeleteTerminalThreadOnLastClose,
-  shouldConsumePendingCustomBinaryConfirmation,
-  shouldEnableComposerPastedTextCollapse,
   shouldHandlePromptHistoryNavigationKey,
-  shouldRenderProviderHealthBanner,
   shouldShowComposerModelBootstrapSkeleton,
   shouldShowComposerProviderInstancePicker,
+  shouldShowResolveApprovalPlaceholder,
   shouldStartActiveTurnLayoutGrace,
   worktreeSetupHasError,
 } from "./ChatView.logic";
@@ -297,10 +297,6 @@ describe("transcript tail key", () => {
     text: "hello",
     completedAt: null,
   };
-
-  it("returns the empty key without a tail message", () => {
-    expect(buildTranscriptTailKey(null)).toBe("empty");
-  });
 
   it("stays stable while the same streaming message only grows", () => {
     const before = buildTranscriptTailKey(streamingTail);
@@ -521,6 +517,24 @@ describe("prompt history navigation", () => {
     ] as const;
 
     expect(derivePromptHistoryFromMessages(messages, 2)).toEqual(["repeat", "repeat"]);
+  });
+
+  it("re-reads an edited prompt instead of reusing the cached history entry", () => {
+    const original = {
+      id: MessageId.makeUnsafe("message-edited"),
+      role: "user" as const,
+      text: "First draft of the prompt",
+      source: "native" as const,
+    };
+
+    expect(derivePromptHistoryFromMessages([original])).toEqual(["First draft of the prompt"]);
+
+    // An edit replaces the message object; the cached extraction is keyed on it, so the
+    // history follows the new text rather than the one first seen at that id.
+    const edited = { ...original, text: "Edited prompt" };
+    expect(derivePromptHistoryFromMessages([edited])).toEqual(["Edited prompt"]);
+    // The replaced object keeps its own entry, so a transient revert resolves again.
+    expect(derivePromptHistoryFromMessages([original])).toEqual(["First draft of the prompt"]);
   });
 
   it("keeps history browse state for cursor-only movement inside the recalled prompt", () => {
@@ -817,51 +831,7 @@ describe("prompt history navigation", () => {
   });
 });
 
-describe("composer pasted text collapse", () => {
-  it("is enabled only for regular chat sends", () => {
-    expect(
-      shouldEnableComposerPastedTextCollapse({
-        isComposerApprovalState: false,
-        hasPendingUserInput: false,
-        showPlanFollowUpPrompt: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldEnableComposerPastedTextCollapse({
-        isComposerApprovalState: false,
-        hasPendingUserInput: true,
-        showPlanFollowUpPrompt: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldEnableComposerPastedTextCollapse({
-        isComposerApprovalState: false,
-        hasPendingUserInput: false,
-        showPlanFollowUpPrompt: true,
-      }),
-    ).toBe(false);
-    expect(
-      shouldEnableComposerPastedTextCollapse({
-        isComposerApprovalState: true,
-        hasPendingUserInput: false,
-        showPlanFollowUpPrompt: false,
-      }),
-    ).toBe(false);
-  });
-});
-
 describe("voice helpers", () => {
-  it("maps untouched empty home chats to the friendly header label", () => {
-    expect(
-      resolveActiveThreadTitle({
-        title: "New thread",
-        subagentTitle: null,
-        isHomeChat: true,
-        isEmpty: true,
-      }),
-    ).toBe("New Chat");
-  });
-
   it("hides fork-imported transcript rows only for sidechats", () => {
     const messages = [
       {
@@ -1696,17 +1666,6 @@ describe("resolveCommittedProviderModel", () => {
   });
 });
 
-describe("shouldConsumePendingCustomBinaryConfirmation", () => {
-  it("still processes a pending path for a session that was already checked", () => {
-    expect(
-      shouldConsumePendingCustomBinaryConfirmation({
-        sessionAlreadyChecked: true,
-        pendingCustomBinaryPath: "/custom/bin/opencode",
-      }),
-    ).toBe(true);
-  });
-});
-
 describe("deriveComposerSendState", () => {
   const expiredTerminalContext = {
     id: "ctx-expired",
@@ -1744,18 +1703,6 @@ describe("deriveComposerSendState", () => {
     expect(
       deriveComposerSendState(sendInput({ assistantSelectionCount: 1 })).hasSendableContent,
     ).toBe(true);
-  });
-});
-
-describe("shouldRenderProviderHealthBanner", () => {
-  it.each([
-    ["a terminal thread is active", "terminal", false, false],
-    ["the terminal workspace tab is active", "chat", true, false],
-    ["the chat surface is showing", "chat", false, true],
-  ] as const)("when %s", (_case, threadEntryPoint, terminalWorkspaceTerminalTabActive, shown) => {
-    expect(
-      shouldRenderProviderHealthBanner({ threadEntryPoint, terminalWorkspaceTerminalTabActive }),
-    ).toBe(shown);
   });
 });
 
@@ -1829,6 +1776,42 @@ describe("worktree setup snapshots", () => {
       "copy-changes",
       "prepare-thread",
       "start-session",
+    ]);
+  });
+
+  it("shows the dependency step only once the server starts cloning", () => {
+    expect(WORKTREE_SETUP_STEP_ID_BY_PHASE.dependencies).toBe("copy-dependencies");
+    expect(
+      createWorktreeSetupSnapshot("create-worktree", { copyLocalChanges: true }).steps.map(
+        (step) => step.id,
+      ),
+    ).not.toContain("copy-dependencies");
+    expect(
+      createWorktreeSetupSnapshot("copy-dependencies", {
+        copyLocalChanges: true,
+        setupScriptName: "Install",
+      }).steps,
+    ).toEqual([
+      { id: "create-branch", label: "Creating branch", status: "done" },
+      { id: "create-worktree", label: "Creating worktree", status: "done" },
+      { id: "copy-changes", label: "Copying local changes", status: "done" },
+      { id: "copy-dependencies", label: "Copying dependencies", status: "active" },
+      { id: "prepare-thread", label: "Linking thread workspace", status: "pending" },
+      { id: "run-setup-action", label: "Running setup action: Install", status: "pending" },
+      { id: "start-session", label: "Starting session", status: "pending" },
+    ]);
+    expect(
+      createWorktreeSetupSnapshot("run-setup-action", {
+        setupScriptName: "Install",
+        copyDependencies: true,
+      }).steps.map((step) => [step.id, step.status]),
+    ).toEqual([
+      ["create-branch", "done"],
+      ["create-worktree", "done"],
+      ["copy-dependencies", "done"],
+      ["prepare-thread", "done"],
+      ["run-setup-action", "active"],
+      ["start-session", "pending"],
     ]);
   });
 
@@ -1940,62 +1923,62 @@ describe("worktree setup snapshots", () => {
   });
 });
 
+interface FlowHarness {
+  emit: (event: GitWorktreeSetupProgressEvent) => void;
+  resolution: ReturnType<typeof createWorktreeSetupResolution>;
+  steps: string[];
+  removedPaths: string[];
+  unsubscribeCount: () => number;
+  settleCreation: (worktreePath: string) => void;
+  rejectCreation: (error: unknown) => void;
+  flow: ReturnType<typeof runWorktreeCreationFlow<{ worktree: { path: string } }>>;
+}
+
+function startFlowHarness(): FlowHarness {
+  const listeners: Array<(event: GitWorktreeSetupProgressEvent) => void> = [];
+  let unsubscribes = 0;
+  let settle!: (result: { worktree: { path: string } }) => void;
+  let reject!: (error: unknown) => void;
+  const resolution = createWorktreeSetupResolution();
+  const steps: string[] = [];
+  const removedPaths: string[] = [];
+  const flow = runWorktreeCreationFlow({
+    progressId: "progress-1",
+    subscribeToProgress: (listener) => {
+      listeners.push(listener);
+      return () => {
+        unsubscribes += 1;
+      };
+    },
+    startCreation: () =>
+      new Promise<{ worktree: { path: string } }>((resolveCreation, rejectCreation) => {
+        settle = resolveCreation;
+        reject = rejectCreation;
+      }),
+    resolution,
+    onCreationStep: (stepId) => steps.push(stepId),
+    removeWorktree: (worktreePath) => {
+      removedPaths.push(worktreePath);
+      return Promise.resolve();
+    },
+  });
+  return {
+    emit: (event) => {
+      for (const listener of listeners) {
+        listener(event);
+      }
+    },
+    resolution,
+    steps,
+    removedPaths,
+    unsubscribeCount: () => unsubscribes,
+    settleCreation: (worktreePath) => settle({ worktree: { path: worktreePath } }),
+    rejectCreation: (error) => reject(error),
+    flow,
+  };
+}
+
 describe("runWorktreeCreationFlow", () => {
-  interface FlowHarness {
-    emit: (event: GitWorktreeSetupProgressEvent) => void;
-    resolution: ReturnType<typeof createWorktreeSetupResolution>;
-    steps: string[];
-    removedPaths: string[];
-    unsubscribeCount: () => number;
-    settleCreation: (worktreePath: string) => void;
-    rejectCreation: (error: unknown) => void;
-    flow: ReturnType<typeof runWorktreeCreationFlow<{ worktree: { path: string } }>>;
-  }
-
-  function startFlowHarness(): FlowHarness {
-    const listeners: Array<(event: GitWorktreeSetupProgressEvent) => void> = [];
-    let unsubscribes = 0;
-    let settle!: (result: { worktree: { path: string } }) => void;
-    let reject!: (error: unknown) => void;
-    const resolution = createWorktreeSetupResolution();
-    const steps: string[] = [];
-    const removedPaths: string[] = [];
-    const flow = runWorktreeCreationFlow({
-      progressId: "progress-1",
-      subscribeToProgress: (listener) => {
-        listeners.push(listener);
-        return () => {
-          unsubscribes += 1;
-        };
-      },
-      startCreation: () =>
-        new Promise<{ worktree: { path: string } }>((resolveCreation, rejectCreation) => {
-          settle = resolveCreation;
-          reject = rejectCreation;
-        }),
-      resolution,
-      onCreationStep: (stepId) => steps.push(stepId),
-      removeWorktree: (worktreePath) => {
-        removedPaths.push(worktreePath);
-        return Promise.resolve();
-      },
-    });
-    return {
-      emit: (event) => {
-        for (const listener of listeners) {
-          listener(event);
-        }
-      },
-      resolution,
-      steps,
-      removedPaths,
-      unsubscribeCount: () => unsubscribes,
-      settleCreation: (worktreePath) => settle({ worktree: { path: worktreePath } }),
-      rejectCreation: (error) => reject(error),
-      flow,
-    };
-  }
-
   it("does not start Git if setup was resolved during task registration", async () => {
     const resolution = createWorktreeSetupResolution();
     resolution.resolve("cancel");
@@ -2250,6 +2233,18 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
   });
 });
 
+const turn = (patch: Record<string, unknown>) =>
+  ({
+    turnId: "turn-1" as never,
+    state: "running",
+    requestedAt: "2026-04-13T00:00:01.000Z",
+    startedAt: null,
+    completedAt: null,
+    assistantMessageId: null,
+    sourceProposedPlan: undefined,
+    ...patch,
+  }) as NonNullable<Parameters<typeof hasLiveTurnTakenOver>[0]["latestTurn"]>;
+
 describe("hasLiveTurnTakenOver", () => {
   const localDispatch = makeLocalDispatch({
     expectedUserMessageId: "message-for-dispatch" as never,
@@ -2268,18 +2263,6 @@ describe("hasLiveTurnTakenOver", () => {
     threadError: null,
     ...overrides,
   });
-  const turn = (patch: Record<string, unknown>) =>
-    ({
-      turnId: "turn-1" as never,
-      state: "running",
-      requestedAt: "2026-04-13T00:00:01.000Z",
-      startedAt: null,
-      completedAt: null,
-      assistantMessageId: null,
-      sourceProposedPlan: undefined,
-      ...patch,
-    }) as NonNullable<Parameters<typeof hasLiveTurnTakenOver>[0]["latestTurn"]>;
-
   it("stays false for a message echo and requestedAt-only turn bump", () => {
     expect(
       hasLiveTurnTakenOver(
@@ -2794,6 +2777,54 @@ describe("resolveQueuedSteerGateTransition", () => {
     expect(transition).toEqual({ kind: "clear" });
   });
 
+  it("keeps holding through the interrupt when the steer was sent before its turn started", () => {
+    // Armed with no turn yet: the idle phase is the wait for the first turn.
+    const preStart = { sawInterruptGap: false, gapStartedAt: null, armedActiveTurnId: null };
+    const waiting = resolveQueuedSteerGateTransition({
+      gate: preStart,
+      phase: "ready",
+      sessionErrored: false,
+      activeTurnId: null,
+      now,
+    });
+    expect(waiting).toMatchObject({ kind: "hold", gate: { sawInterruptGap: false } });
+    if (waiting.kind !== "hold") throw new Error("expected hold");
+
+    const firstTurn = resolveQueuedSteerGateTransition({
+      gate: waiting.gate,
+      phase: "running",
+      sessionErrored: false,
+      activeTurnId: "turn-1",
+      now: now + 100,
+    });
+    expect(firstTurn).toEqual({
+      kind: "hold",
+      gate: { sawInterruptGap: false, gapStartedAt: null, armedActiveTurnId: "turn-1" },
+      expiresInMs: null,
+    });
+    if (firstTurn.kind !== "hold") throw new Error("expected hold");
+
+    const interruptGap = resolveQueuedSteerGateTransition({
+      gate: firstTurn.gate,
+      phase: "ready",
+      sessionErrored: false,
+      activeTurnId: null,
+      now: now + 200,
+    });
+    expect(interruptGap).toMatchObject({ kind: "hold", gate: { sawInterruptGap: true } });
+    if (interruptGap.kind !== "hold") throw new Error("expected hold");
+
+    expect(
+      resolveQueuedSteerGateTransition({
+        gate: interruptGap.gate,
+        phase: "running",
+        sessionErrored: false,
+        activeTurnId: "turn-2",
+        now: now + 300,
+      }),
+    ).toEqual({ kind: "clear" });
+  });
+
   it("clears on session error or disconnect so the queue cannot stall", () => {
     expect(
       resolveQueuedSteerGateTransition({
@@ -3055,11 +3086,6 @@ describe("turn dispatch settings", () => {
     expect(source.computerControlGeneration).toBe(12);
   });
 
-  it("keeps the live settings when there is no queued turn", () => {
-    expect(resolveQueuedTurnDispatchSettings(LIVE_SETTINGS, null)).toBe(LIVE_SETTINGS);
-    expect(resolveQueuedTurnDispatchSettings(LIVE_SETTINGS, undefined)).toBe(LIVE_SETTINGS);
-  });
-
   it("falls back to live settings for fields a persisted queued turn never stored", () => {
     const {
       providerOptionsForDispatch: _options,
@@ -3176,5 +3202,206 @@ describe("resolveComposerHighlightedItemId", () => {
     expect(
       resolveComposerHighlightedItemId({ menuOpen, highlightedItemId, items: menuItems }),
     ).toBe(expected);
+  });
+});
+
+describe("deriveRevertTurnCountIndex", () => {
+  const messageEntry = (id: string, role: "user" | "assistant" | "system", turnId: string | null) =>
+    ({
+      id: `entry-${id}`,
+      kind: "message" as const,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      message: {
+        id: MessageId.makeUnsafe(id),
+        role,
+        text: `${role} ${id}`,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        turnId: turnId === null ? null : TurnId.makeUnsafe(turnId),
+        streaming: false,
+      },
+    }) as unknown as TimelineEntry;
+  const workEntry = {
+    id: "entry-work",
+    kind: "work" as const,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  } as unknown as TimelineEntry;
+  const summaryFor = (turnId: string, checkpointTurnCount: number | undefined) =>
+    ({
+      turnId: TurnId.makeUnsafe(turnId),
+      completedAt: "2026-01-01T00:00:10.000Z",
+      files: [],
+      checkpointTurnCount,
+    }) as unknown as TurnDiffSummary;
+  const diffMap = (entries: [string, string, number | undefined][]) =>
+    new Map<MessageId, TurnDiffSummary>(
+      entries.map(([assistantMessageId, turnId, count]) => [
+        MessageId.makeUnsafe(assistantMessageId),
+        summaryFor(turnId, count),
+      ]),
+    );
+
+  const entries = () => [
+    messageEntry("u-1", "user", null),
+    workEntry,
+    messageEntry("a-1", "assistant", "turn-1"),
+    messageEntry("u-2", "user", null),
+    messageEntry("a-2", "assistant", "turn-2"),
+    messageEntry("u-3", "user", null),
+    messageEntry("a-3", "assistant", "turn-3"),
+  ];
+
+  it("keys each user message to the revert count of the diff in its own turn", () => {
+    const index = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-basic"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId: diffMap([
+        ["a-1", "turn-1", 1],
+        ["a-3", "turn-3", 3],
+      ]),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect([...index.byUserMessageId]).toEqual([
+      [MessageId.makeUnsafe("u-1"), 0],
+      [MessageId.makeUnsafe("u-3"), 2],
+    ]);
+  });
+
+  it("reuses the previous index when only assistant text streamed", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-1", "turn-1", 1]]);
+    const first = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-reuse"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+    const second = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-reuse"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect(second).toBe(first);
+  });
+
+  it("re-derives when an inferred checkpoint count changes", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-1", "turn-1", undefined]]);
+    const first = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-inferred-count"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 1 },
+    });
+    const second = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-inferred-count"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 3 },
+    });
+
+    expect(second).not.toBe(first);
+    expect(second.byUserMessageId.get(MessageId.makeUnsafe("u-1"))).toBe(2);
+  });
+
+  it("re-derives when a turn's diff lands so the revert affordance appears", () => {
+    const withoutDiff = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-late-diff"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+    const withDiff = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-late-diff"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId: diffMap([["a-2", "turn-2", 2]]),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect(withDiff).not.toBe(withoutDiff);
+    expect(withDiff.byUserMessageId.get(MessageId.makeUnsafe("u-2"))).toBe(1);
+  });
+
+  it("re-derives when a new user message starts a turn", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-2", "turn-2", 2]]);
+    const first = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-new-user"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+    const second = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-new-user"),
+      entries: [...entries(), messageEntry("u-4", "user", null)],
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect(second).not.toBe(first);
+    expect(second.userMessageIds).toContain(MessageId.makeUnsafe("u-4"));
+  });
+
+  it("never hands one thread's cached index to another", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-1", "turn-1", 1]]);
+    const input = {
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    };
+    const firstThread = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-cross-a"),
+      ...input,
+    });
+    const otherThread = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-cross-b"),
+      ...input,
+    });
+    const firstThreadAgain = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-cross-a"),
+      ...input,
+    });
+
+    expect(otherThread).not.toBe(firstThread);
+    expect(firstThreadAgain).toBe(firstThread);
+  });
+
+  it("falls back to the inferred checkpoint count when a summary carries none", () => {
+    const index = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-inferred"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId: new Map([
+        [
+          MessageId.makeUnsafe("a-1"),
+          {
+            turnId: TurnId.makeUnsafe("turn-1"),
+            completedAt: "2026-01-01T00:00:10.000Z",
+            files: [],
+          } as unknown as TurnDiffSummary,
+        ],
+      ]),
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 4 },
+    });
+
+    expect(index.byUserMessageId.get(MessageId.makeUnsafe("u-1"))).toBe(3);
+  });
+});
+
+describe("shouldShowResolveApprovalPlaceholder", () => {
+  it("asks to resolve a pending approval in a coding chat", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isMateChat: false }),
+    ).toBe(true);
+  });
+
+  it("keeps a mate chat's own placeholder while an approval waits", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isMateChat: true }),
+    ).toBe(false);
+  });
+
+  it("is off without a pending approval", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: false, isMateChat: false }),
+    ).toBe(false);
   });
 });

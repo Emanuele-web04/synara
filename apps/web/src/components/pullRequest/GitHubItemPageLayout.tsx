@@ -2,10 +2,8 @@
 // Purpose: The shell of a GitHub item's detail on the code review page, one for pull requests and
 //          issues: a top bar (back on a narrow window, the tabs, then the actions at the right),
 //          the loading / unavailable / not found states, and the tab bodies. The Summary body
-//          scrolls with the info either in a right-hand column or folded into rows under the
-//          header; the switch is a container query on the detail pane itself, so a narrow window
-//          and an open side chat dock fold it the same way. Every tab floats the question
-//          composer over its bottom.
+//          scrolls in one reading column: the header, the info card, then the item's own
+//          content, at every pane width. Every tab floats the question composer over its bottom.
 // Layer: Pull request presentation
 // Exports: GitHubItemDetailPage, GitHubItemTabs, GitHubItemPageBody, GitHubItemTabBody,
 //          GitHubItemPageIconActions, GitHubItemAskComposer, GitHubItemPageHost,
@@ -20,18 +18,19 @@ import {
   CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
 } from "~/components/chat/chatHeaderControls";
 import { MENU_ICON_CLASS_NAME } from "~/components/chat/composerPickerStyles";
+import { SegmentedPicker } from "~/components/SegmentedPicker";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { IconButton } from "~/components/ui/icon-button";
 import { MenuItem } from "~/components/ui/menu";
 import { Skeleton } from "~/components/ui/skeleton";
-import { ChatBubbleIcon, ExternalLinkIcon, LinkIcon } from "~/lib/icons";
+import { ChatBubbleIcon, GitHubMarkIcon, LinkIcon } from "~/lib/icons";
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { SendToAgentMenuItems, type GitHubItemSendTarget } from "./GitHubItemAgentActions";
 import { GitHubItemFloatingComposer } from "./GitHubItemFloatingComposer";
 import { GitHubItemBackButton } from "./GitHubItemHeader";
-import type { GitHubItemInfoThread, GitHubItemInfoVariant } from "./GitHubItemInfo";
+import type { GitHubItemInfoThread } from "./GitHubItemInfo";
 import type { GitHubItemAgentTarget } from "./githubItemAgentContext";
 import { copyPullRequestLink } from "./PullRequestConfirmActionDialog";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
@@ -128,14 +127,27 @@ export interface GitHubItemTabOption<T extends string> {
 }
 
 /**
- * A detail's tab row: the flat chip skin of the chat surfaces' own tabs (the dock tab strip and
- * the header toggles), so the page and the chat dock switch tabs with the same control.
+ * The faint track the page top bar's grouped controls sit on (the tabs, the icon actions, the
+ * secondary pills): the secondary button fill, so the groups read as one material with the
+ * buttons beside them in either theme.
+ */
+export const TOP_BAR_TRACK_CLASS_NAME = "bg-[var(--color-background-button-secondary)]";
+
+/** A round 28px icon button on the top bar track. */
+const TOP_BAR_ICON_BUTTON_CLASS_NAME = "size-7 rounded-full sm:size-7";
+
+/**
+ * A detail's tab row. `chips` (the dock) is the flat chip skin of the chat surfaces' own tabs,
+ * so the dock switches tabs like the dock tab strip. `segmented` (the page top bar) puts the tabs
+ * on one rounded track with the selected tab raised: a white thumb in light mode, as the app's
+ * SegmentedPicker draws it, and a lighter fill on the dark track.
  */
 export function GitHubItemTabs<T extends string>({
   tabs,
   value,
   onChange,
   label,
+  appearance: appearanceProp,
   className,
 }: {
   tabs: ReadonlyArray<GitHubItemTabOption<T>>;
@@ -143,49 +155,75 @@ export function GitHubItemTabs<T extends string>({
   onChange: (value: T) => void;
   /** Accessible name of the row ("Pull request detail tabs"). */
   label: string;
+  appearance?: "chips" | "segmented";
   className?: string;
 }) {
+  if (appearanceProp === "segmented") {
+    return (
+      <SegmentedPicker
+        value={value}
+        options={tabs}
+        onValueChange={onChange}
+        ariaLabel={label}
+        variant="inline"
+        className={cn("@max-[46rem]/topbar:[&>button]:px-2.5", className)}
+      />
+    );
+  }
   return (
     <nav className={cn("flex min-w-0 items-center gap-0.5", className)} aria-label={label}>
-      {tabs.map((tab) => (
-        <button
-          key={tab.value}
-          type="button"
-          aria-pressed={value === tab.value}
-          onClick={() => onChange(tab.value)}
-          className={cn(
-            CHAT_SURFACE_CHIP_CLASS_NAME,
-            "inline-flex items-center px-2.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring @max-[46rem]/topbar:px-2",
-            value === tab.value && CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
-          )}
-        >
-          {tab.label}
-          {tab.trailing}
-        </button>
-      ))}
+      {tabs.map((tab) => {
+        const active = value === tab.value;
+        return (
+          <button
+            key={tab.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(tab.value)}
+            className={cn(
+              "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              CHAT_SURFACE_CHIP_CLASS_NAME,
+              "inline-flex items-center px-2.5 @max-[46rem]/topbar:px-2",
+              active && CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
+            )}
+          >
+            {tab.label}
+            {tab.trailing}
+          </button>
+        );
+      })}
     </nav>
   );
 }
 
-/** Pin, copy link, and open on GitHub: the quiet icon actions at the top bar's right. */
+/** Pin, copy link, and open on GitHub: the quiet icon actions at the top bar's right, grouped
+ *  on one rounded track. */
 export function GitHubItemPageIconActions({
   url,
   itemLabel,
   pin,
+  openLabel: openLabelProp,
+  openIcon,
 }: {
   url: string;
   /** "pull request #12", for the pin control's accessible name. */
   itemLabel: string;
   pin: { pinned: boolean; onToggle: () => void } | undefined;
+  /** The external link's name; defaults to "Open on GitHub". */
+  openLabel?: string;
+  /** The external link's glyph; defaults to the GitHub mark (a GitLab item passes its own). */
+  openIcon?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const openLabel = openLabelProp ?? t("workspace:openOnGitHub");
 
   return (
-    <>
+    <div className={cn("flex shrink-0 items-center rounded-full p-0.5", TOP_BAR_TRACK_CLASS_NAME)}>
       {pin ? (
         <IconButton
           variant="ghost"
           size="icon-sm"
+          className={TOP_BAR_ICON_BUTTON_CLASS_NAME}
           label={pinActionLabel(itemLabel, pin.pinned)}
           tooltip={pinActionLabel(itemLabel, pin.pinned)}
           tooltipSide="bottom"
@@ -198,6 +236,7 @@ export function GitHubItemPageIconActions({
       <IconButton
         variant="ghost"
         size="icon-sm"
+        className={TOP_BAR_ICON_BUTTON_CLASS_NAME}
         label={t("computer:panel_copyLink")}
         tooltip={t("computer:panel_copyLink")}
         tooltipSide="bottom"
@@ -208,14 +247,15 @@ export function GitHubItemPageIconActions({
       <IconButton
         variant="ghost"
         size="icon-sm"
-        label={t("workspace:openOnGitHub")}
-        tooltip={t("workspace:openOnGitHub")}
+        className={TOP_BAR_ICON_BUTTON_CLASS_NAME}
+        label={openLabel}
+        tooltip={openLabel}
         tooltipSide="bottom"
         onClick={() => void ensureNativeApi().shell.openExternal(url)}
       >
-        <ExternalLinkIcon className="size-4" />
+        {openIcon ?? <GitHubMarkIcon className="size-4" />}
       </IconButton>
-    </>
+    </div>
   );
 }
 
@@ -258,7 +298,7 @@ export function GitHubItemDetailPage({
       {/* The top bar is its own container so its controls can tighten once it is narrow (the
           side chat is open) and stay on one row; if even that is too narrow the actions wrap
           under the tabs, still right-aligned. */}
-      <div className="@container/topbar shrink-0">
+      <div className="@container/topbar chat-surface-divider shrink-0">
         <div className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 @max-[46rem]/topbar:px-2">
           <div className="flex shrink-0 items-center gap-0.5">
             {onBack ? <GitHubItemBackButton onBack={onBack} /> : null}
@@ -314,7 +354,7 @@ function FloatingComposerSlot({ composer }: { composer: ReactNode }) {
   );
 }
 
-/** The Summary body: the header, the info (rows or column), and the item's own content. */
+/** The Summary body: the header, the info card, and the item's own content, in one column. */
 export function GitHubItemPageBody({
   header,
   info,
@@ -322,28 +362,18 @@ export function GitHubItemPageBody({
   composer,
 }: {
   header: ReactNode;
-  /** The info in either shape: rows under the header in a narrow pane, a column in a wide one. */
-  info: (variant: GitHubItemInfoVariant) => ReactNode;
+  /** The info card, under the header. */
+  info: ReactNode;
   children: ReactNode;
   composer?: ReactNode;
 }) {
-  const { t } = useTranslation();
-
   return (
-    <div className="@container/detail relative min-h-0 flex-1">
+    <div className="relative min-h-0 flex-1">
       <div className="h-full overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[76rem] items-start gap-12 px-6 pt-1 pb-44">
-          <div className="min-w-0 flex-1">
-            {header}
-            <div className="mb-4 @min-[52rem]/detail:hidden">{info("rows")}</div>
-            {children}
-          </div>
-          <aside
-            aria-label={t("common:detail_details")}
-            className="sticky top-1 hidden w-[22rem] shrink-0 @min-[52rem]/detail:block"
-          >
-            {info("column")}
-          </aside>
+        <div className="mx-auto w-full max-w-[56rem] px-6 pt-4 pb-44">
+          {header}
+          <div className="mb-7">{info}</div>
+          {children}
         </div>
       </div>
       <FloatingComposerSlot composer={composer} />
@@ -365,7 +395,7 @@ export function GitHubItemTabBody({
 }) {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-6 pb-2">
+      <div className="flex shrink-0 items-center gap-2 px-6 pt-3 pb-2">
         {glyph}
         <h1 className="m-0 min-w-0 truncate text-ui-lg font-medium">{title}</h1>
       </div>

@@ -66,8 +66,14 @@ const dialogFooterButtonClassName = dialogActionButtonClassName
   .map((className) => `${dialogFooterButtonSlotSelector}:${className.replace(/!/g, "\\!")}`)
   .join(" ");
 
+/** Capsule footer actions (CreateProjectDialog, remote handoff): a quiet dismiss beside a
+ * `prominent` primary. Pass `shape="capsule"` with the secondary so the footer override skips it. */
+const dialogCapsuleSecondaryButtonClassName = "px-4 text-ui-lg sm:text-ui-lg";
+const dialogCapsulePrimaryButtonClassName =
+  "px-4 text-ui-lg transition-opacity hover:scale-100 sm:text-ui-lg";
+
 /** Shared label style for form fields inside dialogs (SpaceEditorDialog, CreateProjectDialog). */
-const dialogFieldLabelClassName = "text-ui-sm font-medium text-foreground/80";
+const dialogFieldLabelClassName = "text-ui-sm font-medium text-muted-foreground";
 
 const dialogPanelFieldClassName =
   "[&_[data-slot=textarea-control]]:min-h-24 [&_[data-slot=textarea-control]_[data-slot=textarea]]:px-2.5 [&_[data-slot=textarea-control]_[data-slot=textarea]]:py-2";
@@ -82,12 +88,15 @@ function DialogPopup({
   showCloseButton: showCloseButtonProp,
   bottomStickOnMobile: bottomStickOnMobileProp,
   fullScreen = false,
+  backdropClassName,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   bottomStickOnMobile?: boolean;
   /** Fill the whole window instead of floating a centered card. */
   fullScreen?: boolean;
+  /** Restyles the scrim, for a surface with its own (SynMate's lighter one). */
+  backdropClassName?: string;
 }) {
   const { t } = useTranslation();
 
@@ -95,7 +104,7 @@ function DialogPopup({
   const bottomStickOnMobile = !fullScreen && (bottomStickOnMobileProp ?? true);
   return (
     <DialogPortal>
-      <DialogBackdrop />
+      <DialogBackdrop className={backdropClassName} />
       <DialogViewport
         className={cn(
           fullScreen && "grid-rows-1 p-0",
@@ -209,6 +218,8 @@ function DialogPanel({
 }
 
 export {
+  dialogCapsulePrimaryButtonClassName,
+  dialogCapsuleSecondaryButtonClassName,
   dialogFieldLabelClassName,
   dialogFooterButtonClassName,
   DialogCreateHandle,

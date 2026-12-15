@@ -1,8 +1,9 @@
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useEffectEvent, type RefObject } from "react";
 
-import { isEditorFileSaveShortcut } from "../keybindings";
+import { CODE_EDITOR_SHORTCUT_CONTEXT, isEditorFileSaveShortcut } from "../keybindings";
+import { CODE_EDITOR_ATTRIBUTE } from "../lib/codeEditorFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -34,8 +35,7 @@ export function useWorkspaceFileEditorSaveShortcut({
 }): void {
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
-  const onSaveRef = useRef(onSave);
-  onSaveRef.current = onSave;
+  const saveLatest = useEffectEvent(() => onSave());
 
   useEffect(() => {
     if (!enabled) {
@@ -50,15 +50,27 @@ export function useWorkspaceFileEditorSaveShortcut({
         !surface ||
         !(event.target instanceof Node) ||
         !surface.contains(event.target) ||
-        !isEditorFileSaveShortcut(event, keybindings)
+        !isEditorFileSaveShortcut(event, keybindings, CODE_EDITOR_SHORTCUT_CONTEXT)
       ) {
         return;
       }
       event.preventDefault();
       event.stopPropagation();
-      onSaveRef.current();
+      saveLatest();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [enabled, keybindings, surfaceRef]);
+
+  // The whole pane answers the save chord, not only the text surface: with focus
+  // on its header or conflict-bar buttons the global dispatcher must still see
+  // the editor, or it claims the chord for the sidebar and the file stays unsaved.
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!enabled || !surface || surface.hasAttribute(CODE_EDITOR_ATTRIBUTE)) {
+      return;
+    }
+    surface.setAttribute(CODE_EDITOR_ATTRIBUTE, "");
+    return () => surface.removeAttribute(CODE_EDITOR_ATTRIBUTE);
+  }, [enabled, surfaceRef]);
 }

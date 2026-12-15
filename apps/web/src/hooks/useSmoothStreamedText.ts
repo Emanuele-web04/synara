@@ -15,7 +15,7 @@
 //      re-rendering the growing message) is the dominant CPU cost of a streaming turn,
 //      while a ~25/s multi-character reveal is visually equivalent.
 
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "./useMediaQuery";
 
 // Drain the current backlog over this window. Kept above the ~100ms network flush so a
@@ -124,6 +124,27 @@ export function stepSmoothReveal(
  *   agent is done).
  * - Text already present on mount is shown immediately; only newly-arriving deltas animate.
  */
+// Module scope so the effects below depend only on stable refs.
+function cancelRevealFrame(rafRef: RefObject<number | null>): void {
+  if (rafRef.current != null) {
+    cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+  }
+}
+
+function scheduleRevealFrame(
+  rafRef: RefObject<number | null>,
+  tickRef: RefObject<(now: number) => void>,
+): void {
+  if (rafRef.current != null) {
+    return;
+  }
+  rafRef.current = requestAnimationFrame((now) => {
+    rafRef.current = null;
+    tickRef.current(now);
+  });
+}
+
 export function useSmoothStreamedText(text: string, isStreaming: boolean): string {
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // Testable env (jsdom/vitest) has no rAF or has mocked timers – smooth reveal would
@@ -142,29 +163,13 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
   // Latest full text, mirrored post-commit so the rAF loop always reads the current value
   // without re-subscribing the animation effect on every ~100ms delta.
   const targetRef = useRef(text);
-  const stateRef = useRef<SmoothRevealState>(createSmoothRevealState(text.length));
+  const [initialRevealState] = useState(() => createSmoothRevealState(text.length));
+  const stateRef = useRef<SmoothRevealState>(initialRevealState);
   // Character count last pushed to React state — guards against redundant setState when the
   // floored count has not advanced.
   const emittedRef = useRef(text.length);
   const rafRef = useRef<number | null>(null);
   const tickRef = useRef<(now: number) => void>(() => undefined);
-
-  const cancelFrame = () => {
-    if (rafRef.current != null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-  };
-
-  const scheduleFrame = () => {
-    if (rafRef.current != null) {
-      return;
-    }
-    rafRef.current = requestAnimationFrame((now) => {
-      rafRef.current = null;
-      tickRef.current(now);
-    });
-  };
 
   // Installed in an effect (not during render — that write would make the
   // whole hook ineligible for React Compiler). The tick reads everything
@@ -178,11 +183,11 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
         setRevealed(step.emitCount >= target.length ? target : target.slice(0, step.emitCount));
       }
       if (!step.done) {
-        scheduleFrame();
+        scheduleRevealFrame(rafRef, tickRef);
       }
       // When done, the loop sleeps; the text-update effect wakes it on the next flush.
     };
-  }, [scheduleFrame]);
+  }, []);
 
   useEffect(() => {
     const previousTarget = targetRef.current;
@@ -190,7 +195,7 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
     targetRef.current = text;
 
     if (!animate || !isAppendOnly) {
-      cancelFrame();
+      cancelRevealFrame(rafRef);
       stateRef.current = createSmoothRevealState(text.length);
       emittedRef.current = text.length;
       setRevealed(text);
@@ -198,11 +203,11 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
     }
 
     if (text.length > stateRef.current.shown) {
-      scheduleFrame();
+      scheduleRevealFrame(rafRef, tickRef);
     }
-  }, [animate, cancelFrame, scheduleFrame, text]);
+  }, [animate, text]);
 
-  useEffect(() => () => cancelFrame(), [cancelFrame]);
+  useEffect(() => () => cancelRevealFrame(rafRef), []);
 
   return animate ? revealed : text;
 }

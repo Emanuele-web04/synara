@@ -100,6 +100,8 @@ type HarnessProps = {
   >["runtimeModelsByProviderInstance"];
   onProviderModelChange?: React.ComponentProps<typeof ComposerModelPicker>["onProviderModelChange"];
   onRefreshModels?: React.ComponentProps<typeof ComposerModelPicker>["onRefreshModels"];
+  collapseAccountName?: boolean;
+  showEffortBars?: boolean;
 };
 
 function Harness(props: HarnessProps) {
@@ -135,6 +137,8 @@ function Harness(props: HarnessProps) {
       ]?.find((model) => model.slug === (selectedModel ?? GPT_5_5))}
       onProviderModelChange={props.onProviderModelChange ?? vi.fn()}
       {...(props.onRefreshModels ? { onRefreshModels: props.onRefreshModels } : {})}
+      {...(props.collapseAccountName ? { collapseAccountName: true } : {})}
+      {...(props.showEffortBars === undefined ? {} : { showEffortBars: props.showEffortBars })}
       threadId={THREAD_ID}
       modelOptions={modelOptions?.codex}
       prompt={prompt}
@@ -159,6 +163,22 @@ async function mountPicker(
   const screen = await render(<Harness {...harnessProps} />);
   await page.getByRole("button", { name: "Change model and reasoning" }).click();
   return screen;
+}
+
+// Returns whether the event was cancelled, i.e. the menu was kept from scrolling.
+function wheelOver(element: Element, deltaY: number): boolean {
+  const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
+  element.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+function menuSliderTrack(): HTMLElement {
+  return document.querySelector<HTMLElement>('[role="menu"] [data-slot="slider-track"]')!;
+}
+
+function stickyCodexEffort(): unknown {
+  const options = useComposerDraftStore.getState().stickyModelSelectionByProvider.codex?.options;
+  return (options as CodexModelOptions | undefined)?.reasoningEffort;
 }
 
 function readStoredStars(): unknown {
@@ -360,7 +380,7 @@ describe("ComposerModelPicker", () => {
         });
         if (effortControl === "slider") {
           await expect
-            .element(page.getByRole("slider", { name: "Reasoning effort" }))
+            .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
             .toBeVisible();
         } else {
           await expect.element(starred).not.toBeInTheDocument();
@@ -461,7 +481,7 @@ describe("ComposerModelPicker", () => {
   it("renders the effort ladder as a footer slider and commits keyboard steps", async () => {
     const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
     try {
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
       // The slider card owns effort and speed, so their rows are gone.
       expect(page.getByRole("menuitem", { name: /^Effort/u }).elements()).toHaveLength(0);
@@ -475,6 +495,113 @@ describe("ComposerModelPicker", () => {
         provider: "codex",
         options: { reasoningEffort: "high" },
       });
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it.each([true, false])(
+    "steps the menu effort slider one level per wheel notch and clamps (bars %s)",
+    async (showEffortBars) => {
+      const screen = await mountPicker(
+        { effortControl: "slider", showEffortBars },
+        { reasoningEffort: "medium" },
+      );
+      try {
+        const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
+        await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+
+        for (const expected of ["High", "Extra High", "Extra High"]) {
+          expect(wheelOver(menuSliderTrack(), -100)).toBe(true);
+          await expect.element(slider).toHaveAttribute("aria-valuetext", expected);
+        }
+        expect(stickyCodexEffort()).toBe("xhigh");
+
+        for (const expected of ["High", "Medium", "Low", "Low"]) {
+          expect(wheelOver(menuSliderTrack(), 100)).toBe(true);
+          await expect.element(slider).toHaveAttribute("aria-valuetext", expected);
+        }
+        expect(stickyCodexEffort()).toBe("low");
+
+        // Pinch-zoom passes through untouched.
+        const pinch = new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -100,
+          ctrlKey: true,
+        });
+        menuSliderTrack().dispatchEvent(pinch);
+        expect(pinch.defaultPrevented).toBe(false);
+        await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
+      } finally {
+        await screen.unmount();
+      }
+    },
+  );
+
+  it("stands the effort bars on the trigger text's baseline at any UI font size", async () => {
+    useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
+      provider: "codex",
+      model: GPT_5_5,
+      options: { reasoningEffort: "medium" },
+    });
+    const root = document.documentElement;
+    // Like the composer footer: a flex row that centers the trigger and the bars.
+    const screen = await render(
+      <div className="flex items-center">
+        <Harness showEffortBars />
+      </div>,
+    );
+    try {
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      const bars = page.getByRole("slider", { name: "Reasoning effort" });
+      await expect.element(bars).toBeVisible();
+
+      const measure = () => {
+        // A zero-height inline-block sits on its line's baseline, so its bottom is it.
+        const label = trigger.element().querySelector("[data-composer-model-label]")!;
+        const probe = document.createElement("span");
+        probe.style.display = "inline-block";
+        label.append(probe);
+        const baseline = probe.getBoundingClientRect().bottom;
+        probe.remove();
+        const barBottoms = Array.from(
+          bars.element().querySelectorAll("[data-effort-level-index] span.bg-current"),
+          (bar) => bar.getBoundingClientRect().bottom,
+        );
+        return { baseline, barBottoms };
+      };
+
+      for (const fontSize of ["12px", "17px"]) {
+        root.style.setProperty("--app-font-size-ui-sm", fontSize);
+        await new Promise(requestAnimationFrame);
+        const { baseline, barBottoms } = measure();
+        // GPT-5.5: Low, Medium, High, Extra High.
+        expect(barBottoms).toHaveLength(4);
+        for (const bottom of barBottoms) {
+          expect(Math.abs(bottom - baseline)).toBeLessThanOrEqual(0.5);
+        }
+      }
+    } finally {
+      root.style.removeProperty("--app-font-size-ui-sm");
+      await screen.unmount();
+    }
+  });
+
+  it("leaves wheel scrolling alone elsewhere in the slider menu", async () => {
+    const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
+    try {
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+      const effortBefore = stickyCodexEffort();
+      const modelRow = page.getByRole("menuitem", { name: /GPT-5\.4/u }).element();
+      const cardLabel = page.getByRole("menu").getByText("Medium", { exact: true }).element();
+      for (const outside of [modelRow, cardLabel]) {
+        expect(wheelOver(outside, -100)).toBe(false);
+        expect(wheelOver(outside, 100)).toBe(false);
+      }
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+      expect(stickyCodexEffort()).toBe(effortBefore);
     } finally {
       await screen.unmount();
     }
@@ -501,7 +628,7 @@ describe("ComposerModelPicker", () => {
 
       await otherModel.click();
       expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_4, { instanceId: "codex" });
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toBeVisible();
       await expect.element(otherModel).toHaveAttribute("aria-current", "true");
 
@@ -528,7 +655,7 @@ describe("ComposerModelPicker", () => {
       // The covered label keeps sizing the pill; a resize under the cursor would make
       // Base UI cancel the open on mouseup.
       await expect.element(page.getByText("Select effort")).toBeVisible();
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toBeVisible();
       expect(trigger.element().getBoundingClientRect().width).toBeCloseTo(closedWidth, 1);
 
@@ -560,7 +687,7 @@ describe("ComposerModelPicker", () => {
       await reset.click();
 
       await expect
-        .element(page.getByRole("slider", { name: "Reasoning effort" }))
+        .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
         .toHaveAttribute("aria-valuetext", "Medium");
       await expect.element(fastToggle).toHaveAttribute("aria-pressed", "false");
       await expect.element(reset).toBeDisabled();
@@ -750,16 +877,28 @@ describe("ComposerModelPicker with several accounts", () => {
     }
   });
 
-  it("names the composer's account on the trigger", async () => {
+  it("collapses the account name to its dot in a narrow footer", async () => {
     const screen = await mountPicker({
       ...multiAccount,
       selectedProviderInstanceId: "codex_work",
-      providerInstances: CODEX_ACCOUNTS,
+      providerInstances: [CODEX_ACCOUNTS[0]!, { ...CODEX_ACCOUNTS[1]!, accentColor: "#22c55e" }],
+      collapseAccountName: true,
     });
     try {
-      const trigger = page.getByRole("button", { name: "Change model and reasoning" }).element();
-      // The account's name is written before the model.
-      expect(trigger.textContent).toContain("Work");
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      const triggerElement = trigger.element();
+      // Only the colored dot stays on screen; the name moves to the title and assistive tech.
+      expect(triggerElement.querySelector("[data-accent]")).not.toBeNull();
+      expect(trigger.getByText("Work", { exact: true }).elements()).toHaveLength(0);
+      await expect
+        .element(trigger.getByText("Codex · Work", { exact: true }))
+        .toHaveClass("sr-only");
+      await expect.element(trigger).toHaveAttribute("title", "Codex · Work");
+      // The model and effort names never collapse.
+      const modelLabel = triggerElement.querySelector<HTMLElement>("[data-composer-model-label]");
+      expect(modelLabel?.textContent).toBeTruthy();
+      expect(modelLabel?.classList.contains("sr-only")).toBe(false);
+      await expect.element(trigger.getByText("Medium", { exact: true })).toBeVisible();
     } finally {
       await screen.unmount();
     }
@@ -1027,16 +1166,24 @@ describe("Claude composer budget suffix", () => {
           prompt=""
           onPromptChange={vi.fn()}
           contextWindowLabel={label === "(1M)" ? runtimeLabel : label}
-          hideModelLabel={compact}
-          hideStatusLabel={compact}
+          hideContextWindowLabel={compact}
+          showEffortBars={!compact}
         />,
       );
       const button = page.getByRole("button", { name: "Change model and reasoning" });
       expect(button.element().textContent).toBe(expected);
+      // A narrow footer hides only "1M"; the model and effort names stay on screen.
+      await expect.element(button.getByText(name, { exact: true })).toBeVisible();
+      await expect.element(button.getByText("High", { exact: true })).toBeVisible();
+      const contextWindow = button.getByText(label, { exact: true }).element();
+      expect(contextWindow.classList.contains("sr-only")).toBe(compact);
       if (compact) {
-        await expect.element(button).toHaveAttribute("title", `Fable 5.1 · High · ${label}`);
-        expect(button.element().getBoundingClientRect().width).toBeLessThan(150);
+        await expect.element(button).toHaveAttribute("title", label);
       }
+      // The effort bars go together with "1M".
+      expect(page.getByRole("slider", { name: "Reasoning effort" }).elements()).toHaveLength(
+        compact ? 0 : 1,
+      );
       await screen.unmount();
     },
   );

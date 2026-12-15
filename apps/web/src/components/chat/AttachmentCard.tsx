@@ -11,49 +11,25 @@
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
-import { AttachmentRemoveButton, type AttachmentRemoveButtonSize } from "./AttachmentRemoveButton";
+import { AttachmentRemoveButton } from "./AttachmentRemoveButton";
 import { useTranslation } from "~/i18n";
 
-export type AttachmentCardSize = "sm" | "md";
-
-interface AttachmentCardSizeStyles {
-  shell: string;
-  shellWithRemove: string;
-  shellWithoutRemove: string;
-  tile: string;
-  title: string;
-  remove: AttachmentRemoveButtonSize;
-}
-
-const ATTACHMENT_CARD_SIZE_STYLES: Record<AttachmentCardSize, AttachmentCardSizeStyles> = {
-  // Compact tile for pasted-text cards (composer + transcript echo).
-  sm: {
-    shell: "max-w-[16rem] gap-2 rounded-lg py-1 pl-1",
-    shellWithRemove: "pr-5",
-    shellWithoutRemove: "pr-2",
-    tile: "size-6 rounded-md",
-    title: "text-ui leading-snug",
-    remove: "sm",
-  },
-  // Roomier composer card with a prominent type glyph (file attachments).
-  md: {
-    shell: "h-14 w-60 max-w-full gap-2.5 rounded-xl py-2 pl-2",
-    shellWithRemove: "pr-8",
-    shellWithoutRemove: "pr-3",
-    tile: "size-10 rounded-lg",
-    title: "text-ui-lg",
-    remove: "md",
-  },
-};
+// One geometry for every non-image attachment above the composer and in the transcript
+// (files, pasted text, pull-request context, canvas selections): same height, width, icon
+// tile, glyph size, type and remove button, so cards placed side by side never read as
+// different kinds of thing. Callers pass only the glyph; the tile sizes it.
+const ATTACHMENT_CARD_SHELL_CLASS_NAME = "h-14 w-60 max-w-full gap-2.5 rounded-xl py-2 pl-2";
+const ATTACHMENT_CARD_SHELL_WITH_REMOVE_CLASS_NAME = "pr-8";
+const ATTACHMENT_CARD_SHELL_WITHOUT_REMOVE_CLASS_NAME = "pr-3";
+const ATTACHMENT_CARD_TILE_CLASS_NAME = "size-10 rounded-lg [&>svg]:size-5";
 
 interface AttachmentCardOwnProps {
-  /** Leading glyph rendered inside the rounded tile; caller sizes it to the tile. */
+  /** Leading glyph rendered inside the rounded tile, which sizes a bare icon to 20px. */
   icon: ReactNode;
   /** Primary line — truncated to a single row. */
   title: ReactNode;
   /** Optional secondary line (type label, byte count, inline action). */
   subtitle?: ReactNode;
-  size?: AttachmentCardSize;
   onRemove?: (() => void) | undefined;
   /** Accessible label for the remove button, e.g. `Remove invoice.pdf`. */
   removeLabel?: string;
@@ -66,20 +42,20 @@ type AttachmentCardProps = AttachmentCardOwnProps &
 
 export const AttachmentCard = forwardRef<HTMLSpanElement, AttachmentCardProps>(
   function AttachmentCard(
-    { icon, title, subtitle, size: sizeProp, onRemove, removeLabel, className, ...rest },
+    { icon, title, subtitle, onRemove, removeLabel, className, ...rest },
     ref,
   ) {
     const { t } = useTranslation();
 
-    const size = sizeProp ?? "md";
-    const styles = ATTACHMENT_CARD_SIZE_STYLES[size];
     return (
       <span
         ref={ref}
         className={cn(
           "group relative inline-flex items-center border border-[color:var(--color-border-light)] bg-[var(--composer-surface)]",
-          styles.shell,
-          onRemove ? styles.shellWithRemove : styles.shellWithoutRemove,
+          ATTACHMENT_CARD_SHELL_CLASS_NAME,
+          onRemove
+            ? ATTACHMENT_CARD_SHELL_WITH_REMOVE_CLASS_NAME
+            : ATTACHMENT_CARD_SHELL_WITHOUT_REMOVE_CLASS_NAME,
           className,
         )}
         {...rest}
@@ -87,13 +63,13 @@ export const AttachmentCard = forwardRef<HTMLSpanElement, AttachmentCardProps>(
         <span
           className={cn(
             "flex shrink-0 items-center justify-center bg-[var(--color-background-elevated-secondary)] text-muted-foreground",
-            styles.tile,
+            ATTACHMENT_CARD_TILE_CLASS_NAME,
           )}
         >
           {icon}
         </span>
         <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
-          <span className={cn("truncate font-medium text-foreground", styles.title)}>{title}</span>
+          <span className="truncate text-ui-lg font-medium text-foreground">{title}</span>
           {subtitle ? (
             <span className="flex min-w-0 items-center gap-1.5 text-ui-sm font-medium text-muted-foreground">
               {subtitle}
@@ -102,7 +78,7 @@ export const AttachmentCard = forwardRef<HTMLSpanElement, AttachmentCardProps>(
         </span>
         {onRemove ? (
           <AttachmentRemoveButton
-            size={styles.remove}
+            size="md"
             label={removeLabel ?? t("chat:removeAttachment")}
             onRemove={onRemove}
           />

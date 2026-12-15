@@ -12,8 +12,6 @@ import { Duration, Effect, Exit, Layer, PubSub, Scope, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   applySessionEvent,
-  computeDesired,
-  isActiveSession,
   KEEP_AWAKE_MAX_RESTARTS,
   type KeepAwakeChild,
   type KeepAwakeRuntime,
@@ -58,21 +56,6 @@ function sessionSetEvent(input: {
 }
 
 describe("keepAwake pure helpers", () => {
-  it("computeDesired follows the mode and active turn count", () => {
-    expect(computeDesired("off", 0)).toBe(false);
-    expect(computeDesired("off", 3)).toBe(false);
-    expect(computeDesired("always", 0)).toBe(true);
-    expect(computeDesired("agent", 0)).toBe(false);
-    expect(computeDesired("agent", 1)).toBe(true);
-  });
-
-  it("isActiveSession requires running status and an active turn", () => {
-    expect(isActiveSession(null)).toBe(false);
-    expect(isActiveSession({ status: "running", activeTurnId: null })).toBe(false);
-    expect(isActiveSession({ status: "idle", activeTurnId: "turn-1" })).toBe(false);
-    expect(isActiveSession({ status: "running", activeTurnId: "turn-1" })).toBe(true);
-  });
-
   it("seedActiveThreads collects threads with a running turn", () => {
     const readModel = {
       threads: [

@@ -1997,8 +1997,9 @@ describe("AppSnap permission guide", () => {
 describe("AppSnap setup registration failures", () => {
   const setupFailure = {
     type: "error",
-    code: "permission_setup_registration_unresolved",
-    message: "Move this app to Applications and reopen it before granting access.",
+    code: "permission_setup_identity_mismatch",
+    message:
+      "macOS is finding another copy of this app. Quit the other copies, then reopen the copy in Applications and try setup again.",
   };
 
   it("stops before opening Settings or a coach and preserves the error through passive refresh", async () => {
@@ -2073,6 +2074,11 @@ describe("AppSnap setup registration failures", () => {
         "--prepare-permission-setup",
         "--check-permissions",
       ]);
+      await expect(
+        manager.startPermissionSetup(["accessibility", "screenRecording", "inputMonitoring"], {
+          throwOnFailure: true,
+        }),
+      ).rejects.toThrow(setupFailure.message);
       registrationFails = false;
       expect(
         (
@@ -2252,6 +2258,31 @@ describe("AppSnap permission setup sessions", () => {
       expect(guideChildren).toHaveLength(1);
       // The session is still mid-walk: Settings stays open.
       expect(closeSettingsApp).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("starts Computer's guide even when the separate AppSnap shortcut is unavailable", async () => {
+    const state = {
+      accessibility: "denied",
+      inputMonitoring: "granted",
+      screenRecording: "granted",
+    };
+    const { manager, openSettingsPane, dispose } = createSessionManager(state);
+    try {
+      await manager.setShortcut({ kind: "key-chord", modifier: "option", key: "KeyX" });
+      await manager.setEnabled(true);
+      await expect(
+        manager.startPermissionSetup(["accessibility", "screenRecording", "inputMonitoring"], {
+          throwOnFailure: true,
+        }),
+      ).resolves.toMatchObject({
+        status: "error",
+        message: expect.stringContaining("shortcut"),
+        accessibilityPermission: "denied",
+      });
+      expect(openSettingsPane).toHaveBeenCalledExactlyOnceWith("accessibility");
     } finally {
       dispose();
     }

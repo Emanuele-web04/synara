@@ -303,6 +303,10 @@ describe("PullRequestService", () => {
           yield* pullRequests.comment({ ...pr(1), body: "Thanks" });
           yield* pullRequests.detail(pr(1));
           yield* pullRequests.detail(pr(2));
+          // So does renaming #2: only #2 is read again.
+          yield* pullRequests.editTitle({ ...pr(2), title: "Renamed" });
+          yield* pullRequests.detail(pr(1));
+          yield* pullRequests.detail(pr(2));
           yield* pullRequests.detail({ ...pr(2), forceRefresh: true });
           // A (possibly stacked) merge drops every cached pull request in the repository.
           yield* pullRequests.action({ ...pr(1), action: "merge", mergeMethod: "squash" });
@@ -311,6 +315,6 @@ describe("PullRequestService", () => {
         }),
     );
 
-    expect(detailReads).toEqual([1, 2, 1, 2, 1, 2]);
+    expect(detailReads).toEqual([1, 2, 1, 2, 2, 1, 2]);
   });
 });

@@ -63,6 +63,8 @@ import {
 } from "../../codexAppServerManager.ts";
 import {
   evaluateAcpTurnIdleTick,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import { AgentGatewayCredentials } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
@@ -134,6 +136,7 @@ const CODEX_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
 const CODEX_TURN_WATCHDOG_INTERVAL_MS = 15_000;
 
 interface CodexTurnWatchdogEntry {
+  readonly idleTimeoutMs: number;
   readonly turnId: TurnId;
   lastActivityAt: number;
 }
@@ -184,7 +187,7 @@ function compactCodexNativeEventForIngress(event: ProviderEvent): {
   return { event: compactedEvent, bytes: compactedBytes };
 }
 
-export interface CodexAdapterLiveOptions {
+export interface CodexAdapterLiveOptions extends TurnIdlePolicy {
   readonly manager?: CodexAppServerManager;
   readonly makeManager?: (services?: ServiceMap.ServiceMap<never>) => CodexAppServerManager;
   readonly nativeEventLogPath?: string;
@@ -2224,9 +2227,33 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
     // decision pauses it), driven by one shared ticker because codex activity
     // arrives on a single manager event stream instead of per-session fibers.
     const turnWatchdogs = new Map<ThreadId, CodexTurnWatchdogEntry>();
+    let watchdogTicker: ReturnType<typeof setInterval> | undefined;
+    let watchdogTickerDisposed = false;
+
+    const stopWatchdogTicker = (): void => {
+      if (watchdogTicker === undefined) return;
+      clearInterval(watchdogTicker);
+      watchdogTicker = undefined;
+    };
+
+    const ensureWatchdogTicker = (): void => {
+      if (watchdogTickerDisposed || watchdogTicker !== undefined || turnWatchdogs.size === 0) {
+        return;
+      }
+      watchdogTicker = setInterval(() => {
+        evaluateTurnWatchdogs();
+      }, CODEX_TURN_WATCHDOG_INTERVAL_MS);
+      watchdogTicker.unref();
+    };
 
     const armTurnWatchdog = (threadId: ThreadId, turnId: TurnId): void => {
-      turnWatchdogs.set(threadId, { turnId, lastActivityAt: Date.now() });
+      const previous = turnWatchdogs.get(threadId);
+      const idleTimeoutMs =
+        previous?.turnId === turnId
+          ? previous.idleTimeoutMs
+          : turnIdleBudgetMs(options, CODEX_TURN_IDLE_TIMEOUT_MS);
+      turnWatchdogs.set(threadId, { turnId, idleTimeoutMs, lastActivityAt: Date.now() });
+      ensureWatchdogTicker();
     };
 
     const trackTurnWatchdogActivity = (
@@ -2276,7 +2303,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           isTurnActive: manager.isTurnActive(threadId, entry.turnId),
           isAwaitingHuman: manager.isAwaitingHumanResponse(threadId),
           idleMs,
-          idleTimeoutMs: CODEX_TURN_IDLE_TIMEOUT_MS,
+          idleTimeoutMs: entry.idleTimeoutMs,
         });
         if (decision === "continue") {
           continue;
@@ -2293,6 +2320,9 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
         if (decision === "timeout") {
           abandonStalledTurn(threadId, entry.turnId, idleMs);
         }
+      }
+      if (turnWatchdogs.size === 0) {
+        stopWatchdogTicker();
       }
     };
 
@@ -2362,6 +2392,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           : {}),
         ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
         ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+        ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
         ...(input.expectedCodexContinuationGeneration
           ? { expectedCodexContinuationGeneration: input.expectedCodexContinuationGeneration }
           : {}),
@@ -2513,7 +2544,13 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
             externalThreadId: input.externalThreadId,
             ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
             ...(input.cwd ? { cwd: input.cwd } : {}),
-            ...(input.providerOptions?.codex ? { codexOptions: input.providerOptions.codex } : {}),
+            codexOptions: {
+              ...input.providerOptions?.codex,
+              ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
+              ...(input.expectedCodexContinuationGeneration
+                ? { expectedCodexContinuationGeneration: input.expectedCodexContinuationGeneration }
+                : {}),
+            },
           }),
         catch: (cause) =>
           toRequestError(ThreadId.makeUnsafe(input.externalThreadId), "thread/turns/list", cause),
@@ -2925,14 +2962,15 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           }
         };
         manager.on("event", listener);
-        const watchdogTicker = setInterval(evaluateTurnWatchdogs, CODEX_TURN_WATCHDOG_INTERVAL_MS);
-        watchdogTicker.unref();
-        return { ingress, listener, watchdogTicker };
+        // Arm immediately if any turns were registered before acquisition completed.
+        ensureWatchdogTicker();
+        return { ingress, listener };
       }),
-      ({ ingress, listener, watchdogTicker }) =>
+      ({ ingress, listener }) =>
         Effect.gen(function* () {
           yield* Effect.sync(() => {
-            clearInterval(watchdogTicker);
+            watchdogTickerDisposed = true;
+            stopWatchdogTicker();
             turnWatchdogs.clear();
             manager.off("event", listener);
           });

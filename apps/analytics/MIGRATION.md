@@ -1,6 +1,8 @@
 > Historical account migration notes, imported from the former standalone repo.
 > Current source and commands: [README.md](README.md). Do not repeat this migration
 > to move code into the monorepo. The redactor now imports from `@synara/shared`.
+> Synara Beta has since been retired: the Worker acknowledges and discards Beta-flavor
+> uploads and keeps stored Beta history; only Synara Remote still sends diagnostics.
 
 # Handoff: moving Beta diagnostics to Emanuele
 

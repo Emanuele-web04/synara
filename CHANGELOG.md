@@ -1,5 +1,439 @@
 # Changelog
 
+## Unreleased
+
+## 2.3.0 — 2026-12-14
+
+**Approve pull requests, jump between Mate conversations and follow background commands without losing your place.** This Stable release covers all 24 pull requests merged since [v2.2.0](https://github.com/Emanuele-web04/synara/compare/v2.2.0...v2.3.0).
+
+### Added
+
+- **Approve a pull request or edit its title in Code review.** Read the diff, approve the change or continue your review on GitHub. To rename a pull request, select the pencil beside its title. Enter or clicking away saves the edit, Escape cancels it, and a rejected edit restores the previous title. ([#2698](https://github.com/Emanuele-web04/synara/pull/2698))
+- **Mention a Mate by name.** Type @ in Chats or Mates and choose a Mate by name and role. Select the mention later to open the right conversation, even after a rename. A mention links to the chat without sending a message, assigning work or sharing the other conversation. ([#2687](https://github.com/Emanuele-web04/synara/pull/2687))
+- **Open saved Artifacts from Mates replies.** A preview now appears where the Mate placed it in the answer. If the reply leaves out the preview, Synara adds a card when the turn finishes. Choose Open to return to the original thread with the Artifact selected. ([#2682](https://github.com/Emanuele-web04/synara/pull/2682))
+- **Follow background commands in OpenCode.** When OpenCode hands a shell command off to the background and reports its process, you can follow it in the transcript and Environment panel. The indicator follows the reported process, so a wrapper that exits early can clear the indicator before the underlying build ends. ([#2563](https://github.com/Emanuele-web04/synara/pull/2563))
+- **Report a bug from the sidebar.** On desktop or mobile, Report a bug opens a form with space for reproduction steps. If delivery fails, your draft stays available for another attempt. General feedback stays separate. ([#2597](https://github.com/Emanuele-web04/synara/pull/2597))
+- **Know what goes into a bug report.** Synara 2.3.0 Stable sends the category and details you submit. It does not automatically attach an error log, your chat history or the contents of your project. Include the steps to reproduce the issue and leave out secrets. ([#2597](https://github.com/Emanuele-web04/synara/pull/2597))
+
+### Changed
+
+- **Read comparisons and copy the underlying data.** Inline visuals can lead with the main figure and show before and after values together. Wide tables turn into cards in narrow chats. Expand opens a larger view, and Copy data gives you Markdown tables to paste into a report. ([#2691](https://github.com/Emanuele-web04/synara/pull/2691))
+- **Check merge readiness at a glance.** Switch between Summary, Changes and Timeline while keeping the line counts visible on Changes. Expand checks and labels below the title, see conflicts when they exist and identify long branch names by their endings. ([#2698](https://github.com/Emanuele-web04/synara/pull/2698))
+- **See which model a subagent used.** Each compact run row shows the agent, status and elapsed time alongside the provider, full model name and available reasoning effort. You can compare runs without opening each one. ([#2692](https://github.com/Emanuele-web04/synara/pull/2692))
+- **Get back to work sooner on desktop.** The window can appear while the local server starts. Synara loads less-used panels and Mates assets on demand. On quit, the window can close while pending provider work finishes within a bounded wait. ([#2614](https://github.com/Emanuele-web04/synara/pull/2614), [#2679](https://github.com/Emanuele-web04/synara/pull/2679))
+- **Reconnect to several computers with less waiting.** Synara can request access to paired hosts together and reuse recent workspace state on reconnect. A missing host need not hold up the others. Long remote threads do less work before showing their latest messages. ([#2678](https://github.com/Emanuele-web04/synara/pull/2678))
+- **Keep the first words of a reply prompt.** Across all ten built-in providers, Synara passes the first text fragment through immediately and groups small follow-up fragments for up to 40 milliseconds. It flushes pending text at tool and reasoning boundaries to preserve reading order. ([#2690](https://github.com/Emanuele-web04/synara/pull/2690))
+- **Return to recent work with less reloading.** Synara keeps a bounded set of recent threads, highlighted code and Artifact previews ready for reuse. Moving the pointer over a long transcript needs fewer layout checks, and offscreen videos wait until you scroll closer. ([#2688](https://github.com/Emanuele-web04/synara/pull/2688), [#2679](https://github.com/Emanuele-web04/synara/pull/2679))
+- **Choose what stays on the rail.** Spaces, Kanban, pull requests, automations and Studio start in the overflow menu on the default rail. Use Customize to bring favorites back. Secondary text and icons take a subtle cool tint that adapts to the theme in light and dark modes. ([#2688](https://github.com/Emanuele-web04/synara/pull/2688), [#2699](https://github.com/Emanuele-web04/synara/pull/2699))
+- **Reduce background work between turns.** Inbox reuses an identity check only within one sync pass and checks again if the token changes. Routine billing refreshes avoid rewriting unchanged accounts, and idle Mates need fewer database reads. ([#2675](https://github.com/Emanuele-web04/synara/pull/2675), [#2677](https://github.com/Emanuele-web04/synara/pull/2677), [#2688](https://github.com/Emanuele-web04/synara/pull/2688))
+- **Find the right shortcut for closing a thread tab.** The keyboard reference now documents Cmd+W on macOS and Ctrl+W on Windows and Linux when the terminal is neither focused nor open as a workspace. The shortcut itself is unchanged. ([#2689](https://github.com/Emanuele-web04/synara/pull/2689))
+
+### Fixed
+
+- **Stay signed in across desktop restarts.** Changing local ports no longer loses the desktop session. If an account check is slow or interrupted, retry from the rail or Connections settings. Expired or revoked sessions still require sign-in. ([#2477](https://github.com/Emanuele-web04/synara/pull/2477))
+- **Keep rewound replies out of the conversation.** Late text and completion events for removed turns can no longer bring a reply back after a rewind, including during recovery after a restart. New turns can still reuse a provider item ID. ([#2690](https://github.com/Emanuele-web04/synara/pull/2690))
+- **Keep Claude accounts connected to the macOS Keychain.** A custom Claude home path now keeps access to the login Keychain and uses a separate account entry. Existing sessions stay under the selected .claude folder. Global CLI preferences stored in .claude.json one level above it do not carry over automatically. ([#2694](https://github.com/Emanuele-web04/synara/pull/2694))
+- **Use the full space below panel headers.** The Artifact preview fills the dock below its title instead of shifting to the right. Inbox, Mates, the editor and maximized panels leave room for sidebar navigation and history controls. ([#2676](https://github.com/Emanuele-web04/synara/pull/2676), [#2685](https://github.com/Emanuele-web04/synara/pull/2685))
+- **Read long code lines and recreate a removed Mate.** Code blocks in Mates wrap by default so long commands stay inside the message. If you remove a Mate and the same proposal comes back, you get a fresh card you can act on. ([#2582](https://github.com/Emanuele-web04/synara/pull/2582), [#2674](https://github.com/Emanuele-web04/synara/pull/2674))
+- **Respect approval boundaries in delegated work.** A Mate that requires approval cannot silently take full control of a thread with broader permissions. Delegated reports can also finish without holding up other work waiting to settle. ([#2688](https://github.com/Emanuele-web04/synara/pull/2688))
+- **Keep composer suggestions tied to the right reply.** When an agent posts a later update without a new request, the composer keeps the original response paired with your question when preparing suggestions. ([#2686](https://github.com/Emanuele-web04/synara/pull/2686))
+- **Guard local writes after a database rollback.** If SQLite ends a transaction unexpectedly, Synara blocks subsequent writes in that transaction from being saved independently. The guard covers both Node and Bun. ([#2697](https://github.com/Emanuele-web04/synara/pull/2697))
+
+### Verification
+
+The [release workflow](https://github.com/Emanuele-web04/synara/actions/workflows/release.yml) records the tests, native packaging and startup checks for the tagged source. Windows x64 uses an unsigned installer for this version. macOS packages require signing and notarization.
+
+## 2.2.0 — 2026-12-13
+
+**Build and share interactive pages, work directly with a Mate and run several tasks in parallel.** This release includes 25 merged pull requests since 2.1.0.
+
+### Websites and Synara Artifacts
+
+- **Build a website in chat.** Ask for a self-contained HTML page, open its thumbnail in the right dock and request changes while you preview it. Anyone can save an HTML copy locally, including people using Synara without an account. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Turn a local page into an Artifact with Alto.** Choose Make public on the card or in the dock to create a private draft. Closing the confirmation leaves it private. Without Alto, Keep local returns to your work and Upgrade to Alto opens plan settings. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Point to the exact change you want.** Ask a supported agent for an HTML or React JSX Artifact. Select an element in the preview and send a comment from the composer. For example, pick a chart legend and ask the agent to move it below the plot. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Share one revision at a time.** Choose Share → Publish page to share the displayed revision. Anyone with the link can interact without signing in. Visitors cannot edit the page or see the chat. Further changes stay private until you choose Update public page, which keeps the link. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Control how long a link works.** Revoke link disables the current URL. Publishing again creates a fresh one. Revoke before deleting the chat, since deleting a chat leaves its published page online. Signed-in creators can still revoke links and export HTML after Alto expires. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Design for a self-contained page.** Bundle the data and code your page needs. Published pages block external dependencies and network requests, and visitor changes reset on reload. Hosting pauses after the Alto renewal grace period and resumes on renewal for links you kept. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+
+### Mates (Beta)
+
+- **Work directly with a Mate.** A Mate can check the linked checkout, inspect the branch and local changes, edit files and run checks in the current chat. It can continue an existing task or delegate work that needs its own workspace. Provider permissions still apply. [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **Run up to 12 tasks across Mates.** One Mate can now run several delegated tasks at once. The shared default rises from 3 to 8. A saved value of 3 also becomes 8 on upgrade. Choose 1–12 in Settings → Mates → Parallel tasks to adjust it. Ordinary Hubs keep their limit of 8. Paired clients can read the host’s ceiling. [#2656](https://github.com/Emanuele-web04/synara/pull/2656) [#2669](https://github.com/Emanuele-web04/synara/pull/2669)
+- **Add context while a task runs.** A Mate or Hub coordinator can pass a correction to a running Codex, Claude or Pi worker in the same task slot. Other engines queue the message. Retrying delivery after the turn ends no longer sends the same instruction twice. [#2657](https://github.com/Emanuele-web04/synara/pull/2657)
+- **Keep Cursor working through follow-ups.** Send another message while a Cursor Mate starts or works. Messages wait in the composer and go out in order as turns finish, so typing a follow-up no longer restarts the running turn. You can still choose Steer or Stop yourself. [#2662](https://github.com/Emanuele-web04/synara/pull/2662)
+- **Follow a task to completion.** See live activity in the Mate chat and get a recap tied to the completed turn. If the recap fails, the Mate can still report observed results and link the task or pull request. An unrelated reply no longer hides the update. [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **Reuse watches and catch delayed reminders.** Asking for the same active schedule again reuses it. If the chat is busy when a one-time check comes due, the check can wait up to an hour for the conversation to free up. [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **State a preference once.** An explicit preference in English or Italian can qualify for Mate memory in a single message. Memory settings and filters for credentials and requests to forget still apply. [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **Decide when to open a pull request.** Review the branch and project on the task card. Yes now opens the PR and Not now leaves it unpublished. Mates reuse existing PRs, preserve draft status and wait until the PR is ready before asking about a merge. [#2652](https://github.com/Emanuele-web04/synara/pull/2652) [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **Create a Mate from scratch.** New mate starts blank. Set the name, role, appearance, instructions, projects and engine on one screen. Choose “Use a preset” to fill untouched fields. Choose Blank to remove just the preset’s contributions. Create points out any missing fields. [#2661](https://github.com/Emanuele-web04/synara/pull/2661)
+- **Open Connectors from the Mates sidebar.** The footer reads MCP connected when at least one connector is connected. Select it to manage connectors on this computer. Stop all remains in the app menu and each Mate’s menu. [#2660](https://github.com/Emanuele-web04/synara/pull/2660)
+- **Open images below a Mate reply.** Attachments, Markdown images and local image links appear together under the message. Click a preview or press Enter to open the viewer. If a preview is unavailable, the original link remains usable. [#2654](https://github.com/Emanuele-web04/synara/pull/2654)
+- **Reopen a delegated task in its project.** Opening Synara on a delegated Mate thread keeps the sidebar in the right project without briefly switching to Hubs or listing the task twice. In WebKit, mascot eyes follow the curved face while idle and working, respecting reduced motion. [#2658](https://github.com/Emanuele-web04/synara/pull/2658) [#2653](https://github.com/Emanuele-web04/synara/pull/2653)
+- **Keep Mate conversations in Synara’s Codex history.** SynMate and custom Mate coordinator chats resume in Synara’s private Codex store. Existing chats carry context into a private thread on the next turn. Earlier Codex entries stay untouched. Ordinary chats, Hubs and delegated tasks keep their usual history. [#2667](https://github.com/Emanuele-web04/synara/pull/2667)
+
+### Chat, media and organization
+
+- **Play a local video directly in a reply.** Supported video links and file references in assistant replies now include a player. Playback starts when you choose it. The filename still opens the file and its menu, and hosts without streaming support offer a download. [#2646](https://github.com/Emanuele-web04/synara/pull/2646)
+- **Seek through a render while work continues.** If a render replaces a video while you watch, Synara checks that each requested range belongs to the same file revision. This prevents a seek from stitching together frames from different exports, including over a remote connection. [#2669](https://github.com/Emanuele-web04/synara/pull/2669)
+- **Archive finished child threads together.** With Nest agent-created threads enabled, archive a parent from the sidebar to include its finished nested work. Restore it to bring back just the threads archived with it. Drafts, pinned or snoozed threads, active work and tasks waiting for input or usage recovery stay separate. [#2664](https://github.com/Emanuele-web04/synara/pull/2664)
+- **Clear Activity in one click.** Use the double check mark beside the Activity filters to mark everything as read. It applies across projects even when a project filter is active. The same action remains in the menu. [#2648](https://github.com/Emanuele-web04/synara/pull/2648)
+
+### Startup, recovery and usage
+
+- **See progress on a slow launch.** A progress indicator appears below the logo after 1.5 seconds. On macOS, Synara reuses memory while checking the database backup after an update. Recovery reads the affected threads first and can fall back to the full history. [#2647](https://github.com/Emanuele-web04/synara/pull/2647)
+- **Recover from a temporary Alto check failure.** Mates, Hubs and Inbox distinguish an unavailable check from a confirmed refusal. A previously verified account keeps its existing paid period and offline grace while Synara retries. Mates and Inbox can refresh without reconnecting the whole session or repeating your actions. [#2665](https://github.com/Emanuele-web04/synara/pull/2665)
+- **Track costs across model switches.** Usage now assigns reported costs to the turn and provider that produced them, reconciles Claude response blocks and estimates uncovered requests individually. Long-prompt rates apply only when request size is known. Consented daily reports group trends by provider and model, with custom names grouped under Other. [#2668](https://github.com/Emanuele-web04/synara/pull/2668)
+- **Resume Codex conversations more reliably.** When two sessions try to continue the same conversation, Synara now records ownership before making the lock visible. A second session can no longer mistake a lock still being created for an abandoned one. [#2651](https://github.com/Emanuele-web04/synara/pull/2651)
+- **Check the current idle provider defaults.** The provider guide now reflects the existing behavior. By default Synara keeps at most one idle provider process warm and stops it after 90 seconds of inactivity. [#2659](https://github.com/Emanuele-web04/synara/pull/2659)
+- **Reduce background subscription checks.** Desktop refreshes now ask only for access status. Opening Settings still fetches the full plan catalog, and checkout checks remain independent. Overlapping refreshes can share a successful lookup after checking the account again. [#2672](https://github.com/Emanuele-web04/synara/pull/2672)
+- **Keep Live Activity updates in sync.** The account service now reads watched turns and completion preview recipients together. Both lists reflect the same moment in time. Polling frequency and notification delivery stay the same. [#2672](https://github.com/Emanuele-web04/synara/pull/2672)
+
+### For operators and contributors
+
+- **Store published pages in a private R2 bucket.** Operators can opt into private object storage without changing share links. Synara checks access on each view and verifies copied pages before switching storage. SQL-only deployments remain supported. Back up both stores before migrating. [#2670](https://github.com/Emanuele-web04/synara/pull/2670)
+- **Check Artifact limits in the web build.** A new build check verifies that the web app reads the same Artifact size limit as the shared contracts. This catches packaging mistakes before they reach a release. [#2671](https://github.com/Emanuele-web04/synara/pull/2671)
+- **Read usage summaries with fewer queries.** The account API can now fetch your usage summary in two database queries. The activity grid still covers 366 days, while lifetime totals include older activity. Existing databases retain their secondary index until operators verify the new queries. [#2673](https://github.com/Emanuele-web04/synara/pull/2673)
+
+## 2.1.0 — 2026-12-12
+
+**Mates report back as they work, Hubs bring decisions into one view, and a single terminal command pairs a phone with a headless server.** This release includes 97 merged pull requests since 2.0.0.
+
+### Mates (Beta)
+
+- **Stay in the conversation while Mates work.** A Mate can send short updates before starting a task, asking a teammate or setting a watch. When its task ends, look in the same chat for the branch, pull request and checks it ran. [#2541](https://github.com/Emanuele-web04/synara/pull/2541)
+- **Pick an engine once.** Choose a provider and model from an idle Mate chat. The choice carries over to future sessions and scheduled check-ins. If saving fails, the chat tells you. [#2541](https://github.com/Emanuele-web04/synara/pull/2541)
+- **Follow a handoff in either chat.** The receiving Mate gets a message with the brief and runs its own tasks. The sender shows who took the work and summarizes the outcome without repeating the other conversation. [#2541](https://github.com/Emanuele-web04/synara/pull/2541)
+- **Review a pull request in chat.** A finished task can ask whether to merge its PR. Choose Yes, merge to approve that exact revision or Not now to dismiss the request. GitHub restrictions and any enabled merge proof still apply. [#2541](https://github.com/Emanuele-web04/synara/pull/2541)
+- **Watch for changes and share project notes.** Mates can watch PR checks, a branch tip or a URL and wake when the result changes. They can capture project facts from new messages and share notes across the team. [#2541](https://github.com/Emanuele-web04/synara/pull/2541)
+- **Know which Mate needs you.** Notifications identify the sender. A late result from a superseded turn stays quiet, and stopping work no longer produces a success recap. Working mascots glance around while keeping their heads still. [#2529](https://github.com/Emanuele-web04/synara/pull/2529) [#2540](https://github.com/Emanuele-web04/synara/pull/2540) [#2584](https://github.com/Emanuele-web04/synara/pull/2584) [#2629](https://github.com/Emanuele-web04/synara/pull/2629) [#2637](https://github.com/Emanuele-web04/synara/pull/2637) [#2642](https://github.com/Emanuele-web04/synara/pull/2642)
+
+### Hubs and remote work
+
+- **Start a Hub in one step.** Retry an interrupted setup and open the coordinator chat directly. Activity brings decisions, workers and tasks together. Context keeps the Library, memory and linked repositories in one place. [#2640](https://github.com/Emanuele-web04/synara/pull/2640)
+- **Switch Hubs without losing your place.** Late responses no longer replace the current Hub or a newer document revision. Search the Library one page at a time. Restoring a Hub leaves chats you had already archived alone. [#2640](https://github.com/Emanuele-web04/synara/pull/2640)
+- **Pair a phone with a headless host.** Run synara remote code on a linked server to get a single-use code and a terminal QR code. The CLI waits for the device and prints approval instructions when needed. Headless Linux is in early access. [#2574](https://github.com/Emanuele-web04/synara/pull/2574)
+- **Manage connectors from a paired device.** On a compatible iPhone or iPad, add a remote connector by URL or from the catalog, reconnect it or remove it. This requires a loopback sign-in redirect. Servers without sign-in connect immediately without desktop confirmation. Stdio and proposals stay on the computer. [#2542](https://github.com/Emanuele-web04/synara/pull/2542) [#2606](https://github.com/Emanuele-web04/synara/pull/2606)
+- **Reconnect after a network interruption.** The host frees connection slots held by phones that stopped responding. Stream renewal keeps the old stream until a replacement is ready, and an abnormal disconnect can trigger a fresh connection. [#2572](https://github.com/Emanuele-web04/synara/pull/2572) [#2609](https://github.com/Emanuele-web04/synara/pull/2609) [#2628](https://github.com/Emanuele-web04/synara/pull/2628)
+- **Type an SSH destination directly.** Add Host accepts user@host and user@IPv4 alongside existing OpenSSH aliases. You can connect without creating an alias first. [#2618](https://github.com/Emanuele-web04/synara/pull/2618)
+
+### Chat and workspace
+
+- **Steer without splitting the conversation.** Messages sent during a response stay with the live turn. Queued and steering messages appear once, including when a split pane changes width. Older saved conversations keep their original grouping. [#2487](https://github.com/Emanuele-web04/synara/pull/2487) [#2571](https://github.com/Emanuele-web04/synara/pull/2571) [#2575](https://github.com/Emanuele-web04/synara/pull/2575) [#2626](https://github.com/Emanuele-web04/synara/pull/2626) [#2636](https://github.com/Emanuele-web04/synara/pull/2636)
+- **Fix a failed prompt in place.** If a turn fails before producing output, edit and resend its original request. A completed conversation can also move to another provider while its old session restarts. [#2492](https://github.com/Emanuele-web04/synara/pull/2492) [#2627](https://github.com/Emanuele-web04/synara/pull/2627) [#2635](https://github.com/Emanuele-web04/synara/pull/2635) [#2616](https://github.com/Emanuele-web04/synara/pull/2616)
+- **See what a script actually called.** Code Mode shows the MCP tools invoked inside an execute step and updates them as work progresses. File chips ignore multiline tool output, and links containing several file URLs open the first target. [#2548](https://github.com/Emanuele-web04/synara/pull/2548) [#2575](https://github.com/Emanuele-web04/synara/pull/2575) [#2561](https://github.com/Emanuele-web04/synara/pull/2561) [#2587](https://github.com/Emanuele-web04/synara/pull/2587)
+- **Bring a terminal beside the chat.** Press ⌘⌥J on macOS or Ctrl+Alt+J on Windows and Linux to open the right terminal or hide it again. Bind rightDock.toggle to reopen the last pane. Closing the final tab collapses the dock. [#2456](https://github.com/Emanuele-web04/synara/pull/2456) [#2313](https://github.com/Emanuele-web04/synara/pull/2313)
+- **Toggle the sidebar with ⌘S or Ctrl+S.** The editor still saves while its controls have focus. Windows and Linux terminals keep Ctrl+S for the shell. The model picker also closes reliably on Escape, navigation and outside clicks. [#2480](https://github.com/Emanuele-web04/synara/pull/2480) [#2556](https://github.com/Emanuele-web04/synara/pull/2556) [#2630](https://github.com/Emanuele-web04/synara/pull/2630)
+- **More room around the conversation.** Move the floating browser into the bottom corner beside the composer when space allows. The scrollbar appears on hover or scroll. Updated sidebar contrast and spacing separate work summaries from answers, and chat stays mounted as split view loads. [#2458](https://github.com/Emanuele-web04/synara/pull/2458) [#2579](https://github.com/Emanuele-web04/synara/pull/2579) [#2583](https://github.com/Emanuele-web04/synara/pull/2583) [#2638](https://github.com/Emanuele-web04/synara/pull/2638) [#2568](https://github.com/Emanuele-web04/synara/pull/2568)
+- **Copy designs and refresh browser permissions.** Copy as PNG keeps the clipboard action tied to your click or shortcut. Refreshing browser sources clears stale consent so an earlier choice cannot carry into a different session. [#2538](https://github.com/Emanuele-web04/synara/pull/2538) [#1830](https://github.com/Emanuele-web04/synara/pull/1830)
+
+### Providers and Git
+
+- **Sign in to Antigravity and track usage.** Start Google sign-in from Synara. Account checks and agent launches use the same home. Analytics reads per-request token and model data from local conversations, including outside sessions in This Mac. [#2441](https://github.com/Emanuele-web04/synara/pull/2441) [#2552](https://github.com/Emanuele-web04/synara/pull/2552) [#2328](https://github.com/Emanuele-web04/synara/pull/2328)
+- **Restore Codex writing tools.** Titles, commit messages and other generated text work with the stricter configuration checks in Codex CLI 0.177.1. Agents can also rename their own chat. [#2605](https://github.com/Emanuele-web04/synara/pull/2605)
+- **Recover a missing Claude transcript.** Synara checks for a missing local conversation before sending the next turn. Eligible Claude chats and writing helpers now identify Synara as their client while keeping the selected model, effort and approvals. [#2547](https://github.com/Emanuele-web04/synara/pull/2547) [#2644](https://github.com/Emanuele-web04/synara/pull/2644)
+- **Retry a failed start and stop busy agents.** A failed provider start no longer permanently blocks the thread. OpenCode sends the main stop request alongside subagent requests on shared servers. Pi waits for its model list before deciding a model is unavailable. [#2475](https://github.com/Emanuele-web04/synara/pull/2475) [#2476](https://github.com/Emanuele-web04/synara/pull/2476) [#2565](https://github.com/Emanuele-web04/synara/pull/2565) [#2631](https://github.com/Emanuele-web04/synara/pull/2631) [#2534](https://github.com/Emanuele-web04/synara/pull/2534)
+- **More predictable Git operations.** Pull avoids racing a separate upstream fetch. A failed Git check reports the error, and Synara recognizes a plain folder even when Git prints messages in another language. [#2566](https://github.com/Emanuele-web04/synara/pull/2566) [#2608](https://github.com/Emanuele-web04/synara/pull/2608) [#2632](https://github.com/Emanuele-web04/synara/pull/2632)
+
+### Startup, performance and desktop
+
+- **Less repeated work in long chats.** Synara reuses completed transcript rows while the live response grows, limits retained detail and reuses unchanged workspace snapshots. Repairs and relevant session changes invalidate cached data. [#2495](https://github.com/Emanuele-web04/synara/pull/2495) [#2493](https://github.com/Emanuele-web04/synara/pull/2493) [#2496](https://github.com/Emanuele-web04/synara/pull/2496) [#2569](https://github.com/Emanuele-web04/synara/pull/2569) [#2570](https://github.com/Emanuele-web04/synara/pull/2570)
+- **Release memory between bursts of work.** The desktop backend can return unused heap memory after activity settles. Smaller caches and less frequent idle polling reduce background work while keeping stall detection active. [#2447](https://github.com/Emanuele-web04/synara/pull/2447) [#2448](https://github.com/Emanuele-web04/synara/pull/2448) [#2473](https://github.com/Emanuele-web04/synara/pull/2473) [#2624](https://github.com/Emanuele-web04/synara/pull/2624)
+- **Start safely after an update.** On supported Macs, Synara can clone the database before migration and compress the backup later. If cloning is unsafe it uses the usual snapshot. Low disk space gets a clear explanation, and interrupted replay resumes where it stopped. [#2554](https://github.com/Emanuele-web04/synara/pull/2554) [#2555](https://github.com/Emanuele-web04/synara/pull/2555) [#2549](https://github.com/Emanuele-web04/synara/pull/2549) [#2610](https://github.com/Emanuele-web04/synara/pull/2610)
+- **Quit with a clear picture of active work.** Quit immediately when the local backend reports no active work. If new work starts before you confirm, the list refreshes. Background tasks are listed separately. Closing a Mac window keeps work running. [#2321](https://github.com/Emanuele-web04/synara/pull/2321) [#2472](https://github.com/Emanuele-web04/synara/pull/2472) [#2623](https://github.com/Emanuele-web04/synara/pull/2623)
+- **Desktop details across platforms.** macOS fullscreen gives the sidebar controls their space back. Voice recording follows the latest microphone choice. Hyprland window controls work through the compositor, and Linux terminals do less work during launch and resize. [#2576](https://github.com/Emanuele-web04/synara/pull/2576) [#2613](https://github.com/Emanuele-web04/synara/pull/2613) [#2519](https://github.com/Emanuele-web04/synara/pull/2519) [#2578](https://github.com/Emanuele-web04/synara/pull/2578)
+- **More reliable tool and session setup.** Computer Paste uses a schema compatible with stricter tool validators. Provider launches filter environment keys consistently across letter cases, and ACP session replay uses one clock to decide when loading has settled. [#2537](https://github.com/Emanuele-web04/synara/pull/2537) [#2612](https://github.com/Emanuele-web04/synara/pull/2612) [#2625](https://github.com/Emanuele-web04/synara/pull/2625)
+
+### Engineering and documentation
+
+- Browser tests and end-to-end coverage [#2643](https://github.com/Emanuele-web04/synara/pull/2643) [#2639](https://github.com/Emanuele-web04/synara/pull/2639) [#2633](https://github.com/Emanuele-web04/synara/pull/2633) [#2619](https://github.com/Emanuele-web04/synara/pull/2619) [#2611](https://github.com/Emanuele-web04/synara/pull/2611) [#2573](https://github.com/Emanuele-web04/synara/pull/2573) [#2567](https://github.com/Emanuele-web04/synara/pull/2567) [#2329](https://github.com/Emanuele-web04/synara/pull/2329) [#2482](https://github.com/Emanuele-web04/synara/pull/2482) [#2539](https://github.com/Emanuele-web04/synara/pull/2539)
+- Server test isolation and migration coverage [#2607](https://github.com/Emanuele-web04/synara/pull/2607) [#2585](https://github.com/Emanuele-web04/synara/pull/2585) [#2564](https://github.com/Emanuele-web04/synara/pull/2564) [#2562](https://github.com/Emanuele-web04/synara/pull/2562) [#2551](https://github.com/Emanuele-web04/synara/pull/2551)
+- CI, artifact handoff and native packaging [#2580](https://github.com/Emanuele-web04/synara/pull/2580) [#2553](https://github.com/Emanuele-web04/synara/pull/2553) [#2550](https://github.com/Emanuele-web04/synara/pull/2550) [#2543](https://github.com/Emanuele-web04/synara/pull/2543)
+- Provider settings, inactivity limits and shared checkouts [#2544](https://github.com/Emanuele-web04/synara/pull/2544) [#2446](https://github.com/Emanuele-web04/synara/pull/2446)
+
+Migration and backup tests passed locally (214 tests). The Windows installer for this version is unsigned.
+
+## 2.0.0 — 2026-12-10
+
+**Meet Mates: a team of AI collaborators, led by SynMate, that hand work to each other, run it in their own worktrees and report back with one recap.**
+
+2.0.0 brings together 18 pull requests and 893 changed files since 1.8.1. Mates alone adds about 48,600 lines across 541 files, from the server and protocol to the desktop app.
+
+### Mates (Beta)
+
+- **Talk to SynMate.** SynMate is the main mate. It answers you, starts tasks itself, or hands your request to the mate that fits it best (`→ Frontend is on it`). [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Build your own team.** Each mate has a name, role, instructions, scope (all projects or selected ones, plus optional folders such as `apps/web/**`), provider and model (optionally a different one for its tasks), and pinned skills. Start from 5 templates (Frontend, Backend, QA, Docs, iOS), the three-mate coding team, or a blank mate. Each mate has its own chat, memory and Library. SynMate suggests mates when you add a project; a mate exists only after you press **Create**. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Mates delegate to each other.** A chain can be up to 3 mates deep, with no cycles and at most 4 hand-offs per turn. When the work settles, the mate that asked receives one report and gives you one recap. Hand-off cards show whether the work is running, finished, failed or stopped. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Tasks run in their own worktrees.** Mate chats are read-only; changes happen in tasks. Each mate runs one task at a time, and 3 tasks run in parallel across all mates by default (1–8 in Settings → Mates). A step that builds on an earlier task starts from that task's branch. Task cards show the live step, the result, **Open** and **Stop**. Approvals and questions appear as cards in the mate's chat. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Stay in control.** Each mate either **Starts on its own** or **Asks before starting**. Stop one task, one mate or all active work. Optional merge proof (off by default) checks a pull request before you merge it yourself and warns about changes outside the mate's folders. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **3D mascots.** Choose from 11 shapes, including the new heart, in 8 colors. Mascots react while a mate works, waits for you or finishes. A one-time **Say hi to your mates** sheet introduces the crew and offers to create your first mate. [#2265](https://github.com/Emanuele-web04/synara/pull/2265), [#2532](https://github.com/Emanuele-web04/synara/pull/2532), [#2535](https://github.com/Emanuele-web04/synara/pull/2535)
+- **Desktop integration.** Mates send notifications under their own names, mates waiting for you count toward the Dock badge, and the **Mates** menu offers **Open Mates** (⌥⌘B on macOS), **New Mate…** and **Stop All Mates…**. A window closed on the Mates page reopens there. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Availability.** Mates require Synara Alto in Stable, Synara Remote and the command-line server; Canary and development builds include them without a subscription. Without Alto you can still stop running mates, and work already running still settles.
+
+### Added
+
+- **Inbox chat recaps (Beta).** When a chat finishes, the Inbox chat sends you a short recap with links, and you can reply there to continue. Requires Synara Alto in Stable. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- Set the active-turn inactivity timeout for supported providers to 5–120 minutes, keep the provider default, or turn the watchdog off in Settings → Providers → Performance. The setting applies to new turns; manual cancellation remains available. [#2518](https://github.com/Emanuele-web04/synara/pull/2518)
+- The account menu offers an upgrade to Synara Alto. [#2521](https://github.com/Emanuele-web04/synara/pull/2521)
+
+### Changed
+
+- The separate Synara Beta app and release channel are retired. Installed Beta apps keep working and keep their own local data, but they no longer receive updates, and their data is not moved to Stable. Mates and Inbox chat recaps are labeled Beta in Stable. [#2353](https://github.com/Emanuele-web04/synara/pull/2353)
+- First launch shows onboarding only. Seven sheets, tours and hint bubbles no longer open on their own; the app tour and Safari import setup start from Settings. [#2523](https://github.com/Emanuele-web04/synara/pull/2523)
+- Stable on macOS uses the dark app icon by default. [#2530](https://github.com/Emanuele-web04/synara/pull/2530)
+- Voice recordings longer than 120 seconds are transcribed in clips of at most 120 seconds and combined in order. [#2524](https://github.com/Emanuele-web04/synara/pull/2524)
+- Privacy: when you are signed in and share product analytics, opening Synara counts your account once toward weekly active accounts, across all your devices. The Privacy setting explains this and how to stop sharing from a device. [#2533](https://github.com/Emanuele-web04/synara/pull/2533)
+
+### Fixed
+
+- Pi SDK sessions load the CLI's MCP built-ins, so configured MCP tools are available. [#2526](https://github.com/Emanuele-web04/synara/pull/2526)
+- Claude model aliases follow the discovered models and no longer switch new gateway-created chats to an older model after the first turn. Threads stored with an alias show the model that actually runs. [#2515](https://github.com/Emanuele-web04/synara/pull/2515), [#2522](https://github.com/Emanuele-web04/synara/pull/2522)
+- Pairing works again on imported databases with legacy scope-based authentication tables. Existing legacy rows are archived without receiving new roles; new pairings use the current schema. [#2536](https://github.com/Emanuele-web04/synara/pull/2536)
+- Copied chat text keeps inline file names. [#2528](https://github.com/Emanuele-web04/synara/pull/2528)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. macOS requires signing and notarization; Windows x64 uses a version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades, and live provider sessions require separate verification.
+
+## 1.8.1 — 2026-12-07
+
+**Restores desktop update checks and adds chat handoff between paired computers.**
+
+### Important: updating from 1.7.5 or 1.8.0
+
+The built-in updater may fail to start on these versions. If **Check for Updates** does not work, download 1.8.1 from the [official download page](https://trysynara.com/install) and install it over the existing application. Keep Synara's data and settings; do not delete its data directory. On macOS, quit Synara and replace the existing app in Applications with the app from the downloaded disk image. On Windows, run the installer over the existing installation. On Linux, replace the existing AppImage with the matching architecture. [#2510](https://github.com/Emanuele-web04/synara/pull/2510)
+
+### Added
+
+- Continue a settled conversation and its Git workspace on another paired computer. Choose **Continue on another computer** from the chat menu, select an existing destination project and provider, and open the resulting chat. Source and destination checkouts remain in place; the destination runs in a new worktree and starts a fresh approval-required provider session. Supported conversation text and unpushed, staged, unstaged, and nonignored untracked changes are copied. The same flow is available through `synara remote handoff`. Both hosts need compatible runtimes and a common Git ancestor. Attachments, host-bound references, oversized histories, and certain unsupported Git states are refused. [#2486](https://github.com/Emanuele-web04/synara/pull/2486)
+
+### Fixed
+
+- Restore desktop updater initialization when `electron-updater` exposes its CommonJS updater as a default export. Previously, a missing named export could make **Check for Updates** fail before checking the release feed. [#2510](https://github.com/Emanuele-web04/synara/pull/2510)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance and packaged startup. macOS packages require signing and notarization; Windows x64 uses a version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades and live provider sessions require separate verification.
+
+## 1.8.0 — 2026-12-07
+
+**Lower idle CPU, faster conversations, lighter image transfers, and clearer agent workflows.**
+
+### Added
+
+- Attach up to 20 files per message. Draft and queued images use browser storage so they can be restored after reload. Transcript tiles request generated thumbnails, with fallback to originals; opening an image loads the original. In one fixture, 20 screenshots totaled **64 MiB**, versus **219 KiB** for their thumbnails. [#2460](https://github.com/Emanuele-web04/synara/pull/2460), [#2461](https://github.com/Emanuele-web04/synara/pull/2461), [#2462](https://github.com/Emanuele-web04/synara/pull/2462)
+- Agents can request a password or token through a private card. The user can save or decline; Synara gives the agent a temporary file path without storing the value in transcript events. Temporary files are swept after 24 hours. [#2332](https://github.com/Emanuele-web04/synara/pull/2332)
+- Running forked Claude Skills show the subagent's step count and latest command. Antigravity file edits show line-numbered diffs where the file proves their location, and its checklists and failed commands are clearer. [#2507](https://github.com/Emanuele-web04/synara/pull/2507), [#2464](https://github.com/Emanuele-web04/synara/pull/2464), [#2463](https://github.com/Emanuele-web04/synara/pull/2463)
+- Open folder references in the system file manager, hide a pending question while reading the transcript, and open Synara Design with `/design`. Tab reveals the full composer prediction. [#2443](https://github.com/Emanuele-web04/synara/pull/2443), [#2440](https://github.com/Emanuele-web04/synara/pull/2440), [#2437](https://github.com/Emanuele-web04/synara/pull/2437), [#2465](https://github.com/Emanuele-web04/synara/pull/2465)
+
+### Changed
+
+- Idle polling and timer work are reduced. In an isolated local Electron benchmark, desktop total idle CPU fell from **2.288% to 0.273–0.407%** during the measured steady-state window. In a separate 20-chat switching fixture with three runs per build, median renderer footprint after 25 seconds idle fell **14%**; footprint varied between runs. [#2498](https://github.com/Emanuele-web04/synara/pull/2498), [#2499](https://github.com/Emanuele-web04/synara/pull/2499)
+- Thread state and timelines are reused more effectively, likely destinations are prewarmed, and syntax highlighting runs in a worker. In a Chromium fixture with 1,000 completed activities, returning to the same conversation took **46.8 → 39.0 ms** median across five trials; fresh visits did not show a repeatable gain. [#2430](https://github.com/Emanuele-web04/synara/pull/2430), [#2453](https://github.com/Emanuele-web04/synara/pull/2453), [#2452](https://github.com/Emanuele-web04/synara/pull/2452)
+- Claude can prewarm while a new draft is being typed and skips some redundant probes. With a local replay server and the real Claude CLI, median time from Enter to the first rendered token was **500 → 337 ms** in the measured fixture; some draft modes remain cold. [#2505](https://github.com/Emanuele-web04/synara/pull/2505), [#2449](https://github.com/Emanuele-web04/synara/pull/2449)
+- Hub worker waves start independent work concurrently. In a four-worker fixture with simulated 90 ms starts, median dispatch time was **376.1 → 96.3 ms**. Compatible Remote WebSocket connections now compress snapshots: one approximately 968 KB snapshot used **40,863 bytes** on the wire in a local test. [#2455](https://github.com/Emanuele-web04/synara/pull/2455), [#2439](https://github.com/Emanuele-web04/synara/pull/2439)
+- Per-chat drafts survive switching, the composer claims focus when a thread activates, and transcripts without an initial scroll reveal one frame sooner. Claude auxiliary calls and Synara's appended instructions use less prompt text; billed token savings have not been measured. [#2454](https://github.com/Emanuele-web04/synara/pull/2454), [#2503](https://github.com/Emanuele-web04/synara/pull/2503), [#2506](https://github.com/Emanuele-web04/synara/pull/2506), [#2451](https://github.com/Emanuele-web04/synara/pull/2451)
+- Claude supports its 400k auto-compact window. Antigravity shares its model catalog per account. [#2421](https://github.com/Emanuele-web04/synara/pull/2421), [#2459](https://github.com/Emanuele-web04/synara/pull/2459)
+
+### Fixed
+
+- Claude can refresh an expired login and retry once. OpenCode surfaces background tasks and handles startup timeouts and teardown more safely. Pi passes Bash commands through the environment on Windows. [#2466](https://github.com/Emanuele-web04/synara/pull/2466), [#2484](https://github.com/Emanuele-web04/synara/pull/2484), [#2469](https://github.com/Emanuele-web04/synara/pull/2469), [#2457](https://github.com/Emanuele-web04/synara/pull/2457)
+- Restart-based provider rollback preserves the transcript bootstrap. Git detects the default branch when the remote has a name other than `origin`; Codex usage reads through the CLI. [#2426](https://github.com/Emanuele-web04/synara/pull/2426), [#2442](https://github.com/Emanuele-web04/synara/pull/2442), [#2500](https://github.com/Emanuele-web04/synara/pull/2500)
+- macOS Computer Use preview capture shuts down more reliably, process teardown retries failed process-table scans, and hidden browser first-open errors are clearer. [#2474](https://github.com/Emanuele-web04/synara/pull/2474), [#2467](https://github.com/Emanuele-web04/synara/pull/2467), [#2501](https://github.com/Emanuele-web04/synara/pull/2501)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. macOS requires signing and notarization; Windows x64 uses a version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades, and live provider sessions require separate verification.
+
+## 1.7.5 — 2026-12-03
+
+**A smaller desktop app, faster warm starts, and easier imports from Claude Code and Codex.**
+
+### Added
+
+- The desktop file viewer opens HTML in **Source** mode and offers a sandboxed **Preview**. Inbox can list and open GitLab issues through authenticated `glab` with read-only access. [#2393](https://github.com/Emanuele-web04/synara/pull/2393), [#2375](https://github.com/Emanuele-web04/synara/pull/2375)
+- Delegated chats show live status in the transcript, Environment panel, and composer. Open a child thread directly when it needs review. Task lists show each step inline, including its running or completed state. [#2412](https://github.com/Emanuele-web04/synara/pull/2412), [#2427](https://github.com/Emanuele-web04/synara/pull/2427)
+- Search **Settings → Archive** by title or project. Reasoning effort bars support the mouse wheel and keyboard, the empty-chat backdrop has an intensity setting, and the sidebar can show up to four usage accounts. [#2396](https://github.com/Emanuele-web04/synara/pull/2396), [#2374](https://github.com/Emanuele-web04/synara/pull/2374), [#2343](https://github.com/Emanuele-web04/synara/pull/2343), [#2415](https://github.com/Emanuele-web04/synara/pull/2415)
+- Supported paired clients can approve connectors and complete compatible sign-ins. Eligible macOS worktrees created from chat show **Copying dependencies** when their lockfiles match the source. [#2379](https://github.com/Emanuele-web04/synara/pull/2379), [#2403](https://github.com/Emanuele-web04/synara/pull/2403)
+
+### Changed
+
+- In comparable **unsigned Apple Silicon** builds, the installed app fell from **625.1 to 361.5 MiB (−42.2%)**, the DMG from **284.4 to 167.7 MiB (−41.0%)**, and the updater ZIP from **257.5 to 152.4 MiB (−40.8%)**. Synara bundles fewer dependencies and uses the system Claude Code CLI. [#2385](https://github.com/Emanuele-web04/synara/pull/2385)
+- In an alternating **warm-start A/B benchmark on Apple Silicon** with native helpers and a seeded workspace of 300 chats and 14,406 messages, typing was accepted after **1,858 → 1,067 ms (−42.6%)** and the transcript appeared after **1,858 → 964 ms (−48.1%)**. A separate run under lighter load reached a 962 ms median to typing. The first launch with empty caches took 2,455 ms versus 2,271 ms in a separate cold comparison. [#2383](https://github.com/Emanuele-web04/synara/pull/2383)
+- **Import projects** scans on open and groups Claude Code and Codex history by account. Filter recent, all, or archived projects, or locate a moved folder. **Import thread** can find a conversation by ID, resume command, transcript path, or title, and puts it in its own project. Onboarding offers import when chats are found. Imported Codex copies stay in Synara’s history, and repeating an import reopens the existing copy. [#2378](https://github.com/Emanuele-web04/synara/pull/2378), [#2418](https://github.com/Emanuele-web04/synara/pull/2418)
+- A parent agent can continue automatically after its delegated group finishes. Busy Hubs reserve stream capacity for transcripts so the coordinator and child chats remain available. [#2410](https://github.com/Emanuele-web04/synara/pull/2410), [#2397](https://github.com/Emanuele-web04/synara/pull/2397)
+- iOS Simulator input runs separately from slower device observations. macOS Computer Use reduces field-typing overhead and verifies more native action outcomes. Installer downloads can use the Cloudflare mirror when it has the current Stable release. [#2359](https://github.com/Emanuele-web04/synara/pull/2359), [#2362](https://github.com/Emanuele-web04/synara/pull/2362), [#2405](https://github.com/Emanuele-web04/synara/pull/2405), [#2370](https://github.com/Emanuele-web04/synara/pull/2370)
+- Linux follows GNOME window-button placement and resolves editor and directly launched AppImage icons more reliably. Chat chrome uses the theme accent for selection, and muted labels, tool calls, attachments, and activity previews use more consistent styling. [#2376](https://github.com/Emanuele-web04/synara/pull/2376), [#2372](https://github.com/Emanuele-web04/synara/pull/2372), [#2373](https://github.com/Emanuele-web04/synara/pull/2373), [#2398](https://github.com/Emanuele-web04/synara/pull/2398), [#2417](https://github.com/Emanuele-web04/synara/pull/2417), [#2420](https://github.com/Emanuele-web04/synara/pull/2420), [#2425](https://github.com/Emanuele-web04/synara/pull/2425), [#2401](https://github.com/Emanuele-web04/synara/pull/2401), [#2428](https://github.com/Emanuele-web04/synara/pull/2428)
+
+### Fixed
+
+- Antigravity isolates credentials per account and can discover and call the full available Synara tool catalog, including Design tools. OpenCode waits for its model catalog to settle. Windows ACP sessions have more time to start on slower machines. [#2384](https://github.com/Emanuele-web04/synara/pull/2384), [#2386](https://github.com/Emanuele-web04/synara/pull/2386), [#2399](https://github.com/Emanuele-web04/synara/pull/2399), [#2361](https://github.com/Emanuele-web04/synara/pull/2361), [#2429](https://github.com/Emanuele-web04/synara/pull/2429)
+- Provider sessions waiting for a first turn stay active. Recovered starts avoid spurious interruption notices. Codex Workspace can generate chat titles locally when isolated generation is blocked. [#2414](https://github.com/Emanuele-web04/synara/pull/2414), [#2413](https://github.com/Emanuele-web04/synara/pull/2413), [#2423](https://github.com/Emanuele-web04/synara/pull/2423)
+- Side chats can open from transcripts larger than the WebSocket payload limit. Creating a project still works when folder suggestions fail, and worktree sends can read the checkout branch without GitHub. [#2371](https://github.com/Emanuele-web04/synara/pull/2371), [#2387](https://github.com/Emanuele-web04/synara/pull/2387), [#2400](https://github.com/Emanuele-web04/synara/pull/2400)
+- Remote hosts back off when unreachable, account requests can recover from transient proxy failures, and host enrollment avoids redundant account lookups. The maximized macOS right dock clears the window buttons, and long subagent model IDs leave room for status. [#2408](https://github.com/Emanuele-web04/synara/pull/2408), [#2411](https://github.com/Emanuele-web04/synara/pull/2411), [#2422](https://github.com/Emanuele-web04/synara/pull/2422), [#2424](https://github.com/Emanuele-web04/synara/pull/2424), [#2409](https://github.com/Emanuele-web04/synara/pull/2409), [#2391](https://github.com/Emanuele-web04/synara/pull/2391), [#2416](https://github.com/Emanuele-web04/synara/pull/2416), [#2407](https://github.com/Emanuele-web04/synara/pull/2407)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. macOS packages require signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires Microsoft Defender scanning.
+
+## 1.7.0 — 2026-11-29
+
+**Lower memory use during multi-chat streaming, Synara Design for Alto (Pro), and a more responsive iOS Simulator.**
+
+### Added
+
+- **Synara Design** gives Alto (Pro) subscribers a shared design canvas for agent-created layouts. Edit pages, frames and layers beside a chat or in the full editor, leave comments, restore an agent edit, and export to PNG or PDF. Subscription access is checked on the execution host. [#2345](https://github.com/Emanuele-web04/synara/pull/2345)
+- OpenCode's native task subagents open as child threads in **Subagents**. [#2349](https://github.com/Emanuele-web04/synara/pull/2349)
+- Create a child folder from the project picker and clone a GitHub repository into a connected computer's workspace when the host supports it. Tab completes paths in the project setup flow. [#2336](https://github.com/Emanuele-web04/synara/pull/2336)
+- Assign shortcuts to jump directly to open chat tabs 1–9. **Settings → Chats → Conversation** can cap generated titles at 3–8 words (default 6). **Settings → Appearance → App** adds square corners with the custom title bar on Linux and Windows 11. Restart to apply the change. [#2218](https://github.com/Emanuele-web04/synara/pull/2218), [#2316](https://github.com/Emanuele-web04/synara/pull/2316), [#2331](https://github.com/Emanuele-web04/synara/pull/2331)
+
+### Changed
+
+- Synara parks hidden terminal renderers and older idle provider sessions, batches updates for offscreen chats, and shares diff workers. On Apple Silicon with a scripted provider fixture, total resident memory fell from **2.25 GiB to 1.74 GiB (−23%)** with 10 chats and 4 streaming, and from **1.89 GiB to 1.62 GiB (−14%)** with 5 chats and 3 streaming. In the 10-chat streaming run, renderer layout time fell from **15.6 to 3.6 ms/s**. These results measure those streaming workloads. [#2348](https://github.com/Emanuele-web04/synara/pull/2348), [#2355](https://github.com/Emanuele-web04/synara/pull/2355)
+- Image thumbnails load near the viewport and decode asynchronously. The terminal opens without a tab bar, and the split-view chat picker filters by chat title or project. [#2224](https://github.com/Emanuele-web04/synara/pull/2224), [#2346](https://github.com/Emanuele-web04/synara/pull/2346)
+- The iOS Simulator pane sends live pointer gestures, keeps recent frames under load, and can request a keyframe in place. Observed actions avoid an extra settle wait when the screen remains unchanged. [#2340](https://github.com/Emanuele-web04/synara/pull/2340), [#2358](https://github.com/Emanuele-web04/synara/pull/2358)
+- Self-hosted servers can tune the idle provider session reaper with `SYNARA_PROVIDER_SESSION_REAPER_MS` and the warm idle runtime cap with `SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`. [#2341](https://github.com/Emanuele-web04/synara/pull/2341), [#2355](https://github.com/Emanuele-web04/synara/pull/2355)
+
+### Fixed
+
+- Hub coordinators receive one summary per worker batch, stay reachable after oversized legacy roll-ups, and wake for late Git worker Library reports. Provisional checkpoints no longer mark running workers as interrupted. Delegation waits track queued child turns and return progress before the caller's deadline. Linking an already-linked PR succeeds. [#2350](https://github.com/Emanuele-web04/synara/pull/2350), [#2351](https://github.com/Emanuele-web04/synara/pull/2351), [#2356](https://github.com/Emanuele-web04/synara/pull/2356), [#2337](https://github.com/Emanuele-web04/synara/pull/2337), [#2319](https://github.com/Emanuele-web04/synara/pull/2319), [#2310](https://github.com/Emanuele-web04/synara/pull/2310)
+- Compatible direct browser sign-ins survive a clean desktop quit. HTML previews render in connected-computer chats inside the desktop app. Computer Use recovers on later calls after its host restarts. [#2335](https://github.com/Emanuele-web04/synara/pull/2335), [#2344](https://github.com/Emanuele-web04/synara/pull/2344), [#2223](https://github.com/Emanuele-web04/synara/pull/2223)
+- Claude clears finished background tasks and accepts ordinary chat messages while background work defers Computer setup. Antigravity consolidates repeated answered questions and can finish shutdown after storage errors. Packaged desktop builds detect Devin installed in the official CLI locations. [#2338](https://github.com/Emanuele-web04/synara/pull/2338), [#2352](https://github.com/Emanuele-web04/synara/pull/2352), [#2342](https://github.com/Emanuele-web04/synara/pull/2342), [#2347](https://github.com/Emanuele-web04/synara/pull/2347), [#2334](https://github.com/Emanuele-web04/synara/pull/2334)
+- New chat tabs start from the project's defaults. Restored drafts near the composer width threshold keep a stable layout. [#2322](https://github.com/Emanuele-web04/synara/pull/2322), [#2325](https://github.com/Emanuele-web04/synara/pull/2325)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires a live Microsoft Defender scan. Manual installation, in-place updates and live provider sessions require separate verification.
+
+## 1.6.8 — 2026-11-25
+
+**Faster backend startup, Remote reconnects and workspace search, with smaller desktop downloads carried forward from 1.6.6.**
+
+### Added
+
+- New chats offer two accent-colored backdrops, **Temple** and animated **Gradient**, under **Settings → Appearance → Empty chat background**. **Off** stays selected for users who disabled the old backdrop. Reduced motion keeps the image still. A soft tray groups the composer with its controls. ([#2307](https://github.com/Emanuele-web04/synara/pull/2307), [#2306](https://github.com/Emanuele-web04/synara/pull/2306))
+
+### Changed
+
+- On Apple Silicon with Node 26.8.1, median backend cold startup against an existing database went from **505 ms to 379 ms (−25%)**. Content search across 10,321 files went from **489 ms to 367 ms (−25%)**. A mixed workload with 10 concurrent clients handled **587 vs. 474 requests/s (+24%)**. CI now enforces server bundle and startup budgets. ([#2298](https://github.com/Emanuele-web04/synara/pull/2298))
+- In a simulated 80 ms network, median Remote reconnect with a cached credential went from **583 ms to 341 ms (−42%)**. In a separate simulated cellular fallback from an unresponsive LAN route to the relay, it went from **2.00 s to 0.74 s (−63%)**. The client's first WebSocket retry waits **100 ms** instead of 500 ms and can retry immediately when connectivity returns or the view becomes visible. ([#2298](https://github.com/Emanuele-web04/synara/pull/2298))
+- The desktop packaging savings introduced in **1.6.6** carry forward. From 1.6.5 to 1.6.7, published installers went from **338 MB to 271 MB** for Apple Silicon DMG, **266 MB to 219 MB** for Windows x64 and **351 MB to 295 MB** for Linux x64. In a separate unsigned local Apple Silicon comparison, the updater ZIP was **21% smaller** and the installed app used **27% fewer bytes**. ([#2288](https://github.com/Emanuele-web04/synara/pull/2288), [v1.6.5 assets](https://github.com/Emanuele-web04/synara/releases/tag/v1.6.5), [v1.6.7 assets](https://github.com/Emanuele-web04/synara/releases/tag/v1.6.7))
+- Empty-chat backdrop rendering does less work. In headless Chromium at 2560 × 1440, median Gradient setup fell from **65.1 ms to 51.8 ms** and the Temple ripple callback from **14.0 ms to 11.9 ms**. ([#2312](https://github.com/Emanuele-web04/synara/pull/2312))
+
+### Fixed
+
+- Steering a live Claude turn can move blocking foreground commands and subagents into the background while they continue running. In one live Sonnet 5 test, a steer during a long command received an answer in **9.4 s**, down from about **60 s**. A model request already in progress can still delay delivery. Claude imports also preserve the original dates of messages materialized from queued commands. ([#2308](https://github.com/Emanuele-web04/synara/pull/2308), [#2302](https://github.com/Emanuele-web04/synara/pull/2302))
+- The current tool run stays expandable in the transcript while the working indicator shows the active call. Long chats retain recent **Thread created** cards and delegated-task notices within their activity window. ([#2297](https://github.com/Emanuele-web04/synara/pull/2297), [#2309](https://github.com/Emanuele-web04/synara/pull/2309))
+- Submitting the new-branch dialog in chat keeps the action inside that dialog. ([#2306](https://github.com/Emanuele-web04/synara/pull/2306))
+- Fresh Remote pairing proofs tolerate up to one minute of forward clock skew on the connecting device. Proof expiry, the host challenge and owner approval still apply. The local host log records rate-limited failure categories. Only Desktop Beta can report those codes when sharing is enabled. ([#2305](https://github.com/Emanuele-web04/synara/pull/2305))
+- Service changes cover account refresh after device sign-out and aggregate Remote pairing failures by stage and HTTP status in the analytics dashboard. These changes take effect through their respective service deployments. ([#2304](https://github.com/Emanuele-web04/synara/pull/2304), [#2303](https://github.com/Emanuele-web04/synara/pull/2303))
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, provenance and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades and live provider sessions require separate verification.
+
+## 1.6.7 — 2026-11-25
+
+**Windows browser-import hardening, more reliable Antigravity answers, and cleaner macOS shutdown.**
+
+### Changed
+
+- Windows builds remove the native cookie reader and disable importing cookies from external browser profiles. Sign in directly in the Synara browser. Saved logins and existing browser sessions remain available.
+- Linux and Windows release builds can start independently of macOS icon preparation. The release workflow overlaps native packaging with quality checks and preserves warm build caches. ([#2291](https://github.com/Emanuele-web04/synara/pull/2291), [#2292](https://github.com/Emanuele-web04/synara/pull/2292))
+- Project-agent lookups load rows in bulk, reducing database round trips. ([#2294](https://github.com/Emanuele-web04/synara/pull/2294))
+
+### Fixed
+
+- Antigravity question cards display native choice text and send the expected identifiers for selected and custom answers. ([#2295](https://github.com/Emanuele-web04/synara/pull/2295))
+- The macOS backend exits after shutdown even if the updater IPC channel is still open. ([#2296](https://github.com/Emanuele-web04/synara/pull/2296))
+- Codex and Grok usage refreshes serialize concurrent refresh requests per account within the server process. ([#2294](https://github.com/Emanuele-web04/synara/pull/2294))
+
+### Performance and size since 1.6.5
+
+1.6.7 carries forward these improvements from 1.6.6.
+
+- In headless Chromium on an Apple M5 Pro with 83 seeded chats, startup used **61 HTTP requests instead of 315** and transferred **22.5% less HTTP data**. On an emulated slow link, median splash dismissal fell from **1.58 s to 0.71 s**. ([#2266](https://github.com/Emanuele-web04/synara/pull/2266))
+- In a local unsigned Apple Silicon packaging comparison, the DMG was **22% smaller**, the updater ZIP **21% smaller**, and the installed app used **27% fewer bytes**. ([#2288](https://github.com/Emanuele-web04/synara/pull/2288))
+
+### Verification
+
+Publication requires workspace checks, server tests, native packaging, artifact provenance, and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires a live Microsoft Defender scan. Manual installs, upgrades, and live provider sessions require separate verification.
+
+## 1.6.6 — 2026-11-24
+
+**Smaller desktop downloads, faster startup, and more control in Antigravity.**
+
+### Added
+
+- Antigravity supports projects with additional folders and shows account quota pools and reset times in **Settings → Usage** using the official CLI. The primary project or worktree remains the working directory. WSL projects require roots that the selected distribution can access. ([#2261](https://github.com/Emanuele-web04/synara/pull/2261), [#2270](https://github.com/Emanuele-web04/synara/pull/2270))
+- Antigravity surfaces native questions and recognized subagents in chat and supports steering when the active session advertises it. Interactive **Approval required** mode routes native tool requests through Synara’s approval cards. **Full access** can grant permission for an individual request, and persistent grants require an explicit response. ([#2263](https://github.com/Emanuele-web04/synara/pull/2263), [#2271](https://github.com/Emanuele-web04/synara/pull/2271))
+
+### Changed
+
+- Desktop packaging removes duplicate dependencies and unused assets and adds release size budgets. In a local unsigned macOS Apple Silicon packaging comparison, the DMG was **22% smaller**, the updater ZIP **21% smaller**, and the installed app used **27% fewer bytes**. These measurements compare two local builds and vary by platform. ([#2288](https://github.com/Emanuele-web04/synara/pull/2288))
+- The web client loads fewer assets at startup, and the server does less work during streaming. In a headless Chromium benchmark on an Apple M5 Pro with 83 seeded chats, startup used **61 HTTP requests instead of 315** and transferred **22.5% less HTTP data**. On an emulated slow link, median splash dismissal fell from **1.58 s to 0.71 s**. In a separate SQLite benchmark with two streaming chats, median persistence time fell from **1.80 s to 1.66 s**. ([#2266](https://github.com/Emanuele-web04/synara/pull/2266))
+- The agent gateway checks delegated targets against the chosen provider profile, available models, and compatible execution modes. It supports multiple batches within the turn’s existing budget and can resume the parent after the children settle when explicitly requested and the original turn context still matches. ([#2269](https://github.com/Emanuele-web04/synara/pull/2269))
+- Stable desktop now shares product analytics by default and shows a one-time notice about the data it sends. Change the preference in **Settings → Privacy**. Events exclude prompts, chats, files, project names, and identity. Stable still excludes Beta and Remote technical diagnostics. ([#2290](https://github.com/Emanuele-web04/synara/pull/2290))
+
+### Fixed
+
+- Devin preserves its native CLI sign-in, passes granted connectors to new and reopened chats, and tracks the process tree on Windows so Stop can retire the session before a restart. Its ACP integration validates permission modes and retains per-command approval when later updates omit the tool kind. ([#2268](https://github.com/Emanuele-web04/synara/pull/2268), [#2287](https://github.com/Emanuele-web04/synara/pull/2287), [#2289](https://github.com/Emanuele-web04/synara/pull/2289))
+- Claude Code honors the selected profile’s native Auto-compact setting and still receives an explicit context window when one is selected. ([#2272](https://github.com/Emanuele-web04/synara/pull/2272))
+- Usage Analytics labels the local device **This Device** on Windows and Linux. ([#2260](https://github.com/Emanuele-web04/synara/pull/2260))
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. The Windows x64 installer uses a version-scoped unsigned exception and requires Microsoft Defender scanning. macOS requires signing and notarization. Manual installation, installed-app upgrades, and live provider sessions fall outside these automated checks.
+
+## 1.6.5 — 2026-11-22
+
+**Better multilingual transcripts, retained OpenCode reasoning, and more predictable Antigravity resume.**
+
+### Added
+
+- The analytics receiver can group Remote connection failures by stage, network kind, and connection path when updated iPhone and iPad clients send those categories. Desktop Beta adds six consent-gated reliability codes for admission, authorization, tunnel provisioning, and connector exits. Payloads use fixed categories without hostnames, IP addresses, network names, or free-form errors. The receiver migration and deployment are separate from this Stable desktop release. ([#2257](https://github.com/Emanuele-web04/synara/pull/2257))
+
+### Changed
+
+- Desktop refreshes the recorded app version for existing Remote links when reporting endpoints. The account service also gains maintenance logic to retire stale pre-Stable Remote 1.0.6 preview identities after a grace period. That cleanup runs through account service maintenance. ([#2256](https://github.com/Emanuele-web04/synara/pull/2256))
+- Browser CI runs across nine jobs, up from six, and the 666 provider-orchestration tests from a single file now run across seven files with the same test inventory. CI starts its heavy jobs immediately, reports timing by phase, enforces per-job time budgets on warm installs, reuses React Compiler results for unchanged inputs, and removes timer waits from selected browser fixtures. ([#2241](https://github.com/Emanuele-web04/synara/pull/2241), [#2244](https://github.com/Emanuele-web04/synara/pull/2244), [#2247](https://github.com/Emanuele-web04/synara/pull/2247), [#2249](https://github.com/Emanuele-web04/synara/pull/2249), [#2251](https://github.com/Emanuele-web04/synara/pull/2251), [#2252](https://github.com/Emanuele-web04/synara/pull/2252), [#2253](https://github.com/Emanuele-web04/synara/pull/2253))
+- Web Unit CI pre-bundles Effect and Synara contracts while keeping test isolation. Across three shuffle seeds on a Mac mini with four workers, the measured suite took 27.4–28.6 s, down from 36.4–39.5 s. This measures test runtime. ([#2255](https://github.com/Emanuele-web04/synara/pull/2255))
+
+### Fixed
+
+- Transcript paragraphs, headings, lists, quotes, and table cells follow the dominant script of each block. Mixed Persian or Hebrew and English text gets the appropriate reading direction even when a paragraph starts with a Latin product name. Code stays left to right, and tables retain column order. ([#2239](https://github.com/Emanuele-web04/synara/pull/2239))
+- OpenCode reasoning streamed as text deltas is retained in the activity log as a **Reasoning trace** when a turn settles. ([#2250](https://github.com/Emanuele-web04/synara/pull/2250))
+- Antigravity requires a matching planner for explicit Orchestrator selections such as Carbon or Neon. A legacy bare Orchestrator selection can resolve automatically when the session exposes exactly one planner. ([#2240](https://github.com/Emanuele-web04/synara/pull/2240))
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, provenance, and packaged startup. The Windows x64 installer uses the version-scoped unsigned exception and requires Microsoft Defender scanning. macOS requires signing and notarization. Manual installation, installed-app upgrades, and live provider sessions fall outside these automated checks.
+
+## 1.6.4 — 2026-11-20
+
+**Antigravity connectors, lighter Remote reconnects, and more usable narrow chats.**
+
+### Added
+
+- Antigravity sessions can use Synara tools and connected services such as Notion and Linear. The new ACP integration streams reasoning, tool activity, context usage, and questions, and resumes existing conversations. Requires Antigravity CLI 1.5.0 or newer. Start a new session to pick up newly connected services. ([#2233](https://github.com/Emanuele-web04/synara/pull/2233))
+- New pull requests created through Synara include a “Created with Synara” link by default. Turn it off in **Settings → Models & writing → Add Synara attribution**. ([#2229](https://github.com/Emanuele-web04/synara/pull/2229))
+
+### Changed
+
+- Remote can catch up a cached chat using just that chat's changes, even after heavy unrelated desktop activity. In an authenticated loopback benchmark with 400 chats and 1,500 messages in the active chat, a sparse catch-up response fell from about 676 KB to 2 KB. In the same fixture, the iOS Simulator applied the update in a median of 55 ms, down from 73 ms. Full snapshots still cover dense gaps and recreated chats. ([#2234](https://github.com/Emanuele-web04/synara/pull/2234))
+- Opening or closing the sidebar avoids per-frame chat renders when the computer preview size stays the same. In an isolated Chromium profile with four empty chat tabs, a sidebar toggle went from 14–16 React commits to 3. ([#2231](https://github.com/Emanuele-web04/synara/pull/2231))
+- Removed the automatic APFS clone of `node_modules` introduced in 1.6.3 after it slowed down worktree creation in practice. Worktree setup scripts and manual dependency installs are available as before. ([#2230](https://github.com/Emanuele-web04/synara/pull/2230))
+
+### Fixed
+
+- In narrow chats, Environment switches to a floating panel, Environment, Project, and Library overlays fit the chat column, and the composer keeps more of the model name visible. ([#2237](https://github.com/Emanuele-web04/synara/pull/2237))
+- Codex reasoning stays inside the surrounding tool summary without adding to the tool count. App-server stderr and MCP startup failures stay in diagnostics across live and saved chats. Failed tool calls and turns still appear in the transcript. ([#2228](https://github.com/Emanuele-web04/synara/pull/2228))
+- Antigravity tool updates from long-running processes stay on the originating turn when they arrive during a follow-up. ([#2238](https://github.com/Emanuele-web04/synara/pull/2238))
+
+### Verification
+
+The release workflow gates publication on workspace checks, server tests, native packaging, provenance, and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades, and live provider sessions are outside these automated checks.
+
 ## 1.6.3 — 2026-11-19
 
 **Faster long chats, live tool activity, and dependency seeding for macOS worktrees.**

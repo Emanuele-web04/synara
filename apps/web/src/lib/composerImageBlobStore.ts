@@ -36,6 +36,12 @@ function waitForTransaction(transaction: IDBTransaction): Promise<void> {
   return waitForIdbTransaction(transaction, "Composer image storage");
 }
 
+// Blob keys a hydration pass has claimed and not yet settled. Hydrators use it
+// to read each blob once, the orphan sweep never deletes bytes still being
+// restored, and attachment sync keeps a draft entry whose image has not been
+// restored yet instead of dropping it as removed.
+export const composerImageBlobHydrationInFlight = new Set<string>();
+
 export function composerImageBlobKey(threadId: string, imageId: string): string {
   return `${threadId}:${imageId}`;
 }

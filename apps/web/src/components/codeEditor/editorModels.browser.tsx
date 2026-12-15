@@ -67,9 +67,28 @@ afterEach(() => {
   const entries = new Set(handles.splice(0).map((handle) => handle.entry));
   for (const entry of entries) {
     entry.session?.pause();
-    entry.dispose();
+    if (!entry.model.isDisposed()) entry.dispose();
   }
   clients.splice(0).forEach((queryClient) => queryClient.clear());
+  vi.useRealTimers();
+});
+
+it("keeps a released dirty model and disposes it once it becomes clean", async () => {
+  vi.useFakeTimers();
+  const queryClient = client();
+  const entry = open(queryClient, "idle.ts", "original");
+  const handle = handles.at(-1)!;
+  const uri = entry.model.uri;
+  entry.session?.change("unsaved");
+  handle.release();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(entry.model.isDisposed()).toBe(false);
+  expect(entryForUri(uri)).toBe(entry);
+  entry.session?.change("original");
+  expect(entry.session?.dirty).toBe(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(entry.model.isDisposed()).toBe(true);
+  expect(entryForUri(uri)).toBeUndefined();
 });
 
 it("shares the text model and undo history across editor surfaces, using only the native writer", async () => {

@@ -68,6 +68,64 @@ afterAll(() => {
   }
 });
 
+describe("readAccountFile failure evidence", () => {
+  // An absent file is a machine that never signed in. A file the app cannot
+  // read or parse is a stored session it just could not see — the one local
+  // path that could fake a sign-out. Both still answer "absent" (every caller
+  // recovers the same way), but the second now leaves one non-secret log line
+  // naming the failure, so it stops looking like an ordinary expiry.
+  it("answers absent for an unparseable file and logs why, once", async () => {
+    const baseDir = makeBaseDir();
+    fs.writeFileSync(accountCredentialsPath(baseDir), "{ not json");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
+      await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith("[account] session credentials_unreadable", {
+        failure: "parse",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("answers absent for an unreadable file and logs the errno, without secrets", async () => {
+    const baseDir = makeBaseDir();
+    fs.writeFileSync(accountCredentialsPath(baseDir), JSON.stringify(credentials()));
+    fs.chmodSync(accountCredentialsPath(baseDir), 0o000);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Root ignores the permission bits; the branch under test is unreachable.
+      if (process.getuid?.() === 0) return;
+      await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith("[account] session credentials_unreadable", {
+        failure: "read",
+        code: "EACCES",
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("refresh");
+    } finally {
+      fs.chmodSync(accountCredentialsPath(baseDir), 0o600);
+      warn.mockRestore();
+    }
+  });
+
+  it("still answers absent silently for a pre-WorkOS file", async () => {
+    const baseDir = makeBaseDir();
+    fs.writeFileSync(
+      accountCredentialsPath(baseDir),
+      JSON.stringify({ deviceToken: "legacy-token" }),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 function makeStdout() {
   const chunks: string[] = [];
   return {
@@ -152,7 +210,7 @@ type AccountClientOverrides = Partial<AccountClient> & {
   readonly reportEndpoints?: (
     proof: string,
     hostId: string,
-    request: { readonly endpoints: readonly unknown[] },
+    request: { readonly endpoints: readonly unknown[]; readonly appVersion?: string },
   ) => Promise<AccountHost>;
 };
 
@@ -216,8 +274,8 @@ function makeClient(overrides: AccountClientOverrides): AccountClient {
       : {}),
     ...(reportEndpoints
       ? {
-          replaceHostEndpoints: (proof: string, hostId: string, endpoints: readonly unknown[]) =>
-            reportEndpoints(proof, hostId, { endpoints } as any),
+          replaceHostEndpoints: (proof, hostId, endpoints, appVersion) =>
+            reportEndpoints(proof, hostId, { endpoints, ...(appVersion ? { appVersion } : {}) }),
         }
       : {}),
   } as AccountClient;
@@ -2141,6 +2199,7 @@ describe("refreshHostRegistration", () => {
     expect(calls[0]?.hostId).toBe("host_1");
     expect(calls[0]?.request).toEqual({
       endpoints: [{ url: "http://192.168.1.42:3773", transport: "lan" }],
+      appVersion: "0.6.4",
     });
   });
 
@@ -2224,6 +2283,6 @@ describe("refreshHostRegistration", () => {
       }),
     });
 
-    expect(requests).toEqual([{ endpoints: [] }]);
+    expect(requests).toEqual([{ endpoints: [], appVersion: "0.6.4" }]);
   });
 });

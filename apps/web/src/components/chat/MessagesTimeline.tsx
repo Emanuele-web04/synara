@@ -4,6 +4,7 @@
 // Exports: MessagesTimeline
 
 import {
+  MATE_DELEGATION_MESSAGE_PREFIX,
   type EditorId,
   type HubWorkItem,
   type MessageId,
@@ -13,14 +14,14 @@ import {
   type ThreadGoalAchievement,
   type TurnId,
 } from "@synara/contracts";
-import { isLocalAbsolutePath } from "@synara/shared/path";
 import { pluralize } from "~/i18n/pluralize";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -69,7 +70,7 @@ import {
   GoalIcon,
   MessageDeliveryCheckIcon,
   type LucideIcon,
-  NewThreadIcon,
+  PencilIcon,
   PinIcon,
   SteerIcon,
   Undo2Icon,
@@ -91,7 +92,21 @@ import { ProviderHandoffDivider } from "./ProviderHandoffDivider";
 import { UsageLimitPauseDivider } from "./UsageLimitPauseDivider";
 import { ThreadErrorBanner } from "./ThreadErrorBanner";
 import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
+import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
 import { WorkerMonitorNoticePill } from "./WorkerMonitorNoticePill";
+import { hubWorkBriefFromPrompt } from "~/mates/mateThread.logic";
+import { mateByThreadId } from "~/mates/matesState.logic";
+import { useMatesStore } from "~/mates/matesStore";
+
+const LazyMatesNoticeRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesNoticeRow })),
+);
+const LazyMatesMessageFromRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesMessageFromRow })),
+);
+const LazyMatesHubBriefRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesHubBriefRow })),
+);
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { InlineVisual } from "./InlineVisual";
@@ -124,6 +139,7 @@ import {
   type UserTurnMarkerKind,
 } from "./userTurnMarker";
 import {
+  collectAbsoluteFilePathsFromWorkEntries,
   collectInlineVisuals,
   collectInlineVisualEmbedOwners,
   canSubmitUserMessageEdit,
@@ -132,7 +148,7 @@ import {
   isFoldedWorkEntryChunk,
   chunkCollapsedTurnItems,
   computeStableMessagesTimelineRows,
-  deriveMessagesTimelineRows,
+  deriveMessagesTimelineRowsIncremental,
   formatTurnHeaderLabel,
   inlineWorkGroupListEntries,
   isPinnedSubagentRunEntry,
@@ -148,6 +164,9 @@ import {
   resolveWorkEntryJumpTarget,
   resolveLiveTailClaim,
   standaloneWorkGroupListEntries,
+  synaraThreadCreationsOf,
+  type MessagesTimelineRowsCache,
+  type MessagesTimelineRowsInput,
   type StableMessagesTimelineRowsState,
   type TurnTiming,
   withoutLiveToolCallRun,
@@ -183,6 +202,8 @@ import {
   getChatTranscriptTextStyle,
   getChatTranscriptUserMessageLineHeightPx,
   getChatTranscriptUserMessageTextStyle,
+  USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+  USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
   USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME,
@@ -199,12 +220,7 @@ import {
   disclosureContentClassName,
 } from "~/lib/disclosureMotion";
 import { getAppTypographyScale } from "../../lib/appTypography";
-import {
-  USER_MESSAGE_COLLAPSED_FADE_LINES,
-  USER_MESSAGE_COLLAPSED_MAX_LINES,
-  userMessageLikelyOverflows,
-} from "./userMessageCollapse";
-import { observeUserMessageOverflow } from "./userMessageOverflowObserver";
+import { UserMessageCollapsibleText } from "./UserMessageCollapsibleText";
 import {
   resolveActiveTrailSnapshot,
   type ActiveTrailSnapshot,
@@ -312,11 +328,11 @@ function UserDispatchModeChip({
   return (
     <div
       className={cn(
-        "inline-flex items-center gap-1.5 self-end px-0 text-ui-sm font-normal tracking-[0.01em] text-muted-foreground/78",
+        "inline-flex items-center gap-1.5 self-end px-0 text-ui-sm font-normal tracking-[0.01em] text-[var(--color-text-foreground-tertiary)]",
         hasLeadingMedia ? "mb-3" : "mb-1.5",
       )}
     >
-      <Icon className="size-3 shrink-0 text-muted-foreground/75" />
+      <Icon className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
       <span>{label}</span>
     </div>
   );
@@ -377,7 +393,7 @@ function WorktreeSetupCard({
         <WorktreeIcon className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
         <span
           ref={syncAnimationsToTimelineOrigin}
-          className="shimmer text-ui-lg font-medium text-[var(--color-text-foreground-secondary)]"
+          className="shimmer text-ui-lg font-medium text-muted-foreground"
         >
           {t("git:timeline_preparingWorktree")}
         </span>
@@ -444,7 +460,8 @@ function WorktreeSetupCard({
 
 interface MessagesTimelineProps {
   hasMessages: boolean;
-  /** Thread-owned namespace for safe reuse of immutable row measurements. */
+  /** Thread-owned namespace for safe reuse of immutable row measurements and of
+   *  the derived row cache (a new scope drops it). */
   heightCacheScope?: string;
   isWorking: boolean;
   workingLabel?: WorkingLabel | undefined;
@@ -734,6 +751,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     setSettledTailAnchorMessageId((current) => (current === messageId ? current : messageId));
   }, []);
   const crossTaskOrigin = crossTaskOriginProp ?? null;
+  // A task thread a mate started shows its brief from that mate, not the Hub protocol.
+  const matesSourceThreadId = crossTaskOrigin?.sourceThreadId ?? null;
+  const matesSourceMate = useMatesStore((store) =>
+    matesSourceThreadId ? mateByThreadId(store.data, matesSourceThreadId) : null,
+  );
   const subagentThread = subagentThreadProp ?? null;
   const normalizedChatFontSizePx = normalizeChatFontSizePx(
     chatFontSizePxProp ?? DEFAULT_CHAT_FONT_SIZE_PX,
@@ -896,22 +918,36 @@ export const MessagesTimeline = memo(function MessagesTimeline({
 
   const presentedWorktreeSetup = useWorktreeSetupPresentation(worktreeSetup);
   const conversationOnly = conversationOnlyProp === true;
-  const rawRows = useMemo(
-    () =>
-      deriveMessagesTimelineRows({
-        timelineEntries,
-        isWorking,
-        worktreeSetup: presentedWorktreeSetup?.snapshot ?? null,
-        worktreeSetupOpen: presentedWorktreeSetup?.open ?? false,
-        activeTurnInProgress,
-        collapseFinishedTurns: collapseFinishedTurns !== false,
-        activeTurnId,
-        activeTurnStartedAt,
-        turnDiffSummaryByAssistantMessageId,
-        revertTurnCountByUserMessageId,
-        ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
-        conversationOnly,
-      }),
+  // Both maps are rebuilt from every streamed flush; keeping them identity-stable
+  // while their contents match keeps `renderRowContent` (and so `extraData`) stable,
+  // and passing `inlineVisualOwners` into `deriveMessagesTimelineRows` avoids a
+  // second pass over `timelineEntries`.
+  const derivedInlineVisualsById = useMemo(
+    () => collectInlineVisuals(timelineEntries),
+    [timelineEntries],
+  );
+  const inlineVisualsById = useStableValue(derivedInlineVisualsById, mapsEqual);
+  const derivedInlineVisualOwners = useMemo(
+    () => collectInlineVisualEmbedOwners(timelineEntries),
+    [timelineEntries],
+  );
+  const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
+  const rowsInput = useMemo<MessagesTimelineRowsInput>(
+    () => ({
+      timelineEntries,
+      isWorking,
+      worktreeSetup: presentedWorktreeSetup?.snapshot ?? null,
+      worktreeSetupOpen: presentedWorktreeSetup?.open ?? false,
+      activeTurnInProgress,
+      collapseFinishedTurns: collapseFinishedTurns !== false,
+      activeTurnId,
+      activeTurnStartedAt,
+      turnDiffSummaryByAssistantMessageId,
+      revertTurnCountByUserMessageId,
+      ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
+      conversationOnly,
+      embeddedVisualOwners: inlineVisualOwners,
+    }),
     [
       timelineEntries,
       isWorking,
@@ -924,9 +960,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       revertTurnCountByUserMessageId,
       turnTimingByTurnId,
       conversationOnly,
+      inlineVisualOwners,
     ],
   );
-  const rows = useStableRows(rawRows);
+  const rows = useTimelineRows(rowsInput, heightCacheScope);
+  // Navigation and motion only need row structure. A text-only flush must
+  // still reach the list, but needn't rebuild anchors or run layout effects.
+  const structuralRows = useStableValue(rows, sameTimelineStructure);
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -940,14 +980,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       return null;
     }
     let lastImportedMessageIndex = -1;
-    for (let index = 0; index < rows.length; index += 1) {
-      const row = rows[index]!;
+    for (let index = 0; index < structuralRows.length; index += 1) {
+      const row = structuralRows[index]!;
       if (row.kind === "message" && row.message.source === "fork-import") {
         lastImportedMessageIndex = index;
       }
     }
-    return rows[lastImportedMessageIndex + 1]?.id ?? null;
-  }, [canRenderForkSourceDivider, rows]);
+    return structuralRows[lastImportedMessageIndex + 1]?.id ?? null;
+  }, [canRenderForkSourceDivider, structuralRows]);
   const forkDividerAtEnd = canRenderForkSourceDivider && forkDividerBeforeRowId === null;
   // Fixed bottom content inset. The variable space that lets a just-sent
   // message anchor at the viewport top is reserved natively by LegendList's
@@ -980,10 +1020,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (tailAnchorMessageId === null) {
       return -1;
     }
-    return rows.findIndex(
+    return structuralRows.findIndex(
       (row) => row.kind === "message" && row.message.id === tailAnchorMessageId,
     );
-  }, [rows, tailAnchorMessageId]);
+  }, [structuralRows, tailAnchorMessageId]);
   const [anchorVerticalInsetPx, setAnchorVerticalInsetPx] = useState(0);
   useLayoutEffect(() => {
     if (tailAnchorMessageId === null) {
@@ -1045,13 +1085,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [liveToolCallGroupId, liveToolCallChunkId, liveToolCallEntryOnly],
   );
   const firstUserMessageId = useMemo(() => {
-    for (const row of rows) {
+    for (const row of structuralRows) {
       if (row.kind === "message" && row.message.role === "user") {
         return row.message.id;
       }
     }
     return null;
-  }, [rows]);
+  }, [structuralRows]);
   // On a subagent's thread, the answers to its parent's briefs went back to the
   // parent: the terminal answer after an agent-sent message carries that note.
   // Rows change on every streamed flush, so the Set is kept identity-stable while
@@ -1061,7 +1101,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (!subagentThread) return EMPTY_MESSAGE_ID_SET;
     const ids = new Set<MessageId>();
     let answeringParent = false;
-    for (const row of rows) {
+    for (const row of structuralRows) {
       if (row.kind !== "message") continue;
       if (row.message.role === "user") {
         answeringParent = row.message.dispatchOrigin === "agent";
@@ -1070,7 +1110,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       }
     }
     return ids;
-  }, [rows, subagentThread]);
+  }, [structuralRows, subagentThread]);
   const subagentDeliveredMessageIds = useStableValue(derivedSubagentDeliveredMessageIds, setsEqual);
   // The scan rebuilds this set on every work-log change; keep its identity while
   // the live cards stay the same so streaming does not re-render every row.
@@ -1078,8 +1118,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     liveSubagentRunEntryIdsProp ?? EMPTY_LIVE_SUBAGENT_RUN_ENTRY_IDS,
     setsEqual,
   );
-  const settledTurnCollapseTransitions = useSettledTurnCollapseTransitions(rows);
-  const enteringMessageRowIds = useMessageSendEnterAnimations(rows, enteringUserMessageIds);
+  const settledTurnCollapseTransitions = useSettledTurnCollapseTransitions(structuralRows);
+  const enteringMessageRowIds = useMessageSendEnterAnimations(
+    structuralRows,
+    enteringUserMessageIds,
+  );
   // Latest rows kept in a ref so the imperative scroll controller can look up a message's
   // index lazily without re-installing the controller on every transcript change.
   const rowsRef = useRef(rows);
@@ -1322,13 +1365,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   // doesn't re-subscribe LegendList on every transcript change.
   const userMessageAnchors = useMemo<MessageTrailAnchor[]>(() => {
     const anchors: MessageTrailAnchor[] = [];
-    rows.forEach((row, index) => {
+    structuralRows.forEach((row, index) => {
       if (row.kind === "message" && row.message.role === "user") {
         anchors.push({ id: row.message.id, rowIndex: index });
       }
     });
     return anchors;
-  }, [rows]);
+  }, [structuralRows]);
   const userMessageAnchorsRef = useRef(userMessageAnchors);
   useLayoutEffect(() => {
     userMessageAnchorsRef.current = userMessageAnchors;
@@ -1350,16 +1393,47 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   // reads it via a ref in the same frame, and a deferred update would let a
   // scheduled scrollToEnd override a user gesture that just scrolled away.
   const listScrollFrameRef = useRef<number | null>(null);
+  const scrollbarHideTimerRef = useRef<number | null>(null);
+  const scrollbarElementRef = useRef<HTMLElement | null>(null);
+  const revealChatScrollbar = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    scrollbarElementRef.current = element;
+    if (!element.hasAttribute("data-chat-scrollbar-active")) {
+      element.setAttribute("data-chat-scrollbar-active", "true");
+    }
+    if (scrollbarHideTimerRef.current !== null) {
+      window.clearTimeout(scrollbarHideTimerRef.current);
+    }
+    scrollbarHideTimerRef.current = window.setTimeout(() => {
+      scrollbarHideTimerRef.current = null;
+      scrollbarElementRef.current?.removeAttribute("data-chat-scrollbar-active");
+    }, 900);
+  }, []);
   useEffect(() => {
     return () => {
       if (listScrollFrameRef.current !== null) {
         window.cancelAnimationFrame(listScrollFrameRef.current);
         listScrollFrameRef.current = null;
       }
+      if (scrollbarHideTimerRef.current !== null) {
+        window.clearTimeout(scrollbarHideTimerRef.current);
+        scrollbarHideTimerRef.current = null;
+      }
+      scrollbarElementRef.current?.removeAttribute("data-chat-scrollbar-active");
+      scrollbarElementRef.current?.removeAttribute("data-chat-scrollbar-edge");
     };
   }, []);
   const handleListScroll = useCallback<NonNullable<MessagesTimelineProps["onMessagesScroll"]>>(
     (event) => {
+      const target = scrollbarElementRef.current;
+      if (
+        target &&
+        (target.hasAttribute("data-chat-scrollbar-active") ||
+          target.hasAttribute("data-chat-scrollbar-edge") ||
+          document.activeElement === target)
+      ) {
+        revealChatScrollbar(target);
+      }
       onMessagesScroll?.(event);
       const state = readLegendListState(resolvedListRef);
       if (!state) {
@@ -1370,7 +1444,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         clearTailExpansionScrollTimers();
       }
       onIsAtEndChange?.(state.isAtEnd);
-      if (listScrollFrameRef.current !== null) {
+      if (!onTrailHighlightsChange || listScrollFrameRef.current !== null) {
         return;
       }
       listScrollFrameRef.current = window.requestAnimationFrame(() => {
@@ -1386,7 +1460,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       emitTrailHighlightsForViewport,
       onIsAtEndChange,
       onMessagesScroll,
+      onTrailHighlightsChange,
       resolvedListRef,
+      revealChatScrollbar,
     ],
   );
   const suppressTailExpansionScroll = useCallback(() => {
@@ -1410,18 +1486,27 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   >(
     (event) => {
       clearTailExpansionScrollTimers();
+      if (event.currentTarget instanceof HTMLElement) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX >= rect.right - 20) {
+          revealChatScrollbar(event.currentTarget);
+        }
+      }
       onMessagesPointerDown?.(event);
     },
-    [clearTailExpansionScrollTimers, onMessagesPointerDown],
+    [clearTailExpansionScrollTimers, onMessagesPointerDown, revealChatScrollbar],
   );
   const handleMessagesTouchMove = useCallback<
     NonNullable<MessagesTimelineProps["onMessagesTouchMove"]>
   >(
     (event) => {
       suppressTailExpansionScroll();
+      if (event.currentTarget instanceof HTMLElement) {
+        revealChatScrollbar(event.currentTarget);
+      }
       onMessagesTouchMove?.(event);
     },
-    [onMessagesTouchMove, suppressTailExpansionScroll],
+    [onMessagesTouchMove, revealChatScrollbar, suppressTailExpansionScroll],
   );
   const handleMessagesTouchStart = useCallback<
     NonNullable<MessagesTimelineProps["onMessagesTouchStart"]>
@@ -1435,9 +1520,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const handleMessagesWheel = useCallback<NonNullable<MessagesTimelineProps["onMessagesWheel"]>>(
     (event) => {
       suppressTailExpansionScroll();
+      if (event.currentTarget instanceof HTMLElement) {
+        revealChatScrollbar(event.currentTarget);
+      }
       onMessagesWheel?.(event);
     },
-    [onMessagesWheel, suppressTailExpansionScroll],
+    [onMessagesWheel, revealChatScrollbar, suppressTailExpansionScroll],
   );
   const handleEmbeddedScrollIntent = useCallback(
     (upward: boolean) => {
@@ -1450,18 +1538,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice }),
     [markdownCwd, onSendVisualChoice],
   );
-  // Both maps are rebuilt from every streamed flush; keeping them identity-stable
-  // while their contents match keeps `renderRowContent` (and so `extraData`) stable.
-  const derivedInlineVisualsById = useMemo(
-    () => collectInlineVisuals(timelineEntries),
-    [timelineEntries],
-  );
-  const inlineVisualsById = useStableValue(derivedInlineVisualsById, mapsEqual);
-  const derivedInlineVisualOwners = useMemo(
-    () => collectInlineVisualEmbedOwners(timelineEntries),
-    [timelineEntries],
-  );
-  const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
   // Replies place visuals in their text with an embed fence; the markdown asks
   // for the visual by id and draws it right there, as part of the answer.
   const renderInlineVisual = useCallback(
@@ -1568,6 +1644,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         item.kind !== "work" ||
         !(
           item.entry.synaraThreadCreation ||
+          item.entry.canvasTurn ||
           item.entry.computerSetupRequired ||
           item.entry.computerControlDenied ||
           isPinnedSubagentRunEntry(item.entry, liveSubagentRunEntryIds)
@@ -1620,6 +1697,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             cwd={markdownCwd}
             threadId={threadId}
             imageAttachments={item.message.attachments}
+            previewVideoLinks
             directionMode="auto-blocks"
             isStreaming={false}
             style={{ ...chatTypographyStyle, color: MUTED_LABEL_TEXT_COLOR }}
@@ -1737,6 +1815,37 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     );
   };
 
+  // The threads a turn created: links in a conversation-only view, the live card otherwise.
+  const renderSynaraThreadCreation = (
+    creation: NonNullable<WorkLogEntry["synaraThreadCreation"]>,
+  ) =>
+    conversationOnly ? (
+      <p key={creation.operationId} className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-ui">
+        {creation.threads.map((thread) => (
+          <button
+            key={thread.threadId}
+            type="button"
+            className="text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+            onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
+          >
+            {thread.title}
+          </button>
+        ))}
+      </p>
+    ) : (
+      <div key={creation.operationId} className="mt-2 mb-4">
+        <SynaraThreadCreationCard
+          creation={creation}
+          {...(onOpenThread
+            ? {
+                onOpenThread: (createdThreadId) =>
+                  onOpenThread(ThreadId.makeUnsafe(createdThreadId)),
+              }
+            : {})}
+        />
+      </div>
+    );
+
   const renderRowContent = (row: MessagesTimelineRow) => (
     <div
       ref={observeTimelineRow}
@@ -1827,10 +1936,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         !conversationOnly &&
         (() => {
           const groupId = row.id;
-          // Creation milestones are reserved for the end-of-turn recap card.
+          // Creation milestones render as their card after this list.
           // The provider's actual Synara MCP tool rows remain visible here.
           // Handoff boundaries render as the divider above, not as work rows.
-          // The run the working indicator wears is left to it until it settles.
+          // The call the working indicator wears is left to it; the rest of its
+          // run stays here, folded into a summary the reader can open.
           const groupedEntries = withoutLiveToolCallRun(
             standaloneWorkGroupListEntries(row.groupedEntries),
             groupId === liveToolCallGroupId ? liveToolCallChunkId : null,
@@ -1951,6 +2061,34 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             </div>
           );
         })()}
+      {row.kind === "work" &&
+        synaraThreadCreationsOf(row.groupedEntries).map(renderSynaraThreadCreation)}
+
+      {row.kind === "work" &&
+        conversationOnly &&
+        (() => {
+          // SynMate cards (delegations, choices, reports) read as part of the mate's chat.
+          const matesNotices = row.groupedEntries.flatMap((workEntry) =>
+            workEntry.matesNotice ? [{ entry: workEntry, notice: workEntry.matesNotice }] : [],
+          );
+          if (matesNotices.length === 0) {
+            return null;
+          }
+          return (
+            <div className="chat-message-segment flex w-full flex-col items-start gap-1.5 pl-[2px] pr-[2px]">
+              <Suspense fallback={null}>
+                {matesNotices.map(({ entry, notice }) => (
+                  <LazyMatesNoticeRow
+                    key={`mates:${entry.id}`}
+                    entryId={entry.id}
+                    notice={notice}
+                    threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+                  />
+                ))}
+              </Suspense>
+            </div>
+          );
+        })()}
 
       {row.kind === "work" &&
         conversationOnly &&
@@ -2002,6 +2140,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   cwd={markdownCwd}
                   threadId={threadId}
                   imageAttachments={row.message.attachments}
+                  previewVideoLinks
                   directionMode="auto-blocks"
                   isStreaming={false}
                   style={chatTypographyStyle}
@@ -2016,6 +2155,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       {row.kind === "message" &&
         row.message.role === "user" &&
         (() => {
+          // A mate's delegation arrives as a long prompt; show who asked and the brief instead.
+          if (row.message.id.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)) {
+            return (
+              <Suspense fallback={null}>
+                <LazyMatesMessageFromRow messageId={row.message.id} />
+              </Suspense>
+            );
+          }
           const userImages = (row.message.attachments ?? []).filter(
             (
               attachment,
@@ -2083,6 +2230,22 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           const isTailContentRow = row.id === tailContentRowId;
           const showCrossTaskOrigin =
             crossTaskOrigin !== null && row.message.id === firstUserMessageId;
+          const matesHubBrief =
+            showCrossTaskOrigin && matesSourceMate
+              ? hubWorkBriefFromPrompt(row.message.text)
+              : null;
+          if (matesSourceMate && matesHubBrief !== null) {
+            return (
+              <Suspense fallback={null}>
+                <LazyMatesHubBriefRow
+                  mate={matesSourceMate}
+                  brief={matesHubBrief}
+                  sentAt={row.message.createdAt}
+                  threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+                />
+              </Suspense>
+            );
+          }
           // A subagent's brief (and later messages from its parent) came from the
           // launching agent, not the user: a card, not a sent bubble.
           if (subagentThread && row.message.dispatchOrigin === "agent") {
@@ -2215,41 +2378,43 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       }
                     />
                   ) : showUserText ? (
-                    <div
-                      className={cn(
-                        "w-max max-w-full min-w-0 self-end bg-[var(--app-user-message-background)]",
-                        USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
-                        userMessageBubbleBorderClass,
-                        USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
+                    <UserMessageCollapsibleText
+                      bubble={{
+                        className: cn(
+                          "w-max max-w-full min-w-0 self-end",
+                          USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+                          userMessageBubbleBorderClass,
+                          USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
+                        ),
+                        findDocumentId: row.message.id,
+                      }}
+                      text={userMessageText}
+                      expanded={userMessageExpanded}
+                      lineHeightPx={getChatTranscriptUserMessageLineHeightPx(
+                        normalizedChatFontSizePx,
                       )}
-                      data-chat-find-document-id={row.message.id}
+                      toggleStyle={{ fontSize: `${normalizedChatFontSizePx}px` }}
+                      onToggle={() => {
+                        setExpandedUserMessagesById((previous) => ({
+                          ...previous,
+                          [row.message.id]: !(previous[row.message.id] ?? false),
+                        }));
+                      }}
                     >
-                      <UserMessageCollapsibleText
+                      <UserMessageBody
                         text={userMessageText}
-                        expanded={userMessageExpanded}
-                        chatFontSizePx={normalizedChatFontSizePx}
-                        onToggle={() => {
-                          setExpandedUserMessagesById((previous) => ({
-                            ...previous,
-                            [row.message.id]: !(previous[row.message.id] ?? false),
-                          }));
-                        }}
-                      >
-                        <UserMessageBody
-                          text={userMessageText}
-                          mentionReferences={row.message.mentions ?? []}
-                          terminalContexts={terminalContexts}
-                          chatTypographyStyle={userMessageTypographyStyle}
-                          resolvedTheme={resolvedTheme}
-                          markdownCwd={markdownCwd}
-                          {...threadFindMarkdownProps(findHighlight, row.message.id)}
-                        />
-                      </UserMessageCollapsibleText>
-                    </div>
+                        mentionReferences={row.message.mentions ?? []}
+                        terminalContexts={terminalContexts}
+                        chatTypographyStyle={userMessageTypographyStyle}
+                        resolvedTheme={resolvedTheme}
+                        markdownCwd={markdownCwd}
+                        {...threadFindMarkdownProps(findHighlight, row.message.id)}
+                      />
+                    </UserMessageCollapsibleText>
                   ) : null}
                   {!isEditingThisMessage && (
                     <div
-                      className="flex items-center justify-end gap-2 pr-0.5 font-system-ui font-normal text-muted-foreground/45"
+                      className="flex items-center justify-end gap-2 pr-0.5 font-system-ui font-normal text-[var(--color-text-foreground-tertiary)]"
                       style={chatMessageFooterStyle}
                     >
                       <p className={cn("tabular-nums", MESSAGE_HOVER_REVEAL_CLASS_NAME)}>
@@ -2274,11 +2439,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             disabled={isRevertingCheckpoint}
                             className={cn(
                               MESSAGE_HOVER_REVEAL_CLASS_NAME,
-                              "disabled:text-muted-foreground/35",
+                              "disabled:text-[var(--color-text-foreground-tertiary)]",
                             )}
                             onClick={() => startUserMessageEdit(row.message.id)}
                           >
-                            <NewThreadIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
+                            <PencilIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
                           </MessageActionButton>
                         )}
                         {canRevertAgentWork ? (
@@ -2288,7 +2453,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             disabled={isRevertingCheckpoint || isWorking}
                             className={cn(
                               MESSAGE_HOVER_REVEAL_CLASS_NAME,
-                              "disabled:text-muted-foreground/35",
+                              "disabled:text-[var(--color-text-foreground-tertiary)]",
                             )}
                             onClick={() => onRevertUserMessage(row.message.id)}
                           >
@@ -2326,7 +2491,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         (() => {
           const messageText = resolveAssistantMessageDisplayText(row);
           const buildWorkDisplay = (allWorkEntries: WorkLogEntry[], workGroupId: string | null) => {
-            // The run the working indicator wears is left to it until it settles.
+            // The call the working indicator wears is left to it; the rest of its
+            // run stays here, folded into a summary the reader can open.
             const workEntries = withoutLiveToolCallRun(
               allWorkEntries,
               workGroupId !== null && workGroupId === liveToolCallGroupId
@@ -2334,7 +2500,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 : null,
               liveToolCallEntryOnly,
             );
-            const displayEntries = workEntries.filter((entry) => !entry.synaraThreadCreation);
+            const displayEntries = workEntries.filter(
+              (entry) => !entry.synaraThreadCreation && !entry.canvasTurn,
+            );
             const toolEntries = displayEntries.filter((entry) => entry.tone === "tool");
             const statusEntries = displayEntries.filter((entry) => entry.tone !== "tool");
             const toolGroupId = toolEntries.length > 0 ? workGroupId : null;
@@ -2449,12 +2617,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             ),
           ];
           const knownAbsoluteFilePaths = knownAbsoluteFilePathsForRow(row);
-          const synaraThreadCreationRecaps = [
+          const synaraThreadCreationRecaps = synaraThreadCreationsOf(allTurnWorkEntries);
+          // One canvas card per work per turn, available while the turn still runs.
+          const canvasTurnRecaps = [
             ...new Map(
               allTurnWorkEntries.flatMap((entry) =>
-                entry.synaraThreadCreation
-                  ? [[entry.synaraThreadCreation.operationId, entry.synaraThreadCreation] as const]
-                  : [],
+                entry.canvasTurn ? [[entry.canvasTurn.workId, entry.canvasTurn] as const] : [],
               ),
             ).values(),
           ];
@@ -2483,6 +2651,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               item.kind !== "work" ||
               !(
                 item.entry.synaraThreadCreation ||
+                item.entry.canvasTurn ||
                 item.entry.computerSetupRequired ||
                 item.entry.computerControlDenied ||
                 isPinnedSubagentRunEntry(item.entry, liveSubagentRunEntryIds)
@@ -2680,6 +2849,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         cwd={markdownCwd}
                         threadId={threadId}
                         imageAttachments={row.message.attachments}
+                        previewVideoLinks
                         directionMode="auto-blocks"
                         isStreaming={Boolean(row.message.streaming)}
                         shareParse
@@ -2730,39 +2900,19 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     />
                   </div>
                 ))}
-                {!row.assistantTurnInProgress && row.showAssistantCopyButton
-                  ? synaraThreadCreationRecaps.map((creation) =>
-                      conversationOnly ? (
-                        <p
-                          key={creation.operationId}
-                          className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-ui"
-                        >
-                          {creation.threads.map((thread) => (
-                            <button
-                              key={thread.threadId}
-                              type="button"
-                              className="text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
-                              onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
-                            >
-                              {thread.title}
-                            </button>
-                          ))}
-                        </p>
-                      ) : (
-                        <div key={creation.operationId} className="mt-2 mb-4">
-                          <SynaraThreadCreationCard
-                            creation={creation}
-                            {...(onOpenThread
-                              ? {
-                                  onOpenThread: (createdThreadId) =>
-                                    onOpenThread(ThreadId.makeUnsafe(createdThreadId)),
-                                }
-                              : {})}
-                          />
-                        </div>
-                      ),
-                    )
-                  : null}
+                {synaraThreadCreationRecaps.map(renderSynaraThreadCreation)}
+                {threadId &&
+                  canvasTurnRecaps.map((canvas) => (
+                    <div key={`canvas:${canvas.workId}`} className="mt-2 mb-4">
+                      <CanvasTurnCard
+                        threadId={ThreadId.makeUnsafe(threadId)}
+                        turnId={canvas.turnId}
+                        workId={canvas.workId}
+                        workTitle={canvas.workTitle}
+                        pageId={canvas.pageId}
+                      />
+                    </div>
+                  ))}
                 {MCP_CONNECTORS_ON &&
                   row.connectorProposalIds?.map((proposalId) => (
                     <div key={proposalId} className="mt-2">
@@ -2849,10 +2999,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         )}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <ChangesIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
+                          <ChangesIcon className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
                           <div className="min-w-0">
                             <div
-                              className="truncate font-normal text-foreground/92"
+                              className="truncate font-normal text-foreground"
                               style={{ fontSize: chatTypographyStyle.fontSize }}
                             >
                               {editedFilesLabel}
@@ -2888,7 +3038,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                           />
                           <button
                             type="button"
-                            className="inline-flex items-center justify-center rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground/80"
+                            className="inline-flex items-center justify-center rounded-md p-1 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-muted-foreground"
                             aria-expanded={fileChangesExpanded}
                             aria-label={
                               fileChangesExpanded
@@ -2907,7 +3057,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                           >
                             <DisclosureChevron
                               open={fileChangesExpanded}
-                              className="dark:text-muted-foreground/50"
+                              className="dark:text-[var(--color-text-foreground-tertiary)]"
                             />
                           </button>
                         </div>
@@ -2974,9 +3124,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   // rest: they belong to a settled turn, so hiding them behind hover made
                   // the whole row feel undiscoverable. The leading button pulls left by
                   // its own icon inset — (2em button − 1.125em glyph) / 2 — so the first
-                  // glyph, not the invisible hit area, aligns with the message text.
+                  // glyph, not the invisible hit area, aligns with the message text. The
+                  // margin matches the gap between the "Worked for" hairline and the answer.
                   <div
-                    className="mt-0.5 flex items-center gap-2 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-[0.4375em]"
+                    className="mt-2 flex items-center gap-2 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-[0.4375em]"
                     style={chatMessageFooterStyle}
                   >
                     {assistantCopyState.visible ? (
@@ -3014,7 +3165,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       </MessageActionButton>
                     ) : null}
                     {assistantMeta.length > 0 ? (
-                      <p className="tabular-nums">{assistantMeta}</p>
+                      // Same tone as the Copy / Fork / Pin glyphs beside it and the tool rows.
+                      <p className={cn("tabular-nums", MUTED_LABEL_TEXT_CLASS_NAME)}>
+                        {assistantMeta}
+                      </p>
                     ) : null}
                     {goalAchievement !== null ? (
                       // Divided off from the actions: the achieved goal is a durable fact
@@ -3144,6 +3298,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <LiveToolCallLine
                   entry={liveToolCallDisplay.entry}
                   failed={liveToolCallDisplay.tone === "failed"}
+                  threadId={threadId}
                 />
               ) : (
                 <>
@@ -3234,13 +3389,58 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   // to render even when there are no persisted chat messages yet.
   const hasRenderableTranscriptContent =
     hasMessages || rows.length > 0 || canRenderForkSourceDivider;
-  if (!hasRenderableTranscriptContent && !isWorking) {
+  const hasScrollContainer = hasRenderableTranscriptContent || isWorking;
+  useEffect(() => {
+    if (!hasScrollContainer) return;
+    const root = timelineRootRef.current;
+    const scroller = root?.querySelector<HTMLElement>("[data-chat-scroll-container='true']");
+    if (!scroller) return;
+    scrollbarElementRef.current = scroller;
+    let hoveringEdge = false;
+    let cachedRightEdge: number | null = null;
+    const measureRightEdge = () => {
+      cachedRightEdge = scroller.getBoundingClientRect().right;
+    };
+    const resizeObserver =
+      typeof ResizeObserver === "function" ? new ResizeObserver(measureRightEdge) : null;
+    resizeObserver?.observe(scroller);
+    const setEdgeHover = (next: boolean) => {
+      if (hoveringEdge === next) return;
+      hoveringEdge = next;
+      if (next) {
+        scroller.setAttribute("data-chat-scrollbar-edge", "true");
+      } else {
+        scroller.removeAttribute("data-chat-scrollbar-edge");
+      }
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      if (cachedRightEdge === null) {
+        measureRightEdge();
+      }
+      setEdgeHover(event.clientX >= (cachedRightEdge ?? 0) - 20);
+    };
+    const handlePointerLeave = () => {
+      setEdgeHover(false);
+    };
+    window.addEventListener("resize", measureRightEdge, { passive: true });
+    scroller.addEventListener("pointermove", handlePointerMove, { passive: true });
+    scroller.addEventListener("pointerleave", handlePointerLeave, { passive: true });
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", measureRightEdge);
+      scroller.removeEventListener("pointermove", handlePointerMove);
+      scroller.removeEventListener("pointerleave", handlePointerLeave);
+      scroller.removeAttribute("data-chat-scrollbar-edge");
+    };
+  }, [hasScrollContainer]);
+  if (!hasScrollContainer) {
     return (
       <div className="flex h-full flex-col">
         {historyHeader}
         <div className="flex flex-1 items-center justify-center">
           {emptyStateContent ?? (
-            <p className="text-ui leading-snug text-muted-foreground/30">
+            <p className="text-ui leading-snug text-[var(--color-text-foreground-tertiary)]">
               {t("chat:timeline_sendMessageToStart")}
             </p>
           )}
@@ -3330,29 +3530,69 @@ type SettledTurnCollapseTimer = {
   cleanupTimeout: number | null;
 };
 
-// Reuse stable row references so streaming updates only force React work for
-// rows whose visible content actually changed.
-function useStableRows(rows: MessagesTimelineRow[]): MessagesTimelineRow[] {
-  const previousStateRef = useRef<StableMessagesTimelineRowsState>({
-    byId: new Map<string, MessagesTimelineRow>(),
-    result: [],
+// Derives the transcript's rows, then reuses stable row references so a streaming
+// update only forces React work for rows whose visible content changed.
+function useTimelineRows(
+  input: MessagesTimelineRowsInput,
+  scopeKey: string | undefined,
+): MessagesTimelineRow[] {
+  const rowsCacheRef = useRef<TimelineRowsCache>({
+    derivation: null,
+    stable: { byId: new Map<string, MessagesTimelineRow>(), result: [] },
   });
 
-  return useMemo(() => reconcileStableTimelineRows(rows, previousStateRef), [rows]);
+  return useMemo(() => reconcileTimelineRows(rowsCacheRef, input, scopeKey), [input, scopeKey]);
 }
 
-// The reconciliation reads and rewrites the previous-state cache during the memo,
-// which the compiler rejects. Keeping it in a module helper that takes the ref
-// (module functions aren't compiled) preserves the per-row identity reuse: a
-// whole-array useStableValue would drop every row reference whenever any single row
-// changed, re-rendering the entire streaming transcript instead of just that row.
-function reconcileStableTimelineRows(
-  rows: MessagesTimelineRow[],
-  previousStateRef: RefObject<StableMessagesTimelineRowsState>,
+type TimelineRowsCache = {
+  derivation: MessagesTimelineRowsCache | null;
+  stable: StableMessagesTimelineRowsState;
+};
+
+// The derivation caches and the previous-state reconciliation both read and
+// rewrite their ref during the memo, which the compiler rejects; keeping them in
+// one module helper (module functions aren't compiled) holds that cost to this
+// hook. The prefix cache lives beside the rows it produced, so a thread switch —
+// a new scope or a remount — drops it, and the derivation re-validates every
+// input the prefix was built from before reusing a single row.
+function reconcileTimelineRows(
+  rowsCacheRef: RefObject<TimelineRowsCache>,
+  input: MessagesTimelineRowsInput,
+  scopeKey: string | undefined,
 ): MessagesTimelineRow[] {
-  const nextState = computeStableMessagesTimelineRows(rows, previousStateRef.current);
-  previousStateRef.current = nextState;
-  return nextState.result;
+  const cache = rowsCacheRef.current;
+  const derivation = deriveMessagesTimelineRowsIncremental(input, cache.derivation, scopeKey);
+  const stable = computeStableMessagesTimelineRows(derivation.rows, cache.stable);
+  cache.derivation = derivation.cache;
+  cache.stable = stable;
+  return stable.result;
+}
+
+// Deliberately excludes text and tool content. Never use the resulting
+// snapshot to render row bodies or to resolve a find target.
+function sameTimelineStructure(
+  previous: readonly MessagesTimelineRow[],
+  next: readonly MessagesTimelineRow[],
+): boolean {
+  if (previous.length !== next.length) return false;
+  for (let i = 0; i < next.length; i += 1) {
+    const before = previous[i]!;
+    const after = next[i]!;
+    if (before === after) continue;
+    if (before.id !== after.id || before.kind !== after.kind) return false;
+    if (before.kind !== "message" || after.kind !== "message") continue;
+    if (
+      before.message.id !== after.message.id ||
+      before.message.role !== after.message.role ||
+      before.message.source !== after.message.source ||
+      before.message.dispatchOrigin !== after.message.dispatchOrigin ||
+      before.message.streaming !== after.message.streaming ||
+      before.assistantTurnInProgress !== after.assistantTurnInProgress ||
+      before.collapsedTurnItems !== after.collapsedTurnItems
+    )
+      return false;
+  }
+  return true;
 }
 
 // Animates only user rows that ChatView identifies as local optimistic sends;
@@ -3405,6 +3645,7 @@ function applyMessageSendEnterAnimation(params: {
   const currentRowIds = new Set(rows.map((row) => row.id));
   const previousRowIds = previousRowIdsRef.current;
   previousRowIdsRef.current = currentRowIds;
+  if (enteringUserMessageIds.size === 0) return;
 
   const freshUserRowIds = rows
     .filter(
@@ -3531,7 +3772,9 @@ function useSettledTurnCollapseTransitions(
 ): Readonly<Record<string, SettledTurnCollapseTransition>> {
   const [transitions, setTransitions] = useState<Record<string, SettledTurnCollapseTransition>>({});
   const previousAssistantMessageIdsRef = useRef<ReadonlySet<string>>(new Set());
-  const previousCollapsedSignaturesRef = useRef<ReadonlyMap<string, string>>(new Map());
+  const previousCollapsedItemsRef = useRef<ReadonlyMap<string, readonly CollapsedTurnItem[]>>(
+    new Map(),
+  );
   const watchedLiveMessageIdsRef = useRef(new Set<string>());
   const timersRef = useRef(new Map<string, SettledTurnCollapseTimer>());
 
@@ -3591,7 +3834,7 @@ function useSettledTurnCollapseTransitions(
     applySettledTurnCollapseTransitions({
       rows,
       previousAssistantMessageIdsRef,
-      previousCollapsedSignaturesRef,
+      previousCollapsedItemsRef,
       watchedLiveMessageIdsRef,
       clearTransitionTimer,
       scheduleTransitionClose,
@@ -3618,7 +3861,7 @@ function useSettledTurnCollapseTransitions(
 function applySettledTurnCollapseTransitions(params: {
   rows: readonly MessagesTimelineRow[];
   previousAssistantMessageIdsRef: RefObject<ReadonlySet<string>>;
-  previousCollapsedSignaturesRef: RefObject<ReadonlyMap<string, string>>;
+  previousCollapsedItemsRef: RefObject<ReadonlyMap<string, readonly CollapsedTurnItem[]>>;
   watchedLiveMessageIdsRef: RefObject<Set<string>>;
   clearTransitionTimer: (messageId: string) => void;
   scheduleTransitionClose: (messageId: string) => void;
@@ -3627,17 +3870,14 @@ function applySettledTurnCollapseTransitions(params: {
   const {
     rows,
     previousAssistantMessageIdsRef,
-    previousCollapsedSignaturesRef,
+    previousCollapsedItemsRef,
     watchedLiveMessageIdsRef,
     clearTransitionTimer,
     scheduleTransitionClose,
     setTransitions,
   } = params;
   const currentAssistantMessageIds = new Set<string>();
-  const currentCollapsed = new Map<
-    string,
-    { signature: string; items: readonly CollapsedTurnItem[] }
-  >();
+  const currentCollapsed = new Map<string, readonly CollapsedTurnItem[]>();
   const watchedLiveMessageIds = watchedLiveMessageIdsRef.current;
 
   for (const row of rows) {
@@ -3653,10 +3893,7 @@ function applySettledTurnCollapseTransitions(params: {
       watchedLiveMessageIds.add(messageId);
     }
     if (row.collapsedTurnItems && row.collapsedTurnItems.length > 0) {
-      currentCollapsed.set(messageId, {
-        signature: collapsedTurnItemsSignature(row.collapsedTurnItems),
-        items: row.collapsedTurnItems,
-      });
+      currentCollapsed.set(messageId, row.collapsedTurnItems);
     }
   }
 
@@ -3667,26 +3904,24 @@ function applySettledTurnCollapseTransitions(params: {
   }
 
   const previousAssistantMessageIds = previousAssistantMessageIdsRef.current;
-  const previousCollapsedSignatures = previousCollapsedSignaturesRef.current;
+  const previousCollapsedItems = previousCollapsedItemsRef.current;
   const startedTransitions: Array<{
     messageId: string;
     items: readonly CollapsedTurnItem[];
   }> = [];
 
-  for (const [messageId, collapsed] of currentCollapsed) {
+  for (const [messageId, items] of currentCollapsed) {
     if (
       watchedLiveMessageIds.has(messageId) &&
       previousAssistantMessageIds.has(messageId) &&
-      !previousCollapsedSignatures.has(messageId)
+      !previousCollapsedItems.has(messageId)
     ) {
-      startedTransitions.push({ messageId, items: collapsed.items });
+      startedTransitions.push({ messageId, items });
     }
   }
 
   previousAssistantMessageIdsRef.current = currentAssistantMessageIds;
-  previousCollapsedSignaturesRef.current = new Map(
-    Array.from(currentCollapsed, ([messageId, collapsed]) => [messageId, collapsed.signature]),
-  );
+  previousCollapsedItemsRef.current = currentCollapsed;
 
   setTransitions((current) => {
     let next: Record<string, SettledTurnCollapseTransition> | null = null;
@@ -3715,10 +3950,6 @@ function applySettledTurnCollapseTransitions(params: {
   for (const transition of startedTransitions) {
     scheduleTransitionClose(transition.messageId);
   }
-}
-
-function collapsedTurnItemsSignature(items: readonly CollapsedTurnItem[]): string {
-  return items.map((item) => `${item.kind}:${item.id}`).join("|");
 }
 
 // useStableCallback for an optional handler: presence still follows the prop, so
@@ -3790,20 +4021,6 @@ function createInlineVisualEmbedResolverCache(
   };
 }
 
-function collectAbsoluteFilePathsFromWorkEntries(entries: ReadonlyArray<WorkLogEntry>): string[] {
-  const paths = new Set<string>();
-  for (const entry of entries) {
-    for (const path of entry.changedFiles ?? []) {
-      if (isLocalAbsolutePath(path)) paths.add(path);
-    }
-    const detail = entry.detail?.trim();
-    if (detail && isLocalAbsolutePath(detail)) paths.add(detail);
-    const command = entry.command?.trim();
-    if (command && isLocalAbsolutePath(command)) paths.add(command);
-  }
-  return [...paths];
-}
-
 const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(props: {
   image: Extract<NonNullable<TimelineMessage["attachments"]>[number], { type: "image" }>;
   userImages: Array<
@@ -3814,6 +4031,8 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
   resolvedTheme: "light" | "dark";
 }) {
   const { t } = useTranslation();
+  // The tile shows the small copy; the expanded preview keeps the original.
+  const tileUrl = props.image.thumbnailUrl ?? props.image.previewUrl;
 
   const {
     ref: imageRef,
@@ -3821,11 +4040,11 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
     error: imageError,
     onLoad: onImageLoad,
     onError: onImageError,
-  } = useExecutionImageSource(props.image.previewUrl);
+  } = useExecutionImageSource(tileUrl);
   return (
     <button
       type="button"
-      className="flex size-15 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-background/82 text-left shadow-[0_1px_0_rgba(255,255,255,0.2)_inset] transition-colors hover:bg-background/94"
+      className="flex size-15 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-background/82 text-left shadow-[0_1px_0_rgba(255,255,255,0.2)_inset] transition-colors hover:bg-background/94"
       aria-label={t("chat:preview", { value0: props.image.name })}
       title={props.image.name}
       onClick={() => {
@@ -3834,11 +4053,13 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
         props.onImageExpand(preview);
       }}
     >
-      {props.image.previewUrl && !imageError ? (
+      {tileUrl && !imageError ? (
         <img
           ref={imageRef}
           src={imageSrc}
           alt={props.image.name}
+          loading="lazy"
+          decoding="async"
           className="size-full object-cover"
           onLoad={(event) => {
             if (onImageLoad(event)) props.onTimelineImageLoad();
@@ -4039,8 +4260,9 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
   return (
     <form
       className={cn(
-        "w-full bg-[var(--app-user-message-background)]",
-        USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
+        "w-full",
+        USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+        USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
         props.borderClassName,
         USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
       )}
@@ -4057,7 +4279,7 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
         disabled={props.disabled}
         rows={1}
         aria-label={t("chat:timeline_editMessage")}
-        className="max-h-60 min-h-0 w-full resize-none overflow-y-auto border-0 bg-transparent p-0 font-system-ui text-foreground outline-none placeholder:text-muted-foreground/45 disabled:opacity-70"
+        className="max-h-60 min-h-0 w-full resize-none overflow-y-auto border-0 bg-transparent p-0 font-system-ui text-foreground outline-none placeholder:text-[var(--color-text-foreground-tertiary)] disabled:opacity-70"
         style={props.chatTypographyStyle}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={handleKeyDown}
@@ -4085,78 +4307,6 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
         </Button>
       </div>
     </form>
-  );
-});
-
-// Show more/less for long user messages: a visual max-height clamp (with a fade
-// mask) around the fully rendered message instead of the old character slice.
-const UserMessageCollapsibleText = memo(function UserMessageCollapsibleText(props: {
-  text: string;
-  expanded: boolean;
-  chatFontSizePx: number;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation();
-
-  const contentRef = useRef<HTMLDivElement>(null);
-  const contentId = useId();
-  const [overflowing, setOverflowing] = useState(() => userMessageLikelyOverflows(props.text));
-  const collapsed = !props.expanded;
-
-  const lineHeightPx = getChatTranscriptUserMessageLineHeightPx(props.chatFontSizePx);
-  const clampHeightPx = USER_MESSAGE_COLLAPSED_MAX_LINES * lineHeightPx;
-  const fadeStartPx = clampHeightPx - USER_MESSAGE_COLLAPSED_FADE_LINES * lineHeightPx;
-  const clamped = collapsed && overflowing;
-
-  // Observe the natural content inside the clamp. ResizeObserver reports its
-  // height after layout, including wrapping/font changes, so mounting recycled
-  // transcript rows never forces layout with scrollHeight/clientHeight reads.
-  useEffect(() => {
-    const element = contentRef.current;
-    if (!element || !collapsed) return;
-    return observeUserMessageOverflow(element, (contentHeight) => {
-      setOverflowing(contentHeight - clampHeightPx > 1);
-    });
-  }, [collapsed, clampHeightPx, props.text]);
-
-  return (
-    <>
-      <div
-        id={contentId}
-        data-user-message-clamp={clamped ? "true" : "false"}
-        className={cn("min-w-0", collapsed && "overflow-hidden")}
-        style={
-          collapsed
-            ? {
-                maxHeight: `${clampHeightPx}px`,
-                ...(clamped
-                  ? {
-                      maskImage: `linear-gradient(to bottom, black ${fadeStartPx}px, transparent 100%)`,
-                    }
-                  : {}),
-              }
-            : undefined
-        }
-      >
-        <div ref={contentRef} className="flow-root min-w-0">
-          {props.children}
-        </div>
-      </div>
-      {(clamped || props.expanded) && (
-        <button
-          type="button"
-          data-scroll-anchor-ignore
-          className="mt-1 block text-muted-foreground/55 transition-colors duration-150 hover:text-foreground/72"
-          style={{ fontSize: `${props.chatFontSizePx}px` }}
-          aria-expanded={props.expanded}
-          aria-controls={contentId}
-          onClick={props.onToggle}
-        >
-          {props.expanded ? t("workspace:timeline_showLess") : t("workspace:timeline_showMore")}
-        </button>
-      )}
-    </>
   );
 });
 
@@ -4235,8 +4385,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   );
 });
 
-// An answered agent question: the question as a left bubble and the submitted
-// answer as a right bubble, both dashed so they read as part of the agent's run.
+// Show answered agent questions inline with the run that requested them.
 function UserInputExchange(props: {
   items: ReadonlyArray<WorkLogUserInputExchangeItem>;
   chatTypographyStyle: CSSProperties;
@@ -4247,31 +4396,47 @@ function UserInputExchange(props: {
 
   return (
     <div className="flex min-w-0 flex-col gap-2 py-0.5">
-      {props.items.map((item) => (
-        <div key={item.id} className="flex min-w-0 flex-col gap-2">
-          <div className={cn(USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME, "self-start")}>
-            <p className={MUTED_LABEL_TEXT_CLASS_NAME} style={props.labelStyle}>
-              {item.header}
-            </p>
-            <p className="whitespace-pre-wrap break-words" style={props.chatTypographyStyle}>
-              {item.question}
-            </p>
-            {item.options.length > 0 ? (
-              <p className="text-muted-foreground" style={props.labelStyle}>
-                {item.options.join(" · ")}
+      {props.items.map((item) => {
+        // Antigravity choice activities can store the question as both title and body.
+        const compact =
+          item.answer !== null &&
+          item.options.length > 0 &&
+          item.header.trim() === item.question.trim();
+        const answer = (
+          <p className="whitespace-pre-wrap break-words" style={props.answerTypographyStyle}>
+            {item.answer ?? t("chat:noAnswer")}
+          </p>
+        );
+        return (
+          <div key={item.id} className="flex min-w-0 flex-col gap-2">
+            <div className={cn(USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME, "self-start")}>
+              {!compact && (
+                <p className={MUTED_LABEL_TEXT_CLASS_NAME} style={props.labelStyle}>
+                  {item.header}
+                </p>
+              )}
+              <p className="whitespace-pre-wrap break-words" style={props.chatTypographyStyle}>
+                {item.question}
               </p>
-            ) : null}
+              {compact
+                ? answer
+                : item.options.length > 0 && (
+                    <p className="text-muted-foreground" style={props.labelStyle}>
+                      {item.options.join(" · ")}
+                    </p>
+                  )}
+            </div>
+            {!compact && (
+              <div className={cn(USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME, "self-end")}>
+                <p className={MUTED_LABEL_TEXT_CLASS_NAME} style={props.labelStyle}>
+                  {t("chat:answer")}
+                </p>
+                {answer}
+              </div>
+            )}
           </div>
-          <div className={cn(USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME, "self-end")}>
-            <p className={MUTED_LABEL_TEXT_CLASS_NAME} style={props.labelStyle}>
-              {t("chat:answer")}
-            </p>
-            <p className="whitespace-pre-wrap break-words" style={props.answerTypographyStyle}>
-              {item.answer ?? t("chat:noAnswer")}
-            </p>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

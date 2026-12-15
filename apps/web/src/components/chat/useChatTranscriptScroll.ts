@@ -55,9 +55,11 @@ export function useChatTranscriptScroll({
       pendingFollowCorrectionTimerRef.current = null;
     }
   }, []);
-  const showScrollDebouncer = useRef(
-    new Debouncer(() => setShowScrollToBottom(true), { wait: 150 }),
+  // Created once: a ref's initial argument would build a discarded debouncer every render.
+  const [scrollToBottomDebouncer] = useState(
+    () => new Debouncer(() => setShowScrollToBottom(true), { wait: 150 }),
   );
+  const showScrollDebouncer = useRef(scrollToBottomDebouncer);
 
   useEffect(() => {
     const scrollDebouncer = showScrollDebouncer.current;

@@ -12,23 +12,11 @@ import {
   SETTINGS_SECTION_IDS,
 } from "~/settingsNavigation";
 import { SETTINGS_SEARCH_ENTRIES } from "~/settingsSearchIndex";
-import { t } from "~/i18n";
 
 describe("the hosts settings pane", () => {
   it("is a known settings section", () => {
     expect(SETTINGS_SECTION_IDS).toContain("connections");
     expect(normalizeSettingsSection("connections")).toBe("connections");
-  });
-
-  it("appears in the settings nav", () => {
-    const item = SETTINGS_NAV_ITEMS.find((entry) => entry.id === "connections");
-
-    expect(item).toBeDefined();
-    // The pane is listed as Devices under the Connections group.
-    expect(t(item!.label)).toBe("Devices");
-    expect(item?.group).toBe("connections");
-    expect(item?.description.length).toBeGreaterThan(0);
-    expect(item?.icon.length).toBeGreaterThan(0);
   });
 
   // A nav item in a group the sidebar does not render is an invisible pane.

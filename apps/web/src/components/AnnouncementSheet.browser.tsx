@@ -30,7 +30,6 @@ describe("AnnouncementSheet", () => {
     useOnboardingDialogStore.setState({
       startupGateSettled: true,
       isOpen: false,
-      betaWelcomePending: false,
     });
   });
   afterEach(() => {

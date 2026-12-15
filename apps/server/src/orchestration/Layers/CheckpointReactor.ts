@@ -13,6 +13,7 @@ import {
   type OrchestrationThreadShell,
   type ProviderSession,
   type ProviderRuntimeEvent,
+  type RuntimeTurnState,
 } from "@synara/contracts";
 import {
   Cause,
@@ -469,6 +470,12 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       return Option.none();
     }
 
+    // Resolve the owner from the shell we just loaded. Looking it up
+    // twice spends part of the bounded workspace admission window.
+    const providerThread = yield* resolveProviderSessionThread(
+      projectionSnapshotQuery,
+      thread.value,
+    );
     const sessions = yield* providerService.listSessions();
 
     const findSessionWithCwd = (
@@ -480,10 +487,6 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       return Option.some({ threadId: session.threadId, cwd: session.cwd });
     };
 
-    const providerThread = yield* resolveProviderSessionThread(
-      projectionSnapshotQuery,
-      thread.value.id,
-    );
     const sessionThreadId = providerThread?.id ?? thread.value.id;
     const projectedSession = sessions.find((session) => session.threadId === sessionThreadId);
     const fromProjected = findSessionWithCwd(projectedSession);
@@ -658,7 +661,7 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
     readonly turnId: TurnId;
     readonly cwd: string;
     readonly turnCount: number;
-    readonly status: "ready" | "missing" | "error";
+    readonly turnState: RuntimeTurnState;
     readonly assistantMessageId: MessageId | undefined;
     readonly createdAt: string;
     readonly commandId?: CommandId;
@@ -711,7 +714,9 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
     // reflects files created or deleted during this turn.
     clearWorkspaceIndexCache(input.cwd);
 
-    const checkpointStatus = fromCheckpointExists ? input.status : ("missing" as const);
+    const checkpointStatus = fromCheckpointExists
+      ? checkpointStatusFromRuntime(input.turnState)
+      : ("missing" as const);
 
     const files = fromCheckpointExists
       ? yield* checkpointStore
@@ -786,6 +791,10 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       files,
       assistantMessageId,
       checkpointTurnCount: input.turnCount,
+      ...(checkpointStatus === "missing" && input.turnState === "completed"
+        ? { providerTurnSucceeded: true as const }
+        : {}),
+      ...(input.turnState === "failed" ? { providerTurnFailed: true as const } : {}),
       createdAt: input.createdAt,
     });
 
@@ -1022,7 +1031,7 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       turnId,
       cwd: checkpointCwd,
       turnCount: nextTurnCount,
-      status: checkpointStatusFromRuntime(event.payload.state),
+      turnState: event.payload.state,
       assistantMessageId: newestAssistantMessageId,
       createdAt: event.createdAt,
       workspaceInitializedDuringTurn,

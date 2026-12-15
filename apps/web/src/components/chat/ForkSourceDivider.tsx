@@ -48,7 +48,10 @@ export const ForkSourceDivider = memo(function ForkSourceDivider({
           onOpenSourceThread(source.sourceThreadId);
         }}
       >
-        <GitForkIcon className="size-4 shrink-0 text-muted-foreground/70" aria-hidden />
+        <GitForkIcon
+          className="size-4 shrink-0 text-[var(--color-text-foreground-tertiary)]"
+          aria-hidden
+        />
         <span className="truncate">{t("chat:continuedFromChat")}</span>
       </a>
       <TranscriptDividerRule />

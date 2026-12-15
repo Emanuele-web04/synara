@@ -21,11 +21,8 @@ import {
   TRANSPORT_LABELS,
   type HostReachability,
 } from "~/lib/hosts/reachability";
-import {
-  fingerprintGroups,
-  remoteDeviceKind,
-  trustedDeviceActivityLabel,
-} from "~/lib/hosts/remoteAccess";
+import { remoteDeviceKind, trustedDeviceActivityLabel } from "~/lib/hosts/remoteAccess";
+import { fingerprintGroups } from "@synara/shared/remotePairing";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import {
   DeviceComputerIcon,
@@ -217,7 +214,8 @@ export function HostRow({
                   Disconnect
                 </MenuItem>
               ) : null}
-              {owned ? (
+              {/* SSH hosts live on this desktop only (ADR 0017); there is nothing to share. */}
+              {owned && host.kind !== "ssh-managed" ? (
                 <MenuCheckboxItem
                   variant="switch"
                   checked={host.discoverable}

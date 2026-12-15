@@ -868,6 +868,10 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       try {
         const registry = createHostKeyRegistry(counted.db, config.apiPublicUrl);
         await perf.job("read", () => registry.readAuthenticatedHost(proof, host.id));
+        const repeat = await perf.job("repeat", () =>
+          registry.readAuthenticatedHost(proof, host.id),
+        );
+        expect(repeat.ownerUserId).toBe(owner.userId);
         await perf.job("locked", () =>
           registry.withAuthenticatedHost(proof, host.id, async (verified) => verified),
         );
@@ -875,7 +879,12 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
           perf.snapshot().rows.map((row) => [row.key, row.dbRoundTripsPerCall]),
         );
         // BEGIN, SELECT ... FOR UPDATE, COMMIT before: one SELECT now.
-        expect(rows).toEqual({ "job:read": 1, "job:locked": 3 });
+        expect(rows).toEqual({ "job:read": 1, "job:repeat": 1, "job:locked": 3 });
+        const bytes = Object.fromEntries(
+          perf.snapshot().rows.map((row) => [row.key, row.dbResponseBytes]),
+        );
+        expect(bytes["job:repeat"]).toBeGreaterThan(0);
+        expect(bytes["job:repeat"]).toBeLessThan(bytes["job:read"]! / 2);
       } finally {
         await counted.pool.end();
       }
@@ -895,6 +904,40 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         await holder.query("ROLLBACK");
         holder.release();
       }
+    });
+
+    it("cannot use a previously verified host when the database is unavailable", async () => {
+      const { app } = buildApp();
+      const owner = await signIn();
+      const host = await linkHost(app, owner, { environmentId: randomUUID() });
+      const proof = `HostProof ${await hostProof(host.key, host)}`;
+      const isolated = createDb(databaseUrl);
+      const registry = createHostKeyRegistry(isolated.db, config.apiPublicUrl);
+      const read = () => registry.readAuthenticatedHost(proof, host.id);
+      try {
+        expect((await read()).id).toBe(host.id);
+      } finally {
+        await isolated.pool.end();
+      }
+      await expect(read()).rejects.toThrow();
+    });
+
+    it("observes visibility and key changes on the very next read even without a generation bump", async () => {
+      const { app, db } = buildApp();
+      const owner = await signIn();
+      const host = await linkHost(app, owner, { environmentId: randomUUID() });
+      const proof = `HostProof ${await hostProof(host.key, host)}`;
+      const registry = createHostKeyRegistry(db, config.apiPublicUrl);
+      const read = () => registry.readAuthenticatedHost(proof, host.id);
+      expect((await read()).discoverable).toBe(true);
+      await db.update(hosts).set({ discoverable: false }).where(eq(hosts.id, host.id));
+      expect((await read()).discoverable).toBe(false);
+      const replacement = await hostKeyPair();
+      await db
+        .update(hosts)
+        .set({ publicKeyJwk: replacement.publicJwk })
+        .where(eq(hosts.id, host.id));
+      await expect(read()).rejects.toMatchObject({ status: 401 });
     });
 
     it("accepts valid proof and rejects stale expiry, audience, generation, and unlink", async () => {
@@ -936,10 +979,13 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
             headers: { authorization: `HostProof ${valid}`, "content-type": "application/json" },
             body: JSON.stringify({
               endpoints: [{ url: "http://192.168.1.10:48090", transport: "lan" }],
+              appVersion: "1.6.4",
             }),
           })
         ).status,
       ).toBe(200);
+      const [updatedHost] = await db.select().from(hosts).where(eq(hosts.id, host.id));
+      expect(updatedHost?.appVersion).toBe("1.6.4");
       const authorization = await app.request(`/api/v1/hosts/${host.id}/authorization`, {
         headers: { authorization: `HostProof ${valid}` },
       });
@@ -1078,7 +1124,20 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
 
     it("binds verified sessions and independently revokes account access with retryable provider delivery", async () => {
       const { app, db } = buildApp();
-      const owner = await signIn();
+      const { verifier } = createWorkosIdentityProvider(config);
+      const email = `device-sign-out-${randomUUID()}@example.com`;
+      await verifier.createOtpChallenge({ email });
+      const challenge = workos.currentMagicAuth(email);
+      if (!challenge) throw new Error("Test identity provider did not issue a code");
+      const { accessToken, refreshToken, user } = await verifier.authenticateWithOtp({
+        email,
+        code: challenge.code,
+      });
+      const owner = {
+        token: accessToken,
+        userId: user.id,
+        orgId: workos.addOrganization({ name: "Device sign-out test" }).id,
+      };
       const other = await signIn(owner);
       const outsider = await signIn();
       const device = await registerDevice(app, owner);
@@ -1098,6 +1157,13 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       expect(
         (await app.request("/api/v1/devices", { headers: authHeaders(owner.token) })).status,
       ).toBe(401);
+      const refreshed = await app.request("/api/v1/auth/refresh", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      expect(refreshed.status).toBe(401);
+      expect(await refreshed.json()).toMatchObject({ error: "unauthorized" });
       const retried = await app.request(path, {
         method: "DELETE",
         headers: authHeaders(other.token),
@@ -1542,7 +1608,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
             cancelAtPeriodEnd: false,
             hasSubscription: true,
           });
-        return { billing, provider, paid };
+        return { billing, provider, paid, unpaid: (userId: string) => states.delete(userId) };
       }
 
       it.each([false, true])(
@@ -1571,6 +1637,34 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
           expect(await grant.json()).toMatchObject({ error: "subscription_required" });
         },
       );
+
+      it("grants the SSH host remote entitlement only under the remote access policy", async () => {
+        const { billing, paid, unpaid: removeAlto } = billingFixture();
+        const enforced = buildApp(undefined, true, { billing, remoteBillingEnforced: true }).app;
+        const owner = await signIn();
+        const entitlement = (app: typeof enforced) =>
+          app.request("/api/v1/remote/entitlement", { headers: authHeaders(owner.token) });
+
+        const unpaid = await entitlement(enforced);
+        expect(unpaid.status).toBe(403);
+        expect(await unpaid.json()).toMatchObject({ error: "subscription_required" });
+        paid(owner.userId);
+        await billing.status(owner.userId);
+        const admitted = await entitlement(enforced);
+        expect(admitted.status).toBe(200);
+        expect(await admitted.json()).toEqual({ admitted: true, leaseSeconds: 60 });
+        removeAlto(owner.userId);
+        await billing.status(owner.userId);
+        expect((await entitlement(enforced)).status).toBe(403);
+        paid(owner.userId);
+        await billing.status(owner.userId);
+        expect((await entitlement(enforced)).status).toBe(200);
+
+        expect((await entitlement(buildApp(undefined, true).app)).status).toBe(200);
+        remoteTestUserIds.splice(remoteTestUserIds.indexOf(owner.userId), 1);
+        expect((await entitlement(buildApp(undefined, false).app)).status).toBe(403);
+        expect((await enforced.request("/api/v1/remote/entitlement")).status).toBe(401);
+      });
 
       it("admits a freshly granted owner and binds the grant to its registered device", async () => {
         const { billing, paid } = billingFixture();
@@ -2338,6 +2432,52 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       const host = await linkHost(app, owner, { environmentId: randomUUID() });
       const [row] = await db.select().from(hosts).where(eq(hosts.id, host.id));
       expect(row?.discoverable).toBe(true);
+    });
+  });
+
+  describe("11. multi-host batch grants", () => {
+    it("issues per-host grants and endpoints in one call while isolating missing hosts", async () => {
+      const { app } = buildApp();
+      const owner = await signIn();
+      const device = await registerDevice(app, owner);
+      const first = await linkHost(app, owner, { environmentId: randomUUID() });
+      const second = await linkHost(app, owner, { environmentId: randomUUID() });
+      const missingId = randomUUID();
+
+      const response = await app.request("/api/v1/hosts/grants", {
+        method: "POST",
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          deviceJkt: device.jkt,
+          hostIds: [first.id, second.id, missingId],
+        }),
+      });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        results: Record<
+          string,
+          | {
+              ok: true;
+              grant: string;
+              environmentId: string;
+              endpoints: Array<{ transport: string; url: string }>;
+            }
+          | { ok: false; status: number; error: string }
+        >;
+      };
+      expect(body.results[first.id]).toMatchObject({
+        ok: true,
+        environmentId: first.environmentId,
+      });
+      expect(body.results[second.id]).toMatchObject({
+        ok: true,
+        environmentId: second.environmentId,
+      });
+      expect(body.results[missingId]).toEqual({
+        ok: false,
+        status: 404,
+        error: "host_not_found",
+      });
     });
   });
 });

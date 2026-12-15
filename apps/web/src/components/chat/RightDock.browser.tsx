@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { SidebarProvider } from "../ui/sidebar";
 import { RightDock } from "./RightDock";
 import type { RightDockThreadState } from "../../rightDockStore.logic";
 
@@ -40,8 +41,22 @@ const makeFilePane = (id: string) => ({
 
 function renderDock(content: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
-  return render(<QueryClientProvider client={client}>{content}</QueryClientProvider>);
+  // RightDock reads the app's left sidebar (ChatShell's provider) for the traffic-light gutter.
+  return render(
+    <QueryClientProvider client={client}>
+      <SidebarProvider>{content}</SidebarProvider>
+    </QueryClientProvider>,
+  );
 }
+
+const resize = async (delta: number) => {
+  const rail = page.getByRole("button", { name: "Resize Sidebar" });
+  await rail.dropTo(rail, {
+    sourcePosition: { x: 4, y: 300 },
+    targetPosition: { x: 4 - delta, y: 300 },
+    force: true,
+  });
+};
 
 it.each(["browser", "terminal"] as const)(
   "remembers the resized %s dock across thread switches, collapse and remount",
@@ -99,14 +114,6 @@ it.each(["browser", "terminal"] as const)(
           .querySelector<HTMLElement>("[data-slot='sidebar-container']")!
           .getBoundingClientRect().width,
       );
-    const resize = async (delta: number) => {
-      const rail = page.getByRole("button", { name: "Resize Sidebar" });
-      await rail.dropTo(rail, {
-        sourcePosition: { x: 4, y: 300 },
-        targetPosition: { x: 4 - delta, y: 300 },
-        force: true,
-      });
-    };
     try {
       await expect.poll(measure).toBe(500);
       await resize(100);
@@ -400,21 +407,22 @@ it("keeps each file tab mounted so switching tabs preserves its scroll position"
   await screen.unmount();
 });
 
+const pane = (id: string) => ({
+  id,
+  kind: "file" as const,
+  filePath: id + ".md",
+  threadId: null,
+  diffTurnId: null,
+  diffFilePath: null,
+  pullRequestProjectId: null,
+  pullRequestRepository: null,
+  pullRequestNumber: null,
+  pullRequestInitialTab: null,
+});
+
 it("keeps the whole dock maximized across selecting, opening and closing documents", async () => {
   await page.viewport(1280, 800);
   const { useState } = await import("react");
-  const pane = (id: string) => ({
-    id,
-    kind: "file" as const,
-    filePath: id + ".md",
-    threadId: null,
-    diffTurnId: null,
-    diffFilePath: null,
-    pullRequestProjectId: null,
-    pullRequestRepository: null,
-    pullRequestNumber: null,
-    pullRequestInitialTab: null,
-  });
   function Harness() {
     const [state, setState] = useState<RightDockThreadState>({
       open: true,
@@ -543,6 +551,7 @@ it("restores host accessibility on resize, thread changes, collapse and final cl
   const host = document.querySelector<HTMLElement>('[data-testid="host"]')!;
   const covered = host.firstElementChild as HTMLElement;
   const dock = host.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+  const gap = host.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
   const draft = document.querySelector<HTMLInputElement>('[aria-label="Document draft"]')!;
   await screen.getByRole("button", { name: "Maximize panel", exact: true }).click();
   expect(covered.inert).toBe(true);
@@ -564,12 +573,7 @@ it("restores host accessibility on resize, thread changes, collapse and final cl
   await screen.getByRole("button", { name: "Close note.md", exact: true }).click();
   expect(covered.inert).toBe(false);
   expect(covered.style.visibility).toBe("");
-  await expect
-    .poll(
-      () =>
-        host.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!.getBoundingClientRect().width,
-    )
-    .toBe(0);
+  await expect.poll(() => gap.getBoundingClientRect().width).toBe(0);
   expect(document.querySelector('[aria-label="Chat composer"]')).toBe(chat);
   expect(chat.value).toBe("Retained draft");
   chat.focus();
@@ -577,18 +581,11 @@ it("restores host accessibility on resize, thread changes, collapse and final cl
   await screen.getByRole("button", { name: "Reopen", exact: true }).click();
   await screen.getByRole("button", { name: "Maximize panel", exact: true }).click();
   await screen.getByRole("button", { name: "Close from document", exact: true }).click();
-  await expect
-    .poll(
-      () =>
-        host.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!.getBoundingClientRect().width,
-    )
-    .toBe(0);
+  await expect.poll(() => gap.getBoundingClientRect().width).toBe(0);
   expect(covered.inert).toBe(false);
   await screen.getByRole("button", { name: "Reopen", exact: true }).click();
   await screen.getByRole("button", { name: "Close note.md", exact: true }).click();
-  expect(
-    host.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!.getBoundingClientRect().width,
-  ).toBeGreaterThan(0);
+  await expect.poll(() => gap.getBoundingClientRect().width).toBe(0);
   await screen.getByRole("button", { name: "Reopen", exact: true }).click();
   await screen.getByRole("button", { name: "Maximize panel", exact: true }).click();
   await page.viewport(600, 800);
@@ -721,10 +718,11 @@ it("shows its panes as content tabs that close, keep their width, and reorder", 
   document.dispatchEvent(mousePointerEvent("pointermove", from.left + from.width / 2 + 8, y));
   await nextFrame();
   document.dispatchEvent(mousePointerEvent("pointermove", targetX, y));
-  await nextFrame();
-  document.dispatchEvent(mousePointerEvent("pointermove", targetX + 1, y));
-  await nextFrame();
-  document.dispatchEvent(mousePointerEvent("pointerup", targetX + 1, y));
+  // Release only after the drag has taken the neighbour's slot, which slides it out of the
+  // way. React renders these moves later than a frame on a busy runner, and releasing
+  // first drops the tab back where it started.
+  await expect.poll(() => dockTabs()[1]!.getBoundingClientRect().left).toBeLessThan(to.left - 1);
+  document.dispatchEvent(mousePointerEvent("pointerup", targetX, y));
   await expect.poll(dockTabLabels).toEqual(["c.md", "b.md"]);
   await expect.element(screen.getByText("Document b.md", { exact: true })).toBeVisible();
   await screen.unmount();

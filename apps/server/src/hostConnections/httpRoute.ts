@@ -76,11 +76,10 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
         if (!url || url.searchParams.has("token"))
           return HttpServerResponse.text("Invalid resource request", { status: 400 });
         const authRequest = makeEffectAuthRequest(request);
-        const hasCredential =
-          Boolean(request.headers.authorization) ||
-          Object.entries(authRequest.cookies).some(
-            ([name, value]) => /^synara_session(?:_\d+)?$/.test(name) && Boolean(value),
-          );
+        const { cookieName } = yield* SessionCredentialService;
+        const hasCredential = Boolean(
+          request.headers.authorization || authRequest.cookies[cookieName],
+        );
         // Match the controller's auth-optional loopback policy. Explicit credentials
         // always retain their role; public/SSH-forwarded servers still require auth.
         const session = (yield* decideWithBillingPolicy(
@@ -166,6 +165,7 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
           config,
           legacyToken: url.searchParams.get("token"),
           request: makeEffectAuthRequest(request),
+          sessionCookieName: (yield* SessionCredentialService).cookieName,
           serverAuth,
           remoteSessions: yield* RemoteSessionRegistryService,
         }).pipe(Effect.catch(() => Effect.succeed("refused" as const)));
@@ -267,6 +267,7 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
           config,
           legacyToken: url.searchParams.get("token"),
           request: makeEffectAuthRequest(request),
+          sessionCookieName: (yield* SessionCredentialService).cookieName,
           serverAuth,
           remoteSessions: yield* RemoteSessionRegistryService,
         }).pipe(Effect.catch(() => Effect.succeed("refused" as const)));
@@ -296,15 +297,29 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
             if (Schema.is(WsCompatibilityError)(error)) {
               return Effect.succeed(HttpServerResponse.jsonUnsafe(error, { status: 426, headers }));
             }
+            const { state, nextRetryAt } = registry.status(hostId);
             // Terminal relationship state is safe metadata; provider/account error text is not.
-            const unavailable = {
-              code: "REMOTE_CONNECTION_REQUIRES_ATTENTION",
-              state: registry.status(hostId).state,
-            };
+            const unavailable = { code: "REMOTE_CONNECTION_REQUIRES_ATTENTION", state };
+            if (Schema.is(RemoteConnectionUnavailable)(unavailable)) {
+              return Effect.succeed(
+                HttpServerResponse.jsonUnsafe(unavailable, { status: 409, headers }),
+              );
+            }
+            const retryAfterSeconds = nextRetryAt
+              ? Math.ceil((Date.parse(nextRetryAt) - Date.now()) / 1_000)
+              : 0;
             return Effect.succeed(
-              Schema.is(RemoteConnectionUnavailable)(unavailable)
-                ? HttpServerResponse.jsonUnsafe(unavailable, { status: 409, headers })
-                : HttpServerResponse.text("Remote host unavailable", { status: 503, headers }),
+              HttpServerResponse.text("Remote host unavailable", {
+                status: 503,
+                headers:
+                  retryAfterSeconds > 0
+                    ? {
+                        ...headers,
+                        "Retry-After": String(retryAfterSeconds),
+                        "Access-Control-Expose-Headers": "Retry-After",
+                      }
+                    : headers,
+              }),
             );
           }),
         );

@@ -6,6 +6,7 @@
 //       fixtures ("OPEN", "CONFLICTING", GraphQL nodes, …) normalize exactly like production.
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 import { Effect, Semaphore } from "effect";
 import type {
@@ -44,6 +45,7 @@ export interface FakeGhScenario {
     baseRefName: string;
     headRefName: string;
     state?: "open" | "closed" | "merged";
+    isDraft?: boolean;
     isCrossRepository?: boolean;
     headRepositoryNameWithOwner?: string | null;
     headRepositoryOwnerLogin?: string | null;
@@ -100,9 +102,12 @@ function isGitHubCliError(error: unknown): error is GitHubCliError {
 export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
   service: GitHubCliShape;
   ghCalls: string[];
+  /** Body-file contents of every `gh pr create`, read before the caller removes the file. */
+  createdPrBodies: string[];
 } {
   const prListQueue = [...(scenario.prListSequence ?? [])];
   const ghCalls: string[] = [];
+  const createdPrBodies: string[] = [];
 
   const execute: GitHubCliShape["execute"] = (input) => {
     const args = [...input.args];
@@ -133,6 +138,11 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
     }
 
     if (args[0] === "pr" && args[1] === "create") {
+      const bodyFileIndex = args.indexOf("--body-file");
+      const bodyFile = bodyFileIndex >= 0 ? args[bodyFileIndex + 1] : undefined;
+      if (bodyFile) {
+        createdPrBodies.push(readFileSync(bodyFile, "utf8"));
+      }
       if (scenario.createPullRequestError) {
         return Effect.fail(scenario.createPullRequestError);
       }
@@ -378,6 +388,10 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
         ghCalls.push(`pr diff ${input.number} --repo ${input.repository}`);
         return Effect.succeed(scenario.pullRequestDiff ?? { patch: "", truncated: false });
       },
+      updatePullRequestBranch: (input) => {
+        ghCalls.push(`pr update-branch ${input.number} --repo ${input.repository}`);
+        return scenario.failWith ? Effect.fail(scenario.failWith) : Effect.void;
+      },
       runPullRequestAction: (input) => {
         ghCalls.push(
           `pr action ${input.action} ${input.number} --repo ${input.repository}${input.mergeMethod ? ` --${input.mergeMethod}` : ""}`,
@@ -388,6 +402,10 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
       },
       commentOnPullRequest: (input) => {
         ghCalls.push(`pr comment ${input.number} --repo ${input.repository}`);
+        return scenario.failWith ? Effect.fail(scenario.failWith) : Effect.void;
+      },
+      editPullRequestTitle: (input) => {
+        ghCalls.push(`pr edit-title ${input.number} --repo ${input.repository}`);
         return scenario.failWith ? Effect.fail(scenario.failWith) : Effect.void;
       },
       listOpenPullRequests: (input) =>
@@ -466,6 +484,7 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
       },
     },
     ghCalls,
+    createdPrBodies,
   };
 }
 

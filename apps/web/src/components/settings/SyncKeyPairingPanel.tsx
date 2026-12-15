@@ -237,10 +237,7 @@ export function SyncKeyPairingPanel() {
         }
       />
 
-      <DisclosureRegion
-        open={open}
-        contentClassName="space-y-4 border-t border-border/70 px-3 py-3"
-      >
+      <DisclosureRegion open={open} contentClassName="space-y-4 border-t border-border px-3 py-3">
         {startBusy ? (
           <p role="status" className="text-ui text-muted-foreground">
             Creating a pairing request...

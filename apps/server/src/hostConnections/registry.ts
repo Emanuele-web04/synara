@@ -1,5 +1,6 @@
 import { remoteUnaryRpc } from "./unaryRpc";
 import { classifyConnectionFailure } from "./failure";
+import { exponentialBackoffMs } from "../backoff";
 import type { RemoteResourcePool } from "./resourcePool";
 import { randomUUID } from "node:crypto";
 import type {
@@ -17,11 +18,16 @@ import {
   sendBoundedRelayFrame,
   type RelaySocket,
 } from "../relaySocket";
-import type { DialedSession } from "./dialer";
+import type { CachedSessionCredential, DialedSession } from "./dialer";
 
 export const HOST_CONNECTION_WS_PATH_PREFIX = "/ws/remote/";
 export const REMOTE_ATTACHMENT_QUERY = "remoteAttachment";
-type Connector = (client: WsBootstrapNegotiateInput, signal: AbortSignal) => Promise<DialedSession>;
+const MAX_HOST_RETRY_DELAY_MS = 60_000;
+type Connector = (
+  client: WsBootstrapNegotiateInput,
+  signal: AbortSignal,
+  options?: { readonly cachedCredential?: CachedSessionCredential | undefined },
+) => Promise<DialedSession>;
 interface DesiredConnection {
   readonly hostName: string;
   readonly connect: Connector;
@@ -29,6 +35,7 @@ interface DesiredConnection {
   readonly executionScope?: RemoteExecutionScope;
   resourceFactory?: (session: DialedSession) => Promise<RemoteResourcePool>;
   resource?: Promise<RemoteResourcePool> | undefined;
+  cachedCredential?: CachedSessionCredential | undefined;
   state: HostConnectionState;
   failures: number;
   retryAt: number;
@@ -41,10 +48,13 @@ interface Attachment {
   readonly client?: WsBootstrapNegotiateInput;
   replacementFor?: string;
   local?: RelaySocket;
+  renewal?: NodeJS.Timeout;
   detach?: () => void;
 }
+/** 1006 and 1015 cannot be sent to the renderer, so the browser sees them as 1001. */
+const ABNORMAL_CLOSE_CODES: ReadonlySet<number> = new Set([1006, 1015]);
 function closeCode(code: number): number {
-  return [1005, 1006, 1015].includes(code) ? 1001 : code;
+  return ABNORMAL_CLOSE_CODES.has(code) || code === 1005 ? 1001 : code;
 }
 
 /** Desired host relationships outlive renderer streams; every HTTP negotiation
@@ -179,9 +189,15 @@ export class HostConnectionRegistry {
       throw new Error("Remote renderer connection limit reached");
     this.#opening.set(hostId, opening + 1);
     try {
+      const cachedCredential =
+        desired.cachedCredential &&
+        desired.cachedCredential.expiresAtSeconds * 1000 > Date.now() + 60_000
+          ? desired.cachedCredential
+          : undefined;
       const session = await desired.connect(
         client,
         signal ? AbortSignal.any([desired.lifetime.signal, signal]) : desired.lifetime.signal,
+        cachedCredential ? { cachedCredential } : undefined,
       );
       if (
         desired.lifetime.signal.aborted ||
@@ -191,6 +207,10 @@ export class HostConnectionRegistry {
         session.socket.terminate();
         throw new Error("Remote connection cancelled");
       }
+      desired.cachedCredential = {
+        credential: session.credential,
+        expiresAtSeconds: session.credentialExpiresAtSeconds,
+      };
       desired.state = "connected";
       desired.failures = 0;
       desired.retryAt = 0;
@@ -218,7 +238,7 @@ export class HostConnectionRegistry {
         desired.failures++;
         desired.retryAt =
           failureState === "reconnecting"
-            ? Date.now() + Math.min(30_000, 500 * 2 ** Math.min(desired.failures, 6))
+            ? Date.now() + exponentialBackoffMs(desired.failures, 1_000, MAX_HOST_RETRY_DELAY_MS)
             : 0;
         const view = this.#views.get(hostId);
         if (view) this.#views.set(hostId, { ...view, state: desired.state });
@@ -239,17 +259,43 @@ export class HostConnectionRegistry {
     tag: string,
     payload: unknown,
     signal: AbortSignal,
+    requiredOptionalCapability?: string,
   ): Promise<unknown> {
+    const stream = await this.openUnarySession(hostId, client, signal, requiredOptionalCapability);
+    try {
+      return await stream.call(tag, payload, signal);
+    } finally {
+      stream.close();
+    }
+  }
+
+  /** Reuse one verified peer socket for a bounded, sequential transfer. */
+  async openUnarySession(
+    hostId: string,
+    client: WsBootstrapNegotiateInput,
+    signal: AbortSignal,
+    requiredOptionalCapability?: string,
+  ): Promise<{
+    call: (tag: string, payload: unknown, signal: AbortSignal) => Promise<unknown>;
+    close: () => void;
+  }> {
     const ready = await this.prepare(hostId, client, signal);
     const id = ready.remoteAttachmentId;
     const entry = id ? this.#attachments.get(id) : undefined;
     if (!entry) throw new Error("Remote tool connection is unavailable");
     clearTimeout(entry.timer);
-    try {
-      return await remoteUnaryRpc(entry.session.socket, tag, payload, signal);
-    } finally {
-      this.closeAttachment(entry.id, 1000, "Tool call finished");
+    const close = () => this.closeAttachment(entry.id, 1000, "Peer operation finished");
+    // Keep an older peer's existing renderer alive when it lacks just this feature.
+    if (requiredOptionalCapability && !ready.capabilities.includes(requiredOptionalCapability)) {
+      close();
+      throw new Error("Update the remote computer to use this feature.");
     }
+    let requestId = 0;
+    return {
+      call: (tag, payload, requestSignal) =>
+        remoteUnaryRpc(entry.session.socket, tag, payload, requestSignal, String(++requestId)),
+      close,
+    };
   }
 
   /** A reachability check must not occupy an unused renderer lease for 30s. */
@@ -281,8 +327,9 @@ export class HostConnectionRegistry {
       ...(input.client ? { client: input.client } : {}),
     };
     this.#attachments.set(id, entry);
+    // The raw code classifies the relationship; an abnormal close still needs a redial.
     input.session.socket.once("close", (code, reason) =>
-      this.closeAttachment(id, closeCode(code), reason.toString()),
+      this.closeAttachment(id, code, reason.toString()),
     );
     this.#views.set(input.hostId, {
       hostId: input.hostId,
@@ -334,16 +381,16 @@ export class HostConnectionRegistry {
     const localClosed = () => this.closeAttachment(id, 1000, "Renderer detached");
     // Renewal replaces the stream and forces resubscription. In-flight commands
     // fail with an uncertain outcome; nothing in this layer replays their bytes.
-    const renewal = setTimeout(
+    entry.renewal = setTimeout(
       () => {
         void this.replaceAuthorization(entry);
       },
       Math.max(1, entry.session.credentialExpiresAtSeconds * 1000 - Date.now() - 45_000),
     );
-    renewal.unref();
+    entry.renewal.unref();
     entry.local = local;
     entry.detach = () => {
-      clearTimeout(renewal);
+      clearTimeout(entry.renewal);
       local.off("message", toRemote);
       local.off("close", localClosed);
       stopResponses();
@@ -362,16 +409,30 @@ export class HostConnectionRegistry {
       const replacement = ready.remoteAttachmentId
         ? this.#attachments.get(ready.remoteAttachmentId)
         : undefined;
-      if (replacement) {
-        if (!this.#attachments.has(entry.id))
-          this.closeAttachment(replacement.id, 1000, "Renderer detached during renewal");
-        else replacement.replacementFor = JSON.stringify(entry.client);
-      }
+      // Without a replacement the working stream is the only one this host has.
+      if (!replacement) return;
+      if (!this.#attachments.has(entry.id))
+        this.closeAttachment(replacement.id, 1000, "Renderer detached during renewal");
+      else replacement.replacementFor = JSON.stringify(entry.client);
+      this.closeAttachment(entry.id, 1012, "Renewing remote authorization");
     } catch {
       /* The reconnect path classifies the failure; no command is replayed. */
-    } finally {
-      this.closeAttachment(entry.id, 1012, "Renewing remote authorization");
+      // An armed fence still owes this attachment its renewal.
+      this.renewWhenFenceClears(entry);
     }
+  }
+
+  /** A fence outlives the renewal deadline; the owed renewal waits for it to clear. */
+  private renewWhenFenceClears(entry: Attachment): void {
+    const desired = this.#desired.get(entry.hostId);
+    if (!desired || !this.#attachments.has(entry.id)) return;
+    if (desired.retryAt <= Date.now()) return;
+    clearTimeout(entry.renewal);
+    entry.renewal = setTimeout(
+      () => void this.replaceAuthorization(entry),
+      desired.retryAt - Date.now(),
+    );
+    entry.renewal.unref();
   }
 
   remove(hostId: string, code = 1000, reason = "disconnected"): boolean {
@@ -422,11 +483,16 @@ export class HostConnectionRegistry {
     this.#attachments.delete(id);
     clearTimeout(entry.timer);
     entry.detach?.();
-    if (code === 4503 || code === 4403 || code === 1008)
-      void this.#desired.get(entry.hostId)?.resource?.then(
-        (pool) => pool.close(),
-        () => {},
-      );
+    if (code === 4503 || code === 4403 || code === 1008) {
+      const desired = this.#desired.get(entry.hostId);
+      if (desired) {
+        desired.cachedCredential = undefined;
+        void desired.resource?.then(
+          (pool) => pool.close(),
+          () => {},
+        );
+      }
+    }
     if (entry.local?.readyState === WebSocket.OPEN) entry.local.close(closeCode(code), reason);
     if (entry.session.socket.readyState === WebSocket.OPEN)
       entry.session.socket.close(closeCode(code), reason);
@@ -438,7 +504,8 @@ export class HostConnectionRegistry {
           desired.state =
             code === 4503 || code === 4403 || code === 1008
               ? "revoked"
-              : code === 1000 || code === 1001
+              : // 1005: a close frame arrived without a status, so the far side chose to leave.
+                code === 1000 || code === 1001 || code === 1005
                 ? "idle"
                 : "reconnecting";
         }

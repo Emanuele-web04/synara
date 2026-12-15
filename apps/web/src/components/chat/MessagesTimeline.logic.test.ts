@@ -1,8 +1,10 @@
+import { deriveAgentActivityTimelineState } from "./agentActivity.logic";
 import {
   CheckpointRef,
   EventId,
   MessageId,
   OrchestrationProposedPlanId,
+  ThreadId,
   TurnId,
   type OrchestrationThreadActivity,
 } from "@synara/contracts";
@@ -15,10 +17,13 @@ import {
   collapsibleHiddenRowCount,
   computeMessageDurationStart,
   computeStableMessagesTimelineRows,
+  collectAbsoluteFilePathsFromWorkEntries,
+  collectInlineVisualEmbedOwners,
   collectInlineVisuals,
   deriveMessagesTimelineRows,
   deriveContinuedAssistantMessageIds,
   deriveTerminalAssistantMessageIds,
+  deriveTurnDiffSummaryIndex,
   deriveTurnTimingByTurnId,
   findLiveToolCallTarget,
   formatTurnHeaderLabel,
@@ -26,7 +31,6 @@ import {
   withoutLiveToolCallRun,
   formatTurnResumedBy,
   isPinnedSubagentRunEntry,
-  normalizeCompactToolLabel,
   pickLiveToolCallDisplay,
   summarizeTurnFailureReason,
   planWorkEntryRenderChunks,
@@ -239,20 +243,24 @@ describe("computeMessageDurationStart", () => {
   });
 });
 
-describe("normalizeCompactToolLabel", () => {
-  it("removes trailing completion wording from command labels", () => {
-    expect(normalizeCompactToolLabel("Ran command complete")).toBe("Ran command");
-  });
+const emptyStableRows = (): StableMessagesTimelineRowsState => ({
+  byId: new Map(),
+  result: [],
+});
+
+const makeRow = (
+  status: "active" | "done",
+  open: boolean,
+): Extract<MessagesTimelineRow, { kind: "worktree-setup" }> => ({
+  kind: "worktree-setup",
+  id: "worktree-setup-row",
+  open,
+  steps: [{ id: "create-worktree", label: "Creating worktree", status }],
 });
 
 describe("computeStableMessagesTimelineRows", () => {
   type MessageTimelineRow = Extract<MessagesTimelineRow, { kind: "message" }>;
   type WorkTimelineRow = Extract<MessagesTimelineRow, { kind: "work" }>;
-
-  const emptyStableRows = (): StableMessagesTimelineRowsState => ({
-    byId: new Map(),
-    result: [],
-  });
 
   it.each(["failure", "settledAt", "nextLaunchedAt"] as const)(
     "refreshes a subagent card when %s arrives",
@@ -299,6 +307,37 @@ describe("computeStableMessagesTimelineRows", () => {
       expect(computeStableMessagesTimelineRows([next], first).result[0]).toBe(next);
     },
   );
+
+  it("refreshes a Code Mode row when a nested MCP call changes status", () => {
+    const entry = {
+      id: "execute",
+      createdAt: "2026-12-11T10:00:00.000Z",
+      label: "Execute",
+      tone: "tool" as const,
+      mcpServer: "linear",
+      nestedToolCalls: [{ tool: "linear.list_issues", status: "running" }],
+    };
+    const row: WorkTimelineRow = {
+      kind: "work",
+      id: "execute",
+      createdAt: entry.createdAt,
+      groupedEntries: [entry],
+    };
+    const first = computeStableMessagesTimelineRows([row], emptyStableRows());
+    const next: WorkTimelineRow = {
+      ...row,
+      groupedEntries: [
+        { ...entry, nestedToolCalls: [{ tool: "linear.list_issues", status: "completed" }] },
+      ],
+    };
+    expect(computeStableMessagesTimelineRows([next], first).result[0]).toBe(next);
+    const unchanged: WorkTimelineRow = {
+      ...next,
+      groupedEntries: [{ ...next.groupedEntries[0]! }],
+    };
+    const settled = computeStableMessagesTimelineRows([next], first);
+    expect(computeStableMessagesTimelineRows([unchanged], settled).result[0]).toBe(next);
+  });
 
   const runningLiveActivity = {
     state: "running_tool" as const,
@@ -368,16 +407,6 @@ describe("computeStableMessagesTimelineRows", () => {
   });
 
   it("reuses worktree-setup rows until a step status or open state changes", () => {
-    const makeRow = (
-      status: "active" | "done",
-      open: boolean,
-    ): Extract<MessagesTimelineRow, { kind: "worktree-setup" }> => ({
-      kind: "worktree-setup",
-      id: "worktree-setup-row",
-      open,
-      steps: [{ id: "create-worktree", label: "Creating worktree", status }],
-    });
-
     const first = computeStableMessagesTimelineRows([makeRow("active", true)], emptyStableRows());
     const unchanged = computeStableMessagesTimelineRows([makeRow("active", true)], first);
     expect(unchanged).toBe(first);
@@ -676,6 +705,221 @@ describe("buildTurnDiffSummaryByAssistantMessageId", () => {
   });
 });
 
+describe("deriveTurnDiffSummaryIndex", () => {
+  const message = (id: string, role: "user" | "assistant", turnId: string | null) => ({
+    id: MessageId.makeUnsafe(id),
+    role,
+    turnId: turnId === null ? null : TurnId.makeUnsafe(turnId),
+  });
+  const settledMessages = () => [
+    message("u-1", "user", null),
+    message("a-1", "assistant", "turn-1"),
+    message("u-2", "user", null),
+    message("a-2", "assistant", "turn-2"),
+  ];
+  const inferred = (turnIds: string[]): Record<string, number | undefined> =>
+    Object.fromEntries(turnIds.map((turnId, index) => [turnId, index + 1]));
+  const deriveOn =
+    (threadId: string) =>
+    (input: {
+      turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
+      messages: ReturnType<typeof settledMessages>;
+      inferredCheckpointTurnCountByTurnId: Record<string, number | undefined>;
+    }) =>
+      deriveTurnDiffSummaryIndex({ threadId: ThreadId.makeUnsafe(threadId), ...input });
+
+  it("reuses the previous lookup while a streaming flush only rewrites message text", () => {
+    const derive = deriveOn("diff-index-reuse");
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 })];
+    const checkpointCounts = inferred(["turn-1"]);
+    const first = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+    // The store rebuilds the message array per flush; only the streaming message's
+    // text moved, which nothing in the lookup reads.
+    const second = derive({
+      turnDiffSummaries,
+      messages: settledMessages().map((entry) => (entry.id === "a-2" ? { ...entry } : entry)),
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+
+    expect(second).toBe(first);
+    expect(second.byAssistantMessageId.get(MessageId.makeUnsafe("a-1"))?.turnId).toBe(
+      TurnId.makeUnsafe("turn-1"),
+    );
+  });
+
+  it("reuses the empty lookup for threads without diffs", () => {
+    const derive = deriveOn("diff-index-empty");
+    const first = derive({
+      turnDiffSummaries: [],
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+    const second = derive({
+      turnDiffSummaries: [],
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect(second).toBe(first);
+    expect(second.byAssistantMessageId.size).toBe(0);
+  });
+
+  it("re-derives when a settled turn's diff lands so revert availability appears", () => {
+    const derive = deriveOn("diff-index-late-diff");
+    const checkpointCounts = inferred(["turn-1", "turn-2"]);
+    const before = derive({
+      turnDiffSummaries: [makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 })],
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+
+    const after = derive({
+      turnDiffSummaries: [
+        makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 }),
+        makeSummary({ turnId: "turn-2", checkpointTurnCount: 2 }),
+      ],
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+
+    expect(after).not.toBe(before);
+    expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-2"))?.turnId).toBe(
+      TurnId.makeUnsafe("turn-2"),
+    );
+  });
+
+  it("re-derives when an inferred checkpoint count shifts the undo target", () => {
+    const derive = deriveOn("diff-index-count-shift");
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-1", checkpointTurnCount: undefined })];
+    const before = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 1 },
+    });
+
+    const after = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 3 },
+    });
+
+    expect(after).not.toBe(before);
+    expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-1"))?.checkpointTurnCount).toBe(
+      3,
+    );
+  });
+
+  it("re-derives when the live turn's terminal assistant message moves", () => {
+    const derive = deriveOn("diff-index-terminal-moves");
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-2", checkpointTurnCount: 2 })];
+    const before = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-2"]),
+    });
+
+    const after = derive({
+      turnDiffSummaries,
+      messages: [...settledMessages(), message("a-2-followup", "assistant", "turn-2")],
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-2"]),
+    });
+
+    expect(after).not.toBe(before);
+    expect(after.byAssistantMessageId.has(MessageId.makeUnsafe("a-2"))).toBe(false);
+    expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-2-followup"))?.turnId).toBe(
+      TurnId.makeUnsafe("turn-2"),
+    );
+  });
+
+  it("keeps an earlier turn's undo target anchored when a new turn starts", () => {
+    const derive = deriveOn("diff-index-new-turn");
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 })];
+    const before = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-1"]),
+    });
+
+    // The diff for turn-1 anchors on the last assistant row of its user segment, so a
+    // later user message must not move it.
+    const after = derive({
+      turnDiffSummaries,
+      messages: [...settledMessages(), message("u-3", "user", null)],
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-1"]),
+    });
+
+    // A new user turn with no assistant row yet moves nothing the lookup reads, so the
+    // map survives the flush and the settled turn keeps its undo anchor.
+    expect(after).toBe(before);
+    expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-1"))?.turnId).toBe(
+      TurnId.makeUnsafe("turn-1"),
+    );
+  });
+
+  it("never hands one thread's cached lookup to another", () => {
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 })];
+    const input = {
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-1"]),
+    };
+    const firstThread = deriveTurnDiffSummaryIndex({
+      threadId: ThreadId.makeUnsafe("diff-index-cross-a"),
+      ...input,
+    });
+    const otherThread = deriveTurnDiffSummaryIndex({
+      threadId: ThreadId.makeUnsafe("diff-index-cross-b"),
+      ...input,
+    });
+    const firstThreadAgain = deriveTurnDiffSummaryIndex({
+      threadId: ThreadId.makeUnsafe("diff-index-cross-a"),
+      ...input,
+    });
+
+    expect(otherThread).not.toBe(firstThread);
+    expect(otherThread.byAssistantMessageId).not.toBe(firstThread.byAssistantMessageId);
+    // Each thread keeps its own entry, so returning to one reuses what it built.
+    expect(firstThreadAgain).toBe(firstThread);
+  });
+
+  it("matches the plain builder it replaces", () => {
+    const derive = deriveOn("diff-index-equivalence");
+    const turnDiffSummaries = [
+      makeSummary({ turnId: "turn-1", checkpointTurnCount: undefined }),
+      makeSummary({ turnId: "turn-2", checkpointTurnCount: 2, status: "missing" }),
+    ];
+    const messages = [
+      ...settledMessages(),
+      message("a-3", "assistant", "turn-3"),
+      message("u-4", "user", null),
+      message("a-4", "assistant", "turn-4"),
+    ];
+    const checkpointCounts: Record<string, number | undefined> = { "turn-1": 1, "turn-2": 2 };
+
+    const index = derive({
+      turnDiffSummaries,
+      messages,
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+    const plain = buildTurnDiffSummaryByAssistantMessageId({
+      turnDiffSummaries: turnDiffSummaries.map((summary) => ({
+        ...summary,
+        checkpointTurnCount: summary.checkpointTurnCount ?? checkpointCounts[summary.turnId],
+      })),
+      messages,
+    });
+
+    expect([...index.byAssistantMessageId.keys()]).toEqual([...plain.keys()]);
+    for (const [messageId, summary] of plain) {
+      expect(index.byAssistantMessageId.get(messageId)).toEqual(summary);
+    }
+  });
+});
+
 describe("resolveAssistantMessageCopyState", () => {
   it.each([
     [
@@ -773,6 +1017,208 @@ describe("resolveAssistantMessageDisplayText", () => {
   });
 });
 
+const userEntry = (id: string, createdAt: string, turnId?: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "message",
+  createdAt,
+  message: {
+    id: MessageId.makeUnsafe(id),
+    role: "user",
+    text: "ask",
+    createdAt,
+    streaming: false,
+    ...(turnId ? { turnId: TurnId.makeUnsafe(turnId) } : {}),
+  },
+});
+
+const assistantEntry = (
+  id: string,
+  createdAt: string,
+  opts: { turnId?: string; text?: string; streaming?: boolean; completedAt?: string },
+): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "message",
+  createdAt,
+  message: {
+    id: MessageId.makeUnsafe(id),
+    role: "assistant",
+    text: opts.text ?? "reply",
+    createdAt,
+    streaming: opts.streaming ?? false,
+    ...(opts.turnId ? { turnId: TurnId.makeUnsafe(opts.turnId) } : {}),
+    ...(opts.completedAt ? { completedAt: opts.completedAt } : {}),
+  },
+});
+
+const workEntry = (
+  id: string,
+  createdAt: string,
+  label: string,
+  tone: "thinking" | "tool" | "info" | "error" = "tool",
+): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: { id, createdAt, label, tone },
+});
+
+const proposedPlanEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "proposed-plan",
+  createdAt,
+  proposedPlan: {
+    id: OrchestrationProposedPlanId.makeUnsafe(id),
+    turnId: TurnId.makeUnsafe(turnId),
+    planMarkdown: "# Plan",
+    implementedAt: null,
+    implementationThreadId: null,
+    createdAt,
+    updatedAt: createdAt,
+  },
+});
+
+const collapsedSignature = (row: Extract<MessagesTimelineRow, { kind: "message" }>): string[] =>
+  (row.collapsedTurnItems ?? []).map((item) => `${item.kind}:${String(item.id)}`);
+
+const backgroundCompletionEntry = (
+  id: string,
+  createdAt: string,
+  description: string,
+): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: {
+    id,
+    createdAt,
+    label: `Subagent finished: ${description}`,
+    tone: "info",
+    backgroundTaskCompletion: { taskId: id, taskType: "local_agent", description },
+  },
+});
+
+const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
+
+const stoppedWork = (id: string, createdAt: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: { id, createdAt, label: "Agent", tone: "tool", turnId: TurnId.makeUnsafe("t1") },
+});
+
+const turnActivity = (
+  id: string,
+  turnId: string,
+  kind: string,
+  payload: OrchestrationThreadActivity["payload"],
+  createdAt: string,
+  tone: "info" | "error" = "info",
+) => ({
+  id: EventId.makeUnsafe(id),
+  tone,
+  kind,
+  summary: kind,
+  payload,
+  turnId: TurnId.makeUnsafe(turnId),
+  createdAt,
+});
+
+const visualActivity = (
+  id: string,
+  createdAt: string,
+  payload: unknown,
+): OrchestrationThreadActivity => ({
+  id: EventId.makeUnsafe(id),
+  tone: "info",
+  kind: "visual.shown",
+  summary: "Visual: Build time by package",
+  payload: payload as OrchestrationThreadActivity["payload"],
+  turnId: TurnId.makeUnsafe("t1"),
+  createdAt,
+});
+
+const workerMonitorEntry = (id: string, createdAt: string, label: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: {
+    id,
+    createdAt,
+    label,
+    tone: "info",
+    synaraWorkerNotice: {
+      kind: "settled",
+      marker: "✓",
+      phrase: "finished",
+      threads: [
+        {
+          threadId: "thread-1",
+          title: "Worker",
+          outcome: "completed",
+          result: null,
+          pr: null,
+          projectId: null,
+        },
+      ],
+    },
+  },
+});
+
+const entry = (id: string, entryIds?: string[]) => ({
+  id,
+  createdAt: "2026-01-01T00:00:00Z",
+  label: "Subagents",
+  tone: "info" as const,
+  subagentRun: { members: [], ...(entryIds ? { entryIds } : {}) },
+});
+
+const launch = (id: string, child: string, time: string): TimelineEntry => ({
+  kind: "work",
+  id,
+  createdAt: time,
+  entry: {
+    id,
+    createdAt: time,
+    turnId: TurnId.makeUnsafe("t1"),
+    label: "Subagents",
+    tone: "info",
+    subagents: [{ threadId: child, rawStatus: "running" }],
+    subagentRun: {
+      members: [
+        {
+          key: child,
+          launchedAt: time,
+          latestStep: null,
+          outcome: null,
+          failure: null,
+          settledAt: null,
+        },
+      ],
+    },
+  },
+});
+
+const visualEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: {
+    id,
+    createdAt,
+    label: `Visual: ${id}`,
+    tone: "info",
+    activityKind: "visual.shown",
+    turnId: TurnId.makeUnsafe(turnId),
+    inlineVisual: {
+      visualId: `vis_${id.padEnd(32, "0").slice(0, 32)}`,
+      title: id,
+      height: 200,
+      byteLength: 100,
+      sha256: "b".repeat(64),
+    },
+  },
+});
+
 describe("deriveMessagesTimelineRows", () => {
   type MessageTimelineRow = Extract<MessagesTimelineRow, { kind: "message" }>;
 
@@ -785,74 +1231,11 @@ describe("deriveMessagesTimelineRows", () => {
     revertTurnCountByUserMessageId: new Map(),
   };
 
-  const userEntry = (id: string, createdAt: string, turnId?: string): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "message",
-    createdAt,
-    message: {
-      id: MessageId.makeUnsafe(id),
-      role: "user",
-      text: "ask",
-      createdAt,
-      streaming: false,
-      ...(turnId ? { turnId: TurnId.makeUnsafe(turnId) } : {}),
-    },
-  });
-
-  const assistantEntry = (
-    id: string,
-    createdAt: string,
-    opts: { turnId?: string; text?: string; streaming?: boolean; completedAt?: string },
-  ): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "message",
-    createdAt,
-    message: {
-      id: MessageId.makeUnsafe(id),
-      role: "assistant",
-      text: opts.text ?? "reply",
-      createdAt,
-      streaming: opts.streaming ?? false,
-      ...(opts.turnId ? { turnId: TurnId.makeUnsafe(opts.turnId) } : {}),
-      ...(opts.completedAt ? { completedAt: opts.completedAt } : {}),
-    },
-  });
-
-  const workEntry = (
-    id: string,
-    createdAt: string,
-    label: string,
-    tone: "thinking" | "tool" | "info" | "error" = "tool",
-  ): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "work",
-    createdAt,
-    entry: { id, createdAt, label, tone },
-  });
-
-  const proposedPlanEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "proposed-plan",
-    createdAt,
-    proposedPlan: {
-      id: OrchestrationProposedPlanId.makeUnsafe(id),
-      turnId: TurnId.makeUnsafe(turnId),
-      planMarkdown: "# Plan",
-      implementedAt: null,
-      implementationThreadId: null,
-      createdAt,
-      updatedAt: createdAt,
-    },
-  });
-
   const messageRow = (rows: MessagesTimelineRow[], id: string): MessageTimelineRow | undefined =>
     rows.find(
       (row): row is MessageTimelineRow =>
         row.kind === "message" && row.message.id === MessageId.makeUnsafe(id),
     );
-
-  const collapsedSignature = (row: MessageTimelineRow): string[] =>
-    (row.collapsedTurnItems ?? []).map((item) => `${item.kind}:${String(item.id)}`);
 
   it("treats an untagged reply after the last request as part of the live turn", () => {
     const entries = [
@@ -920,31 +1303,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("folds adjacent child groups into the settled turn without crossing narration", () => {
-    const launch = (id: string, child: string, time: string): TimelineEntry => ({
-      kind: "work",
-      id,
-      createdAt: time,
-      entry: {
-        id,
-        createdAt: time,
-        turnId: TurnId.makeUnsafe("t1"),
-        label: "Subagents",
-        tone: "info",
-        subagents: [{ threadId: child, rawStatus: "running" }],
-        subagentRun: {
-          members: [
-            {
-              key: child,
-              launchedAt: time,
-              latestStep: null,
-              outcome: null,
-              failure: null,
-              settledAt: null,
-            },
-          ],
-        },
-      },
-    });
     const rows = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -973,13 +1331,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("pins only subagent rows that still have a child at work", () => {
-    const entry = (id: string, entryIds?: string[]) => ({
-      id,
-      createdAt: "2026-01-01T00:00:00Z",
-      label: "Subagents",
-      tone: "info" as const,
-      subagentRun: { members: [], ...(entryIds ? { entryIds } : {}) },
-    });
     expect(isPinnedSubagentRunEntry(entry("a"), new Set(["a"]))).toBe(true);
     expect(isPinnedSubagentRunEntry(entry("a", ["a", "b"]), new Set(["b"]))).toBe(true);
     expect(isPinnedSubagentRunEntry(entry("a"), new Set(["b"]))).toBe(false);
@@ -1018,23 +1369,6 @@ describe("deriveMessagesTimelineRows", () => {
     expect(
       messageRow(rows, "done")?.collapsedTurnItems?.some((item) => item.id === "question"),
     ).not.toBe(true);
-  });
-
-  const backgroundCompletionEntry = (
-    id: string,
-    createdAt: string,
-    description: string,
-  ): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "work",
-    createdAt,
-    entry: {
-      id,
-      createdAt,
-      label: `Subagent finished: ${description}`,
-      tone: "info",
-      backgroundTaskCompletion: { taskId: id, taskType: "local_agent", description },
-    },
   });
 
   // Launch turn, then two responses woken by background subagents finishing.
@@ -1305,7 +1639,6 @@ describe("deriveMessagesTimelineRows", () => {
   };
 
   it("times consecutive native task wakes from the first without accepting a stale turn end", () => {
-    const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
     const turnId = TurnId.makeUnsafe("same-turn");
     const activity = (
       id: string,
@@ -1700,12 +2033,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("marks a turn stopped before it wrote anything on its last work row", () => {
-    const stoppedWork = (id: string, createdAt: string): TimelineEntry => ({
-      id: `entry-${id}`,
-      kind: "work",
-      createdAt,
-      entry: { id, createdAt, label: "Agent", tone: "tool", turnId: TurnId.makeUnsafe("t1") },
-    });
     const rows = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -1949,22 +2276,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   describe("turn headers", () => {
-    const turnActivity = (
-      id: string,
-      turnId: string,
-      kind: string,
-      payload: OrchestrationThreadActivity["payload"],
-      createdAt: string,
-      tone: "info" | "error" = "info",
-    ) => ({
-      id: EventId.makeUnsafe(id),
-      tone,
-      kind,
-      summary: kind,
-      payload,
-      turnId: TurnId.makeUnsafe(turnId),
-      createdAt,
-    });
     it.each([
       { state: "interrupted", stopRequested: true, outcome: "stopped" },
       { state: "interrupted", stopRequested: false, outcome: "interrupted" },
@@ -2615,19 +2926,6 @@ describe("deriveMessagesTimelineRows", () => {
       byteLength: 2048,
       sha256: "a".repeat(64),
     };
-    const visualActivity = (
-      id: string,
-      createdAt: string,
-      payload: unknown,
-    ): OrchestrationThreadActivity => ({
-      id: EventId.makeUnsafe(id),
-      tone: "info",
-      kind: "visual.shown",
-      summary: "Visual: Build time by package",
-      payload: payload as OrchestrationThreadActivity["payload"],
-      turnId: TurnId.makeUnsafe("t1"),
-      createdAt,
-    });
     // From the persisted activities, as the transcript receives them: the
     // provider's own record of the tool call while its arguments still stream
     // in, the server's record once the visual is stored, and a record whose
@@ -2699,26 +2997,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("opens each settled response with its header above the visuals it kept", () => {
-    const visualEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => ({
-      id: `entry-${id}`,
-      kind: "work",
-      createdAt,
-      entry: {
-        id,
-        createdAt,
-        label: `Visual: ${id}`,
-        tone: "info",
-        activityKind: "visual.shown",
-        turnId: TurnId.makeUnsafe(turnId),
-        inlineVisual: {
-          visualId: `vis_${id.padEnd(32, "0").slice(0, 32)}`,
-          title: id,
-          height: 200,
-          byteLength: 100,
-          sha256: "b".repeat(64),
-        },
-      },
-    });
     const settled = [
       userEntry("u1", "2026-01-01T00:00:00Z", "t1"),
       workEntry("w1", "2026-01-01T00:00:01Z", "tool 1"),
@@ -2907,32 +3185,6 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(rows.map((row) => row.kind)).toEqual(["message", "user-input", "message"]);
     expect(collapsedSignature(messageRow(rows, "a1")!)).toEqual(["work:w1", "work:w2"]);
-  });
-  const workerMonitorEntry = (id: string, createdAt: string, label: string): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "work",
-    createdAt,
-    entry: {
-      id,
-      createdAt,
-      label,
-      tone: "info",
-      synaraWorkerNotice: {
-        kind: "settled",
-        marker: "✓",
-        phrase: "finished",
-        threads: [
-          {
-            threadId: "thread-1",
-            title: "Worker",
-            outcome: "completed",
-            result: null,
-            pr: null,
-            projectId: null,
-          },
-        ],
-      },
-    },
   });
 
   it.each(["before", "after"] as const)(
@@ -3297,28 +3549,40 @@ const workingRow: MessagesTimelineRow = {
   createdAt: null,
 };
 
+const groupRow = (id: string, entries: WorkLogEntry[]): MessagesTimelineRow => ({
+  kind: "work",
+  id,
+  createdAt: "2026-01-01T00:00:00Z",
+  groupedEntries: entries,
+});
+
+const target = (rows: MessagesTimelineRow[]) => {
+  const found = findLiveToolCallTarget(rows);
+  return found
+    ? {
+        groupId: found.groupId,
+        chunkId: found.chunkId,
+        entryOnly: found.entryOnly === true,
+        entry: found.display?.entry.id ?? null,
+        tone: found.display?.tone ?? null,
+      }
+    : null;
+};
+
+const workTimelineEntry = (id: string, createdAt: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: { id, createdAt, label: `tool ${id}`, tone: "tool", toolStatus: "running" },
+});
+
+const workingRowOf = (rows: MessagesTimelineRow[]) => rows.find((row) => row.kind === "working");
+
 describe("findLiveToolCallTarget", () => {
   const tool = (id: string, overrides: Partial<WorkLogEntry> = {}) => toolItem(id, overrides).entry;
   const running = { toolStatus: "running" } as const;
-  const groupRow = (id: string, entries: WorkLogEntry[]): MessagesTimelineRow => ({
-    kind: "work",
-    id,
-    createdAt: "2026-01-01T00:00:00Z",
-    groupedEntries: entries,
-  });
-  const target = (rows: MessagesTimelineRow[]) => {
-    const found = findLiveToolCallTarget(rows);
-    return found
-      ? {
-          groupId: found.groupId,
-          chunkId: found.chunkId,
-          entry: found.display?.entry.id ?? null,
-          tone: found.display?.tone ?? null,
-        }
-      : null;
-  };
 
-  it("claims the live run and wears its running call", () => {
+  it("wears only the running call and leaves the rest of its run in history", () => {
     expect(
       target([
         messageRowOf("u1", "user"),
@@ -3330,25 +3594,20 @@ describe("findLiveToolCallTarget", () => {
         ]),
         workingRow,
       ]),
-    ).toEqual({ groupId: "g1", chunkId: "w2", entry: "w3", tone: "running" });
+    ).toEqual({ groupId: "g1", chunkId: "w3", entryOnly: true, entry: "w3", tone: "running" });
   });
 
   it("prefers a running earlier call over a finished later one", () => {
     expect(
       target([groupRow("g1", [tool("w1", running), tool("w2", running), tool("w3")]), workingRow]),
-    ).toEqual({ groupId: "g1", chunkId: "w1", entry: "w2", tone: "running" });
+    ).toEqual({ groupId: "g1", chunkId: "w2", entryOnly: true, entry: "w2", tone: "running" });
   });
 
-  it("keeps the claim but reads Thinking once every call finished", () => {
-    expect(target([groupRow("g1", [tool("w1"), tool("w2")]), workingRow])).toEqual({
-      groupId: "g1",
-      chunkId: "w1",
-      entry: null,
-      tone: null,
-    });
-    expect(target([groupRow("g1", [tool("w1", { toolStatus: "completed" })]), workingRow])).toEqual(
-      { groupId: "g1", chunkId: "w1", entry: null, tone: null },
-    );
+  it("leaves the whole run in history once every call finished", () => {
+    expect(target([groupRow("g1", [tool("w1"), tool("w2")]), workingRow])).toBeNull();
+    expect(
+      target([groupRow("g1", [tool("w1", { toolStatus: "completed" })]), workingRow]),
+    ).toBeNull();
   });
 
   it("wears the newest call when it failed, until another call runs", () => {
@@ -3359,29 +3618,28 @@ describe("findLiveToolCallTarget", () => {
     });
     expect(target([groupRow("g1", [tool("w1"), failed]), workingRow])).toEqual({
       groupId: "g1",
-      chunkId: "w1",
+      chunkId: "w2",
+      entryOnly: true,
       entry: "w2",
       tone: "failed",
     });
     expect(
       target([groupRow("g1", [tool("w1"), failed, tool("w3", running)]), workingRow]),
-    ).toMatchObject({ entry: "w3", tone: "running" });
+    ).toMatchObject({ chunkId: "w3", entry: "w3", tone: "running" });
     // A failure older than the newest finished call no longer speaks.
-    expect(target([groupRow("g1", [failed, tool("w3")]), workingRow])).toMatchObject({
-      entry: null,
-    });
+    expect(target([groupRow("g1", [failed, tool("w3")]), workingRow])).toBeNull();
   });
 
   it("shows a Codex status only while it is the newest entry", () => {
     const status = tool("status", { itemType: "command_execution", label: "Command execution" });
     expect(target([groupRow("g1", [tool("w1"), status]), workingRow])).toMatchObject({
+      chunkId: "status",
       entry: "status",
       tone: "status",
     });
-    expect(target([groupRow("g1", [status, tool("w2")]), workingRow])).toMatchObject({
-      entry: null,
-    });
+    expect(target([groupRow("g1", [status, tool("w2")]), workingRow])).toBeNull();
     expect(target([groupRow("g1", [status, tool("w2", running)]), workingRow])).toMatchObject({
+      chunkId: "w2",
       entry: "w2",
       tone: "running",
     });
@@ -3394,7 +3652,7 @@ describe("findLiveToolCallTarget", () => {
         groupRow("g1", [tool("think", { tone: "thinking" }), tool("w1", running)]),
         workingRow,
       ]),
-    ).toEqual({ groupId: "g1", chunkId: "w1", entry: "w1", tone: "running" });
+    ).toEqual({ groupId: "g1", chunkId: "w1", entryOnly: true, entry: "w1", tone: "running" });
   });
 
   it("claims an assistant message's inline run, never its leading one", () => {
@@ -3409,7 +3667,8 @@ describe("findLiveToolCallTarget", () => {
 
     expect(target([withInline, workingRow])).toEqual({
       groupId: "g1",
-      chunkId: "w1",
+      chunkId: "w2",
+      entryOnly: true,
       entry: "w2",
       tone: "running",
     });
@@ -3446,12 +3705,6 @@ describe("findLiveToolCallTarget", () => {
   });
 
   it("is attached to the derived working row only while the indicator shows", () => {
-    const workTimelineEntry = (id: string, createdAt: string): TimelineEntry => ({
-      id: `entry-${id}`,
-      kind: "work",
-      createdAt,
-      entry: { id, createdAt, label: `tool ${id}`, tone: "tool", toolStatus: "running" },
-    });
     const input = {
       timelineEntries: [
         {
@@ -3480,11 +3733,13 @@ describe("findLiveToolCallTarget", () => {
     };
     const live = deriveMessagesTimelineRows({ ...input, isWorking: true });
     const idle = deriveMessagesTimelineRows({ ...input, isWorking: false });
-    const workingRowOf = (rows: MessagesTimelineRow[]) =>
-      rows.find((row) => row.kind === "working");
 
     expect(workingRowOf(live)).toMatchObject({
-      liveToolCall: { chunkId: "w1", display: { tone: "running", entry: { id: "w2" } } },
+      liveToolCall: {
+        chunkId: "w2",
+        entryOnly: true,
+        display: { tone: "running", entry: { id: "w2" } },
+      },
     });
     expect(workingRowOf(idle)).toBeUndefined();
     expect(findLiveToolCallTarget(idle)).toBeNull();
@@ -3513,9 +3768,14 @@ describe("live tail claim", () => {
   const claim = { groupId: "g1", chunkId: "w1", display: null };
   const claimingWorkingRow: MessagesTimelineRow = { ...workingRow, liveToolCall: claim };
 
-  it("leaves a group everything before the claimed run", () => {
+  it("removes the claimed entry, or the whole run when asked", () => {
     const entries = [tool("w1"), tool("think", { tone: "thinking" }), tool("w2"), tool("w3")];
     expect(withoutLiveToolCallRun(entries, "w2").map((entry) => entry.id)).toEqual(["w1", "think"]);
+    expect(withoutLiveToolCallRun(entries, "w2", true).map((entry) => entry.id)).toEqual([
+      "w1",
+      "think",
+      "w3",
+    ]);
     expect(withoutLiveToolCallRun(entries, null)).toBe(entries);
     expect(withoutLiveToolCallRun(entries, "missing")).toBe(entries);
   });
@@ -3528,6 +3788,9 @@ describe("live tail claim", () => {
       groupedEntries: [tool("w1"), tool("w2")],
     };
     expect(isWorkRowYieldedToLiveToolCall(row, { groupId: "g1", chunkId: "w1" })).toBe(true);
+    expect(
+      isWorkRowYieldedToLiveToolCall(row, { groupId: "g1", chunkId: "w1", entryOnly: true }),
+    ).toBe(false);
     expect(isWorkRowYieldedToLiveToolCall(row, { groupId: "g1", chunkId: "w2" })).toBe(false);
     expect(isWorkRowYieldedToLiveToolCall(row, { groupId: "g2", chunkId: "w1" })).toBe(false);
     expect(isWorkRowYieldedToLiveToolCall(row, null)).toBe(false);
@@ -3568,5 +3831,170 @@ describe("live tail claim", () => {
     });
     expect(computeStableMessagesTimelineRows([sameContent], stable).result[0]).toBe(prev);
     expect(computeStableMessagesTimelineRows([finished], stable).result[0]).toBe(finished);
+  });
+
+  it("reuses derived rows and empty inline-visual maps across thread switches", () => {
+    const makeTestMessage = (
+      id: string,
+      role: "user" | "assistant",
+      createdAt: string,
+      text: string,
+    ): ChatMessage => ({
+      id: MessageId.makeUnsafe(id),
+      role,
+      text,
+      createdAt,
+      streaming: false,
+    });
+    const messages = [
+      makeTestMessage("u1", "user", "2026-01-01T00:00:00.000Z", "Hello"),
+      makeTestMessage("a1", "assistant", "2026-01-01T00:00:01.000Z", "World"),
+    ];
+    const proposedPlans: [] = [];
+    const makeWork = (id: string): WorkLogEntry[] => [
+      {
+        id,
+        label: "Read file",
+        tone: "tool",
+        createdAt: "2026-01-01T00:00:00.500Z",
+      },
+    ];
+    const workA = makeWork("file-a");
+    const prepare = (entries: WorkLogEntry[]) =>
+      deriveAgentActivityTimelineState(entries, "codex").timelineWorkEntries;
+    const timelineA = deriveTimelineEntries(messages, proposedPlans, prepare(workA));
+    const timelineB = deriveTimelineEntries(
+      [makeTestMessage("u2", "user", "2026-01-01T00:01:00.000Z", "Other")],
+      [],
+      prepare(makeWork("file-b")),
+    );
+    expect(deriveTimelineEntries(messages, proposedPlans, prepare(workA))).toBe(timelineA);
+    expect(collectInlineVisuals(timelineA)).toBe(collectInlineVisuals(timelineB));
+    expect(collectInlineVisualEmbedOwners(timelineA)).toBe(
+      collectInlineVisualEmbedOwners(timelineB),
+    );
+
+    const rowsA1 = deriveMessagesTimelineRows({
+      timelineEntries: timelineA,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    deriveMessagesTimelineRows({
+      timelineEntries: timelineB,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    const rowsA2 = deriveMessagesTimelineRows({
+      timelineEntries: timelineA,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    expect(rowsA2).toBe(rowsA1);
+  });
+
+  it("keeps a derivation for every thread whose detail is still held", () => {
+    // The caches follow the input arrays, so nothing is dropped by a fixed
+    // capacity and nothing outlives the thread detail that owns those arrays.
+    const threads = Array.from({ length: 12 }, (_, index) => {
+      const messages: ChatMessage[] = [
+        {
+          id: MessageId.makeUnsafe(`held-${index}`),
+          role: "user",
+          text: `Thread ${index}`,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          streaming: false,
+        },
+      ];
+      const activities: OrchestrationThreadActivity[] = [];
+      const proposedPlans: [] = [];
+      const work = deriveWorkLogEntries(activities, undefined);
+      const timeline = deriveTimelineEntries(messages, proposedPlans, work);
+      const rowsInput = {
+        timelineEntries: timeline,
+        isWorking: false,
+        worktreeSetup: null,
+        worktreeSetupOpen: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaryByAssistantMessageId: new Map<MessageId, TurnDiffSummary>(),
+        revertTurnCountByUserMessageId: new Map<MessageId, number>(),
+      };
+      const rows = deriveMessagesTimelineRows(rowsInput);
+      return { messages, activities, proposedPlans, work, timeline, rowsInput, rows };
+    });
+
+    for (const thread of threads) {
+      expect(deriveWorkLogEntries(thread.activities, undefined)).toBe(thread.work);
+      expect(deriveTimelineEntries(thread.messages, thread.proposedPlans, thread.work)).toBe(
+        thread.timeline,
+      );
+      expect(deriveMessagesTimelineRows({ ...thread.rowsInput })).toBe(thread.rows);
+    }
+  });
+});
+
+const pathCollectionEntry = (over: Partial<WorkLogEntry>): WorkLogEntry => ({
+  id: "w1",
+  createdAt: "2026-01-01T00:00:00Z",
+  label: "Ran tool",
+  tone: "tool",
+  ...over,
+});
+
+describe("collectAbsoluteFilePathsFromWorkEntries", () => {
+  it("collects single-line absolute paths from details, commands, and changed files", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        pathCollectionEntry({
+          detail: "/Users/tester/src/alpha.ts",
+          command: "/Users/tester/bin/run.sh",
+          changedFiles: ["/Users/tester/src/beta.ts", "src/relative.ts"],
+        }),
+      ]),
+    ).toEqual([
+      "/Users/tester/src/beta.ts",
+      "/Users/tester/src/alpha.ts",
+      "/Users/tester/bin/run.sh",
+    ]);
+  });
+
+  it("does not treat multi-line tool output as a path but keeps embedded path lines", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        pathCollectionEntry({
+          detail:
+            "// render because it closes over the message's mention references).\nconst X = [remarkGfm];\n/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx",
+        }),
+      ]),
+    ).toEqual(["/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx"]);
+  });
+
+  it("collects each bare path line from path-listing tool output", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        pathCollectionEntry({
+          command: "/Users/r/src/a.ts\n/Users/r/src/b.ts\n2 matches",
+        }),
+      ]),
+    ).toEqual(["/Users/r/src/a.ts", "/Users/r/src/b.ts"]);
+  });
+
+  it("ignores output lines that mix a path into surrounding text", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        pathCollectionEntry({ detail: "wrote /Users/r/src/a.ts\n// see /Users/r/src/b.ts" }),
+      ]),
+    ).toEqual([]);
   });
 });

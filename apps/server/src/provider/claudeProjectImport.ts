@@ -5,7 +5,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { loadClaudeAgentSdk } from "./claudeAgentSdk.ts";
-import type { NativeProjectImportCatalog } from "./projectImportTypes.ts";
+import type {
+  NativeImportProject,
+  NativeImportSession,
+  NativeProjectImportCatalog,
+} from "./projectImportTypes.ts";
 
 const SESSION_FILE_NAME = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$/i;
 const MAX_METADATA_BYTES = 32 * 1024 * 1024;
@@ -15,7 +19,11 @@ const METADATA_CONCURRENCY = 4;
 interface ClaudeProjectImportInput {
   readonly configDir?: string;
   /** The injected reader must enumerate the same configDir; used by isolated fixtures. */
-  readonly listSessions?: () => Promise<ReadonlyArray<SDKSessionInfo>>;
+  readonly listSessions?: (options: {
+    readonly limit?: number;
+  }) => Promise<ReadonlyArray<SDKSessionInfo>>;
+  /** Read only the newest sessions; a larger store sets `truncated`. */
+  readonly limit?: number;
 }
 
 interface TranscriptMetadata {
@@ -160,6 +168,51 @@ export async function readClaudeImportMessageDates(input: {
   return dates;
 }
 
+async function nativeClaudeSession(
+  info: SDKSessionInfo,
+  file: string,
+): Promise<NativeImportSession | undefined> {
+  const metadataCwd = absoluteCwd(info.cwd);
+  const metadataCreatedAt = isoDate(info.createdAt);
+  const fallback = !metadataCwd || !metadataCreatedAt ? await readTranscriptMetadata(file) : {};
+  const cwd = metadataCwd ?? fallback.cwd;
+  if (!cwd) return undefined;
+  const updatedAt = isoDate(info.lastModified) ?? fallback.createdAt ?? metadataCreatedAt;
+  if (!updatedAt) return undefined;
+  const createdAt = metadataCreatedAt ?? fallback.createdAt ?? updatedAt;
+  return {
+    id: info.sessionId,
+    title: info.customTitle?.trim() || info.summary?.trim() || path.basename(cwd),
+    cwd,
+    projectId: cwd,
+    createdAt,
+    updatedAt,
+    archived: false,
+  };
+}
+
+function claudeCatalog(
+  sourceHome: string,
+  sessions: NativeImportSession[],
+  truncated: boolean,
+): NativeProjectImportCatalog {
+  const projects = new Map<string, NativeImportProject>();
+  for (const session of sessions) {
+    projects.set(session.cwd, {
+      id: session.cwd,
+      title: path.basename(session.cwd) || session.cwd,
+      roots: [session.cwd],
+    });
+  }
+  sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+  return {
+    sourceHome,
+    projects: [...projects.values()].toSorted((a, b) => a.id.localeCompare(b.id)),
+    sessions,
+    ...(truncated ? { truncated } : {}),
+  };
+}
+
 export async function discoverClaudeProjects(
   input: ClaudeProjectImportInput = {},
 ): Promise<NativeProjectImportCatalog> {
@@ -171,10 +224,15 @@ export async function discoverClaudeProjects(
   const files = await sessionFiles(sourceHome);
   if (files.size === 0) return { sourceHome, projects: [], sessions: [] };
   const listSessions =
-    input.listSessions ?? (async () => (await loadClaudeAgentSdk()).listSessions());
-  const metadata = await listSessions();
-  const sessions: NativeProjectImportCatalog["sessions"][number][] = [];
-  const projects = new Map<string, NativeProjectImportCatalog["projects"][number]>();
+    input.listSessions ??
+    (async (options: { readonly limit?: number }) =>
+      (await loadClaudeAgentSdk()).listSessions(options));
+  // The SDK returns the newest sessions first; ask for one more than the budget
+  // to learn whether older sessions were left out.
+  const listed = await listSessions(input.limit !== undefined ? { limit: input.limit + 1 } : {});
+  const truncated = input.limit !== undefined && listed.length > input.limit;
+  const metadata = truncated ? listed.slice(0, input.limit) : listed;
+  const sessions: NativeImportSession[] = [];
   let nextIndex = 0;
   await Promise.all(
     Array.from({ length: Math.min(METADATA_CONCURRENCY, metadata.length) }, async () => {
@@ -183,32 +241,34 @@ export async function discoverClaudeProjects(
         if (!info) continue;
         const file = files.get(info.sessionId);
         if (!file) continue;
-        const metadataCwd = absoluteCwd(info.cwd);
-        const metadataCreatedAt = isoDate(info.createdAt);
-        const fallback =
-          !metadataCwd || !metadataCreatedAt ? await readTranscriptMetadata(file) : {};
-        const cwd = metadataCwd ?? fallback.cwd;
-        if (!cwd) continue;
-        const updatedAt = isoDate(info.lastModified) ?? fallback.createdAt ?? metadataCreatedAt;
-        if (!updatedAt) continue;
-        const createdAt = metadataCreatedAt ?? fallback.createdAt ?? updatedAt;
-        projects.set(cwd, { id: cwd, title: path.basename(cwd) || cwd, roots: [cwd] });
-        sessions.push({
-          id: info.sessionId,
-          title: info.customTitle?.trim() || info.summary.trim() || path.basename(cwd),
-          cwd,
-          projectId: cwd,
-          createdAt,
-          updatedAt,
-          archived: false,
-        });
+        const session = await nativeClaudeSession(info, file);
+        if (session) sessions.push(session);
       }
     }),
   );
-  sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
-  return {
-    sourceHome,
-    projects: [...projects.values()].toSorted((a, b) => a.id.localeCompare(b.id)),
-    sessions,
+  return claudeCatalog(sourceHome, sessions, truncated);
+}
+
+/**
+ * Finds one session in one account's store without scanning the others. The
+ * metadata reader must read the same store (a child process for another account).
+ */
+export async function lookupClaudeSession(input: {
+  readonly sessionId: string;
+  readonly configDir?: string;
+  readonly getSessionInfo: (sessionId: string) => Promise<SDKSessionInfo | null | undefined>;
+}): Promise<NativeProjectImportCatalog> {
+  const sourceHome = claudeConfigDir(input.configDir);
+  const file = await findClaudeSessionTranscriptPath({
+    sessionId: input.sessionId,
+    configDir: sourceHome,
+  });
+  if (!file) return { sourceHome, projects: [], sessions: [] };
+  const info = (await input.getSessionInfo(input.sessionId)) ?? {
+    sessionId: input.sessionId,
+    summary: "",
+    lastModified: (await stat(file)).mtimeMs,
   };
+  const session = await nativeClaudeSession({ ...info, sessionId: input.sessionId }, file);
+  return claudeCatalog(sourceHome, session ? [session] : [], false);
 }

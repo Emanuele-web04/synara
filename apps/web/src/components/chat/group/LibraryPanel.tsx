@@ -68,6 +68,8 @@ import {
   DEFAULT_EXPANDED_DIRECTORIES,
   DEFAULT_LIBRARY_SORT,
   flattenLibraryRows,
+  entryMatchesLibraryFilters,
+  sortLibraryEntries,
   type LibraryRow,
   type LibrarySortKey,
   type LibrarySortState,
@@ -76,12 +78,13 @@ import {
   nextLibrarySort,
   toggleLibraryDirectory,
 } from "./libraryPanel.logic";
-import { useGroupLibrary } from "./useGroupLibrary";
+import { useGroupLibrary, useLibrarySearch } from "./useGroupLibrary";
 import { useTranslation } from "~/i18n";
 
 export interface LibraryPanelProps {
   open: boolean;
   variant: "docked" | "floating";
+  memberThreadIds?: readonly string[];
   projectId: ProjectId | null;
   onClose: () => void;
 }
@@ -97,6 +100,10 @@ const TYPE_FILTER_OPTIONS: ReadonlyArray<{
   { value: "other", labelKey: "chat:other" },
 ];
 
+const TYPE_FILTER_LABEL_KEY_BY_VALUE = new Map(
+  TYPE_FILTER_OPTIONS.map((option) => [option.value, option.labelKey]),
+);
+
 const VIEW_MODE_OPTIONS = [
   { value: "list" as const, labelKey: "workspace:list" },
   { value: "grid" as const, labelKey: "workspace:grid" },
@@ -108,7 +115,13 @@ function deletedPathFromCommitMessage(message: string): string | null {
   return message.startsWith("Delete ") ? message.slice("Delete ".length) : null;
 }
 
-export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanelProps) {
+export function LibraryPanel({
+  open,
+  variant,
+  projectId,
+  memberThreadIds,
+  onClose,
+}: LibraryPanelProps) {
   const { t, formatLocale } = useTranslation();
 
   const library = useGroupLibrary({ projectId, enabled: open && projectId !== null });
@@ -136,16 +149,27 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
   // Latest history request wins — a slow response must not clobber a newer view.
   const historyGenerationRef = useRef(0);
 
+  const searchQuery = open ? query.trim() : "";
+  const { page, more } = useLibrarySearch(projectId, searchQuery, library.entriesByDir);
   const rows = useMemo(
     () =>
-      flattenLibraryRows({
-        entriesByDir: library.entriesByDir,
-        expandedDirectories,
-        sort,
-        typeFilter,
-        query,
-      }),
-    [library.entriesByDir, expandedDirectories, sort, typeFilter, query],
+      searchQuery && !page?.legacy
+        ? sortLibraryEntries(
+            (page?.entries ?? []).filter((entry) =>
+              entry.kind === "file"
+                ? entryMatchesLibraryFilters(entry, { typeFilter, query })
+                : typeFilter === "all",
+            ),
+            sort,
+          ).map((entry) => ({ entry, depth: 0 }))
+        : flattenLibraryRows({
+            entriesByDir: library.entriesByDir,
+            expandedDirectories,
+            sort,
+            typeFilter,
+            query,
+          }),
+    [library.entriesByDir, expandedDirectories, sort, typeFilter, query, page, searchQuery],
   );
 
   const openFile = useCallback((entry: LibraryEntry) => {
@@ -166,12 +190,18 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
   const handleEntryClick = useCallback(
     (entry: LibraryEntry) => {
       if (entry.kind === "directory") {
-        toggleDirectory(entry);
+        if (searchQuery) {
+          setQuery("");
+          const parts = entry.relativePath.split("/");
+          const parents = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+          setExpandedDirectories((previous) => new Set([...previous, ...parents]));
+          for (const dir of parents) void library.loadDirectory(dir);
+        } else toggleDirectory(entry);
       } else {
         openFile(entry);
       }
     },
-    [openFile, toggleDirectory],
+    [openFile, toggleDirectory, searchQuery, library],
   );
 
   const showHistory = useCallback(
@@ -315,11 +345,13 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
     () =>
       sidebarThreads
         .filter(
-          (thread) => thread.projectId === projectId && thread.latestTurn?.state === "completed",
+          (thread) =>
+            (thread.projectId === projectId || memberThreadIds?.includes(thread.id)) &&
+            thread.latestTurn?.state === "completed",
         )
         .map((thread) => `${thread.id}:${thread.latestTurn?.turnId ?? ""}`)
         .join(","),
-    [sidebarThreads, projectId],
+    [sidebarThreads, projectId, memberThreadIds],
   );
   const lastTurnCompleteSignatureRef = useRef(turnCompleteSignature);
   useEffect(() => {
@@ -382,6 +414,7 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
         <SearchInput
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          maxLength={256}
           placeholder={t("workspace:searchLibrary2")}
           aria-label={t("workspace:searchLibrary")}
         />
@@ -403,7 +436,7 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
             aria-label={t("workspace:type")}
           >
             <SelectValue>
-              {t(TYPE_FILTER_OPTIONS.find((option) => option.value === typeFilter)!.labelKey)}
+              {t(TYPE_FILTER_LABEL_KEY_BY_VALUE.get(typeFilter) ?? "workspace:all")}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup surface="composer">
@@ -608,7 +641,21 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-y-auto p-1" data-library-view={viewMode}>
-            {emptyLibrary ? (
+            {searchQuery && (page?.legacy || page?.partial || page?.error) ? (
+              <p role="status" className="px-2 py-1 text-ui-sm text-muted-foreground">
+                {t(page.legacy ? "workspace:libraryLocalSearch" : "workspace:libraryPartialSearch")}
+              </p>
+            ) : null}
+            {page?.cursor != null ? (
+              <Button size="sm" variant="ghost" disabled={page.busy} onClick={() => void more()}>
+                {t("workspace:libraryMore")}
+              </Button>
+            ) : null}
+            {searchQuery && !page ? (
+              <p className="p-2 text-ui-sm text-muted-foreground" role="status">
+                {t("workspace:librarySearching")}
+              </p>
+            ) : emptyLibrary ? (
               <PanelStateMessage density="compact" fill="flex">
                 {query || typeFilter !== "all" ? (
                   <p>{t("workspace:noFilesMatch")}</p>
@@ -739,7 +786,8 @@ function LibraryListRow(props: {
             className="h-6 flex-1 text-ui"
             onChange={(event) => props.onRenameDraftChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") props.onRenameCommit();
+              // An IME composing text owns Enter.
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) props.onRenameCommit();
               if (event.key === "Escape") props.onRenameCancel();
             }}
             onBlur={props.onRenameCommit}
@@ -765,7 +813,7 @@ function LibraryListRow(props: {
           <span className="min-w-0 truncate font-medium">{entry.name}</span>
         </button>
       )}
-      <span className="pr-1 text-ui-xs text-muted-foreground/80">
+      <span className="pr-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
         {entry.kind === "file"
           ? t("common:symbol9", {
               value0: formatBytes(entry.sizeBytes),
@@ -800,7 +848,8 @@ function LibraryGridTile(props: {
           className="h-6 flex-1 text-ui"
           onChange={(event) => props.onRenameDraftChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") props.onRenameCommit();
+            // An IME composing text owns Enter.
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) props.onRenameCommit();
             if (event.key === "Escape") props.onRenameCancel();
           }}
           onBlur={props.onRenameCommit}
@@ -824,7 +873,7 @@ function LibraryGridTile(props: {
       <span className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
         <span className="w-full truncate font-medium">{entry.name}</span>
         {depth > 0 ? (
-          <span className="w-full truncate text-ui-xs text-muted-foreground/70">
+          <span className="w-full truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {entry.relativePath}
           </span>
         ) : null}

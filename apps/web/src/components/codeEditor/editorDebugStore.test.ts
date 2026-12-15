@@ -154,6 +154,56 @@ it.each(["stop", "terminated"] as const)(
   },
 );
 
+it("keeps a failed disconnect retryable and resumes polling the same session", async () => {
+  const { store, client } = await pausedSession();
+  try {
+    api.editor.debugAction.mockRejectedValueOnce(new Error("disconnect failed"));
+    await store.stop();
+    expect(store.getSnapshot()).toMatchObject({
+      phase: "paused",
+      busy: false,
+      error: "disconnect failed",
+      sessionId: "session",
+    });
+    const polls = api.editor.debugPoll.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(300);
+    expect(api.editor.debugPoll.mock.calls.length).toBeGreaterThan(polls);
+
+    await store.stop();
+    const disconnects = api.editor.debugAction.mock.calls.filter(
+      ([input]) => input.action === "disconnect",
+    );
+    expect(disconnects.map(([input]) => input.sessionId)).toEqual(["session", "session"]);
+    expect(store.getSnapshot()).toMatchObject({ phase: "ended", busy: false, error: null });
+  } finally {
+    client.clear();
+  }
+});
+
+it("accepts a terminated poll when the disconnect acknowledgement was lost", async () => {
+  const { store, client } = await pausedSession();
+  try {
+    api.editor.debugAction.mockRejectedValueOnce(new Error("acknowledgement lost"));
+    api.editor.debugPoll.mockResolvedValue({
+      sequence: 2,
+      terminated: true,
+      connections: [],
+      events: [],
+    });
+    await store.stop();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(api.editor.debugPoll).toHaveBeenLastCalledWith({ sessionId: "session", after: 1 });
+    expect(store.getSnapshot()).toMatchObject({
+      phase: "ended",
+      busy: false,
+      frames: [],
+      scopes: [],
+    });
+  } finally {
+    client.clear();
+  }
+});
+
 it("ignores a previous session's pending frame and control after connection loss and restart", async () => {
   const { store, client, acknowledge } = await pausedSession();
   let completeScopes!: (value: object) => void;

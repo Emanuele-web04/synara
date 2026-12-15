@@ -11,14 +11,16 @@ export function projectCatalogKey(): string | null {
     : controlAccountScope();
   return `synara:project-catalog:v1:${encodeURIComponent(JSON.stringify([context.controller.environmentId, account]))}`;
 }
+const record = (item: unknown): item is Record<string, unknown> =>
+  typeof item === "object" && item !== null && !Array.isArray(item);
+
+const ref = (item: unknown) =>
+  record(item) && typeof item.environmentId === "string" && typeof item.projectId === "string";
+
 export function readProjectCatalog(key: string): ProjectCatalog {
   const raw = localStorage.getItem(key);
   if (!raw) return emptyCatalog();
   const value = JSON.parse(raw) as ProjectCatalog;
-  const record = (item: unknown): item is Record<string, unknown> =>
-    typeof item === "object" && item !== null && !Array.isArray(item);
-  const ref = (item: unknown) =>
-    record(item) && typeof item.environmentId === "string" && typeof item.projectId === "string";
   if (
     !record(value) ||
     value.version !== 1 ||

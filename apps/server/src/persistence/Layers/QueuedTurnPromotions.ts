@@ -1,3 +1,4 @@
+import { MATE_DELEGATION_MESSAGE_PREFIX } from "@synara/contracts";
 import { Effect, Layer, Option } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -33,17 +34,26 @@ const make = Effect.gen(function* () {
       Effect.mapError(toPersistenceSqlError("QueuedTurnPromotion.getBySequence")),
     );
 
-  const enqueue: QueuedTurnPromotionRepositoryShape["enqueue"] = (input) =>
-    sql`
+  const enqueue: QueuedTurnPromotionRepositoryShape["enqueue"] = (input) => {
+    // A provider intent can reach this queue after the user has stopped its hand-off.
+    // Check the durable outcome inside the insert so that delayed delivery cannot revive it.
+    const admission = input.messageId.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)
+      ? sql`NOT EXISTS (
+          SELECT 1 FROM mate_delegations
+          WHERE message_id = ${input.messageId} AND to_thread_id = ${input.threadId}
+            AND state IN ('cancelled', 'failed')
+        )`
+      : sql`1`;
+    return sql`
       INSERT INTO queued_turn_promotions (
         queued_event_sequence, thread_id, message_id, dispatch_mode, state,
         claim_owner, claimed_at, claim_expires_at, attempt_count,
         created_at, updated_at, promoted_at
-      ) VALUES (
-        ${input.queuedEventSequence}, ${input.threadId}, ${input.messageId},
+      )
+      SELECT ${input.queuedEventSequence}, ${input.threadId}, ${input.messageId},
         ${input.dispatchMode}, 'queued', NULL, NULL, NULL, 0,
         ${input.createdAt}, ${input.createdAt}, NULL
-      )
+      WHERE ${admission}
       ON CONFLICT DO UPDATE SET
         queued_event_sequence = excluded.queued_event_sequence,
         dispatch_mode = excluded.dispatch_mode,
@@ -58,6 +68,7 @@ const make = Effect.gen(function* () {
       WHERE queued_turn_promotions.state IN ('promoted', 'cancelled')
         AND excluded.queued_event_sequence > queued_turn_promotions.queued_event_sequence
     `.pipe(Effect.asVoid, Effect.mapError(toPersistenceSqlError("QueuedTurnPromotion.enqueue")));
+  };
 
   const claimNext: QueuedTurnPromotionRepositoryShape["claimNext"] = (input) =>
     sql

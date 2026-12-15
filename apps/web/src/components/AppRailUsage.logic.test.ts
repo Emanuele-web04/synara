@@ -43,7 +43,7 @@ describe("rail usage accounts", () => {
     expect(toggleRailUsageAccount(added, "opencode", false, visible)).toEqual(saved);
     expect(
       resolveRailUsageAccounts(added, accounts).map((account) => account.instance.instanceId),
-    ).toEqual(saved);
+    ).toEqual(added);
   });
 
   it("allows two accounts of the same provider and distinguishes their names", () => {
@@ -60,9 +60,19 @@ describe("rail usage accounts", () => {
 
   it("drops duplicate, removed, and disabled accounts before applying the cap", () => {
     expect(
-      selectedIds(["removed", "claude_disabled", "codex", "codex", "claude_work", "cursor"]),
-    ).toEqual(["codex", "claude_work"]);
-    expect(selectedIds(["codex", "claudeAgent", "claude_work"]).length).toBe(
+      selectedIds([
+        "removed",
+        "claude_disabled",
+        "codex",
+        "codex",
+        "claude_work",
+        "cursor",
+        "opencode",
+        "grok",
+      ]),
+    ).toEqual(["codex", "claude_work", "cursor", "opencode"]);
+    expect(MAX_RAIL_USAGE_ACCOUNTS).toBe(4);
+    expect(selectedIds(["codex", "claudeAgent", "claude_work", "cursor", "opencode"]).length).toBe(
       MAX_RAIL_USAGE_ACCOUNTS,
     );
     expect(selectedIds([])).toEqual([]);
@@ -87,29 +97,32 @@ describe("toggleRailUsageAccount", () => {
       "claude_work",
     ]);
     expect(
+      toggleRailUsageAccount(["claudeAgent", "claude_work", "codex"], "cursor", true, available),
+    ).toEqual(["claudeAgent", "claude_work", "codex", "cursor"]);
+    expect(
       toggleRailUsageAccount(["claudeAgent", "claude_work"], "claudeAgent", false, available),
     ).toEqual(["claude_work"]);
   });
 
   it("ignores another account past the cap", () => {
-    expect(
-      toggleRailUsageAccount(["claudeAgent", "claude_work"], "codex", true, available),
-    ).toEqual(["claudeAgent", "claude_work"]);
+    const full = ["claudeAgent", "claude_work", "codex", "cursor"];
+    expect(toggleRailUsageAccount(full, "opencode", true, available)).toEqual(full);
   });
 });
 
+const rowsFor = (...windows: ReadonlyArray<string>) =>
+  deriveProviderUsageDisplayRows([
+    {
+      provider: "codex",
+      updatedAt: "2026-10-02T12:00:00.000Z",
+      limits: windows.map((window) => ({ window, usedPercent: 60 })),
+    },
+  ]);
+const labels = (...args: Parameters<typeof selectRailUsageRows>) =>
+  selectRailUsageRows(...args).map((row) => row.label);
+
 describe("selectRailUsageRows", () => {
-  const rowsFor = (...windows: ReadonlyArray<string>) =>
-    deriveProviderUsageDisplayRows([
-      {
-        provider: "codex",
-        updatedAt: "2026-10-02T12:00:00.000Z",
-        limits: windows.map((window) => ({ window, usedPercent: 60 })),
-      },
-    ]);
   const rows = rowsFor("5h", "Weekly");
-  const labels = (...args: Parameters<typeof selectRailUsageRows>) =>
-    selectRailUsageRows(...args).map((row) => row.label);
 
   it("draws weekly outside five-hour, or only the chosen window", () => {
     expect(labels(rows, null, "both")).toEqual(["Weekly", "5h"]);

@@ -4,14 +4,14 @@ description: Coordinate related work across agents and repositories with shared 
 ---
 
 <Callout type="info" title="Synara 1.0.2">
-  Hubs are available in **Synara 1.0.2 Stable** and **Synara Beta**.
+  Hubs are available in **Synara 1.0.2 Stable** and later.
 </Callout>
 
-Hubs are available in **Synara 1.0.2 Stable** and **Synara Beta**. A Hub combines one coordinator conversation, worker chats, shared context, and a Library of delivered files. It can cover several repositories or work without a repository for research, writing, and planning.
+Hubs are available in **Synara 1.0.2 Stable** and later. A Hub combines one coordinator conversation, worker chats, shared context, and a Library of delivered files. It can cover several repositories or work without a repository for research, writing, and planning.
 
 ## Create a Hub
 
-Open **Hubs → New hub**, name it, and finish setup. Choose coordinator and thread models in **General**, add shared instructions in **Memory**, and link repositories in **Environment**. Setup alone does not launch a model; send the coordinator your first request when ready. If the Hubs destination is hidden, enable it in **Settings → Sidebar sections**.
+Open **Hubs → New hub** and enter a name. Add a goal or instructions if useful. Check the model, then choose **Create hub** to open the coordinator chat. Work starts when you send a request. You can change models and link repositories later in **Hub settings**. If the Hubs destination is hidden, enable it in **Settings → Sidebar sections**.
 
 Tell the coordinator what outcome you want. It can answer directly, follow up with an existing worker, or start independent worker chats. Ask it to propose work before starting if that is your preference. New chats inherit the Hub's instructions and memory, while their provider and model can differ.
 
@@ -21,31 +21,35 @@ Task cards beneath your request show queued, starting, working, waiting, complet
 
 New Hubs allow **3 parallel threads**. In Hub settings → **General → Parallel threads**, choose 1–8. Excess tasks wait in a persistent queue. Repository workers default to isolated worktrees; general work and non-Git folders use a local workspace. Pausing or archiving the Hub prevents new queue starts.
 
-The Hubs panel groups threads by whether they need you, are working, are ready for review, are idle, or are resolved. It also collects their pull requests, automations, and shared context. The server tracks delegated workers and reports completion, errors, and requests for input. It never approves a worker's pending request for you. If recovery needs your help, use **Retry**, **Stop worker**, or **Open thread**.
+To share a checkout, ask the coordinator to use the **local** environment for each task in the same linked repository. Workers keep separate chats and use the branch currently checked out there. For a write → review → fix sequence, ask the coordinator to start each worker after the previous one finishes so they see the same changes without editing at the same time.
+
+Choose the count in the chat header to open **Activity**. Start with **Waiting on you**. Open a worker to reply directly, or use the coordinator chat to address the Hub. On larger screens you can keep both visible. **Mark task complete** updates an assignment. **Archive chat** hides a conversation. Activity also lists pull requests and automations. The server tracks delegated workers and reports completion, errors, and requests for input. It never approves a worker's pending request for you. If recovery needs your help, use **Retry**, **Stop worker**, or **Open thread**.
 
 ## Shared instructions and memory
+
+Open **Context** to edit instructions, read decisions and the playbook, or find linked repositories. **Include extra thread notes** controls additional context. The shared memory index stays available either way.
 
 Use **Hub settings → Memory** to edit instructions, inspect `MEMORY.md`, and add or remove memory notes. Workers receive shared instructions and memory; coordinator planning and monitoring stay with the coordinator. Linked repositories determine where the coordinator can start repository work. It cannot steer unrelated chats just because they share a linked repository.
 
 ## Keep deliverables in the Library
 
-Open **Library** from the chat header. Upload files, preview documents, filter and search, or expand the panel for reading. Library changes are versioned in Git. **History → Restore** recovers an earlier version or deleted file.
+Open **Library** from **Context** or the chat header. Search finds paths inside unopened folders. Use **Load more results** for the next page. A notice appears if the search is incomplete or limited to loaded folders. Upload files, preview documents, filter and search, or expand the panel for reading. Library changes are versioned in Git. **History → Restore** recovers an earlier version or deleted file.
 
 For a remote backup, configure **Environment → Library hosting → Git remote** and **Push on change**. Configure working Git credentials first: background pushes are non-interactive. Inspect **Pushed**, **Not pushed yet**, or **Push failed** rather than assuming a local write reached the remote.
 
 ## Pause, archive, and delete
 
-**Pause hub** interrupts running work and stops new coordinator wakes and Hub automations; resume when ready. **Restart coordinator** keeps its transcript. Archive hides the Hub and its chats until restored.
+**Pause hub** interrupts running work and stops new coordinator wakes and Hub automations; resume when ready. **Restart coordinator** keeps its transcript. Archive hides the Hub and its chats. Restore brings back chats archived with the Hub. Previously archived chats stay archived. If an older archive lacks this history, restore other chats individually.
 
 Deleting a Hub removes its coordinator, context, and automations after name confirmation. Linked repositories and their chats remain. A custom Library folder is kept, while the default Library is moved to Trash when possible. Read the deletion notice for retained folders.
 
-Hubs use the running app's data home; Stable and Beta keep separate Hubs and chats. The on-disk workspace parent retains its historical name, `~/Documents/Synara/Groups/`. Beta data is not copied back to Stable; see [Synara Beta](/docs/features/synara-beta) for isolation and data-copy behavior.
+Hubs use the running app's data home; each app keeps separate Hubs and chats. The on-disk workspace parent retains its historical name, `~/Documents/Synara/Groups/`. Data from the retired Synara Beta app is never copied into Stable.
 
 ## Worker approvals in the coordinator chat
 
 In 1.0.2-beta.1, pending worker approvals appear above the coordinator composer. Open the named worker or choose **Approve once**, **Always allow this session** when supported, **Decline**, or **Cancel turn**. Answering in either conversation clears the request in both. These are human controls; agents have no tool for approving a worker.
 
-A task accepted into the Hub queue inherits the coordinator's access mode unless explicitly overridden, and retains that mode while queued. Changing an active chat's mode applies on its next turn. Hubs are available in Stable and Beta.
+A task accepted into the Hub queue inherits the coordinator's access mode unless explicitly overridden, and retains that mode while queued. Changing an active chat's mode applies on its next turn.
 
 ## Routing and follow-ups in 1.0.8
 

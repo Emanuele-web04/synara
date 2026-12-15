@@ -10,6 +10,7 @@ import {
   deriveThreadRecapSource,
   persistThreadRecapCache,
   readPersistedThreadRecapCache,
+  releaseSupersededThreadRecapStatus,
   resolveThreadRecapIdleMs,
   shouldScheduleThreadRecapGeneration,
   upsertPersistedThreadRecap,
@@ -147,6 +148,16 @@ export function useThreadRecap(input: UseThreadRecapInput): UseThreadRecapResult
         return;
       }
 
+      const releaseSupersededRequest = () => {
+        const newerRequestInFlight =
+          inFlightSignatureByThreadIdRef.current[scheduledThreadId] !== undefined;
+        setCacheByThreadId((current) => {
+          const entry = current[scheduledThreadId];
+          const next = releaseSupersededThreadRecapStatus(entry, newerRequestInFlight);
+          return next === entry || !next ? current : { ...current, [scheduledThreadId]: next };
+        });
+      };
+
       inFlightSignatureByThreadIdRef.current[scheduledThreadId] = scheduledSourceSignature;
       setCacheByThreadId((current) => ({
         ...current,
@@ -186,6 +197,7 @@ export function useThreadRecap(input: UseThreadRecapInput): UseThreadRecapResult
             delete failedSignatureByThreadIdRef.current[scheduledThreadId];
           }
           if (!isCurrentSource) {
+            releaseSupersededRequest();
             return;
           }
           const persistedEntry = {
@@ -216,6 +228,7 @@ export function useThreadRecap(input: UseThreadRecapInput): UseThreadRecapResult
             delete inFlightSignatureByThreadIdRef.current[scheduledThreadId];
           }
           if (!isCurrentSource) {
+            releaseSupersededRequest();
             return;
           }
           failedSignatureByThreadIdRef.current[scheduledThreadId] = scheduledSourceSignature;

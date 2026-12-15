@@ -31,6 +31,17 @@ export function getConnectionClients(): { controller: WsTransport; execution: Ws
   }
   return clients;
 }
+/**
+ * Starts the local workspace shell stream, and the remembered thread's stream, while the app
+ * bundle evaluates and first renders, once the local execution context is verified. Remote
+ * execution keeps its own startup path.
+ */
+export function prefetchLocalStartupStreams(threadId: string | null): void {
+  const current = clients;
+  if (!current || current.execution !== current.controller || readActiveHost()) return;
+  current.execution.prefetchStartupStreams(threadId);
+}
+
 export async function bootstrapExecutionContext(): Promise<void> {
   const current = getConnectionClients();
   const local = await current.controller.request<ExecutionEnvironmentDescriptor>(

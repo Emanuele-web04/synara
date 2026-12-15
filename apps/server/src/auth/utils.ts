@@ -3,11 +3,34 @@ import * as Crypto from "node:crypto";
 
 const SESSION_COOKIE_NAME = "synara_session";
 
+/**
+ * The cookie this server reads its browser session from.
+ *
+ * Web deployments get one stable name. Desktop apps get one name per install
+ * (`synara_session_<flavor>`): a desktop host listens on an ephemeral loopback
+ * port that changes on every launch, and cookies are keyed by host rather than
+ * port, so a port-scoped name stranded a fresh name — and a fresh cookie — on
+ * every launch, losing the browser session each time and leaving the old
+ * cookie behind forever. The install name keeps the per-app separation the
+ * port used to provide (Stable/Beta/Canary/CUA/Remote all share 127.0.0.1 and
+ * carry different bundle ids). Without an install name (a desktop-mode server
+ * started outside the shell) it falls back to the port.
+ */
 export function resolveSessionCookieName(input: {
   readonly mode: "web" | "desktop";
   readonly port: number;
+  readonly installName?: string | null;
 }): string {
-  return input.mode === "desktop" ? `${SESSION_COOKIE_NAME}_${input.port}` : SESSION_COOKIE_NAME;
+  if (input.mode !== "desktop") return SESSION_COOKIE_NAME;
+  const installName = input.installName?.trim();
+  return installName
+    ? `${SESSION_COOKIE_NAME}_${installName}`
+    : `${SESSION_COOKIE_NAME}_${input.port}`;
+}
+
+/** Older desktop builds named the session cookie after the loopback port. */
+export function isLegacyDesktopSessionCookieName(name: string): boolean {
+  return /^synara_session_\d+$/u.test(name);
 }
 
 export function base64UrlEncode(input: string | Uint8Array): string {

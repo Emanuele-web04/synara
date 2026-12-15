@@ -185,7 +185,7 @@ export function GitHubItemFloatingComposer({
             }}
             className={cn(
               COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
-              "field-sizing-content max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-muted-foreground/70",
+              "field-sizing-content max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-[var(--color-text-foreground-tertiary)]",
             )}
           />
           {voice.showVoiceNotesControl ? (

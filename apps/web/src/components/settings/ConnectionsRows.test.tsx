@@ -82,9 +82,16 @@ function renderHostRow(input: {
   );
 }
 
+function renderTrustedDeviceRow(device: RemoteTrustedDevice) {
+  return renderToStaticMarkup(<TrustedDeviceRow device={device} busy={false} onRevoke={vi.fn()} />);
+}
+
+function renderDeviceRow(device: AccountDevice, busy = false) {
+  return renderToStaticMarkup(<DeviceRow device={device} busy={busy} onRevoke={vi.fn()} />);
+}
+
 describe("TrustedDeviceRow", () => {
-  const render = (device: RemoteTrustedDevice) =>
-    renderToStaticMarkup(<TrustedDeviceRow device={device} busy={false} onRevoke={vi.fn()} />);
+  const render = renderTrustedDeviceRow;
 
   it("distinguishes a device that never connected from an older host", () => {
     expect(render(makeTrusted({ lastConnectedAt: null }))).toContain("Never connected");
@@ -145,8 +152,7 @@ describe("HostRow", () => {
 });
 
 describe("DeviceRow", () => {
-  const render = (device: AccountDevice, busy = false) =>
-    renderToStaticMarkup(<DeviceRow device={device} busy={busy} onRevoke={vi.fn()} />);
+  const render = renderDeviceRow;
 
   it("does not offer to revoke an already-revoked device", () => {
     const html = render(makeDevice({ revokedAt: "2026-08-12T10:00:00.000Z" }));

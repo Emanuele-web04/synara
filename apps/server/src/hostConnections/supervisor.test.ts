@@ -9,7 +9,7 @@ import {
   superviseHostConnections,
 } from "./supervisor";
 import { RemoteHostTrustError } from "./failure";
-import { controllerProtocol, HostDialError } from "./dialer";
+import { controllerProtocol, HostDialError, type DialedSession } from "./dialer";
 import { HOST_SESSION_CLOSE_AUTH_FAILED } from "@synara/contracts";
 import type { HostConnectionsPort } from "./port";
 
@@ -161,6 +161,71 @@ it("waits for trust repair, then recovers from a transient failure even between 
   }
 });
 
+it("redials a host whose stream died without a close frame instead of parking it idle", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const registry = new HostConnectionRegistry();
+  const host = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(host, "listening");
+  const address = host.address();
+  if (!address || typeof address === "string") throw new Error("No listening address");
+  const connector = async (): Promise<DialedSession> => {
+    const socket = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    await once(socket, "open");
+    return {
+      socket,
+      environmentId: "mini",
+      credential: "test-only",
+      credentialExpiresAtSeconds: Date.now() / 1000 + 3600,
+      transport: "lan",
+      race: { outcome: "unreachable", attempts: [] },
+      compatibility: {
+        protocolEpoch: 1,
+        negotiatedRevision: 1,
+        serverBuild: "test",
+        serverInstanceId: "mini",
+        capabilities: [],
+      },
+    };
+  };
+  const connect = vi.fn(async () => {
+    registry.setConnector("mini", "Mini", connector);
+    await registry.prepare("mini", controllerProtocol);
+    return registry.get("mini")!;
+  });
+  const port: HostConnectionsPort = {
+    connect,
+    disconnect: async () => {},
+    list: async () => ({
+      connections: registry.list(),
+      desiredHosts: [{ hostId: "mini", environmentId: "mini", label: "Mini" }],
+    }),
+  };
+  const stop = superviseHostConnections(port, registry);
+  try {
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(registry.status("mini").state).toBe("connected"));
+    const reconnecting = new Promise<void>((resolve) => {
+      const off = registry.onChange(() => {
+        if (registry.status("mini").state !== "reconnecting") return;
+        off();
+        resolve();
+      });
+    });
+    for (const socket of host.clients) socket.terminate();
+    await reconnecting;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(connect).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(registry.status("mini").state).toBe("connected"));
+  } finally {
+    stop();
+    for (const socket of host.clients) socket.terminate();
+    host.close();
+  }
+});
+
 it("keeps short retries for a brief outage and spaces them out for a long or refused one", () => {
   const offline = new HostDialError("That host has no published route", { stage: "no-route" });
   const refused = new HostDialError(
@@ -226,4 +291,29 @@ it("retries attention states no less often than every five minutes", () => {
   expect([1, 2, 3, 4, 9].map((count) => attentionRetryDelayMs(count) / 1_000)).toEqual([
     60, 120, 240, 300, 300,
   ]);
+});
+
+it("backs off to 30s polling when no desired hosts are configured", async () => {
+  vi.useFakeTimers();
+  const registry = new HostConnectionRegistry();
+  const list = vi.fn(async () => ({ connections: [], desiredHosts: [] }));
+  const port: HostConnectionsPort = {
+    connect: vi.fn(),
+    disconnect: async () => {},
+    list,
+  };
+  const stop = superviseHostConnections(port, registry);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(list).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(list).toHaveBeenCalledTimes(2);
+    // Once two consecutive polls see zero desired hosts, polling backs off to 30s.
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(list).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(list).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
 });

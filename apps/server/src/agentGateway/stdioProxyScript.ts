@@ -112,7 +112,7 @@ async function resolveToken() {
     bootstrapController = controller;
     bootstrapTimeout = setTimeout(() => controller.abort(), BOOTSTRAP_TIMEOUT_MS);
     bootstrapTimeout.unref?.();
-    tokenResolution = (async () => {
+    const resolution = (async () => {
       const bootstrapUrl = new URL(url);
       bootstrapUrl.pathname = bootstrapUrl.pathname.replace(/\\/$/, "") + "/bootstrap";
       bootstrapUrl.search = "";
@@ -123,7 +123,9 @@ async function resolveToken() {
         signal: controller.signal,
       });
       if (!response.ok) {
-        throw new Error("Synara gateway bootstrap failed with HTTP " + response.status);
+        const error = new Error("Synara gateway bootstrap failed with HTTP " + response.status);
+        error.status = response.status;
+        throw error;
       }
       const payload = await response.json();
       if (!isRecord(payload) || typeof payload.bearerToken !== "string") {
@@ -138,10 +140,12 @@ async function resolveToken() {
       if (bootstrapTimeout) clearTimeout(bootstrapTimeout);
       bootstrapTimeout = undefined;
     });
-    // Begin the exchange before the provider can process a prompt or launch
-    // command descendants. Keep the rejection observed even if no JSON-RPC
-    // request has arrived yet; the first request receives the same failure.
-    tokenResolution.catch(() => undefined);
+    tokenResolution = resolution;
+    // A one-use credential refused by the gateway stays invalid. Share that
+    // rejection with later requests; allow a fresh attempt after transient failures.
+    resolution.catch((error) => {
+      if (error?.status !== 401 && tokenResolution === resolution) tokenResolution = undefined;
+    });
   }
   return tokenResolution;
 }

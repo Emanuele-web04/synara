@@ -44,6 +44,8 @@ export interface ModelSelectionBuildMetadata {
 export interface ProviderModelOption {
   slug: string;
   name: string;
+  /** Discovered provider aliases that resolve to this model (see SelectableModelOption). */
+  aliases?: ReadonlyArray<string>;
   description?: string;
   upstreamProviderId?: string;
   upstreamProviderName?: string;
@@ -137,21 +139,6 @@ function normalizeDynamicModelSlug(provider: ProviderKind, slug: string): string
   return normalizeModelSlug(slug, provider) ?? slug;
 }
 
-// Claude Code lists its current models by alias (`opus[1m]`) with the concrete id
-// in `resolvedModel`. When that id is a release newer than the catalog knows, list
-// it under its own id; otherwise the alias would fold into an older catalog model.
-export function normalizeClaudeModelOptionSlug(model: {
-  slug: string;
-  resolvedModel?: string | undefined;
-}): string {
-  const resolvedSlug = model.resolvedModel
-    ? normalizeDynamicModelSlug("claudeAgent", model.resolvedModel)
-    : null;
-  return resolvedSlug && resolveNewestKnownClaudeFamilyModel(resolvedSlug)
-    ? resolvedSlug
-    : normalizeDynamicModelSlug("claudeAgent", model.slug);
-}
-
 // Claude discovery order comes from the CLI's own catalog, which interleaves
 // families (Haiku ahead of Opus) and shifts with every CLI release. Rank Claude
 // models by our curated catalog instead so the picker stays strongest-first and
@@ -159,6 +146,23 @@ export function normalizeClaudeModelOptionSlug(model: {
 const CLAUDE_CATALOG_RANK_BY_SLUG: ReadonlyMap<string, number> = new Map(
   MODEL_OPTIONS_BY_PROVIDER.claudeAgent.map((model, index) => [model.slug as string, index]),
 );
+
+// Claude Code lists its current models by alias (`fable`, `opus[1m]`) with the
+// concrete id in `resolvedModel`. List a catalog model or a release newer than the
+// catalog under that id: the static alias table can name an older release.
+export function normalizeClaudeModelOptionSlug(model: {
+  slug: string;
+  resolvedModel?: string | undefined;
+}): string {
+  const resolvedSlug = model.resolvedModel
+    ? normalizeDynamicModelSlug("claudeAgent", model.resolvedModel)
+    : null;
+  return resolvedSlug &&
+    (CLAUDE_CATALOG_RANK_BY_SLUG.has(resolvedSlug) ||
+      resolveNewestKnownClaudeFamilyModel(resolvedSlug))
+    ? resolvedSlug
+    : normalizeDynamicModelSlug("claudeAgent", model.slug);
+}
 
 // Models the CLI exposes but the catalog does not know yet (a release landing
 // before Synara updates) sort just ahead of their family's newest catalog model,
@@ -208,6 +212,9 @@ export function mergeDynamicModelOptions(input: {
   );
   const dynamicNormalizedSlugs = new Set<string>();
   const normalizedDynamicOptions: ProviderModelOption[] = [];
+  // Claude aliases (`fable`) that discovery resolved to another id: a thread or
+  // draft that stored the alias resolves through them to the model that runs.
+  const claudeAliasesBySlug = new Map<string, string[]>();
 
   for (const dynamicModel of input.dynamicModels) {
     const rawName = dynamicModel.name?.trim() ?? "";
@@ -229,6 +236,18 @@ export function mergeDynamicModelOptions(input: {
       provider: input.provider,
       slug: normalizedSlug,
     });
+    const discoveredSlug = dynamicModel.slug.trim();
+    // A context-qualified alias (`opus[1m]`) is left out: resolving it to the bare
+    // id would drop the window the selection asked for.
+    if (
+      input.provider === "claudeAgent" &&
+      discoveredSlug !== normalizedSlug &&
+      !/\[[^\]]+\]$/u.test(discoveredSlug)
+    ) {
+      const aliases = claudeAliasesBySlug.get(normalizedSlug) ?? [];
+      if (!aliases.includes(discoveredSlug)) aliases.push(discoveredSlug);
+      claudeAliasesBySlug.set(normalizedSlug, aliases);
+    }
     if (dynamicNormalizedSlugs.has(normalizedSlug)) {
       continue;
     }
@@ -311,8 +330,12 @@ export function mergeDynamicModelOptions(input: {
     : staticBuiltInModels.filter((model) => !dynamicNormalizedSlugs.has(model.slug));
 
   if (input.provider === "claudeAgent") {
+    const withAliases = normalizedDynamicOptions.map((option) => {
+      const aliases = claudeAliasesBySlug.get(option.slug);
+      return aliases ? { ...option, aliases } : option;
+    });
     return [
-      ...orderClaudeModelOptions([...normalizedDynamicOptions, ...missingStaticBuiltIns]),
+      ...orderClaudeModelOptions([...withAliases, ...missingStaticBuiltIns]),
       ...customOnlyModels,
     ];
   }

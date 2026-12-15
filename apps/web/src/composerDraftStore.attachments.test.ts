@@ -5,7 +5,11 @@ import {
 } from "@synara/contracts";
 import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pendingComposerAttachmentSyncGenerationCount } from "./composerDraftAttachments";
+import {
+  DRAFT_ATTACHMENT_SLOT,
+  pendingComposerAttachmentSyncGenerationCount,
+  syncPersistedAttachmentsForSlot,
+} from "./composerDraftAttachments";
 import {
   captureComposerPromptHistorySavedDraft,
   COMPOSER_DRAFT_STORAGE_KEY,
@@ -179,6 +183,15 @@ describe("composerDraftStore addImages", () => {
       useComposerDraftStore.getState().draftsByThreadId[threadId]?.images.map((image) => image.id),
     ).toEqual(["persisted-image"]);
   });
+});
+
+const persistedAttachmentWithSource = (image: ComposerImageAttachment) => ({
+  id: image.id,
+  name: image.name,
+  mimeType: image.mimeType,
+  sizeBytes: image.sizeBytes,
+  dataUrl: "data:image/png;base64,aGk=",
+  ...(image.source ? { source: image.source } : {}),
 });
 
 describe("composerDraftStore prompt history saved draft", () => {
@@ -589,28 +602,20 @@ describe("composerDraftStore prompt history saved draft", () => {
       previewUrl: "blob:unrelated-saved",
       name: "unrelated-saved.png",
     });
-    const persistedAttachment = (image: ComposerImageAttachment) => ({
-      id: image.id,
-      name: image.name,
-      mimeType: image.mimeType,
-      sizeBytes: image.sizeBytes,
-      dataUrl: "data:image/png;base64,aGk=",
-      ...(image.source ? { source: image.source } : {}),
-    });
     const store = useComposerDraftStore.getState();
 
     store.setPrompt(liveThreadId, "live draft");
     store.addImages(liveThreadId, [staleLiveImage, unrelatedLiveImage]);
     await store.syncPersistedAttachments(liveThreadId, [
-      persistedAttachment(staleLiveImage),
-      persistedAttachment(unrelatedLiveImage),
+      persistedAttachmentWithSource(staleLiveImage),
+      persistedAttachmentWithSource(unrelatedLiveImage),
     ]);
 
     store.setPrompt(savedThreadId, "saved draft");
     store.addImages(savedThreadId, [staleSavedImage, unrelatedSavedImage]);
     await store.syncPersistedAttachments(savedThreadId, [
-      persistedAttachment(staleSavedImage),
-      persistedAttachment(unrelatedSavedImage),
+      persistedAttachmentWithSource(staleSavedImage),
+      persistedAttachmentWithSource(unrelatedSavedImage),
     ]);
     const savedDraft = useComposerDraftStore.getState().draftsByThreadId[savedThreadId]!;
     store.setPromptHistorySavedDraft(
@@ -907,6 +912,14 @@ describe("composerDraftStore copyTransferableComposerState", () => {
   });
 });
 
+const persistedAttachmentFor = (image: ComposerImageAttachment) => ({
+  id: image.id,
+  name: image.name,
+  mimeType: image.mimeType,
+  sizeBytes: image.sizeBytes,
+  dataUrl: "data:image/png;base64,aGk=",
+});
+
 describe("composerDraftStore syncPersistedAttachments", () => {
   const threadId = ThreadId.makeUnsafe("thread-sync-persisted");
 
@@ -925,6 +938,24 @@ describe("composerDraftStore syncPersistedAttachments", () => {
     removeLocalStorageItem(COMPOSER_DRAFT_STORAGE_KEY);
   });
 
+  it("releases the sync generation when staging throws before verification", async () => {
+    const before = pendingComposerAttachmentSyncGenerationCount();
+    const failure = new Error("storage unavailable");
+    await expect(
+      syncPersistedAttachmentsForSlot(
+        threadId,
+        [],
+        useComposerDraftStore.getState,
+        () => {
+          throw failure;
+        },
+        DRAFT_ATTACHMENT_SLOT,
+        vi.fn(),
+      ),
+    ).rejects.toBe(failure);
+    expect(pendingComposerAttachmentSyncGenerationCount()).toBe(before);
+  });
+
   it("stages overlapping attachment syncs immediately and serializes verification", async () => {
     const firstImage = makeImage({
       id: "appsnap-sync-first",
@@ -936,20 +967,15 @@ describe("composerDraftStore syncPersistedAttachments", () => {
       previewUrl: "blob:appsnap-sync-second",
       name: "appsnap-sync-second.png",
     });
-    const attachmentFor = (image: ComposerImageAttachment) => ({
-      id: image.id,
-      name: image.name,
-      mimeType: image.mimeType,
-      sizeBytes: image.sizeBytes,
-      dataUrl: "data:image/png;base64,aGk=",
-    });
     const store = useComposerDraftStore.getState();
     store.addImages(threadId, [firstImage, secondImage]);
 
-    const firstSync = store.syncPersistedAttachments(threadId, [attachmentFor(firstImage)]);
+    const firstSync = store.syncPersistedAttachments(threadId, [
+      persistedAttachmentFor(firstImage),
+    ]);
     const secondSync = store.syncPersistedAttachments(threadId, [
-      attachmentFor(firstImage),
-      attachmentFor(secondImage),
+      persistedAttachmentFor(firstImage),
+      persistedAttachmentFor(secondImage),
     ]);
 
     // Staging is synchronous even while an earlier sync is still verifying, so

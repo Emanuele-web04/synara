@@ -10,6 +10,7 @@
 // Exports: GitHubIssueDetailPanel
 
 import type { GitHubIssueDetailInput } from "@synara/contracts";
+import { isGitLabRepositoryReference } from "@synara/shared/gitlabRepository";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -46,6 +47,7 @@ import {
   githubIssueCommentMutationOptions,
   githubIssueDetailQueryOptions,
 } from "~/lib/githubInboxQueryOptions";
+import { ExternalLinkIcon } from "~/lib/icons";
 import { pullRequestQueryErrorState } from "~/lib/pullRequestReactQuery";
 import { useTranslation } from "~/i18n";
 
@@ -81,6 +83,7 @@ export function GitHubIssueDetailPanel({
   const detailQuery = useQuery(githubIssueDetailQueryOptions(input, { pollingEnabled }));
   const commentMutation = useMutation(githubIssueCommentMutationOptions(queryClient));
   const detail = detailQuery.data;
+  const isGitLab = isGitLabRepositoryReference(input.repository);
   const { initialError, backgroundError } = pullRequestQueryErrorState(detailQuery);
   const { start: startItemThread, pendingAction } = useStartGitHubItemThread({
     workspaceRoot: detail?.workspaceRoot ?? null,
@@ -127,6 +130,7 @@ export function GitHubIssueDetailPanel({
           tabs={ISSUE_TABS.map((tab) => ({ value: tab.value, label: t(tab.labelKey) }))}
           value={tab}
           onChange={setTab}
+          appearance="segmented"
         />
       }
       actions={
@@ -135,7 +139,13 @@ export function GitHubIssueDetailPanel({
             <GitHubItemPageIconActions
               url={detail.url}
               itemLabel={`issue #${detail.number}`}
-              pin={host.pin}
+              pin={isGitLab ? undefined : host.pin}
+              {...(isGitLab
+                ? {
+                    openLabel: t("workspace:openInGitLab"),
+                    openIcon: <ExternalLinkIcon className="size-4" />,
+                  }
+                : {})}
             />
             <GitHubItemAgentActions
               sendTargets={sendTargets}
@@ -167,14 +177,9 @@ export function GitHubIssueDetailPanel({
       {!detail ? null : tab === "summary" ? (
         <GitHubItemPageBody
           header={<GitHubItemHeader item={{ kind: "issue", ...detail }} />}
-          info={(variant) => (
-            <IssueInfo
-              detail={detail}
-              variant={variant}
-              threads={host.threads}
-              onOpenThread={host.onOpenThread}
-            />
-          )}
+          info={
+            <IssueInfo detail={detail} threads={host.threads} onOpenThread={host.onOpenThread} />
+          }
           composer={composer}
         >
           <GitHubItemPageSummary
@@ -182,18 +187,25 @@ export function GitHubIssueDetailPanel({
             workspaceRoot={detail.workspaceRoot}
             commentCount={detail.commentCount}
           >
-            <GitHubItemComments
-              comments={detail.comments}
-              itemUrl={detail.url}
-              workspaceRoot={detail.workspaceRoot}
-              warning={
-                detail.commentsTruncated
-                  ? "Some comments are not shown here. Open the issue on GitHub for the full discussion."
-                  : null
-              }
-              target={detail}
-              mutation={commentMutation}
-            />
+            {isGitLab ? (
+              // Read-only: GitLab comments are neither loaded nor posted from Synara.
+              <PullRequestWarningNote>
+                {t("git:gitLabIssueCommentsInGitLab")}
+              </PullRequestWarningNote>
+            ) : (
+              <GitHubItemComments
+                comments={detail.comments}
+                itemUrl={detail.url}
+                workspaceRoot={detail.workspaceRoot}
+                warning={
+                  detail.commentsTruncated
+                    ? "Some comments are not shown here. Open the issue on GitHub for the full discussion."
+                    : null
+                }
+                target={detail}
+                mutation={commentMutation}
+              />
+            )}
           </GitHubItemPageSummary>
         </GitHubItemPageBody>
       ) : (

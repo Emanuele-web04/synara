@@ -201,7 +201,7 @@ export function ThemeModePicker({
                 "w-full rounded-[14px] border-2 p-[3px] transition-colors motion-reduce:transition-none",
                 isActive
                   ? "border-foreground"
-                  : "border-transparent group-hover:border-foreground/25",
+                  : "border-transparent group-hover:border-[color:var(--color-border-heavy)]",
               )}
             >
               {/* Drawn thumbnail; the radio carries the same name, so it is not read twice. */}

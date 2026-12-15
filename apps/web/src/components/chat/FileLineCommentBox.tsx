@@ -74,7 +74,7 @@ export function FileLineCommentBox(props: FileLineCommentBoxProps) {
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-ui-lg font-semibold text-[var(--color-text-foreground)]">
           <span className="editor-file-viewer__comment-badge">
-            <SynaraLogo className="size-3 text-[var(--color-text-foreground-secondary)]" />
+            <SynaraLogo className="size-3 text-muted-foreground" />
           </span>
           {t("chat:fileLineComment_localComment")}
         </span>

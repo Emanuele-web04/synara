@@ -56,7 +56,7 @@ export function PullRequestCommentCard({
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="border-t border-border/50 first:border-t-0"
+      className="border-t border-[color:var(--color-border-light)] first:border-t-0"
     >
       <CollapsibleTrigger className="flex w-full items-center gap-2 py-2.5 text-left">
         <PullRequestActorLabel

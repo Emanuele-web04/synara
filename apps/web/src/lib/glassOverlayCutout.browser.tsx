@@ -40,6 +40,19 @@ afterEach(() => {
   delete document.documentElement.dataset.windowTranslucency;
 });
 
+function Panel() {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <div data-content="" style={{ position: "absolute", inset: 0, background: "red" }} />
+      <button onClick={() => setOpen((value) => !value)}>Toggle panel</button>
+      <SidePanelOverlay open={open} variant="floating" cardClassName="h-60 w-72">
+        Panel
+      </SidePanelOverlay>
+    </>
+  );
+}
+
 describe("glass overlay content cutouts", () => {
   it("hides content under overlapping portals, including their shared area, and restores it on close", async () => {
     const root = glassRoot();
@@ -60,18 +73,6 @@ describe("glass overlay content cutouts", () => {
 
   it("retains a floating panel's cutout during its close transition and wakes after an idle reopen", async () => {
     const root = glassRoot();
-    function Panel() {
-      const [open, setOpen] = useState(true);
-      return (
-        <>
-          <div data-content="" style={{ position: "absolute", inset: 0, background: "red" }} />
-          <button onClick={() => setOpen((value) => !value)}>Toggle panel</button>
-          <SidePanelOverlay open={open} variant="floating" cardClassName="h-60 w-72">
-            Panel
-          </SidePanelOverlay>
-        </>
-      );
-    }
     const screen = await render(<Panel />, { container: root });
     await frames();
     const content = root.querySelector<HTMLElement>("[data-content]")!;
@@ -82,12 +83,25 @@ describe("glass overlay content cutouts", () => {
       return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
     };
     toggle.click();
-    await frames();
-    expect(Number(getComputedStyle(surface).opacity)).toBeGreaterThan(0.5);
-    expect(content.style.clipPath).not.toBe("");
-    expect(point()).not.toBe(content);
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    expect(content.style.clipPath).toBe("");
+    // Check the rule on every frame of the close instead of at a fixed moment: how far the
+    // fade has got after a given number of frames depends on how fast the machine paints.
+    for (;;) {
+      await frames(1);
+      if (Number(getComputedStyle(surface).opacity) < 0.5) break;
+      expect(content.style.clipPath).not.toBe("");
+      expect(point()).not.toBe(content);
+    }
+    await expect.poll(() => content.style.clipPath).toBe("");
+    // The loop keeps running for a few frames after the cutout clears; wait until it stops.
+    await expect
+      .poll(async () => {
+        const scheduled = vi.spyOn(window, "requestAnimationFrame");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const count = scheduled.mock.calls.length;
+        scheduled.mockRestore();
+        return count;
+      })
+      .toBe(0);
     const requestFrame = vi.spyOn(window, "requestAnimationFrame");
     try {
       content.append(document.createTextNode("More transcript content"));

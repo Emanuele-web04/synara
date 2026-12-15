@@ -437,16 +437,17 @@ it.each(["Find in file", "Replace in file"])(
   },
 );
 
+const labels = () => {
+  const diff = monaco.editor.getDiffEditors()[0];
+  return [diff?.getOriginalEditor(), diff?.getModifiedEditor()].map((editor) => ({
+    option: editor?.getOption(monaco.editor.EditorOption.ariaLabel),
+    input: editor?.getDomNode()?.querySelector('[role="textbox"]')?.getAttribute("aria-label"),
+  }));
+};
+
 it("keeps both diff inputs labelled after layout and theme updates", async () => {
   const view = await mount(true);
   await ready();
-  const labels = () => {
-    const diff = monaco.editor.getDiffEditors()[0];
-    return [diff?.getOriginalEditor(), diff?.getModifiedEditor()].map((editor) => ({
-      option: editor?.getOption(monaco.editor.EditorOption.ariaLabel),
-      input: editor?.getDomNode()?.querySelector('[role="textbox"]')?.getAttribute("aria-label"),
-    }));
-  };
   const expected = [
     { option: "Original sample.ts", input: "Original sample.ts" },
     { option: "Edit sample.ts", input: "Edit sample.ts" },

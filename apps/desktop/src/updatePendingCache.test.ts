@@ -7,19 +7,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   PendingUpdateCacheClearQueue,
   resolveElectronUpdaterCacheDir,
-  resolveElectronUpdaterCacheDirName,
   resolveElectronUpdaterLegacyZipPath,
   resolveElectronUpdaterPendingCacheDir,
 } from "./updatePendingCache";
-
-describe("resolveElectronUpdaterCacheDirName", () => {
-  it("matches electron-updater's cache directory fallback", () => {
-    expect(resolveElectronUpdaterCacheDirName(null, "Synara")).toBe("Synara");
-    expect(
-      resolveElectronUpdaterCacheDirName({ updaterCacheDirName: "Synara-updater" }, "Synara"),
-    ).toBe("Synara-updater");
-  });
-});
 
 describe("resolveElectronUpdaterPendingCacheDir", () => {
   it("matches electron-updater's pending cache path on macOS", () => {

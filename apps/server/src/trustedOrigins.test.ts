@@ -58,9 +58,35 @@ describe("trustedOrigins", () => {
     ).toBe(true);
     expect(
       isTrustedAppOrigin({
+        origin: "synara-remote://app",
+        requestOrigin: "http://127.0.0.1:58090",
+        config,
+      }),
+    ).toBe(true);
+  });
+
+  it("no longer trusts the removed Synara Beta desktop origin", () => {
+    expect(
+      isTrustedAppOrigin({
         origin: "synara-beta://app",
         requestOrigin: "http://127.0.0.1:58090",
         config,
+      }),
+    ).toBe(false);
+    expect(normalizeCorsOrigin("synara-beta://app")).toBeNull();
+    expect(
+      shouldRejectUntrustedRequestOrigin({
+        rawOrigin: "synara-beta://app",
+        requestOrigin: "http://127.0.0.1:58090",
+        config,
+      }),
+    ).toBe(true);
+    expect(
+      shouldRejectAuthMutationOrigin({
+        rawOrigin: "synara-beta://app",
+        requestOrigin: "http://127.0.0.1:58090",
+        config,
+        credentialSource: "cookie",
       }),
     ).toBe(true);
   });
@@ -133,14 +159,12 @@ describe("trustedOrigins", () => {
     expect(normalizeCorsOrigin("synara://app/")).toBe("synara://app");
     expect(normalizeCorsOrigin("synara-canary://app/")).toBe("synara-canary://app");
     expect(normalizeCorsOrigin("synara-cua://app/")).toBe("synara-cua://app");
-    expect(normalizeCorsOrigin("synara-beta://app/")).toBe("synara-beta://app");
     expect(normalizeCorsOrigin("synara-remote://app/")).toBe("synara-remote://app");
   });
 
   it("trusts every packaged desktop flavor at the request gate and rejects lookalikes", () => {
     for (const rawOrigin of [
       "synara://app",
-      "synara-beta://app",
       "synara-canary://app",
       "synara-cua://app",
       "synara-remote://app",
@@ -155,9 +179,6 @@ describe("trustedOrigins", () => {
     }
     for (const rawOrigin of [
       "synara://evil.test",
-      "synara-beta://evil.test",
-      "synara-beta://app.evil.test",
-      "synara-betas://app",
       "synara-canary://evil.test",
       "synara-cua://evil.test",
       "synara-remote://evil.test",

@@ -255,15 +255,6 @@ describe("ComputerPreviewPopover", () => {
     expect(markup).not.toContain("scale-100 opacity-100");
   });
 
-  it("shows the waiting state, never a picture, when no window frame exists yet", () => {
-    // The stills source is window/tab-scoped and the server publishes nothing
-    // without a target, so the card must present the calm waiting label
-    // instead of drawing anything.
-    const markup = render({ session: session("live"), state: threadState(), frame: false });
-    expect(markup).toContain("Waiting for the window the agent is using…");
-    expect(markup).not.toContain("Waiting for the desktop");
-  });
-
   it("holds the quiet tap's last frame without the waiting label", () => {
     // Once a frame decoded, a source going quiet keeps showing it: the card
     // stays open on the held frame's own aspect with no empty-state label

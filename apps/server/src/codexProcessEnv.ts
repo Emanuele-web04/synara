@@ -20,8 +20,10 @@ import {
 import {
   resolveBaseCodexHomePath,
   resolveCodexHomeOverlayAccountSegment,
+  resolveCodexImportOverlayPath,
   resolveSynaraCodexHomeOverlayPath,
   SYNARA_CODEX_HOME_OVERLAY_DIR,
+  withoutInheritedCodexImportHome,
 } from "./codexHomePaths.ts";
 import {
   codexAuthFs,
@@ -63,6 +65,7 @@ const SHARED_CONTINUATION_GENERATION_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SYNARA_SHARED_CONTINUATION_LOCK_DIRECTORY = ".synara-shared-continuation-v1.lock";
 const SYNARA_SHARED_CONTINUATION_LOCK_OWNER_FILE = "owner.json";
+const SYNARA_SHARED_CONTINUATION_LOCK_PUBLISH_INFIX = ".publish-";
 const SYNARA_SHARED_CONTINUATION_LOCK_QUARANTINE_INFIX = ".quarantine-";
 const SYNARA_SHARED_CONTINUATION_LOCK_TIMEOUT_MS = 10_000;
 const SYNARA_SHARED_CONTINUATION_LOCK_POLL_MS = 25;
@@ -151,6 +154,8 @@ export interface CodexProcessEnvInput {
   readonly readEnvironment?: ShellEnvironmentReader;
   readonly appendConfigToml?: string;
   readonly skipHomeOverlay?: boolean;
+  /** Server-owned history root. Account configuration and auth still come from the selected account. */
+  readonly codexImportHome?: string;
   readonly overlayEntryLinker?: CodexOverlayEntryLinker;
   readonly expectedSharedContinuationGeneration?: string;
   readonly allowLegacySharedContinuationMigration?: boolean;
@@ -817,7 +822,7 @@ function* optionalCodexEntryStatIo(entryPath: string): CodexAuthIo<BigIntStats |
 function* resolveCodexProcessSourceEnvironmentIo(
   input: CodexSourceHomeInput,
 ): CodexAuthIo<NodeJS.ProcessEnv> {
-  const env = { ...(input.env ?? process.env) };
+  const env = { ...withoutInheritedCodexImportHome(input.env ?? process.env) };
   const accountId = input.accountId?.trim();
   const sourceHint = env[CODEX_SQLITE_HOME_ENV_NAME]?.trim();
   if (
@@ -1399,6 +1404,47 @@ function sharedContinuationLockIsStale(snapshot: SharedContinuationLockSnapshot)
   return Date.now() - snapshot.createdAtMs >= SYNARA_SHARED_CONTINUATION_ORPHAN_LOCK_GRACE_MS;
 }
 
+function isSharedContinuationDirectoryRenameContention(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === "EEXIST" || code === "ENOTEMPTY";
+}
+
+async function publishSharedContinuationLock(input: {
+  readonly lockPath: string;
+  readonly token: string;
+}): Promise<boolean> {
+  const temporaryLockPath = `${input.lockPath}${SYNARA_SHARED_CONTINUATION_LOCK_PUBLISH_INFIX}${randomUUID()}`;
+  let published = false;
+  try {
+    await fs.mkdir(temporaryLockPath, { mode: 0o700 });
+    await fs.writeFile(
+      path.join(temporaryLockPath, SYNARA_SHARED_CONTINUATION_LOCK_OWNER_FILE),
+      `${JSON.stringify({ token: input.token, pid: process.pid, createdAtMs: Date.now() })}\n`,
+      { encoding: "utf8", flag: "wx", mode: 0o600 },
+    );
+    if (await lstatIfExists(input.lockPath)) {
+      return false;
+    }
+    try {
+      await fs.rename(temporaryLockPath, input.lockPath);
+      published = true;
+      return true;
+    } catch (error) {
+      if (
+        !isSharedContinuationDirectoryRenameContention(error) &&
+        !(await lstatIfExists(input.lockPath))
+      ) {
+        throw error;
+      }
+      return false;
+    }
+  } finally {
+    if (!published) {
+      await fs.rm(temporaryLockPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+}
+
 async function withSharedContinuationLock<T>(
   sourceHomePath: string,
   operation: () => Promise<T>,
@@ -1413,40 +1459,9 @@ async function withSharedContinuationLock<T>(
   let ownership: SharedContinuationLockSnapshot | undefined;
 
   while (!ownership) {
-    let created = false;
-    try {
-      await fs.mkdir(lockPath, { mode: 0o700 });
-      created = true;
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") {
-        throw error;
-      }
-    }
-
-    if (created) {
-      const emptyOwnership = await readSharedContinuationLock(lockPath);
-      if (!emptyOwnership) {
-        throw new Error(`Codex continuation lock disappeared after creation at ${lockPath}.`);
-      }
-      try {
-        await fs.writeFile(
-          path.join(lockPath, SYNARA_SHARED_CONTINUATION_LOCK_OWNER_FILE),
-          `${JSON.stringify({ token, pid: process.pid, createdAtMs: Date.now() })}\n`,
-          { encoding: "utf8", flag: "wx", mode: 0o600 },
-        );
-      } catch (error) {
-        const current = await readSharedContinuationLock(lockPath);
-        if (current && sameSharedContinuationLock(emptyOwnership, current)) {
-          await quarantineObservedSharedContinuationLock({ observed: emptyOwnership });
-        }
-        throw error;
-      }
+    if (await publishSharedContinuationLock({ lockPath, token })) {
       const claimed = await readSharedContinuationLock(lockPath);
-      if (
-        !claimed ||
-        claimed.token !== token ||
-        !sameSharedContinuationLockDirectory(emptyOwnership, claimed)
-      ) {
+      if (!claimed || claimed.token !== token) {
         throw new Error(
           `Codex continuation lock ownership changed during acquisition at ${lockPath}; refusing to remove it.`,
         );
@@ -1467,9 +1482,7 @@ async function withSharedContinuationLock<T>(
     await sleep(SYNARA_SHARED_CONTINUATION_LOCK_POLL_MS);
   }
 
-  try {
-    return await operation();
-  } finally {
+  const release = async () => {
     const observed = await readSharedContinuationLock(lockPath);
     if (!observed || !sameSharedContinuationLock(ownership, observed)) {
       throw new Error(
@@ -1481,7 +1494,25 @@ async function withSharedContinuationLock<T>(
         `Lost ownership of Codex continuation lock ${lockPath} during release; no successor was removed.`,
       );
     }
+  };
+
+  let result: T;
+  try {
+    result = await operation();
+  } catch (operationError) {
+    try {
+      await release();
+    } catch (releaseError) {
+      throw new AggregateError(
+        [operationError, releaseError],
+        `${String(operationError)}\nCould not release the Codex continuation lock: ${String(releaseError)}`,
+        { cause: operationError },
+      );
+    }
+    throw operationError;
   }
+  await release();
+  return result;
 }
 
 function isSharedContinuationEntry(entryName: string): boolean {
@@ -1498,6 +1529,9 @@ function isSharedContinuationEntry(entryName: string): boolean {
 function isSharedContinuationLockEntry(entryName: string): boolean {
   return (
     entryName === SYNARA_SHARED_CONTINUATION_LOCK_DIRECTORY ||
+    entryName.startsWith(
+      `${SYNARA_SHARED_CONTINUATION_LOCK_DIRECTORY}${SYNARA_SHARED_CONTINUATION_LOCK_PUBLISH_INFIX}`,
+    ) ||
     entryName.startsWith(
       `${SYNARA_SHARED_CONTINUATION_LOCK_DIRECTORY}${SYNARA_SHARED_CONTINUATION_LOCK_QUARANTINE_INFIX}`,
     )
@@ -2096,8 +2130,10 @@ function selectedCodexOverlaySharesContinuationState(input: {
 }
 
 export function readCodexSharedContinuationGeneration(
-  input: CodexSourceHomeInput = {},
+  input: CodexSourceHomeInput & Pick<CodexProcessEnvInput, "codexImportHome"> = {},
 ): string | undefined {
+  if (input.codexImportHome)
+    return readPreparedSharedCodexContinuationGeneration(input.codexImportHome);
   const env = resolveCodexProcessSourceEnvironment(input);
   const sourceHomePath = resolveBaseCodexHomePath(env, input.homePath);
   const shadowHomePath = input.shadowHomePath
@@ -2802,6 +2838,19 @@ async function prepareSynaraCodexHomeOverlayUnlocked(input: {
     }
   }
 
+  await writeManagedCodexOverlayConfig(overlayHomePath, sourceConfig, input.appendConfigToml);
+
+  assertSharedCodexContinuationGenerationPrepared(sourceHomePath, continuationMetadata.generation);
+
+  return overlayHomePath;
+}
+
+// Keep the generated MCP block and suppressed sections consistent across both storage scopes.
+async function writeManagedCodexOverlayConfig(
+  overlayHomePath: string,
+  sourceConfig: string,
+  appendConfigToml: string | undefined,
+): Promise<void> {
   const suppressionMarkerPath = path.join(overlayHomePath, SYNARA_CONFIG_SUPPRESSIONS_FILE);
   const suppressedSections = [
     ...new Set([
@@ -2821,7 +2870,7 @@ async function prepareSynaraCodexHomeOverlayUnlocked(input: {
     disableCodexConfigSections(sourceConfig, suppressedSections, true),
   );
   const managedSection =
-    input.appendConfigToml ??
+    appendConfigToml ??
     (await fs
       .readFile(overlayConfigPath, "utf8")
       .then(extractManagedCodexConfigSection)
@@ -2840,10 +2889,6 @@ async function prepareSynaraCodexHomeOverlayUnlocked(input: {
   }
   await writeCodexOverlayConfigAtomically(overlayConfigPath, overlayConfig);
   await writeSynaraConfigSuppressions(suppressionMarkerPath, suppressedSections);
-
-  assertSharedCodexContinuationGenerationPrepared(sourceHomePath, continuationMetadata.generation);
-
-  return overlayHomePath;
 }
 
 async function prepareSynaraCodexHomeOverlay(input: {
@@ -2896,15 +2941,83 @@ type CodexHomeOverlayPreparationInput = Pick<
   | "accountId"
   | "appendConfigToml"
   | "overlayEntryLinker"
+  | "codexImportHome"
   | "expectedSharedContinuationGeneration"
   | "allowLegacySharedContinuationMigration"
   | "explicitProviderEnvironment"
 >;
 
+// Require actual directories inside Synara state before creating links or opening SQLite.
+async function ensurePrivateCodexDirectory(directory: string, create: boolean): Promise<void> {
+  if (create) {
+    await fs.mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+  if (!(await fs.lstat(directory)).isDirectory()) {
+    throw new Error("Synara's Codex import storage must be a real directory.");
+  }
+}
+
+async function preparePrivateCodexImportOverlay(
+  input: CodexHomeOverlayPreparationInput,
+  importHome: string,
+  policy: SharedContinuationSourcePolicy,
+): Promise<string> {
+  const account = await runCodexAuthIoAsync(prepareCodexAuthTrackingIo(input));
+  if (codexPathsReferenceSameLocation(importHome, path.dirname(account.sourceConfigPath))) {
+    throw new Error("Synara's Codex import storage must be separate from the account's history.");
+  }
+  const overlays = path.join(importHome, "overlays");
+  const overlay = resolveCodexImportOverlayPath(
+    importHome,
+    account.sourceConfigPath,
+    account.authoritativeAuthFilePath,
+  );
+  return serializeCodexOverlayPreparation(overlay, async () => {
+    await ensurePrivateCodexDirectory(importHome, policy === "create-if-missing");
+    await ensurePrivateCodexDirectory(overlays, true);
+    await ensurePrivateCodexDirectory(overlay, true);
+    const entries = await fs.readdir(importHome, { withFileTypes: true });
+    if (entries.some((entry) => isCodexSqliteStateEntry(entry.name) && !entry.isFile())) {
+      throw new Error("Synara's Codex import database must be a real file.");
+    }
+    await prepareSharedCodexContinuationState({
+      sourceHomePath: importHome,
+      overlayHomePath: overlay,
+      sourcePolicy: policy,
+      ...(input.expectedSharedContinuationGeneration
+        ? { sourceRequirements: { expectedGeneration: input.expectedSharedContinuationGeneration } }
+        : {}),
+    });
+    // Share account authentication only. History, global state and caches are private.
+    const authPath = path.join(overlay, "auth.json");
+    if (await lstatIfExists(account.authoritativeAuthFilePath)) {
+      await ensureCodexOverlaySymlink({
+        entryName: "auth.json",
+        sourcePath: account.authoritativeAuthFilePath,
+        targetPath: authPath,
+        type: "file",
+      });
+    } else {
+      await fs.rm(authPath, { force: true });
+    }
+    await writeManagedCodexOverlayConfig(
+      overlay,
+      account.sourceConfigSnapshot,
+      input.appendConfigToml,
+    );
+    return overlay;
+  });
+}
+
 async function prepareCodexHomeOverlayWithSourcePolicy(
   input: CodexHomeOverlayPreparationInput,
   continuationSourcePolicy: SharedContinuationSourcePolicy,
 ): Promise<string | undefined> {
+  if (input.codexImportHome) {
+    return preparePrivateCodexImportOverlay(input, input.codexImportHome, continuationSourcePolicy);
+  }
   const env = await runCodexAuthIoAsync(resolveCodexProcessSourceEnvironmentIo(input));
   return prepareSynaraCodexHomeOverlay({
     env,
@@ -2952,8 +3065,10 @@ export async function buildCodexProcessEnv(
 ): Promise<NodeJS.ProcessEnv> {
   const baseEnv = await runCodexAuthIoAsync(resolveCodexProcessSourceEnvironmentIo(input));
   const sourceHomePath = resolveBaseCodexHomePath(baseEnv, input.homePath);
+  const continuationHome = input.codexImportHome ?? sourceHomePath;
   const overlayPreparationInput: CodexHomeOverlayPreparationInput = {
     env: baseEnv,
+    ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
     ...(input.explicitProviderEnvironment
       ? { explicitProviderEnvironment: input.explicitProviderEnvironment }
       : {}),
@@ -2984,9 +3099,9 @@ export async function buildCodexProcessEnv(
     ...(overlayHomePath || directAccountHomePath
       ? { CODEX_HOME: overlayHomePath ?? directAccountHomePath }
       : {}),
-    // Config sqlite_home has higher precedence and was validated before any
-    // overlay mutation. Route all future DB names and sidecars to one source.
-    [CODEX_SQLITE_HOME_ENV_NAME]: path.resolve(sourceHomePath),
+    // Keep databases and their sidecars together. The app-server command also
+    // sets sqlite_home explicitly, over any account or project configuration.
+    [CODEX_SQLITE_HOME_ENV_NAME]: path.resolve(continuationHome),
   };
   const platform = input.platform ?? process.platform;
   const effectiveEnv = buildProviderChildEnvironment({
@@ -3033,7 +3148,7 @@ export async function buildCodexProcessEnv(
 
   if (input.expectedSharedContinuationGeneration) {
     assertSharedCodexContinuationGenerationPrepared(
-      sourceHomePath,
+      continuationHome,
       input.expectedSharedContinuationGeneration,
     );
   }
@@ -3049,14 +3164,14 @@ export async function buildCodexProcessLaunchContext(
   const env = await buildCodexProcessEnv(input);
   const authTracking = prepareCodexAuthTracking(input);
   const authFingerprint = readCodexPreparedAuthTrackingFingerprint(authTracking);
-  const sourceHomePath = path.dirname(authTracking.sourceConfigPath);
+  const continuationHome = input.codexImportHome ?? path.dirname(authTracking.sourceConfigPath);
   if (
     !codexPathsReferenceSameLocation(
       initialAuthTracking.sourceConfigPath,
       authTracking.sourceConfigPath,
     ) ||
     !env[CODEX_SQLITE_HOME_ENV_NAME] ||
-    !codexPathsReferenceSameLocation(sourceHomePath, env[CODEX_SQLITE_HOME_ENV_NAME])
+    !codexPathsReferenceSameLocation(continuationHome, env[CODEX_SQLITE_HOME_ENV_NAME])
   ) {
     throw new Error(
       "Codex source home changed during app-server launch preparation; retry the request.",
@@ -3081,7 +3196,7 @@ export async function buildCodexProcessLaunchContext(
     env,
     authTracking,
     authFingerprint,
-    appServerArgs: buildCodexAppServerArgs(sourceHomePath),
+    appServerArgs: buildCodexAppServerArgs(continuationHome),
   };
 }
 

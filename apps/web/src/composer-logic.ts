@@ -282,27 +282,26 @@ export function isCollapsedCursorAdjacentToInlineToken(
   cursorInput: number,
   direction: "left" | "right",
 ): boolean {
+  const { left, right } = resolveComposerCursor(text, cursorInput);
+  return direction === "left" ? left : right;
+}
+
+// Editor changes need the bounded cursor and both chip edges from the same parse.
+export function resolveComposerCursor(text: string, cursorInput: number) {
   const segments = splitPromptIntoComposerSegments(text);
-  if (!segments.some(isInlineTokenSegment)) {
-    return false;
-  }
-
   const cursor = clampCollapsedComposerCursorForSegments(segments, cursorInput);
-  let collapsedOffset = 0;
-
+  let offset = 0;
+  let left = false;
+  let right = false;
   for (const segment of segments) {
+    if (offset > cursor) break;
     if (isInlineTokenSegment(segment)) {
-      if (direction === "left" && cursor === collapsedOffset + 1) {
-        return true;
-      }
-      if (direction === "right" && cursor === collapsedOffset) {
-        return true;
-      }
+      if (cursor === offset + 1) left = true;
+      if (cursor === offset) right = true;
     }
-    collapsedOffset += collapsedSegmentLength(segment);
+    offset += collapsedSegmentLength(segment);
   }
-
-  return false;
+  return { cursor, left, right };
 }
 
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {

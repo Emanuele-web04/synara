@@ -2,16 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifyProviderSetup,
-  describeOnboardingAgentSummary,
-  isOnboardingSetupStep,
   nextOnboardingStep,
   previousOnboardingStep,
   resolveLocalOnboardingCompletion,
+  resolveOnboardingImportOffer,
   resolveOnboardingSteps,
   resolveOnboardingCompletionToReconcile,
   resolveOnboardingGate,
   summarizeProviderSetup,
-  toggleSelection,
+  type OnboardingImportScan,
 } from "./logic";
 
 const COMPLETED_AT = "2026-09-07T00:00:00.000Z";
@@ -40,20 +39,36 @@ describe("onboarding steps", () => {
     remoteAvailable: true,
     offerAccount: true,
     signedIn: true,
+    offerImport: false,
   });
 
   it("shows only the local steps when this build cannot pair a phone", () => {
     expect(
-      resolveOnboardingSteps({ remoteAvailable: false, offerAccount: true, signedIn: true }),
+      resolveOnboardingSteps({
+        remoteAvailable: false,
+        offerAccount: true,
+        signedIn: true,
+        offerImport: false,
+      }),
     ).toEqual(["welcome", "agents", "tasks", "ready"]);
   });
 
   it("offers the account step only to a signed-out user and pairing only once signed in", () => {
     expect(
-      resolveOnboardingSteps({ remoteAvailable: true, offerAccount: true, signedIn: false }),
+      resolveOnboardingSteps({
+        remoteAvailable: true,
+        offerAccount: true,
+        signedIn: false,
+        offerImport: false,
+      }),
     ).toEqual(["welcome", "agents", "tasks", "pocket", "account", "ready"]);
     expect(
-      resolveOnboardingSteps({ remoteAvailable: true, offerAccount: false, signedIn: true }),
+      resolveOnboardingSteps({
+        remoteAvailable: true,
+        offerAccount: false,
+        signedIn: true,
+        offerImport: false,
+      }),
     ).toEqual(["welcome", "agents", "tasks", "pocket", "pair", "ready"]);
     expect(FULL).toEqual(["welcome", "agents", "tasks", "pocket", "account", "pair", "ready"]);
   });
@@ -70,6 +85,7 @@ describe("onboarding steps", () => {
       remoteAvailable: true,
       offerAccount: true,
       signedIn: false,
+      offerImport: false,
     });
     expect(nextOnboardingStep(signedOut, "account")).toBe("ready");
     expect(previousOnboardingStep(signedOut, "ready")).toBe("account");
@@ -78,10 +94,35 @@ describe("onboarding steps", () => {
     expect(previousOnboardingStep(signedOut, "pair")).toBe("account");
   });
 
-  it("treats everything after the welcome as a setup step", () => {
-    expect(isOnboardingSetupStep("welcome")).toBe(false);
-    expect(isOnboardingSetupStep("agents")).toBe(true);
-    expect(isOnboardingSetupStep("ready")).toBe(true);
+  it("places the import step after the agents while a Codex or Claude Code scan can still find work", () => {
+    const offered = (scan: OnboardingImportScan) =>
+      resolveOnboardingImportOffer({ importProviderConnected: true, scan });
+    const stillLooking: OnboardingImportScan[] = ["idle", "scanning", "found"];
+    expect(stillLooking.map(offered)).toEqual([true, true, true]);
+    expect(offered("empty")).toBe(false);
+    expect(offered("failed")).toBe(false);
+    expect(resolveOnboardingImportOffer({ importProviderConnected: false, scan: "found" })).toBe(
+      false,
+    );
+    const withImport = resolveOnboardingSteps({
+      remoteAvailable: false,
+      offerAccount: true,
+      signedIn: true,
+      offerImport: true,
+    });
+    expect(withImport).toEqual(["welcome", "agents", "import", "tasks", "ready"]);
+    // A scan that ends empty while the step is open moves on to the next step.
+    expect(
+      nextOnboardingStep(
+        resolveOnboardingSteps({
+          remoteAvailable: false,
+          offerAccount: true,
+          signedIn: true,
+          offerImport: false,
+        }),
+        "import",
+      ),
+    ).toBe("tasks");
   });
 });
 
@@ -281,24 +322,5 @@ describe("summarizeProviderSetup", () => {
       detecting: 1,
       checkFailed: 1,
     });
-  });
-
-  it("keeps the final welcome summary truthful until detection succeeds", () => {
-    const summaryFor = (state: "detecting" | "check-failed" | "connected") =>
-      describeOnboardingAgentSummary(summarizeProviderSetup([{ provider: "codex", state }]));
-
-    expect(summaryFor("detecting")).toBe("Checking agents…");
-    expect(summaryFor("check-failed")).toBe("Could not check all agents");
-    expect(summaryFor("connected")).toBe("1 agent connected");
-  });
-});
-
-describe("toggleSelection", () => {
-  it("adds and removes without mutating the input", () => {
-    const initial: ReadonlySet<string> = new Set(["a"]);
-    const added = toggleSelection(initial, "b");
-    expect([...added]).toEqual(["a", "b"]);
-    expect([...initial]).toEqual(["a"]);
-    expect([...toggleSelection(added, "a")]).toEqual(["b"]);
   });
 });

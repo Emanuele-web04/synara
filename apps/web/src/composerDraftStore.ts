@@ -48,10 +48,12 @@ import { DEFAULT_RUNTIME_MODE } from "./types";
 export {
   findSupersededComposerImageBlobAttachments,
   isComposerImageBlobReferenced,
+  stageQueuedComposerImageBlobs,
 } from "./composerDraftAttachments";
 export {
   captureComposerPromptHistorySavedDraft,
   composerThreadDraftIsPending,
+  queuedComposerTurnHasPendingImages,
   COMPOSER_DRAFT_STORAGE_KEY,
   COMPOSER_DRAFT_STORAGE_VERSION,
   PersistedComposerImageAttachment,
@@ -62,6 +64,7 @@ export type {
   ComposerDraftStoreState,
   ComposerFileAttachment,
   ComposerImageAttachment,
+  ComposerDraftContent,
   ComposerPromptHistorySavedDraft,
   ComposerThreadDraftState,
   DraftThreadEnvMode,

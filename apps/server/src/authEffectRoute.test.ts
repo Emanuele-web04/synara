@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthSessionId } from "@synara/contracts";
 import {
   ATTACHMENT_CANCEL_ROUTE_PATH,
+  ATTACHMENT_THUMBNAIL_ROUTE_PATH,
   ATTACHMENT_UPLOAD_ROUTE_PATH,
   LIBRARY_UPLOAD_ROUTE_PATH,
   VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
@@ -23,8 +24,10 @@ import {
 } from "./remoteSessions/sessionRegistry";
 import { ProjectId } from "@synara/contracts";
 import {
+  SessionCredentialError,
   SessionCredentialService,
   type SessionCredentialServiceShape,
+  type VerifiedSession,
 } from "./auth/Services/SessionCredentialService";
 import { ServerConfig, type ServerConfigShape } from "./config";
 import { GitCore, type GitCoreShape } from "./git/Services/GitCore";
@@ -132,6 +135,7 @@ async function withAuthEffectServer(
     | typeof binaryUploadEffectRouteLayer = authEffectRouteLayer,
   overrides?: {
     readonly remoteSessions?: RemoteSessionRegistry;
+    readonly sessionCredentials?: SessionCredentialServiceShape;
     readonly providerAdapterRegistry?: ProviderAdapterRegistryShape;
     readonly serverSettingsLayer?: Layer.Layer<ServerSettingsService, unknown>;
     readonly projectAgentRepository?: ProjectAgentRepositoryShape;
@@ -150,7 +154,10 @@ async function withAuthEffectServer(
             RemoteSessionRegistryService,
             overrides?.remoteSessions ?? new RemoteSessionRegistry(),
           ),
-          Layer.succeed(SessionCredentialService, makeSessionCredentialService()),
+          Layer.succeed(
+            SessionCredentialService,
+            overrides?.sessionCredentials ?? makeSessionCredentialService(),
+          ),
           Layer.succeed(
             ProviderAdapterRegistry,
             overrides?.providerAdapterRegistry ?? {
@@ -336,6 +343,58 @@ describe("authEffectRouteLayer", () => {
     });
   });
 
+  it("expires only legacy desktop cookies authenticated by this install", async () => {
+    const sideEffects = { count: 0 };
+    const config = {
+      mode: "desktop",
+      host: "127.0.0.1",
+      publicUrl: undefined,
+    } as ServerConfigShape;
+    const verify = vi.fn((token: string) =>
+      token === "own-legacy"
+        ? Effect.succeed({ method: "browser-session-cookie" } as VerifiedSession)
+        : Effect.fail(new SessionCredentialError({ message: "Invalid signer" })),
+    );
+    await withAuthEffectServer(
+      config,
+      makeServerAuth(sideEffects),
+      async (serverOrigin) => {
+        const response = await fetch(`${serverOrigin}/api/auth/bootstrap`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            cookie: [
+              "synara_session_51423=own-legacy",
+              "synara_session_52354=other-legacy",
+              "synara_session_beta=beta",
+              "synara_session=web",
+            ].join("; "),
+          },
+          body: JSON.stringify({ credential: "PAIRINGTOKEN" }),
+        });
+
+        expect(response.status).toBe(200);
+        const setCookies = response.headers.getSetCookie();
+        expect(setCookies).toHaveLength(2);
+        const expired = setCookies.filter((value) => value.includes("Max-Age=0"));
+        expect(expired.map((value) => value.split("=")[0])).toEqual(["synara_session_51423"]);
+        expect(setCookies.find((value) => value.startsWith("synara_session_synara="))).toContain(
+          "cookie-token",
+        );
+        expect(verify.mock.calls).toEqual([["own-legacy"], ["other-legacy"]]);
+        expect(sideEffects.count).toBe(1);
+      },
+      authEffectRouteLayer,
+      {
+        sessionCredentials: {
+          ...makeSessionCredentialService(),
+          cookieName: "synara_session_synara",
+          verify,
+        },
+      },
+    );
+  });
+
   it("rejects every cookie-authenticated mutation without a trusted origin", async () => {
     const sideEffects = { count: 0 };
     const config = {
@@ -436,8 +495,8 @@ describe("authEffectRouteLayer", () => {
 
 describe("binaryUploadEffectRouteLayer", () => {
   it.each([
-    { origin: "synara-beta://app", authorized: true, status: 500 },
-    { origin: "synara-beta://app", authorized: false, status: 401 },
+    { origin: "synara-remote://app", authorized: true, status: 500 },
+    { origin: "synara-remote://app", authorized: false, status: 401 },
     { origin: "https://untrusted.example.test", authorized: true, status: 403 },
   ])(
     "preserves trusted CORS on failed uploads: $origin / $status",
@@ -707,6 +766,60 @@ describe("binaryUploadEffectRouteLayer", () => {
             });
           expect((await cancel()).status).toBe(200);
           expect((await cancel()).status).toBe(200);
+        },
+        binaryUploadEffectRouteLayer,
+      );
+    } finally {
+      fs.rmSync(attachmentsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("stores an uploaded image's thumbnail beside it and rejects non-image bytes", async () => {
+    const attachmentsDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-thumbnail-route-"));
+    const config = {
+      host: "0.0.0.0",
+      publicUrl: new URL("https://synara.example.test/"),
+      attachmentsDir,
+    } as ServerConfigShape;
+    try {
+      await withAuthEffectServer(
+        config,
+        makeServerAuth({ count: 0 }),
+        async (serverOrigin) => {
+          const authorization = { Authorization: "Bearer bearer-token" };
+          const uploadParams = new URLSearchParams({
+            type: "image",
+            threadId: "thread-1",
+            name: "screen.png",
+            mimeType: "image/png",
+          });
+          const upload = await fetch(
+            `${serverOrigin}${ATTACHMENT_UPLOAD_ROUTE_PATH}?${uploadParams}`,
+            { method: "POST", headers: authorization, body: Uint8Array.from([1, 2, 3]) },
+          );
+          const { id } = (await upload.json()) as { readonly id: string };
+          const thumbnailUrl = `${serverOrigin}${ATTACHMENT_THUMBNAIL_ROUTE_PATH}?${new URLSearchParams(
+            { threadId: "thread-1", attachmentId: id },
+          )}`;
+
+          const rejected = await fetch(thumbnailUrl, {
+            method: "POST",
+            headers: authorization,
+            body: Buffer.from("<svg/>"),
+          });
+          expect(rejected.status).toBe(415);
+
+          const stored = await fetch(thumbnailUrl, {
+            method: "POST",
+            headers: authorization,
+            body: Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64"),
+          });
+          expect(stored.status).toBe(204);
+          const objectFiles = fs
+            .readdirSync(path.join(attachmentsDir, "objects"), { recursive: true })
+            .map(String);
+          expect(objectFiles.some((entry) => entry.endsWith(`${id}.png.thumb`))).toBe(true);
+          expect(fs.readdirSync(path.join(attachmentsDir, ".staging"))).toEqual([]);
         },
         binaryUploadEffectRouteLayer,
       );

@@ -144,7 +144,7 @@ function PluginGlyph({ plugin }: { plugin: ProviderPluginDescriptor }) {
   if (logo && !logoFailed) {
     return (
       <span
-        className="inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border/60 bg-background"
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border bg-background"
         style={accent ? { boxShadow: `0 0 0 0.5px ${accent}25` } : undefined}
       >
         <img
@@ -162,7 +162,7 @@ function PluginGlyph({ plugin }: { plugin: ProviderPluginDescriptor }) {
     const BrandIcon = brand.icon;
     return (
       <span
-        className="inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border/60 bg-background"
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border bg-background"
         style={accent ? { boxShadow: `0 0 0 0.5px ${accent}25` } : undefined}
       >
         <BrandIcon
@@ -218,7 +218,7 @@ function TabButton({
         COARSE_HIT_AREA_CLASS_NAME,
         active
           ? "border-foreground text-foreground"
-          : "border-transparent text-muted-foreground hover:text-foreground/80",
+          : "border-transparent text-muted-foreground hover:text-muted-foreground",
       )}
       aria-pressed={active}
       onClick={onClick}
@@ -266,7 +266,7 @@ function ProviderToggleButton({
 
 function EmptyPanel({ title, description }: { title: string; description: string }) {
   return (
-    <div className="flex min-h-40 items-center justify-center rounded-xl border border-dashed border-border/60 bg-background/40 px-5 py-6 text-center">
+    <div className="flex min-h-40 items-center justify-center rounded-xl border border-dashed border-border bg-background/40 px-5 py-6 text-center">
       <div className="max-w-sm space-y-1">
         <p className="text-ui-lg leading-snug font-medium text-foreground">{title}</p>
         <p className="text-ui leading-snug text-muted-foreground">{description}</p>
@@ -287,7 +287,7 @@ function InlineWarning({ children }: { children: ReactNode }) {
 function InstalledStatus({ installed }: { installed: boolean }) {
   if (!installed) return null;
   return (
-    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/40 text-muted-foreground/60">
+    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-[color:var(--color-border-light)] text-[var(--color-text-foreground-tertiary)]">
       <CheckIcon className="size-3.5" />
     </span>
   );
@@ -438,11 +438,12 @@ export function PluginLibrary(props?: {
     (selectedTab === "plugins"
       ? providerCapabilities[selectedProvider].plugins
       : providerCapabilities[selectedProvider].skills);
+  const disabledProviders = new Set(settings.disabledProviders);
   const providerFallbackOrder =
     selectedTab === "plugins"
       ? enabledProviderOrder
       : [preferredProvider, ...enabledProviderOrder.filter((p) => p !== preferredProvider)].filter(
-          (provider) => !settings.disabledProviders.includes(provider),
+          (provider) => !disabledProviders.has(provider),
         );
   const effectiveProvider = supportsSelectedTab
     ? selectedProvider
@@ -556,7 +557,7 @@ export function PluginLibrary(props?: {
       {/* Scrolls sideways when the providers outgrow the bar; the block padding leaves room
           for the pills' coarse-pointer hit areas inside the scroller. */}
       <div className="-my-2 min-w-0 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="inline-flex rounded-full border border-border/60 bg-background/60 p-0.5">
+        <div className="inline-flex rounded-full border border-border bg-background/60 p-0.5">
           {enabledProviderOrder.map((provider) => {
             const capabilities = providerCapabilities[provider];
             const label = PROVIDER_DISPLAY_NAMES[provider];
@@ -602,7 +603,7 @@ export function PluginLibrary(props?: {
         <InputGroup className="rounded-xl bg-background/70 shadow-xs">
           <InputGroupAddon>
             <InputGroupText>
-              <SearchIcon className="size-4 text-muted-foreground/60" />
+              <SearchIcon className="size-4 text-[var(--color-text-foreground-tertiary)]" />
             </InputGroupText>
           </InputGroupAddon>
           <InputGroupInput

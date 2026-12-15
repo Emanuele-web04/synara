@@ -209,7 +209,8 @@ function ShortcutRecorder({
     if (isSaving) return;
     setIsSaving(true);
     setFrozenView(view);
-    const applied = await onApply(edits);
+    // A rejected apply counts as not applied, so the dialog never stays stuck saving.
+    const applied = await onApply(edits).catch(() => false);
     // Closed (Escape) or replaced by a newer open while the save was in flight: that
     // dialog is no longer this one to close or update.
     if (!liveRef.current) return;
@@ -366,7 +367,7 @@ function ShortcutRecorder({
             ))}
           </>
         ) : (
-          <span className="text-ui font-medium text-muted-foreground/70">
+          <span className="text-ui font-medium text-[var(--color-text-foreground-tertiary)]">
             {t("settings:typeAShortcut")}
           </span>
         )}
@@ -412,7 +413,7 @@ function ShortcutRecorder({
           ) : (
             <>
               <CircleCheckIcon className="mt-px size-3.5 shrink-0 text-success" />
-              <span className="text-foreground/85">
+              <span className="text-foreground">
                 {shortcutLabel(recorded)} {t("settings:isAvailable")}
               </span>
             </>

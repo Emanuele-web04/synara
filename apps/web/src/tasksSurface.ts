@@ -10,7 +10,7 @@ import { create } from "zustand";
 
 import { isBetaFeatureOn } from "./betaFeatures";
 
-/** Tasks replaces Kanban in Stable and Beta, with the board accessible from its switch. */
+/** Tasks replaces Kanban in all builds, with the board accessible from its switch. */
 export const TASKS_OFFERED_BY_BUILD = isBetaFeatureOn("tasks");
 
 const useTasksRefusalStore = create<{ refused: boolean }>(() => ({ refused: false }));

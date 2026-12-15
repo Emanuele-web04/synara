@@ -774,6 +774,7 @@ export class DesktopAppSnapManager {
    */
   async startPermissionSetup(
     permissions: readonly DesktopAppSnapPermissionKind[],
+    options: { readonly throwOnFailure?: boolean } = {},
   ): Promise<DesktopAppSnapState> {
     if (this.#platform !== "macos" || this.#disposed) return this.getState();
     if (permissions.length === 0) return this.getState();
@@ -783,30 +784,37 @@ export class DesktopAppSnapManager {
     this.#permissionCheckCache.clear();
     // Explicit registration preflight plus a grant check, with no TCC mutation
     // or permission prompt. Unresolvable copies never start a polling coach.
-    if (
-      !(await this.#runPermissionCommand(
-        "--prepare-permission-setup",
-        permissions,
-        false,
-        generation,
-      ))
-    ) {
-      return this.getState();
+    const prepared = await this.#runPermissionCommand(
+      "--prepare-permission-setup",
+      permissions,
+      false,
+      generation,
+    );
+    if (prepared && !this.#disposed && generation === this.#guideSessionGeneration) {
+      this.#guidePaneQueue = [...new Set(permissions)]
+        .sort(
+          (left, right) =>
+            APP_SNAP_PERMISSION_SETUP_ORDER.indexOf(left) -
+            APP_SNAP_PERMISSION_SETUP_ORDER.indexOf(right),
+        )
+        .map((kind) => APP_SNAP_PERMISSION_KIND_GUIDE_PANES[kind]);
+      this.#guideSessionKinds = [...permissions];
+      this.#guideSessionOpensSettings = true;
+      this.#guideSessionOpenedSettings = false;
+      this.#advancePermissionGuide();
+      await this.#reconcileWatchProcess();
     }
-    if (this.#disposed || generation !== this.#guideSessionGeneration) return this.getState();
-    this.#guidePaneQueue = [...new Set(permissions)]
-      .sort(
-        (left, right) =>
-          APP_SNAP_PERMISSION_SETUP_ORDER.indexOf(left) -
-          APP_SNAP_PERMISSION_SETUP_ORDER.indexOf(right),
-      )
-      .map((kind) => APP_SNAP_PERMISSION_KIND_GUIDE_PANES[kind]);
-    this.#guideSessionKinds = [...permissions];
-    this.#guideSessionOpensSettings = true;
-    this.#guideSessionOpenedSettings = false;
-    this.#advancePermissionGuide();
-    await this.#reconcileWatchProcess();
-    return this.getState();
+    const state = this.getState();
+    // Computer's setup RPC needs a rejection. A watcher error after a successful
+    // preflight belongs to AppSnap and does not invalidate the permission guide.
+    if (
+      options.throwOnFailure &&
+      state.status === "error" &&
+      (state.permissionSetupErrorCode || (!prepared && generation === this.#guideSessionGeneration))
+    ) {
+      throw new Error(state.message ?? "The native helper could not verify macOS permissions.");
+    }
+    return state;
   }
 
   async listPendingCaptures(): Promise<DesktopAppSnapCapture[]> {

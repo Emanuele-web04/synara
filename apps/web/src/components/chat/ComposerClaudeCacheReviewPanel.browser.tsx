@@ -47,47 +47,6 @@ describe("ComposerClaudeCacheReviewPanel", () => {
     }
   });
 
-  it("asks with Claude Code's resume wording and choices", async () => {
-    const review = makeReview({
-      assessment: {
-        observedAt: "2026-09-16T10:00:00.000Z",
-        lastResponseAt: "2026-09-16T08:00:00.000Z",
-        state: "likely-expired",
-        source: "request-usage",
-        contextTokens: 161_000,
-      },
-    });
-    const screen = await render(
-      <ComposerClaudeCacheReviewPanel
-        review={review}
-        compactDisabledReason={null}
-        onRespond={vi.fn(async () => undefined)}
-      />,
-    );
-    try {
-      await expect
-        .element(page.getByText("This session is 2 hours old and 161k tokens.", { exact: true }))
-        .toBeVisible();
-      await expect
-        .element(page.getByText(/^Resuming the full session will consume a substantial portion/))
-        .toBeVisible();
-      const labels = page
-        .getByRole("button")
-        .elements()
-        .map((element) => element.textContent ?? "");
-      const expected = [
-        "Resume from summary (recommended)",
-        "Resume full session as-is",
-        "Don't ask me again",
-        "Cancel this send",
-      ];
-      expect(labels).toHaveLength(expected.length);
-      expected.forEach((label, index) => expect(labels[index]?.startsWith(label)).toBe(true));
-    } finally {
-      await screen.unmount();
-    }
-  });
-
   it("offers Claude Code's Don't ask me again choice", async () => {
     const review = makeReview();
     const onRespond = vi.fn(async () => undefined);

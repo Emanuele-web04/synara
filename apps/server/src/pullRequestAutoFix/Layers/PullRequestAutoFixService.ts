@@ -4,7 +4,7 @@
 //          that chat, one fix per chat at a time (like Claude Code's CI monitor, which wakes
 //          the one session for every bound PR). All decisions live in
 //          `pullRequestAutoFixDecision.ts`.
-// Layer: Server background service (Stable and Beta; each PR watch is opt-in)
+// Layer: Server background service (all builds; each PR watch is opt-in)
 
 import {
   CommandId,

@@ -1,5 +1,18 @@
+import { Session } from "node:inspector/promises";
+import { setImmediate } from "node:timers/promises";
 import { EventId, ThreadId, type OrchestrationEvent } from "@synara/contracts";
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, PubSub, Queue, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  PubSub,
+  Queue,
+  Stream,
+} from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -39,6 +52,56 @@ const activityEvent = (
 });
 
 describe("makeCursorSafeSnapshotLiveStream", () => {
+  it.each(["snapshot", "batched replay"] as const)(
+    "releases its %s after a subscriber has advanced to live events",
+    async (mode) => {
+      const session = new Session();
+      session.connect();
+      try {
+        await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const live = yield* Queue.unbounded<OrchestrationEvent>();
+              const delivered = yield* Deferred.make<void>();
+              const advanced = yield* Deferred.make<void>();
+              let bootstrap: WeakRef<OrchestrationEvent> | undefined;
+              const makeItem = Effect.sync(() => {
+                const item = event(1);
+                bootstrap = new WeakRef(item);
+                return item;
+              });
+              yield* makeCursorSafeSnapshotLiveStream({
+                subscribeLive: Effect.succeed(Stream.fromQueue(live)),
+                snapshot: makeItem,
+                snapshotSequence: (item) => item.sequence,
+                getHighWaterSequence: Effect.succeed(1),
+                replay: () => (mode === "snapshot" ? Stream.empty : Stream.fromEffect(makeItem)),
+                ...(mode === "batched replay" ? { resumeFromSequence: 0, batchReplay: true } : {}),
+              }).pipe(
+                Stream.runForEach((item) =>
+                  Deferred.succeed(item.kind === "event" ? advanced : delivered, undefined),
+                ),
+                Effect.forkScoped,
+              );
+              yield* Deferred.await(delivered);
+              yield* Queue.offer(live, event(2));
+              yield* Deferred.await(advanced);
+              expect(bootstrap).toBeDefined();
+              // WeakRef targets live until the end of the current JS job.
+              yield* Effect.promise(async () => {
+                await setImmediate();
+                await session.post("HeapProfiler.collectGarbage");
+              });
+              expect(bootstrap?.deref()).toBeUndefined();
+            }),
+          ),
+        );
+      } finally {
+        session.disconnect();
+      }
+    },
+  );
+
   it("delivers 1100 finite replay events with one millisecond acknowledgements", async () => {
     const rows = Array.from({ length: 1100 }, (_, index) => event(index + 1));
     const items = await Effect.runPromise(
@@ -624,7 +687,7 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
     ]);
   });
 
-  it("batches the resume gap into one replay item followed by live events", async () => {
+  it.each([5, 250])("batches resume through sequence %i before live events", async (highWater) => {
     const items = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -635,14 +698,15 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
             ),
             snapshot: Effect.die(new Error("cursor resume must not load the snapshot")),
             snapshotSequence: () => 0,
-            getHighWaterSequence: Effect.succeed(5),
+            getHighWaterSequence: Effect.succeed(highWater),
             resumeFromSequence: 3,
+            resumeReplayFits: () => Effect.succeed(true),
             batchReplay: true,
             replay: () =>
               Stream.concat(
-                Stream.fromEffect(PubSub.publish(live, event(6))).pipe(Stream.drain),
+                Stream.fromEffect(PubSub.publish(live, event(highWater + 1))).pipe(Stream.drain),
                 // Out-of-fence rows stay filtered out of the batch.
-                Stream.make(event(3), event(4), event(5), event(6)),
+                Stream.make(event(3), event(4), event(highWater), event(highWater + 1)),
               ),
           }).pipe(Stream.take(2), Stream.runCollect);
         }),
@@ -650,9 +714,38 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
     );
 
     expect(Array.from(items)).toEqual([
-      { kind: "replay", events: [event(4), event(5)] },
-      { kind: "event", event: event(6) },
+      { kind: "replay", events: [event(4), event(highWater)], highWaterSequence: highWater },
+      { kind: "event", event: event(highWater + 1) },
     ]);
+  });
+
+  it("loads a fresh snapshot if a purge made the captured global replay incomplete", async () => {
+    let eventsRead = false;
+    const items = await Effect.runPromise(
+      makeCursorSafeSnapshotLiveStream({
+        subscribeLive: Effect.succeed(Stream.empty),
+        snapshot: Effect.succeed({ snapshotSequence: 6 }),
+        snapshotSequence: (snapshot) => snapshot.snapshotSequence,
+        getHighWaterSequence: Effect.succeed(6),
+        resumeFromSequence: 3,
+        batchReplay: true,
+        emitEmptyBatchReplay: true,
+        replay: () =>
+          Stream.fromEffect(
+            Effect.sync(() => {
+              eventsRead = true;
+              return event(6);
+            }),
+          ),
+        validateReplaySuffix: (cursor) =>
+          Effect.sync(() => {
+            expect(eventsRead).toBe(true);
+            expect(cursor).toBe(3);
+            return false;
+          }),
+      }).pipe(Stream.take(1), Stream.runCollect),
+    );
+    expect(Array.from(items)).toEqual([{ kind: "snapshot", snapshot: { snapshotSequence: 6 } }]);
   });
 
   it("emits no replay item when the batched resume gap is empty", async () => {
@@ -1011,5 +1104,52 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
       code: "ORCHESTRATION_RESNAPSHOT_REQUIRED",
       retryable: true,
     });
+  });
+
+  it("emits an empty batched replay with highWaterSequence when emitEmptyBatchReplay is enabled", async () => {
+    const items = await Effect.runPromise(
+      makeCursorSafeSnapshotLiveStream({
+        subscribeLive: Effect.succeed(Stream.succeed(event(6))),
+        resumeFromSequence: 4,
+        batchReplay: true,
+        emitEmptyBatchReplay: true,
+        snapshot: Effect.fail("should not load full snapshot"),
+        snapshotSequence: () => 0,
+        getHighWaterSequence: Effect.succeed(5),
+        replay: () => Stream.empty,
+      }).pipe(Stream.take(2), Stream.runCollect, Effect.timeout("1 second")),
+    );
+
+    expect(items).toEqual([
+      { kind: "replay", events: [], highWaterSequence: 5 },
+      { kind: "event", event: event(6) },
+    ]);
+  });
+
+  it("emits progressive preview before loading the full snapshot", async () => {
+    const order: string[] = [];
+    const items = await Effect.runPromise(
+      makeCursorSafeSnapshotLiveStream({
+        subscribeLive: Effect.succeed(Stream.succeed(event(12))),
+        preview: Effect.sync(() => {
+          order.push("preview");
+          return Option.some({ snapshotSequence: 10, partial: true });
+        }),
+        snapshot: Effect.sync(() => {
+          order.push("snapshot");
+          return { snapshotSequence: 11, partial: false };
+        }),
+        snapshotSequence: (snapshot) => snapshot.snapshotSequence,
+        getHighWaterSequence: Effect.succeed(11),
+        replay: () => Stream.empty,
+      }).pipe(Stream.take(3), Stream.runCollect, Effect.timeout("1 second")),
+    );
+
+    expect(order).toEqual(["preview", "snapshot"]);
+    expect(items).toEqual([
+      { kind: "preview", snapshot: { snapshotSequence: 10, partial: true } },
+      { kind: "snapshot", snapshot: { snapshotSequence: 11, partial: false } },
+      { kind: "event", event: event(12) },
+    ]);
   });
 });

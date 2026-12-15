@@ -4,10 +4,11 @@
 
 import { type ProjectId, ThreadId } from "@synara/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import {
-  type EmptyRouteRestoreRecoveryState,
+  type ThreadRouteRecoveryState,
+  resolveThreadRouteRecoveryState,
   shouldHoldMissingThreadRouteFallback,
   shouldStartMissingThreadRouteRecovery,
 } from "../chatRouteRestore";
@@ -22,10 +23,17 @@ import { isSplitRoute } from "../splitViewRoute";
 import { selectSplitView, useSplitViewStore } from "../splitViewStore";
 import { useStore } from "../store";
 import { createThreadExistsSelector, createThreadProjectIdSelector } from "../storeSelectors";
-import { ChatPaneKeepAliveProvider } from "../components/chat/ChatPaneKeepAlive";
+import { ChatPaneKeepAliveProvider, KeptChatPanesHold } from "../components/chat/ChatPaneKeepAlive";
 import { SingleChatSurface } from "../components/chat/SingleChatSurface";
-import { SplitChatSurface } from "../components/chat/SplitChatSurface";
 import { resolveSingleProjectId } from "./-chatThreadRoute.logic";
+
+// Split views are opt-in; lazy-load the multi-pane surface so single-chat cold
+// starts do not parse split layout machinery on the boot path.
+const SplitChatSurface = lazy(() =>
+  import("../components/chat/SplitChatSurface").then((module) => ({
+    default: module.SplitChatSurface,
+  })),
+);
 
 // The single and split surfaces swap below this provider, which keeps the chat they both
 // show mounted across the swap.
@@ -62,8 +70,18 @@ function ChatThreadRouteContent() {
     draftProjectId: draftThreadState?.projectId ?? null,
   });
   const navigate = useNavigate();
-  const [missingThreadRecoveryState, setMissingThreadRecoveryState] =
-    useState<EmptyRouteRestoreRecoveryState>("idle");
+  const [missingThreadRecovery, setMissingThreadRecovery] =
+    useState<ThreadRouteRecoveryState | null>(null);
+  // The raw record, not the derived state: a record left by another thread route reads as
+  // "idle" below but still has to be cleared, or returning to that thread would see it again.
+  const missingThreadRecoveryRef = useRef(missingThreadRecovery);
+  missingThreadRecoveryRef.current = missingThreadRecovery;
+  // Derived per thread id: a state recorded for the previous route reads as "idle" here,
+  // even in the commit before the deferred reset below lands.
+  const missingThreadRecoveryState = resolveThreadRouteRecoveryState(
+    missingThreadRecovery,
+    threadId,
+  );
   const mountedRef = useRef(true);
   const missingThreadRecoveryRunRef = useRef(0);
   // Synchronous re-entry guard: the "pending" transition below is deferred (async
@@ -73,6 +91,7 @@ function ChatThreadRouteContent() {
   const recoveryStartedRef = useRef(false);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
@@ -81,18 +100,31 @@ function ChatThreadRouteContent() {
   useEffect(() => {
     // Invalidate any in-flight recovery and start a fresh episode for the new
     // thread route. The run bump + guard reset are synchronous (so a stale async
-    // completion cannot stamp "done"); the state reset is deferred async setState.
-    missingThreadRecoveryRunRef.current += 1;
+    // completion cannot stamp "done"); the state reset is deferred async setState,
+    // and until it lands the state is already read as "idle" for the new thread.
+    // Skip scheduling a reset timer when no recovery record exists for any thread.
+    const resetRun = (missingThreadRecoveryRunRef.current += 1);
     recoveryStartedRef.current = false;
-    const timer = window.setTimeout(() => setMissingThreadRecoveryState("idle"), 0);
+    if (missingThreadRecoveryRef.current === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      if (mountedRef.current && missingThreadRecoveryRunRef.current === resetRun) {
+        setMissingThreadRecovery(null);
+      }
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [threadId]);
 
   useEffect(() => {
     if (routeThreadExists && missingThreadRecoveryState !== "idle") {
-      missingThreadRecoveryRunRef.current += 1;
+      const resetRun = (missingThreadRecoveryRunRef.current += 1);
       recoveryStartedRef.current = false;
-      const timer = window.setTimeout(() => setMissingThreadRecoveryState("idle"), 0);
+      const timer = window.setTimeout(() => {
+        if (mountedRef.current && missingThreadRecoveryRunRef.current === resetRun) {
+          setMissingThreadRecovery(null);
+        }
+      }, 0);
       return () => window.clearTimeout(timer);
     }
     return undefined;
@@ -119,7 +151,7 @@ function ChatThreadRouteContent() {
         // was invalidated in the meantime.
         const pendingTimer = window.setTimeout(() => {
           if (missingThreadRecoveryRunRef.current === recoveryRun) {
-            setMissingThreadRecoveryState("pending");
+            setMissingThreadRecovery({ threadId, state: "pending" });
           }
         }, 0);
         const fallbackDelay = waitForEmptyRouteRestoreFallbackDelay();
@@ -129,7 +161,7 @@ function ChatThreadRouteContent() {
           .finally(() => {
             window.clearTimeout(pendingTimer);
             if (mountedRef.current && missingThreadRecoveryRunRef.current === recoveryRun) {
-              setMissingThreadRecoveryState("done");
+              setMissingThreadRecovery({ threadId, state: "done" });
             }
           });
         return;
@@ -189,7 +221,11 @@ function ChatThreadRouteContent() {
   }
 
   if (splitView && search.splitViewId) {
-    return <SplitChatSurface splitViewId={search.splitViewId} routeThreadId={threadId} />;
+    return (
+      <Suspense fallback={<KeptChatPanesHold />}>
+        <SplitChatSurface splitViewId={search.splitViewId} routeThreadId={threadId} />
+      </Suspense>
+    );
   }
 
   if (!routeThreadExists) {

@@ -11,11 +11,13 @@ import { makeActivity, makeThread } from "../../storeTestFixtures";
 import { enrichSubagentWorkEntries } from "../ChatView.logic";
 import {
   deriveSubagentRunCard,
+  deriveSubagentToolProgress,
   describeSubagentRunHeader,
   describeSubagentRunRow,
   EMPTY_SUBAGENT_RUN_SCAN,
   findLatestSubagentThreadRun,
   firstLinePreview,
+  formatSubagentRunModelLabel,
   foldSubagentRunWorkEntries,
   NO_RUNNING_AGENTS,
   scanSubagentRunCards,
@@ -329,7 +331,96 @@ describe("foldSubagentRunWorkEntries", () => {
   });
 });
 
+const collab = (id: string, createdAt: string, rawStatus: string) =>
+  makeActivity({
+    id,
+    createdAt,
+    turnId: "turn-1",
+    kind: rawStatus === "stopped" ? "tool.completed" : "tool.updated",
+    payload: {
+      itemType: "collab_agent_tool_call",
+      status: rawStatus === "stopped" ? "failed" : "inProgress",
+      data: {
+        toolCallId: "same-id",
+        tool: "task",
+        receiverThreadIds: ["same-id"],
+        agentsStates: { "same-id": { status: rawStatus, agentId: "same-id" } },
+      },
+    },
+  });
+
 describe("deriveSubagentRunCard", () => {
+  it("labels each row with its full model and effort, from the launch, its child, or the parent", () => {
+    const work = spawn("launch", launchedAtIso, [
+      // A bare Claude alias names its release; effort is the parent session's.
+      { threadId: "a", rawStatus: "running", model: "opus" },
+      // A worker tier's effort wins over the parent's.
+      { threadId: "b", rawStatus: "running", model: "sonnet", effort: "low" },
+      // No requested model: the child thread's own selection.
+      { threadId: "c", rawStatus: "running", resolvedThreadId: "subagent:parent:c" },
+    ]);
+    const [folded] = foldSubagentRunWorkEntries([work]);
+    const card = deriveSubagentRunCard({
+      subagents: folded!.subagents ?? [],
+      run: folded!.subagentRun!,
+      threads: [
+        childThread(PARENT, {
+          parentThreadId: null,
+          sourceThreadId: null,
+          modelSelection: {
+            provider: "claudeAgent",
+            model: "claude-sonnet-5-5",
+            options: { effort: "high" },
+          },
+        }),
+        childThread("subagent:parent:c", {
+          modelSelection: {
+            provider: "claudeAgent",
+            model: "claude-opus-5-5",
+            options: { effort: "max" },
+          },
+        }),
+      ],
+      parentThreadId: PARENT,
+    });
+    expect(
+      card.rows.map((row) => [
+        row.model?.selection.provider,
+        row.model ? formatSubagentRunModelLabel(row.model) : undefined,
+      ]),
+    ).toEqual([
+      ["claudeAgent", "Opus 5.5 · High"],
+      ["claudeAgent", "Sonnet 5.5 · Low"],
+      ["claudeAgent", "Opus 5.5 · Max"],
+    ]);
+  });
+
+  it("names a Codex row's requested effort, and has no model before any thread is known", () => {
+    const work = spawn("launch", launchedAtIso, [
+      { threadId: "a", rawStatus: "running", model: "gpt-5.5", effort: "high" },
+    ]);
+    const [folded] = foldSubagentRunWorkEntries([work]);
+    const input = { subagents: folded!.subagents ?? [], run: folded!.subagentRun! };
+    const codex = deriveSubagentRunCard({
+      ...input,
+      threads: [
+        childThread(PARENT, {
+          parentThreadId: null,
+          sourceThreadId: null,
+          modelSelection: {
+            provider: "codex",
+            model: "gpt-5.5",
+            options: { reasoningEffort: "low" },
+          },
+        }),
+      ],
+      parentThreadId: PARENT,
+    });
+    expect(formatSubagentRunModelLabel(codex.rows[0]!.model!)).toBe("GPT-5.5 · High");
+    const unknown = deriveSubagentRunCard({ ...input, threads: [], parentThreadId: PARENT });
+    expect(unknown.rows[0]!.model).toBeNull();
+  });
+
   it.each([
     { outcome: "stopped", confirmed: true, phase: "running" },
     { outcome: "stopped", confirmed: false, phase: "stopped" },
@@ -374,23 +465,6 @@ describe("deriveSubagentRunCard", () => {
           },
         }),
       ];
-      const collab = (id: string, createdAt: string, rawStatus: string) =>
-        makeActivity({
-          id,
-          createdAt,
-          turnId: "turn-1",
-          kind: rawStatus === "stopped" ? "tool.completed" : "tool.updated",
-          payload: {
-            itemType: "collab_agent_tool_call",
-            status: rawStatus === "stopped" ? "failed" : "inProgress",
-            data: {
-              toolCallId: "same-id",
-              tool: "task",
-              receiverThreadIds: ["same-id"],
-              agentsStates: { "same-id": { status: rawStatus, agentId: "same-id" } },
-            },
-          },
-        });
       const completeHistory = [
         ...history.slice(0, 2),
         collab("launch", startedAt, "running"),
@@ -952,17 +1026,15 @@ describe("scanSubagentRunCards", () => {
   });
 });
 
-describe("summarizeRunningAgents", () => {
-  const tasks = (
-    running: Array<
-      Omit<RunningSubagentTasks["running"][number], "resumed"> & { resumed?: boolean }
-    >,
-    trackedKeys: string[] = [],
-  ): RunningSubagentTasks => ({
-    running: running.map((task) => ({ resumed: false, ...task })),
-    trackedKeys: new Set([...trackedKeys, ...running.map((task) => task.toolUseId ?? task.taskId)]),
-  });
+const tasks = (
+  running: Array<Omit<RunningSubagentTasks["running"][number], "resumed"> & { resumed?: boolean }>,
+  trackedKeys: string[] = [],
+): RunningSubagentTasks => ({
+  running: running.map((task) => ({ resumed: false, ...task })),
+  trackedKeys: new Set([...trackedKeys, ...running.map((task) => task.toolUseId ?? task.taskId)]),
+});
 
+describe("summarizeRunningAgents", () => {
   it("adds tasks and child threads that no card shows, once each", () => {
     const folded = foldSubagentRunWorkEntries([
       spawn("launch", launchedAtIso, [{ threadId: "toolu_card", background: true }]),
@@ -1147,4 +1219,30 @@ it("retains each launch position so narration can separate distinct children", (
     ["subagent-run:first", launchedAtIso, ["a"]],
     ["subagent-run:second", second.createdAt, ["b"]],
   ]);
+});
+
+describe("deriveSubagentToolProgress", () => {
+  const command = (id: string, createdAt: string, text: string) =>
+    makeActivity({
+      id,
+      turnId: "child-turn",
+      createdAt,
+      kind: "item.completed",
+      payload: { itemType: "command_execution", data: { toolCallId: id, command: text } },
+    });
+
+  it("counts the child's tool calls and reports the newest command", () => {
+    const progress = deriveSubagentToolProgress([
+      command("first", "2026-10-10T00:00:01.000Z", "gh pr diff 2505"),
+      command("second", "2026-10-10T00:00:02.000Z", "grep -n foo src/a.ts"),
+    ]);
+    expect(progress).toEqual({
+      steps: 2,
+      action: { command: "grep -n foo src/a.ts", label: null },
+    });
+  });
+
+  it("reports no steps before the child has run a tool", () => {
+    expect(deriveSubagentToolProgress([])).toEqual({ steps: 0, action: null });
+  });
 });

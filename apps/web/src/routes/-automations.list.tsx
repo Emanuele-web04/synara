@@ -135,7 +135,7 @@ export function AutomationListRow({
           className={cn(
             "truncate leading-snug",
             isPanel ? "text-ui-sm" : "text-ui",
-            dimmed ? "text-muted-foreground/60" : "text-muted-foreground",
+            dimmed ? "text-[var(--color-text-foreground-tertiary)]" : "text-muted-foreground",
           )}
         >
           {detail}

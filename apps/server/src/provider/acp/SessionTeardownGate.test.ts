@@ -5,6 +5,52 @@ import { describe, expect, it } from "vitest";
 import { makeSessionTeardownGate } from "./SessionTeardownGate.ts";
 
 describe("SessionTeardownGate", () => {
+  it.each(["older", "newer"] as const)(
+    "holds existing and new waiters when the %s teardown finishes first",
+    async (first) => {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const gate = makeSessionTeardownGate();
+          const threadId = ThreadId.makeUnsafe("overlap");
+          const older = yield* Deferred.make<void>();
+          const newer = yield* Deferred.make<void>();
+          const wait = gate
+            .awaitPending(threadId)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          gate.track(threadId, older);
+          const early = yield* wait;
+          gate.track(threadId, newer);
+          yield* gate.complete(threadId, first === "older" ? older : newer);
+          const late = yield* wait;
+          yield* Effect.yieldNow;
+          expect(gate.isPending(threadId)).toBe(true);
+          expect(early.pollUnsafe()).toBeUndefined();
+          expect(late.pollUnsafe()).toBeUndefined();
+          yield* gate.complete(threadId, first === "older" ? newer : older);
+          yield* Fiber.join(early);
+          yield* Fiber.join(late);
+          expect(gate.isPending(threadId)).toBe(false);
+        }),
+      );
+    },
+  );
+
+  it("allows unrelated threads through and tolerates duplicate completion", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const gate = makeSessionTeardownGate();
+        const threadId = ThreadId.makeUnsafe("closing");
+        const completion = yield* Deferred.make<void>();
+        gate.track(threadId, completion);
+        yield* gate.awaitPending(ThreadId.makeUnsafe("independent"));
+        expect(gate.isPending(threadId)).toBe(true);
+        yield* gate.complete(threadId, completion);
+        yield* gate.complete(threadId, completion);
+        expect(gate.isPending(threadId)).toBe(false);
+      }),
+    );
+  });
+
   it("blocks replacement work until the tracked teardown completes", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

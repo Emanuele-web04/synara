@@ -220,7 +220,9 @@ it("keeps a page's interactive state across transcript updates", async () => {
     probes.length = 0;
     frame()!.contentWindow!.postMessage({ report: true }, "*");
     await expect.poll(() => probes.find((entry) => entry.probe === "count")).toBeTruthy();
-    return probes.find((entry) => entry.probe === "count")!.count;
+    const report = probes.find((entry) => entry.probe === "count");
+    if (!report) throw new Error("The frame did not report its count.");
+    return report.count;
   };
 
   await userEvent.click(frame()!);

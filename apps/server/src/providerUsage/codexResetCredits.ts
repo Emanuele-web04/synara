@@ -1,5 +1,5 @@
-// Reads and explicitly confirmed redemptions use the installed Codex app-server protocol.
-// The CLI owns its authentication lifecycle; no provider turn is started by this probe.
+// Usage reads and explicitly confirmed reset redemptions use the installed Codex app-server
+// protocol. The CLI owns its authentication lifecycle; no provider turn is started here.
 import type {
   CodexResetCreditOutcome,
   ServerCodexResetCredit,
@@ -10,11 +10,10 @@ import type {
 import { spawnProcess } from "@synara/shared/processRuntime";
 
 import { CodexJsonlFramer, CodexJsonlWriter } from "../codexAppServerTransport";
-import { createLogger } from "../logger";
 import { signalOwnedChildProcess } from "../platform/processTreeController";
+import { providerUsageReadSignal } from "./http";
 import { asRecord, asString, isoFromUnixMillis, isoFromUnixSeconds } from "./parse";
 
-const log = createLogger("provider-usage:codex-resets");
 const APP_SERVER_TIMEOUT_MS = 20_000;
 
 type Request = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -100,7 +99,9 @@ export function canUseCodexResetCredit(json: unknown): boolean | undefined {
 async function withAppServer<T>(
   input: CodexResetCreditProbeInput,
   run: (request: Request) => Promise<T>,
+  startupSignal?: AbortSignal,
 ): Promise<T> {
+  startupSignal?.throwIfAborted();
   const child = spawnProcess(input.binaryPath?.trim() || "codex", ["app-server"], {
     cwd: input.cwd,
     env: input.env,
@@ -167,6 +168,10 @@ async function withAppServer<T>(
       fail(cause);
     }
   });
+  // Only abandon startup. Once an account read starts, the CLI may be
+  // rotating credentials. An explicit reset never receives this signal.
+  const cancelStartup = () => fail(new Error("Codex usage startup cancelled."));
+  startupSignal?.addEventListener("abort", cancelStartup, { once: true });
   const timer = setTimeout(
     () => fail(new Error("Codex reset-credit request timed out. Retry the same attempt.")),
     APP_SERVER_TIMEOUT_MS,
@@ -180,10 +185,13 @@ async function withAppServer<T>(
           capabilities: { experimentalApi: true },
         });
         await writer.write({ method: "initialized" });
+        startupSignal?.removeEventListener("abort", cancelStartup);
+        startupSignal?.throwIfAborted();
         return run(request);
       })(),
     ]);
   } finally {
+    startupSignal?.removeEventListener("abort", cancelStartup);
     stopped = true;
     clearTimeout(timer);
     const closed = new Error("Codex reset-credit probe closed.");
@@ -211,27 +219,47 @@ async function withAppServer<T>(
   }
 }
 
-/** Optional enrichment: a missing CLI or account mismatch must not break ordinary usage. */
-export async function fetchCodexResetCredits(
-  input: CodexResetCreditProbeInput & { readonly expectedAccountId?: string | undefined },
-): Promise<ServerCodexResetCredits | undefined> {
-  if (!input.expectedAccountId) return undefined;
-  try {
-    return await withAppServer(input, async (request) => {
-      const response = await request("account/rateLimits/read", {});
-      const accountId = asString(asRecord(response)?.accountId);
-      if (accountId !== input.expectedAccountId) return undefined;
-      const credits = parseCodexResetCredits(response);
-      return credits
-        ? { ...credits, accountId, canUse: canUseCodexResetCredit(response) }
-        : undefined;
-    });
-  } catch (cause) {
-    log.warn("codex reset-credit probe unavailable", {
-      message: cause instanceof Error ? cause.message : String(cause),
-    });
-    return undefined;
-  }
+export interface CodexAccountUsage {
+  /** `account/read` result: sign-in state and account type. */
+  readonly account: unknown;
+  /** `account/rateLimits/read` result: usage windows, credits and reset credits. */
+  readonly rateLimits: unknown;
+}
+
+/**
+ * Read the signed-in account and its usage through the installed Codex CLI. The CLI loads,
+ * refreshes and persists its own credentials; Synara never touches the tokens. Throws when the
+ * CLI is missing, exits, times out or rejects a request.
+ */
+export async function readCodexAccountUsage(
+  input: CodexResetCreditProbeInput,
+): Promise<CodexAccountUsage> {
+  const signal = providerUsageReadSignal();
+  return withAppServer(
+    input,
+    async (request) => {
+      const account = await request("account/read", {});
+      signal.throwIfAborted();
+      const accountRecord = asRecord(asRecord(account)?.account);
+      if (!accountRecord || accountRecord.type !== "chatgpt") {
+        return { account, rateLimits: undefined };
+      }
+      return { account, rateLimits: await request("account/rateLimits/read", {}) };
+    },
+    signal,
+  );
+}
+
+/** Reset credits belong to one account; never attach them to a snapshot for another account. */
+export function codexResetCreditsForAccount(
+  response: unknown,
+  expectedAccountId: string | undefined,
+): ServerCodexResetCredits | undefined {
+  if (!expectedAccountId) return undefined;
+  const accountId = asString(asRecord(response)?.accountId);
+  if (accountId !== expectedAccountId) return undefined;
+  const credits = parseCodexResetCredits(response);
+  return credits ? { ...credits, accountId, canUse: canUseCodexResetCredit(response) } : undefined;
 }
 
 const RESET_OUTCOMES: ReadonlySet<string> = new Set([

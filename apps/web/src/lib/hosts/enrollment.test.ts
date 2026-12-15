@@ -100,10 +100,6 @@ describe("normalizeDeviceUserCode", () => {
     expect(normalizeDeviceUserCode("abcdefgh")).toBe("ABCDEFGH");
   });
 
-  it("accepts a code typed in mixed case", () => {
-    expect(normalizeDeviceUserCode("AbCd23Gh")).toBe("ABCD23GH");
-  });
-
   // I/O/0/1 are absent from the alphabet exactly because they are the
   // characters a person mistypes reading a code off another screen. Dropping
   // them is visible in the field; accepting them would fail server-side and

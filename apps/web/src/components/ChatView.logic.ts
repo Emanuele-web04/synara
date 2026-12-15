@@ -45,6 +45,7 @@ import {
   type QueuedComposerTurn,
 } from "../composerDraftStore";
 import { Schema } from "effect";
+import { resolveFollowUpDispatchMode, type FollowUpBehavior } from "../appSettings";
 import {
   filterTerminalContextsWithText,
   deriveDisplayedUserMessageState,
@@ -68,6 +69,7 @@ import {
   type WorkLogEntry,
 } from "../session-logic";
 import { localSubagentThreadId } from "./ChatView.selectors";
+import type { TimelineEntry } from "../workLog";
 import type { ComposerCommandKey } from "../composer-logic";
 import { type ProviderModelOption } from "../providerModelOptions";
 import { resolvePromptEffortFromModelSelection } from "../lib/composerSend";
@@ -322,6 +324,15 @@ export function shouldEnableComposerPastedTextCollapse(input: {
   );
 }
 
+// A pending approval takes the coding composer over ("Resolve this approval request…").
+// A mate chat answers it from its own approval card, so its composer keeps "Message <mate>".
+export function shouldShowResolveApprovalPlaceholder(input: {
+  isComposerApprovalState: boolean;
+  isMateChat: boolean;
+}): boolean {
+  return input.isComposerApprovalState && !input.isMateChat;
+}
+
 export function buildTranscriptAutoFollowSignal(input: {
   readonly messageCount: number;
   readonly tailKey: string;
@@ -432,8 +443,29 @@ export interface PromptHistoryNavigationResult {
   state: PromptHistoryNavigationState | null;
 }
 
+type PromptHistoryMessage = Pick<ChatMessage, "id" | "role" | "source" | "text">;
+
+// One user prompt's history entry never changes while its message object lives, so a
+// streaming flush that appends to an assistant message reuses the previous extraction
+// instead of re-running the six trailing-block extractors for every prompt in range.
+const promptHistoryEntryByMessage = new WeakMap<object, string | null>();
+
+function derivePromptHistoryEntry(message: PromptHistoryMessage): string | null {
+  const cached = promptHistoryEntryByMessage.get(message);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const prompt = deriveDisplayedUserMessageState(message.text, {
+    hideImageOnlyBootstrapPrompt: true,
+    messageId: message.id,
+  }).copyText.trim();
+  const entry = prompt.length === 0 ? null : prompt;
+  promptHistoryEntryByMessage.set(message, entry);
+  return entry;
+}
+
 export function derivePromptHistoryFromMessages(
-  messages: ReadonlyArray<Pick<ChatMessage, "id" | "role" | "source" | "text">>,
+  messages: ReadonlyArray<PromptHistoryMessage>,
   limit: number = PROMPT_HISTORY_MAX_ENTRIES,
 ): string[] {
   if (limit <= 0) {
@@ -445,11 +477,8 @@ export function derivePromptHistoryFromMessages(
     if (!message || message.role !== "user" || (message.source ?? "native") !== "native") {
       continue;
     }
-    const prompt = deriveDisplayedUserMessageState(message.text, {
-      hideImageOnlyBootstrapPrompt: true,
-      messageId: message.id,
-    }).copyText.trim();
-    if (prompt.length === 0) {
+    const prompt = derivePromptHistoryEntry(message);
+    if (prompt === null) {
       continue;
     }
     history.push(prompt);
@@ -821,6 +850,130 @@ export function resolveActiveTurnLiveDiffState(input: {
 }
 
 export type ThreadDetailHydration = "ready" | "loading" | "failed";
+
+/**
+ * The turn count a user message can revert to, keyed by that message, for every user
+ * row whose turn produced a diff. Derived from the entries only through which user
+ * messages exist and which assistant rows carry a diff, so an unchanged diff lookup
+ * plus an unchanged user-message list means the previous result still holds — the
+ * streaming flush that appends assistant text changes neither.
+ */
+export interface RevertTurnCountIndex {
+  readonly byUserMessageId: Map<ChatMessage["id"], number>;
+  readonly turnDiffSummaryByAssistantMessageId: ReadonlyMap<ChatMessage["id"], TurnDiffSummary>;
+  readonly inferredCheckpointTurnCountByTurnId: Readonly<Record<string, number | undefined>>;
+  readonly userMessageIds: ReadonlyArray<ChatMessage["id"]>;
+}
+
+// One previous index per thread, mirroring the diff-lookup cache in
+// MessagesTimeline.logic. A miss only costs a rebuild, so the bound is about holding
+// entry references, not correctness.
+const revertTurnCountIndexByThreadId = new Map<ThreadIdType, RevertTurnCountIndex>();
+const MAX_CACHED_REVERT_TURN_COUNT_INDEXES = 8;
+
+function rememberRevertTurnCountIndex(
+  threadId: ThreadIdType,
+  index: RevertTurnCountIndex,
+): RevertTurnCountIndex {
+  revertTurnCountIndexByThreadId.delete(threadId);
+  revertTurnCountIndexByThreadId.set(threadId, index);
+  if (revertTurnCountIndexByThreadId.size > MAX_CACHED_REVERT_TURN_COUNT_INDEXES) {
+    const oldestThreadId = revertTurnCountIndexByThreadId.keys().next().value;
+    if (oldestThreadId !== undefined) {
+      revertTurnCountIndexByThreadId.delete(oldestThreadId);
+    }
+  }
+  return index;
+}
+
+function sameCheckpointTurnCounts(
+  left: Readonly<Record<string, number | undefined>>,
+  right: Readonly<Record<string, number | undefined>>,
+): boolean {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  if (leftKeys.length !== Object.keys(right).length) return false;
+  return leftKeys.every((key) => Object.hasOwn(right, key) && left[key] === right[key]);
+}
+
+export function deriveRevertTurnCountIndex(input: {
+  threadId: ThreadIdType;
+  entries: ReadonlyArray<TimelineEntry>;
+  turnDiffSummaryByAssistantMessageId: ReadonlyMap<ChatMessage["id"], TurnDiffSummary>;
+  inferredCheckpointTurnCountByTurnId: Readonly<Record<string, number | undefined>>;
+}): RevertTurnCountIndex {
+  // A streaming flush keeps the diff lookup and the user-message list and only grows
+  // assistant text, so compare those two — the only inputs this reads — before
+  // deriving. The comparison allocates nothing; a mismatch is rare and pays one extra
+  // pass.
+  const previous = revertTurnCountIndexByThreadId.get(input.threadId) ?? null;
+  if (
+    previous &&
+    previous.turnDiffSummaryByAssistantMessageId === input.turnDiffSummaryByAssistantMessageId &&
+    sameCheckpointTurnCounts(
+      previous.inferredCheckpointTurnCountByTurnId,
+      input.inferredCheckpointTurnCountByTurnId,
+    )
+  ) {
+    let matched = 0;
+    for (const entry of input.entries) {
+      if (entry.kind !== "message" || entry.message.role !== "user") {
+        continue;
+      }
+      if (previous.userMessageIds[matched] !== entry.message.id) {
+        matched = -1;
+        break;
+      }
+      matched += 1;
+    }
+    if (matched === previous.userMessageIds.length) {
+      return rememberRevertTurnCountIndex(input.threadId, previous);
+    }
+  }
+
+  const userMessageIds: ChatMessage["id"][] = [];
+  for (const entry of input.entries) {
+    if (entry.kind === "message" && entry.message.role === "user") {
+      userMessageIds.push(entry.message.id);
+    }
+  }
+
+  const byUserMessageId = new Map<ChatMessage["id"], number>();
+  for (let index = 0; index < input.entries.length; index += 1) {
+    const entry = input.entries[index];
+    if (!entry || entry.kind !== "message" || entry.message.role !== "user") {
+      continue;
+    }
+
+    for (let nextIndex = index + 1; nextIndex < input.entries.length; nextIndex += 1) {
+      const nextEntry = input.entries[nextIndex];
+      if (!nextEntry || nextEntry.kind !== "message") {
+        continue;
+      }
+      if (nextEntry.message.role === "user") {
+        break;
+      }
+      const summary = input.turnDiffSummaryByAssistantMessageId.get(nextEntry.message.id);
+      if (!summary) {
+        continue;
+      }
+      const turnCount =
+        summary.checkpointTurnCount ?? input.inferredCheckpointTurnCountByTurnId[summary.turnId];
+      if (typeof turnCount !== "number") {
+        break;
+      }
+      byUserMessageId.set(entry.message.id, Math.max(0, turnCount - 1));
+      break;
+    }
+  }
+
+  return rememberRevertTurnCountIndex(input.threadId, {
+    byUserMessageId,
+    turnDiffSummaryByAssistantMessageId: input.turnDiffSummaryByAssistantMessageId,
+    inferredCheckpointTurnCountByTurnId: input.inferredCheckpointTurnCountByTurnId,
+    userMessageIds,
+  });
+}
 
 /**
  * A server thread's shell row alone cannot distinguish "no messages" from
@@ -1220,6 +1373,7 @@ const WORKTREE_SETUP_STEP_LABELS: Record<WorktreeSetupStepId, string> = {
   "create-branch": "Creating branch",
   "create-worktree": "Creating worktree",
   "copy-changes": "Copying local changes",
+  "copy-dependencies": "Copying dependencies",
   "prepare-thread": "Linking thread workspace",
   "run-setup-action": "Running setup action",
   "start-session": "Starting session",
@@ -1232,11 +1386,14 @@ export const WORKTREE_SETUP_STEP_ID_BY_PHASE: Record<GitWorktreeSetupPhase, Work
   branch: "create-branch",
   worktree: "create-worktree",
   "copy-changes": "copy-changes",
+  dependencies: "copy-dependencies",
 };
 
 export interface WorktreeSetupSnapshotOptions {
   setupScriptName?: string | null;
   copyLocalChanges?: boolean;
+  /** The server started cloning dependency trees; keeps that row once it is done. */
+  copyDependencies?: boolean;
 }
 
 export interface WorktreeSetupDispatchOptions extends WorktreeSetupSnapshotOptions {
@@ -1251,9 +1408,16 @@ function worktreeSetupStepDefinitions(
   const setupScriptName = options?.setupScriptName?.trim();
   const includeSetupStep = activeStepId === "run-setup-action" || Boolean(setupScriptName);
   const includeCopyStep = activeStepId === "copy-changes" || Boolean(options?.copyLocalChanges);
+  // The server reports this phase only when a clone actually starts (macOS, matching
+  // lockfiles), so the row appears then instead of being announced up front.
+  const includeDependenciesStep =
+    activeStepId === "copy-dependencies" || Boolean(options?.copyDependencies);
   const stepIds: WorktreeSetupStepId[] = ["create-branch", "create-worktree"];
   if (includeCopyStep) {
     stepIds.push("copy-changes");
+  }
+  if (includeDependenciesStep) {
+    stepIds.push("copy-dependencies");
   }
   stepIds.push("prepare-thread");
   if (includeSetupStep) {
@@ -1281,7 +1445,8 @@ export function createWorktreeSetupSnapshot(
   const activeIndex = stepDefinitions.findIndex((step) => step.id === activeStepId);
   return {
     steps: stepDefinitions.map((step, index) => ({
-      ...step,
+      id: step.id,
+      label: step.label,
       status: index < activeIndex ? "done" : index === activeIndex ? "active" : "pending",
     })),
   };
@@ -1327,9 +1492,12 @@ export interface WorktreeSetupResolution {
   resolve(action: WorktreeSetupResolutionAction): void;
 }
 
+// Placeholder until the Promise executor (which runs synchronously) installs the real resolver.
+function ignoreWorktreeSetupResolution(): void {}
+
 export function createWorktreeSetupResolution(): WorktreeSetupResolution {
   let action: WorktreeSetupResolutionAction | null = null;
-  let settle: (resolved: WorktreeSetupResolutionAction) => void = () => {};
+  let settle: (resolved: WorktreeSetupResolutionAction) => void = ignoreWorktreeSetupResolution;
   const promise = new Promise<WorktreeSetupResolutionAction>((resolve) => {
     settle = resolve;
   });
@@ -1722,12 +1890,55 @@ export function resolveQueuedSteerGateTransition(input: {
   return {
     kind: "hold",
     gate: {
-      sawInterruptGap: true,
+      // A steer sent before the turn it targets started has no turn to
+      // interrupt yet: this idle phase is the wait for that turn, not the
+      // interrupt gap. The gap only counts once a turn has been seen running.
+      sawInterruptGap: input.gate.sawInterruptGap || input.gate.armedActiveTurnId !== null,
       gapStartedAt,
       armedActiveTurnId: input.gate.armedActiveTurnId,
     },
     expiresInMs,
   };
+}
+
+/**
+ * What a mate's chat does with a message sent while its turn runs. Most engines take it into
+ * the running turn (a steer). Cursor's steer would stop the turn and start it again, so its
+ * messages wait in the composer's queue and go out one by one, in order, once the turn ends.
+ * Other providers keep their steer.
+ */
+export type MateFollowUpMode = "steer" | "queue";
+
+export function resolveMateFollowUpMode(provider: string): MateFollowUpMode {
+  return provider === "cursor" ? "queue" : "steer";
+}
+
+/**
+ * How a composer send is dispatched. A mate's chat decides by its engine
+ * (`resolveMateFollowUpMode`), whatever the follow-up setting or the modifier key says; a queued
+ * turn being dispatched keeps the mode its caller asked for (the queue's drain or its Steer
+ * action), as in any chat.
+ */
+export function resolveComposerSendDispatchMode(input: {
+  mateFollowUpMode: MateFollowUpMode | null;
+  requestedDispatchMode: "queue" | "steer" | undefined;
+  isQueuedTurn: boolean;
+  hasLiveTurn: boolean;
+  turnStarting: boolean;
+  behavior: FollowUpBehavior;
+}): "queue" | "steer" {
+  if (!input.isQueuedTurn && input.mateFollowUpMode === "queue") return "queue";
+  if (!input.isQueuedTurn && input.mateFollowUpMode === "steer" && input.hasLiveTurn) {
+    return "steer";
+  }
+  return (
+    input.requestedDispatchMode ??
+    resolveFollowUpDispatchMode({
+      behavior: input.behavior,
+      hasLiveTurn: input.hasLiveTurn,
+      turnStarting: input.turnStarting,
+    })
+  );
 }
 
 export function shouldHoldQueuedComposerAutoDispatch(input: {

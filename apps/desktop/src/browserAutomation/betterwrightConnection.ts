@@ -1,7 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import type { WebContents } from "electron";
-import { WebSocketServer } from "ws";
 import { BetterwrightCdpTarget } from "./betterwrightCdp";
 import type { BrowserAutomationVisibleRuntime } from "../browserManager";
 
@@ -25,6 +24,7 @@ export async function openBetterwrightConnection(
   const server = createServer((_request, response) => {
     response.writeHead(404).end();
   });
+  const { WebSocketServer } = await import("ws");
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 12 * 1024 * 1024 });
   let target: BetterwrightCdpTarget | undefined;
   let connected = false;

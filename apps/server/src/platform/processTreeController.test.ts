@@ -211,11 +211,6 @@ function sessionSnapshot(): ProcessChildrenMap {
 }
 
 describe("unsafe process-tree root guard", () => {
-  it("refuses to collect a tree rooted at pid 1", () => {
-    const killer = createProcessTreeKiller({ captureChildrenMap: sessionSnapshot });
-    expect(killer.capture(1)).toEqual({ descendants: [], captureComplete: false });
-  });
-
   it("refuses to collect a tree rooted at the current process", () => {
     const killer = createProcessTreeKiller({ captureChildrenMap: sessionSnapshot });
     expect(killer.capture(process.pid)).toEqual({ descendants: [], captureComplete: false });

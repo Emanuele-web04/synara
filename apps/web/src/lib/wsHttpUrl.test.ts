@@ -11,6 +11,7 @@ import {
   resolveExecutionResource,
   resolveWsHttpUrl,
   toAttachmentPreviewUrl,
+  toAttachmentThumbnailUrl,
 } from "./wsHttpUrl";
 
 vi.mock("./hosts/executionContext", () => ({ readExecutionContext: vi.fn() }));
@@ -177,6 +178,12 @@ describe("typed execution resource routing", () => {
       environmentId: execution.environmentId,
       resource: { kind: "attachment", attachmentId },
     });
+    expect(toAttachmentThumbnailUrl(attachmentId)).toBe("synara-resource://broker/fixture-handle");
+    expect(remoteResourceUrl).toHaveBeenNthCalledWith(3, "host-mini", {
+      environmentId: execution.environmentId,
+      resource: { kind: "attachment", attachmentId, variant: "thumbnail" },
+    });
+    expect(toAttachmentThumbnailUrl("legacy_photo")).toBeUndefined();
     expect(getWsUrl).not.toHaveBeenCalled();
   });
 

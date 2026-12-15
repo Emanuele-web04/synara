@@ -9,8 +9,10 @@ import {
   groupAgentCreatedChildren,
   groupSidebarThreadFamilies,
   agentCreatedAncestorIds,
+  collectChildThreadsArchivedWith,
+  collectNestedChildThreads,
+  orderAgentCreatedChildrenFirst,
   describeAddProjectError,
-  excludeHiddenProjectAgentCoordinatorThreads,
   filterSidebarThreadsBySpace,
   findDeepestWorkspaceRootMatch,
   findWorkspaceRootMatch,
@@ -24,7 +26,6 @@ import {
   groupSidebarThreadsByProjectId,
   mergeGroupMemberThreadsIntoProjectBuckets,
   isLatestPinnedProjectMutation,
-  isProjectsSidebarSurface,
   getUnpinnedThreadsForSidebar,
   hasUnseenCompletion,
   canSnoozeSidebarThread,
@@ -32,7 +33,6 @@ import {
   normalizeSidebarView,
   isLatestPinnedThreadMutation,
   isLoopbackHostname,
-  isHiddenProjectAgentCoordinatorThread,
   mayBelongToGroup,
   pruneProjectThreadListPagingForCollapsedProjects,
   recoverExistingAddProjectTarget,
@@ -58,7 +58,7 @@ import {
   sortProjectsForSidebar,
   sortThreadsForSidebar,
 } from "./Sidebar.logic";
-import { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
+import { ProjectId, SpaceId, ThreadId, TurnId } from "@synara/contracts";
 import { buildActivityViewModel } from "./SidebarActivityView.logic";
 import {
   DEFAULT_INTERACTION_MODE,
@@ -81,30 +81,6 @@ function makeLatestTurn(overrides?: {
     completedAt: overrides?.completedAt ?? "2026-03-09T10:05:00.000Z",
   };
 }
-
-describe("project agent sidebar hiding", () => {
-  it("hides the coordinator thread from child lists and visible counts", () => {
-    const coordinatorId = ThreadId.makeUnsafe("thread-coordinator");
-    const childId = ThreadId.makeUnsafe("thread-child");
-    const hiddenIds = new Set([coordinatorId]);
-    expect(isHiddenProjectAgentCoordinatorThread(coordinatorId, hiddenIds)).toBe(true);
-    expect(isHiddenProjectAgentCoordinatorThread(childId, hiddenIds)).toBe(false);
-    expect(
-      excludeHiddenProjectAgentCoordinatorThreads(
-        [{ id: coordinatorId }, { id: childId }],
-        hiddenIds,
-      ).map((thread) => thread.id),
-    ).toEqual([childId]);
-  });
-});
-
-describe("isProjectsSidebarSurface", () => {
-  it("enables Space shortcuts only where the Space switcher is visible", () => {
-    expect(isProjectsSidebarSurface({ isOnSettings: false, isOnGroups: false })).toBe(true);
-    expect(isProjectsSidebarSurface({ isOnSettings: false, isOnGroups: true })).toBe(false);
-    expect(isProjectsSidebarSurface({ isOnSettings: true, isOnGroups: false })).toBe(false);
-  });
-});
 
 describe("sidebar Space thread lists", () => {
   it("scopes pins and snoozed projects to the selected Space while keeping chats global", () => {
@@ -209,23 +185,23 @@ describe("pullRequestRepositoryConfigFingerprint", () => {
   });
 });
 
-describe("resolveSidebarThreadPullRequest", () => {
-  type TestPr = {
-    readonly number: number;
-    readonly headBranch: string;
-    readonly state: "open" | "closed" | "merged";
-  };
-  const openPr = (number: number, headBranch: string): TestPr => ({
-    number,
-    headBranch,
-    state: "open",
-  });
-  const mergedPr = (number: number, headBranch: string): TestPr => ({
-    number,
-    headBranch,
-    state: "merged",
-  });
+type TestPr = {
+  readonly number: number;
+  readonly headBranch: string;
+  readonly state: "open" | "closed" | "merged";
+};
+const openPr = (number: number, headBranch: string): TestPr => ({
+  number,
+  headBranch,
+  state: "open",
+});
+const mergedPr = (number: number, headBranch: string): TestPr => ({
+  number,
+  headBranch,
+  state: "merged",
+});
 
+describe("resolveSidebarThreadPullRequest", () => {
   it("keeps the thread-associated PR instead of the live PR from a shared checkout", () => {
     const persisted = openPr(841, "fix/created-at-thread-order");
     expect(
@@ -1559,6 +1535,46 @@ describe("partitionSidebarThreadsByProjectIds", () => {
     expect(result.groupThreads).toEqual([worker]);
   });
 
+  it("lists a mate's task in its project once, and names it for the lists that leave it out", () => {
+    const mateId = ProjectId.makeUnsafe("mate");
+    const hubId = ProjectId.makeUnsafe("hub");
+    const repoId = ProjectId.makeUnsafe("repo");
+    const mateTask = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("task"),
+      projectId: repoId,
+    });
+    const hubWorker = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("worker"),
+      projectId: repoId,
+    });
+    const ordinary = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("ordinary"),
+      projectId: repoId,
+    });
+    const summaries = new Map([
+      [mateId, { memberThreadIds: [mateTask.id] }],
+      [hubId, { memberThreadIds: [hubWorker.id] }],
+    ]);
+    const threads = [mateTask, hubWorker, ordinary];
+    const result = partitionSidebarThreadsByProjectIds(
+      threads,
+      new Set([mateId, hubId]),
+      summaries,
+      new Set([mateId]),
+    );
+    expect(result.nonGroupThreads).toEqual([mateTask, ordinary]);
+    expect(result.groupThreads).toEqual([hubWorker]);
+    expect([...result.mateTaskThreadIds]).toEqual([mateTask.id]);
+    // Until the mates are known, the task stays with its Hub.
+    const unknown = partitionSidebarThreadsByProjectIds(
+      threads,
+      new Set([mateId, hubId]),
+      summaries,
+    );
+    expect(unknown.nonGroupThreads).toEqual([ordinary]);
+    expect(unknown.mateTaskThreadIds.size).toBe(0);
+  });
+
   it("ignores member indexes of projects outside the validated Hubs set", () => {
     const thread = makeSidebarThreadSummary({ id: ThreadId.makeUnsafe("ordinary") });
     const result = partitionSidebarThreadsByProjectIds(
@@ -2382,15 +2398,16 @@ describe("sortProjectsForSidebar", () => {
   });
 });
 
+const tid = (id: string) => ThreadId.makeUnsafe(id);
+const ids = (entries: { rowId: string }[]) => entries.map((entry) => entry.rowId);
+
 describe("nestAgentCreatedThreadEntries", () => {
-  const tid = (id: string) => ThreadId.makeUnsafe(id);
   const mk = (id: string, sourceId?: string) =>
     makeSidebarThreadSummary({
       id: tid(id),
       creationSource: sourceId ? "synara_mcp" : null,
       sourceThreadId: sourceId ? tid(sourceId) : null,
     });
-  const ids = (entries: { rowId: string }[]) => entries.map((entry) => entry.rowId);
 
   it("nests children under their creator, multi-level, in DFS order", () => {
     const entries = nestAgentCreatedThreadEntries(
@@ -2476,6 +2493,62 @@ describe("nestAgentCreatedThreadEntries", () => {
     expect(agentCreatedAncestorIds(tid("x"), threads)).toEqual([tid("y")]);
   });
 
+  it("collects the children nested under a row, leaving pinned and other-project ones out", () => {
+    const threads = [
+      mk("p"),
+      mk("c", "p"),
+      mk("g", "c"),
+      mk("pinned", "p"),
+      mk("under-pinned", "pinned"),
+      { ...mk("archived", "p"), archivedAt: "2026-07-24T00:00:00.000Z" },
+      mk("under-archived", "archived"),
+      {
+        ...mk("native-archived"),
+        parentThreadId: tid("p"),
+        archivedAt: "2026-07-24T00:00:00.000Z",
+      },
+      mk("under-native-archived", "native-archived"),
+      { ...mk("elsewhere", "p"), projectId: ProjectId.makeUnsafe("project-elsewhere") },
+    ];
+    expect(
+      collectNestedChildThreads(tid("p"), threads, new Set([tid("pinned")])).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual([tid("c"), tid("g")]);
+  });
+
+  it("predicts the children an archive takes along with the server's rule", () => {
+    const finished = {
+      turnId: TurnId.makeUnsafe("turn-finished"),
+      state: "completed" as const,
+      requestedAt: "2026-07-24T00:00:00.000Z",
+      startedAt: "2026-07-24T00:00:00.000Z",
+      completedAt: "2026-07-24T00:00:00.000Z",
+      assistantMessageId: null,
+    };
+    const threads = [
+      mk("p"),
+      { ...mk("done", "p"), latestTurn: finished },
+      // A Kanban draft never ran a turn and stays on the board.
+      mk("draft", "p"),
+      { ...mk("waiting", "p"), latestTurn: finished, hasPendingUserInput: true },
+      { ...mk("recovering", "p"), latestTurn: finished, hasUsageLimitRecovery: true },
+      { ...mk("cache-review", "p"), latestTurn: finished, hasClaudeCacheReview: true },
+      { ...mk("background", "p"), latestTurn: finished, pendingBackgroundWorkCount: 1 },
+      { ...mk("under-background", "background"), latestTurn: finished },
+    ];
+    expect(collectChildThreadsArchivedWith(tid("p"), threads).map((thread) => thread.id)).toEqual([
+      tid("done"),
+    ]);
+  });
+
+  it("orders children before their creators and keeps the rest in place", () => {
+    const threads = [mk("p"), mk("c", "p"), mk("g", "c"), mk("solo")];
+    expect(
+      orderAgentCreatedChildrenFirst([tid("p"), tid("solo"), tid("c"), tid("g")], threads),
+    ).toEqual([tid("g"), tid("c"), tid("p"), tid("solo")]);
+  });
+
   const deriveFor = (
     threads: SidebarThreadSummary[],
     extra: { pinned?: string[]; nest?: boolean },
@@ -2502,7 +2575,6 @@ describe("nestAgentCreatedThreadEntries", () => {
 });
 
 describe("collectAgentCreatedDescendants", () => {
-  const tid = (id: string) => ThreadId.makeUnsafe(id);
   const mk = (id: string) => ({ id: tid(id) }) as unknown as SidebarThreadSummary;
 
   it("collects every level, nearest first, and stops at cycles", () => {

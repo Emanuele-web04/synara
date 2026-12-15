@@ -22,7 +22,7 @@ import type {
 } from "@synara/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode } from "react";
 
 import { useAppSettings } from "~/appSettings";
 import { SETTINGS_TARGETS } from "~/settingsNavigation";
@@ -58,7 +58,7 @@ import {
 } from "./EnvironmentAutomationsSection";
 import { EnvironmentUsageSection } from "./EnvironmentUsageSection";
 import { EnvironmentLocalServersSection } from "./EnvironmentLocalServersSection";
-import { EnvironmentPullRequestSection } from "./EnvironmentPullRequestSection";
+import { MountOnFirstOpen } from "~/components/MountOnFirstOpen";
 import { EnvironmentStudioOutputsSection } from "./EnvironmentStudioOutputsSection";
 import {
   EnvironmentSidechatsSection,
@@ -66,6 +66,7 @@ import {
 } from "./EnvironmentSidechatsSection";
 import { EnvironmentNotesSection } from "./EnvironmentNotesSection";
 import { EnvironmentBackgroundTasksSection } from "./EnvironmentBackgroundTasksSection";
+import { EnvironmentDelegatedThreadsSection } from "./EnvironmentDelegatedThreadsSection";
 import { EnvironmentSubagentsSection } from "./EnvironmentSubagentsSection";
 import { useThreadBackgroundTasks } from "../useThreadBackgroundTasks";
 import type { EnvironmentSubagentRoster } from "./EnvironmentSubagentsSection.logic";
@@ -84,10 +85,19 @@ import {
 import { useTranslation } from "~/i18n";
 import type { RateLimitStatus } from "~/lib/rateLimitStatus";
 
+const EnvironmentPullRequestSection = lazy(() =>
+  import("./EnvironmentPullRequestSection").then((module) => ({
+    default: module.EnvironmentPullRequestSection,
+  })),
+);
+
 // Horizontal space (px) the docked card reserves on the right edge of the chat area.
 // Mirrors the card footprint — w-72 (288px) plus the p-3 wrapper gutters — so insetting
 // the chat content by this amount clears the overlay while leaving the transcript's
 // scrollbar pinned to the viewport's far right.
+// Leave enough room for the transcript and composer beside the docked card.
+export const ENVIRONMENT_DOCKED_MIN_COLUMN_WIDTH_PX = 860;
+
 export const ENVIRONMENT_DOCKED_CONTENT_INSET_PX = 312;
 
 export interface EnvironmentPanelProps {
@@ -191,6 +201,8 @@ export interface EnvironmentPanelProps {
   onOpenAutomation: (definition: AutomationDefinition) => void;
   /** Open the repository URL in the in-app browser panel. */
   onOpenGithubRepository?: (url: string) => void;
+  /** Open a thread this chat created (the Threads section). */
+  onOpenThread?: ((threadId: ThreadId) => void) | undefined;
   /** Scroll the transcript to a pinned message. */
   onJumpToPinnedMessage: (messageId: MessageId) => void;
   /** Toggle a pinned message's done state (strikethrough; stays pinned). */
@@ -279,6 +291,7 @@ export function EnvironmentPanel({
   onToggleDiff,
   onOpenAutomation,
   onOpenGithubRepository,
+  onOpenThread,
   onJumpToPinnedMessage,
   onTogglePinnedMessageDone,
   onUnpinMessage,
@@ -494,6 +507,17 @@ export function EnvironmentPanel({
         />
       ) : null}
 
+      {/* Read only while the panel is open, like the background tasks below. */}
+      {open && activeThreadId && onOpenThread ? (
+        <EnvironmentDelegatedThreadsSection
+          creatorThreadId={activeThreadId}
+          onOpenThread={(threadId) => {
+            onOpenThread(threadId);
+            onClose();
+          }}
+        />
+      ) : null}
+
       {activeThreadId ? (
         <EnvironmentBackgroundTasksSection
           tasks={backgroundTasks}
@@ -542,16 +566,18 @@ export function EnvironmentPanel({
       ) : null}
 
       {settings.showEnvironmentPullRequest && isGitRepo && onOpenGithubRepository ? (
-        <EnvironmentPullRequestSection
-          gitCwd={gitCwd}
-          enabled={open}
-          activeThreadId={activeThreadId}
-          projectId={activeProjectId}
-          configuredRepositories={githubRepositories}
-          showDiffColors={settings.showPullRequestDiffColors}
-          onOpenUrl={onOpenGithubRepository}
-          onClose={onClose}
-        />
+        <MountOnFirstOpen open={open}>
+          <EnvironmentPullRequestSection
+            gitCwd={gitCwd}
+            enabled={open}
+            activeThreadId={activeThreadId}
+            projectId={activeProjectId}
+            configuredRepositories={githubRepositories}
+            showDiffColors={settings.showPullRequestDiffColors}
+            onOpenUrl={onOpenGithubRepository}
+            onClose={onClose}
+          />
+        </MountOnFirstOpen>
       ) : null}
 
       {isGroupChat && activeThreadId ? (

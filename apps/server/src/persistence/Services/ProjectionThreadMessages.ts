@@ -137,6 +137,15 @@ export interface ProjectionThreadMessageRepositoryShape {
     input: ListProjectionThreadMessagesInput,
   ) => Effect.Effect<string | null, ProjectionRepositoryError>;
 
+  /**
+   * When the thread's assistant last said something: the newest finished assistant message
+   * that is not a silent check-in reply (only whitespace, or `SILENT` with trailing
+   * punctuation; see `isSilentCoordinatorCheckinReply`). Null when there is none.
+   */
+  readonly getLatestSpokenAssistantMessageAt: (
+    input: ListProjectionThreadMessagesInput,
+  ) => Effect.Effect<string | null, ProjectionRepositoryError>;
+
   /** Read the newest user-message timestamp used by sidebar summary state. */
   readonly getLatestUserMessageAt: (
     input: ListProjectionThreadMessagesInput,

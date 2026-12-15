@@ -22,7 +22,7 @@ import {
 } from "./composerPickerStyles";
 
 export const COMPOSER_MENU_PANEL_GROUP_LABEL_CLASS_NAME =
-  "px-2 pt-1 pb-0.5 text-ui-sm font-normal text-muted-foreground/60";
+  "px-2 pt-1 pb-0.5 text-ui-sm font-normal text-[var(--color-text-foreground-tertiary)]";
 
 /** Glyph size shared by every panel row icon, whatever the menu. */
 export const COMPOSER_MENU_PANEL_GLYPH_CLASS_NAME = "size-3.5";
@@ -31,7 +31,7 @@ export const COMPOSER_MENU_PANEL_GLYPH_CLASS_NAME = "size-3.5";
 // its color, and the name — slot geometry stays constant so files, folders,
 // skills, plugins, commands, and agents line up identically.
 const COMPOSER_MENU_PANEL_ICON_SLOT_CLASS_NAME =
-  "flex size-4 shrink-0 items-center justify-center text-muted-foreground/60";
+  "flex size-4 shrink-0 items-center justify-center text-[var(--color-text-foreground-tertiary)]";
 
 export type ComposerMenuPanelRow = {
   id: string;
@@ -159,20 +159,25 @@ const ComposerMenuPanelItem = memo(function ComposerMenuPanelItem({
     >
       {row.icon === undefined ? null : (
         <span
-          className={cn(COMPOSER_MENU_PANEL_ICON_SLOT_CLASS_NAME, isActive && "text-foreground/70")}
+          className={cn(
+            COMPOSER_MENU_PANEL_ICON_SLOT_CLASS_NAME,
+            isActive && "text-muted-foreground",
+          )}
         >
           {row.icon}
         </span>
       )}
       <div className="min-w-0 flex flex-1 items-center gap-3">
         <div className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden">
-          <span className="shrink-0 text-ui-sm font-medium text-foreground/80">{row.title}</span>
+          <span className="shrink-0 text-ui-sm font-medium text-muted-foreground">{row.title}</span>
           {row.secondary ? (
-            <span className="truncate text-ui-sm text-muted-foreground/55">{row.secondary}</span>
+            <span className="truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+              {row.secondary}
+            </span>
           ) : null}
         </div>
         {row.trailing === undefined || row.trailing === null ? null : (
-          <span className="shrink-0 flex items-center pl-2 text-right text-ui-xs text-muted-foreground/42">
+          <span className="shrink-0 flex items-center pl-2 text-right text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {row.trailing}
           </span>
         )}

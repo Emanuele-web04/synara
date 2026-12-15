@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   formatSubagentModelLabel,
-  humanizeSubagentStatus,
   normalizeSubagentStatusKind,
   resolveSubagentPresentation,
   resolveSubagentPresentationForThread,
@@ -10,17 +9,6 @@ import {
 } from "./subagentPresentation";
 
 describe("resolveSubagentPresentation", () => {
-  it("keeps placeholders, status source labels and agent identities stable", () => {
-    expect(resolveSubagentPresentation({ title: "Subagent" }).primaryLabel).toBe("Subagent");
-    expect(humanizeSubagentStatus("running")).toBe("Running");
-    expect(resolveSubagentPresentation({ nickname: "Settings", role: "Reviewer" })).toMatchObject({
-      primaryLabel: "Settings",
-      nickname: "Settings",
-      role: "reviewer",
-      fullLabel: "Settings [reviewer]",
-    });
-  });
-
   it("prefers explicit nickname and role over generic thread titles", () => {
     const presentation = resolveSubagentPresentation({
       nickname: "Halley",
@@ -86,15 +74,6 @@ describe("resolveSubagentPresentation", () => {
     expect(presentation.primaryLabel).toBe("Subagent");
   });
 
-  it("never shows a raw provider id as the label until richer metadata arrives", () => {
-    const presentation = resolveSubagentPresentation({
-      title: "Subagent 019d8cae-0628-7bf1-bf86-5cbc31cd582c",
-    });
-
-    expect(presentation.primaryLabel).toBe("Subagent");
-    expect(presentation.fullLabel).toBe("Subagent");
-  });
-
   it("keeps the role parsed from a generic bracketed placeholder title", () => {
     const presentation = resolveSubagentPresentation({
       title: "Subagent [code reviewer]",
@@ -112,10 +91,6 @@ describe("resolveSubagentPresentation", () => {
 
     expect(presentation.primaryLabel).toBe("Starting subagent…");
     expect(presentation.fullLabel).toBe("Starting subagent…");
-  });
-
-  it("never shows a provider id as the label of an anonymous row", () => {
-    expect(resolveSubagentPresentation({}).primaryLabel).toBe("Subagent");
   });
 });
 

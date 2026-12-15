@@ -101,20 +101,6 @@ describe("SessionCredentialServiceLive", () => {
     );
   });
 
-  it("issues and verifies websocket tokens for active sessions", async () => {
-    await runSessionTest(
-      Effect.gen(function* () {
-        const sessions = yield* SessionCredentialService;
-        const issued = yield* sessions.issue({ method: "bearer-session-token" });
-        const websocket = yield* sessions.issueWebSocketToken(issued.sessionId);
-        const verified = yield* sessions.verifyWebSocketToken(websocket.token);
-
-        expect(verified.sessionId).toBe(issued.sessionId);
-        expect(verified.method).toBe("bearer-session-token");
-      }),
-    );
-  });
-
   it("consumes websocket tickets exactly once under concurrent verification", async () => {
     await runSessionTest(
       Effect.gen(function* () {

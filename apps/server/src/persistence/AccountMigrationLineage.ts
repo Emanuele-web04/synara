@@ -107,7 +107,7 @@ export function classifyAccountMigrationLineage(
   throw new Error("Unrecognized private account migration lineage; no tracker changes were made.");
 }
 
-/** Shared by live migration, backup inspection, and staged Beta imports. */
+/** Shared by live migration and backup inspection. */
 export function validateAccountMigrationSchema(
   columns: readonly Record<string, unknown>[],
   rows: readonly Record<string, unknown>[],

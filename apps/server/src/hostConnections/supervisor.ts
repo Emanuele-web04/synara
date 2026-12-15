@@ -9,6 +9,9 @@ import type { HostConnectionRegistry } from "./registry";
 const FAST_RETRY_FAILURES = 10;
 /** A host down for minutes, or one the account refuses, is retried no less often than this. */
 const SLOW_RETRY_MAX_MS = 5 * 60_000;
+const ACTIVE_RECONCILE_INTERVAL_MS = 1_000;
+const IDLE_EMPTY_RECONCILE_INTERVAL_MS = 30_000;
+const IDLE_EMPTY_STREAK_THRESHOLD = 2;
 
 const ATTENTION_STATES: ReadonlySet<HostConnectionState> = new Set([
   "needs-sign-in",
@@ -61,23 +64,49 @@ export function superviseHostConnections(
         `[synara] Remote computer ${hostId} is ${state}; retrying in the background in ${Math.round(delay / 1000)}s.`,
       );
   };
+  let stopped = false;
+  let reading = false;
+  let emptyStreak = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const schedule = (delayMs: number) => {
+    if (stopped) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      void reconcile();
+    }, delayMs);
+    timer.unref();
+  };
   // A successful explicit probe can return to idle and fail again between ticks.
   const stopObserving = registry.onChange(() => {
     for (const id of failures.keys()) {
       const { state } = registry.status(id);
       if (state === "connected" || state === "idle") failures.delete(id);
     }
+    emptyStreak = 0;
+    if (!stopped && !reading) {
+      schedule(ACTIVE_RECONCILE_INTERVAL_MS);
+    }
   });
-  let stopped = false;
-  let reading = false;
   const reconcile = async () => {
     if (stopped || reading) return;
     reading = true;
+    let nextDelayMs = ACTIVE_RECONCILE_INTERVAL_MS;
     try {
       const { desiredHosts = [] } = await port.list();
       if (stopped) return;
       const desiredIds = new Set(desiredHosts.map((host) => host.hostId));
       for (const id of failures.keys()) if (!desiredIds.has(id)) failures.delete(id);
+      if (desiredHosts.length === 0 && failures.size === 0 && pending.size === 0) {
+        emptyStreak += 1;
+        if (emptyStreak >= IDLE_EMPTY_STREAK_THRESHOLD) {
+          nextDelayMs = IDLE_EMPTY_RECONCILE_INTERVAL_MS;
+        }
+      } else {
+        emptyStreak = 0;
+      }
       for (const host of desiredHosts.slice(0, 32)) {
         if (pending.size >= 2) break;
         if (pending.has(host.hostId) || (failures.get(host.hostId)?.retryAt ?? 0) > Date.now())
@@ -115,14 +144,16 @@ export function superviseHostConnections(
       /* Local account/trust storage may be temporarily unavailable. */
     } finally {
       reading = false;
+      schedule(nextDelayMs);
     }
   };
-  const timer = setInterval(() => void reconcile(), 1_000);
-  timer.unref();
   void reconcile();
   return () => {
     stopped = true;
-    clearInterval(timer);
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
     stopObserving();
     registry.closeAll();
   };

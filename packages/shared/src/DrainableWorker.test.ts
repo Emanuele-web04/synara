@@ -9,6 +9,28 @@ import {
 } from "./DrainableWorker";
 
 describe("makeDrainableWorker", () => {
+  it.live("releases capacity and continues after a synchronous item failure", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const processed: number[] = [];
+        const worker = yield* makeDrainableWorker(
+          (item: number) => {
+            if (item === 1) throw new Error("invalid item");
+            return Effect.sync(() => {
+              processed.push(item);
+            });
+          },
+          { capacity: 1 },
+        );
+        yield* worker.enqueue(1);
+        yield* worker.enqueue(2);
+        yield* worker.drain;
+        expect(processed).toEqual([2]);
+        expect((yield* worker.status).outstanding).toBe(0);
+      }),
+    ),
+  );
+
   it.live("waits for work enqueued during active processing before draining", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -114,7 +114,7 @@ export function EnvironmentCollapsibleSection({
         </span>
         <DisclosureChevron
           open={open}
-          className="size-3 shrink-0 text-[var(--color-text-foreground-secondary)] opacity-60"
+          className="size-3 shrink-0 text-muted-foreground opacity-60"
         />
       </CollapsibleTrigger>
       <CollapsiblePanel>

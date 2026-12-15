@@ -3,36 +3,28 @@
 // Layer: Provider adapter tests
 // Depends on: GrokAdapter helper exports and shared contract ids.
 
-import { TurnId } from "@synara/contracts";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   extractGrokUserInputQuestions,
   extractGrokExitPlanMarkdown,
-  GROK_ASK_USER_QUESTION_METHODS,
-  GROK_EXIT_PLAN_MODE_METHODS,
   GrokAskUserQuestionRequest,
   GrokExitPlanModeRequest,
-  makeGrokExitPlanModeApprovedResponse,
   makeGrokExitPlanModeCapturedResponse,
   makeGrokQuestionResponse,
 } from "../acp/GrokAcpExtension.ts";
 
 import {
   buildGrokModelDiscoveryEnv,
-  buildGrokPromptMeta,
   buildGrokTurnPromptText,
   extractGrokTerminalPlanMarkdown,
   isGrokContextCompactionToolCall,
-  isRenderableGrokAssistantDelta,
   mergeGrokModelDescriptors,
   parseXaiLanguageModelDescriptors,
   selectGrokDiscoveredModelGroups,
   resolveGrokPlanHookResponse,
   resolveGrokRuntimeModelSettings,
   resolveGrokStartInstanceId,
-  scopeGrokRuntimeItemIdForTurn,
-  scopeGrokToolCallStateForTurn,
 } from "./GrokAdapter.ts";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
@@ -118,12 +110,6 @@ describe("Grok native plan approval", () => {
     ).toMatch(/^Synara requested Grok's native plan mode\./u);
   });
 
-  it("sets Grok's native prompt mode idempotently on every turn", () => {
-    expect(buildGrokPromptMeta("plan")).toEqual({ mode: "plan" });
-    expect(buildGrokPromptMeta("default")).toEqual({ mode: "agent" });
-    expect(buildGrokPromptMeta("debug")).toEqual({ mode: "agent" });
-  });
-
   it("backs native Plan mode with a fail-closed pre-tool hook", () => {
     expect(
       resolveGrokPlanHookResponse("plan", {
@@ -171,19 +157,6 @@ describe("Grok native plan approval", () => {
     ).toBe("Implement the approved plan");
   });
 
-  it("uses Grok agent mode for Debug prompts", () => {
-    expect(
-      buildGrokTurnPromptText({
-        text: "Investigate the failed tool call",
-        interactionMode: "debug",
-      }),
-    ).toBe("Investigate the failed tool call");
-  });
-
-  it("accepts current and legacy ACP method names", () => {
-    expect(GROK_EXIT_PLAN_MODE_METHODS).toEqual(["_x.ai/exit_plan_mode", "x.ai/exit_plan_mode"]);
-  });
-
   it("extracts the proposed plan from Grok's reverse request", () => {
     const request = Schema.decodeUnknownSync(GrokExitPlanModeRequest)({
       sessionId: "session-1",
@@ -210,10 +183,6 @@ describe("Grok native plan approval", () => {
       feedback:
         "Synara captured this plan for user review. Do not revise or implement it now. End this turn and wait for the user's next message.",
     });
-  });
-
-  it("approves leaving native plan mode only for a later implementation turn", () => {
-    expect(makeGrokExitPlanModeApprovedResponse()).toEqual({ outcome: "approved" });
   });
 
   it("uses a terminal Plan response as a proposal when Grok omits the extension", () => {
@@ -252,13 +221,6 @@ describe("Grok native user questions", () => {
     ],
   });
 
-  it("accepts current and legacy question method names", () => {
-    expect(GROK_ASK_USER_QUESTION_METHODS).toEqual([
-      "_x.ai/ask_user_question",
-      "x.ai/ask_user_question",
-    ]);
-  });
-
   it("maps Synara answers to Grok's question-text keyed response", () => {
     expect(extractGrokUserInputQuestions(request)[0]).toMatchObject({
       id: "grok-question-0",
@@ -280,35 +242,6 @@ describe("Grok native user questions", () => {
 });
 
 describe("GrokAdapter runtime event scoping", () => {
-  it("makes reused ACP assistant segment ids unique per DP turn", () => {
-    const providerItemId = "assistant:grok-session:segment:5";
-
-    expect(scopeGrokRuntimeItemIdForTurn(TurnId.makeUnsafe("turn-a"), providerItemId)).toBe(
-      "grok:turn-a:assistant:grok-session:segment:5",
-    );
-    expect(scopeGrokRuntimeItemIdForTurn(TurnId.makeUnsafe("turn-b"), providerItemId)).toBe(
-      "grok:turn-b:assistant:grok-session:segment:5",
-    );
-  });
-
-  it("preserves the provider tool id while scoping the runtime item id", () => {
-    const scoped = scopeGrokToolCallStateForTurn(TurnId.makeUnsafe("turn-a"), {
-      toolCallId: "call-1",
-      kind: "execute",
-      status: "completed",
-      title: "Ran command",
-      data: {
-        toolCallId: "call-1",
-      },
-    });
-
-    expect(scoped.toolCallId).toBe("grok:turn-a:call-1");
-    expect(scoped.data).toMatchObject({
-      toolCallId: "call-1",
-      providerToolCallId: "call-1",
-    });
-  });
-
   it("detects Grok compaction tool calls for context compaction UI rows", () => {
     expect(
       isGrokContextCompactionToolCall({
@@ -326,27 +259,6 @@ describe("GrokAdapter runtime event scoping", () => {
         status: "completed",
         title: "Run tests",
         data: {},
-      }),
-    ).toBe(false);
-  });
-
-  it("only treats visible assistant text as renderable Grok content", () => {
-    expect(
-      isRenderableGrokAssistantDelta({
-        streamKind: "assistant_text",
-        text: "done",
-      }),
-    ).toBe(true);
-    expect(
-      isRenderableGrokAssistantDelta({
-        streamKind: "assistant_text",
-        text: "   ",
-      }),
-    ).toBe(false);
-    expect(
-      isRenderableGrokAssistantDelta({
-        streamKind: "reasoning_text",
-        text: "thinking",
       }),
     ).toBe(false);
   });

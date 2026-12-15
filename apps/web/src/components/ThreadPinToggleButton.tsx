@@ -42,8 +42,8 @@ export function ThreadPinToggleButton({
       size="icon-xs"
       variant="ghost"
       className={cn(
-        "sidebar-icon-button pointer-events-auto size-5 rounded-sm border-transparent bg-transparent shadow-none transition-all hover:text-foreground/82 sm:size-5",
-        toneClassName ?? "text-muted-foreground/34",
+        "sidebar-icon-button pointer-events-auto size-5 rounded-sm border-transparent bg-transparent shadow-none transition-all hover:text-muted-foreground sm:size-5",
+        toneClassName ?? "text-[var(--color-text-foreground-tertiary)]",
         presentation === "overlay"
           ? cn(
               "absolute left-1.5 top-1/2 z-30 -translate-y-1/2",
@@ -52,7 +52,7 @@ export function ThreadPinToggleButton({
               "opacity-0 group-hover/thread-row:opacity-100 focus-visible:opacity-100",
             )
           : presentation === "leading"
-            ? "relative z-10 shrink-0 text-muted-foreground/50"
+            ? "relative z-10 shrink-0 text-[var(--color-text-foreground-tertiary)]"
             : "relative z-10 shrink-0",
       )}
       onMouseDown={(event) => {

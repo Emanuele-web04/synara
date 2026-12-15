@@ -1,6 +1,7 @@
 // Owns the dedicated browser session's guarded transport independently of tool calls.
 // CDP leases remain call-scoped; page requests keep their sockets across worker shutdown.
-import { NetworkPolicy } from "betterwright";
+// Import the narrow policy subpath so desktop startup does not load the full betterwright barrel.
+import { NetworkPolicy } from "betterwright/policy";
 import { createGuardProxy } from "betterwright/guard-proxy";
 import type { Session } from "electron";
 

@@ -16,7 +16,11 @@ import {
   type QueuedSteerGate,
   resolveQueuedSteerGateTransition,
 } from "../components/ChatView.logic";
-import { useComposerDraftStore, type QueuedComposerTurn } from "../composerDraftStore";
+import {
+  queuedComposerTurnHasPendingImages,
+  useComposerDraftStore,
+  type QueuedComposerTurn,
+} from "../composerDraftStore";
 import { derivePendingApprovals, derivePendingUserInputs, derivePhase } from "../session-logic";
 import { useStore, type AppState } from "../store";
 import { getThreadFromState } from "../threadDerivation";
@@ -106,7 +110,7 @@ interface QueuedComposerRetryState {
 const QUEUED_COMPOSER_RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const;
 const retryStateByThreadId = new Map<ThreadId, QueuedComposerRetryState>();
 
-let drainStartCount = 0;
+const drainWatchers = new Set<symbol>();
 let stopDrainSubscriptions: (() => void) | null = null;
 let tickScheduled = false;
 let drainWakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -237,7 +241,8 @@ export function startQueuedComposerDrainWatcher(options?: {
   now?: () => number;
   assistantDeliveryMode?: AssistantDeliveryMode;
 }): () => void {
-  drainStartCount += 1;
+  const watcher = Symbol();
+  drainWatchers.add(watcher);
   if (options?.dispatch) {
     dispatchQueuedTurn = options.dispatch;
   }
@@ -247,7 +252,7 @@ export function startQueuedComposerDrainWatcher(options?: {
   if (options?.assistantDeliveryMode) {
     assistantDeliveryMode = options.assistantDeliveryMode;
   }
-  if (drainStartCount === 1) {
+  if (drainWatchers.size === 1) {
     const unsubscribeDrafts = useComposerDraftStore.subscribe((current, previous) => {
       if (!haveQueuedTurnsChanged(current.draftsByThreadId, previous.draftsByThreadId)) {
         return;
@@ -285,8 +290,7 @@ export function startQueuedComposerDrainWatcher(options?: {
     requestQueuedComposerDrainPass();
   }
   return () => {
-    drainStartCount = Math.max(0, drainStartCount - 1);
-    if (drainStartCount > 0) {
+    if (!drainWatchers.delete(watcher) || drainWatchers.size > 0) {
       return;
     }
     stopDrainSubscriptions?.();
@@ -302,11 +306,15 @@ export function startQueuedComposerDrainWatcher(options?: {
 }
 
 function requestQueuedComposerDrainPass(): void {
-  if (tickScheduled || !hasQueuedComposerDrainWork()) {
+  const owner = stopDrainSubscriptions;
+  if (!owner || tickScheduled || !hasQueuedComposerDrainWork()) {
     return;
   }
   tickScheduled = true;
   queueMicrotask(() => {
+    // A view release can outlive the app session. Its tick must neither send
+    // nor clear a new session's scheduled pass after a remount.
+    if (stopDrainSubscriptions !== owner) return;
     tickScheduled = false;
     void runQueuedComposerDrainPass();
   });
@@ -318,7 +326,7 @@ export function resetQueuedComposerDrainForTests(): void {
   steerGatesByThreadId.clear();
   awaitingTurnStartsByThreadId.clear();
   retryStateByThreadId.clear();
-  drainStartCount = 0;
+  drainWatchers.clear();
   stopDrainSubscriptions?.();
   stopDrainSubscriptions = null;
   if (drainWakeTimer !== null) {
@@ -575,7 +583,8 @@ function advanceAwaitingTurnStarts(): number | null {
 function advanceSteerGates(): number | null {
   let earliestExpiryMs: number | null = null;
   const now = nowMs();
-  for (const [threadId, gate] of [...steerGatesByThreadId.entries()]) {
+  // The loop only deletes or overwrites the visited entry, which Map iteration allows.
+  for (const [threadId, gate] of steerGatesByThreadId) {
     const thread = getThreadFromState(useStore.getState(), threadId);
     const transition = resolveQueuedSteerGateTransition({
       gate,
@@ -672,7 +681,8 @@ function runQueuedComposerDrainPass(): void {
     }
     const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
     const nextQueuedTurn = draft?.queuedTurns[0];
-    if (!nextQueuedTurn) {
+    // A restored turn waits for its images; their arrival changes the queue and requests a pass.
+    if (!nextQueuedTurn || queuedComposerTurnHasPendingImages(nextQueuedTurn)) {
       continue;
     }
     const retryDelay = getQueuedComposerAutoDispatchRetryDelay(threadId, nextQueuedTurn.id);

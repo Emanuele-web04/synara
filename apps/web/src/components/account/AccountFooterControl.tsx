@@ -21,16 +21,24 @@ import {
 import { SidebarIconButton } from "~/components/SidebarIconButton";
 import { appRailButtonClassName } from "~/components/AppRail";
 import { ProfileAvatar } from "@synara/profile-ui/avatar";
-import { ExternalLinkIcon, GlobeIcon, SettingsIcon, UsageGaugeIcon, UserIcon } from "~/lib/icons";
+import {
+  ArrowUpCircleIcon,
+  ExternalLinkIcon,
+  GlobeIcon,
+  SettingsIcon,
+  UsageGaugeIcon,
+  UserIcon,
+} from "~/lib/icons";
 import { openExternalLink } from "~/lib/linkChips";
 import { isMacPlatform } from "~/lib/utils";
 import { useAccount } from "~/hooks/useAccount";
 import { useTranslation } from "~/i18n";
 import { accountInitial, profileShareUrl } from "~/lib/accountLogic";
 import { PROFILE_AVATAR_COLORS } from "~/components/profile/useProfileAvatarColor";
+import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
+import { useSynaraPlan } from "../settings/BillingSettingsPanel";
 import { useAccountDialogStore } from "./accountDialogStore";
 import { signOutWithToast } from "./signOutWithToast";
-import { RemoteConnectionsCoachmark } from "../hosts/RemoteConnectionsAnnouncement";
 
 const DEFAULT_MENU_AVATAR_COLOR = PROFILE_AVATAR_COLORS[0] ?? "#22c55e";
 
@@ -40,7 +48,67 @@ function settingsShortcutLabel(): string {
 
 export function AccountFooterControl() {
   const account = useAccount();
-  return account.me ? <SignedInFooter /> : <SignedOutFooter />;
+  if (account.me) return <SignedInFooter />;
+  // A read that has not answered is not a sign-out. Until the server says
+  // otherwise, offer the neutral "checking" entry point: presenting the
+  // local-mode sign-in menu here is what made a slow network at launch look
+  // like a lost session.
+  if (!account.signedOut)
+    return (
+      <AccountStatusUnknownFooter
+        unavailable={account.statusUnavailable === true}
+        retry={() => void account.refetchStatus?.()}
+      />
+    );
+  return <SignedOutFooter />;
+}
+
+function AccountStatusUnknownFooter({
+  unavailable,
+  retry,
+}: {
+  readonly unavailable: boolean;
+  readonly retry: () => void;
+}) {
+  const label = unavailable ? "Account unavailable" : "Checking your account";
+
+  return (
+    <Menu>
+      <SidebarIconButton
+        render={<MenuTrigger />}
+        icon={UserIcon}
+        iconClassName="size-5"
+        label={label}
+        className={appRailButtonClassName(false)}
+      />
+      <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
+        <MenuGroup>
+          <div className="flex flex-col gap-0.5 px-2 py-1.5">
+            <span className="text-ui font-medium text-foreground">{label}</span>
+            <span className="text-ui-sm leading-snug text-muted-foreground">
+              {unavailable
+                ? "Synara could not check your sign-in status."
+                : "Reaching your account…"}
+            </span>
+          </div>
+          {unavailable ? (
+            <div className="px-2 pt-1 pb-1.5">
+              <MenuItem
+                className="w-full justify-center rounded-lg border border-transparent bg-primary text-primary-foreground data-highlighted:bg-primary/90 data-highlighted:text-primary-foreground"
+                onClick={retry}
+              >
+                Retry now
+              </MenuItem>
+            </div>
+          ) : null}
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
+          <AccountSettingsMenuItem />
+        </MenuGroup>
+      </ComposerPickerMenuPopup>
+    </Menu>
+  );
 }
 
 function SignedInFooter() {
@@ -48,8 +116,14 @@ function SignedInFooter() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const openSignIn = useAccountDialogStore((state) => state.openSignIn);
+  const plan = useSynaraPlan();
   const me = account.me;
   if (!me) return null;
+
+  // Only a known non-Alto plan swaps Usage for the upgrade; an unknown plan (loading,
+  // failed, no billing in this build) keeps Usage so nothing flickers. Settings shows
+  // the plan only outside workspace frames, so the row matches that.
+  const offerAlto = plan !== null && !plan.granted && readWorkspaceFrame() === undefined;
 
   const profile = me.profile ?? null;
   const publicUrl = profileShareUrl(profile, me.publicProfileAvailable);
@@ -63,22 +137,22 @@ function SignedInFooter() {
 
   return (
     <Menu>
-      <RemoteConnectionsCoachmark signedIn tooltip={displayName}>
-        <SidebarIconButton
-          render={<MenuTrigger />}
-          icon={UserIcon}
-          label={`Account: ${displayName}`}
-          className={appRailButtonClassName(false)}
-        >
-          <ProfileAvatar
-            initials={accountInitial(displayName)}
-            color={avatarColor}
-            image={avatarImage}
-            className="size-7 shrink-0"
-            textClassName="text-ui-xs"
-          />
-        </SidebarIconButton>
-      </RemoteConnectionsCoachmark>
+      <SidebarIconButton
+        render={<MenuTrigger />}
+        icon={UserIcon}
+        label={`Account: ${displayName}`}
+        tooltip={displayName}
+        tooltipSide="right"
+        className={appRailButtonClassName(false)}
+      >
+        <ProfileAvatar
+          initials={accountInitial(displayName)}
+          color={avatarColor}
+          image={avatarImage}
+          className="size-7 shrink-0"
+          textClassName="text-ui-xs"
+        />
+      </SidebarIconButton>
       <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
         <MenuGroup>
           <div className="flex flex-col gap-0.5 px-2 py-1.5">
@@ -94,13 +168,22 @@ function SignedInFooter() {
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings", search: { section: "usage" } })}
-          >
-            <SidebarContextMenuIcon icon={UsageGaugeIcon} />
-            <span>Usage</span>
-          </MenuItem>
+          {offerAlto ? (
+            // Opens the Alto plans in Settings › Usage & limits; Usage itself stays
+            // one tab away there and in the Settings sidebar.
+            <MenuItem className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME} onClick={plan.open}>
+              <SidebarContextMenuIcon icon={ArrowUpCircleIcon} />
+              <span>{t("common:account_upgradeToAlto")}</span>
+            </MenuItem>
+          ) : (
+            <MenuItem
+              className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+              onClick={() => void navigate({ to: "/settings", search: { section: "usage" } })}
+            >
+              <SidebarContextMenuIcon icon={UsageGaugeIcon} />
+              <span>Usage</span>
+            </MenuItem>
+          )}
           {/* Saved publication can outlive Alto access. Only offer the online
               link when the account service confirms the page is available. */}
           {profile ? (
@@ -137,14 +220,7 @@ function SignedInFooter() {
             <SidebarContextMenuIcon icon={GlobeIcon} />
             <span>Connections</span>
           </MenuItem>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings" })}
-          >
-            <SidebarContextMenuIcon icon={SettingsIcon} />
-            <span>Settings</span>
-            <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
-          </MenuItem>
+          <AccountSettingsMenuItem />
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
@@ -160,20 +236,19 @@ function SignedInFooter() {
 }
 
 function SignedOutFooter() {
-  const navigate = useNavigate();
   const openSignIn = useAccountDialogStore((state) => state.openSignIn);
 
   return (
     <Menu>
-      <RemoteConnectionsCoachmark signedIn={false} tooltip="Sign in">
-        <SidebarIconButton
-          render={<MenuTrigger />}
-          icon={UserIcon}
-          iconClassName="size-5"
-          label="Sign in"
-          className={appRailButtonClassName(false)}
-        />
-      </RemoteConnectionsCoachmark>
+      <SidebarIconButton
+        render={<MenuTrigger />}
+        icon={UserIcon}
+        iconClassName="size-5"
+        label="Sign in"
+        tooltip="Sign in"
+        tooltipSide="right"
+        className={appRailButtonClassName(false)}
+      />
       <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
         <MenuGroup>
           <div className="flex flex-col gap-0.5 px-2 py-1.5">
@@ -193,16 +268,23 @@ function SignedOutFooter() {
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings" })}
-          >
-            <SidebarContextMenuIcon icon={SettingsIcon} />
-            <span>Settings</span>
-            <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
-          </MenuItem>
+          <AccountSettingsMenuItem />
         </MenuGroup>
       </ComposerPickerMenuPopup>
     </Menu>
+  );
+}
+
+function AccountSettingsMenuItem() {
+  const navigate = useNavigate();
+  return (
+    <MenuItem
+      className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+      onClick={() => void navigate({ to: "/settings" })}
+    >
+      <SidebarContextMenuIcon icon={SettingsIcon} />
+      <span>Settings</span>
+      <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
+    </MenuItem>
   );
 }

@@ -3,7 +3,7 @@
 // Layer: Route/UI support
 // Exports: section ids, nav items, and search normalization helper
 
-import { MCP_CONNECTORS_BETA_FEATURE } from "@synara/shared/betaFeatures";
+import { MCP_CONNECTORS_BETA_FEATURE, MATES_BETA_FEATURE } from "@synara/shared/betaFeatures";
 
 import { isBetaFeatureOn } from "~/betaFeatures";
 import { ACCOUNT_BILLING_ENABLED } from "~/lib/accountBillingFlag";
@@ -25,6 +25,7 @@ export const SETTINGS_SECTION_IDS = [
   "models",
   "providers",
   "skills",
+  "mates",
   "usage",
   "connectors",
   "integrations",
@@ -52,6 +53,10 @@ export const SETTINGS_TARGETS = {
   providerUpdates: "provider-updates",
   providerInstalls: "provider-installs",
   environmentPanel: "environment-panel",
+  matesRecap: "setting-mates-recap",
+  matesControlChats: "setting-mates-control-chats",
+  matesMergeProof: "setting-mates-merge-proof",
+  matesParallelTasks: "setting-mates-parallel-tasks",
 } as const;
 
 export type SettingsNavItem = {
@@ -89,6 +94,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
 /** Sections that exist only where their Beta-only feature is on. */
 const SETTINGS_SECTION_BETA_FEATURES: Partial<Record<SettingsSectionId, string>> = {
   connectors: MCP_CONNECTORS_BETA_FEATURE,
+  mates: MATES_BETA_FEATURE,
 };
 
 /** False for a Beta-only section on Stable: no nav entry, search result, or deep link. */
@@ -239,6 +245,15 @@ const ALL_SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
     description: "settings:captureAnotherAppSFrontmostWindowDirectlyIntoA",
     icon: "screen-capture",
     eyebrow: "Screen capture",
+  },
+  {
+    id: "mates",
+    group: "agents",
+    label: "matesEditor:settingsNavLabel",
+    description: "matesEditor:settingsNavDescription",
+    icon: "robot",
+    eyebrow: "Mates",
+    badge: "workspace:beta",
   },
   {
     id: "worktrees",

@@ -183,7 +183,62 @@ type FakeCodexOptions = {
   forbiddenChildEnvKeys?: ReadonlyArray<string>;
   holdPipesAfterRootExit?: boolean;
   closePipesAfterRootExit?: boolean;
+  /** Mimic Codex 0.177+: refuse any `--config` key outside this list, naming it the same way. */
+  strictConfigKeys?: ReadonlyArray<string>;
+  /** Appends one line per `codex exec` launch. */
+  launchLogPath?: string;
+  /**
+   * How the fake reads `[agents]` in `--config` and config.toml. `roles`
+   * mimics Codex before 0.145, which maps every entry to a role table and
+   * refuses to load anything else; `settings` mimics 0.177 and requires
+   * `agents.enabled = false` in both channels to turn off subagent tools.
+   */
+  agentsConfig?: "roles" | "settings";
 };
+
+// Collects every `agents.<name>` entry from both config channels, the way
+// Codex merges them, then applies the selected `[agents]` schema.
+const FAKE_CODEX_AGENTS_CONFIG_CHECK = String.raw`
+const fs = require("node:fs");
+const [schema, overrides, configPath] = process.argv.slice(2);
+const entries = [];
+for (const override of overrides.split("\n")) {
+  const match = /^agents\.([^.=]+)=(.*)$/.exec(override);
+  if (match) entries.push({ source: "-c/--config", name: match[1], value: match[2].trim() });
+}
+let table = "";
+for (const line of fs.readFileSync(configPath, "utf8").split("\n")) {
+  const header = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+  if (header) {
+    table = header[1].trim();
+    continue;
+  }
+  const assignment = /^\s*([\w.-]+)\s*=\s*(.*)$/.exec(line);
+  if (!assignment) continue;
+  const match = /^agents\.([^.]+)$/.exec(table ? table + "." + assignment[1] : assignment[1]);
+  if (match) entries.push({ source: "config.toml", name: match[1], value: assignment[2].trim() });
+}
+if (schema === "roles") {
+  const invalid = entries.find((entry) => !entry.value.startsWith("{"));
+  if (invalid) {
+    process.stderr.write(
+      "Error loading config.toml: " + invalid.source + ": invalid type: " + invalid.value +
+        ", expected struct AgentRoleToml\n",
+    );
+    process.exit(1);
+  }
+} else {
+  for (const source of ["-c/--config", "config.toml"]) {
+    const disabled = entries.some(
+      (entry) => entry.source === source && entry.name === "enabled" && entry.value === "false",
+    );
+    if (!disabled) {
+      process.stderr.write("missing agents.enabled=false in " + source + "\n");
+      process.exit(1);
+    }
+  }
+}
+`;
 
 function shellLiteral(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -195,7 +250,11 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
     const path = yield* Path.Path;
     const binDir = path.join(dir, "bin");
     const codexPath = path.join(binDir, "codex");
+    const agentsConfigCheckPath = path.join(binDir, "agents-config-check.cjs");
     yield* fs.makeDirectory(binDir, { recursive: true });
+    if (input.agentsConfig !== undefined) {
+      yield* fs.writeFileString(agentsConfigCheckPath, FAKE_CODEX_AGENTS_CONFIG_CHECK);
+    }
 
     const embeddedEnvironment = {
       SYNARA_FAKE_CODEX_VERSION_OUTPUT: input.codexVersionOutput ?? "codex-cli 0.105.0",
@@ -238,6 +297,12 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
       ).toString("base64"),
       SYNARA_FAKE_CODEX_HOLD_PIPES_AFTER_ROOT_EXIT: input.holdPipesAfterRootExit ? "1" : "",
       SYNARA_FAKE_CODEX_CLOSE_PIPES_AFTER_ROOT_EXIT: input.closePipesAfterRootExit ? "1" : "",
+      SYNARA_FAKE_CODEX_STRICT_CONFIG_KEYS_B64: input.strictConfigKeys
+        ? Buffer.from(JSON.stringify(input.strictConfigKeys)).toString("base64")
+        : "",
+      SYNARA_FAKE_CODEX_LAUNCH_LOG: input.launchLogPath ?? "",
+      SYNARA_FAKE_CODEX_AGENTS_CONFIG: input.agentsConfig ?? "",
+      SYNARA_FAKE_CODEX_AGENTS_CONFIG_CHECK: agentsConfigCheckPath,
     };
 
     yield* fs.writeFileString(
@@ -286,6 +351,15 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         "  fi",
         "  shift",
         "done",
+        'if [ -n "$SYNARA_FAKE_CODEX_LAUNCH_LOG" ]; then',
+        '  printf "%s\\n" "exec" >> "$SYNARA_FAKE_CODEX_LAUNCH_LOG"',
+        "fi",
+        'if [ -n "$SYNARA_FAKE_CODEX_STRICT_CONFIG_KEYS_B64" ]; then',
+        '  node -e \'const accepted=new Set(JSON.parse(Buffer.from(process.argv[1],"base64"))); for (const override of process.argv[2].split("\\n")) { if (!override) continue; const key=override.split("=")[0]; if (!accepted.has(key)) { process.stderr.write("Error: unknown configuration field `"+key+"` for -c/--config. Use a dedicated flag or set the key in config.toml.\\n"); process.exit(1); } }\' "$SYNARA_FAKE_CODEX_STRICT_CONFIG_KEYS_B64" "$config_overrides" || exit 1',
+        "fi",
+        'if [ -n "$SYNARA_FAKE_CODEX_AGENTS_CONFIG" ]; then',
+        '  node "$SYNARA_FAKE_CODEX_AGENTS_CONFIG_CHECK" "$SYNARA_FAKE_CODEX_AGENTS_CONFIG" "$config_overrides" "$CODEX_HOME/config.toml" || exit 1',
+        "fi",
         'stdin_content="$(cat)"',
         'if [ "$SYNARA_FAKE_CODEX_REQUIRE_IMAGE" = "1" ] && [ "$seen_image" != "1" ]; then',
         '  printf "%s\\n" "missing --image input" >&2',
@@ -365,7 +439,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         "  fi",
         "fi",
         'if [ "$SYNARA_FAKE_CODEX_REQUIRE_TOOL_ISOLATION" = "1" ]; then',
-        '  for required in "features.shell_tool=false" "features.unified_exec=false" "include_apply_patch_tool=false" "features.js_repl=false" "features.code_mode=false" "features.multi_agent=false" "features.apps=false" "features.connectors=false" "features.plugins=false" "features.tool_search=false" "web_search=\\\"disabled\\\"" "tools.view_image=false" "features.imagegen=false" "features.artifact=false" "features.memory_tool=false"; do',
+        '  for required in "features.shell_tool=false" "features.unified_exec=false" "features.js_repl=false" "features.code_mode=false" "features.multi_agent=false" "features.apps=false" "features.connectors=false" "features.plugins=false" "features.tool_search=false" "web_search=\\\"disabled\\\"" "features.view_image=false" "features.goals=false" "tools.experimental_request_user_input.enabled=false" "features.artifact=false" "features.memory_tool=false"; do',
         '    printf "%s\n" "$config_overrides" | grep -F -x -- "$required" >/dev/null || { printf "%s\n" "missing tool override: $required" >&2; exit 24; }',
         "  done",
         '  node -e \'const fs=require("node:fs"); const text=fs.readFileSync(process.argv[1],"utf8"); const match=/^model_catalog_json\\s*=\\s*"([^"]+)"/m.exec(text); if(!match) process.exit(1); const model=JSON.parse(fs.readFileSync(match[1],"utf8")).models[0]; if(model.apply_patch_tool_type!==null||model.experimental_supported_tools.length!==0||JSON.stringify(model.input_modalities)!=="[\\\"text\\\"]") process.exit(2);\' "$CODEX_HOME/config.toml" || {',
@@ -387,11 +461,11 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         "    exit 21",
         "  }",
         "fi",
+        'if [ "$SYNARA_FAKE_CODEX_TRAP_TERM" = "1" ]; then',
+        '  exec node -e \'const fs=require("node:fs"); const [term,pid,ready,diagnostic,exitOnTerm,resourceManifest,schemaPath,outputPath]=process.argv.slice(1); if(resourceManifest)fs.writeFileSync(resourceManifest,JSON.stringify([process.env.CODEX_HOME,process.cwd(),schemaPath,outputPath])); fs.writeFileSync(pid,String(process.pid)); process.on("SIGTERM",()=>{fs.appendFileSync(term,"TERM\\n");if(exitOnTerm==="1")setTimeout(()=>process.exit(0),50)}); fs.writeFileSync(ready,"ready"); if(diagnostic){process.stderr.write(diagnostic.slice(0,12)); setTimeout(()=>process.stderr.write(diagnostic.slice(12)+"\\n"),20)} setInterval(()=>{},1000);\' "$SYNARA_FAKE_CODEX_TERM_MARKER" "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" "$SYNARA_FAKE_CODEX_STDERR" "$SYNARA_FAKE_CODEX_EXIT_ON_TERM" "$SYNARA_FAKE_CODEX_RESOURCE_MANIFEST" "$schema_path" "$output_path"',
+        "fi",
         'if [ -n "$SYNARA_FAKE_CODEX_RESOURCE_MANIFEST" ]; then',
         '  node -e \'const fs=require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify(process.argv.slice(2)));\' "$SYNARA_FAKE_CODEX_RESOURCE_MANIFEST" "$CODEX_HOME" "$PWD" "$schema_path" "$output_path"',
-        "fi",
-        'if [ "$SYNARA_FAKE_CODEX_TRAP_TERM" = "1" ]; then',
-        '  exec node -e \'const fs=require("node:fs"); const [term,pid,ready,diagnostic,exitOnTerm]=process.argv.slice(1); fs.writeFileSync(pid,String(process.pid)); process.on("SIGTERM",()=>{fs.appendFileSync(term,"TERM\\n");if(exitOnTerm==="1")setTimeout(()=>process.exit(0),50)}); fs.writeFileSync(ready,"ready"); if(diagnostic){process.stderr.write(diagnostic.slice(0,12)); setTimeout(()=>process.stderr.write(diagnostic.slice(12)+"\\n"),20)} setInterval(()=>{},1000);\' "$SYNARA_FAKE_CODEX_TERM_MARKER" "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" "$SYNARA_FAKE_CODEX_STDERR" "$SYNARA_FAKE_CODEX_EXIT_ON_TERM"',
         "fi",
         'if [ -n "$SYNARA_FAKE_CODEX_STDERR" ]; then',
         '  printf "%s\\n" "$SYNARA_FAKE_CODEX_STDERR" >&2',
@@ -402,11 +476,12 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         'if [ -n "$output_path" ]; then',
         '  node -e \'const fs=require("node:fs"); const value=process.argv[2] ?? ""; fs.writeFileSync(process.argv[1], Buffer.from(value, "base64"));\' "$output_path" "${SYNARA_FAKE_CODEX_OUTPUT_B64:-e30=}"',
         "fi",
+        // Keep descendants alive through SIGTERM to exercise process-group escalation.
         'if [ "$SYNARA_FAKE_CODEX_HOLD_PIPES_AFTER_ROOT_EXIT" = "1" ]; then',
-        '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [term,pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [term,ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>fs.writeFileSync(term,"TERM")); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,term,ready],{stdio:["ignore",1,2]}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_TERM_MARKER" "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 27',
+        '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>{}); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,ready],{stdio:["ignore",1,2]}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 27',
         "fi",
         'if [ "$SYNARA_FAKE_CODEX_CLOSE_PIPES_AFTER_ROOT_EXIT" = "1" ]; then',
-        '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [term,pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [term,ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>fs.writeFileSync(term,"TERM")); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,term,ready],{stdio:"ignore"}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_TERM_MARKER" "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 28',
+        '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>{}); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,ready],{stdio:"ignore"}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 28',
         "fi",
         'exit "${SYNARA_FAKE_CODEX_EXIT_CODE:-0}"',
         "",
@@ -418,348 +493,33 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
 }
 
 function withFakeCodexEnv<A, E, R>(input: FakeCodexOptions, effect: Effect.Effect<A, E, R>) {
-  return Effect.acquireUseRelease(
-    Effect.gen(function* () {
-      const releaseLock = yield* acquireCodexEnvLock();
-      const fs = yield* FileSystem.FileSystem;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "synara-codex-text-" });
-      const binDir = yield* makeFakeCodexBinary(tempDir, input);
-      const previousPath = process.env.PATH;
-      const previousSynaraHome = process.env.SYNARA_HOME;
-      const previousOutput = process.env.SYNARA_FAKE_CODEX_OUTPUT_B64;
-      const previousExitCode = process.env.SYNARA_FAKE_CODEX_EXIT_CODE;
-      const previousStderr = process.env.SYNARA_FAKE_CODEX_STDERR;
-      const previousRequireImage = process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE;
-      const previousStdinMustContain = process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN;
-      const previousStdinMustNotContain = process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN;
-      const previousRequireCodexHome = process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME;
-      const previousRequireAuthJson = process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON;
-      const previousForbidAuthJson = process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON;
-      const previousRequireSkipGitRepoCheck =
-        process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK;
-      const previousRequireApprovalNever = process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER;
-      const previousForbidIgnoreUserConfig =
-        process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG;
-      const previousRequireAzureProviderRouting =
-        process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING;
-      const previousRequireNoUserExtensions =
-        process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS;
-      const previousRotatedAuth = process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH;
-      const previousRequireSecureIsolation = process.env.SYNARA_FAKE_CODEX_REQUIRE_SECURE_ISOLATION;
-      const previousForbiddenCwd = process.env.SYNARA_FAKE_CODEX_FORBIDDEN_CWD;
-      const previousTrapTerm = process.env.SYNARA_FAKE_CODEX_TRAP_TERM;
-      const previousTermMarker = process.env.SYNARA_FAKE_CODEX_TERM_MARKER;
-      const previousPidMarker = process.env.SYNARA_FAKE_CODEX_PID_MARKER;
-      const previousReadyMarker = process.env.SYNARA_FAKE_CODEX_READY_MARKER;
-      const previousResourceManifest = process.env.SYNARA_FAKE_CODEX_RESOURCE_MANIFEST;
-      const previousUmask = process.umask();
-      const previousCodexHomeConfigMustContain =
-        process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN;
-      const previousCodexHomeConfigMustNotContain =
-        process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN;
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "synara-codex-text-" });
+    const binDir = yield* makeFakeCodexBinary(tempDir, input);
 
-      yield* Effect.sync(() => {
-        process.env.PATH = `${binDir}:${previousPath ?? ""}`;
-        process.env.SYNARA_HOME = tempDir;
-        if (input.permissiveUmask) process.umask(0);
-        process.env.SYNARA_FAKE_CODEX_OUTPUT_B64 = Buffer.from(input.output, "utf8").toString(
-          "base64",
-        );
-
-        if (input.exitCode !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_EXIT_CODE = String(input.exitCode);
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_EXIT_CODE;
-        }
-
-        if (input.stderr !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_STDERR = input.stderr;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_STDERR;
-        }
-
-        if (input.requireImage) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE;
-        }
-
-        if (input.stdinMustContain !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN = input.stdinMustContain;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN;
-        }
-
-        if (input.stdinMustNotContain !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN = input.stdinMustNotContain;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN;
-        }
-
-        if (input.requireCodexHome) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME;
-        }
-
-        if (input.requireAuthJson) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON;
-        }
-
-        if (input.forbidAuthJson) {
-          process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON;
-        }
-
-        if (input.requireSkipGitRepoCheck) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK;
-        }
-
-        if (input.requireApprovalNever) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER;
-        }
-
-        if (input.forbidIgnoreUserConfig) {
-          process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG;
-        }
-
-        if (input.requireAzureProviderRouting) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING;
-        }
-
-        if (input.requireNoUserExtensions) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS;
-        }
-
-        if (input.requireSecureIsolation) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_SECURE_ISOLATION = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_SECURE_ISOLATION;
-        }
-
-        if (input.forbiddenCwd !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_FORBIDDEN_CWD = input.forbiddenCwd;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_FORBIDDEN_CWD;
-        }
-
-        if (input.trapTerm) {
-          process.env.SYNARA_FAKE_CODEX_TRAP_TERM = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_TRAP_TERM;
-        }
-        for (const [key, value] of [
-          ["SYNARA_FAKE_CODEX_TERM_MARKER", input.termMarkerPath],
-          ["SYNARA_FAKE_CODEX_PID_MARKER", input.pidMarkerPath],
-          ["SYNARA_FAKE_CODEX_READY_MARKER", input.readyMarkerPath],
-          ["SYNARA_FAKE_CODEX_RESOURCE_MANIFEST", input.resourceManifestPath],
-        ] as const) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-
-        if (input.rotatedAuth !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH = input.rotatedAuth;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH;
-        }
-
-        if (input.codexHomeConfigMustContain !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN =
-            input.codexHomeConfigMustContain;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN;
-        }
-
-        if (input.codexHomeConfigMustNotContain !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN =
-            input.codexHomeConfigMustNotContain;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN;
-        }
-      });
-
-      return {
-        previousPath,
-        previousSynaraHome,
-        previousOutput,
-        previousExitCode,
-        previousStderr,
-        previousRequireImage,
-        previousStdinMustContain,
-        previousStdinMustNotContain,
-        previousRequireCodexHome,
-        previousRequireAuthJson,
-        previousForbidAuthJson,
-        previousRequireSkipGitRepoCheck,
-        previousRequireApprovalNever,
-        previousForbidIgnoreUserConfig,
-        previousRequireAzureProviderRouting,
-        previousRequireNoUserExtensions,
-        previousRotatedAuth,
-        previousRequireSecureIsolation,
-        previousForbiddenCwd,
-        previousTrapTerm,
-        previousTermMarker,
-        previousPidMarker,
-        previousReadyMarker,
-        previousResourceManifest,
-        previousUmask,
-        previousCodexHomeConfigMustContain,
-        previousCodexHomeConfigMustNotContain,
-        releaseLock,
-      };
-    }),
-    () => effect,
-    (previous) =>
-      Effect.sync(() => {
-        process.env.PATH = previous.previousPath;
-        if (previous.previousSynaraHome === undefined) {
-          delete process.env.SYNARA_HOME;
-        } else {
-          process.env.SYNARA_HOME = previous.previousSynaraHome;
-        }
-
-        if (previous.previousOutput === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_OUTPUT_B64;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_OUTPUT_B64 = previous.previousOutput;
-        }
-
-        if (previous.previousExitCode === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_EXIT_CODE;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_EXIT_CODE = previous.previousExitCode;
-        }
-
-        if (previous.previousStderr === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_STDERR;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_STDERR = previous.previousStderr;
-        }
-
-        if (previous.previousRequireImage === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE = previous.previousRequireImage;
-        }
-
-        if (previous.previousStdinMustContain === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN = previous.previousStdinMustContain;
-        }
-
-        if (previous.previousStdinMustNotContain === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN =
-            previous.previousStdinMustNotContain;
-        }
-
-        if (previous.previousRequireCodexHome === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME = previous.previousRequireCodexHome;
-        }
-
-        if (previous.previousRequireAuthJson === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON = previous.previousRequireAuthJson;
-        }
-
-        if (previous.previousForbidAuthJson === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON = previous.previousForbidAuthJson;
-        }
-
-        if (previous.previousRequireSkipGitRepoCheck === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK =
-            previous.previousRequireSkipGitRepoCheck;
-        }
-
-        if (previous.previousRequireApprovalNever === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER =
-            previous.previousRequireApprovalNever;
-        }
-
-        if (previous.previousForbidIgnoreUserConfig === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG =
-            previous.previousForbidIgnoreUserConfig;
-        }
-
-        if (previous.previousRequireAzureProviderRouting === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING =
-            previous.previousRequireAzureProviderRouting;
-        }
-
-        if (previous.previousRequireNoUserExtensions === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS =
-            previous.previousRequireNoUserExtensions;
-        }
-
-        if (previous.previousRotatedAuth === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH = previous.previousRotatedAuth;
-        }
-
-        if (previous.previousCodexHomeConfigMustContain === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN =
-            previous.previousCodexHomeConfigMustContain;
-        }
-
-        if (previous.previousCodexHomeConfigMustNotContain === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN =
-            previous.previousCodexHomeConfigMustNotContain;
-        }
-
-        for (const [key, value] of [
-          ["SYNARA_FAKE_CODEX_REQUIRE_SECURE_ISOLATION", previous.previousRequireSecureIsolation],
-          ["SYNARA_FAKE_CODEX_FORBIDDEN_CWD", previous.previousForbiddenCwd],
-          ["SYNARA_FAKE_CODEX_TRAP_TERM", previous.previousTrapTerm],
-          ["SYNARA_FAKE_CODEX_TERM_MARKER", previous.previousTermMarker],
-          ["SYNARA_FAKE_CODEX_PID_MARKER", previous.previousPidMarker],
-          ["SYNARA_FAKE_CODEX_READY_MARKER", previous.previousReadyMarker],
-          ["SYNARA_FAKE_CODEX_RESOURCE_MANIFEST", previous.previousResourceManifest],
-        ] as const) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-        process.umask(previous.previousUmask);
-
-        previous.releaseLock();
-      }),
-  );
+    // The executable embeds its fixture. Isolate both homes so real account
+    // state cannot affect the fake CLI or its version probe.
+    return yield* Effect.acquireUseRelease(
+      acquireCodexEnvLock(),
+      () =>
+        Effect.gen(function* () {
+          vi.stubEnv("PATH", `${binDir}:${process.env.PATH ?? ""}`);
+          vi.stubEnv("SYNARA_HOME", tempDir);
+          vi.stubEnv("CODEX_HOME", `${tempDir}/codex`);
+          if (!input.permissiveUmask) return yield* effect;
+          const previousUmask = process.umask(0);
+          return yield* effect.pipe(
+            Effect.ensuring(Effect.sync(() => process.umask(previousUmask))),
+          );
+        }),
+      (releaseLock) =>
+        Effect.sync(() => {
+          vi.unstubAllEnvs();
+          releaseLock();
+        }),
+    );
+  });
 }
 
 it.effect("fails closed with a typed fallback error before auxiliary Windows spawning", () =>
@@ -1195,6 +955,7 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
           providerOptions: {
             codex: {
               binaryPath: missingBinary,
+              homePath: cwd,
             },
           },
         })
@@ -1221,6 +982,8 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         requireAzureProviderRouting: true,
         requireNoUserExtensions: true,
         requireToolIsolation: true,
+        // Codex 0.105 reads every `[agents]` entry as a role.
+        agentsConfig: "roles",
         requireSecureIsolation: true,
         forbiddenCwd: process.cwd(),
         permissiveUmask: true,
@@ -1241,7 +1004,6 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         const customCodexHome = yield* fs.makeTempDirectoryScoped({
           prefix: "synara-custom-codex-",
         });
-        const previousCodexHome = process.env.CODEX_HOME;
 
         yield* fs.writeFileString(
           path.join(customCodexHome, "config.toml"),
@@ -1293,44 +1055,30 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         });
         yield* fs.writeFileString(path.join(wrongCodexHome, "config.toml"), 'model = "gpt-5.4"');
 
-        yield* Effect.sync(() => {
-          process.env.CODEX_HOME = wrongCodexHome;
-        });
+        vi.stubEnv("CODEX_HOME", wrongCodexHome);
 
         const textGeneration = yield* TextGeneration;
 
-        const generated = yield* textGeneration
-          .generateCommitMessage({
-            cwd: process.cwd(),
-            branch: "feature/codex-effect",
-            stagedSummary: "M README.md",
-            stagedPatch: "diff --git a/README.md b/README.md",
-            codexHomePath: wrongCodexHome,
-            providerOptions: {
-              codex: {
-                homePath: customCodexHome,
-                environment: {
-                  PATH: "/provider-controlled/bin",
-                  AZURE_OPENAI_API_KEY: "test-key",
-                  SYNARA_SENTINEL_SECRET: "must-not-pass",
-                  SSH_AUTH_SOCK: "/outside/ssh.sock",
-                  BROWSER_WS_ENDPOINT: "ws://outside.test",
-                  NODE_OPTIONS: "--require=/outside/agent.js",
-                },
+        const generated = yield* textGeneration.generateCommitMessage({
+          cwd: process.cwd(),
+          branch: "feature/codex-effect",
+          stagedSummary: "M README.md",
+          stagedPatch: "diff --git a/README.md b/README.md",
+          codexHomePath: wrongCodexHome,
+          providerOptions: {
+            codex: {
+              homePath: customCodexHome,
+              environment: {
+                PATH: "/provider-controlled/bin",
+                AZURE_OPENAI_API_KEY: "test-key",
+                SYNARA_SENTINEL_SECRET: "must-not-pass",
+                SSH_AUTH_SOCK: "/outside/ssh.sock",
+                BROWSER_WS_ENDPOINT: "ws://outside.test",
+                NODE_OPTIONS: "--require=/outside/agent.js",
               },
             },
-          })
-          .pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (previousCodexHome === undefined) {
-                  delete process.env.CODEX_HOME;
-                } else {
-                  process.env.CODEX_HOME = previousCodexHome;
-                }
-              }),
-            ),
-          );
+          },
+        });
 
         expect(generated.subject).toBe("Add important change");
         for (const entry of [
@@ -1446,6 +1194,45 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         expect(error.message).toMatch(/expires before isolated text generation can safely finish/i);
       }),
     ),
+  );
+
+  it.effect("returns the Workspace isolation reason without launching a title request", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const accountHome = yield* fs.makeTempDirectoryScoped({
+        prefix: "synara-workspace-title-",
+      });
+      const pidMarkerPath = path.join(accountHome, "child.pid");
+      yield* fs.writeFileString(
+        path.join(accountHome, "auth.json"),
+        JSON.stringify({
+          auth_mode: "chatgpt",
+          tokens: {
+            access_token: futureChatgptAccessToken("workspace"),
+            id_token: futureChatgptIdToken("enterprise"),
+            refresh_token: "must-not-be-shared",
+          },
+        }),
+      );
+
+      yield* withFakeCodexEnv(
+        { output: JSON.stringify({ title: "Must not run" }), pidMarkerPath },
+        Effect.gen(function* () {
+          const textGeneration = yield* TextGeneration;
+          const error = yield* textGeneration
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Investigate the unexpected sign-out.",
+              providerOptions: { codex: { homePath: accountHome } },
+            })
+            .pipe(Effect.flip);
+
+          expect(error.reason).toBe("codex-workspace-config-unverified");
+          expect(yield* fs.exists(pidMarkerPath)).toBe(false);
+        }),
+      );
+    }),
   );
 
   it.effect("rejects unobservable Codex auth stores before isolated text generation", () =>
@@ -1578,17 +1365,7 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
           path.join(sharedCodexHome, "auth.json"),
           '{"access_token":"default-account"}',
         );
-        const previousCodexHome = process.env.CODEX_HOME;
-        process.env.CODEX_HOME = sharedCodexHome;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            if (previousCodexHome === undefined) {
-              delete process.env.CODEX_HOME;
-            } else {
-              process.env.CODEX_HOME = previousCodexHome;
-            }
-          }),
-        );
+        vi.stubEnv("CODEX_HOME", sharedCodexHome);
 
         const textGeneration = yield* TextGeneration;
         const generated = yield* textGeneration.generateCommitMessage({
@@ -1625,14 +1402,7 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
           path.join(sharedCodexHome, "auth.json"),
           '{"access_token":"default-account"}',
         );
-        const previousCodexHome = process.env.CODEX_HOME;
-        process.env.CODEX_HOME = sharedCodexHome;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
-            else process.env.CODEX_HOME = previousCodexHome;
-          }),
-        );
+        vi.stubEnv("CODEX_HOME", sharedCodexHome);
 
         const textGeneration = yield* TextGeneration;
         const generated = yield* textGeneration.generateCommitMessage({
@@ -1854,17 +1624,7 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
           path.join(accountOverlayHome, "auth.json"),
         );
 
-        const previousCodexHome = process.env.CODEX_HOME;
-        process.env.CODEX_HOME = sharedCodexHome;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            if (previousCodexHome === undefined) {
-              delete process.env.CODEX_HOME;
-            } else {
-              process.env.CODEX_HOME = previousCodexHome;
-            }
-          }),
-        );
+        vi.stubEnv("CODEX_HOME", sharedCodexHome);
 
         const textGeneration = yield* TextGeneration;
         const error = yield* textGeneration
@@ -1951,7 +1711,6 @@ it.effect("bounds post-root output drain and kills a pipe-holding POSIX grandchi
     const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "synara-codex-drain-markers-",
     });
-    const termMarkerPath = `${markerDirectory}/term`;
     const pidMarkerPath = `${markerDirectory}/pid`;
     const readyMarkerPath = `${markerDirectory}/ready`;
     const resourceManifestPath = `${markerDirectory}/resources.json`;
@@ -1959,7 +1718,6 @@ it.effect("bounds post-root output drain and kills a pipe-holding POSIX grandchi
       {
         output: JSON.stringify({ subject: "Bound descendant drain", body: "" }),
         holdPipesAfterRootExit: true,
-        termMarkerPath,
         pidMarkerPath,
         readyMarkerPath,
         resourceManifestPath,
@@ -1975,7 +1733,6 @@ it.effect("bounds post-root output drain and kills a pipe-holding POSIX grandchi
       }),
     );
     expect(generated.subject).toBe("Bound descendant drain");
-    expect(readFileSync(termMarkerPath, "utf8")).toContain("TERM");
     const pid = Number(readFileSync(pidMarkerPath, "utf8"));
     yield* Effect.promise(() => waitForProcessExit(pid));
     const resourcePaths = JSON.parse(
@@ -1995,7 +1752,6 @@ it.effect("kills a post-root POSIX grandchild even after it closes inherited pip
     const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "synara-codex-closed-pipe-markers-",
     });
-    const termMarkerPath = `${markerDirectory}/term`;
     const pidMarkerPath = `${markerDirectory}/pid`;
     const readyMarkerPath = `${markerDirectory}/ready`;
     const resourceManifestPath = `${markerDirectory}/resources.json`;
@@ -2003,7 +1759,6 @@ it.effect("kills a post-root POSIX grandchild even after it closes inherited pip
       {
         output: JSON.stringify({ subject: "Contain closed-pipe descendant", body: "" }),
         closePipesAfterRootExit: true,
-        termMarkerPath,
         pidMarkerPath,
         readyMarkerPath,
         resourceManifestPath,
@@ -2019,7 +1774,6 @@ it.effect("kills a post-root POSIX grandchild even after it closes inherited pip
       }),
     );
     expect(generated.subject).toBe("Contain closed-pipe descendant");
-    expect(readFileSync(termMarkerPath, "utf8")).toContain("TERM");
     const pid = Number(readFileSync(pidMarkerPath, "utf8"));
     yield* Effect.promise(() => waitForProcessExit(pid));
     const resourcePaths = JSON.parse(
@@ -2170,3 +1924,221 @@ for (const [diagnostic, denyTermination, longCleanup] of [
       ),
   );
 }
+
+// Every `--config` key Codex 0.177.1 accepted when checked against the real binary
+// (see CodexTextGeneration.live.test.ts). A key Synara starts sending must be checked
+// against the CLI and added here, or written to config.toml only.
+const CODEX_0_177_ACCEPTED_CONFIG_KEYS = [
+  "approval_policy",
+  "sandbox_mode",
+  "web_search",
+  "tools.web_search",
+  "tools.experimental_request_user_input.enabled",
+  "tools.update_plan.enabled",
+  "experimental_use_unified_exec_tool",
+  "agents.enabled",
+  "cloud.skills.enabled",
+  "skills.include_instructions",
+  "model_catalog_json",
+  "model_reasoning_effort",
+  ...[
+    "shell_tool",
+    "unified_exec",
+    "apply_patch_freeform",
+    "js_repl",
+    "js_repl_tools_only",
+    "code_mode",
+    "multi_agent",
+    "collab",
+    "apps",
+    "connectors",
+    "plugins",
+    "skill_mcp_dependency_install",
+    "search_tool",
+    "tool_search",
+    "web_search",
+    "web_search_request",
+    "web_search_cached",
+    "image_generation",
+    "artifact",
+    "memories",
+    "memory_tool",
+    "view_image",
+    "goals",
+    "hooks",
+    "shell_snapshot",
+    "multi_agent_v2",
+    "enable_fanout",
+    "request_permissions_tool",
+    "standalone_web_search",
+    "tool_suggest",
+    "code_mode_only",
+    "deferred_executor",
+    "context_management",
+    "current_time_reminder",
+    "token_budget",
+  ].map((feature) => `features.${feature}`),
+] as const;
+
+// Each test builds its own layer: refused keys are remembered per layer instance.
+const CodexTextGenerationStrictCliTestLayer = CodexTextGenerationLive.pipe(
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), {
+      prefix: "synara-codex-text-generation-strict-cli-test-",
+    }),
+  ),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+function countLaunches(launchLogPath: string): number {
+  return existsSync(launchLogPath)
+    ? readFileSync(launchLogPath, "utf8").split("\n").filter(Boolean).length
+    : 0;
+}
+
+it.effect("sends only --config keys Codex 0.177 accepts, in a single launch", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "synara-codex-strict-cli-",
+    });
+    const launchLogPath = `${markerDirectory}/launches`;
+    const generated = yield* withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Restore automatic chat titles" }),
+        codexVersionOutput: "codex-cli 0.177.1",
+        strictConfigKeys: CODEX_0_177_ACCEPTED_CONFIG_KEYS,
+        launchLogPath,
+        requireToolIsolation: true,
+        agentsConfig: "settings",
+      },
+      Effect.gen(function* () {
+        const textGeneration = yield* TextGeneration;
+        return yield* textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Why did the automatic rename stop working?",
+        });
+      }),
+    );
+    expect(generated.title).toBe("Restore automatic chat titles");
+    expect(countLaunches(launchLogPath)).toBe(1);
+  }).pipe(
+    Effect.provide(CodexTextGenerationStrictCliTestLayer),
+    Effect.provideService(Clock.Clock, realTestClock),
+  ),
+);
+
+it.effect("keeps agents.enabled out of both config channels when [agents] holds roles", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "synara-codex-agent-roles-",
+    });
+    const launchLogPath = `${markerDirectory}/launches`;
+    const generated = yield* withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Keep titles on Codex 0.144" }),
+        // The last Codex CLI whose `[agents]` table maps role names to roles.
+        codexVersionOutput: "codex-cli 0.144.6",
+        agentsConfig: "roles",
+        launchLogPath,
+        requireToolIsolation: true,
+        // The other switches this CLI loads still reach the private config.toml.
+        codexHomeConfigMustContain: "include_instructions = false",
+      },
+      Effect.gen(function* () {
+        const textGeneration = yield* TextGeneration;
+        return yield* textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Why did the automatic rename stop working?",
+        });
+      }),
+    );
+    expect(generated.title).toBe("Keep titles on Codex 0.144");
+    expect(countLaunches(launchLogPath)).toBe(1);
+  }).pipe(
+    Effect.provide(CodexTextGenerationStrictCliTestLayer),
+    Effect.provideService(Clock.Clock, realTestClock),
+  ),
+);
+
+it.effect("drops --config keys a stricter CLI refuses and remembers them for that CLI", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "synara-codex-stricter-cli-",
+    });
+    const launchLogPath = `${markerDirectory}/launches`;
+    const refused = new Set(["features.goals", "agents.enabled"]);
+    const results = yield* withFakeCodexEnv(
+      {
+        output: JSON.stringify({ subject: "Recover from stricter Codex", body: "" }),
+        codexVersionOutput: "codex-cli 0.178.0",
+        strictConfigKeys: CODEX_0_177_ACCEPTED_CONFIG_KEYS.filter((key) => !refused.has(key)),
+        launchLogPath,
+        // Dropped keys stay in the private config.toml.
+        codexHomeConfigMustContain: "goals = false",
+      },
+      Effect.gen(function* () {
+        const textGeneration = yield* TextGeneration;
+        const first = yield* textGeneration.generateCommitMessage({
+          cwd: process.cwd(),
+          branch: "feature/strict-cli",
+          stagedSummary: "M README.md",
+          stagedPatch: "diff --git a/README.md b/README.md",
+        });
+        const launchesAfterFirst = countLaunches(launchLogPath);
+        const second = yield* textGeneration.generateCommitMessage({
+          cwd: process.cwd(),
+          branch: "feature/strict-cli",
+          stagedSummary: "M README.md",
+          stagedPatch: "diff --git a/README.md b/README.md",
+        });
+        return { first, second, launchesAfterFirst };
+      }),
+    );
+    expect(results.first.subject).toBe("Recover from stricter Codex");
+    expect(results.second.subject).toBe("Recover from stricter Codex");
+    // One refused key per launch, then success; the next request goes straight through.
+    expect(results.launchesAfterFirst).toBe(3);
+    expect(countLaunches(launchLogPath)).toBe(4);
+  }).pipe(
+    Effect.provide(CodexTextGenerationStrictCliTestLayer),
+    Effect.provideService(Clock.Clock, realTestClock),
+  ),
+);
+
+it.effect("reports a refused --config key that config.toml does not carry", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "synara-codex-refused-effort-",
+    });
+    const launchLogPath = `${markerDirectory}/launches`;
+    const error = yield* withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Unused" }),
+        codexVersionOutput: "codex-cli 0.178.0",
+        strictConfigKeys: CODEX_0_177_ACCEPTED_CONFIG_KEYS.filter(
+          (key) => key !== "model_reasoning_effort",
+        ),
+        launchLogPath,
+      },
+      Effect.gen(function* () {
+        const textGeneration = yield* TextGeneration;
+        return yield* textGeneration
+          .generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Why did the automatic rename stop working?",
+          })
+          .pipe(Effect.flip);
+      }),
+    );
+    expect(error).toBeInstanceOf(TextGenerationError);
+    expect(error.message).toContain("unknown configuration field `model_reasoning_effort`");
+    expect(countLaunches(launchLogPath)).toBe(1);
+  }).pipe(
+    Effect.provide(CodexTextGenerationStrictCliTestLayer),
+    Effect.provideService(Clock.Clock, realTestClock),
+  ),
+);

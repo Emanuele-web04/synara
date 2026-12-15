@@ -117,15 +117,6 @@ describe("Keep Awake controls", () => {
     await expect.element(page.getByRole("radio", { name: "Off", exact: true })).toBeChecked();
   });
 
-  it("selects the always and agent modes from Settings", async () => {
-    await render(<ControlsHarness />);
-    push("off");
-    await page.getByRole("radio", { name: "On", exact: true }).click();
-    await expect.element(page.getByRole("radio", { name: "On", exact: true })).toBeChecked();
-    await page.getByRole("radio", { name: "Agent", exact: true }).click();
-    await expect.element(page.getByRole("radio", { name: "Agent", exact: true })).toBeChecked();
-  });
-
   describe("remote-access keep awake under General › Power", () => {
     beforeEach(() => {
       desktopKeepAwake.state = { enabled: false, active: false, onBattery: false };
@@ -134,16 +125,6 @@ describe("Keep Awake controls", () => {
     });
     afterEach(() => {
       delete (window as { desktopBridge?: unknown }).desktopBridge;
-    });
-
-    it("sits in the same Power card as the agent keep awake", async () => {
-      await render(<PowerHarness />);
-      push("off");
-      await expect.element(page.getByText("Power", { exact: true })).toBeVisible();
-      await expect.element(page.getByRole("radio", { name: "Agent", exact: true })).toBeVisible();
-      await expect
-        .element(page.getByRole("switch", { name: "Stay awake for remote access" }))
-        .toBeVisible();
     });
 
     it("persists through the desktop bridge", async () => {

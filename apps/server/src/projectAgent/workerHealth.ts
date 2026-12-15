@@ -93,7 +93,6 @@ export function isWorkerAlertEvent(eventType: string): boolean {
 export const WORKER_WAKE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "thread.turn-diff-completed",
   "worker.completed",
-  "thread.turn-interrupt-requested",
   "thread.session-stop-requested",
   "approval.requested",
   "user-input.requested",
@@ -112,14 +111,17 @@ export const WORKER_DISCONNECT_GRACE_MS = 90_000;
 
 export function formatWorkerWatchLine(input: {
   readonly title: string;
+  /** Lets the coordinator address a running worker (synara_send_message) without a lookup. */
+  readonly threadId?: string | undefined;
   readonly status: string | null | undefined;
   readonly lastError: string | null | undefined;
 }): string {
   const status = input.status ?? "unknown";
+  const name = input.threadId ? `${input.title} (thread ${input.threadId})` : input.title;
   if (input.lastError && input.lastError.trim().length > 0) {
-    return `- ${input.title}: ${status} — ${input.lastError.trim()}`;
+    return `- ${name}: ${status} — ${input.lastError.trim()}`;
   }
-  return `- ${input.title}: ${status}`;
+  return `- ${name}: ${status}`;
 }
 
 export const WORKER_INBOX_REPORT_FILE = "report.md";
@@ -127,7 +129,6 @@ const WORKER_REPORT_ASSISTANT_TEXT_MAX_CHARS = 4_000;
 
 const WORKER_SETTLEMENT_REPORT_EVENTS = new Set([
   "thread.turn-diff-completed",
-  "thread.turn-interrupt-requested",
   "thread.session-stop-requested",
 ]);
 
@@ -147,11 +148,7 @@ export function classifyWorkerSettlement(input: {
 }): WorkerSettlementOutcome {
   const status = input.sessionStatus ?? "";
   const eventType = input.eventType;
-  if (
-    eventType.includes("interrupt") ||
-    status === "interrupted" ||
-    eventType === "worker.interrupted"
-  ) {
+  if (status === "interrupted" || eventType === "worker.interrupted") {
     return "interrupted";
   }
   if (
@@ -220,7 +217,6 @@ export function workerMonitorNoticeForEvent(eventType: string): WorkerMonitorNot
         marker: "\u26a0",
         phrase: "needs your input",
       };
-    case "thread.turn-interrupt-requested":
     case "worker.interrupted":
       return {
         kind: "settle",

@@ -401,6 +401,7 @@ export default function TerminalViewport({
     const mount = containerRef.current;
     if (!terminal || !mount) return;
 
+    let selectionActionFrameId: number | null = null;
     const selectionDisposable = terminal.onSelectionChange(() => {
       if (terminal.hasSelection()) {
         return;
@@ -419,9 +420,14 @@ export default function TerminalViewport({
       }
       selectionPointerRef.current = { x: event.clientX, y: event.clientY };
       const delay = terminalSelectionActionDelayForClickCount(event.detail);
+      if (selectionActionTimerRef.current !== null) {
+        window.clearTimeout(selectionActionTimerRef.current);
+      }
       selectionActionTimerRef.current = window.setTimeout(() => {
         selectionActionTimerRef.current = null;
-        window.requestAnimationFrame(() => {
+        if (selectionActionFrameId !== null) window.cancelAnimationFrame(selectionActionFrameId);
+        selectionActionFrameId = window.requestAnimationFrame(() => {
+          selectionActionFrameId = null;
           void showSelectionAction();
         });
       }, delay);
@@ -438,6 +444,11 @@ export default function TerminalViewport({
       selectionDisposable.dispose();
       window.removeEventListener("mouseup", handleMouseUp);
       mount.removeEventListener("pointerdown", handlePointerDown);
+      if (selectionActionTimerRef.current !== null) {
+        window.clearTimeout(selectionActionTimerRef.current);
+        selectionActionTimerRef.current = null;
+      }
+      if (selectionActionFrameId !== null) window.cancelAnimationFrame(selectionActionFrameId);
       clearSelectionAction();
       selectionGestureActiveRef.current = false;
     };

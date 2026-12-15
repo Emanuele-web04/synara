@@ -13,6 +13,7 @@ import {
   resolveDesktopPhysicalZoomAction,
   resolveDesktopZoomShortcutAction,
   resolveKeyboardShortcutsMenuAccelerator,
+  resolveMatesMenuAccelerator,
   shouldUseNativeZoomMenuRoles,
 } from "./menuShortcuts";
 
@@ -255,6 +256,17 @@ describe("resolveKeyboardShortcutsMenuAccelerator", () => {
   });
 });
 
+describe("resolveMatesMenuAccelerator", () => {
+  it("opens SynMate with Cmd+Option+B on macOS", () => {
+    expect(resolveMatesMenuAccelerator("darwin")).toBe("Cmd+Alt+B");
+  });
+
+  it("assigns none where Ctrl+Alt is AltGr (Windows) or menus carry no accelerators (Linux)", () => {
+    expect(resolveMatesMenuAccelerator("win32")).toBeUndefined();
+    expect(resolveMatesMenuAccelerator("linux")).toBeUndefined();
+  });
+});
+
 const shortcut = (
   key: string,
   modifiers: Partial<{
@@ -319,6 +331,20 @@ describe("keybindingShortcutToAccelerator", () => {
     expect(keybindingShortcutToAccelerator(shortcut("b"), "darwin")).toBeNull();
     expect(keybindingShortcutToAccelerator(shortcut("b", { shiftKey: true }), "darwin")).toBeNull();
   });
+
+  it("spells plain keys for a display-only accelerator, never keys Electron cannot express", () => {
+    const displayOnly = { displayOnly: true };
+    expect(keybindingShortcutToAccelerator(shortcut("backspace"), "darwin", displayOnly)).toBe(
+      "Backspace",
+    );
+    expect(keybindingShortcutToAccelerator(shortcut("]"), "win32", displayOnly)).toBe("]");
+    expect(
+      keybindingShortcutToAccelerator(shortcut("n", { shiftKey: true }), "darwin", displayOnly),
+    ).toBe("Shift+N");
+    expect(
+      keybindingShortcutToAccelerator(shortcut("ß", { altKey: true }), "darwin", displayOnly),
+    ).toBeNull();
+  });
 });
 
 describe("resolveReportedMenuAccelerators", () => {
@@ -354,6 +380,26 @@ describe("resolveReportedMenuAccelerators", () => {
         "darwin",
       ),
     ).toBeNull();
+  });
+
+  it("gives the Toggle Sidebar item no native accelerator for the save chord", () => {
+    // The renderer reports null for a conditional command, which is what the shipped
+    // sidebar bindings are (Mod+B and Mod+S, both focus-guarded). If Cmd+S were ever
+    // registered here it would run from the View menu before the editor's own save
+    // handler saw the key, so a focused editor would lose its save.
+    const reported = resolveReportedMenuAccelerators(
+      { "terminal.new": null, "sidebar.toggle": null, "browser.toggle": null },
+      "darwin",
+    );
+    expect(reported).toEqual({
+      "terminal.new": null,
+      "sidebar.toggle": null,
+      "browser.toggle": null,
+    });
+    expect(keybindingShortcutToAccelerator(shortcut("s", { modKey: true }), "darwin")).toBe(
+      "CmdOrCtrl+S",
+    );
+    expect(DEFAULT_DESKTOP_MENU_ACCELERATORS["sidebar.toggle"]).toBe("CmdOrCtrl+B");
   });
 
   it("detects an unchanged report so the menu is not rebuilt", () => {

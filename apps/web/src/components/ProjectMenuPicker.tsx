@@ -190,7 +190,7 @@ function ProjectMenuPickerList(props: {
       ) : null}
       {/* Shown under the "none" row too, so an empty search still says why. */}
       {groupedOptions.length === 0 ? (
-        <p className="px-3 py-6 text-center text-ui-sm text-muted-foreground/60">
+        <p className="px-3 py-6 text-center text-ui-sm text-[var(--color-text-foreground-tertiary)]">
           {props.projectOptions.length === 0
             ? t("common:emptyStates_noProjects")
             : t("workspace:noMatchingProjects")}

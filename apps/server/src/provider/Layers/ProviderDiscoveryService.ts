@@ -107,6 +107,15 @@ function isolateMalformedModelDescriptors(input: {
   );
 }
 
+// Antigravity's model catalog belongs to the account and is the same in every project, so every
+// project shares one cached catalog instead of starting a discovery session per folder.
+function withoutDiscoveryCwd<T extends { readonly cwd?: string | undefined }>(
+  input: T,
+): Omit<T, "cwd"> & { readonly cwd?: undefined } {
+  const { cwd: _cwd, ...accountScoped } = input;
+  return accountScoped;
+}
+
 const PROVIDER_DISCOVERY_OPTION_KEYS = {
   codex: ["binaryPath", "homePath", "shadowHomePath", "accountId", "environment"],
   claudeAgent: ["binaryPath", "homePath", "environment"],
@@ -183,6 +192,7 @@ const make = Effect.gen(function* () {
     ),
   );
   const modelDiscoveryCache = makeProviderModelDiscoveryCache<ProviderDiscoveryError>({
+    scope: yield* Effect.scope,
     persistedCatalogs,
     onCatalogsChanged: (entries) => {
       Queue.offerUnsafe(catalogWriteQueue, entries);
@@ -474,7 +484,9 @@ const make = Effect.gen(function* () {
       const discoveryInput =
         resolved.provider === "opencode"
           ? { ...resolved, cwd: expandHomePath(resolved.cwd ?? serverConfig.cwd) }
-          : resolved;
+          : resolved.provider === "antigravity"
+            ? withoutDiscoveryCwd(resolved)
+            : resolved;
       const cacheKey = providerModelDiscoveryCacheKey(discoveryInput);
       const runtimeVersion =
         resolved.provider === "claudeAgent"

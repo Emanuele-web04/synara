@@ -28,8 +28,18 @@ const pendingDispatchArmedAtByThreadId = new Map<ThreadId, number>();
 // watchdog ever observes a busy state (nothing else clears that marker).
 export const PENDING_TURN_DISPATCH_MAX_AGE_MS = 30_000;
 
+const dispatchListeners = new Set<() => void>();
+
+export function subscribePendingTurnDispatch(listener: () => void): () => void {
+  dispatchListeners.add(listener);
+  return () => {
+    dispatchListeners.delete(listener);
+  };
+}
+
 export function markPendingTurnDispatch(threadId: ThreadId): void {
   pendingDispatchArmedAtByThreadId.set(threadId, Date.now());
+  for (const listener of dispatchListeners) listener();
 }
 
 export function clearPendingTurnDispatch(threadId: ThreadId): void {

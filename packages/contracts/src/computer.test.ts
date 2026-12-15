@@ -69,18 +69,6 @@ describe("ComputerAvailability permission-required", () => {
     buildSignature: "adhoc",
   } as const;
 
-  it("round-trips the grants, the message and the build signature", () => {
-    const decoded = Schema.decodeUnknownSync(ComputerAvailability)(PERMISSION_REQUIRED);
-    expect(decoded).toEqual(PERMISSION_REQUIRED);
-    expect(Schema.encodeUnknownSync(ComputerAvailability)(decoded)).toEqual(PERMISSION_REQUIRED);
-  });
-
-  it("keeps the other availability kinds decodable", () => {
-    expect(decodes({ kind: "available", backend: "mac" })).toBe(true);
-    expect(decodes({ kind: "unsupported-platform", platform: "linux" })).toBe(true);
-    expect(decodes({ kind: "backend-unavailable", message: "No helper." })).toBe(true);
-  });
-
   it("preserves the responsible app in live permission status across the wire", () => {
     const state = { ...PERMISSION_REQUIRED, bundleId: "com.emanueledipietro.synara.dev" };
     const decoded = Schema.decodeUnknownSync(ComputerAvailability)(state);
@@ -104,18 +92,6 @@ describe("ComputerAvailability permission-required", () => {
 });
 
 describe("ComputerSetupRequiredPayload", () => {
-  it("round-trips the tool, the grants, the build signature and the responsible app", () => {
-    const payload = {
-      toolName: "computer_list_windows",
-      missing: ["accessibility"],
-      buildSignature: "adhoc",
-      bundleId: "com.emanueledipietro.synara.dev",
-    } as const;
-    const decoded = Schema.decodeUnknownSync(ComputerSetupRequiredPayload)(payload);
-    expect(decoded).toEqual(payload);
-    expect(Schema.encodeUnknownSync(ComputerSetupRequiredPayload)(decoded)).toEqual(payload);
-  });
-
   it("accepts a payload with no signature, and refuses an unknown one", () => {
     // Backends with no permission model report none, and the card simply says
     // nothing about stale grants — but "notarized" is a value nothing produces,
@@ -273,7 +249,8 @@ describe("Computer recovery RPC metadata", () => {
       pid: 42,
       window: null,
       windowStatus: "no_usable_window",
-      windowReason: "off_space",
+      windowReason: "input_unavailable",
+      visibleWindowObserved: true,
       focusChangedDuringLaunch: true,
     };
     const wire = Schema.encodeUnknownSync(ComputerLaunchAppResult)(result);

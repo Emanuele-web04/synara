@@ -55,7 +55,11 @@ import {
   resolveRightDockPaneIcon,
   resolveRightDockPaneLabel,
 } from "./rightDockPaneMeta";
-import { useDesktopTopBarWindowControlsGutterClassName } from "~/hooks/useDesktopTopBarGutter";
+import { DockedNavigationSpace } from "../SidebarHeaderNavigationControls";
+import {
+  useDesktopTopBarTrafficLightGutterClassName,
+  useDesktopTopBarWindowControlsGutterClassName,
+} from "~/hooks/useDesktopTopBarGutter";
 import { useTranslation } from "~/i18n";
 
 // Pane kinds whose content has a natural width, opened at that size rather than
@@ -63,6 +67,9 @@ import { useTranslation } from "~/i18n";
 // width is whatever lets the phone reach full height: a ~19.5:9 chassis stays
 // height-bound well past 480px, and opening narrower only shrinks the device
 // while leaving empty space above and below it.
+/** Each pane's slot is a flex row; a pane with a header must stack it in a column itself. */
+export const RIGHT_DOCK_PANE_SLOT_CLASS_NAME = "absolute inset-0 flex min-h-0 w-full";
+
 const RIGHT_DOCK_PREFERRED_WIDTH: Partial<Record<RightDockPaneKind, number>> = {
   device: 38 * 16,
 };
@@ -162,21 +169,14 @@ function useKeepMountedPaneIds(
     activePaneId,
     activePaneKind,
   });
-
-  useLayoutEffect(() => {
-    setCommittedPaneIds((current) => {
-      const next = reconcileKeepMountedPaneIds({
-        previous: current,
-        panes,
-        activePaneId,
-        activePaneKind,
-      });
-      if (next.size === current.size && [...next].every((paneId) => current.has(paneId))) {
-        return current;
-      }
-      return next;
-    });
-  }, [activePaneId, activePaneKind, panes]);
+  // Commit the reconciled set during render; reconciling is idempotent, so this settles
+  // in one extra pass instead of a layout-effect re-render.
+  if (
+    renderedPaneIds.size !== committedPaneIds.size ||
+    ![...renderedPaneIds].every((paneId) => committedPaneIds.has(paneId))
+  ) {
+    setCommittedPaneIds(renderedPaneIds);
+  }
 
   return renderedPaneIds;
 }
@@ -192,6 +192,10 @@ export function RightDock(props: RightDockProps) {
   // fixed Windows caption cluster — reserve the same gutter the chat header uses.
   const desktopTopBarWindowControlsGutterClassName =
     useDesktopTopBarWindowControlsGutterClassName();
+  // Called outside the dock's own SidebarProvider, so this reads the left sidebar: a
+  // maximized dock spans the chat column and reaches the window's left edge once the
+  // left sidebar is collapsed, where its tabs would sit under the macOS traffic lights.
+  const desktopTopBarTrafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
 
   const keepMountedPaneIds = useKeepMountedPaneIds(props.state.panes, activePane);
   // Measure the shell for the initial width; a saved resize takes precedence on
@@ -202,12 +206,13 @@ export function RightDock(props: RightDockProps) {
   const isMobile = useIsMobile();
   const maximized = !isMobile && props.state.open && expandedKey === expansionKey;
   const [expandedWidth, setExpandedWidth] = useState(0);
+  const onCollapse = props.onCollapse;
   useLayoutEffect(() => {
     if (maximized && props.state.panes.length === 0) {
       setExpandedKey(null);
-      props.onCollapse();
+      onCollapse();
     }
-  }, [maximized, props.state.panes.length, props.onCollapse]);
+  }, [maximized, props.state.panes.length, onCollapse]);
   useLayoutEffect(() => {
     if (!maximized) return;
     const wrapper = contentRef.current?.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
@@ -239,9 +244,12 @@ export function RightDock(props: RightDockProps) {
       });
     };
   }, [maximized]);
-  useEffect(() => {
+  // Closing the dock drops a maximized state, adjusted during render so it never paints.
+  const [seenOpen, setSeenOpen] = useState(props.state.open);
+  if (props.state.open !== seenOpen) {
+    setSeenOpen(props.state.open);
     if (!props.state.open) setExpandedKey(null);
-  }, [props.state.open]);
+  }
   const minWidth = props.minWidth;
   const openWidthFraction = props.openWidthFraction ?? 0.5;
   const activePaneKind = activePane?.kind ?? null;
@@ -369,8 +377,10 @@ export function RightDock(props: RightDockProps) {
               CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
               "gap-1 px-1.5 [-webkit-app-region:no-drag]",
               desktopTopBarWindowControlsGutterClassName,
+              maximized && desktopTopBarTrafficLightGutterClassName,
             )}
           >
+            {maximized ? <DockedNavigationSpace /> : null}
             <SurfaceContentTabs
               ariaLabel={t("chat:openPanels")}
               activeKey={props.state.activePaneId}
@@ -482,7 +492,7 @@ export function RightDock(props: RightDockProps) {
                 <div
                   key={pane.id}
                   className={cn(
-                    "absolute inset-0 flex min-h-0 w-full",
+                    RIGHT_DOCK_PANE_SLOT_CLASS_NAME,
                     isActive ? undefined : "invisible pointer-events-none",
                   )}
                   aria-hidden={isVisible ? undefined : true}

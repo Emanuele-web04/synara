@@ -15,14 +15,16 @@ import {
   splitComposerDropzoneFiles,
 } from "./useComposerDropzone";
 
+const image = (name = "image.png") => new File(["image"], name, { type: "image/png" });
+
+const fileItem = (getAsFile: () => File | null, kind = "file") =>
+  ({ kind, getAsFile }) as DataTransferItem;
+
+const clipboard = (files: File[], items: Array<Partial<DataTransferItem>>) =>
+  ({ files, items }) as unknown as Pick<DataTransfer, "files" | "items">;
+
 describe("useComposerDropzone file capability helpers", () => {
   describe("clipboard file collection", () => {
-    const clipboard = (files: File[], items: Array<Partial<DataTransferItem>>) =>
-      ({ files, items }) as unknown as Pick<DataTransfer, "files" | "items">;
-    const fileItem = (getAsFile: () => File | null, kind = "file") =>
-      ({ kind, getAsFile }) as DataTransferItem;
-    const image = (name = "image.png") => new File(["image"], name, { type: "image/png" });
-
     test.each([
       ["files-only existing path", [image()], [], ["image.png"]],
       ["items-only regression", [], [fileItem(() => image())], ["image.png"]],

@@ -18,16 +18,14 @@ function usageLine(snapshot: ServerProviderUsageSnapshot, label: string) {
 
 describe("parseCodexUsage", () => {
   const json = {
-    plan_type: "plus",
-    rate_limit: {
-      primary_window: { used_percent: 6, reset_at: 1_738_300_000 },
-      secondary_window: {
-        used_percent: 24,
-        reset_at: 1_738_900_000,
-        limit_window_seconds: 604_800,
-      },
+    accountId: "acct-1",
+    rateLimits: {
+      planType: "plus",
+      primary: { usedPercent: 6, windowDurationMins: null, resetsAt: 1_738_300_000 },
+      secondary: { usedPercent: 24, windowDurationMins: 10_080, resetsAt: 1_738_900_000 },
+      credits: { hasCredits: true, unlimited: false, balance: "5.39" },
     },
-    credits: { has_credits: true, balance: 5.39 },
+    rateLimitsByLimitId: null,
   };
 
   it("maps rate-limit windows, credits, and plan", () => {
@@ -36,6 +34,7 @@ describe("parseCodexUsage", () => {
     expect(snapshot.planName).toBe("Plus");
     expect(limit(snapshot, "5h")?.usedPercent).toBe(6);
     expect(limit(snapshot, "5h")?.windowDurationMins).toBe(300);
+    expect(limit(snapshot, "5h")?.resetsAt).toBe(new Date(1_738_300_000_000).toISOString());
     expect(limit(snapshot, "Weekly")?.usedPercent).toBe(24);
     expect(limit(snapshot, "Weekly")?.windowDurationMins).toBe(10_080);
     expect(usageLine(snapshot, "Credits")?.value).toBe("5.39 remaining (≈ $0.22)");
@@ -43,19 +42,60 @@ describe("parseCodexUsage", () => {
 
   it("shows the balance as a credit count with an estimated dollar value", () => {
     const snapshot = parseCodexUsage({
-      json: { ...json, credits: { has_credits: true, balance: 62_500 } },
+      json: {
+        ...json,
+        rateLimits: {
+          ...json.rateLimits,
+          credits: { hasCredits: true, unlimited: false, balance: "62500" },
+        },
+      },
       nowMs: NOW_MS,
     });
     expect(usageLine(snapshot, "Credits")?.value).toBe("62,500 remaining (≈ $2,500.00)");
   });
 
-  it("prefers the response headers over the body for used percent", () => {
+  it("prefers the ordinary Codex bucket over the legacy single-bucket view", () => {
     const snapshot = parseCodexUsage({
-      json,
-      headers: { "x-codex-primary-used-percent": "12" },
+      json: {
+        ...json,
+        rateLimitsByLimitId: {
+          codex: { planType: "pro", primary: { usedPercent: 12, windowDurationMins: 300 } },
+          other: { primary: { usedPercent: 99, windowDurationMins: 300 } },
+        },
+      },
       nowMs: NOW_MS,
     });
+    expect(snapshot.planName).toBe("Pro");
     expect(limit(snapshot, "5h")?.usedPercent).toBe(12);
+  });
+
+  it("labels a weekly-only primary window as weekly", () => {
+    const snapshot = parseCodexUsage({
+      json: {
+        rateLimits: {
+          primary: { usedPercent: 60, windowDurationMins: 10_080, resetsAt: 1_738_900_000 },
+          secondary: null,
+        },
+      },
+      nowMs: NOW_MS,
+    });
+    expect(snapshot.limits).toHaveLength(1);
+    expect(limit(snapshot, "Weekly")?.usedPercent).toBe(60);
+    expect(limit(snapshot, "5h")).toBeUndefined();
+  });
+
+  it("omits an unknown plan and unlimited credits", () => {
+    const snapshot = parseCodexUsage({
+      json: {
+        rateLimits: {
+          planType: "unknown",
+          credits: { hasCredits: true, unlimited: true, balance: "0" },
+        },
+      },
+      nowMs: NOW_MS,
+    });
+    expect(snapshot.planName).toBeUndefined();
+    expect(usageLine(snapshot, "Credits")).toBeUndefined();
   });
 });
 

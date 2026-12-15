@@ -13,7 +13,6 @@ import { ProjectAgentService } from "../Services/ProjectAgentService.ts";
 
 const SETTLE_EVENT_TYPES: ReadonlySet<OrchestrationEvent["type"]> = new Set([
   "thread.turn-diff-completed",
-  "thread.turn-interrupt-requested",
   "thread.session-set",
   "thread.session-stop-requested",
 ]);
@@ -38,26 +37,21 @@ const REQUEST_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
 const make = Effect.gen(function* () {
   const orchestrationEngine = yield* OrchestrationEngineService;
   const projectAgent = yield* ProjectAgentService;
+  // Attach first so a Retry promoted while startup reconciles stays visible.
+  const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
 
-  yield* projectAgent.reconcilePendingWakes().pipe(
-    Effect.catchCause((cause) =>
-      Effect.logWarning("project agent wake reconciliation failed", {
-        cause: Cause.pretty(cause),
-      }),
-    ),
-  );
-
-  const inspectWorkerHealthSafely = projectAgent.inspectWorkerHealth().pipe(
-    Effect.catchCause((cause) =>
-      Effect.logWarning("project agent worker health inspect failed", {
-        cause: Cause.pretty(cause),
-      }),
-    ),
-  );
-  yield* inspectWorkerHealthSafely.pipe(
-    Effect.repeat(Schedule.spaced(Duration.millis(PROJECT_AGENT_WORKER_HEALTH_INTERVAL_MS))),
-    Effect.forkScoped,
-  );
+  const recoveredRetryStarts = new Map<ThreadId, number>();
+  yield* projectAgent
+    .reconcilePendingWakes((threadId, sequence) => {
+      recoveredRetryStarts.set(threadId, sequence);
+    })
+    .pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("project agent wake reconciliation failed", {
+          cause: Cause.pretty(cause),
+        }),
+      ),
+    );
 
   const isWatchedEvent = (type: OrchestrationEvent["type"]) =>
     type === "project.deleted" ||
@@ -72,12 +66,19 @@ const make = Effect.gen(function* () {
         return;
       }
 
+      const payload = event.payload;
+      if (!("threadId" in payload)) return;
+      const threadId = payload.threadId as ThreadId;
+      // Startup recovery may already own a later Retry than this buffered event.
+      if (event.sequence <= (recoveredRetryStarts.get(threadId) ?? -1)) return;
+
       if (TURN_REQUEST_EVENT_TYPES.has(event.type)) {
-        const payload = event.payload;
-        if (!("threadId" in payload)) return;
         yield* projectAgent.recordWorkerTurnRequest({
-          threadId: payload.threadId as ThreadId,
+          threadId,
           commandId: event.commandId,
+          ...("messageId" in payload && typeof payload.messageId === "string"
+            ? { messageId: payload.messageId }
+            : {}),
           dispatchOrigin:
             "dispatchOrigin" in payload && typeof payload.dispatchOrigin === "string"
               ? payload.dispatchOrigin
@@ -93,14 +94,12 @@ const make = Effect.gen(function* () {
       }
 
       if (event.type === "thread.activity-appended") {
-        const payload = event.payload;
-        if (!("threadId" in payload) || !("activity" in payload)) return;
-        const activity = payload.activity as { kind?: unknown; id?: unknown };
+        const activity = event.payload.activity;
         if (typeof activity?.kind !== "string" || !REQUEST_ACTIVITY_KINDS.has(activity.kind)) {
           return;
         }
         yield* projectAgent.ingestSettledThreadEvent({
-          threadId: payload.threadId as ThreadId,
+          threadId,
           sourceEventId: `${event.sequence}:${activity.kind}`,
           eventType: activity.kind,
           createdAt: new Date().toISOString(),
@@ -115,16 +114,31 @@ const make = Effect.gen(function* () {
       if (event.commandId !== null && event.commandId.startsWith(WORKER_RECOVERY_COMMAND_PREFIX)) {
         return;
       }
-      const payload = event.payload;
-      if (!("threadId" in payload)) return;
+      if (event.type === "thread.turn-diff-completed" && event.payload.preserveLatestTurn) return;
       yield* projectAgent.ingestSettledThreadEvent({
-        threadId: payload.threadId as ThreadId,
+        threadId,
         sourceEventId: `${event.sequence}:${event.type}`,
         eventType: event.type,
-        // A turn-diff that closed missing/error (e.g. a turn the ladder
-        // interrupted) is reclassified inside ingest as an interruption.
-        ...("status" in payload && typeof payload.status === "string"
-          ? { checkpointStatus: payload.status }
+        ...(event.type === "thread.session-set" && event.payload.session.status === "interrupted"
+          ? {
+              confirmedInterruption: {
+                sequence: event.sequence,
+                updatedAt: event.payload.session.updatedAt,
+                lastError: event.payload.session.lastError,
+              },
+            }
+          : {}),
+        ...(event.type === "thread.turn-diff-completed"
+          ? {
+              checkpointStatus: event.payload.status,
+              checkpointRef: event.payload.checkpointRef,
+              ...(event.payload.providerTurnSucceeded
+                ? { providerTurnSucceeded: true as const }
+                : {}),
+              ...(event.payload.providerTurnFailed
+                ? { providerTurnFailedAt: event.payload.completedAt }
+                : {}),
+            }
           : {}),
         ...("turnId" in payload && typeof payload.turnId === "string"
           ? { turnId: payload.turnId }
@@ -146,10 +160,20 @@ const make = Effect.gen(function* () {
   yield* startDrainableWorkerProducers(
     worker,
     Effect.forkScoped(
-      Stream.runForEach(orchestrationEngine.streamDomainEvents, (event) =>
+      Stream.runForEach(domainEvents, (event) =>
         isWatchedEvent(event.type) ? worker.enqueue(event).pipe(Effect.asVoid) : Effect.void,
       ),
     ).pipe(Effect.asVoid),
+  );
+
+  yield* projectAgent.inspectWorkerHealth().pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("project agent worker health inspect failed", {
+        cause: Cause.pretty(cause),
+      }),
+    ),
+    Effect.repeat(Schedule.spaced(Duration.millis(PROJECT_AGENT_WORKER_HEALTH_INTERVAL_MS))),
+    Effect.forkScoped,
   );
 
   return { ready: true as const };

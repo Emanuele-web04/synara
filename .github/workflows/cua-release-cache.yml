@@ -3,9 +3,14 @@ on:
   push:
     branches: [main]
     paths:
+      - apps/desktop/native/appsnap/*.swift
+      - apps/desktop/scripts/build-appsnap-helper.mjs
+      - apps/desktop/scripts/native-build-cache.mjs
+      - .github/actions/appsnap-helper/action.yml
       - packages/shared/src/cuaDriverRelease.json
       - apps/desktop/patches/cua-driver/**
       - apps/desktop/scripts/provision-cua-driver.mjs
+      - apps/desktop/scripts/strip-mac-cua-symbols.mjs
       - apps/desktop/scripts/cua-artifact-provenance.mjs
       - apps/desktop/scripts/cua-cache-key.mjs
       - apps/desktop/scripts/find-cua-artifact.mjs
@@ -13,7 +18,6 @@ on:
       - .github/actions/provision-cua/action.yml
       - .github/workflows/cua-release-cache.yml
       - assets/prod/Synara.icon/**
-      - assets/beta/Synara.icon/**
       - scripts/lib/brand-assets.ts
       - scripts/lib/mac-icon-catalog.ts
       - scripts/mac-icon-catalog.ts
@@ -36,7 +40,7 @@ jobs:
         # Same runner and target pairs as the release Cua matrix.
         include:
           - { runner: macos-15, arch: arm64 }
-          - { runner: macos-15, arch: x64 }
+          - { runner: macos-15-intel, arch: x64 }
           - { runner: ubuntu-24.04, arch: x64 }
           - { runner: ubuntu-24.04-arm, arch: arm64 }
     runs-on: ${{ matrix.runner }}
@@ -59,6 +63,14 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Prepare the release Swift helper
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/appsnap-helper
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+        with:
+          save-cache: "true"
+
   # Release tags restore this catalog on Linux by exact key and compile on
   # macOS 26 only on a miss. The key binds the Icon Composer source bytes, the
   # actool arguments and the pinned Xcode; it cannot observe the macOS 26 image
@@ -70,8 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         # Every release icon source: Stable and Remote share production.
-        flavor: [production, beta]
-    runs-on: macos-26
+        flavor: [production]
+    runs-on: xcode-27
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -92,7 +104,7 @@ jobs:
           lookup-only: true
       - name: Compile the icon catalog with the pinned Xcode
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
         run: |
           set -euo pipefail
           rm -rf mac-icon-catalog

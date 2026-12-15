@@ -10,8 +10,8 @@ import type { RailUsageWindow } from "~/appSettings";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
 import type { ProviderUsageDisplayRow } from "~/lib/providerUsageDisplay";
 
-/** The rail is one icon wide, so only a couple of rings fit above the Help button. */
-export const MAX_RAIL_USAGE_ACCOUNTS = 2;
+/** The rail is one icon wide, so the stacked rings stay capped to keep room for navigation. */
+export const MAX_RAIL_USAGE_ACCOUNTS = 4;
 
 export interface RailUsageAccount {
   readonly instance: ResolvedProviderInstance;
@@ -25,12 +25,13 @@ export function getRailUsageAccounts(
   disabledProviders: ReadonlyArray<ProviderKind> = [],
   translate: typeof t = t,
 ): ReadonlyArray<RailUsageAccount> {
+  const disabledProviderSet = new Set(disabledProviders);
   return PROVIDER_USAGE_PROVIDERS.flatMap((provider) => {
     const accounts = instances.filter(
       (instance) =>
         instance.enabled &&
         instance.driver === provider &&
-        !disabledProviders.includes(instance.driver),
+        !disabledProviderSet.has(instance.driver),
     );
     const providerName = providerUsageDisplayName(provider);
     return accounts.map((instance) => {

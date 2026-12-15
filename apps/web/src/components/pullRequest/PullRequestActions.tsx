@@ -79,6 +79,8 @@ export function PullRequestPrimaryButton({
   onReady,
   onMerge,
   size,
+  variant: variantProp,
+  shape,
   className,
   labelClassName,
 }: {
@@ -88,15 +90,26 @@ export function PullRequestPrimaryButton({
   onReady: () => void;
   onMerge: () => void;
   size: ComponentProps<typeof Button>["size"];
+  /** `subtle` steps the pill back when another action leads (the page's Approve). */
+  variant?: "default" | "subtle";
+  shape?: ComponentProps<typeof Button>["shape"];
   className?: string;
   /** On the words only, so a narrow host can keep just the glyph (e.g. `sr-only` there). */
   labelClassName?: string;
 }) {
   const { t } = useTranslation();
+  const variant = variantProp ?? "default";
 
   if (action.kind === "ready") {
     return (
-      <Button size={size} className={className} disabled={disabled} onClick={onReady}>
+      <Button
+        size={size}
+        variant={variant}
+        shape={shape}
+        className={className}
+        disabled={disabled}
+        onClick={onReady}
+      >
         <OpenIcon />
         <span className={labelClassName}>{t("git:readyForReview")}</span>
       </Button>
@@ -117,7 +130,9 @@ export function PullRequestPrimaryButton({
           <span
             className={cn(
               "rounded-full px-1.5 text-ui-xs tabular-nums",
-              action.blockedReason === null ? "bg-primary-foreground/16" : "bg-foreground/10",
+              action.blockedReason === null && variant === "default"
+                ? "bg-primary-foreground/16"
+                : "bg-foreground/10",
             )}
           >
             {action.stackCount}
@@ -136,11 +151,9 @@ export function PullRequestPrimaryButton({
             <Button
               size={size}
               variant="subtle"
+              shape={shape}
               aria-disabled="true"
-              className={cn(
-                "cursor-not-allowed text-[var(--color-text-foreground-secondary)]",
-                className,
-              )}
+              className={cn("cursor-not-allowed text-muted-foreground", className)}
             />
           }
         >
@@ -151,7 +164,14 @@ export function PullRequestPrimaryButton({
     );
   }
   return (
-    <Button size={size} className={className} disabled={disabled} onClick={onMerge}>
+    <Button
+      size={size}
+      variant={variant}
+      shape={shape}
+      className={className}
+      disabled={disabled}
+      onClick={onMerge}
+    >
       {label}
     </Button>
   );

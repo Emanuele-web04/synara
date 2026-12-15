@@ -59,6 +59,15 @@ export async function workspaceRpc(origin: string, prefix = "", token?: string) 
   });
   let id = 0;
   return {
+    // Send through the real socket while deliberately discarding the reply.
+    sendWithoutReply(tag: string, payload: unknown) {
+      return new Promise<void>((resolve, reject) =>
+        socket.send(
+          JSON.stringify({ _tag: "Request", id: String(++id), tag, payload, headers: [] }),
+          (error) => (error ? reject(error) : resolve()),
+        ),
+      );
+    },
     async request<T = unknown>(tag: string, payload: unknown = {}): Promise<T> {
       if (socket.readyState !== WebSocket.OPEN) throw new Error("Workspace RPC closed");
       const requestId = String(++id);

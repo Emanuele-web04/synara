@@ -732,8 +732,10 @@ export function MessageTrail({
     >
       {/* Capped, centered, scrollable viewport. `scroll-fade-y` masks the top/bottom
           edges only while there is overflow to scroll (auto-off when it all fits). */}
+      {/* Pointer-only hit area: the roving tick keyboard path lives on the root. */}
       <div
         ref={viewportRef}
+        role="presentation"
         onPointerEnter={handlePointerEnter}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}

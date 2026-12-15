@@ -70,6 +70,8 @@ export function combineAudioLevelSources(
 /**
  * Combines every subscription. Sources merge as in `combineAudioLevelSources`;
  * every renderer reads the same setting, so the newest microphone choice wins.
+ * The last entry is the newest one, so callers hand over subscriptions in
+ * recency order: re-subscribing a renderer must move it to the end.
  */
 export function combineAudioLevelSubscriptions(
   subscriptions: Iterable<AudioLevelSubscription>,
@@ -199,8 +201,10 @@ export class AudioLevelMonitor {
     source: DesktopAudioLevelSource | null,
     microphoneId: string | null = null,
   ): DesktopAudioLevelStatus {
+    // Re-inserting keeps the map in recency order, so the mixer's last entry
+    // is the newest microphone choice even when a renderer already had a slot.
+    this.#subscribers.delete(subscriberId);
     if (source) this.#subscribers.set(subscriberId, { source, microphoneId });
-    else this.#subscribers.delete(subscriberId);
 
     const wanted = combineAudioLevelSubscriptions(this.#subscribers.values());
     if (!wanted) {

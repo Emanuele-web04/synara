@@ -2,11 +2,13 @@
 // Purpose: Verifies Group container detection for group rows, legacy Studio, and boot-time roots.
 // Layer: Web orchestration tests
 
-import { type ProjectId } from "@synara/contracts";
-import { describe, expect, it } from "vitest";
+import { type ProjectId, type ThreadId } from "@synara/contracts";
+import * as nativeApi from "../nativeApi";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Project } from "../types";
 import {
+  postGroupPickup,
   collectGroupProjectIds,
   findLegacyStudioContainerForAdoption,
   isGroupContainerProject,
@@ -132,5 +134,61 @@ describe("collectGroupProjectIds", () => {
     expect(collectGroupProjectIds([group, studio, ordinary], PATHS)).toEqual(
       new Set([group.id, studio.id]),
     );
+  });
+});
+
+describe("postGroupPickup", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function failedDelivery() {
+    const dispatchCommand = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValue(undefined);
+    const getThreadDetailSnapshot = vi.fn();
+    const host = {
+      orchestration: { dispatchCommand, getThreadDetailSnapshot },
+    } as unknown as ReturnType<typeof nativeApi.readNativeApi>;
+    const api = vi.spyOn(nativeApi, "readNativeApi").mockReturnValue(host);
+    const onError = vi.fn<(error: unknown, retry: () => Promise<boolean>) => void>();
+    const result = postGroupPickup("coordinator" as ThreadId, "continue", "unverified", onError);
+    return { dispatchCommand, getThreadDetailSnapshot, api, onError, result };
+  }
+
+  it("recognizes an accepted message after a lost acknowledgement", async () => {
+    const { dispatchCommand, getThreadDetailSnapshot, onError, result } = failedDelivery();
+    expect(await result).toBe(false);
+    const message = dispatchCommand.mock.calls[0]![0].message;
+    getThreadDetailSnapshot.mockResolvedValue({
+      thread: { messages: [{ id: message.messageId }] },
+    });
+    const retry = onError.mock.calls[0]![1];
+    expect(await retry()).toBe(true);
+    expect(dispatchCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks once and preserves the command on concurrent manual retries", async () => {
+    const { dispatchCommand, getThreadDetailSnapshot, onError, result } = failedDelivery();
+    await result;
+    getThreadDetailSnapshot.mockResolvedValue({ thread: { messages: [] } });
+    const retry = onError.mock.calls[0]![1];
+    expect(await Promise.all([retry(), retry()])).toEqual([true, false]);
+    expect(getThreadDetailSnapshot).toHaveBeenCalledTimes(1);
+    expect(dispatchCommand).toHaveBeenCalledTimes(2);
+    expect(dispatchCommand.mock.calls[1]).toEqual(dispatchCommand.mock.calls[0]);
+  });
+
+  it("does not resend without confirmation from the original host", async () => {
+    const { dispatchCommand, getThreadDetailSnapshot, api, onError, result } = failedDelivery();
+    await result;
+    getThreadDetailSnapshot.mockResolvedValue(null);
+    const retry = onError.mock.calls[0]![1];
+    expect(await retry()).toBe(false);
+    api.mockReturnValue(undefined);
+    expect(await retry()).toBe(false);
+    expect(getThreadDetailSnapshot).toHaveBeenCalledTimes(1);
+    expect(dispatchCommand).toHaveBeenCalledTimes(1);
   });
 });

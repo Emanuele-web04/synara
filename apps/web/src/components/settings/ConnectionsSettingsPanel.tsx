@@ -7,6 +7,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import {
+  SSH_HOSTS_BETA_FEATURE,
+  desktopFlavorFromProtocol,
+  isBetaFeatureEnabled,
+} from "@synara/shared/betaFeatures";
 
 import { useAccount } from "~/hooks/useAccount";
 import { accountBillingQueryOptions } from "~/lib/accountReactQuery";
@@ -17,6 +22,7 @@ import { SegmentedPicker } from "../SegmentedPicker";
 import { Button } from "../ui/button";
 import { ConnectionsOtherComputers } from "./ConnectionsOtherComputers";
 import { ConnectionsThisComputer } from "./ConnectionsThisComputer";
+import { ConnectionsSshHosts } from "./ConnectionsSshHost";
 import { SettingsListRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { SYNARA_PLAN_SECTION_ID } from "./BillingSettingsPanel";
 
@@ -59,8 +65,10 @@ export function ConnectionsSettingsPanel({
       </SettingsSection>
     );
 
-  const signedIn = account.me !== null;
-  if (!signedIn)
+  // Only an authoritative signed-out answer asks for a sign-in. An unanswered
+  // read (launch, wake from sleep, a network blip) keeps this section neutral,
+  // so a live session is never presented as a lost one.
+  if (account.signedOut === true)
     return (
       <SettingsSection title="Connections">
         <SettingsListRow
@@ -70,6 +78,28 @@ export function ConnectionsSettingsPanel({
             <Button size="xs" shape="capsule" onClick={openSignIn}>
               Sign in
             </Button>
+          }
+        />
+      </SettingsSection>
+    );
+  if (account.me === null)
+    return (
+      <SettingsSection title="Connections">
+        <SettingsListRow
+          title={
+            account.statusUnavailable ? "Your account is unavailable" : "Checking your account…"
+          }
+          description={
+            account.statusUnavailable
+              ? "Synara could not check your sign-in status."
+              : "Reaching your account…"
+          }
+          actions={
+            account.statusUnavailable ? (
+              <Button size="xs" shape="capsule" onClick={() => void account.refetchStatus?.()}>
+                Retry
+              </Button>
+            ) : undefined
           }
         />
       </SettingsSection>
@@ -120,11 +150,17 @@ export function ConnectionsSettingsPanel({
   );
 }
 
-/** Only what exists today: device-code linking and a manual SSH forwarding port. */
 function ConnectionsSsh() {
   const navigate = useNavigate();
+  const flavor = desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV);
+  // Remote releases publish no SSH runtime; the server refuses SSH setup there too.
+  const showSshSetup =
+    !!window.desktopBridge &&
+    flavor !== "remote" &&
+    isBetaFeatureEnabled(SSH_HOSTS_BETA_FEATURE, flavor);
   return (
     <SettingsSection title="SSH">
+      {showSshSetup ? <ConnectionsSshHosts /> : null}
       <SettingsListRow
         title="Link a headless machine"
         description="A machine without a browser prints a short code. Enter it here to link it to your account."

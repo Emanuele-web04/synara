@@ -20,6 +20,7 @@ import { KeepAwakeMode, ServerSettingsPatch, ServerSettingsView } from "./settin
 import { ExecutionEnvironmentDescriptor } from "./environment";
 import { AutomationCompletionPolicy, AutomationMode, AutomationSchedule } from "./automation";
 
+export const SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS = 120_000;
 export const SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BASE64_CHARS = 14_000_000;
 
@@ -226,6 +227,26 @@ export type ServerProviderUpdateState = NonNullable<ServerProviderStatus["update
 
 const ServerProviderStatuses = Schema.Array(ServerProviderStatus);
 
+/**
+ * Whether this host serves the design canvas: "granted" with a confirmed Synara Pro
+ * subscription (or a development opt-in), "locked" otherwise. The server decides and
+ * refuses every canvas RPC while locked; clients only choose what to show.
+ */
+export const ServerDesignCanvasAccess = Schema.Struct({
+  access: Schema.Literals(["granted", "locked"]),
+});
+export type ServerDesignCanvasAccess = typeof ServerDesignCanvasAccess.Type;
+
+/** Opaque per-session cache scope. A switch between two subscribers also clears the preview. */
+export const ServerArtifactAccess = Schema.Struct({
+  ownerScope: Schema.optional(Schema.String),
+  canManage: Schema.optional(Schema.Boolean),
+  signedIn: Schema.optional(Schema.Boolean),
+  access: Schema.Literals(["granted", "locked"]),
+  scope: Schema.String,
+});
+export type ServerArtifactAccess = typeof ServerArtifactAccess.Type;
+
 export const ServerConfig = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   homeDir: Schema.optional(TrimmedNonEmptyString),
@@ -241,6 +262,9 @@ export const ServerConfig = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviderStatuses,
   availableEditors: Schema.Array(EditorId),
+  /** Absent from servers older than the Pro gate; clients treat absence as locked. */
+  designCanvas: Schema.optional(ServerDesignCanvasAccess),
+  artifacts: Schema.optional(ServerArtifactAccess),
 });
 export type ServerConfig = typeof ServerConfig.Type;
 
@@ -360,6 +384,7 @@ export type ServerGetProviderUsageSnapshotResult = typeof ServerGetProviderUsage
 export const ServerListProviderUsageInput = Schema.Struct({
   forceRefresh: Schema.optional(Schema.Boolean),
   provider: Schema.optional(ProviderKind),
+  excludeProvider: Schema.optional(ProviderKind),
 });
 export type ServerListProviderUsageInput = typeof ServerListProviderUsageInput.Type;
 
@@ -391,6 +416,29 @@ export const ServerLocalServerProcess = Schema.Struct({
   stopDisabledReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
 });
 export type ServerLocalServerProcess = typeof ServerLocalServerProcess.Type;
+
+// Read-only paired preview. Only paths on a project-owned development
+// listener are accepted. Omit the resource to list that chat's listeners.
+export const ServerPreviewWebsiteInput = Schema.Struct({
+  threadId: ThreadId,
+  resource: Schema.optional(
+    Schema.Struct({
+      pid: PositiveInt,
+      port: PositiveInt.check(Schema.isLessThanOrEqualTo(65535)),
+      path: Schema.String.check(Schema.isMaxLength(8192)),
+    }),
+  ),
+});
+export type ServerPreviewWebsiteInput = typeof ServerPreviewWebsiteInput.Type;
+export const ServerPreviewWebsiteResult = Schema.Struct({
+  servers: Schema.optional(
+    Schema.Array(Schema.Struct({ pid: PositiveInt, port: PositiveInt, name: Schema.String })),
+  ),
+  response: Schema.optional(
+    Schema.Struct({ status: PositiveInt, contentType: Schema.String, base64: Schema.String }),
+  ),
+});
+export type ServerPreviewWebsiteResult = typeof ServerPreviewWebsiteResult.Type;
 
 export const ServerListLocalServersResult = Schema.Struct({
   generatedAt: IsoDateTime,
@@ -628,6 +676,9 @@ export type ServerEditKeybindingsResult = typeof ServerEditKeybindingsResult.Typ
 export const ServerConfigUpdatedPayload = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviderStatuses,
+  /** Present when the update is a design canvas access change; clients refetch the config. */
+  designCanvas: Schema.optional(ServerDesignCanvasAccess),
+  artifacts: Schema.optional(ServerArtifactAccess),
 });
 export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 

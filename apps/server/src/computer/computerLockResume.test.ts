@@ -16,6 +16,8 @@ const BOUNDS = { x: 0, y: 0, width: 200, height: 100 };
 interface LockableControls {
   /** Bump the desktop generation, as a lock/resume does. */
   lock: () => void;
+  restart: () => void;
+  holdNextReadiness: () => { started: Promise<void>; release: () => void };
   /**
    * Run one OS interruption cycle: bump the generation AND the interruption
    * count, with `pauses` as the reasons still active at observation time —
@@ -41,6 +43,7 @@ function lockableFixture(): {
   let pauses: string[] = [];
   let clickGate: Promise<void> | undefined;
   let releaseClick = () => {};
+  let heldReadiness: { started: () => void; wait: Promise<void> } | undefined;
   const request = vi.fn(async (_endpoint: string, req: Record<string, unknown>) => {
     calls.push({ ...(typeof req.name === "string" ? { name: req.name } : {}) });
     const method = req.method as string | undefined;
@@ -98,12 +101,20 @@ function lockableFixture(): {
         ...state(),
         result: { structuredContent: { width: 1000, height: 800, scale_factor: 2 } },
       };
-    if (req.name === "check_input_ready")
-      return {
+    if (req.name === "check_input_ready") {
+      const reply = {
         ok: true,
         ...state(),
         result: { structuredContent: { ready: true, pid: 10, window_id: 20 } },
       };
+      const held = heldReadiness;
+      if (held) {
+        heldReadiness = undefined;
+        held.started();
+        await held.wait;
+      }
+      return reply;
+    }
     if (req.name === "get_window_state")
       return {
         ok: true,
@@ -143,6 +154,22 @@ function lockableFixture(): {
     controls: {
       lock: () => {
         desktopEpoch += 1;
+      },
+      restart: () => {
+        desktopEpoch = 0;
+        interruptions = 0;
+      },
+      holdNextReadiness: () => {
+        let started!: () => void;
+        let release!: () => void;
+        const ready = new Promise<void>((resolve) => {
+          started = resolve;
+        });
+        const wait = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        heldReadiness = { started, wait };
+        return { started: ready, release };
       },
       interrupt: (active: string[]) => {
         desktopEpoch += 1;
@@ -243,6 +270,44 @@ describe("computer lock/resume", () => {
       await backend.dispose();
     }
   });
+
+  it.each([false, true])(
+    "invalidates current approvals once on a host restart (counter changes: %s)",
+    async (counterChanges) => {
+      const { backend, controls } = lockableFixture();
+      const events: Array<{ type: string; pauses?: readonly string[] }> = [];
+      const unsubscribe = backend.onEvent((event) => {
+        if (event.type === "desktop-interrupted") events.push(event);
+      });
+      const stale = {
+        effect: "not-dispatched",
+        code: "stale_desktop_epoch",
+      };
+      try {
+        await backend.checkInputReady("cua:10:20");
+        if (counterChanges) controls.interrupt([]);
+        else controls.lock();
+        await backend.checkInputReady("cua:10:20");
+        expect(events.splice(0)).toHaveLength(counterChanges ? 1 : 0);
+
+        const held = controls.holdNextReadiness();
+        const pending = expect(backend.checkInputReady("cua:10:20")).rejects.toMatchObject(stale);
+        await held.started;
+        controls.restart();
+        try {
+          await expect(backend.checkInputReady("cua:10:20")).rejects.toMatchObject(stale);
+        } finally {
+          held.release();
+          await pending;
+        }
+        await backend.checkInputReady("cua:10:20");
+        expect(events).toEqual([{ type: "desktop-interrupted", pauses: [] }]);
+      } finally {
+        unsubscribe();
+        await backend.dispose();
+      }
+    },
+  );
 
   it("reports a still-active pause on the refusal reply it produces", async () => {
     const { backend, controls } = lockableFixture();

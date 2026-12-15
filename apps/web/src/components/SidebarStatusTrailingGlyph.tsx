@@ -12,13 +12,20 @@ import { useTranslation } from "~/i18n";
 /** Fill of the unread-completion dot, shared with the parent row's child-status dots. */
 export const UNREAD_COMPLETION_DOT_CLASS_NAME = "bg-[var(--color-text-accent)]";
 
-export function SidebarUnreadCompletionGlyph({ className }: { className?: string }) {
+/** The blue unread dot; `label` names it where the unread thing is not a completion. */
+export function SidebarUnreadCompletionGlyph({
+  className,
+  label,
+}: {
+  className?: string;
+  label?: string;
+}) {
   const { t } = useTranslation();
 
   return (
     <span
       role="img"
-      aria-label={t("workspace:unreadCompletion")}
+      aria-label={label ?? t("workspace:unreadCompletion")}
       className={cn(
         "size-[7px] shrink-0 rounded-full",
         UNREAD_COMPLETION_DOT_CLASS_NAME,

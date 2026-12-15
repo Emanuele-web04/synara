@@ -118,6 +118,7 @@ function setup(options: { menuOpen?: boolean; editorValue?: string; focused?: bo
     onSend,
     settings: { followUpBehavior: "queue" } as never,
     hasLiveTurn: false,
+    isAwaitingTurnStart: false,
     isLocalFolderBrowserOpen: false,
     localDirectoryMenuRef: ref(null),
     composerMenuItemsRef: ref([menuItem]),

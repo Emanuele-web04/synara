@@ -166,31 +166,30 @@ export function useChatProviderStatus({
   useEffect(() => {
     saveConfirmedCustomBinaryPaths(confirmedCustomBinaryPathsByProviderInstance);
   }, [confirmedCustomBinaryPathsByProviderInstance]);
-  const providerStatuses = useMemo(
-    () =>
-      (configuredProviderStatuses ?? EMPTY_PROVIDER_STATUSES)
-        .map((status) => {
-          const provider = status.driver ?? status.provider;
-          if (!isProviderKind(provider)) {
-            return status;
-          }
-          const providerInstanceId = providerStatusInstanceKey(status);
-          const customBinaryPath = getCustomBinaryPathForProviderInstance(
-            settings,
-            provider,
-            providerInstanceId,
-          );
-          return normalizeProviderStatusForLocalConfig({
-            provider,
-            status,
-            customBinaryPath,
-            confirmedCustomBinaryPath:
-              confirmedCustomBinaryPathsByProviderInstance[providerInstanceId],
-            disabled: settings.disabledProviders.includes(provider),
-          });
-        })
-        .flatMap((status) => (status ? [status] : [])),
-    [confirmedCustomBinaryPathsByProviderInstance, configuredProviderStatuses, settings],
-  );
+  const providerStatuses = useMemo(() => {
+    const disabledProviders = new Set(settings.disabledProviders);
+    return (configuredProviderStatuses ?? EMPTY_PROVIDER_STATUSES)
+      .map((status) => {
+        const provider = status.driver ?? status.provider;
+        if (!isProviderKind(provider)) {
+          return status;
+        }
+        const providerInstanceId = providerStatusInstanceKey(status);
+        const customBinaryPath = getCustomBinaryPathForProviderInstance(
+          settings,
+          provider,
+          providerInstanceId,
+        );
+        return normalizeProviderStatusForLocalConfig({
+          provider,
+          status,
+          customBinaryPath,
+          confirmedCustomBinaryPath:
+            confirmedCustomBinaryPathsByProviderInstance[providerInstanceId],
+          disabled: disabledProviders.has(provider),
+        });
+      })
+      .flatMap((status) => (status ? [status] : []));
+  }, [confirmedCustomBinaryPathsByProviderInstance, configuredProviderStatuses, settings]);
   return { rememberCustomBinaryPathForDispatch, providerStatuses };
 }

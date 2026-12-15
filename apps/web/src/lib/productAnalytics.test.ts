@@ -107,9 +107,10 @@ it("reports a failed turn's fixed category and HTTP status, never its error text
   });
 });
 
+const failure = (errorCode: unknown, httpStatus?: number, outcome = "failed" as const) =>
+  productTurnFailure({ outcome, errorCode, httpStatus });
+
 it("maps provider error codes to fixed turn failure categories", () => {
-  const failure = (errorCode: unknown, httpStatus?: number, outcome = "failed" as const) =>
-    productTurnFailure({ outcome, errorCode, httpStatus });
   expect(failure("edge_blocked", 403)).toBe("edge_blocked");
   expect(failure("authentication_failed", 401)).toBe("auth");
   expect(failure("unauthorized")).toBe("auth");

@@ -15,6 +15,7 @@ describe("Claude explicit compact overrides", () => {
     (model) => {
       for (const [value, tokens] of [
         ["200k", 200_000],
+        ["400k", 400_000],
         ["1m", 1_000_000],
       ] as const) {
         const options = normalizeClaudeModelOptions(model, { autoCompactWindow: value });
@@ -28,16 +29,18 @@ describe("Claude explicit compact overrides", () => {
       expect(getModelCapabilities("claudeAgent", model).contextWindowTokens).toBe(1_000_000);
     },
   );
-  it.each(["claude-opus-4-6", "claude-sonnet-4-6"])(
-    "opts %s into extended context when 1M is requested",
-    (model) => {
-      const apiId = resolveApiModelId({
-        provider: "claudeAgent",
-        model,
-        options: { autoCompactWindow: "1m" },
-      });
-      expect(apiId).toBe(`${model}[1m]`);
-      expect(resolveClaudeApiModelIdContextWindowMaxTokens(apiId)).toBe(1_000_000);
-    },
-  );
+  it.each([
+    ["claude-opus-4-6", "1m"],
+    ["claude-sonnet-4-6", "1m"],
+    ["claude-opus-4-6", "400k"],
+    ["claude-sonnet-4-6", "400k"],
+  ] as const)("opts %s into extended context when %s is requested", (model, autoCompactWindow) => {
+    const apiId = resolveApiModelId({
+      provider: "claudeAgent",
+      model,
+      options: { autoCompactWindow },
+    });
+    expect(apiId).toBe(`${model}[1m]`);
+    expect(resolveClaudeApiModelIdContextWindowMaxTokens(apiId)).toBe(1_000_000);
+  });
 });

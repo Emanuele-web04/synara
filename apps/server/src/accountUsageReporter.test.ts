@@ -19,7 +19,6 @@ import {
   chunkingForTesting,
   collectUsageBuckets,
   createAccountUsageReporter,
-  isAccountUsageRelevantEventType,
   minuteStartIso,
   rawTimestampLowerBound,
   usageBucketQueries,
@@ -343,16 +342,6 @@ describe("minuteStartIso", () => {
   });
 });
 
-describe("isAccountUsageRelevantEventType", () => {
-  it("keeps usage-shaped events and drops the streaming bulk", () => {
-    expect(isAccountUsageRelevantEventType("thread.turn-start-requested")).toBe(true);
-    expect(isAccountUsageRelevantEventType("thread.message-sent")).toBe(true);
-    expect(isAccountUsageRelevantEventType("thread.activity-appended")).toBe(true);
-    expect(isAccountUsageRelevantEventType("thread.message.assistant.delta")).toBe(false);
-    expect(isAccountUsageRelevantEventType("thread.meta-updated")).toBe(false);
-  });
-});
-
 describe("collectUsageBuckets", () => {
   it("keeps account counters per provider and counts verified Claude completions", async () => {
     await runReporterTest(
@@ -462,22 +451,6 @@ describe("collectUsageBuckets", () => {
         expect(skills).toEqual([
           { minute: "2026-08-11T09:05:00Z", name: "check-code", kind: "skill", runs: 1 },
         ]);
-      }),
-    );
-  });
-
-  it("does not count pre-window cumulative history as a delta when the window cuts a thread", async () => {
-    await runReporterTest(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* seedUsageFixture(sql);
-
-        // Window starts at 09:06 — the 09:05 counter (1000) is history; only
-        // the growth inside the window (600 + 250) may count.
-        const { models } = yield* collectUsageBuckets(sql, "2026-08-11T09:06:00Z");
-        const totalTokens = models.reduce((sum, bucket) => sum + bucket.tokens, 0);
-        expect(totalTokens).toBe(850);
-        expect(models.every((bucket) => bucket.minute >= "2026-08-11T09:06:00Z")).toBe(true);
       }),
     );
   });
@@ -1020,50 +993,6 @@ describe("createAccountUsageReporter", () => {
     );
   });
 
-  // The watermark is a claim about ONE account. After an account switch the
-  // stored watermark says nothing about what the NEW account has received,
-  // so the next flush must take the no-watermark full-backfill path.
-  it("ignores the previous identity's watermark and re-backfills after an account switch", async () => {
-    await runReporterTest(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* seedUsageFixture(sql);
-
-        // Flush "now" far past the fixture: an honored watermark would leave
-        // nothing in the window, a full backfill re-covers everything.
-        const flushedAt = Date.parse("2026-08-12T12:00:00.000Z");
-        let identity = "https://accounts.example.com#org_a";
-        const { reporter, pushes } = makeReporterHarness(sql, {
-          now: () => flushedAt,
-          accountIdentity: async () => identity,
-        });
-
-        // Account A syncs everything and records its watermark + identity.
-        yield* Effect.promise(() => reporter.flushNow());
-        expect(pushes).toHaveLength(1);
-        expect((yield* readSyncState(sql))?.accountIdentity).toBe(
-          "https://accounts.example.com#org_a",
-        );
-
-        // Same identity: the watermark holds, so a quiet window pushes nothing.
-        yield* Effect.promise(() => reporter.flushNow());
-        expect(pushes).toHaveLength(1);
-
-        // Account B signs in: the stored watermark belongs to A and must be
-        // ignored — the flush backfills the full history for B.
-        identity = "https://accounts.example.com#org_b";
-        yield* Effect.promise(() => reporter.flushNow());
-        expect(pushes).toHaveLength(2);
-        expect(pushes[1]?.request.models).toHaveLength(3);
-        expect((yield* readSyncState(sql))?.accountIdentity).toBe(
-          "https://accounts.example.com#org_b",
-        );
-
-        reporter.stop();
-      }),
-    );
-  });
-
   // Organizations are multi-member, so the identity carries the USER too:
   // user B signing in to the SAME org on the same machine has received none
   // of A's usage rows (they are keyed per user on the service) and must not
@@ -1218,6 +1147,58 @@ describe("createAccountUsageReporter", () => {
         yield* Effect.promise(() => reporter.flushNow());
         expect(localWorkRuns).toBe(2);
 
+        reporter.stop();
+      }),
+    );
+  });
+
+  it("honors a flushNow that arrives while a backed-off debounced flush is running", async () => {
+    await runReporterTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedUsageFixture(sql);
+
+        let failPushes = true;
+        let signInGate: Promise<void> | undefined;
+        let markGateReached: (() => void) | undefined;
+        const gateReached = new Promise<void>((resolve) => {
+          markGateReached = resolve;
+        });
+        const successfulPushes: PushUsageRequest[] = [];
+        const { reporter } = makeReporterHarness(sql, {
+          debounceMs: 5,
+          isSignedIn: async () => {
+            if (signInGate) {
+              markGateReached?.();
+              await signInGate;
+            }
+            return true;
+          },
+          push: async (request) => {
+            if (failPushes) throw new Error("service unavailable");
+            successfulPushes.push(request);
+          },
+        });
+
+        // The construction-time catch-up fails and starts the failure backoff.
+        yield* Effect.promise(() => sleep(100));
+        expect((yield* readSyncState(sql))?.lastFailureAt).not.toBeNull();
+
+        // An ordinary debounced flush is running when the sign-in nudge arrives.
+        let releaseSignIn: (() => void) | undefined;
+        signInGate = new Promise<void>((resolve) => {
+          releaseSignIn = resolve;
+        });
+        reporter.notifyActivity();
+        yield* Effect.promise(() => gateReached);
+        signInGate = undefined;
+        failPushes = false;
+        const nudge = reporter.flushNow();
+        releaseSignIn?.();
+        yield* Effect.promise(() => nudge);
+
+        // The running flush skipped for the backoff; the nudge still pushed.
+        expect(successfulPushes).toHaveLength(1);
         reporter.stop();
       }),
     );

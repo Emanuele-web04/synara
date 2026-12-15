@@ -13,20 +13,28 @@ export const ANONYMOUS_PRODUCT_EVENTS = [
 ] as const;
 export const ANONYMOUS_PRODUCT_RETRY_DAYS = 7;
 
-export const ProductAnalyticsEvent = Schema.Literals([
+/** Events that describe a remote connection attempt and may carry connection detail. */
+export const PRODUCT_CONNECTION_EVENTS = [
+  "connection.pair",
+  "connection.connect",
+  "connection.reconnect",
+] as const;
+
+const InstallationEvent = Schema.Literals([
   "app.open",
   // Once per UTC day while the app runs, so long sessions still count as active days.
   "app.active",
   "feature.used",
   // A built-in shortcut or slash command; see ProductAnalyticsCommand.
   "command.used",
-  "connection.pair",
-  "connection.connect",
-  "connection.reconnect",
-  ...ANONYMOUS_PRODUCT_EVENTS,
+  ...PRODUCT_CONNECTION_EVENTS,
   "chat.request",
   "turn.completed",
   "performance.startup",
+]);
+export const ProductAnalyticsEvent = Schema.Literals([
+  ...InstallationEvent.literals,
+  ...ANONYMOUS_PRODUCT_EVENTS,
   "reliability.issue",
 ]);
 export type ProductAnalyticsEvent = typeof ProductAnalyticsEvent.Type;
@@ -93,6 +101,41 @@ export const PRODUCT_TURN_FAILURES = [
 ] as const;
 export const ProductAnalyticsTurnFailure = Schema.Literals(PRODUCT_TURN_FAILURES);
 export type ProductAnalyticsTurnFailure = typeof ProductAnalyticsTurnFailure.Type;
+
+/**
+ * Where a failed connection attempt stopped. A fixed category the native client
+ * derives from its own connection stage, never error text, hostnames or identifiers.
+ */
+export const PRODUCT_CONNECTION_FAILURES = [
+  "account_unavailable",
+  "subscription_required",
+  "billing_unavailable",
+  "host_unlinked",
+  "identity_mismatch",
+  "no_route",
+  "route_connect",
+  "route_upgrade",
+  "tls_handshake",
+  "inner_upgrade",
+  "session_mint",
+  "session_authorize",
+  "incompatible",
+  "timeout",
+  "other",
+] as const;
+export const ProductAnalyticsConnectionFailure = Schema.Literals(PRODUCT_CONNECTION_FAILURES);
+export type ProductAnalyticsConnectionFailure = typeof ProductAnalyticsConnectionFailure.Type;
+/** The client's network kind during a connection attempt. */
+export const PRODUCT_CONNECTION_NETWORKS = ["wifi", "cellular", "wired", "other", "none"] as const;
+export const ProductAnalyticsNetwork = Schema.Literals(PRODUCT_CONNECTION_NETWORKS);
+export type ProductAnalyticsNetwork = typeof ProductAnalyticsNetwork.Type;
+/**
+ * The path a connection attempt used: `local` is the LAN pairing path, `direct` an
+ * account-published direct endpoint, `tunnel` the managed Cloudflare tunnel.
+ */
+export const PRODUCT_CONNECTION_ROUTES = ["local", "direct", "tunnel"] as const;
+export const ProductAnalyticsRoute = Schema.Literals(PRODUCT_CONNECTION_ROUTES);
+export type ProductAnalyticsRoute = typeof ProductAnalyticsRoute.Type;
 import { BUILT_IN_COMPOSER_SLASH_COMMANDS } from "./composerSlashCommands";
 
 export const PRODUCT_ANALYTICS_COMMANDS = [
@@ -103,11 +146,8 @@ export const PRODUCT_ANALYTICS_COMMANDS = [
   ...BUILT_IN_COMPOSER_SLASH_COMMANDS.map((command) => `slash:${command}`),
   "slash:custom",
 ];
-const productCommands = new Set(PRODUCT_ANALYTICS_COMMANDS);
-export function isProductAnalyticsCommand(value: unknown): value is string {
-  return typeof value === "string" && productCommands.has(value);
-}
 const ProductAnalyticsCommand = Schema.Literals(PRODUCT_ANALYTICS_COMMANDS);
+export const isProductAnalyticsCommand = Schema.is(ProductAnalyticsCommand);
 
 const DurationMs = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 86_400_000 }));
 const HttpStatus = Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }));
@@ -144,10 +184,10 @@ export const ProductAnalyticsPlatform = Schema.Literals([
 ]);
 export type ProductAnalyticsPlatform = typeof ProductAnalyticsPlatform.Type;
 
-export const ProductAnalyticsInput = Schema.Struct({
-  event: ProductAnalyticsEvent,
+// Anonymous receipts and reliability reports never enter the installation queue.
+const InstallationInput = Schema.Struct({
+  event: InstallationEvent,
   outcome: ProductAnalyticsOutcome,
-  reliabilityCode: Schema.optional(ReliabilityCode),
   feature: Schema.optional(ProductAnalyticsFeature),
   mode: Schema.optional(ProductAnalyticsMode),
   provider: Schema.optional(ProductAnalyticsProvider),
@@ -159,6 +199,13 @@ export const ProductAnalyticsInput = Schema.Struct({
   inputTokens: Schema.optional(TokenCount),
   outputTokens: Schema.optional(TokenCount),
   cachedInputTokens: Schema.optional(TokenCount),
+});
+export const decodeInstallationInput = Schema.decodeUnknownOption(InstallationInput);
+
+export const ProductAnalyticsInput = Schema.Struct({
+  ...InstallationInput.fields,
+  event: ProductAnalyticsEvent,
+  reliabilityCode: Schema.optional(ReliabilityCode),
 });
 export type ProductAnalyticsInput = typeof ProductAnalyticsInput.Type;
 
@@ -178,20 +225,18 @@ export const ProductAnalyticsEnvelope = Schema.Struct({
   surface: ProductAnalyticsSurface,
   platform: ProductAnalyticsPlatform,
   appVersion: Schema.String,
+  ...InstallationInput.fields,
   event: ProductAnalyticsEvent,
-  outcome: ProductAnalyticsOutcome,
-  feature: Schema.optional(ProductAnalyticsFeature),
-  mode: Schema.optional(ProductAnalyticsMode),
-  provider: Schema.optional(ProductAnalyticsProvider),
-  reason: Schema.optional(ProductAnalyticsReason),
-  failure: Schema.optional(ProductAnalyticsTurnFailure),
-  httpStatus: Schema.optional(HttpStatus),
-  command: Schema.optional(ProductAnalyticsCommand),
-  durationMs: Schema.optional(DurationMs),
-  inputTokens: Schema.optional(TokenCount),
-  outputTokens: Schema.optional(TokenCount),
-  cachedInputTokens: Schema.optional(TokenCount),
+  // Turn failures on `turn.completed`; connection failures on PRODUCT_CONNECTION_EVENTS.
+  failure: Schema.optional(
+    Schema.Union([ProductAnalyticsTurnFailure, ProductAnalyticsConnectionFailure]),
+  ),
+  network: Schema.optional(ProductAnalyticsNetwork),
+  route: Schema.optional(ProductAnalyticsRoute),
 });
+export const isInstallationEnvelope = Schema.is(
+  Schema.Struct({ ...ProductAnalyticsEnvelope.fields, event: InstallationEvent }),
+);
 export type ProductAnalyticsEnvelope = typeof ProductAnalyticsEnvelope.Type;
 
 export interface ProductAnalyticsConsentState {

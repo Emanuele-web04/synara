@@ -7,6 +7,7 @@ import { useProfileIdentity } from "./useProfileIdentity";
 
 const account = vi.hoisted(() => ({
   me: null as AccountMe | null,
+  signedOut: false,
   profileSyncEnabled: true,
   updateProfile: { mutateAsync: vi.fn() },
 }));
@@ -32,6 +33,7 @@ beforeEach(() => {
     profile: null,
   };
   account.profileSyncEnabled = true;
+  account.signedOut = false;
   vi.clearAllMocks();
   setLocalStorageItem("synara:profile:name:v1", "Local Name", Schema.String);
   setLocalStorageItem(
@@ -72,7 +74,9 @@ describe("profile identity source", () => {
     expect(readIdentity().name).toBe("Login Name");
     account.profileSyncEnabled = true;
     account.me = null;
+    account.signedOut = true;
     expect(readIdentity()).toMatchObject({
+      canEdit: true,
       name: "Local Name",
       avatarImage: "data:image/png;base64,local",
     });
@@ -82,6 +86,29 @@ describe("profile identity source", () => {
     account.profileSyncEnabled = false;
     expect(readIdentity().avatarImage).toBe("https://example.test/login.png");
   });
+
+  it.each([true, false])(
+    "blocks edits until status is known with sync enabled=%s",
+    async (enabled) => {
+      account.profileSyncEnabled = enabled;
+      account.me = null;
+      const identity = readIdentity();
+      expect(identity.canEdit).toBe(false);
+      await expect(
+        identity.save({
+          name: "Unverified",
+          handle: "unverified",
+          avatarColor: "#22c55e",
+          avatarImage: null,
+        }),
+      ).rejects.toThrow("Profile editing is unavailable");
+      expect(account.updateProfile.mutateAsync).not.toHaveBeenCalled();
+      expect(getLocalStorageItem("synara:profile:name:v1", Schema.String)).toBe("Local Name");
+
+      account.signedOut = true;
+      expect(readIdentity().canEdit).toBe(true);
+    },
+  );
 
   it("does not silently save authenticated pre-onboarding edits into local identity", async () => {
     await expect(

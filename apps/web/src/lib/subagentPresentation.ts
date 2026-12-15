@@ -491,7 +491,11 @@ export function humanizeSubagentStatus(
 // label), and non-Claude names pass through unchanged.
 export function formatSubagentModelLabel(model: string | null | undefined): string | undefined {
   const displayName = formatModelDisplayName(normalizeWhitespace(model));
-  return displayName?.startsWith("Claude ") ? displayName.slice("Claude ".length) : displayName;
+  return displayName === undefined ? undefined : withoutClaudePrefix(displayName);
+}
+
+export function withoutClaudePrefix(modelName: string): string {
+  return modelName.startsWith("Claude ") ? modelName.slice("Claude ".length) : modelName;
 }
 
 // Status is the only hue in the agent panels: the dot always carries it, the
@@ -507,7 +511,7 @@ export function subagentStatusTextToneClassName(
     case "failed":
       return "text-rose-600 dark:text-rose-300/85";
     default:
-      return "text-muted-foreground/55";
+      return "text-[var(--color-text-foreground-tertiary)]";
   }
 }
 

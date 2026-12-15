@@ -513,9 +513,10 @@ export function providerModelsQueryOptions(input: {
   enabled?: boolean;
   priority?: ProviderModelDiscoveryPriority | undefined;
 }) {
-  // OMP's CLI catalog is account-global, not project-scoped. Share the query
-  // across projects while retaining the binary, agent directory and account keys.
-  const cwd = input.provider === "omp" ? null : (input.cwd ?? null);
+  // OMP's and Antigravity's catalogs are account-global, not project-scoped. Share the
+  // query across projects while retaining the binary, agent directory and account keys.
+  const cwd =
+    input.provider === "omp" || input.provider === "antigravity" ? null : (input.cwd ?? null);
   const queryKey = providerDiscoveryQueryKeys.models(
     input.provider,
     input.binaryPath ?? null,

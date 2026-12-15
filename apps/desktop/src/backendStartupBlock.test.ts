@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   createMigrationDivergenceConsentToken,
+  serializeMigrationBackupSpaceStartupBlock,
   serializeMigrationDivergenceConsentChallenge,
   serializeMigrationSchemaTooNewStartupBlock,
+  type MigrationBackupSpaceStartupBlock,
   type MigrationDivergenceConsentChallenge,
   type MigrationSchemaTooNewStartupBlock,
 } from "@synara/shared/migrationRecovery";
@@ -214,6 +216,43 @@ describe("BackendStartupBlockDetector", () => {
     detector.freeze();
     detector.freeze();
     detector.push("Error: address already in use\n");
+
+    expect(detector.read()).toEqual({ kind: "migration-recovery-required" });
+  });
+
+  const backupSpaceBlock: MigrationBackupSpaceStartupBlock = {
+    version: 1,
+    requiredBytes: 137_363_456,
+    availableBytes: 38_236_160,
+    backupDirectory: "/data/state.sqlite.backups",
+  };
+
+  it("recognizes a backup that does not fit on the disk across output chunks", () => {
+    const detector = new BackendStartupBlockDetector();
+    const serialized = serializeMigrationBackupSpaceStartupBlock(backupSpaceBlock);
+
+    detector.push(
+      `[12:20:17.776] ERROR (#4): InsufficientMigrationBackupSpaceError: Not enough free disk space.\n${serialized.slice(0, 40)}`,
+    );
+    detector.push(`${serialized.slice(40)}\n    at assertBackupSpaceAvailable`);
+
+    expect(detector.read()).toEqual({ kind: "migration-backup-space", block: backupSpaceBlock });
+  });
+
+  it("treats an unreadable backup-space record as an ordinary failed start", () => {
+    const detector = new BackendStartupBlockDetector();
+
+    detector.push("SYNARA_MIGRATION_BACKUP_SPACE={not-json}\n");
+
+    // Never the invalid-block recovery flow: nothing here concerns the database.
+    expect(detector.read()).toBeNull();
+  });
+
+  it("keeps a pending database recovery ahead of a backup-space record", () => {
+    const detector = new BackendStartupBlockDetector();
+
+    detector.push(`${serializeMigrationBackupSpaceStartupBlock(backupSpaceBlock)}\n`);
+    detector.push("MigrationRecoveryRequiredError: Migration recovery is required\n");
 
     expect(detector.read()).toEqual({ kind: "migration-recovery-required" });
   });

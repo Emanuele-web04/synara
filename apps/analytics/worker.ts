@@ -1,8 +1,10 @@
 // FILE: apps/analytics/worker.ts
-// Purpose: Cloudflare Worker ingest + dashboard API for Synara Beta diagnostics.
+// Purpose: Cloudflare Worker ingest + dashboard API for Synara desktop diagnostics
+// (Synara Remote today; retired Synara Beta history stays readable).
 //
 // Endpoints:
-//   POST /v1/events   — NDJSON diagnostics events -> D1 `events` table
+//   POST /v1/events   — NDJSON Remote diagnostics events -> D1 `events` table
+//                       (retired Beta-flavor events are acknowledged and dropped)
 //   POST /v1/reliability-events — anonymous reliability receipts -> D1 daily totals
 //   POST /v1/crash    — permanently retired; body is never consumed
 //   POST /api/login   — password login -> signed session cookie
@@ -17,8 +19,12 @@
 
 import {
   decodeAnonymousProductRecord,
-  isProductAnalyticsCommand,
+  isInstallationEnvelope,
+  ProductAnalyticsChannel,
+  ProductAnalyticsSurface,
   PRODUCT_COHORT_WINDOWS,
+  PRODUCT_CONNECTION_EVENTS,
+  PRODUCT_CONNECTION_FAILURES,
   PRODUCT_TURN_FAILURES,
   ANONYMOUS_PRODUCT_RETRY_DAYS,
   type ProductAnalyticsCohortStage,
@@ -89,48 +95,11 @@ export interface Env {
   INGEST_TOKEN?: string;
 }
 
-const PRODUCT_EVENTS = new Set([
-  "app.open",
-  "app.active",
-  "feature.used",
-  "command.used",
-  "connection.pair",
-  "connection.connect",
-  "connection.reconnect",
-  "chat.request",
-  "turn.completed",
-  "performance.startup",
-]);
-const PRODUCT_OUTCOMES = new Set(["started", "succeeded", "failed", "cancelled"]);
-const PRODUCT_FEATURES = new Set([
-  "chat",
-  "connections",
-  "inbox",
-  "tasks",
-  "hubs",
-  "browser",
-  "settings",
-  "search",
-  "project",
-]);
-const PRODUCT_MODES = new Set(["local", "remote"]);
-const PRODUCT_PROVIDERS = new Set(["codex", "claude", "other"]);
-const PRODUCT_CHANNELS = new Set(["stable", "beta", "remote"]);
-const PRODUCT_REASONS = new Set([
-  "unreachable",
-  "not_accepting",
-  "account_unavailable",
-  "host_unlinked",
-  "pairing_required",
-  "incompatible",
-  "timeout",
-  "invalid_code",
-  "rejected",
-  "other",
-]);
+const PRODUCT_CHANNELS = new Set<string>(ProductAnalyticsChannel.literals);
+const PRODUCT_SURFACES = new Set<string>(ProductAnalyticsSurface.literals);
 const PRODUCT_TURN_FAILURE_SET = new Set<string>(PRODUCT_TURN_FAILURES);
-const PRODUCT_SURFACES = new Set(["desktop", "ios", "ipados"]);
-const PRODUCT_PLATFORMS = new Set(["darwin", "win32", "linux", "ios", "ipados", "other"]);
+const PRODUCT_CONNECTION_EVENT_SET = new Set<string>(PRODUCT_CONNECTION_EVENTS);
+const PRODUCT_CONNECTION_FAILURE_SET = new Set<string>(PRODUCT_CONNECTION_FAILURES);
 const PRODUCT_MAX_EVENTS_PER_POST = 50;
 const PRODUCT_MAX_BODY_BYTES = 64 * 1024;
 const PRODUCT_MAX_EVENT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -139,8 +108,6 @@ const PRODUCT_RETENTION_DAYS = 30;
 const COHORT_RETENTION_DAYS = 90;
 const RETENTION_DELETE_BATCH_SIZE = 10_000;
 const RETENTION_MAX_BATCHES = 10;
-const PRODUCT_MAX_DURATION_MS = 86_400_000;
-const PRODUCT_MAX_TOKEN_COUNT = 1_000_000_000_000;
 const PRODUCT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PRODUCT_VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const PRODUCT_ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
@@ -163,6 +130,8 @@ interface NormalizedProductEvent {
   reason: string | null;
   failure: string | null;
   httpStatus: number | null;
+  network: string | null;
+  route: string | null;
   command: string | null;
   durationMs: number | null;
   inputTokens: number | null;
@@ -173,8 +142,9 @@ interface NormalizedProductEvent {
 const INSERT_PRODUCT_EVENT_SQL = `INSERT OR IGNORE INTO product_events (
   event_id, ts, received_at, install_id, channel, surface, platform, app_version,
   event, outcome, feature, mode, provider, reason, command, duration_ms,
-  input_tokens, output_tokens, cached_input_tokens, cohort_day, cohort_stage, failure, http_status
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  input_tokens, output_tokens, cached_input_tokens, cohort_day, cohort_stage, failure, http_status,
+  network, route
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(event_id) DO UPDATE SET cohort_day = excluded.cohort_day, cohort_stage = excluded.cohort_stage
 WHERE product_events.cohort_stage IS NULL AND excluded.cohort_stage IS NOT NULL
   AND product_events.install_id = excluded.install_id AND julianday(product_events.ts) = julianday(excluded.ts)
@@ -210,6 +180,8 @@ function productEventStatement(
     event.cohortStage,
     event.failure,
     event.httpStatus,
+    event.network,
+    event.route,
   );
 }
 
@@ -284,23 +256,10 @@ export function normalizeProductEvent(
   raw: unknown,
   now = Date.now(),
 ): NormalizedProductEvent | null {
-  if (!isRecord(raw) || raw.v !== 1) return null;
-  if (typeof raw.id !== "string" || !PRODUCT_UUID_PATTERN.test(raw.id)) return null;
-  if (typeof raw.installId !== "string" || !PRODUCT_UUID_PATTERN.test(raw.installId)) return null;
-  if (typeof raw.channel !== "string" || !PRODUCT_CHANNELS.has(raw.channel)) return null;
-  if (!PRODUCT_SURFACES.has(String(raw.surface)) || !PRODUCT_PLATFORMS.has(String(raw.platform))) {
-    return null;
-  }
-  if (
-    typeof raw.appVersion !== "string" ||
-    raw.appVersion.length > 64 ||
-    !PRODUCT_VERSION_PATTERN.test(raw.appVersion)
-  ) {
-    return null;
-  }
-  if (typeof raw.event !== "string" || !PRODUCT_EVENTS.has(raw.event)) return null;
-  if (typeof raw.outcome !== "string" || !PRODUCT_OUTCOMES.has(raw.outcome)) return null;
-  if (typeof raw.ts !== "string" || !PRODUCT_ISO_TIMESTAMP_PATTERN.test(raw.ts)) return null;
+  if (!isInstallationEnvelope(raw)) return null;
+  if (!PRODUCT_UUID_PATTERN.test(raw.id) || !PRODUCT_UUID_PATTERN.test(raw.installId)) return null;
+  if (raw.appVersion.length > 64 || !PRODUCT_VERSION_PATTERN.test(raw.appVersion)) return null;
+  if (!PRODUCT_ISO_TIMESTAMP_PATTERN.test(raw.ts)) return null;
   const tsMs = Date.parse(raw.ts);
   if (
     !Number.isFinite(tsMs) ||
@@ -311,90 +270,36 @@ export function normalizeProductEvent(
     return null;
   }
 
-  const optionalEnum = (key: "feature" | "mode" | "provider" | "reason", allowed: Set<string>) => {
-    const value = raw[key];
-    if (value === undefined) return null;
-    return typeof value === "string" && allowed.has(value) ? value : undefined;
-  };
-  const feature = optionalEnum("feature", PRODUCT_FEATURES);
-  const mode = optionalEnum("mode", PRODUCT_MODES);
-  const provider = optionalEnum("provider", PRODUCT_PROVIDERS);
-  const reason = optionalEnum("reason", PRODUCT_REASONS);
-  if (
-    feature === undefined ||
-    mode === undefined ||
-    provider === undefined ||
-    reason === undefined ||
-    // Only a failure has a cause.
-    (reason !== null && raw.outcome !== "failed")
-  ) {
-    return null;
-  }
-  // A turn that ended badly may name a fixed failure category; its status needs one.
-  const failure =
-    raw.failure === undefined
-      ? null
-      : typeof raw.failure === "string" &&
-          PRODUCT_TURN_FAILURE_SET.has(raw.failure) &&
-          raw.event === "turn.completed" &&
-          (raw.outcome === "failed" || raw.outcome === "cancelled")
-        ? raw.failure
-        : undefined;
-  const httpStatus =
-    raw.httpStatus === undefined
-      ? null
-      : typeof raw.httpStatus === "number" &&
-          Number.isInteger(raw.httpStatus) &&
-          raw.httpStatus >= 100 &&
-          raw.httpStatus <= 599 &&
-          typeof failure === "string"
-        ? raw.httpStatus
-        : undefined;
-  if (failure === undefined || httpStatus === undefined) return null;
-  const command =
-    raw.command === undefined
-      ? null
-      : isProductAnalyticsCommand(raw.command)
-        ? raw.command
-        : undefined;
-  if (command === undefined || (command === null) === (raw.event === "command.used")) return null;
+  if (raw.reason !== undefined && raw.outcome !== "failed") return null;
+  if ((raw.command !== undefined) !== (raw.event === "command.used")) return null;
 
-  const optionalCount = (
-    key: "durationMs" | "inputTokens" | "outputTokens" | "cachedInputTokens",
-    max: number,
-  ) => {
-    const value = raw[key];
-    if (value === undefined) return null;
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max
-      ? value
-      : undefined;
-  };
-  const durationMs = optionalCount("durationMs", PRODUCT_MAX_DURATION_MS);
-  const inputTokens = optionalCount("inputTokens", PRODUCT_MAX_TOKEN_COUNT);
-  const outputTokens = optionalCount("outputTokens", PRODUCT_MAX_TOKEN_COUNT);
-  const cachedInputTokens = optionalCount("cachedInputTokens", PRODUCT_MAX_TOKEN_COUNT);
-  if (
-    durationMs === undefined ||
-    inputTokens === undefined ||
-    outputTokens === undefined ||
-    cachedInputTokens === undefined
-  ) {
-    return null;
+  const connectionEvent = PRODUCT_CONNECTION_EVENT_SET.has(raw.event);
+  if (!connectionEvent && (raw.network !== undefined || raw.route !== undefined)) return null;
+  if (raw.httpStatus !== undefined && raw.failure === undefined) return null;
+  if (raw.failure !== undefined) {
+    const turnFailure =
+      raw.event === "turn.completed" &&
+      (raw.outcome === "failed" || raw.outcome === "cancelled") &&
+      PRODUCT_TURN_FAILURE_SET.has(raw.failure);
+    const connectionFailure =
+      connectionEvent &&
+      raw.outcome === "failed" &&
+      PRODUCT_CONNECTION_FAILURE_SET.has(raw.failure);
+    if (!turnFailure && !connectionFailure) return null;
   }
 
   let cohortDay: string | null = null;
   let cohortStage: ProductAnalyticsCohortStage | null = null;
   if (raw.cohortDay !== undefined || raw.cohortStage !== undefined) {
     if (
-      typeof raw.cohortDay !== "string" ||
+      raw.cohortDay === undefined ||
       !validCalendarDate(raw.cohortDay) ||
-      typeof raw.cohortStage !== "string" ||
-      !Object.hasOwn(PRODUCT_COHORT_WINDOWS, raw.cohortStage) ||
+      raw.cohortStage === undefined ||
       raw.event !== "app.active" ||
       raw.outcome !== "succeeded"
     )
       return null;
-    cohortStage = raw.cohortStage as ProductAnalyticsCohortStage;
+    cohortStage = raw.cohortStage;
     const ageDays = (Date.parse(raw.ts.slice(0, 10)) - Date.parse(raw.cohortDay)) / DAY_MS;
     const [first, last] = PRODUCT_COHORT_WINDOWS[cohortStage];
     if (ageDays < first || ageDays > last) return null;
@@ -409,22 +314,24 @@ export function normalizeProductEvent(
     cohortDay,
     cohortStage,
     channel: raw.channel,
-    surface: raw.surface as string,
-    platform: raw.platform as string,
+    surface: raw.surface,
+    platform: raw.platform,
     appVersion: raw.appVersion,
     event: raw.event,
     outcome: raw.outcome,
-    feature,
-    mode,
-    provider,
-    reason,
-    failure,
-    httpStatus,
-    command,
-    durationMs,
-    inputTokens,
-    outputTokens,
-    cachedInputTokens,
+    feature: raw.feature ?? null,
+    mode: raw.mode ?? null,
+    provider: raw.provider ?? null,
+    reason: raw.reason ?? null,
+    failure: raw.failure ?? null,
+    httpStatus: raw.httpStatus ?? null,
+    network: raw.network ?? null,
+    route: raw.route ?? null,
+    command: raw.command ?? null,
+    durationMs: raw.durationMs ?? null,
+    inputTokens: raw.inputTokens ?? null,
+    outputTokens: raw.outputTokens ?? null,
+    cachedInputTokens: raw.cachedInputTokens ?? null,
   };
 }
 
@@ -478,9 +385,11 @@ const KNOWN_EVENTS = new Set([
   "update.installed",
   "update.error",
   "usage.daily",
+  // Historical name: Synara Remote sends it once on first launch, always with outcome "fresh".
   "beta.installed",
-  "beta.left",
 ]);
+/** Retired Synara Beta leave-flow event: never ingested, kept readable in stored history. */
+const LEGACY_BETA_EVENTS = new Set(["beta.left"]);
 
 const MAX_NDJSON_BYTES = 256 * 1024;
 const MAX_EVENTS_PER_POST = 400;
@@ -500,8 +409,6 @@ const OS_VERSION_PATTERN = /^\d{1,4}(\.\d{1,4})?$/;
 const LOCALE_PATTERN = /^[a-z]{2,3}$/;
 const USAGE_RETENTION_DAYS = 90;
 const USAGE_COUNT_MAX = 100_000;
-const BETA_INSTALLED_OUTCOMES = new Set(["imported", "import-failed", "fresh"]);
-const BETA_LEFT_OUTCOMES = new Set(["trash", "keep"]);
 
 /** Usage counts are floored, non-negative, and capped — never free text. */
 function clampUsageCount(value: unknown): number {
@@ -523,7 +430,7 @@ interface NormalizedEvent {
   clientId: string | null;
   ts: string;
   installId: string;
-  flavor: "beta" | "remote";
+  flavor: "remote";
   appVersion: string;
   platform: string;
   arch: string;
@@ -553,8 +460,10 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
     return null;
   }
   if (typeof raw.installId !== "string" || !UUID_PATTERN.test(raw.installId)) return null;
-  if (raw.flavor !== "beta" && raw.flavor !== "remote") return null;
-  const flavor: "beta" | "remote" = raw.flavor;
+  // Synara Beta diagnostics are retired. Beta-flavor events are dropped here, so the
+  // batch still gets a 2xx and installed Beta apps clear their queue instead of retrying.
+  if (raw.flavor !== "remote") return null;
+  const flavor: "remote" = raw.flavor;
   if (typeof raw.platform !== "string" || raw.platform.length > 16) return null;
   if (typeof raw.arch !== "string" || raw.arch.length > 16) return null;
   if (
@@ -573,13 +482,12 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
   const payload = isRecord(raw.payload) ? raw.payload : {};
   const kind = diagnosticPayloadKind(raw.event);
   if (!kind || payload.kind !== kind) return null;
-  // update.* uses ok/error; beta.installed/beta.left carry their own closed
-  // outcome sets and the whole event is dropped when the outcome is invalid.
+  // update.* uses ok/error. beta.installed (sent by Remote, which never imports) accepts
+  // only "fresh"; any other outcome drops the whole event.
   let outcome = payload.outcome === "error" ? "error" : "ok";
-  if (raw.event === "beta.installed" || raw.event === "beta.left") {
-    const allowed = raw.event === "beta.installed" ? BETA_INSTALLED_OUTCOMES : BETA_LEFT_OUTCOMES;
-    if (typeof payload.outcome !== "string" || !allowed.has(payload.outcome)) return null;
-    outcome = payload.outcome;
+  if (raw.event === "beta.installed") {
+    if (payload.outcome !== "fresh") return null;
+    outcome = "fresh";
   }
   const crash = kind === "crash" ? sanitizeDiagnosticCrash(payload) : null;
   const processType = crash?.processType ?? "";
@@ -881,20 +789,27 @@ async function accessPublicKeys(teamDomain: string): Promise<Map<string, CryptoK
   });
   if (!res.ok) throw new Error(`access certs fetch failed: ${res.status}`);
   const body = (await res.json()) as { public_certs?: Array<Record<string, unknown>> };
-  const keys = new Map<string, CryptoKey>();
-  for (const jwk of body.public_certs ?? []) {
-    if (typeof jwk.kid !== "string" || jwk.kty !== "RSA") continue;
-    keys.set(
-      jwk.kid,
-      await crypto.subtle.importKey(
-        "jwk",
-        jwk as JsonWebKey,
-        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-        false,
-        ["verify"],
+  const rsaCerts = (body.public_certs ?? []).filter(
+    (jwk): jwk is Record<string, unknown> & { kid: string } =>
+      typeof jwk.kid === "string" && jwk.kty === "RSA",
+  );
+  const keys = new Map<string, CryptoKey>(
+    await Promise.all(
+      rsaCerts.map(
+        async (jwk) =>
+          [
+            jwk.kid,
+            await crypto.subtle.importKey(
+              "jwk",
+              jwk as JsonWebKey,
+              { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+              false,
+              ["verify"],
+            ),
+          ] as const,
       ),
-    );
-  }
+    ),
+  );
   accessKeysCache = { fetchedAt: Date.now(), keys };
   return keys;
 }
@@ -965,7 +880,7 @@ function safeIssueKey(key: string): string {
   return "err:0000000000000000";
 }
 const PLATFORM_OPTIONS = new Set(["darwin", "win32", "linux"]);
-/** Desktop build lanes that send diagnostics. */
+/** Desktop build lanes with stored diagnostics; "beta" is retired history, only Remote still sends. */
 const DIAGNOSTICS_FLAVORS = new Set(["beta", "remote"]);
 const KIND_OPTIONS = new Set(["error", "crash", "update"]);
 const SOURCE_OPTIONS = new Set(["main", "renderer"]);
@@ -1096,11 +1011,14 @@ export function parseApiFilters(url: URL, now = Date.now()): ApiFilters {
   };
 }
 
+function versionSegments(v: string): (string | number)[] {
+  return v.split(/[.-]/).map((s) => (/^\d+$/.test(s) ? Number(s) : s));
+}
+
 /** Semver-aware descending sort (numeric segments first; beta.10 > beta.9). */
 export function compareVersionsDesc(a: string, b: string): number {
-  const split = (v: string) => v.split(/[.-]/).map((s) => (/^\d+$/.test(s) ? Number(s) : s));
-  const pa = split(a);
-  const pb = split(b);
+  const pa = versionSegments(a);
+  const pb = versionSegments(b);
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
     const x = pa[i];
     const y = pb[i];
@@ -1202,7 +1120,9 @@ export function releaseHealth(
 }
 
 // Bound once per query, before aggregation/ordering: old persisted metadata is untrusted too.
-const DIAGNOSTIC_METADATA_SQL = diagnosticMetadataSql(KNOWN_EVENTS);
+const DIAGNOSTIC_METADATA_SQL = diagnosticMetadataSql(
+  new Set([...KNOWN_EVENTS, ...LEGACY_BETA_EVENTS]),
+);
 const DIAGNOSTIC_READ_CTE_SQL = diagnosticReadCteSql(DIAGNOSTIC_METADATA_SQL);
 function prepareDiagnosticRead(env: Env, sql: string): D1PreparedStatement {
   const query = sql.trimStart();
@@ -1264,7 +1184,7 @@ async function loadReleases(env: Env, f: ApiFilters): Promise<ReleaseRowData[]> 
       updateFailures: r.updateFailures,
       newIssues: newIssuesByVersion.get(r.version) ?? 0,
     }))
-    .sort((a, b) => compareVersionsDesc(a.version, b.version));
+    .toSorted((a, b) => compareVersionsDesc(a.version, b.version));
 }
 
 /** Day labels for a range: the UTC date of `since` through `now`'s date. */
@@ -1287,7 +1207,7 @@ function dayIndex(ts: string, since: string, dayCount: number): number {
 }
 
 function placeholders(count: number): string {
-  return new Array(count).fill("?").join(",");
+  return Array.from({ length: count }, () => "?").join(",");
 }
 
 /**
@@ -1370,7 +1290,7 @@ async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<
   const dayCount = rangeDays(f.bucketSince, f.now).length;
   const trendByKey = new Map<string, number[]>();
   for (const row of trendRows.results) {
-    const arr = trendByKey.get(row.key) ?? new Array(dayCount).fill(0);
+    const arr = trendByKey.get(row.key) ?? Array.from({ length: dayCount }, () => 0);
     arr[dayIndex(row.day, f.bucketSince, dayCount)] += row.n;
     trendByKey.set(row.key, arr);
   }
@@ -1393,11 +1313,11 @@ async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<
       users: row.users,
       firstSeen: first.firstSeen,
       lastSeen: row.lastSeen,
-      versions: (row.versionsCsv ?? "").split(",").filter(Boolean).sort(compareVersionsDesc),
+      versions: (row.versionsCsv ?? "").split(",").filter(Boolean).toSorted(compareVersionsDesc),
       firstVersion: first.firstVersion,
       status,
       isNew: f.version ? first.firstVersion === f.version : first.firstSeen >= f.since,
-      trend: trendByKey.get(row.key) ?? new Array(dayCount).fill(0),
+      trend: trendByKey.get(row.key) ?? Array.from({ length: dayCount }, () => 0),
     });
   }
   return issues;
@@ -1410,7 +1330,7 @@ function sortIssues(issues: IssueRow[], sort: string | null): IssueRow[] {
     first: (a: IssueRow, b: IssueRow) => b.firstSeen.localeCompare(a.firstSeen),
     users: (a: IssueRow, b: IssueRow) => b.users - a.users || b.events - a.events,
   }[sort ?? "users"];
-  return by ? [...issues].sort(by) : [...issues].sort((a, b) => b.users - a.users);
+  return issues.toSorted(by ?? ((a, b) => b.users - a.users));
 }
 
 function statusMatches(issue: IssueRow, status: string): boolean {
@@ -1422,6 +1342,10 @@ function statusMatches(issue: IssueRow, status: string): boolean {
 
 function jsonResponse(data: unknown, init?: ResponseInit): Response {
   return Response.json(data, init);
+}
+
+function countBy(rows: readonly { outcome: string; n: number }[], key: string): number {
+  return rows.find((r) => r.outcome === key)?.n ?? 0;
 }
 
 async function handleApi(request: Request, env: Env, url: URL): Promise<Response> {
@@ -1498,9 +1422,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         .all<{ flavor: string }>(),
     ]);
     return jsonResponse({
-      versions: versions.results.map((r) => r.version).sort(compareVersionsDesc),
-      platforms: platforms.results.map((r) => r.platform).sort(),
-      flavors: flavors.results.map((r) => r.flavor).sort(),
+      versions: versions.results.map((r) => r.version).toSorted(compareVersionsDesc),
+      platforms: platforms.results.map((r) => r.platform).toSorted(),
+      flavors: flavors.results.map((r) => r.flavor).toSorted(),
     });
   }
 
@@ -1665,7 +1589,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   }
 
   if (url.pathname === "/api/activity" && request.method === "GET") {
-    // The latest issue-class events plus the two beta lifecycle events.
+    // The latest issue-class events plus installs (beta.installed, now sent by Remote) and the
+    // retired Beta leave event (stored history only).
     const rows = await prepareDiagnosticRead(
       env,
       `SELECT id, ts, event, kind, issue_key AS issueKey, app_version AS appVersion,
@@ -1802,7 +1727,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       const issue = issueRows[0]!;
 
       const dayCount = rangeDays(f.bucketSince, f.now).length;
-      const dayCounts = new Array(dayCount).fill(0) as number[];
+      const dayCounts = Array.from({ length: dayCount }, () => 0);
       for (const row of seriesRows.results) {
         dayCounts[dayIndex(row.day, f.bucketSince, dayCount)] += row.n;
       }
@@ -1840,7 +1765,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         issue,
         detail: safeDetail,
         timeseries: dayCounts,
-        byVersion: [...byVersion.results].sort((a, b) => compareVersionsDesc(a.version, b.version)),
+        byVersion: byVersion.results.toSorted((a, b) => compareVersionsDesc(a.version, b.version)),
         byPlatform: byPlatform.results,
         occurrences: occ.map((o) => ({
           ...o,
@@ -2019,8 +1944,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     const activeInstalls = active?.n ?? 0;
     const turns = turnStats?.turns ?? 0;
     const turnsFailed = turnStats?.failed ?? 0;
-    const countBy = (rows: readonly { outcome: string; n: number }[], key: string) =>
-      rows.find((r) => r.outcome === key)?.n ?? 0;
     const osMap = new Map<string, { platform: string; osVersion: string; installs: number }>();
     const localeMap = new Map<string, number>();
     for (const row of localeRows.results) {
@@ -2080,10 +2003,10 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           row.tokenSamples > 0 ? Math.round(row.outputTokens / row.tokenSamples) : null,
         cachedInputTokens: row.cachedInputTokens,
       })),
-      osVersions: [...osMap.values()].sort((a, b) => b.installs - a.installs),
+      osVersions: [...osMap.values()].toSorted((a, b) => b.installs - a.installs),
       locales: [...localeMap.entries()]
         .map(([locale, installs]) => ({ locale, installs }))
-        .sort((a, b) => b.installs - a.installs),
+        .toSorted((a, b) => b.installs - a.installs),
     });
   }
 
@@ -2122,6 +2045,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       platformRows,
       reasonRows,
       turnFailureRows,
+      connectionFailureRows,
       hostExecutions,
       installerDownloads,
       anonymousEvents,
@@ -2283,16 +2207,24 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           failedConnections: number;
         }>(),
       env.DB.prepare(
-        `SELECT event, reason, surface, COUNT(*) AS events,
+        `SELECT event, reason, surface,
+                  CASE WHEN event = 'connection.pair' THEN mode END AS pairingMode,
+                  CASE WHEN event = 'connection.pair' AND mode = 'remote' THEN failure END AS failureStage,
+                  CASE WHEN event = 'connection.pair' AND mode = 'remote' THEN http_status END AS httpStatus,
+                  COUNT(*) AS events,
                   COUNT(DISTINCT install_id) AS installations
            FROM product_events WHERE ${where} AND outcome = 'failed' AND reason IS NOT NULL
-           GROUP BY event, reason, surface ORDER BY events DESC, event, reason`,
+           GROUP BY event, reason, surface, pairingMode, failureStage, httpStatus
+           ORDER BY events DESC, event, reason, surface, pairingMode, failureStage, httpStatus`,
       )
         .bind(...binds)
         .all<{
           event: string;
           reason: string;
           surface: string;
+          pairingMode: string | null;
+          failureStage: string | null;
+          httpStatus: number | null;
           events: number;
           installations: number;
         }>(),
@@ -2315,6 +2247,31 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           turns: number;
           installations: number;
           lastSeen: string;
+        }>(),
+      // Failed connection attempts by where they stopped. Older clients leave the
+      // category, route and network NULL; those rows still count as failures.
+      env.DB.prepare(
+        `SELECT substr(ts, 1, 10) AS day, surface, app_version AS appVersion, mode, route,
+                  network, failure, http_status AS httpStatus, COUNT(*) AS attempts,
+                  COUNT(DISTINCT install_id) AS installations
+           FROM product_events
+           WHERE ${where} AND outcome = 'failed'
+             AND event IN (${PRODUCT_CONNECTION_EVENTS.map(() => "?").join(", ")})
+           GROUP BY day, surface, app_version, mode, route, network, failure, http_status
+           ORDER BY day DESC, attempts DESC, failure LIMIT 500`,
+      )
+        .bind(...binds, ...PRODUCT_CONNECTION_EVENTS)
+        .all<{
+          day: string;
+          surface: string;
+          appVersion: string;
+          mode: string | null;
+          route: string | null;
+          network: string | null;
+          failure: string | null;
+          httpStatus: number | null;
+          attempts: number;
+          installations: number;
         }>(),
       readHostUsage(env.DB, productFilters.from, productFilters.to, productFilters.channel),
       loadInstallerDownloads(env.DB, productFilters),
@@ -2380,6 +2337,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       platforms: platformRows.results,
       failureReasons: reasonRows.results,
       turnFailures: turnFailureRows.results,
+      connectionFailures: connectionFailureRows.results,
       commands: commandRows.results,
       daily,
       features: featureRows.results,

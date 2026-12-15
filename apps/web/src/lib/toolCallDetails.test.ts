@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { deriveToolFailureSummary, deriveWorkLogToolDetails } from "./toolCallDetails";
+import {
+  deriveToolFailureSummary,
+  deriveWorkLogToolDetails,
+  mergeWorkLogToolDetails,
+} from "./toolCallDetails";
 
 describe("deriveToolFailureSummary", () => {
   it("reads Claude's leading exit code and skips it for the excerpt", () => {
@@ -63,5 +67,67 @@ describe("tool output exit-code suffixes", () => {
     });
     expect(details?.output?.stdout).toBe(output);
     expect(details?.output?.exitCode).toBe(exitCode);
+  });
+});
+
+describe("Antigravity edit rows", () => {
+  const path = "/work/app/bench.ts";
+  const patch = `--- ${path}\n+++ ${path}\n@@ -27,7 +27,7 @@\n line 27\n-line 30\n+line 30 changed`;
+  const agyEdit = (data: Record<string, unknown>) =>
+    deriveWorkLogToolDetails({
+      label: "Edited",
+      itemType: "file_change",
+      changedFiles: [path],
+      payload: {
+        data: {
+          toolCallId: "call-edit",
+          kind: "edit",
+          rawInput: { _toolName: "edit_file", Path: path, Target: "a", Replacement: "b" },
+          rawOutput: {},
+          content: [{ type: "diff", path }],
+          locations: [{ path }],
+          ...data,
+        },
+      },
+    });
+
+  it("shows nothing for the whole-file ACP texts agy sends today", () => {
+    expect(
+      agyEdit({ content: [{ type: "diff", path, oldText: "x\n", newText: "y\n" }] }),
+    ).toBeUndefined();
+  });
+
+  it("renders the server patch as the row diff", () => {
+    expect(agyEdit({ unifiedDiff: patch })).toEqual({
+      kind: "file-change",
+      title: "Edited",
+      diff: patch,
+      files: [path],
+    });
+  });
+
+  it("reports an unplaceable edit as diff unavailable", () => {
+    expect(agyEdit({ diffUnavailable: true })).toEqual({
+      kind: "file-change",
+      title: "Edited",
+      diffUnavailable: true,
+      files: [path],
+    });
+  });
+
+  it("lets a later unavailable verdict replace an earlier diff", () => {
+    const merged = mergeWorkLogToolDetails(
+      agyEdit({ unifiedDiff: patch }),
+      agyEdit({ diffUnavailable: true }),
+    );
+    expect(merged?.diff).toBeUndefined();
+    expect(merged?.diffUnavailable).toBe(true);
+    expect(
+      mergeWorkLogToolDetails(agyEdit({ diffUnavailable: true }), agyEdit({ unifiedDiff: patch })),
+    ).toMatchObject({ diff: patch });
+    expect(
+      mergeWorkLogToolDetails(agyEdit({ diffUnavailable: true }), agyEdit({ unifiedDiff: patch }))
+        ?.diffUnavailable,
+    ).toBeUndefined();
   });
 });

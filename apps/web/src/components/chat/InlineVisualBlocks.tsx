@@ -7,14 +7,16 @@
 
 import {
   INLINE_VISUAL_DEFAULT_HEIGHT,
+  INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
   type InlineVisualActivityPayload,
   type InlineVisualBlock,
   type InlineVisualLeafBlock,
+  type InlineVisualSpec,
   type ThreadId,
 } from "@synara/contracts";
 import { INLINE_VISUAL_SERIES_COLORS } from "@synara/shared/inlineVisual";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useTheme } from "~/hooks/useTheme";
 import {
@@ -24,6 +26,7 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   InfoIcon,
+  Maximize2,
   MinusIcon,
   TriangleAlertIcon,
   XIcon,
@@ -35,12 +38,18 @@ import ChatMarkdown from "../ChatMarkdown";
 import { SegmentedPicker } from "../SegmentedPicker";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { CopyTextButton } from "../ui/copyTextButton";
+import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
 import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
 import { InlineVisualTable } from "./InlineVisualTable";
-import { decodeInlineVisualSpec, useInlineVisualState } from "./inlineVisualBlocks.logic";
+import {
+  decodeInlineVisualSpec,
+  inlineVisualToMarkdown,
+  useInlineVisualState,
+} from "./inlineVisualBlocks.logic";
 import { InlineVisualEmbedContext } from "./inlineVisualEmbedContext";
 import { useTranslation } from "~/i18n";
 
@@ -101,15 +110,93 @@ export function InlineVisualBlocks({
     return <BlocksNotice title={visual.title} message={t("chat:thisVisualNeedsANewerSynara")} />;
   }
   return (
+    <VisualFigure title={visual.title} style={seriesStyle}>
+      {spec.blocks.some((block) => !UNFRAMED_BLOCK_TYPES.has(block.type)) ? (
+        <PanelledVisual visual={visual} spec={spec} actions={actions} seriesStyle={seriesStyle} />
+      ) : (
+        spec.blocks.map((block, index) => (
+          <Block
+            key={index}
+            block={block}
+            stateKey={`${visual.visualId}:${index}`}
+            actions={actions}
+          />
+        ))
+      )}
+    </VisualFigure>
+  );
+}
+
+const UNFRAMED_BLOCK_TYPES: ReadonlySet<InlineVisualBlock["type"]> = new Set(
+  INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
+);
+
+function VisualFigure({
+  title,
+  style,
+  children,
+}: {
+  readonly title: string;
+  readonly style: CSSProperties;
+  readonly children: ReactNode;
+}) {
+  return (
     <figure
-      className="inline-visual-blocks m-0 flex min-w-0 flex-col gap-4 text-chat"
-      style={seriesStyle}
-      aria-label={visual.title}
+      className="inline-visual-blocks @container/visual m-0 flex min-w-0 flex-col gap-4 text-chat"
+      style={style}
+      aria-label={title}
       data-inline-visual-blocks=""
     >
       {/* A visual never embeds another one; a fence in its prose stays code. */}
-      <InlineVisualEmbedContext.Provider value={null}>
-        {spec.blocks.map((block, index) => (
+      <InlineVisualEmbedContext.Provider value={null}>{children}</InlineVisualEmbedContext.Provider>
+    </figure>
+  );
+}
+
+/**
+ * Data blocks in one framed panel under the visual's title, split by hairlines, with
+ * the data source and actions at its foot. Follow-up choices are the reader's next
+ * step rather than part of the figure, so they follow the panel.
+ */
+function PanelledVisual({
+  visual,
+  spec,
+  actions,
+  seriesStyle,
+}: {
+  readonly visual: InlineVisualActivityPayload;
+  readonly spec: InlineVisualSpec;
+  readonly actions: InlineVisualBlocksActions;
+  readonly seriesStyle: CSSProperties;
+}) {
+  const { t } = useTranslation();
+
+  const [expanded, setExpanded] = useState(false);
+  const indexed = spec.blocks.map((block, index) => ({ block, index }));
+  const sections = indexed.filter((entry) => entry.block.type !== "choices");
+  const panel = (inDialog: boolean) => (
+    <VisualPanel
+      title={visual.title}
+      spec={spec}
+      inDialog={inDialog}
+      onExpand={inDialog ? undefined : () => setExpanded(true)}
+    >
+      {sections.map(({ block, index }) => (
+        <PanelSection
+          key={index}
+          block={block}
+          stateKey={`${visual.visualId}:${index}`}
+          actions={actions}
+        />
+      ))}
+    </VisualPanel>
+  );
+  return (
+    <>
+      {panel(false)}
+      {indexed
+        .filter((entry) => entry.block.type === "choices")
+        .map(({ block, index }) => (
           <Block
             key={index}
             block={block}
@@ -117,8 +204,100 @@ export function InlineVisualBlocks({
             actions={actions}
           />
         ))}
-      </InlineVisualEmbedContext.Provider>
-    </figure>
+      <Dialog open={expanded} onOpenChange={setExpanded}>
+        <DialogPopup
+          className="max-w-[min(64rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+          bottomStickOnMobile={false}
+          aria-label={t("chat:expandVisual")}
+        >
+          <DialogPanel className="p-0" scrollFade={false}>
+            <VisualFigure title={visual.title} style={seriesStyle}>
+              {panel(true)}
+            </VisualFigure>
+          </DialogPanel>
+        </DialogPopup>
+      </Dialog>
+    </>
+  );
+}
+
+function VisualPanel({
+  title,
+  spec,
+  inDialog,
+  onExpand,
+  children,
+}: {
+  readonly title: string;
+  readonly spec: InlineVisualSpec;
+  readonly inDialog: boolean;
+  readonly onExpand: (() => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const { t } = useTranslation();
+
+  const before = t("chat:toolCallDetails_before");
+  const after = t("chat:toolCallDetails_after");
+  const value = t("chat:visualValue");
+  const change = t("chat:visualChange");
+  const data = useMemo(
+    () => inlineVisualToMarkdown(spec, title, { before, after, value, change }),
+    [spec, title, before, after, value, change],
+  );
+  const heading = "m-0 min-w-0 text-chat font-semibold text-pretty";
+  return (
+    <section
+      className={cn(
+        "inline-visual-panel min-w-0 overflow-hidden",
+        !inDialog && "rounded-xl border border-border",
+      )}
+    >
+      <header className={cn("px-(--visual-inset) pt-3 pb-2.5", inDialog && "pe-12")}>
+        {inDialog ? (
+          <DialogTitle className={heading}>{title}</DialogTitle>
+        ) : (
+          <h3 className={heading}>{title}</h3>
+        )}
+        {spec.subtitle ? (
+          <p className="m-0 mt-0.5 text-chat-sm text-pretty text-muted-foreground">
+            {spec.subtitle}
+          </p>
+        ) : null}
+      </header>
+      <div className="flex flex-col divide-y divide-border border-t border-border">{children}</div>
+      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border py-1 ps-(--visual-inset) pe-1.5">
+        <span className="min-w-0 flex-1 basis-48 text-chat-sm text-pretty text-muted-foreground">
+          {spec.footnote}
+        </span>
+        <span className="ms-auto flex shrink-0 items-center gap-0.5 text-muted-foreground">
+          <CopyTextButton text={data} label={t("chat:visualData")} />
+          {onExpand ? (
+            <Button size="xs" variant="ghost" onClick={onExpand}>
+              <Maximize2 className="size-3" />
+              {t("chat:expandVisual")}
+            </Button>
+          ) : null}
+        </span>
+      </footer>
+    </section>
+  );
+}
+
+/** A top-level block as a band of the panel: stats run edge to edge, the rest are inset. */
+function PanelSection({
+  block,
+  stateKey,
+  actions,
+}: {
+  readonly block: InlineVisualBlock;
+  readonly stateKey: string;
+  readonly actions: InlineVisualBlocksActions;
+}) {
+  if (block.type === "stats") return <StatsBlock block={block} edgeToEdge />;
+  return (
+    <div className="min-w-0 px-(--visual-inset) py-3.5">
+      <Block block={block} stateKey={stateKey} actions={actions} />
+    </div>
   );
 }
 
@@ -131,7 +310,7 @@ function BlocksNotice(props: {
 
   return (
     <div
-      className="flex items-center gap-2 rounded-xl border border-border/60 px-3 py-2 text-muted-foreground text-ui-sm"
+      className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-muted-foreground text-ui-sm"
       role="status"
     >
       <span className="max-w-[40%] truncate text-foreground">{props.title}</span>
@@ -198,53 +377,96 @@ function LeafBlock({
 
 type BlockOf<T extends InlineVisualBlock["type"]> = Extract<InlineVisualBlock, { type: T }>;
 
-function StatsBlock({ block }: { readonly block: BlockOf<"stats"> }) {
+type StatItem = BlockOf<"stats">["items"][number];
+
+function StatsBlock({
+  block,
+  edgeToEdge = false,
+}: {
+  readonly block: BlockOf<"stats">;
+  readonly edgeToEdge?: boolean;
+}) {
+  const lead = block.items.find((item) => item.lead);
+  const rest = block.items.filter((item) => item !== lead);
+  // Every cell spans the same rows of the grid, so labels, figures, and details
+  // line up across a row even when one of them wraps.
+  const rows = rest.some((item) => item.detail || item.trend) ? 3 : 2;
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 flex-col divide-y divide-border",
+        !edgeToEdge && "overflow-hidden rounded-xl border border-border",
+      )}
+    >
+      {lead ? <LeadStat item={lead} /> : null}
+      {rest.length > 0 ? (
+        <div className="inline-visual-stats" data-count={rest.length}>
+          {rest.map((item, index) => (
+            <div
+              key={`${item.label}:${index}`}
+              className="grid min-w-0 grid-rows-subgrid gap-y-0.5 px-(--visual-inset) pt-2.5 pb-3"
+              style={{ gridRow: `span ${rows}` }}
+            >
+              <span className="text-chat-sm text-pretty text-muted-foreground">{item.label}</span>
+              <span
+                className={cn(
+                  "inline-visual-stat-value self-start font-semibold tracking-tight text-balance tabular-nums [overflow-wrap:anywhere]",
+                  item.tone === "accent" && toneTextClassName("accent"),
+                )}
+              >
+                {item.value}
+              </span>
+              {item.detail || item.trend ? <StatDetail item={item} /> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The headline number, set large with its context beside it. */
+function LeadStat({ item }: { readonly item: StatItem }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 px-(--visual-inset) pt-3 pb-3.5">
+      <span className="text-chat-sm text-pretty text-muted-foreground">{item.label}</span>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span
+          className={cn(
+            "inline-visual-lead-value font-semibold text-balance tabular-nums [overflow-wrap:anywhere]",
+            item.tone === "accent" && toneTextClassName("accent"),
+          )}
+        >
+          {item.value}
+        </span>
+        {item.detail || item.trend ? (
+          <StatDetail item={item} className="max-w-[42ch] flex-1 basis-48" />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function StatDetail({ item, className }: { readonly item: StatItem; readonly className?: string }) {
   const { t } = useTranslation();
 
   return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2.5">
-      {block.items.map((item, index) => (
-        <div
-          key={`${item.label}:${index}`}
-          className={cn(
-            "flex min-w-0 flex-col gap-0.5 rounded-2xl bg-[var(--surface)] px-4 py-3",
-            item.tone === "accent" &&
-              "bg-[color:color-mix(in_srgb,var(--chart-accent)_9%,var(--background))]",
-          )}
-        >
-          <span className="line-clamp-2 text-chat-sm text-muted-foreground">{item.label}</span>
-          <span
-            className="truncate text-chat-display font-semibold tracking-tight tabular-nums"
-            title={item.value}
-          >
-            {item.value}
-          </span>
-          {item.detail || item.trend ? (
-            <span
-              className={cn(
-                "flex min-w-0 items-start gap-1 text-chat-sm",
-                toneTextClassName(item.tone === "accent" ? undefined : item.tone),
-              )}
-            >
-              {item.trend === "up" ? (
-                <ArrowUpIcon
-                  className="mt-[0.15em] size-3.5 shrink-0"
-                  aria-label={t("computer:up")}
-                />
-              ) : item.trend === "down" ? (
-                <ArrowDownIcon
-                  className="mt-[0.15em] size-3.5 shrink-0"
-                  aria-label={t("computer:down")}
-                />
-              ) : item.trend === "flat" ? (
-                <MinusIcon className="mt-[0.15em] size-3.5 shrink-0" aria-label={t("chat:flat")} />
-              ) : null}
-              {item.detail ? <span className="line-clamp-2">{item.detail}</span> : null}
-            </span>
-          ) : null}
-        </div>
-      ))}
-    </div>
+    <span
+      className={cn(
+        "flex min-w-0 items-start gap-1 text-chat-sm text-pretty",
+        toneTextClassName(item.tone === "accent" ? undefined : item.tone),
+        className,
+      )}
+    >
+      {item.trend === "up" ? (
+        <ArrowUpIcon className="mt-[0.2em] size-3.5 shrink-0" aria-label={t("computer:up")} />
+      ) : item.trend === "down" ? (
+        <ArrowDownIcon className="mt-[0.2em] size-3.5 shrink-0" aria-label={t("computer:down")} />
+      ) : item.trend === "flat" ? (
+        <MinusIcon className="mt-[0.2em] size-3.5 shrink-0" aria-label={t("chat:flat")} />
+      ) : null}
+      {item.detail ? <span className="min-w-0">{item.detail}</span> : null}
+    </span>
   );
 }
 
@@ -446,20 +668,26 @@ function CalloutBlock({ block }: { readonly block: BlockOf<"callout"> }) {
 function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
   const { t } = useTranslation();
 
+  // Each card spans a row per point (plus its heading), so the same point lines
+  // up across cards placed side by side.
+  const rows = 1 + Math.max(...block.options.map((option) => option.points.length));
   return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-2.5">
+    <div className="inline-visual-compare" data-count={block.options.length}>
       {block.options.map((option, index) => (
         <InlineVisualSurface
           key={`${option.title}:${index}`}
+          card
           highlighted={option.highlight ?? false}
           className={cn(
+            "grid grid-rows-subgrid gap-y-2.5",
             option.highlight &&
               "bg-[color:color-mix(in_srgb,var(--chart-accent)_5%,var(--background))]",
           )}
+          style={{ gridRow: `span ${rows}` }}
         >
-          <div className="mb-3">
-            <div className="flex items-center gap-2">
-              <span className="truncate font-medium">{option.title}</span>
+          <div className="min-w-0 pb-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="min-w-0 font-medium text-pretty">{option.title}</span>
               {option.highlight ? (
                 <span className="shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--chart-accent)_14%,transparent)] px-2 py-px text-chat-sm font-medium text-[color:color-mix(in_srgb,var(--chart-accent)_80%,var(--foreground))]">
                   {t("chat:recommended")}
@@ -467,14 +695,20 @@ function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
               ) : null}
             </div>
             {option.subtitle ? (
-              <div className="text-chat-sm text-muted-foreground">{option.subtitle}</div>
+              <div className="text-chat-sm text-pretty text-muted-foreground">
+                {option.subtitle}
+              </div>
             ) : null}
           </div>
-          <dl className="m-0 flex flex-col gap-2">
+          {/* The list's own box steps aside so each point is a row of the card's grid. */}
+          <dl className="m-0 contents">
             {option.points.map((point, pointIndex) => (
-              <div key={`${point.label}:${pointIndex}`} className="min-w-0">
+              <div
+                key={`${point.label}:${pointIndex}`}
+                className="min-w-0 border-t border-[var(--rule)] pt-2.5"
+              >
                 <dt className="text-chat-sm text-muted-foreground">{point.label}</dt>
-                <dd className="m-0">{point.value}</dd>
+                <dd className="m-0 text-pretty">{point.value}</dd>
               </div>
             ))}
           </dl>
@@ -523,6 +757,11 @@ function ChoicesBlock({
   );
 }
 
+/** Labels short and few enough to share a capsule without truncating. */
+function compactTabs(tabs: BlockOf<"tabs">["tabs"]): boolean {
+  return tabs.length <= 3 && tabs.every((tab) => tab.label.length <= 12);
+}
+
 function TabsBlock({
   block,
   stateKey,
@@ -543,7 +782,8 @@ function TabsBlock({
         options={block.tabs.map((entry, index) => ({ value: String(index), label: entry.label }))}
         onValueChange={setActive}
         ariaLabel={t("chat:views")}
-        className="max-w-md"
+        // The capsule splits its width evenly; more or longer labels wrap as a tab row instead.
+        {...(compactTabs(block.tabs) ? { className: "max-w-md" } : { variant: "buttons" as const })}
       />
       <div className="flex min-w-0 flex-col gap-4">
         {tab.blocks.map((child, index) => (

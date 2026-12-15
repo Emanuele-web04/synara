@@ -75,6 +75,28 @@ export function applyGroupWorkerRoutingDefaults(input: {
   }
 }
 
+export function isGroupContainerThreadCandidate(input: {
+  readonly projectId: ProjectId;
+  readonly entryPoint: ThreadPrimarySurface;
+}): boolean {
+  if (input.entryPoint !== "chat") {
+    return false;
+  }
+  const project = useStore
+    .getState()
+    .projects.find((candidate) => candidate.id === input.projectId);
+  if (!project) {
+    return false;
+  }
+  const paths = useWorkspacePathsStore.getState();
+  return isGroupContainerProject(project, {
+    homeDir: paths.homeDir,
+    chatWorkspaceRoot: paths.chatWorkspaceRoot,
+    studioWorkspaceRoot: paths.studioWorkspaceRoot,
+    groupsWorkspaceRoot: paths.groupsWorkspaceRoot,
+  });
+}
+
 // A fresh chat draft minted inside a group container inherits the group's
 // coordinator worker-routing defaults (model selection / provider options) as
 // its seed — the app-level sticky/default selection would otherwise win and
@@ -86,24 +108,7 @@ export async function resolveGroupContainerThreadDefaults(input: {
   readonly projectId: ProjectId;
   readonly entryPoint: ThreadPrimarySurface;
 }): Promise<ContainerThreadDefaults | null> {
-  if (input.entryPoint !== "chat") {
-    return null;
-  }
-  const project = useStore
-    .getState()
-    .projects.find((candidate) => candidate.id === input.projectId);
-  if (!project) {
-    return null;
-  }
-  const paths = useWorkspacePathsStore.getState();
-  if (
-    !isGroupContainerProject(project, {
-      homeDir: paths.homeDir,
-      chatWorkspaceRoot: paths.chatWorkspaceRoot,
-      studioWorkspaceRoot: paths.studioWorkspaceRoot,
-      groupsWorkspaceRoot: paths.groupsWorkspaceRoot,
-    })
-  ) {
+  if (!isGroupContainerThreadCandidate(input)) {
     return null;
   }
   return resolveGroupWorkerRoutingDefaults({ groupProjectId: input.projectId });

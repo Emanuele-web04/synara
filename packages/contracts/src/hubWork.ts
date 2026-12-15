@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { SynaraCreateThreadSpec } from "./agentGateway";
 import {
   IsoDateTime,
+  CommandId,
   MessageId,
   NonNegativeInt,
   ProjectId,
@@ -63,6 +64,9 @@ export const HubWorkItem = Schema.Struct({
   taskKey: Schema.optional(HubWorkTaskKey),
   /** Short routing reason recorded when the task was decided. */
   routingReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  /** The coordinator turn that started this task. Absent when that turn is unknown and from
+   * hosts that predate it. */
+  delegationTurnId: Schema.optional(TurnId),
 });
 export type HubWorkItem = typeof HubWorkItem.Type;
 
@@ -80,7 +84,6 @@ export type HubWorkSourceMessage = typeof HubWorkSourceMessage.Type;
 export const HubWorkRecord = Schema.Struct({
   ...HubWorkItem.fields,
   projectId: ProjectId,
-  delegationTurnId: Schema.optional(TurnId),
   targetProjectId: ProjectId,
   requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   scopeKey: TrimmedNonEmptyString,
@@ -108,6 +111,16 @@ export const HubWorkRecord = Schema.Struct({
   admissionMessageId: Schema.NullOr(MessageId),
   admissionPreviousState: Schema.NullOr(HubWorkState),
   admissionPreviousSlotHeld: Schema.Boolean,
+  /** Follow-ups admitted against the same already-held worker slot. */
+  overlappingFollowups: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ commandId: CommandId, messageId: MessageId, admittedAt: IsoDateTime }),
+    ),
+  ),
+  /** SynMate: when the user stopped this task (Stop, or Stop all, which also settles a task that
+   * had already ended but was not recapped yet). Its mate never recaps the run that was going
+   * then; a run its worker starts afterwards is reported as usual. Absent when never stopped. */
+  recapSettledAt: Schema.optional(IsoDateTime),
   revision: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -130,6 +143,7 @@ export function hubWorkItem(record: HubWorkRecord): HubWorkItem {
     updatedAt: record.updatedAt,
     ...(record.taskKey !== undefined ? { taskKey: record.taskKey } : {}),
     ...(record.routingReason !== undefined ? { routingReason: record.routingReason } : {}),
+    ...(record.delegationTurnId !== undefined ? { delegationTurnId: record.delegationTurnId } : {}),
   };
 }
 

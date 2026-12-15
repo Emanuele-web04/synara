@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { discoverClaudeProjects, readClaudeImportMessageDates } from "./claudeProjectImport.ts";
+import {
+  discoverClaudeProjects,
+  lookupClaudeSession,
+  readClaudeImportMessageDates,
+} from "./claudeProjectImport.ts";
 
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
@@ -236,5 +240,55 @@ describe("readClaudeImportMessageDates", () => {
   it("returns no dates for a source that no longer exists", async () => {
     const configDir = await fixtureHome();
     expect((await readClaudeImportMessageDates({ configDir, sessionId: SESSION_A })).size).toBe(0);
+  });
+
+  it("asks for one session beyond the budget and marks the catalog truncated", async () => {
+    const configDir = await fixtureHome();
+    const root = path.join(configDir, "workspace");
+    for (const id of [SESSION_A, SESSION_B, SESSION_C]) {
+      await transcript(configDir, "workspace", id, [{ cwd: root, timestamp: CREATED_AT }]);
+    }
+    const listSessions = vi.fn(async (options: { readonly limit?: number }) =>
+      [SESSION_A, SESSION_B, SESSION_C]
+        .map((id) => session(id, { cwd: root }))
+        .slice(0, options.limit),
+    );
+
+    const budgeted = await discoverClaudeProjects({ configDir, listSessions, limit: 2 });
+    const complete = await discoverClaudeProjects({ configDir, listSessions, limit: 3 });
+
+    expect(listSessions.mock.calls).toEqual([[{ limit: 3 }], [{ limit: 4 }]]);
+    expect(budgeted.sessions).toHaveLength(2);
+    expect(budgeted.truncated).toBe(true);
+    expect(complete.sessions).toHaveLength(3);
+    expect(complete.truncated).toBeUndefined();
+  });
+
+  it("looks up one session in its store without listing the others", async () => {
+    const configDir = await fixtureHome();
+    const root = path.join(configDir, "workspace", "packages", "web");
+    await transcript(configDir, "workspace-web", SESSION_A, [{ cwd: root, timestamp: CREATED_AT }]);
+    await transcript(configDir, "workspace-web", SESSION_B, [{ cwd: root, timestamp: CREATED_AT }]);
+    const getSessionInfo = vi.fn(async (id: string) =>
+      session(id, { cwd: root, customTitle: "Found by ID" }),
+    );
+
+    const found = await lookupClaudeSession({ sessionId: SESSION_A, configDir, getSessionInfo });
+    const missing = await lookupClaudeSession({ sessionId: SESSION_C, configDir, getSessionInfo });
+
+    expect(found.sessions).toEqual([
+      {
+        id: SESSION_A,
+        title: "Found by ID",
+        cwd: root,
+        projectId: root,
+        createdAt: CREATED_AT,
+        updatedAt: UPDATED_AT,
+        archived: false,
+      },
+    ]);
+    expect(found.projects).toEqual([{ id: root, title: "web", roots: [root] }]);
+    expect(missing.sessions).toEqual([]);
+    expect(getSessionInfo.mock.calls).toEqual([[SESSION_A]]);
   });
 });

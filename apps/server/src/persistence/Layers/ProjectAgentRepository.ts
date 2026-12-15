@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   AutomationId,
   IsoDateTime,
@@ -35,10 +36,30 @@ import {
 import {
   ProjectAgentReceipt,
   ProjectAgentRepository,
+  WORKER_BATCH_ROLLUP_RETRY_OPERATION,
+  workerBatchRollupRetryPrefix,
   type ProjectAgentConfigSummaryRow,
   type ProjectAgentRepositoryShape,
   normalizeDigestError,
 } from "../Services/ProjectAgentRepository.ts";
+
+// Previous versions stored one outcome per worker in this key. Adapt oversized
+// roll-ups on read so their durable inbox IDs, dedupe keys and cursor order survive.
+function decodeInboxRow(row: Record<string, unknown>) {
+  const source = row.sourceEventId;
+  const legacyRollup =
+    row.eventType === "workers.settled" &&
+    typeof source === "string" &&
+    source.length > 256 &&
+    source.startsWith("worker-batch:");
+  return Schema.decodeUnknownEffect(ProjectInboxEvent)({
+    ...row,
+    sourceEventId: legacyRollup
+      ? `worker-batch:legacy:${createHash("sha256").update(source).digest("hex")}`
+      : source,
+    eligibleWake: row.eligibleWake === 1 || row.eligibleWake === true,
+  });
+}
 
 const ConfigRow = Schema.Struct({
   projectId: ProjectId,
@@ -202,37 +223,47 @@ function toWorkerRow(worker: ProjectManagedWorker): typeof WorkerRow.Type {
 const makeProjectAgentRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
+  const selectConfigs = sql`
+    SELECT
+      project_id AS "projectId",
+      coordinator_thread_id AS "coordinatorThreadId",
+      coordinator_name AS "coordinatorName",
+      coordinator_model_selection_json AS "coordinatorModelSelection",
+      coordinator_provider_options_json AS "coordinatorProviderOptions",
+      worker_routing_json AS "workerRouting",
+      limits_json AS "limits",
+      capture_enabled AS "captureEnabled",
+      enabled,
+      automation_id AS "automationId",
+      revision,
+      created_at AS "createdAt",
+      updated_at AS "updatedAt",
+      disabled_at AS "disabledAt",
+      goal,
+      icon,
+      coordinator_icon AS "coordinatorIcon",
+      coordinator_color AS "coordinatorColor",
+      auto_memory_enabled AS "autoMemoryEnabled",
+      library_path AS "libraryPath",
+      library_remote_url AS "libraryRemoteUrl",
+      library_push_on_change AS "libraryPushOnChange",
+      paused_at AS "pausedAt",
+      archived_at AS "archivedAt",
+      paused_automation_ids AS "pausedAutomationIds"
+    FROM project_agent_configs
+  `;
+
+  const listConfigRows = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ConfigRow,
+    execute: () => selectConfigs,
+  });
+
   const getConfigRow = SqlSchema.findOneOption({
     Request: Schema.Struct({ projectId: ProjectId }),
     Result: ConfigRow,
     execute: ({ projectId }) => sql`
-      SELECT
-        project_id AS "projectId",
-        coordinator_thread_id AS "coordinatorThreadId",
-        coordinator_name AS "coordinatorName",
-        coordinator_model_selection_json AS "coordinatorModelSelection",
-        coordinator_provider_options_json AS "coordinatorProviderOptions",
-        worker_routing_json AS "workerRouting",
-        limits_json AS "limits",
-        capture_enabled AS "captureEnabled",
-        enabled,
-        automation_id AS "automationId",
-        revision,
-        created_at AS "createdAt",
-        updated_at AS "updatedAt",
-        disabled_at AS "disabledAt",
-        goal,
-        icon,
-        coordinator_icon AS "coordinatorIcon",
-        coordinator_color AS "coordinatorColor",
-        auto_memory_enabled AS "autoMemoryEnabled",
-        library_path AS "libraryPath",
-        library_remote_url AS "libraryRemoteUrl",
-        library_push_on_change AS "libraryPushOnChange",
-        paused_at AS "pausedAt",
-        archived_at AS "archivedAt",
-        paused_automation_ids AS "pausedAutomationIds"
-      FROM project_agent_configs
+      ${selectConfigs}
       WHERE project_id = ${projectId}
     `,
   });
@@ -241,33 +272,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
     Request: Schema.Struct({ threadId: ThreadId }),
     Result: ConfigRow,
     execute: ({ threadId }) => sql`
-      SELECT
-        project_id AS "projectId",
-        coordinator_thread_id AS "coordinatorThreadId",
-        coordinator_name AS "coordinatorName",
-        coordinator_model_selection_json AS "coordinatorModelSelection",
-        coordinator_provider_options_json AS "coordinatorProviderOptions",
-        worker_routing_json AS "workerRouting",
-        limits_json AS "limits",
-        capture_enabled AS "captureEnabled",
-        enabled,
-        automation_id AS "automationId",
-        revision,
-        created_at AS "createdAt",
-        updated_at AS "updatedAt",
-        disabled_at AS "disabledAt",
-        goal,
-        icon,
-        coordinator_icon AS "coordinatorIcon",
-        coordinator_color AS "coordinatorColor",
-        auto_memory_enabled AS "autoMemoryEnabled",
-        library_path AS "libraryPath",
-        library_remote_url AS "libraryRemoteUrl",
-        library_push_on_change AS "libraryPushOnChange",
-        paused_at AS "pausedAt",
-        archived_at AS "archivedAt",
-        paused_automation_ids AS "pausedAutomationIds"
-      FROM project_agent_configs
+      ${selectConfigs}
       WHERE coordinator_thread_id = ${threadId}
     `,
   });
@@ -329,17 +334,21 @@ const makeProjectAgentRepository = Effect.gen(function* () {
     `,
   });
 
+  const selectGoals = sql`
+    SELECT
+      goal_id AS "id", project_id AS "projectId", objective,
+      authorization_source AS "authorizationSource", scope_version AS "scopeVersion",
+      acceptance_criteria AS "acceptanceCriteria", limits_json AS "limits", status,
+      continuation_count AS "continuationCount", worker_creation_count AS "workerCreationCount",
+      authorized_at AS "authorizedAt", revision, created_at AS "createdAt", updated_at AS "updatedAt"
+    FROM project_agent_goals
+  `;
+
   const getActiveGoalRow = SqlSchema.findOneOption({
     Request: Schema.Struct({ projectId: ProjectId }),
     Result: GoalRow,
     execute: ({ projectId }) => sql`
-      SELECT
-        goal_id AS "id", project_id AS "projectId", objective,
-        authorization_source AS "authorizationSource", scope_version AS "scopeVersion",
-        acceptance_criteria AS "acceptanceCriteria", limits_json AS "limits", status,
-        continuation_count AS "continuationCount", worker_creation_count AS "workerCreationCount",
-        authorized_at AS "authorizedAt", revision, created_at AS "createdAt", updated_at AS "updatedAt"
-      FROM project_agent_goals
+      ${selectGoals}
       WHERE project_id = ${projectId} AND status IN ('active', 'paused')
       ORDER BY updated_at DESC, goal_id DESC
       LIMIT 1
@@ -350,13 +359,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
     Request: Schema.Struct({ goalId: ProjectGoalId }),
     Result: GoalRow,
     execute: ({ goalId }) => sql`
-      SELECT
-        goal_id AS "id", project_id AS "projectId", objective,
-        authorization_source AS "authorizationSource", scope_version AS "scopeVersion",
-        acceptance_criteria AS "acceptanceCriteria", limits_json AS "limits", status,
-        continuation_count AS "continuationCount", worker_creation_count AS "workerCreationCount",
-        authorized_at AS "authorizedAt", revision, created_at AS "createdAt", updated_at AS "updatedAt"
-      FROM project_agent_goals
+      ${selectGoals}
       WHERE goal_id = ${goalId}
     `,
   });
@@ -395,16 +398,20 @@ const makeProjectAgentRepository = Effect.gen(function* () {
     `,
   });
 
+  const selectTasks = sql`
+    SELECT
+      task_id AS "id", project_id AS "projectId", goal_id AS "goalId", title, description,
+      acceptance_criteria AS "acceptanceCriteria", status,
+      assigned_thread_id AS "assignedThreadId", repair_count AS "repairCount",
+      archived_at AS "archivedAt", revision, created_at AS "createdAt", updated_at AS "updatedAt"
+    FROM project_agent_tasks
+  `;
+
   const getTaskRow = SqlSchema.findOneOption({
     Request: Schema.Struct({ taskId: ProjectTaskId }),
     Result: TaskRow,
     execute: ({ taskId }) => sql`
-      SELECT
-        task_id AS "id", project_id AS "projectId", goal_id AS "goalId", title, description,
-        acceptance_criteria AS "acceptanceCriteria", status,
-        assigned_thread_id AS "assignedThreadId", repair_count AS "repairCount",
-        archived_at AS "archivedAt", revision, created_at AS "createdAt", updated_at AS "updatedAt"
-      FROM project_agent_tasks
+      ${selectTasks}
       WHERE task_id = ${taskId}
     `,
   });
@@ -413,12 +420,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
     Request: Schema.Struct({ threadId: ThreadId }),
     Result: TaskRow,
     execute: ({ threadId }) => sql`
-      SELECT
-        task_id AS "id", project_id AS "projectId", goal_id AS "goalId", title, description,
-        acceptance_criteria AS "acceptanceCriteria", status,
-        assigned_thread_id AS "assignedThreadId", repair_count AS "repairCount",
-        archived_at AS "archivedAt", revision, created_at AS "createdAt", updated_at AS "updatedAt"
-      FROM project_agent_tasks
+      ${selectTasks}
       WHERE assigned_thread_id = ${threadId}
       ORDER BY updated_at DESC
       LIMIT 1
@@ -520,6 +522,15 @@ const makeProjectAgentRepository = Effect.gen(function* () {
     `,
   });
 
+  const listAllLinkedIds = SqlSchema.findAll({
+    Request: Schema.Struct({}),
+    Result: Schema.Struct({ projectId: ProjectId, linkedProjectId: ProjectId }),
+    execute: () => sql`
+      SELECT project_id AS "projectId", linked_project_id AS "linkedProjectId"
+      FROM project_agent_linked_projects
+    `,
+  });
+
   const withLinkedIds = (config: ProjectAgentConfig) =>
     listLinkedIds({ projectId: config.projectId }).pipe(
       Effect.map((rows) => ({
@@ -564,6 +575,44 @@ const makeProjectAgentRepository = Effect.gen(function* () {
       override readonly message = `${operation}: revision mismatch`;
     })();
 
+  const selectAttempts = sql`
+    SELECT
+      attempt_id AS "id", project_id AS "projectId", task_id AS "taskId",
+      worker_thread_id AS "workerThreadId", gateway_operation_id AS "gatewayOperationId",
+      request_id AS "requestId", attempt_number AS "attemptNumber", outcome, error,
+      created_at AS "createdAt", finished_at AS "finishedAt"
+    FROM project_agent_task_attempts
+  `;
+
+  const getAttemptRow = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: ProjectTaskAttempt,
+    execute: (requestId) => sql`${selectAttempts} WHERE request_id = ${requestId}`,
+  });
+  const listAttemptRows = SqlSchema.findAll({
+    Request: ProjectTaskId,
+    Result: ProjectTaskAttempt,
+    execute: (taskId) =>
+      sql`${selectAttempts} WHERE task_id = ${taskId} ORDER BY attempt_number DESC`,
+  });
+
+  const selectWorkers = sql`
+    SELECT
+      project_id AS "projectId", thread_id AS "threadId", batch_id AS "batchId",
+      request_id AS "requestId", title, task_id AS "taskId",
+      settled_at AS "settledAt", settle_outcome AS "settleOutcome",
+      waiting_since AS "waitingSince", stuck_kind AS "stuckKind",
+      stuck_since AS "stuckSince", task_prompt AS "taskPrompt",
+      recovery_episode AS "recoveryEpisode", recovery_step AS "recoveryStep",
+      nudge_at AS "nudgeAt", recoveries_used AS "recoveriesUsed",
+      needs_you AS "needsYou", needs_you_at AS "needsYouAt",
+      active_turn_origin AS "activeTurnOrigin",
+      active_turn_command_id AS "activeTurnCommandId",
+      result_summary AS "resultSummary", result_at AS "resultAt",
+      created_at AS "createdAt", updated_at AS "updatedAt"
+    FROM project_agent_managed_workers
+  `;
+
   const impl: ProjectAgentRepositoryShape = {
     getConfig: (projectId) =>
       getConfigRow({ projectId }).pipe(
@@ -578,43 +627,35 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         ),
       ),
     listConfigs: () =>
-      SqlSchema.findAll({
-        Request: Schema.Struct({}),
-        Result: ConfigRow,
-        execute: () => sql`
-          SELECT
-            project_id AS "projectId",
-            coordinator_thread_id AS "coordinatorThreadId",
-            coordinator_name AS "coordinatorName",
-            coordinator_model_selection_json AS "coordinatorModelSelection",
-            coordinator_provider_options_json AS "coordinatorProviderOptions",
-            worker_routing_json AS "workerRouting",
-            limits_json AS "limits",
-            capture_enabled AS "captureEnabled",
-            enabled,
-            automation_id AS "automationId",
-            revision,
-            created_at AS "createdAt",
-            updated_at AS "updatedAt",
-            disabled_at AS "disabledAt",
-            goal,
-            icon,
-            coordinator_icon AS "coordinatorIcon",
-            coordinator_color AS "coordinatorColor",
-            auto_memory_enabled AS "autoMemoryEnabled",
-            library_path AS "libraryPath",
-            library_remote_url AS "libraryRemoteUrl",
-            library_push_on_change AS "libraryPushOnChange",
-            paused_at AS "pausedAt",
-            archived_at AS "archivedAt",
-            paused_automation_ids AS "pausedAutomationIds"
-          FROM project_agent_configs
-        `,
-      })({}).pipe(
+      listConfigRows(undefined).pipe(
         Effect.mapError(
           toPersistenceSqlOrDecodeError("ProjectAgentRepository.listConfigs", "config"),
         ),
-        Effect.flatMap((rows) => Effect.forEach(rows, (row) => withLinkedIds(toConfig(row)))),
+        Effect.flatMap((rows) => {
+          if (rows.length === 0) {
+            return Effect.succeed<ReadonlyArray<ProjectAgentConfig>>([]);
+          }
+          return listAllLinkedIds({}).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError("ProjectAgentRepository.linkedProjects", "linked"),
+            ),
+            Effect.map((links) => {
+              const linkedByProject = new Map<ProjectId, Array<ProjectId>>();
+              for (const link of links) {
+                const existing = linkedByProject.get(link.projectId);
+                if (existing) {
+                  existing.push(link.linkedProjectId);
+                } else {
+                  linkedByProject.set(link.projectId, [link.linkedProjectId]);
+                }
+              }
+              return rows.map((row) => ({
+                ...toConfig(row),
+                linkedProjectIds: linkedByProject.get(row.projectId) ?? [],
+              }));
+            }),
+          );
+        }),
       ),
     listSummaries: () =>
       Effect.gen(function* () {
@@ -808,12 +849,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
     listTasks: (input) =>
       Effect.gen(function* () {
         const rows = yield* sql<typeof TaskRow.Type>`
-          SELECT
-            task_id AS "id", project_id AS "projectId", goal_id AS "goalId", title, description,
-            acceptance_criteria AS "acceptanceCriteria", status,
-            assigned_thread_id AS "assignedThreadId", repair_count AS "repairCount",
-            archived_at AS "archivedAt", revision, created_at AS "createdAt", updated_at AS "updatedAt"
-          FROM project_agent_tasks
+          ${selectTasks}
           WHERE project_id = ${input.projectId}
             AND (${input.goalId ?? null} IS NULL OR goal_id = ${input.goalId ?? null})
             AND (${input.includeArchived ? 1 : 0} = 1 OR archived_at IS NULL)
@@ -825,13 +861,12 @@ const makeProjectAgentRepository = Effect.gen(function* () {
           ORDER BY created_at DESC, task_id DESC
           LIMIT ${input.limit}
         `.pipe(Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.listTasks")));
-        const decoded = yield* Effect.forEach(rows, (row) =>
+        return yield* Effect.forEach(rows, (row) =>
           Schema.decodeUnknownEffect(TaskRow)(row).pipe(
             Effect.mapError(toPersistenceDecodeError("ProjectAgentRepository.listTasks")),
             Effect.flatMap(withTaskDeps),
           ),
         );
-        return decoded;
       }),
     getTask: (taskId) =>
       getTaskRow({ taskId }).pipe(
@@ -914,47 +949,15 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.as(attempt),
       ),
     getAttemptByRequestId: (requestId) =>
-      sql<ProjectTaskAttempt>`
-        SELECT
-          attempt_id AS "id", project_id AS "projectId", task_id AS "taskId",
-          worker_thread_id AS "workerThreadId", gateway_operation_id AS "gatewayOperationId",
-          request_id AS "requestId", attempt_number AS "attemptNumber", outcome, error,
-          created_at AS "createdAt", finished_at AS "finishedAt"
-        FROM project_agent_task_attempts
-        WHERE request_id = ${requestId}
-      `.pipe(
-        Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.getAttemptByRequestId")),
-        Effect.flatMap((rows) =>
-          rows[0]
-            ? Schema.decodeUnknownEffect(ProjectTaskAttempt)(rows[0]).pipe(
-                Effect.map(Option.some),
-                Effect.mapError(
-                  toPersistenceDecodeError("ProjectAgentRepository.getAttemptByRequestId"),
-                ),
-              )
-            : Effect.succeed(Option.none()),
+      getAttemptRow(requestId).pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError("ProjectAgentRepository.getAttemptByRequestId"),
         ),
       ),
     listAttemptsForTask: (taskId) =>
-      sql<ProjectTaskAttempt>`
-        SELECT
-          attempt_id AS "id", project_id AS "projectId", task_id AS "taskId",
-          worker_thread_id AS "workerThreadId", gateway_operation_id AS "gatewayOperationId",
-          request_id AS "requestId", attempt_number AS "attemptNumber", outcome, error,
-          created_at AS "createdAt", finished_at AS "finishedAt"
-        FROM project_agent_task_attempts
-        WHERE task_id = ${taskId}
-        ORDER BY attempt_number DESC
-      `.pipe(
-        Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.listAttemptsForTask")),
-        Effect.flatMap((rows) =>
-          Effect.forEach(rows, (row) =>
-            Schema.decodeUnknownEffect(ProjectTaskAttempt)(row).pipe(
-              Effect.mapError(
-                toPersistenceDecodeError("ProjectAgentRepository.listAttemptsForTask"),
-              ),
-            ),
-          ),
+      listAttemptRows(taskId).pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError("ProjectAgentRepository.listAttemptsForTask"),
         ),
       ),
     saveEvidence: (evidence) =>
@@ -1386,19 +1389,87 @@ const makeProjectAgentRepository = Effect.gen(function* () {
           ),
         ),
       ),
-    insertInboxEvent: (event) =>
-      sql<{ readonly inbox_id: string }>`
+    // Some providers continue in a fresh native turn after the initial Hub
+    // settlement. Match a publication to the completed turn that produced it,
+    // since a follow-up may finish before the health scan gets to the report.
+    enqueueLateLibraryHandbacks: (projectId, now) =>
+      sql`
+        WITH deliveries AS (
+          SELECT w.project_id, w.thread_id, w.task_id, MIN(a.sequence) AS first_publication,
+                 MAX(a.created_at) AS last_publication
+          FROM project_agent_activity a
+          JOIN project_agent_managed_workers w
+            ON w.project_id = a.project_id AND w.thread_id = a.actor_thread_id
+          JOIN projection_threads th ON th.thread_id = w.thread_id
+          JOIN projection_turns t ON t.thread_id = th.thread_id
+            AND a.created_at BETWEEN t.started_at AND t.completed_at
+          JOIN projection_thread_sessions s ON s.thread_id = w.thread_id
+          WHERE a.project_id = ${projectId} AND a.actor_kind = 'worker' AND a.kind = 'document-written'
+            AND (json_extract(a.source_json, '$.path') GLOB 'library/*'
+              OR (json_extract(a.source_json, '$') IS NULL AND a.summary GLOB 'Added * to the library from *'))
+            AND th.deleted_at IS NULL AND th.archived_at IS NULL
+            AND t.state = 'completed' AND t.started_without_git_workspace = 0
+            AND (t.checkpoint_status IS NULL OR t.checkpoint_status IN ('missing', 'error'))
+            AND s.active_turn_id IS NULL AND s.status IN ('ready','stopped')
+            AND NOT EXISTS (
+              SELECT 1 FROM projection_turns pending WHERE pending.thread_id = w.thread_id
+                AND pending.turn_id IS NULL AND pending.state = 'pending' AND pending.pending_message_id IS NOT NULL
+            )
+            AND EXISTS (
+              SELECT 1 FROM projection_thread_activities terminal WHERE terminal.thread_id = w.thread_id
+                AND terminal.turn_id = t.turn_id AND terminal.kind = 'turn.completed'
+                AND json_extract(terminal.payload_json, '$.state') = 'completed'
+            )
+          GROUP BY w.project_id, w.thread_id, t.turn_id
+          HAVING w.settled_at IS NULL OR w.settled_at < MAX(a.created_at)
+        )
+        INSERT INTO project_agent_event_inbox
+          (inbox_id, project_id, source_thread_id, source_event_id, event_type, task_id, eligible_wake, created_at)
+        SELECT lower(hex(randomblob(16))), d.project_id, d.thread_id, 'worker-library-handback:' || first.activity_id,
+               'worker.library-handback', d.task_id, 1,
+               CASE WHEN cursor.processed_through_created_at >= ${now}
+                    THEN strftime('%Y-%m-%dT%H:%M:%fZ', cursor.processed_through_created_at, '+0.001 seconds')
+                    ELSE ${now} END
+        FROM deliveries d
+        LEFT JOIN project_agent_cursors cursor ON cursor.project_id = d.project_id
+        JOIN project_agent_activity first ON first.project_id = d.project_id AND first.sequence = d.first_publication
+        WHERE NOT EXISTS (
+          SELECT 1 FROM project_agent_event_inbox notified WHERE notified.project_id = d.project_id
+            AND notified.source_thread_id = d.thread_id AND notified.eligible_wake = 1
+            AND notified.event_type IN ('thread.turn-diff-completed', 'worker.completed', 'worker.library-handback')
+            AND notified.created_at >= d.last_publication
+        )
+        ON CONFLICT (source_event_id) DO NOTHING
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.enqueueLateLibraryHandbacks"),
+        ),
+        Effect.asVoid,
+      ),
+    insertInboxEvent: (event, checkpointTurnId) =>
+      sql<{ readonly inbox_id: string; readonly eligible_wake: number }>`
         INSERT INTO project_agent_event_inbox (
           inbox_id, project_id, source_thread_id, source_event_id, event_type, task_id, eligible_wake, created_at
         ) VALUES (
           ${event.id}, ${event.projectId}, ${event.sourceThreadId}, ${event.sourceEventId},
-          ${event.eventType}, ${event.taskId}, ${event.eligibleWake ? 1 : 0}, ${event.createdAt}
+          ${event.eventType}, ${event.taskId},
+          CASE WHEN ${event.eligibleWake ? 1 : 0} = 0 THEN 0
+               WHEN ${checkpointTurnId ?? null} IS NOT NULL AND EXISTS (
+                 SELECT 1 FROM projection_turns t
+                 JOIN project_agent_activity a ON a.project_id = ${event.projectId} AND a.actor_thread_id = t.thread_id
+                   AND a.created_at BETWEEN t.started_at AND t.completed_at
+                 JOIN project_agent_event_inbox e ON e.source_event_id = 'worker-library-handback:' || a.activity_id
+                 WHERE t.thread_id = ${event.sourceThreadId} AND t.turn_id = ${checkpointTurnId ?? null}
+               ) THEN 0 ELSE 1 END, ${event.createdAt}
         )
         ON CONFLICT (source_event_id) DO NOTHING
-        RETURNING inbox_id
+        RETURNING inbox_id, eligible_wake
       `.pipe(
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.insertInboxEvent")),
-        Effect.map((rows) => ({ inserted: rows.length > 0, event })),
+        Effect.map((rows) => ({
+          inserted: rows.length > 0,
+          event: rows[0] ? { ...event, eligibleWake: rows[0].eligible_wake === 1 } : event,
+        })),
       ),
     listInboxAfter: (input) =>
       sql<Record<string, unknown>>`
@@ -1422,10 +1493,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.listInboxAfter")),
         Effect.flatMap((rows) =>
           Effect.forEach(rows, (row) =>
-            Schema.decodeUnknownEffect(ProjectInboxEvent)({
-              ...row,
-              eligibleWake: row.eligibleWake === 1 || row.eligibleWake === true,
-            }).pipe(
+            decodeInboxRow(row).pipe(
               Effect.mapError(toPersistenceDecodeError("ProjectAgentRepository.listInboxAfter")),
             ),
           ),
@@ -1444,15 +1512,23 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.getInboxEvent")),
         Effect.flatMap((rows) =>
           rows[0]
-            ? Schema.decodeUnknownEffect(ProjectInboxEvent)({
-                ...rows[0],
-                eligibleWake: rows[0].eligibleWake === 1 || rows[0].eligibleWake === true,
-              }).pipe(
+            ? decodeInboxRow(rows[0]).pipe(
                 Effect.map(Option.some),
                 Effect.mapError(toPersistenceDecodeError("ProjectAgentRepository.getInboxEvent")),
               )
             : Effect.succeed(Option.none()),
         ),
+      ),
+    hasInboxEventAt: (input) =>
+      sql<{ readonly present: number }>`
+        SELECT 1 AS present FROM project_agent_event_inbox
+        WHERE source_event_id = ${input.sourceEventId}
+          AND project_id = ${input.projectId}
+          AND source_thread_id = ${input.sourceThreadId}
+          AND created_at = ${input.createdAt}
+      `.pipe(
+        Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.hasInboxEventAt")),
+        Effect.map((rows) => rows.length > 0),
       ),
     getCursor: (projectId) =>
       sql<{
@@ -1533,6 +1609,45 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         ON CONFLICT (request_id) DO NOTHING
       `.pipe(
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.saveReceipt")),
+        Effect.asVoid,
+      ),
+    listWorkerBatchRollupRetries: (projectId) =>
+      SqlSchema.findAll({
+        Request: ProjectId,
+        Result: Schema.Struct({
+          requestId: Schema.String,
+          threadId: ThreadId,
+          batchId: Schema.String,
+        }),
+        // Use the request ID prefix index. The project index would visit every
+        // past operation for the project on each health tick.
+        execute: (id) => sql`
+          SELECT request_id AS "requestId",
+            json_extract(result_json, '$.threadId') AS "threadId",
+            json_extract(result_json, '$.batchId') AS "batchId"
+          FROM project_agent_receipts
+          WHERE request_id GLOB ${`${workerBatchRollupRetryPrefix(id)}*`}
+            AND operation = ${WORKER_BATCH_ROLLUP_RETRY_OPERATION}
+            AND +project_id = ${id}
+        `,
+      })(projectId).pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            "ProjectAgentRepository.listWorkerBatchRollupRetries",
+            "receipt",
+          ),
+        ),
+      ),
+    deleteWorkerBatchRollupRetry: ({ projectId, requestId }) =>
+      sql`
+        DELETE FROM project_agent_receipts
+        WHERE project_id = ${projectId}
+          AND request_id = ${requestId}
+          AND operation = ${WORKER_BATCH_ROLLUP_RETRY_OPERATION}
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.deleteWorkerBatchRollupRetry"),
+        ),
         Effect.asVoid,
       ),
     countRunningWorkers: (projectId) =>
@@ -1655,20 +1770,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Request: Schema.Struct({ threadId: ThreadId }),
         Result: WorkerRow,
         execute: ({ threadId }) => sql`
-          SELECT
-            project_id AS "projectId", thread_id AS "threadId", batch_id AS "batchId",
-            request_id AS "requestId", title, task_id AS "taskId",
-            settled_at AS "settledAt", settle_outcome AS "settleOutcome",
-            waiting_since AS "waitingSince", stuck_kind AS "stuckKind",
-            stuck_since AS "stuckSince", task_prompt AS "taskPrompt",
-            recovery_episode AS "recoveryEpisode", recovery_step AS "recoveryStep",
-            nudge_at AS "nudgeAt", recoveries_used AS "recoveriesUsed",
-            needs_you AS "needsYou", needs_you_at AS "needsYouAt",
-            active_turn_origin AS "activeTurnOrigin",
-            active_turn_command_id AS "activeTurnCommandId",
-            result_summary AS "resultSummary", result_at AS "resultAt",
-            created_at AS "createdAt", updated_at AS "updatedAt"
-          FROM project_agent_managed_workers
+          ${selectWorkers}
           WHERE thread_id = ${threadId}
         `,
       })({ threadId }).pipe(
@@ -1685,20 +1787,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Request: Schema.Struct({ projectId: ProjectId }),
         Result: WorkerRow,
         execute: ({ projectId }) => sql`
-          SELECT
-            project_id AS "projectId", thread_id AS "threadId", batch_id AS "batchId",
-            request_id AS "requestId", title, task_id AS "taskId",
-            settled_at AS "settledAt", settle_outcome AS "settleOutcome",
-            waiting_since AS "waitingSince", stuck_kind AS "stuckKind",
-            stuck_since AS "stuckSince", task_prompt AS "taskPrompt",
-            recovery_episode AS "recoveryEpisode", recovery_step AS "recoveryStep",
-            nudge_at AS "nudgeAt", recoveries_used AS "recoveriesUsed",
-            needs_you AS "needsYou", needs_you_at AS "needsYouAt",
-            active_turn_origin AS "activeTurnOrigin",
-            active_turn_command_id AS "activeTurnCommandId",
-            result_summary AS "resultSummary", result_at AS "resultAt",
-            created_at AS "createdAt", updated_at AS "updatedAt"
-          FROM project_agent_managed_workers
+          ${selectWorkers}
           WHERE project_id = ${projectId}
           ORDER BY created_at ASC, thread_id ASC
         `,
@@ -1708,25 +1797,25 @@ const makeProjectAgentRepository = Effect.gen(function* () {
           toPersistenceSqlOrDecodeError("ProjectAgentRepository.listManagedWorkers", "worker"),
         ),
       ),
+    hasPublishedWorkerBatchRollup: ({ coordinatorThreadId, batchId }) =>
+      sql<{ found: number }>`
+        SELECT 1 AS found FROM projection_thread_activities
+        WHERE activity_id GLOB 'agent-monitor:rollup:*'
+          AND thread_id = ${coordinatorThreadId} AND kind = 'synara.workers.settled'
+          AND json_extract(payload_json, '$.batchId') = ${batchId}
+        LIMIT 1
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.hasPublishedWorkerBatchRollup"),
+        ),
+        Effect.map((rows) => rows.length > 0),
+      ),
     listManagedWorkersByBatch: (input) =>
       SqlSchema.findAll({
         Request: Schema.Struct({ projectId: ProjectId, batchId: Schema.String }),
         Result: WorkerRow,
         execute: ({ projectId, batchId }) => sql`
-          SELECT
-            project_id AS "projectId", thread_id AS "threadId", batch_id AS "batchId",
-            request_id AS "requestId", title, task_id AS "taskId",
-            settled_at AS "settledAt", settle_outcome AS "settleOutcome",
-            waiting_since AS "waitingSince", stuck_kind AS "stuckKind",
-            stuck_since AS "stuckSince", task_prompt AS "taskPrompt",
-            recovery_episode AS "recoveryEpisode", recovery_step AS "recoveryStep",
-            nudge_at AS "nudgeAt", recoveries_used AS "recoveriesUsed",
-            needs_you AS "needsYou", needs_you_at AS "needsYouAt",
-            active_turn_origin AS "activeTurnOrigin",
-            active_turn_command_id AS "activeTurnCommandId",
-            result_summary AS "resultSummary", result_at AS "resultAt",
-            created_at AS "createdAt", updated_at AS "updatedAt"
-          FROM project_agent_managed_workers
+          ${selectWorkers}
           WHERE project_id = ${projectId} AND batch_id = ${batchId}
           ORDER BY created_at ASC, thread_id ASC
         `,

@@ -566,7 +566,7 @@ identity; code qualification remains the exact-tag CI above.
   across repeated reporter starts with the correctly placed checkpoint. New real
   activity then uploaded without another historical backfill. This operator
   repair does not add per-account local conversation ownership; see [account
-  switching semantics](../../../BETA.md#synara-remote-early-access).
+  switching semantics](../../remote.md).
 - A controlled backend restart in installed version **1.0.6-remote.1** exposed a
   separate recovery defect: the replacement backend chose a new port while the
   renderer retained its pinned endpoint. The desktop now keeps its reserved port

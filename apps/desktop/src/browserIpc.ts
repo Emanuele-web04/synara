@@ -50,20 +50,31 @@ export function sendBrowserAnnotationEvent(
   webContents?.send(BROWSER_IPC_CHANNELS.annotations.event, event);
 }
 
+export interface RegisterBrowserIpcOptions {
+  // Waits for the browser-partition network guard and session cookie restore before
+  // any renderer IPC can open, attach, or navigate a browser-partition page.
+  readonly waitForBrowserSessionReady?: () => Promise<void>;
+}
+
 // Registers the desktop browser bridge in one place so main.ts stays focused on app boot.
 export function registerBrowserIpcHandlers(
   ipcMain: IpcMain,
   browserManager: DesktopBrowserManager,
+  options?: RegisterBrowserIpcOptions,
 ): void {
+  const waitForBrowserSessionReady = async (): Promise<void> => {
+    await options?.waitForBrowserSessionReady?.();
+  };
   const requireTrustedRenderer = (senderId: number): void => {
     if (!browserManager.isTrustedRenderer(senderId)) {
       throw new Error("Browser annotation IPC rejected an untrusted renderer.");
     }
   };
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.open);
-  ipcMain.handle(BROWSER_IPC_CHANNELS.open, async (_event, input: BrowserOpenInput) =>
-    browserManager.open(input),
-  );
+  ipcMain.handle(BROWSER_IPC_CHANNELS.open, async (_event, input: BrowserOpenInput) => {
+    await waitForBrowserSessionReady();
+    return browserManager.open(input);
+  });
 
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.close);
   ipcMain.handle(BROWSER_IPC_CHANNELS.close, async (_event, input: BrowserThreadInput) =>
@@ -89,8 +100,10 @@ export function registerBrowserIpcHandlers(
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.attachWebview);
   ipcMain.handle(
     BROWSER_IPC_CHANNELS.attachWebview,
-    async (event, input: BrowserAttachWebviewInput) =>
-      browserManager.attachWebview(input, event.sender.id),
+    async (event, input: BrowserAttachWebviewInput) => {
+      await waitForBrowserSessionReady();
+      return browserManager.attachWebview(input, event.sender.id);
+    },
   );
 
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.detachWebview);
@@ -126,29 +139,34 @@ export function registerBrowserIpcHandlers(
   });
 
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.navigate);
-  ipcMain.handle(BROWSER_IPC_CHANNELS.navigate, async (_event, input: BrowserNavigateInput) =>
-    browserManager.navigate(input),
-  );
+  ipcMain.handle(BROWSER_IPC_CHANNELS.navigate, async (_event, input: BrowserNavigateInput) => {
+    await waitForBrowserSessionReady();
+    return browserManager.navigate(input);
+  });
 
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.reload);
-  ipcMain.handle(BROWSER_IPC_CHANNELS.reload, async (_event, input: BrowserTabInput) =>
-    browserManager.reload(input),
-  );
+  ipcMain.handle(BROWSER_IPC_CHANNELS.reload, async (_event, input: BrowserTabInput) => {
+    await waitForBrowserSessionReady();
+    return browserManager.reload(input);
+  });
 
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.goBack);
-  ipcMain.handle(BROWSER_IPC_CHANNELS.goBack, async (_event, input: BrowserTabInput) =>
-    browserManager.goBack(input),
-  );
+  ipcMain.handle(BROWSER_IPC_CHANNELS.goBack, async (_event, input: BrowserTabInput) => {
+    await waitForBrowserSessionReady();
+    return browserManager.goBack(input);
+  });
 
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.goForward);
-  ipcMain.handle(BROWSER_IPC_CHANNELS.goForward, async (_event, input: BrowserTabInput) =>
-    browserManager.goForward(input),
-  );
+  ipcMain.handle(BROWSER_IPC_CHANNELS.goForward, async (_event, input: BrowserTabInput) => {
+    await waitForBrowserSessionReady();
+    return browserManager.goForward(input);
+  });
 
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.newTab);
-  ipcMain.handle(BROWSER_IPC_CHANNELS.newTab, async (_event, input: BrowserNewTabInput) =>
-    browserManager.newTab(input),
-  );
+  ipcMain.handle(BROWSER_IPC_CHANNELS.newTab, async (_event, input: BrowserNewTabInput) => {
+    await waitForBrowserSessionReady();
+    return browserManager.newTab(input);
+  });
 
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.closeTab);
   ipcMain.handle(BROWSER_IPC_CHANNELS.closeTab, async (_event, input: BrowserTabInput) =>

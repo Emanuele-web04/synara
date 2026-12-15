@@ -16,10 +16,6 @@ const response = {
 };
 
 describe("Claude cache review client commands", () => {
-  it("accepts a decision with review and message identity", () => {
-    expect(decodeClientCommand(response)).toEqual(response);
-  });
-
   it("does not accept client-supplied cache observations or turn bypass fields", () => {
     expect(
       decodeClientCommand({

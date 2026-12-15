@@ -17,26 +17,6 @@
       "existsSync": 1
     }
   },
-  "apps/server/src/betaImport.ts": {
-    "reason": "Startup-only one-way Stable to Beta import; excluded from the streaming hot path.",
-    "references": {
-      "readFileSync": 1,
-      "writeFileSync": 2,
-      "renameSync": 5,
-      "lstatSync": 7,
-      "mkdirSync": 4,
-      "readdirSync": 1,
-      "cpSync": 5,
-      "statSync": 2,
-      "openSync": 1,
-      "readSync": 1,
-      "closeSync": 1,
-      "rmSync": 13,
-      "existsSync": 3,
-      "mkdtempSync": 2,
-      "realpathSync": 2
-    }
-  },
   "apps/server/src/browserAutomation/browserHostRpcClient.ts": {
     "reason": "Existing unprofiled boundary; frozen reference budget, no new sync operations.",
     "references": {

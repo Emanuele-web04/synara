@@ -366,30 +366,33 @@ export function useTaskDelegation(options: {
     uncertainThreadRef.current = null;
     isStartingRef.current = true;
     setIsStarting(true);
-    try {
-      const started = existingChat
-        ? await startInExistingChat(existingChat, prompt)
-        : await startInNewChat(prompt);
-      if (started) onDelegated?.();
-    } catch (error) {
-      if (uncertainThreadRef.current !== null && isRequestOutcomeUnknown(error)) {
+    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
+    await (async () => {
+      try {
+        const started = existingChat
+          ? await startInExistingChat(existingChat, prompt)
+          : await startInNewChat(prompt);
+        if (started) onDelegated?.();
+      } catch (error) {
+        if (uncertainThreadRef.current !== null && isRequestOutcomeUnknown(error)) {
+          toastManager.add({
+            type: "warning",
+            title: t("common:task_linkUnconfirmed"),
+            description: t("common:task_checkChatBeforeRetry"),
+          });
+          return;
+        }
         toastManager.add({
-          type: "warning",
-          title: t("common:task_linkUnconfirmed"),
-          description: t("common:task_checkChatBeforeRetry"),
+          type: "error",
+          title: t("common:task_couldNotDelegate"),
+          description: error instanceof Error ? error.message : t("common:task_unexpectedError"),
         });
-        return;
       }
-      toastManager.add({
-        type: "error",
-        title: t("common:task_couldNotDelegate"),
-        description: error instanceof Error ? error.message : t("common:task_unexpectedError"),
-      });
-    } finally {
+    })().finally(() => {
       finishTaskDelegation(todo.id, uncertainThreadRef.current);
       isStartingRef.current = false;
       setIsStarting(false);
-    }
+    });
   };
 
   return { isStarting, canStart, handleStart };

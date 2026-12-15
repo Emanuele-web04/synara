@@ -116,6 +116,15 @@ it("records fixed action categories without reading private RPC fields", () => {
     expect(activity).toBe("chat.send");
     recordRendererActivity(activity!, "started");
     expect(rendererRpcActivity("arbitrary private method", params)).toBeUndefined();
+    // Project-import lookups carry pasted IDs and paths; only the category is recorded.
+    for (const method of [
+      ORCHESTRATION_WS_METHODS.listProjectImportThreads,
+      ORCHESTRATION_WS_METHODS.findProjectImportSessions,
+    ]) {
+      expect(rendererRpcActivity(method, { query: "/Users/private/.claude/x.jsonl" })).toBe(
+        "project.import.catalog",
+      );
+    }
     target.dispatchEvent(new Event("resize"));
     target.dispatchEvent(new Event("resize"));
     expect(activities).toEqual([
@@ -130,7 +139,7 @@ it("records fixed action categories without reading private RPC fields", () => {
   }
 });
 
-it("does not inspect RPC arguments or attach listeners without the Beta bridge", () => {
+it("does not inspect RPC arguments or attach listeners without the diagnostics bridge", () => {
   const target = new EventTarget();
   const listen = vi.spyOn(target, "addEventListener");
   vi.stubGlobal("window", target);

@@ -14,10 +14,12 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import {
   MIGRATION_RECOVERY_MAX_RESUME_ATTEMPTS,
   migrationBackupProvenancePath,
+  parseMigrationBackupSpaceStartupBlock,
 } from "@synara/shared/migrationRecovery";
 
 import {
   FAILED_MIGRATION_BUNDLE_RETENTION,
+  InsufficientMigrationBackupSpaceError,
   MIGRATION_BACKUP_RETENTION,
   MigrationDivergenceConsentRequiredError,
   MigrationRecoveryRequiredError,
@@ -96,7 +98,11 @@ async function backupPaths(dbPath: string): Promise<Array<string>> {
 
 async function openBackupFixture(backupPath: string): Promise<DatabaseSync> {
   const inspectionPath = `${backupPath}.inspection`;
-  await fs.writeFile(inspectionPath, gunzipSync(await fs.readFile(backupPath)), { flag: "wx" });
+  // macOS publishes a copied snapshot uncompressed; every other path is gzip.
+  const stored = await fs.readFile(backupPath);
+  await fs.writeFile(inspectionPath, backupPath.endsWith(".gz") ? gunzipSync(stored) : stored, {
+    flag: "wx",
+  });
   return new DatabaseSync(inspectionPath, { readOnly: true });
 }
 
@@ -1512,6 +1518,26 @@ describe("migration backups", () => {
     } finally {
       database.close();
     }
+  });
+
+  it("explains a backup that does not fit in words and in the record the desktop reads", () => {
+    const error = new InsufficientMigrationBackupSpaceError(
+      137_363_456,
+      38_236_160,
+      "/data/state.sqlite.backups",
+    );
+
+    expect(error.message.split("\n")[0]).toBe(
+      "Not enough free disk space to back up the database before upgrading it. " +
+        "About 131 MB is needed in /data/state.sqlite.backups, but only 36 MB is free. " +
+        "Free up disk space and start Synara again.",
+    );
+    expect(parseMigrationBackupSpaceStartupBlock(`${error.name}: ${error.message}`)).toEqual({
+      version: 1,
+      requiredBytes: 137_363_456,
+      availableBytes: 38_236_160,
+      backupDirectory: "/data/state.sqlite.backups",
+    });
   });
 
   it("starts a new database without creating a meaningless backup", async () => {

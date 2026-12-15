@@ -1,9 +1,11 @@
 // FILE: Product.tsx
 // Purpose: Aggregate permitted product activity and mature cohorts without event-level drilldowns.
 
+import type { ProductAnalyticsConnectionFailure } from "@synara/contracts/productAnalytics";
 import { useMemo, useState } from "react";
 
 import { api, type ProductFilters } from "../api";
+import { ModelTrendsTable } from "../ModelTrendsTable";
 import { TurnBreakdownTable } from "../TurnBreakdownTable";
 import { PRODUCT_SECTIONS, type ProductSection } from "../filters";
 import codexLogo from "../assets/providers/codex.svg?no-inline";
@@ -27,8 +29,11 @@ import {
 const DAY_MS = 86_400_000;
 const observationLabel = (value: string) => `${value.slice(0, 10)} ${value.slice(11, 16)} UTC`;
 const today = () => new Date().toISOString().slice(0, 10);
-const compact = (value: number) =>
-  new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+const compactFormat = new Intl.NumberFormat("en", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+const compact = (value: number) => compactFormat.format(value);
 const providers: Record<string, { name: string; color: string; icon?: string }> = {
   codex: { name: "Codex", color: "#679bff", icon: codexLogo },
   claude: { name: "Claude", color: "#d98d73", icon: claudeLogo },
@@ -91,6 +96,27 @@ const eventLabels: Record<string, string> = {
   "connection.connect": "Connect",
   "connection.reconnect": "Reconnect",
   "connection.pair": "Pairing",
+};
+const pairingModeLabels: Record<string, string> = {
+  local: "Local pairing",
+  remote: "Remote pairing",
+};
+const pairingFailureStageLabels: Record<ProductAnalyticsConnectionFailure, string> = {
+  account_unavailable: "Account request",
+  subscription_required: "Remote access paused",
+  billing_unavailable: "Billing service unavailable",
+  host_unlinked: "Computer lookup",
+  identity_mismatch: "Identity verification",
+  no_route: "Route lookup",
+  route_connect: "Route connection",
+  route_upgrade: "Route upgrade",
+  tls_handshake: "TLS handshake",
+  inner_upgrade: "Host upgrade",
+  session_mint: "Session credential",
+  session_authorize: "Session authorization",
+  incompatible: "Protocol compatibility",
+  timeout: "Attempt deadline",
+  other: "Unspecified stage",
 };
 
 const sectionCopy = {
@@ -518,7 +544,7 @@ export function Product({
                 ) : (
                   <EChart
                     height={250}
-                    ariaLabel="Daily opt-in product events"
+                    ariaLabel="Daily product events"
                     option={{
                       ...chartChrome(theme),
                       xAxis: {
@@ -673,7 +699,7 @@ export function Product({
               {data.hostExecutions && (
                 <section className="section" aria-labelledby="host-executions">
                   <h2 id="host-executions" className="heading-20 section-head">
-                    Host executions by model and effort
+                    Host executions
                   </h2>
                   <p className="chart-caption">
                     Product-consented snapshots of completed UTC days from execution hosts,
@@ -704,6 +730,10 @@ export function Product({
                       detail={`${compact(data.hostExecutions.coverage.cappedMeasurements)} field aggregates exceeded limits`}
                     />
                   </div>
+                  {data.hostExecutions.modelTrends && (
+                    <ModelTrendsTable trends={data.hostExecutions.modelTrends} />
+                  )}
+                  <h3 className="heading-20 section-head">Model and effort breakdown</h3>
                   <TurnBreakdownTable rows={data.hostExecutions.rows} />
                 </section>
               )}
@@ -887,12 +917,12 @@ export function Product({
                             <td className="num">{row.cancelled.toLocaleString()}</td>
                             {(
                               [
-                                [row.inputTokens, row.inputSamples],
-                                [row.outputTokens, row.outputSamples],
-                                [row.cachedInputTokens, row.cachedInputSamples],
+                                ["input", row.inputTokens, row.inputSamples],
+                                ["output", row.outputTokens, row.outputSamples],
+                                ["cachedInput", row.cachedInputTokens, row.cachedInputSamples],
                               ] as const
-                            ).map(([value, samples], index) => (
-                              <td className="num" key={index}>
+                            ).map(([kind, value, samples]) => (
+                              <td className="num" key={kind}>
                                 {value === null ? "Unknown" : value.toLocaleString()}
                                 <div className="chart-caption">
                                   {samples.toLocaleString()} {samples === 1 ? "sample" : "samples"}
@@ -956,15 +986,37 @@ export function Product({
                           </tr>
                         </thead>
                         <tbody>
-                          {data.failureReasons.map((row) => (
-                            <tr key={`${row.event}:${row.reason}:${row.surface}`}>
-                              <td>{eventLabels[row.event] ?? row.event}</td>
-                              <td>{reasonLabels[row.reason] ?? row.reason}</td>
-                              <td>{surfaceLabel(row.surface)}</td>
-                              <td className="num">{row.events.toLocaleString()}</td>
-                              <td className="num">{row.installations.toLocaleString()}</td>
-                            </tr>
-                          ))}
+                          {data.failureReasons.map((row) => {
+                            const action =
+                              pairingModeLabels[row.pairingMode ?? ""] ??
+                              eventLabels[row.event] ??
+                              row.event;
+                            const cause = [
+                              reasonLabels[row.reason] ?? row.reason,
+                              row.failureStage &&
+                                (pairingFailureStageLabels[row.failureStage] ?? row.failureStage),
+                              row.httpStatus == null ? undefined : `HTTP ${row.httpStatus}`,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                            const key = [
+                              row.event,
+                              row.reason,
+                              row.surface,
+                              row.pairingMode,
+                              row.failureStage,
+                              row.httpStatus,
+                            ].join(":");
+                            return (
+                              <tr key={key}>
+                                <td>{action}</td>
+                                <td>{cause}</td>
+                                <td>{surfaceLabel(row.surface)}</td>
+                                <td className="num">{row.events.toLocaleString()}</td>
+                                <td className="num">{row.installations.toLocaleString()}</td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </TableWrap>

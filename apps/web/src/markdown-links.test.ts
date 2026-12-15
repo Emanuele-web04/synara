@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   extractAbsoluteFilesystemPaths,
   markdownFilePathHref,
+  resolveChatFileChipTarget,
   resolveMarkdownFileLinkTarget,
   resolveUniqueAbsoluteSuffixTarget,
   rewriteMarkdownFileUriHref,
@@ -33,6 +34,29 @@ describe("resolveMarkdownFileLinkTarget", () => {
 
   it("does not treat app routes as file links", () => {
     expect(resolveMarkdownFileLinkTarget("/chat/settings")).toBeNull();
+  });
+
+  it.each([
+    ["file:///a/b.ts,file:///a/c.ts", "/a/b.ts"],
+    ["file:///a/b.ts file:///a/c.ts", "/a/b.ts"],
+    ["file:///a/b.ts%20file:///a/c.ts", "/a/b.ts"],
+    ["file:///a/b.ts, file:///a/c.ts", "/a/b.ts"],
+    ["file:///a/b.ts,file:///a/c.ts,file:///a/d.ts", "/a/b.ts"],
+    ["file:///C:/work/a.ts,file:///C:/work/b.ts", "C:/work/a.ts"],
+  ])("resolves the first file URI packed into %s", (href, expected) => {
+    expect(resolveMarkdownFileLinkTarget(href, "/Users/x")).toBe(expected);
+  });
+
+  it("keeps the line anchor of the first packed file URI", () => {
+    expect(resolveMarkdownFileLinkTarget("file:///a/b.ts,file:///a/c.ts#L10", "/Users/x")).toBe(
+      "/a/b.ts:10",
+    );
+  });
+
+  it("does not truncate a path that contains a file: directory", () => {
+    expect(resolveMarkdownFileLinkTarget("file:///a/file:1/b.ts", "/Users/x")).toBe(
+      "/a/file:1/b.ts",
+    );
   });
 });
 
@@ -92,6 +116,32 @@ describe("resolveUniqueAbsoluteSuffixTarget", () => {
         "/Users/tester/.config/opencode/skills/annotate-pr",
       ]),
     ).toBeNull();
+  });
+
+  it("ignores captured tool output that merely ends with the file path", () => {
+    expect(
+      resolveUniqueAbsoluteSuffixTarget("notes.md", [
+        "// a comment line\nconst x = 1;\n/tmp/synara-codex-workspaces/thread-1/notes.md",
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe("resolveChatFileChipTarget", () => {
+  it("falls back to the cwd join when the only known path is multi-line tool output", () => {
+    expect(
+      resolveChatFileChipTarget("ChatPaneKeepAlive.browser.tsx", "/Users/r/proj", [
+        "// render because it closes over the message's mention references).\nconst X = [remarkGfm];\n/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx",
+      ]),
+    ).toBe("/Users/r/proj/ChatPaneKeepAlive.browser.tsx");
+  });
+
+  it("resolves a bare name against the real path collected from tool output", () => {
+    expect(
+      resolveChatFileChipTarget("ChatPaneKeepAlive.browser.tsx", "/Users/r/proj", [
+        "/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx",
+      ]),
+    ).toBe("/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx");
   });
 });
 

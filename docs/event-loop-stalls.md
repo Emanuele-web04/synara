@@ -1,6 +1,6 @@
 # Server event-loop stalls
 
-Synara measures server responsiveness locally in Stable and Beta. A stalled main
+Synara measures server responsiveness locally in every build. A stalled main
 thread cannot answer `/health` or report a warning until it resumes; TCP acceptance
 alone does not establish application responsiveness.
 
@@ -107,7 +107,7 @@ Therefore automatic stack attribution is deliberately omitted.
 For a reproducible local incident, an operator can use Instruments/Activity Monitor
 **Sample Process** on the backend while it is blocked, or start a Node CPU profile
 before the operation in an isolated CLI test environment. Profiles can contain paths
-and function names; they remain local and are never sent through Beta diagnostics.
+and function names; they remain local and are never sent through release diagnostics.
 Do not enable inspector network access or change the packaged app's fuses for this.
 
 References: [Node performance APIs](https://nodejs.org/api/perf_hooks.html),

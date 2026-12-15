@@ -85,7 +85,7 @@ describe("createComputerFrameSource", () => {
     expect(onFrame).toHaveBeenCalledTimes(1);
     expect(onFrame.mock.calls[0]?.[0].header.computerId).toBe(COMPUTER_ID);
     expect(onFrame.mock.calls[0]?.[0].header.sequence).toBe(7);
-    expect([...onFrame.mock.calls[0]?.[0].payload]).toEqual([1, 2, 3]);
+    expect([...(onFrame.mock.calls[0]?.[0].payload ?? [])]).toEqual([1, 2, 3]);
   });
 
   it("defers a resync until the socket opens", () => {
@@ -93,5 +93,14 @@ describe("createComputerFrameSource", () => {
     expect(source.requestResync()).toBe(false);
     socket.emit("open", {});
     expect(send).toHaveBeenCalledWith(JSON.stringify({ type: "computer.frame.resync" }));
+  });
+
+  it("drops the deferred request if the peer disconnects before open", () => {
+    const { socket, source, send, onReset } = subscribe();
+    source.requestResync();
+    socket.emit("close", {});
+    socket.emit("open", {});
+    expect(onReset.mock.calls).toEqual([["closed"]]);
+    expect(send).not.toHaveBeenCalled();
   });
 });

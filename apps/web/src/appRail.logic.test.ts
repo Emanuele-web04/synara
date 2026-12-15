@@ -25,7 +25,9 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["automations", "gone", "home", "automations"])).toEqual([
       "automations",
       "home",
+      "mates",
       "inbox",
+      "canvas",
       "spaces",
       "kanban",
       "tasks",
@@ -38,15 +40,18 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["kanban", "home", "spaces"])).toEqual([
       "kanban",
       "home",
+      "mates",
       "inbox",
       "spaces",
+      "canvas",
       "tasks",
       "pullRequests",
       "automations",
       "studio",
     ]);
-    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 3)).toEqual([
+    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
       "home",
+      "mates",
       "spaces",
       "inbox",
     ]);
@@ -65,8 +70,9 @@ describe("rail item order", () => {
         activeItem: "automations",
         studioAvailable: false,
         inboxAvailable: false,
+        matesAvailable: false,
       }),
-    ).toEqual(["home", "kanban", "tasks", "pullRequests", "automations"]);
+    ).toEqual(["home", "canvas", "kanban", "tasks", "pullRequests", "automations"]);
     expect(
       buildRailItemOrder({
         order,
@@ -74,23 +80,41 @@ describe("rail item order", () => {
         activeItem: "home",
         studioAvailable: true,
         inboxAvailable: true,
+        matesAvailable: false,
       }),
-    ).toEqual(order);
+    ).toEqual(order.filter((id) => id !== "mates"));
   });
 
   it("offers Inbox and Studio in Customize only where they exist", () => {
-    const stable = { studioAvailable: false, inboxAvailable: false };
+    const stable = { studioAvailable: false, inboxAvailable: false, matesAvailable: false };
     expect(RAIL_ORDERABLE_ITEM_IDS.filter((id) => isRailItemAvailable(id, stable))).toEqual([
       "home",
+      "canvas",
       "spaces",
       "kanban",
       "tasks",
       "pullRequests",
       "automations",
     ]);
-    expect(isRailItemAvailable("inbox", { studioAvailable: false, inboxAvailable: true })).toBe(
-      true,
-    );
+    expect(
+      isRailItemAvailable("inbox", {
+        studioAvailable: false,
+        inboxAvailable: true,
+        matesAvailable: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps Canvas on the rail and in Customize everywhere; Synara Pro only marks it", () => {
+    for (const studioAvailable of [false, true])
+      for (const inboxAvailable of [false, true])
+        expect(
+          isRailItemAvailable("canvas", {
+            studioAvailable,
+            inboxAvailable,
+            matesAvailable: false,
+          }),
+        ).toBe(true);
   });
 });
 
@@ -225,5 +249,17 @@ describe("buildRailSpacesSections", () => {
       voidSpace: DEFAULT_VOID_SPACE,
     });
     expect(sections.map((section) => section.name)).toEqual([DEFAULT_VOID_SPACE.name]);
+  });
+});
+
+describe("Mates rail item", () => {
+  it("sits next to Hubs where SynMate ships and owns /mates", () => {
+    const availability = { studioAvailable: true, inboxAvailable: true, matesAvailable: true };
+    expect(isRailItemAvailable("mates", availability)).toBe(true);
+    expect(isRailItemAvailable("studio", availability)).toBe(true);
+    expect(isRailItemAvailable("mates", { ...availability, matesAvailable: false })).toBe(false);
+    expect(railItemForPathname("/mates")).toBe("mates");
+    expect(railItemShowsPanel("mates")).toBe(true);
+    expect(normalizeRailItemOrder(["home", "kanban"]).indexOf("mates")).toBe(1);
   });
 });

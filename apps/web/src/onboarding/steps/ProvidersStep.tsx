@@ -61,7 +61,7 @@ export function ProvidersStep(props: {
 
   return (
     <div className="flex min-h-full flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-foreground/8 bg-background px-8 text-ui text-muted-foreground">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-8 text-ui text-muted-foreground">
         <span aria-live="polite">
           {summary.detecting > 0
             ? t("onboarding:detectingAgentsOnThisMachine")
@@ -82,7 +82,7 @@ export function ProvidersStep(props: {
         <button
           type="button"
           disabled={detection.detecting}
-          className="inline-flex cursor-pointer items-center gap-1.5 text-foreground/70 transition-colors hover:text-foreground disabled:opacity-60 motion-reduce:transition-none"
+          className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60 motion-reduce:transition-none"
           onClick={() => void detection.detect()}
         >
           <RefreshCwIcon
@@ -110,7 +110,7 @@ export function ProvidersStep(props: {
             <div
               key={descriptor.kind}
               className={cn(
-                "-mt-px -ml-px flex flex-col justify-between border border-foreground/8 p-6 transition-colors motion-reduce:transition-none",
+                "-mt-px -ml-px flex flex-col justify-between border border-border p-6 transition-colors motion-reduce:transition-none",
                 // Opaque, so the landscape behind the stage never shows through the copy.
                 installed && enabled
                   ? "bg-popover"
@@ -140,7 +140,7 @@ export function ProvidersStep(props: {
                   htmlFor={switchId}
                   className={cn(
                     "cursor-pointer truncate text-ui-lg",
-                    installed && enabled ? "text-foreground" : "text-foreground/60",
+                    installed && enabled ? "text-foreground" : "text-muted-foreground",
                   )}
                 >
                   {descriptor.displayName}

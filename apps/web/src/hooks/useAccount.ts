@@ -16,6 +16,7 @@ import type {
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { readProfileThemeAccent } from "./useTheme";
+import { resolveAccountAvailability } from "~/lib/accountLogic";
 import {
   accountQueryKeys,
   accountStatusQueryOptions,
@@ -32,6 +33,11 @@ export const ACCOUNT_STATUS_WRITE_KEY = ["account", "status-write"] as const;
 
 const mutationGenerations = new WeakMap<QueryClient, number>();
 type StatusWriteFence = { generation: number; statusRevision: number };
+
+function openAccountVerificationUrl(url: string) {
+  const api = ensureNativeApi();
+  return api.account.openVerificationUrl({ url });
+}
 
 export function useAccount() {
   const queryClient = useQueryClient();
@@ -214,19 +220,30 @@ export function useAccount() {
     },
   });
 
-  const openVerificationUrl = (url: string) => {
-    const api = ensureNativeApi();
-    return api.account.openVerificationUrl({ url });
-  };
-
   const status = statusQuery.data ?? null;
+  /**
+   * `me` is null both when this machine is signed out and when the status read
+   * has not answered yet, and renderers that keyed off it alone showed the
+   * local-mode sign-in entry point over a live session whenever a read failed
+   * at launch, on wake, or after a network blip. `resolveAccountAvailability`
+   * keeps the three cases apart; only `signedOut` means there is no session.
+   */
+  const availability = resolveAccountAvailability({
+    status,
+    pending: statusQuery.isPending,
+    error: statusQuery.isError,
+  });
 
   return {
     status,
+    statusPending: availability.statusPending,
+    statusUnavailable: availability.statusUnavailable,
+    signedOut: availability.signedOut,
+    refetchStatus: statusQuery.refetch,
     profileSyncEnabled:
       isBetaFeatureOn("accountProfileSync") &&
       readExecutionContext()?.controller.capabilities.accountProfileSync === true,
-    me: status?.state === "signed-in" ? status.me : null,
+    me: availability.me,
     statusQuery,
     sendOtp,
     authenticateOtp,
@@ -238,6 +255,6 @@ export function useAccount() {
     deleteAvatar,
     signOut,
     deleteAccount,
-    openVerificationUrl,
+    openVerificationUrl: openAccountVerificationUrl,
   } as const;
 }

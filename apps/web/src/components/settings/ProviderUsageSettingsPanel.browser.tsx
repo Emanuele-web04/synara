@@ -13,8 +13,8 @@ const updateSettings = vi.hoisted(() => vi.fn());
 vi.mock("~/appSettings", () => ({
   useAppSettings: () => ({
     settings: {
-      disabledProviders: ["codex", "claudeAgent"],
-      railUsageProviders: ["codex", "claudeAgent"],
+      disabledProviders: ["codex", "claudeAgent", "cursor", "antigravity"],
+      railUsageProviders: ["codex", "claudeAgent", "cursor", "antigravity"],
       railUsageInstanceIds: null,
       railUsageWindow: "both",
     },
@@ -35,7 +35,7 @@ it("keeps disabled sidebar preferences when selecting another provider", async (
     .getByRole("switch", { name: "Show OpenCode usage at the bottom of the sidebar" })
     .click();
   expect(updateSettings).toHaveBeenCalledWith({
-    railUsageInstanceIds: ["codex", "claudeAgent", "opencode"],
+    railUsageInstanceIds: ["codex", "claudeAgent", "cursor", "antigravity", "opencode"],
   });
 });
 

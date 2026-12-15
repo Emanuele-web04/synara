@@ -10,7 +10,7 @@ import {
   type ProjectScriptIcon,
   type ResolvedKeybindingsConfig,
 } from "@synara/contracts";
-import React, { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import React, { type FormEvent, type KeyboardEvent, useState } from "react";
 
 import {
   BugIcon,
@@ -120,37 +120,34 @@ export function ProjectActionDialog({
   const [keybinding, setKeybinding] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  // Seed the form once per open/editing target. Re-running on every prop change would
-  // rewrite fields the user is typing into.
-  const seededFor = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      seededFor.current = null;
-      return;
+  // Seed the form once per open/editing target, during render so the previous target's
+  // fields never paint. Re-seeding on every prop change would rewrite fields the user is
+  // typing into.
+  const seedKey = open ? (editingScript?.id ?? "__new__") : null;
+  const [seededFor, setSeededFor] = useState<string | null>(null);
+  if (seededFor !== seedKey) {
+    setSeededFor(seedKey);
+    if (seedKey !== null) {
+      setIconPickerOpen(false);
+      setDeleteConfirmOpen(false);
+      setValidationError(null);
+      if (editingScript) {
+        setName(editingScript.name);
+        setCommand(editingScript.command);
+        setIcon(editingScript.icon);
+        setRunOnWorktreeCreate(editingScript.runOnWorktreeCreate);
+        setKeybinding(
+          keybindingValueForCommand(keybindings, commandForProjectScript(editingScript.id)) ?? "",
+        );
+      } else {
+        setName("");
+        setCommand("");
+        setIcon("play");
+        setRunOnWorktreeCreate(false);
+        setKeybinding("");
+      }
     }
-    const seedKey = editingScript?.id ?? "__new__";
-    if (seededFor.current === seedKey) return;
-    seededFor.current = seedKey;
-    setIconPickerOpen(false);
-    setDeleteConfirmOpen(false);
-    setValidationError(null);
-    if (editingScript) {
-      setName(editingScript.name);
-      setCommand(editingScript.command);
-      setIcon(editingScript.icon);
-      setRunOnWorktreeCreate(editingScript.runOnWorktreeCreate);
-      setKeybinding(
-        keybindingValueForCommand(keybindings, commandForProjectScript(editingScript.id)) ?? "",
-      );
-      return;
-    }
-    setName("");
-    setCommand("");
-    setIcon("play");
-    setRunOnWorktreeCreate(false);
-    setKeybinding("");
-  }, [open, editingScript, keybindings]);
+  }
 
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Tab") return;
@@ -302,7 +299,7 @@ export function ProjectActionDialog({
                   onChange={(event) => setCommand(event.target.value)}
                 />
               </div>
-              <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-ui leading-snug">
+              <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-ui leading-snug">
                 <span>{t("common:runAutomaticallyOnWorktreeCreation")}</span>
                 <Switch
                   checked={runOnWorktreeCreate}

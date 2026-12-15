@@ -10,6 +10,7 @@ import {
   KeybindingRule,
   KeybindingsConfig,
   MAX_KEYBINDINGS_COUNT,
+  MAX_KEYBINDING_VALUE_LENGTH,
   ResolvedKeybindingRule,
   ResolvedKeybindingsConfig,
   STATIC_KEYBINDING_COMMANDS,
@@ -103,8 +104,24 @@ const SIDEBAR_SEARCH_DEFAULT_KEYBINDINGS = [
   { key: "ctrl+k", command: "sidebar.search", when: "!isMac" },
 ] as const satisfies ReadonlyArray<KeybindingRule>;
 
+const SIDEBAR_TOGGLE_DEFAULT = {
+  key: "mod+b",
+  command: "sidebar.toggle",
+  when: "!terminalFocus",
+} as const satisfies KeybindingRule;
+const SIDEBAR_TOGGLE_SAVE_CHORD = {
+  key: "mod+s",
+  command: "sidebar.toggle",
+  when: "!editorFocus && (!terminalFocus || isMac)",
+} as const satisfies KeybindingRule;
+const EDITOR_SAVE_DEFAULT = {
+  key: "mod+s",
+  command: "editor.file.save",
+  when: "editorFocus",
+} as const satisfies KeybindingRule;
+
 export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
-  { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" },
+  SIDEBAR_TOGGLE_DEFAULT,
   ...SIDEBAR_SEARCH_DEFAULT_KEYBINDINGS,
   { key: "mod+alt+u", command: "sidebar.activity", when: "!terminalFocus || isMac" },
   { key: "mod+shift+o", command: "sidebar.addProject", when: "!terminalFocus" },
@@ -140,6 +157,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "ctrl+2", command: "terminal.workspace.chat", when: "terminalWorkspaceOpen" },
   { key: "mod+shift+b", command: "browser.toggle", when: "!terminalFocus" },
   { key: "mod+alt+s", command: "sidechat.toggle", when: "!terminalFocus || isMac" },
+  // A terminal beside the chat, in the right dock. Mirrors mod+j for the in-place terminal.
+  // `|| isMac` lets the chord hide the dock from inside its own terminal on macOS.
+  { key: "mod+alt+j", command: "rightDock.terminal", when: "!terminalFocus || isMac" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "alt+arrowdown", command: "diff.change.next", when: "!terminalFocus" },
   { key: "alt+arrowup", command: "diff.change.previous", when: "!terminalFocus" },
@@ -246,7 +266,13 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "meta+ctrl+p", command: "git.commitAndPush", when: "!terminalFocus && isMac" },
   { key: "ctrl+alt+p", command: "git.commitAndPush", when: "!terminalFocus && !isMac" },
   { key: "mod+o", command: "editor.openFavorite" },
-  { key: "mod+s", command: "editor.file.save", when: "!terminalFocus" },
+  // Mod+S is the sidebar toggle everywhere except inside the in-app code editor, where it
+  // saves the focused file, and inside a terminal on Windows/Linux, where the chord is
+  // Ctrl+S — real shell input (XOFF, a pager, an editor running in the PTY). macOS keeps
+  // the `|| isMac` escape hatch used by the other Cmd chords: xterm never forwards a
+  // Cmd-chord to the PTY, so Cmd+S would do nothing there. Editor focus wins over both.
+  SIDEBAR_TOGGLE_SAVE_CHORD,
+  EDITOR_SAVE_DEFAULT,
   // In-app code editor. The editor only runs these while it has focus; the guard keeps
   // F-keys flowing to terminal programs. Go to symbol, Go to line and Show problems ship
   // unassigned: their usual chords (Mod+Shift+O / Mod+G / Mod+Shift+M) already add a
@@ -264,6 +290,68 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "shift+f11", command: "editor.debug.stepOut", when: "!terminalFocus" },
 ];
 
+const BUILT_IN_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set(STATIC_KEYBINDING_COMMANDS);
+const MAX_KEYBINDING_WHEN_LENGTH = 256;
+const SCRIPT_RUN_COMMAND_REGEX = /^script\.[a-z0-9][a-z0-9-]{0,23}\.run$/;
+
+function isValidKeybindingCommand(command: unknown): command is KeybindingRule["command"] {
+  return (
+    typeof command === "string" &&
+    (BUILT_IN_KEYBINDING_COMMANDS.has(command) || SCRIPT_RUN_COMMAND_REGEX.test(command))
+  );
+}
+
+/**
+ * Fast-path validation and compilation for plain keybinding rules.
+ * Mirrors `KeybindingRule` + `ResolvedKeybindingFromConfig` without invoking the Effect Schema
+ * interpreter for every built-in or persisted rule during server startup; non-matching or unusual
+ * entries fall back to Schema so diagnostics stay identical.
+ */
+function tryFastDecodeAndCompileKeybindingEntry(
+  entry: unknown,
+): { readonly rule: KeybindingRule; readonly resolved: ResolvedKeybindingRule } | null {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    return null;
+  }
+  const candidate = entry as {
+    readonly key?: unknown;
+    readonly command?: unknown;
+    readonly when?: unknown;
+  };
+  if (typeof candidate.key !== "string" || !isValidKeybindingCommand(candidate.command)) {
+    return null;
+  }
+  const key = candidate.key.trim();
+  if (key.length === 0 || key.length > MAX_KEYBINDING_VALUE_LENGTH) {
+    return null;
+  }
+  let when: string | undefined;
+  if ("when" in candidate) {
+    if (typeof candidate.when !== "string") {
+      return null;
+    }
+    const trimmedWhen = candidate.when.trim();
+    if (trimmedWhen.length === 0 || trimmedWhen.length > MAX_KEYBINDING_WHEN_LENGTH) {
+      return null;
+    }
+    when = trimmedWhen;
+  }
+  const rule: KeybindingRule =
+    when === undefined
+      ? { key, command: candidate.command }
+      : { key, command: candidate.command, when };
+  const resolved = compileResolvedKeybindingRule(rule);
+  if (
+    resolved === null ||
+    resolved.shortcut.key.length === 0 ||
+    resolved.shortcut.key.length > MAX_KEYBINDING_VALUE_LENGTH ||
+    resolved.shortcut.key.trim() !== resolved.shortcut.key
+  ) {
+    return null;
+  }
+  return { rule, resolved };
+}
+
 /** @internal - Exported for testing */
 export function compileResolvedKeybindingRule(rule: KeybindingRule): ResolvedKeybindingRule | null {
   return compileKeybindingRule(rule);
@@ -274,6 +362,11 @@ export function compileResolvedKeybindingsConfig(
 ): ResolvedKeybindingsConfig {
   const compiled: Mutable<ResolvedKeybindingsConfig> = [];
   for (const rule of config) {
+    const fast = tryFastDecodeAndCompileKeybindingEntry(rule);
+    if (fast !== null) {
+      compiled.push(fast.resolved);
+      continue;
+    }
     const result = Schema.decodeExit(ResolvedKeybindingFromConfig)(rule);
     if (result._tag === "Success") {
       compiled.push(result.value);
@@ -348,9 +441,19 @@ function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): bo
   return leftContext === rightContext;
 }
 
+function canOverlapModS(rule: KeybindingRule): boolean {
+  const shortcut = parseKeybindingShortcut(rule.key);
+  return (
+    shortcut?.key === "s" &&
+    !shortcut.altKey &&
+    !shortcut.shiftKey &&
+    !(shortcut.ctrlKey && shortcut.metaKey) &&
+    (shortcut.modKey || shortcut.ctrlKey || shortcut.metaKey)
+  );
+}
+
 export const DEFAULT_RESOLVED_KEYBINDINGS = compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS);
 
-const BUILT_IN_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set(STATIC_KEYBINDING_COMMANDS);
 const DEFAULT_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set(
   DEFAULT_KEYBINDINGS.map((rule) => rule.command),
 );
@@ -842,6 +945,35 @@ function migrateNumberedTerminalWorkspaceDefaults(rules: readonly KeybindingRule
   return { rules: next, migratedCount };
 }
 
+function migrateSaveChordDefaults(rules: readonly KeybindingRule[]): {
+  readonly rules: readonly KeybindingRule[];
+  readonly migratedCount: number;
+} {
+  const saveRules = rules.filter((rule) => rule.command === EDITOR_SAVE_DEFAULT.command);
+  const legacySave = saveRules.length === 1 ? saveRules[0] : undefined;
+  if (legacySave?.key !== EDITOR_SAVE_DEFAULT.key || legacySave.when !== "!terminalFocus") {
+    return { rules, migratedCount: 0 };
+  }
+
+  // Requiring the old Save row keeps a sidebar binding removed after upgrade
+  // from being added again on the next startup.
+  const sidebarRules = rules.filter((rule) => rule.command === SIDEBAR_TOGGLE_DEFAULT.command);
+  const sidebar = sidebarRules.length === 1 ? sidebarRules[0] : undefined;
+  const addSidebarChord =
+    sidebar !== undefined &&
+    isSameKeybindingRule(sidebar, SIDEBAR_TOGGLE_DEFAULT) &&
+    !rules.some((rule) => rule !== legacySave && canOverlapModS(rule)) &&
+    !exceedsKeybindingLimit(rules.length, rules.length + 1);
+  const replacement = addSidebarChord
+    ? [SIDEBAR_TOGGLE_SAVE_CHORD, EDITOR_SAVE_DEFAULT]
+    : [EDITOR_SAVE_DEFAULT];
+
+  return {
+    rules: rules.flatMap((rule) => (rule === legacySave ? replacement : [rule])),
+    migratedCount: addSidebarChord ? 2 : 1,
+  };
+}
+
 /**
  * Every rewrite of an outdated shipped default, in the order the loader applies them.
  * Writes go through it too, so a rule the editor records in an old default's shape
@@ -861,17 +993,21 @@ function migrateOutdatedDefaultKeybindingRules(rules: readonly KeybindingRule[])
   const relaxed = relaxCreationCommandTerminalGuards(sidebarSearch.rules);
   const numberedWorkspace = migrateNumberedTerminalWorkspaceDefaults(relaxed.rules);
   // An expansion can recreate a rule the config already holds; keep its later copy.
+  // The save chord migration needs the resulting distinct bindings for each command.
   const identities = numberedWorkspace.rules.map(keybindingRuleIdentity);
+  const deduplicated = numberedWorkspace.rules.filter((_rule, index) => {
+    const identity = identities[index] ?? null;
+    return identity === null || !identities.includes(identity, index + 1);
+  });
+  const saveChord = migrateSaveChordDefaults(deduplicated);
   return {
-    rules: numberedWorkspace.rules.filter((_rule, index) => {
-      const identity = identities[index] ?? null;
-      return identity === null || !identities.includes(identity, index + 1);
-    }),
+    rules: saveChord.rules,
     migratedCount:
       migratedCount +
       sidebarSearch.migratedCount +
       relaxed.migratedCount +
-      numberedWorkspace.migratedCount,
+      numberedWorkspace.migratedCount +
+      saveChord.migratedCount,
   };
 }
 
@@ -880,6 +1016,10 @@ function decodeKeybindingEntry(
 ):
   | { readonly _tag: "rule"; readonly rule: KeybindingRule }
   | { readonly _tag: "invalid"; readonly detail: string } {
+  const fast = tryFastDecodeAndCompileKeybindingEntry(entry);
+  if (fast !== null) {
+    return { _tag: "rule", rule: fast.rule };
+  }
   const decodedRule = Schema.decodeUnknownExit(KeybindingRule)(entry);
   if (decodedRule._tag === "Failure") {
     return { _tag: "invalid", detail: Cause.pretty(decodedRule.cause) };
@@ -1193,8 +1333,20 @@ const makeKeybindings = Effect.gen(function* () {
         if (existingCommands.has(defaultRule.command)) {
           continue;
         }
-        const conflictingEntry = customConfig.find((entry) =>
-          hasSameShortcutContext(entry, defaultRule),
+        const sharedSaveChordRule =
+          defaultRule === SIDEBAR_TOGGLE_SAVE_CHORD
+            ? EDITOR_SAVE_DEFAULT
+            : defaultRule === EDITOR_SAVE_DEFAULT
+              ? SIDEBAR_TOGGLE_SAVE_CHORD
+              : undefined;
+        // Persisted defaults are appended. Keep a potentially overlapping
+        // custom save chord ahead by using the lower-priority runtime default.
+        const conflictingEntry = customConfig.find(
+          (entry) =>
+            hasSameShortcutContext(entry, defaultRule) ||
+            (sharedSaveChordRule !== undefined &&
+              !isSameKeybindingRule(entry, sharedSaveChordRule) &&
+              canOverlapModS(entry)),
         );
         if (conflictingEntry) {
           shortcutConflictWarnings.push({

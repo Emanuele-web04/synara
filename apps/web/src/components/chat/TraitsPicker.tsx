@@ -97,20 +97,20 @@ export function resolveTraitsTriggerSummary(
     runtimeAgents: ReadonlyArray<ProviderAgentDescriptor> | null | undefined;
   },
   translate: typeof t = t,
-): {
-  contextWindowLabel: string | null;
-  primaryLabel: string | null;
-  showsFastBadge: boolean;
-  summaryText: string;
-} {
-  const selection = getComposerTraitSelection(
+  selection = getComposerTraitSelection(
     options.provider,
     options.model,
     options.prompt,
     options.modelOptions,
     options.runtimeModel,
     translate,
-  );
+  ),
+): {
+  contextWindowLabel: string | null;
+  primaryLabel: string | null;
+  showsFastBadge: boolean;
+  summaryText: string;
+} {
   const {
     effortLevels,
     thinkingEnabled,
@@ -209,7 +209,7 @@ export function FastModeToggle({
               ? tone === "accent"
                 ? "text-[var(--color-text-accent)]"
                 : "text-[hsl(var(--chart-4))]"
-              : "text-muted-foreground/70",
+              : "text-[var(--color-text-foreground-tertiary)]",
           )}
         />
       </TooltipTrigger>
@@ -466,7 +466,7 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
             }
             note={
               ultrathinkPromptControlled ? (
-                <div className="px-2 pb-1.5 text-muted-foreground/80 text-ui leading-snug">
+                <div className="px-2 pb-1.5 text-[var(--color-text-foreground-tertiary)] text-ui leading-snug">
                   {t("chat:traitsPicker_removeUltrathink")}
                 </div>
               ) : undefined
@@ -585,12 +585,15 @@ export const TraitsPicker = memo(function TraitsPicker({
     setMenuOpen(false);
     scheduleSelectionCommitted();
   }, [scheduleSelectionCommitted, setMenuOpen]);
-  const { caps, effortLevels, thinkingEnabled, contextWindowOptions, fastModeDescriptor } =
-    getComposerTraitSelection(provider, model, prompt, modelOptions, runtimeModel, t);
-  const hasVisibleControls = hasVisibleComposerTraitControls(
-    { caps, effortLevels, thinkingEnabled, contextWindowOptions, fastModeDescriptor },
-    { includeFastMode },
+  const selection = getComposerTraitSelection(
+    provider,
+    model,
+    prompt,
+    modelOptions,
+    runtimeModel,
+    t,
   );
+  const hasVisibleControls = hasVisibleComposerTraitControls(selection, { includeFastMode });
   const agentOptions = getAgentOptions(provider, runtimeAgents);
   const defaultAgent = defaultAgentForProvider(provider);
   const hasAgentControls = agentOptions.length > 0 && defaultAgent !== null;
@@ -614,6 +617,7 @@ export const TraitsPicker = memo(function TraitsPicker({
       runtimeAgents,
     },
     t,
+    selection,
   );
 
   const isCodexStyle = provider === "codex";
@@ -644,7 +648,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         )}
         {showsFastBadge ? (
           <>
-            <span className="shrink-0 text-muted-foreground/45">·</span>
+            <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">·</span>
             <span className="inline-flex shrink-0 items-center gap-1">
               <FastModeIcon aria-hidden="true" className="size-3 text-[hsl(var(--chart-4))]" />
               <span>{t("chat:traitsPicker_fast")}</span>
@@ -654,7 +658,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         {contextWindowLabel ? (
           <>
             {visiblePrimaryTriggerLabel || showsFastBadge ? (
-              <span className="shrink-0 text-muted-foreground/45">·</span>
+              <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">·</span>
             ) : null}
             <span className="shrink-0">{contextWindowLabel}</span>
           </>
@@ -668,7 +672,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         <span>{visiblePrimaryTriggerLabel ?? t("chat:traitsPicker_options")}</span>
         {showsFastBadge ? (
           <>
-            <span className="text-muted-foreground/45">·</span>
+            <span className="text-[var(--color-text-foreground-tertiary)]">·</span>
             <span className="inline-flex items-center gap-1">
               <FastModeIcon aria-hidden="true" className="size-3 text-[hsl(var(--chart-4))]" />
               <span>{t("chat:traitsPicker_fast")}</span>
@@ -678,7 +682,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         {contextWindowLabel ? (
           <>
             {visiblePrimaryTriggerLabel || showsFastBadge ? (
-              <span className="text-muted-foreground/45">·</span>
+              <span className="text-[var(--color-text-foreground-tertiary)]">·</span>
             ) : null}
             <span>{contextWindowLabel}</span>
           </>

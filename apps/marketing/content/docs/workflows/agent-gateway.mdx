@@ -100,7 +100,7 @@ Do not edit until findings are reported.
 
 ## Wait instead of polling
 
-Use `synara_wait_for_threads` to wait for authorized child tasks rather than repeatedly listing state or sending status messages.
+A thread that creates tasks for itself is resumed with their results when every initial run has finished, so it can end its turn instead of waiting. The creation result says whether that applies. When it does not, or the same turn needs the results, use `synara_wait_for_threads` rather than repeatedly listing state or sending status messages.
 
 The gateway publishes bounded wait limits. A timeout means the wait ended; it does not mean the child failed or stopped. Read the current state before deciding what to do next.
 
@@ -122,7 +122,7 @@ Where authorized, the gateway can expose actions including:
 - `synara_set_thread_title`
 - `synara_set_thread_archived`
 
-Use `synara_send_message` for a specific correction or follow-up. Do not flood a running task with repeated status requests.
+Use `synara_send_message` for a specific correction or follow-up. By default it reaches a running task as early as it can without interrupting it. Do not flood a running task with repeated status requests.
 
 Interrupt when the work is unsafe, clearly out of scope, stuck without progress, or no longer needed. Read the post-interrupt state before assuming all provider processes and effects stopped instantly.
 

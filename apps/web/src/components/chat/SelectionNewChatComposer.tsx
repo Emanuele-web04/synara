@@ -20,6 +20,7 @@ import { DisclosureRegion } from "../ui/DisclosureRegion";
 import { TRANSCRIPT_SELECTION_ACTION_HEIGHT_PX } from "./chatSelectionActions";
 import type { PendingTranscriptSelectionAction } from "./useTranscriptAssistantSelectionAction";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 interface SelectionNewChatComposerProps {
   action: PendingTranscriptSelectionAction;
@@ -115,15 +116,20 @@ export function SelectionNewChatComposer({
     submittingRef.current = true;
     setBusy(true);
     setError(null);
-    try {
-      await (intent === "send" ? onSend : onOpenInChat)(nextPrompt, envMode);
-      onClose();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("chat:couldNotStartTheChatTryAgain"));
-    } finally {
-      submittingRef.current = false;
-      setBusy(false);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          await (intent === "send" ? onSend : onOpenInChat)(nextPrompt, envMode);
+          onClose();
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : t("chat:couldNotStartTheChatTryAgain"));
+        }
+      },
+      () => {
+        submittingRef.current = false;
+        setBusy(false);
+      },
+    );
   };
 
   return (

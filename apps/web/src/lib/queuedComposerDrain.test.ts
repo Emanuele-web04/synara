@@ -19,6 +19,7 @@ import { initialState } from "../storeState";
 import { makeActivity, makeState, makeThread } from "../storeTestFixtures";
 import type { Thread, ThreadSession } from "../types";
 import { updateThreadDispatch, useThreadDispatchStore } from "./chatDispatchStore";
+import * as queuedDispatch from "./queuedComposerDispatch";
 import {
   armQueuedComposerSteerGate,
   cancelQueuedComposerWorktreeHandoff,
@@ -361,11 +362,56 @@ describe("queued composer drain watcher", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     resetQueuedComposerDrainForTests();
     resetComposerDraftStore();
-    useThreadDispatchStore.setState({ threads: {} });
-    useStore.setState(initialState);
+    useThreadDispatchStore.setState(useThreadDispatchStore.getInitialState(), true);
+    useStore.setState(useStore.getInitialState(), true);
   });
+
+  it.each([1, 2])(
+    "keeps draining when one of two watchers unsubscribes %i times",
+    async (times) => {
+      const leave = startQueuedComposerDrainWatcher();
+      for (let i = 0; i < times; i++) leave();
+      seedThread(makeThread({ id: THREAD_ID, session: makeSession("ready") }));
+      useComposerDraftStore
+        .getState()
+        .enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("remaining"));
+      await flushDrain();
+      expect(dispatch).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["pending tick", "late view release"])(
+    "leaves the queue intact after the last watcher stops (%s)",
+    async (trigger) => {
+      resetQueuedComposerDrainForTests();
+      const headless = vi
+        .spyOn(queuedDispatch, "dispatchQueuedComposerTurnHeadless")
+        .mockResolvedValue(true);
+      const stop = startQueuedComposerDrainWatcher({ dispatch });
+      seedThread(makeThread({ id: THREAD_ID, session: makeSession("ready") }));
+      if (trigger === "late view release") {
+        claimQueuedComposerAutoDispatch(THREAD_ID);
+        stop();
+      }
+      useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("deferred"));
+      if (trigger === "pending tick") stop();
+      else releaseQueuedComposerAutoDispatch(THREAD_ID);
+      await flushDrain();
+      expect(headless).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns[0]?.id).toBe(
+        "deferred",
+      );
+
+      const stopNext = startQueuedComposerDrainWatcher({ dispatch });
+      await flushDrain();
+      expect(dispatch).toHaveBeenCalledOnce();
+      stopNext();
+    },
+  );
 
   it.each([null, "waiting", "resuming"] as const)(
     "sends a closed provider's failed queue head after Resume once host recovery %s clears",
@@ -578,6 +624,35 @@ describe("queued composer drain watcher", () => {
     );
   });
 
+  it("waits for a restored queue head's images before sending it", async () => {
+    seedThread(makeThread({ id: THREAD_ID, session: makeSession("ready") }));
+    const pendingImage = {
+      id: "img-1",
+      name: "image.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      blobKey: `${THREAD_ID}:queued-queued-1-img-1`,
+    };
+    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, {
+      ...makeQueuedChatTurn("queued-1"),
+      pendingBlobImages: [pendingImage],
+    } as QueuedComposerTurn);
+
+    await flushDrain();
+    expect(dispatch).not.toHaveBeenCalled();
+
+    const file = new File([new Uint8Array(4)], "image.png", { type: "image/png" });
+    useComposerDraftStore.getState().resolveQueuedTurnPendingImages(THREAD_ID, "queued-1", {
+      images: [{ type: "image", ...pendingImage, previewUrl: "blob:restored-image", file }],
+    });
+
+    await vi.waitFor(() => {
+      expect(dispatch).toHaveBeenCalledTimes(1);
+    });
+    const sent = dispatch.mock.calls[0]?.[0].queuedTurn;
+    expect(sent?.kind === "chat" ? sent.images.map((image) => image.id) : []).toEqual(["img-1"]);
+  });
+
   it("holds a background queue after a stopped turn until the user resumes it", async () => {
     seedThread(
       makeThread({
@@ -629,27 +704,6 @@ describe("queued composer drain watcher", () => {
     );
 
     releaseHold();
-    seedThread(
-      makeThread({
-        id: THREAD_ID,
-        session: makeSession("ready"),
-        latestTurn: makeLatestTurn("completed"),
-      }),
-    );
-    await vi.waitFor(() => {
-      expect(dispatch).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("keeps draining a background queue after a turn that completed normally", async () => {
-    seedThread(
-      makeThread({
-        id: THREAD_ID,
-        session: makeSession("running", LIVE_TURN_ID),
-        latestTurn: makeLatestTurn("running"),
-      }),
-    );
-    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("queued-1"));
     seedThread(
       makeThread({
         id: THREAD_ID,

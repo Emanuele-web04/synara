@@ -41,7 +41,7 @@ const pillars = [
     Icon: LuEyeOff,
     title: "Analytics choices stay with each installation",
     description:
-      "Product analytics exclude code, prompts and chats. Stable and Beta default off; Remote from .18 and iPhone/iPad from build 139 default on with an off switch. Random analytics IDs are separate from login and billing. Beta crash diagnostics are separate and always on.",
+      "Product analytics exclude code, prompts and chats. Stable after 1.6.5, Remote from .18 and iPhone/iPad from build 139 default on with an off switch. Random analytics IDs are separate from login and billing. Only Remote sends crash diagnostics, under the same switch.",
   },
 ];
 

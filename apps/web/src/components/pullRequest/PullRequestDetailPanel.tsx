@@ -1,9 +1,9 @@
 // FILE: PullRequestDetailPanel.tsx
 // Purpose: Orchestrator for the pull request detail surface — owns the queries, gh-backed
 //          actions (merge/ready/draft/close/reopen, fix findings, resolve conflicts, Send to
-//          agent), the tab state, and the confirm dialogs. Two hosts: the chat thread's right dock
-//          (a compact tab header, the default) and the code review page (`layout="page"`: the
-//          GitHub item page shell shared with issues). The action controls themselves live in
+//          agent), the tab state, and the confirm dialogs. Two hosts, one look: the chat thread's
+//          right dock (the default) and the code review page (`layout="page"`), both in the GitHub
+//          item page shell shared with issues. The action controls themselves live in
 //          PullRequestActions; Summary, Timeline, and Changes render in their own tab components.
 // Layer: Pull request presentation
 // Exports: PullRequestDetailPanel
@@ -17,9 +17,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 
 import {
-  CHAT_HEADER_CONTROL_CLASS_NAME,
-  CHAT_HEADER_ICON_CONTROL_CLASS_NAME,
-  CHAT_HEADER_ICON_STRENGTH_CLASS_NAME,
   CHAT_HEADER_SPLIT_LEADING_CLASS_NAME,
   CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
   ChatHeaderSplitGroup,
@@ -32,14 +29,22 @@ import {
   createPullRequestContextDraft,
 } from "~/components/chat/environment/environmentPullRequest.logic";
 import { Button } from "~/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { IconButton } from "~/components/ui/icon-button";
-import { Menu, MenuTrigger } from "~/components/ui/menu";
+import { Menu, MenuItem, MenuTrigger } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
-import { ChevronDownIcon, EllipsisIcon, ExternalLinkIcon, XIcon } from "~/lib/icons";
+import { MENU_ICON_CLASS_NAME } from "~/components/chat/composerPickerStyles";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  EllipsisIcon,
+  GitHubMarkIcon,
+  LoaderIcon,
+  XIcon,
+} from "~/lib/icons";
 import {
   pullRequestActionMutationOptions,
   pullRequestDetailQueryOptions,
+  pullRequestEditTitleMutationOptions,
   pullRequestQueryErrorState,
 } from "~/lib/pullRequestReactQuery";
 import { cn } from "~/lib/utils";
@@ -47,7 +52,9 @@ import { ensureNativeApi } from "~/nativeApi";
 import { useStartGitHubItemThread } from "~/hooks/useStartGitHubItemThread";
 import {
   GitHubItemAgentActions,
+  TOP_BAR_COMPACT_LABEL_CLASS_NAME,
   TOP_BAR_NARROW_LABEL_CLASS_NAME,
+  TOP_BAR_PILL_CLASS_NAME,
   type GitHubItemSendTarget,
 } from "./GitHubItemAgentActions";
 import { GitHubItemHeader } from "./GitHubItemHeader";
@@ -79,9 +86,8 @@ import { PullRequestConfirmActionDialog } from "./PullRequestConfirmActionDialog
 import { PullRequestDiffStat } from "./PullRequestDiffStat";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
 import { PullRequestStateGlyph } from "./PullRequestStateGlyph";
-import { PullRequestPageSummary, PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { PullRequestPageSummary } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
-import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { PullRequestWarningNote } from "./PullRequestWarningNote";
 import { assessPullRequestStack, pullRequestMergeBlocker } from "./pullRequestStack.logic";
 import { useTranslation } from "~/i18n";
@@ -94,32 +100,12 @@ const ACTION_SUCCESS_LABELS: Record<PullRequestAction, string> = {
   draft: "Converted to draft",
   close: "Pull request closed",
   reopen: "Pull request reopened",
+  approve: "Pull request approved",
 };
 
-// The dock's tab row; the page names the diff "Changes" and puts it before Timeline.
-const DOCK_TABS: ReadonlyArray<{ value: DetailTab; labelKey: string }> = [
-  { value: "summary", labelKey: "chat:timeline_summaryLabel" },
-  { value: "timeline", labelKey: "git:timeline" },
-  { value: "code", labelKey: "common:code" },
-];
-
-// Dock header icon controls follow the chat-header recipe (chrome variant + fixed 28px square +
-// full-strength glyph) so they sit level with the Merge pill and the dock chips.
-const DOCK_ICON_BUTTON_CLASS_NAME = cn(
-  CHAT_HEADER_ICON_CONTROL_CLASS_NAME,
-  CHAT_HEADER_ICON_STRENGTH_CLASS_NAME,
-);
-
-// The dock's filled pill: the shared 28px control height, and the label pinned to the ui size on
-// every breakpoint (Button's xs size would drop it to 10px on desktop). `font-normal` matches the
-// flat chips it sits beside.
-const DOCK_PRIMARY_BUTTON_CLASS_NAME = cn(
-  CHAT_HEADER_CONTROL_CLASS_NAME,
-  "px-3 text-ui font-normal sm:text-ui",
-);
-
-// The page top bar's Merge / Ready for review.
-const PAGE_PRIMARY_BUTTON_CLASS_NAME = "gap-1.5 px-3 font-medium";
+// The chevron half of a page top bar split pill (Approve, Merge): the pill's height, a narrow
+// width, and the hairline it shares with the label half.
+const PAGE_SPLIT_CHEVRON_CLASS_NAME = "h-8 border-s px-2 sm:h-8";
 
 // Lazy: the diff renderer + worker pool are heavyweight and only needed on the Code tab.
 const PullRequestCodeTab = lazy(() => import("./PullRequestCodeTab"));
@@ -139,8 +125,8 @@ export function PullRequestDetailPanel({
 }: {
   input: PullRequestDetailInput;
   initialTab?: DetailTab;
-  /** "dock" (default): compact tab header for the chat dock. "page": the code review page's
-   *  detail, in the GitHub item page shell. */
+  /** "dock" (default): the chat dock, with a close control and Send / Ask in its "…" menu.
+   *  "page": the code review page, with pin, Send to agent, and the side chat composer. */
   layout?: "dock" | "page";
   onClose?: () => void;
   /** Page layout on a narrow window: return to the list. */
@@ -197,6 +183,7 @@ export function PullRequestDetailPanel({
   const actionInFlightRef = useRef(false);
   const detailQuery = useQuery(pullRequestDetailQueryOptions(input, { pollingEnabled }));
   const actionMutation = useMutation(pullRequestActionMutationOptions(queryClient));
+  const editTitleMutation = useMutation(pullRequestEditTitleMutationOptions(queryClient));
   const detail = detailQuery.data;
   const detailErrorState = pullRequestQueryErrorState(detailQuery);
   // Fix findings, Resolve conflicts, and Send to agent all hand the pull request to a fresh
@@ -244,6 +231,25 @@ export function PullRequestDetailPanel({
       .finally(() => {
         actionInFlightRef.current = false;
       });
+  };
+
+  // The detail shows the new title at once; a refusal puts the old one back and says why.
+  const renameTitle = (title: string) => {
+    editTitleMutation.mutate(
+      { projectId: input.projectId, repository: input.repository, number: input.number, title },
+      {
+        onSuccess: () => {
+          toastManager.add({ type: "success", title: t("git:pullRequestTitleUpdated") });
+        },
+        onError: (error) => {
+          toastManager.add({
+            type: "error",
+            title: t("git:couldNotRenameThePullRequest"),
+            description: error instanceof Error ? error.message : t("git:gitHubCLIActionFailed"),
+          });
+        },
+      },
+    );
   };
 
   const sendToAgent = (projectId: GitHubItemSendTarget["projectId"]) => {
@@ -343,7 +349,12 @@ export function PullRequestDetailPanel({
     : null;
   const primaryBlocked = isPullRequestPrimaryActionBlocked(primaryAction);
   const changeDraftState = (next: "draft" | "ready") => void runAction(next);
-  const primaryButton = (size: "xs" | "sm", className: string, labelClassName?: string) =>
+  const primaryButton = (
+    size: "xs" | "default",
+    className: string,
+    labelClassName?: string,
+    look?: { shape: "capsule"; variant: "default" | "subtle" },
+  ) =>
     primaryAction ? (
       <PullRequestPrimaryButton
         action={primaryAction}
@@ -354,6 +365,7 @@ export function PullRequestDetailPanel({
         size={size}
         className={className}
         {...(labelClassName ? { labelClassName } : {})}
+        {...(look ?? {})}
       />
     ) : null;
   const actionsMenu = detail ? (
@@ -420,275 +432,254 @@ export function PullRequestDetailPanel({
     />
   );
 
-  if (layout === "page") {
-    const host = pageHost ?? DETACHED_GITHUB_ITEM_PAGE_HOST;
-    const composer = detail ? (
-      <GitHubItemAskComposer
-        noun="pull request"
-        defaultProjectId={detail.projectId}
-        sendTargets={sendTargets}
-        buildTarget={(projectId) => ({
-          projectId,
-          source: githubItemCardSourceFromPullRequest(detail),
-        })}
-        host={host}
-        onSendToAgent={sendToAgent}
-      />
-    ) : null;
-    const pageTabs: ReadonlyArray<GitHubItemTabOption<DetailTab>> = [
-      { value: "summary", label: t("chat:timeline_summaryLabel") },
-      {
-        value: "code",
-        label: t("git:panel_changes"),
-        trailing: detail ? (
-          <PullRequestDiffStat
-            additions={detail.additions}
-            deletions={detail.deletions}
-            tone="diff"
-            // Dropped with the other top bar words once the bar is narrow.
-            className="text-ui-xs @max-[46rem]/topbar:hidden"
-          />
-        ) : null,
-      },
-      { value: "timeline", label: t("git:timeline") },
-    ];
-    // Merge and its options are one split control: the label acts, the chevron opens the menu.
-    // With no primary action the menu hangs off a quiet "…" instead.
-    const menuTrigger = (children: ReactNode, className: string) => (
-      <MenuTrigger
-        render={
-          <Button
-            size="sm"
-            variant={primaryAction ? (primaryBlocked ? "subtle" : "default") : "ghost"}
-            aria-label={t("workspace:workspaceFilePreviewHeader_moreActions")}
-            title={t("workspace:workspaceFilePreviewHeader_moreActions")}
-            className={className}
-          />
-        }
-      >
-        {children}
-      </MenuTrigger>
-    );
-    const actions = detail ? (
-      <>
-        {stackPopover}
-        <GitHubItemPageIconActions
-          url={detail.url}
-          itemLabel={`pull request #${detail.number}`}
-          pin={host.pin}
+  // The chat dock and the code review page share one shell: the same tabs, header, info card,
+  // and description. The dock has no pin, side chat composer, or Send to agent pill (Send and
+  // Ask live in its "…" menu), and ends with a close control.
+  const host = pageHost ?? DETACHED_GITHUB_ITEM_PAGE_HOST;
+  const composer = detail ? (
+    <GitHubItemAskComposer
+      noun="pull request"
+      defaultProjectId={detail.projectId}
+      sendTargets={sendTargets}
+      buildTarget={(projectId) => ({
+        projectId,
+        source: githubItemCardSourceFromPullRequest(detail),
+      })}
+      host={host}
+      onSendToAgent={sendToAgent}
+    />
+  ) : null;
+  const pageTabs: ReadonlyArray<GitHubItemTabOption<DetailTab>> = [
+    { value: "summary", label: t("chat:timeline_summaryLabel") },
+    {
+      value: "code",
+      label: t("git:panel_changes"),
+      trailing: detail ? (
+        <PullRequestDiffStat
+          additions={detail.additions}
+          deletions={detail.deletions}
+          tone="diff"
+          // Kept at every width: how much a pull request changes is read at a glance.
+          className="text-ui-sm"
         />
+      ) : null,
+    },
+    { value: "timeline", label: t("git:timeline") },
+  ];
+  // Approve leads while the pull request still waits for a review; once GitHub reports it
+  // approved, Merge is the next step and takes the filled pill back.
+  const canApprove = detail?.state === "open" && !detail.isDraft;
+  const approveLeads = canApprove && detail?.reviewDecision !== "APPROVED";
+  const mergeVariant = primaryBlocked || approveLeads ? "subtle" : "default";
+  const approving = pendingAction === "approve";
+  const approveControl =
+    detail && canApprove ? (
+      <Menu>
+        <ChatHeaderSplitGroup label={t("git:approveActions")}>
+          <Button
+            shape="capsule"
+            variant={approveLeads ? "default" : "subtle"}
+            disabled={actionPending}
+            onClick={() => runAction("approve")}
+            className={cn(CHAT_HEADER_SPLIT_LEADING_CLASS_NAME, TOP_BAR_PILL_CLASS_NAME)}
+          >
+            {approving ? <LoaderIcon className="size-3.5 animate-spin" /> : <CheckIcon />}
+            <span className={TOP_BAR_NARROW_LABEL_CLASS_NAME}>
+              {approving ? t("git:approving") : t("git:approve")}
+            </span>
+          </Button>
+          <MenuTrigger
+            render={
+              <Button
+                shape="capsule"
+                variant={approveLeads ? "default" : "subtle"}
+                aria-label={t("git:approveActions")}
+                title={t("git:approveActions")}
+                className={cn(
+                  CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
+                  PAGE_SPLIT_CHEVRON_CLASS_NAME,
+                  approveLeads ? "border-s-primary-foreground/20" : "border-s-border",
+                )}
+              />
+            }
+          >
+            <ChevronDownIcon aria-hidden className="size-3.5" />
+          </MenuTrigger>
+        </ChatHeaderSplitGroup>
+        <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
+          <MenuItem disabled={actionPending} onClick={() => runAction("approve")}>
+            <CheckIcon className={MENU_ICON_CLASS_NAME} />
+            <span>{t("git:approve")}</span>
+          </MenuItem>
+          <MenuItem
+            onClick={() => void ensureNativeApi().shell.openExternal(`${detail.url}/files`)}
+          >
+            <GitHubMarkIcon className={MENU_ICON_CLASS_NAME} />
+            <span>{t("git:reviewOnGitHub")}</span>
+          </MenuItem>
+        </ComposerPickerMenuPopup>
+      </Menu>
+    ) : null;
+  // Merge and its options are one split control: the label acts, the chevron opens the menu.
+  // With no primary action the menu hangs off a quiet round "…" instead.
+  const menuTrigger = (children: ReactNode, className: string) => (
+    <MenuTrigger
+      render={
+        <Button
+          shape="capsule"
+          variant={primaryAction ? mergeVariant : "ghost"}
+          aria-label={t("workspace:workspaceFilePreviewHeader_moreActions")}
+          title={t("workspace:workspaceFilePreviewHeader_moreActions")}
+          className={className}
+        />
+      }
+    >
+      {children}
+    </MenuTrigger>
+  );
+  const actions = detail ? (
+    <>
+      {stackPopover}
+      <GitHubItemPageIconActions
+        url={detail.url}
+        itemLabel={`pull request #${detail.number}`}
+        pin={layout === "page" ? host.pin : undefined}
+      />
+      {layout === "page" ? (
         <GitHubItemAgentActions
           sendTargets={sendTargets}
           sending={preparingThread === "send"}
           onSendToAgent={sendToAgent}
+          labelClassName={TOP_BAR_COMPACT_LABEL_CLASS_NAME}
         />
-        <Menu>
-          {primaryAction ? (
-            <ChatHeaderSplitGroup label={t("git:mergeActions")}>
-              {primaryButton(
-                "sm",
-                cn(CHAT_HEADER_SPLIT_LEADING_CLASS_NAME, PAGE_PRIMARY_BUTTON_CLASS_NAME),
-                TOP_BAR_NARROW_LABEL_CLASS_NAME,
-              )}
-              {menuTrigger(
-                <ChevronDownIcon aria-hidden className="size-3.5" />,
-                cn(
-                  CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
-                  // The halves share one hairline instead of a border: tinted on the filled pair,
-                  // the plain border tone on the neutral pair a blocked Merge drops to.
-                  "border-s px-1.5",
-                  primaryBlocked ? "border-s-border" : "border-s-primary-foreground/20",
-                ),
-              )}
-            </ChatHeaderSplitGroup>
-          ) : (
-            menuTrigger(<EllipsisIcon aria-hidden className="size-4" />, "px-1.5")
-          )}
-          <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
-            {actionsMenu}
-          </ComposerPickerMenuPopup>
-        </Menu>
-      </>
-    ) : null;
-    return (
-      <GitHubItemDetailPage
-        onBack={onBack}
-        tabs={
-          <GitHubItemTabs
-            label={t("git:pullRequestDetailTabs")}
-            tabs={pageTabs}
-            value={tab}
-            onChange={setTab}
-          />
-        }
-        actions={actions}
-        query={{
-          isPending: detailQuery.isPending,
-          initialError: detailErrorState.initialError,
-          onRetry: () => void detailQuery.refetch(),
-          loaded: detail !== undefined,
-        }}
-        notFound={{
-          title: t("git:pullRequestNotFound"),
-          description: t("git:theSelectedPullRequestCouldNotBeLoaded"),
-        }}
-        banners={banners}
-        overlay={confirmDialog}
-      >
-        {!detail ? null : tab === "summary" ? (
-          <GitHubItemPageBody
-            header={
-              <GitHubItemHeader
-                item={{ kind: "pullRequest", ...detail }}
-                {...(detail.state === "open"
-                  ? {
-                      stateMenu: (
-                        <PullRequestDraftStateItems
-                          isDraft={detail.isDraft}
-                          disabled={actionPending}
-                          onChange={changeDraftState}
-                        />
-                      ),
-                    }
-                  : {})}
-              />
-            }
-            info={(variant) => (
-              <PullRequestInfo
-                detail={detail}
-                variant={variant}
-                threads={host.threads}
-                onOpenThread={host.onOpenThread}
-              />
+      ) : null}
+      {approveControl}
+      <Menu>
+        {primaryAction ? (
+          <ChatHeaderSplitGroup label={t("git:mergeActions")}>
+            {primaryButton(
+              "default",
+              cn(CHAT_HEADER_SPLIT_LEADING_CLASS_NAME, TOP_BAR_PILL_CLASS_NAME),
+              TOP_BAR_NARROW_LABEL_CLASS_NAME,
+              { shape: "capsule", variant: mergeVariant },
             )}
-            composer={composer}
-          >
-            <PullRequestPageSummary detail={detail} />
-          </GitHubItemPageBody>
+            {menuTrigger(
+              <ChevronDownIcon aria-hidden className="size-3.5" />,
+              cn(
+                CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
+                PAGE_SPLIT_CHEVRON_CLASS_NAME,
+                // The halves share one hairline instead of a border: tinted on the filled pair,
+                // the plain border tone on the neutral pair a blocked or secondary Merge uses.
+                mergeVariant === "subtle" ? "border-s-border" : "border-s-primary-foreground/20",
+              ),
+            )}
+          </ChatHeaderSplitGroup>
         ) : (
-          <GitHubItemTabBody
-            glyph={
-              <PullRequestStateGlyph
-                state={detail.state}
-                isDraft={detail.isDraft}
-                mergeability={detail.mergeability}
-              />
-            }
-            title={detail.title}
-            // The diff fills the pane edge to edge; the composer would cover it.
-            composer={tab === "timeline" ? composer : null}
-          >
-            {tab === "timeline" ? (
-              <PullRequestTimelineTab detail={detail} />
-            ) : (
-              <Suspense fallback={<PullRequestDetailSkeleton />}>
-                <PullRequestCodeTab input={input} detail={detail} />
-              </Suspense>
-            )}
-          </GitHubItemTabBody>
+          menuTrigger(<EllipsisIcon aria-hidden className="size-4" />, "size-8 px-0 sm:size-8")
         )}
-      </GitHubItemDetailPage>
-    );
-  }
-
+        <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
+          {actionsMenu}
+        </ComposerPickerMenuPopup>
+      </Menu>
+    </>
+  ) : null;
+  const closeControl = onClose ? (
+    <IconButton
+      variant="ghost"
+      size="icon-sm"
+      label={t("git:closePullRequestPanel")}
+      tooltip={t("common:app_close")}
+      tooltipSide="bottom"
+      className="size-8 rounded-full sm:size-8"
+      onClick={onClose}
+    >
+      <XIcon className="size-4" />
+    </IconButton>
+  ) : null;
   return (
-    <div className="flex h-full min-h-0 w-full flex-col app-content-surface text-foreground">
-      {/* No rule under the header: the tab row already reads as its own band, and the section
-          borders further down are the only dividers the panel needs. No state glyph either:
-          the dock tab above already carries it, and the Summary tab spells the state out. */}
-      <header className="flex min-h-12 shrink-0 items-center gap-2 px-2">
-        {/* Scrolls rather than slides under the actions when the pane is very narrow. */}
+    <GitHubItemDetailPage
+      onBack={onBack}
+      tabs={
         <GitHubItemTabs
           label={t("git:pullRequestDetailTabs")}
-          tabs={DOCK_TABS.map((tab) => ({ value: tab.value, label: t(tab.labelKey) }))}
+          tabs={pageTabs}
           value={tab}
           onChange={setTab}
-          className="turn-chip-strip overflow-x-auto"
+          appearance="segmented"
         />
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {detail ? (
-            <>
-              {stackPopover}
-              <IconButton
-                variant="chrome"
-                label={t("git:openInExternalBrowser")}
-                tooltip={t("git:openInExternalBrowser")}
-                className={DOCK_ICON_BUTTON_CLASS_NAME}
-                onClick={() => void ensureNativeApi().shell.openExternal(detail.url)}
-              >
-                <ExternalLinkIcon />
-              </IconButton>
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <IconButton
-                      variant="chrome"
-                      label={t("workspace:workspaceFilePreviewHeader_moreActions")}
-                      title={t("workspace:workspaceFilePreviewHeader_moreActions")}
-                      className={DOCK_ICON_BUTTON_CLASS_NAME}
-                    >
-                      <EllipsisIcon />
-                    </IconButton>
+      }
+      actions={
+        <>
+          {actions}
+          {closeControl}
+        </>
+      }
+      query={{
+        isPending: detailQuery.isPending,
+        initialError: detailErrorState.initialError,
+        onRetry: () => void detailQuery.refetch(),
+        loaded: detail !== undefined,
+      }}
+      notFound={{
+        title: t("git:pullRequestNotFound"),
+        description: t("git:theSelectedPullRequestCouldNotBeLoaded"),
+      }}
+      banners={banners}
+      overlay={confirmDialog}
+    >
+      {!detail ? null : tab === "summary" ? (
+        <GitHubItemPageBody
+          header={
+            <GitHubItemHeader
+              item={{ kind: "pullRequest", ...detail }}
+              onRenameTitle={renameTitle}
+              {...(detail.state === "open"
+                ? {
+                    stateMenu: (
+                      <PullRequestDraftStateItems
+                        isDraft={detail.isDraft}
+                        disabled={actionPending}
+                        onChange={changeDraftState}
+                      />
+                    ),
                   }
-                />
-                <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
-                  {actionsMenu}
-                </ComposerPickerMenuPopup>
-              </Menu>
-              {/* One pill, no method chevron: the method lives in the "…" menu beside the
-                  other merge-adjacent actions. */}
-              {primaryButton("xs", DOCK_PRIMARY_BUTTON_CLASS_NAME)}
-            </>
-          ) : null}
-          {onClose ? (
-            <IconButton
-              variant="chrome"
-              label={t("git:closePullRequestPanel")}
-              tooltip={t("common:app_close")}
-              className={DOCK_ICON_BUTTON_CLASS_NAME}
-              onClick={onClose}
-            >
-              <XIcon />
-            </IconButton>
-          ) : null}
-        </div>
-      </header>
-
-      <div className="min-h-0 flex-1 overflow-hidden">
-        {detailQuery.isPending ? (
-          <PullRequestDetailSkeleton />
-        ) : detailErrorState.initialError ? (
-          <PullRequestsUnavailableState
-            error={detailErrorState.initialError}
-            onRetry={() => void detailQuery.refetch()}
-          />
-        ) : !detail ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyTitle>{t("git:pullRequestNotFound")}</EmptyTitle>
-              <EmptyDescription>{t("git:theSelectedPullRequestCouldNotBeLoaded")}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <div className="flex h-full min-h-0 flex-col">
-            {banners}
-            <div className="min-h-0 flex-1">
-              {tab === "summary" ? (
-                <PullRequestSummaryTab detail={detail} showHeading />
-              ) : tab === "timeline" ? (
-                <PullRequestTimelineTab detail={detail} />
-              ) : (
-                <Suspense fallback={<PullRequestDetailSkeleton />}>
-                  <PullRequestCodeTab input={input} detail={detail} />
-                </Suspense>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {confirmDialog}
-    </div>
+                : {})}
+            />
+          }
+          info={
+            <PullRequestInfo
+              detail={detail}
+              threads={host.threads}
+              onOpenThread={host.onOpenThread}
+            />
+          }
+          composer={composer}
+        >
+          <PullRequestPageSummary detail={detail} />
+        </GitHubItemPageBody>
+      ) : (
+        <GitHubItemTabBody
+          glyph={
+            <PullRequestStateGlyph
+              state={detail.state}
+              isDraft={detail.isDraft}
+              mergeability={detail.mergeability}
+            />
+          }
+          title={detail.title}
+          // The diff fills the pane edge to edge; the composer would cover it.
+          composer={tab === "timeline" ? composer : null}
+        >
+          {tab === "timeline" ? (
+            <PullRequestTimelineTab detail={detail} />
+          ) : (
+            <Suspense fallback={<PullRequestDetailSkeleton />}>
+              <PullRequestCodeTab input={input} detail={detail} />
+            </Suspense>
+          )}
+        </GitHubItemTabBody>
+      )}
+    </GitHubItemDetailPage>
   );
 }
 

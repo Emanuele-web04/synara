@@ -1,0 +1,184 @@
+/* FILE: mateInfo.css
+   Purpose: A mate's info panel (MateInfoPanel.tsx), docked on the right of its chat: round grey
+            icon buttons at its top corners, the mate's face and name centered over the app's
+            SegmentedPicker (Activity | Library); the Library's SearchInput and FilterPillGroup
+            bring their own styles. Then rounded grey cards of one-line rows. Beside the chat it
+            pushes it; on a narrow window it lies over the chat's right edge. Its width slides
+            with the disclosure width motion (disclosureMotion.ts); the content keeps its own
+            width so nothing reflows while it slides. Kit tokens only (kit/holobot.css). */
+
+.hb .mate-info {
+  --mate-info-width: 340px;
+  position: relative;
+  z-index: var(--hb-z-strip);
+  flex: none;
+  height: 100%;
+  min-height: 0;
+}
+.hb .mate-info__inner {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: var(--mate-info-width);
+  max-width: 100vw;
+  height: 100%;
+  /* Starts under the window's top strip, as the chat's rows do, so the buttons and the face
+     never sit on the title bar. */
+  padding-top: var(--app-top-strip-height, 0px);
+  border-left: var(--hb-hairline) solid var(--hb-border);
+  color: var(--foreground);
+  font-family: var(--font-ui-family);
+}
+/* Too narrow to share the window with the chat: over its right edge, on the page's surface. */
+@media (max-width: 960px) {
+  .hb .mate-info {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+  }
+  .hb .mate-info__inner {
+    background: var(--background);
+    box-shadow: var(--hb-shadow-dialog);
+  }
+}
+
+.hb .mate-info__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--hb-gap) var(--hb-gap) 0;
+}
+.hb .mate-info__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--hb-gutter) var(--hb-gutter-lg);
+}
+.hb .mate-info__head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--hb-gap);
+  padding: var(--hb-gap) 0 var(--hb-gutter);
+}
+.hb .mate-info__name {
+  margin: 0;
+  max-width: 100%;
+  font-size: calc(var(--app-font-size-ui-lg) * 1.3);
+  font-weight: var(--hb-weight-semibold);
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* Library: the kinds and the sort button, under the search. */
+.hb .mate-info__filters {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  margin-top: var(--hb-gap);
+}
+.hb .mate-info__sort {
+  margin-left: auto;
+}
+
+/* Cards of rows. */
+.hb .mate-info__group {
+  margin-top: var(--hb-gutter);
+}
+.hb .mate-info__group-title {
+  margin: 0 0 var(--hb-gap-sm) var(--hb-gap);
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-sm);
+  font-weight: normal;
+}
+.hb .mate-info__card {
+  display: flex;
+  flex-direction: column;
+  padding: var(--hb-gap-sm);
+  border-radius: var(--radius-2xl);
+  background: var(--hb-btn-wash);
+}
+.hb .mate-info__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hb .mate-info__row {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap);
+  width: 100%;
+  min-height: var(--hb-control);
+  padding: var(--hb-gap-sm);
+  border: 0;
+  border-radius: var(--hb-radius-md);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--app-font-size-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.hb .mate-info__row:hover:not(:disabled) {
+  background: var(--hb-btn-wash);
+}
+.hb .mate-info__row:disabled {
+  cursor: default;
+}
+.hb .mate-info__lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--hb-control-xs);
+  height: var(--hb-control-xs);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+}
+.hb .mate-info__thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.hb .mate-info__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .mate-info__meta {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .mate-info__more {
+  align-self: center;
+  margin-top: var(--hb-gap-xs);
+  padding: var(--hb-gap-sm) var(--hb-gap);
+  border: 0;
+  border-radius: var(--hb-pill);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--app-font-size-ui);
+  cursor: pointer;
+}
+.hb .mate-info__more:hover {
+  color: var(--foreground);
+}
+.hb .mate-info__empty {
+  margin: var(--hb-gutter) 0 0;
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-sm);
+  line-height: 1.5;
+  text-align: center;
+}

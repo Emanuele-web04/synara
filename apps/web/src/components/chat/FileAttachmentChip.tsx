@@ -5,8 +5,8 @@
 
 import { formatBytes } from "@synara/shared/formatBytes";
 
-import { basenameOfPath } from "~/file-icons";
-import { FileIcon } from "~/lib/icons";
+import { basenameOfPath, getAttachmentIconName } from "~/file-icons";
+import { AttachedFileIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { type ChatFileAttachment } from "../../types";
 import { COMPOSER_ATTACHMENT_CHIP_CLASS_NAME } from "../composerInlineChip";
@@ -125,9 +125,11 @@ function FileAttachmentPillTrigger({
       )}
     >
       <span className="inline-flex h-7 min-w-0 max-w-[16rem] items-center gap-1.5 rounded-full pl-2 pr-2">
-        <FileIcon className="size-3.5 shrink-0 text-muted-foreground/90" />
+        <AttachedFileIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">{file.name}</span>
-        <span className="shrink-0 text-muted-foreground/70">{formatBytes(file.sizeBytes)}</span>
+        <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">
+          {formatBytes(file.sizeBytes)}
+        </span>
         {nonPersisted ? <DraftAttachmentWarningIcon /> : null}
       </span>
       {onRemove ? (
@@ -141,6 +143,10 @@ function FileAttachmentPillTrigger({
     </span>
   );
 }
+
+// Text attachments (Markdown, plain text) wear the same page glyph as a pasted-text card,
+// so a dropped .md and a compacted paste read as the same kind of thing.
+const TEXT_ATTACHMENT_ICON_NAMES = new Set(["markdown", "file-text", "page-text"]);
 
 export function FileAttachmentChip({
   file,
@@ -158,15 +164,19 @@ export function FileAttachmentChip({
       <AttachmentCard
         className={className}
         icon={
-          <FileEntryIcon
-            pathValue={file.name}
-            mimeType={file.mimeType}
-            kind="file"
-            // Attachment cards keep a calm, uniform glyph: the shared icon tint,
-            // not the per-type colors used in the diff/editor file lists.
-            colorMode="inherit"
-            className="size-5"
-          />
+          TEXT_ATTACHMENT_ICON_NAMES.has(getAttachmentIconName(file)) ? (
+            <AttachedFileIcon />
+          ) : (
+            <FileEntryIcon
+              pathValue={file.name}
+              mimeType={file.mimeType}
+              kind="file"
+              // Attachment cards keep a calm, uniform glyph: the shared icon tint,
+              // not the per-type colors used in the diff/editor file lists.
+              colorMode="inherit"
+              className="size-5"
+            />
+          )
         }
         title={file.name}
         subtitle={

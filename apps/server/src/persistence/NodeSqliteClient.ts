@@ -1,27 +1,21 @@
 /**
  * Port of `@effect/sql-sqlite-node` that uses the native `node:sqlite`
- * bindings instead of `better-sqlite3`.
+ * bindings over the shared high-performance `sqliteEngine`.
  *
  * @module SqliteClient
  */
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
-import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
-import * as Duration from "effect/Duration";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
-import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
+import type * as Scope from "effect/Scope";
 import * as ServiceMap from "effect/ServiceMap";
-import * as Stream from "effect/Stream";
 import * as Reactivity from "effect/unstable/reactivity/Reactivity";
 import * as Client from "effect/unstable/sql/SqlClient";
-import type { Connection } from "effect/unstable/sql/SqlConnection";
-import { SqlError } from "effect/unstable/sql/SqlError";
-import * as Statement from "effect/unstable/sql/Statement";
+
+import { makeSqliteClient, type SqliteDriverBackend } from "./sqliteEngine.ts";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
@@ -74,6 +68,100 @@ const checkNodeSqliteCompat = () => {
   return Effect.void;
 };
 
+function callAll(
+  stmt: StatementSync,
+  argc: number,
+  p0: unknown,
+  p1: unknown,
+  p2: unknown,
+  params: ReadonlyArray<unknown> | undefined,
+): ReadonlyArray<any> {
+  switch (argc) {
+    case 0:
+      return stmt.all();
+    case 1:
+      return stmt.all(p0 as SQLInputValue);
+    case 2:
+      return stmt.all(p0 as SQLInputValue, p1 as SQLInputValue);
+    case 3:
+      return stmt.all(p0 as SQLInputValue, p1 as SQLInputValue, p2 as SQLInputValue);
+    default:
+      return stmt.all(...(params as ReadonlyArray<SQLInputValue>));
+  }
+}
+
+function callRun(
+  stmt: StatementSync,
+  argc: number,
+  p0: unknown,
+  p1: unknown,
+  p2: unknown,
+  params: ReadonlyArray<unknown> | undefined,
+): unknown {
+  switch (argc) {
+    case 0:
+      return stmt.run();
+    case 1:
+      return stmt.run(p0 as SQLInputValue);
+    case 2:
+      return stmt.run(p0 as SQLInputValue, p1 as SQLInputValue);
+    case 3:
+      return stmt.run(p0 as SQLInputValue, p1 as SQLInputValue, p2 as SQLInputValue);
+    default:
+      return stmt.run(...(params as ReadonlyArray<SQLInputValue>));
+  }
+}
+
+function createNodeBackend(db: DatabaseSync): SqliteDriverBackend<StatementSync> {
+  const hasNativeIsTransaction = typeof db.isTransaction === "boolean";
+  const isTransactionActive = hasNativeIsTransaction
+    ? () => db.isTransaction
+    : (probeIfNeeded: boolean) => {
+        // Older supported Node versions (e.g. 23.11) lack `db.isTransaction`.
+        // Probe only on failure or cleanup: BEGIN cannot nest, so a successful
+        // probe owns an empty transaction that must be rolled back immediately.
+        if (!probeIfNeeded) return true;
+        try {
+          db.exec("BEGIN DEFERRED");
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message === "cannot start a transaction within a transaction"
+          ) {
+            return true;
+          }
+          throw error;
+        }
+        db.exec("ROLLBACK");
+        return false;
+      };
+
+  return {
+    prepare: (sql) => db.prepare(sql),
+    hasRows: (stmt) => stmt.columns().length > 0,
+    setSafeIntegers: (stmt, enabled) => stmt.setReadBigInts(enabled),
+    all: callAll,
+    run: callRun,
+    values(stmt, hasRows, argc, p0, p1, p2, params) {
+      if (!hasRows) {
+        callRun(stmt, argc, p0, p1, p2, params);
+        return [];
+      }
+      stmt.setReturnArrays(true);
+      try {
+        return callAll(stmt, argc, p0, p1, p2, params) as unknown as ReadonlyArray<
+          ReadonlyArray<unknown>
+        >;
+      } finally {
+        stmt.setReturnArrays(false);
+      }
+    },
+    isTransactionActive,
+    close: () => db.close(),
+    rawReturnsRunResult: true,
+  };
+}
+
 const makeWithDatabase = (
   options: SqliteClientConfig,
   openDatabase: () => DatabaseSync,
@@ -81,131 +169,16 @@ const makeWithDatabase = (
   Effect.gen(function* () {
     yield* checkNodeSqliteCompat();
 
-    const compiler = Statement.makeCompilerSqlite(options.transformQueryNames);
-    const transformRows = options.transformResultNames
-      ? Statement.defaultTransforms(options.transformResultNames).array
-      : undefined;
+    const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
+      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
+      [ATTR_DB_SYSTEM_NAME, "sqlite"],
+    ];
 
-    const makeConnection = Effect.gen(function* () {
-      const scope = yield* Effect.scope;
-      const db = openDatabase();
-      yield* Scope.addFinalizer(
-        scope,
-        Effect.sync(() => db.close()),
-      );
-
-      const statementReaderCache = new WeakMap<StatementSync, boolean>();
-      const hasRows = (statement: StatementSync): boolean => {
-        const cached = statementReaderCache.get(statement);
-        if (cached !== undefined) {
-          return cached;
-        }
-        const value = statement.columns().length > 0;
-        statementReaderCache.set(statement, value);
-        return value;
-      };
-
-      const prepareCache = yield* Cache.make({
-        capacity: options.prepareCacheSize ?? 200,
-        timeToLive: options.prepareCacheTTL ?? Duration.minutes(10),
-        lookup: (sql: string) =>
-          Effect.try({
-            try: () => db.prepare(sql),
-            catch: (cause) => new SqlError({ cause, message: "Failed to prepare statement" }),
-          }),
-      });
-
-      const runStatement = (
-        statement: StatementSync,
-        params: ReadonlyArray<unknown>,
-        raw: boolean,
-      ) =>
-        Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
-          statement.setReadBigInts(Boolean(ServiceMap.get(fiber.services, Client.SafeIntegers)));
-          try {
-            if (hasRows(statement)) {
-              return Effect.succeed(statement.all(...(params as any)));
-            }
-            const result = statement.run(...(params as any));
-            return Effect.succeed(raw ? (result as unknown as ReadonlyArray<any>) : []);
-          } catch (cause) {
-            return Effect.fail(new SqlError({ cause, message: "Failed to execute statement" }));
-          }
-        });
-
-      const run = (sql: string, params: ReadonlyArray<unknown>, raw = false) =>
-        Effect.flatMap(Cache.get(prepareCache, sql), (s) => runStatement(s, params, raw));
-
-      const runValues = (sql: string, params: ReadonlyArray<unknown>) =>
-        Effect.acquireUseRelease(
-          Cache.get(prepareCache, sql),
-          (statement) =>
-            Effect.try({
-              try: () => {
-                if (hasRows(statement)) {
-                  statement.setReturnArrays(true);
-                  // Safe to cast to array after we've setReturnArrays(true)
-                  return statement.all(...(params as any)) as unknown as ReadonlyArray<
-                    ReadonlyArray<unknown>
-                  >;
-                }
-                statement.run(...(params as any));
-                return [];
-              },
-              catch: (cause) => new SqlError({ cause, message: "Failed to execute statement" }),
-            }),
-          (statement) =>
-            Effect.sync(() => {
-              if (hasRows(statement)) {
-                statement.setReturnArrays(false);
-              }
-            }),
-        );
-
-      return identity<Connection>({
-        execute(sql, params, rowTransform) {
-          return rowTransform ? Effect.map(run(sql, params), rowTransform) : run(sql, params);
-        },
-        executeRaw(sql, params) {
-          return run(sql, params, true);
-        },
-        executeValues(sql, params) {
-          return runValues(sql, params);
-        },
-        executeUnprepared(sql, params, rowTransform) {
-          const effect = run(sql, params ?? []);
-          return rowTransform ? Effect.map(effect, rowTransform) : effect;
-        },
-        executeStream(_sql, _params) {
-          return Stream.die("executeStream not implemented");
-        },
-      });
-    });
-
-    const semaphore = yield* Semaphore.make(1);
-    const connection = yield* makeConnection;
-
-    const acquirer = semaphore.withPermits(1)(Effect.succeed(connection));
-    const transactionAcquirer = Effect.uninterruptibleMask((restore) => {
-      const fiber = Fiber.getCurrent()!;
-      const scope = ServiceMap.getUnsafe(fiber.services, Scope.Scope);
-      return Effect.as(
-        Effect.tap(restore(semaphore.take(1)), () =>
-          Scope.addFinalizer(scope, semaphore.release(1)),
-        ),
-        connection,
-      );
-    });
-
-    return yield* Client.make({
-      acquirer,
-      compiler,
-      transactionAcquirer,
-      spanAttributes: [
-        ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-        [ATTR_DB_SYSTEM_NAME, "sqlite"],
-      ],
-      transformRows,
+    return yield* makeSqliteClient(() => createNodeBackend(openDatabase()), {
+      prepareCacheSize: options.prepareCacheSize,
+      spanAttributes,
+      transformResultNames: options.transformResultNames,
+      transformQueryNames: options.transformQueryNames,
     });
   });
 
@@ -230,12 +203,10 @@ const makeMemory = (
       filename: ":memory:",
       readonly: false,
     },
-    () => {
-      const database = new DatabaseSync(":memory:", {
+    () =>
+      new DatabaseSync(":memory:", {
         allowExtension: config.allowExtension ?? false,
-      });
-      return database;
-    },
+      }),
   );
 
 export const layerConfig = (

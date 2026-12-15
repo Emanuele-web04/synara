@@ -7,6 +7,9 @@ import {
   observeNativeSurfaceOverlay,
 } from "./nativeSurfaceOcclusion";
 
+const settle = () =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
 it("notifies on mount, resize, movement, hiding and cleanup without observing unrelated DOM", async () => {
   const notify = vi.fn();
   window.addEventListener(NATIVE_SURFACE_OCCLUSION_SYNC_EVENT, notify);
@@ -14,8 +17,6 @@ it("notifies on mount, resize, movement, hiding and cleanup without observing un
     <div ref={observeNativeSurfaceOverlay} style={{ width: 120, height: 120 }} />,
   );
   const element = mounted.container.firstElementChild as HTMLElement;
-  const settle = () =>
-    new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   try {
     await settle();
     expect(notify).toHaveBeenCalled();

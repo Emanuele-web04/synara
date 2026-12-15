@@ -7,8 +7,9 @@ access or production deletion is authorized merely by this file.
 
 1. After explicit deployment authorization, deploy the technical-only receiver
    and legacy forwarder. `/v1/crash` and `/api/dumps/*` must return 410 without
-   reading bodies, forwarding requests or accessing objects. New/legacy Beta
-   and Remote JSON must store technical fields only. New clients start no raw
+   reading bodies, forwarding requests or accessing objects. Remote JSON
+   must store technical fields only; retired Beta-flavor JSON is acknowledged
+   and discarded without storage. New clients start no raw
    crash uploader. Old client processes need a client update to stop attempting
    uploads; a receiver cannot prevent bytes leaving those old installations.
 2. Apply the normal ordered D1 migrations through `0009` after the receiver

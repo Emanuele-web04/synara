@@ -26,7 +26,7 @@ import {
   resolveServerStudioWorkspaceRoot,
   type ServerWorkspacePaths,
 } from "./serverWorkspacePaths";
-import { newCommandId, newProjectId } from "./utils";
+import { newCommandId, newMessageId, newProjectId } from "./utils";
 
 const CREATED_CONTAINER_SYNC_MAX_ATTEMPTS = 10;
 
@@ -135,6 +135,7 @@ function findGroupContainerCandidateById<
 
 export async function createGroupProject(input: {
   readonly title: string;
+  readonly projectId?: ProjectId;
 }): Promise<ProjectId | null> {
   const api = readNativeApi();
   if (!api) {
@@ -147,7 +148,7 @@ export async function createGroupProject(input: {
   }
 
   const workspaceRoot = joinGroupWorkspacePath(groupsWorkspaceRoot, slugifyGroupTitle(input.title));
-  const projectId = newProjectId();
+  const projectId = input.projectId ?? newProjectId();
   try {
     await api.orchestration.dispatchCommand({
       type: "project.create",
@@ -196,4 +197,52 @@ export async function createGroupProject(input: {
   // A sync miss must not hand back the possibly-nonexistent id: callers open the
   // onboarding dialog for it and the lookup would silently no-op.
   return match?.id ?? null;
+}
+
+// A lost acknowledgement must not start a second turn. A manual retry checks
+// the original coordinator first and reuses both ids on a confirmed miss.
+export async function postGroupPickup(
+  coordinatorThreadId: ThreadId,
+  text: string,
+  verificationError: string,
+  onError: (error: unknown, retry: () => Promise<boolean>) => void,
+): Promise<boolean> {
+  const api = readNativeApi();
+  if (!api) return false;
+  // Run the coordinator under its configured runtime mode — never a
+  // blanket full-access turn.
+  const runtimeMode =
+    useStore.getState().threadShellById?.[coordinatorThreadId]?.runtimeMode ?? "approval-required";
+  const command = {
+    type: "thread.turn.start" as const,
+    commandId: newCommandId(),
+    threadId: coordinatorThreadId,
+    message: { messageId: newMessageId(), role: "user" as const, text, attachments: [] },
+    runtimeMode,
+    interactionMode: "default" as const,
+    createdAt: new Date().toISOString(),
+  };
+  let inFlight = false;
+  const send = async (check: boolean): Promise<boolean> => {
+    if (inFlight || api !== readNativeApi()) return false;
+    inFlight = true;
+    try {
+      if (check) {
+        const latest = await api.orchestration.getThreadDetailSnapshot({
+          threadId: coordinatorThreadId,
+        });
+        if (!latest || api !== readNativeApi()) throw new Error(verificationError);
+        if (latest.thread.messages.some((message) => message.id === command.message.messageId))
+          return true;
+      }
+      await api.orchestration.dispatchCommand(command);
+      return true;
+    } catch (error) {
+      onError(error, () => send(true));
+      return false;
+    } finally {
+      inFlight = false;
+    }
+  };
+  return send(false);
 }

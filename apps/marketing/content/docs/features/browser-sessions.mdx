@@ -34,7 +34,7 @@ Cookie import is available through the desktop browser’s **Saved logins** dial
 
 Imported sessions are shared across Synara browser tabs and agent workflows. Choosing **This site** narrows the copied domains; it does not create a private session for that task.
 
-Compatible imported session cookies can be restored after a clean app shutdown using secure local storage. An interrupted run’s session-cookie snapshot is discarded, and unavailable secure storage can prevent restoration. Import does not guarantee that every website remains signed in after a restart.
+After a clean app shutdown through the standard Quit action, Synara can restore compatible session cookies from direct sign-ins and imports using secure local storage. Website sign-out still ends the session, and persistent cookies retain their original expiry. Restarting to install an update, an interrupted shutdown, or unavailable secure storage can require signing in again.
 
 ## Optional Safari setup on macOS
 
@@ -64,7 +64,7 @@ Source evidence: Synara v1.0.4 (`a62d7c733d19f5538ffc0d126d57437b3b578ff1`) `app
 
 ## Typing while the agent works
 
-Stable 1.0.5 and Beta preserve composer focus while the agent clicks, types or inspects a native browser tab. Hovering over the native page also keeps your existing keyboard target. This uses tab protocol input and does not guarantee that every website accepts the action; inspect the page's actual result.
+Stable 1.0.5 and later preserve composer focus while the agent clicks, types or inspects a native browser tab. Hovering over the native page also keeps your existing keyboard target. This uses tab protocol input and does not guarantee that every website accepts the action; inspect the page's actual result.
 
 Source evidence: feature head `4b2441d`; `apps/desktop/src/browserAutomation/betterwrightCdp.ts`, `screenshotCapture.ts` and `apps/web/src/components/ChatView.tsx`.
 

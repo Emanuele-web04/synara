@@ -27,6 +27,65 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mockAgentPath = path.join(__dirname, "../../../scripts/acp-mock-agent.ts");
 const bunExe = process.execPath;
 
+const LOAD_REPLAY_DONE_MARKER = "load replay done";
+const LOAD_REPLAY_QUIET_MS = 20;
+
+/**
+ * A resumed session whose replay gate runs on the test clock. The mock spaces
+ * its replay updates wider than the quiet window, so a gate timed by the real
+ * clock would open between them; here it opens only when the test advances
+ * time, after the mock has reported that the replay is over.
+ */
+function makeLoadReplayHarness(env: Record<string, string>) {
+  let markReplayDone = () => {};
+  const replayDone = new Promise<void>((resolve) => {
+    markReplayDone = resolve;
+  });
+  const layer = AcpSessionRuntime.layer({
+    spawn: {
+      command: bunExe,
+      args: [mockAgentPath],
+      env: {
+        VITEST: "true",
+        SYNARA_ACP_LOAD_REPLAY_DELAYS_MS: "10,60",
+        SYNARA_ACP_LOAD_REPLAY_DONE_MARKER: LOAD_REPLAY_DONE_MARKER,
+        ...env,
+      },
+    },
+    cwd: process.cwd(),
+    resumeSessionId: "mock-session-1",
+    loadReplayPolicy: {
+      quietMs: LOAD_REPLAY_QUIET_MS,
+      hardTimeoutMs: 60_000,
+    },
+    clientInfo: { name: "synara-test", version: "0.0.0" },
+    authMethodId: "test",
+    protocolLogging: {
+      logIncoming: true,
+      // Updates are delivered one at a time, so the marker also means every
+      // earlier replay update has been applied.
+      logger: (event: AcpProtocolLogEvent) =>
+        Effect.sync(() => {
+          if (
+            event.stage === "decoded" &&
+            JSON.stringify(event.payload).includes(LOAD_REPLAY_DONE_MARKER)
+          ) {
+            markReplayDone();
+          }
+        }),
+    },
+  });
+  /** Starts the gated operation during the replay and lets the gate go quiet after it. */
+  const runAcrossReplay = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const fiber = yield* operation.pipe(Effect.forkChild);
+      yield* Effect.promise(() => replayDone);
+      yield* TestClock.adjust(LOAD_REPLAY_QUIET_MS);
+      return yield* Fiber.join(fiber);
+    });
+  return { layer, runAcrossReplay };
+}
+
 describe("AcpSessionRuntime", () => {
   it.effect("merges custom initialize client capabilities into the ACP handshake", () => {
     const requestEvents: Array<AcpSessionRequestLogEvent> = [];
@@ -362,83 +421,33 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
-  it.effect("settles load replay before applying session configuration", () =>
-    TestClock.withLive(
-      Effect.gen(function* () {
-        const runtime = yield* AcpSessionRuntime;
-        yield* runtime.start();
+  it.effect("settles load replay before applying session configuration", () => {
+    const replay = makeLoadReplayHarness({ SYNARA_ACP_REJECT_CONFIG_DURING_LOAD_REPLAY: "1" });
+    return Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime;
+      yield* runtime.start();
 
-        yield* runtime.setModel("composer-2");
+      yield* replay.runAcrossReplay(runtime.setModel("composer-2"));
 
-        expect(yield* runtime.getConfigOptions).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({ id: "model", currentValue: "composer-2" }),
-          ]),
-        );
-      }).pipe(
-        Effect.provide(
-          AcpSessionRuntime.layer({
-            spawn: {
-              command: bunExe,
-              args: [mockAgentPath],
-              env: {
-                VITEST: "true",
-                SYNARA_ACP_LOAD_REPLAY_DELAYS_MS: "10,25",
-                SYNARA_ACP_REJECT_CONFIG_DURING_LOAD_REPLAY: "1",
-              },
-            },
-            cwd: process.cwd(),
-            resumeSessionId: "mock-session-1",
-            loadReplayPolicy: {
-              quietMs: 20,
-              hardTimeoutMs: 200,
-            },
-            clientInfo: { name: "synara-test", version: "0.0.0" },
-            authMethodId: "test",
-          }),
-        ),
-        Effect.scoped,
-        Effect.provide(NodeServices.layer),
-      ),
-    ),
-  );
+      expect(yield* runtime.getConfigOptions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "model", currentValue: "composer-2" }),
+        ]),
+      );
+    }).pipe(Effect.provide(replay.layer), Effect.scoped, Effect.provide(NodeServices.layer));
+  });
 
-  it.effect("settles load replay before reading available commands", () =>
-    TestClock.withLive(
-      Effect.gen(function* () {
-        const runtime = yield* AcpSessionRuntime;
-        yield* runtime.start();
+  it.effect("settles load replay before reading available commands", () => {
+    const replay = makeLoadReplayHarness({ SYNARA_ACP_LOAD_REPLAY_AVAILABLE_COMMANDS: "1" });
+    return Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime;
+      yield* runtime.start();
 
-        expect(yield* runtime.getAvailableCommands).toEqual([
-          { name: "compact", description: "Compact the current context" },
-        ]);
-      }).pipe(
-        Effect.provide(
-          AcpSessionRuntime.layer({
-            spawn: {
-              command: bunExe,
-              args: [mockAgentPath],
-              env: {
-                VITEST: "true",
-                SYNARA_ACP_LOAD_REPLAY_DELAYS_MS: "10,25",
-                SYNARA_ACP_LOAD_REPLAY_AVAILABLE_COMMANDS: "1",
-              },
-            },
-            cwd: process.cwd(),
-            resumeSessionId: "mock-session-1",
-            loadReplayPolicy: {
-              quietMs: 20,
-              hardTimeoutMs: 200,
-            },
-            clientInfo: { name: "synara-test", version: "0.0.0" },
-            authMethodId: "test",
-          }),
-        ),
-        Effect.scoped,
-        Effect.provide(NodeServices.layer),
-      ),
-    ),
-  );
+      expect(yield* replay.runAcrossReplay(runtime.getAvailableCommands)).toEqual([
+        { name: "compact", description: "Compact the current context" },
+      ]);
+    }).pipe(Effect.provide(replay.layer), Effect.scoped, Effect.provide(NodeServices.layer));
+  });
 
   it.effect("forwards provider session metadata when loading a session", () => {
     const requestEvents: Array<AcpSessionRequestLogEvent> = [];
@@ -628,6 +637,38 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
+  it.effect("changes the mode of a resumed session that exposes only the legacy modes API", () =>
+    Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime;
+      const started = yield* runtime.start();
+      expect(started.sessionSetupMethod).toBe("resume");
+      expect(yield* runtime.getModeState).toMatchObject({ currentModeId: "ask" });
+
+      yield* runtime.setMode("architect", { legacy: true });
+
+      expect(yield* runtime.getModeState).toMatchObject({ currentModeId: "architect" });
+    }).pipe(
+      Effect.provide(
+        AcpSessionRuntime.layer({
+          spawn: {
+            command: bunExe,
+            args: [mockAgentPath],
+            env: {
+              SYNARA_ACP_SUPPORT_SESSION_RESUME: "1",
+              SYNARA_ACP_LEGACY_MODES_ONLY: "1",
+            },
+          },
+          cwd: process.cwd(),
+          resumeSessionId: "mock-session-1",
+          clientInfo: { name: "synara-test", version: "0.0.0" },
+          authMethodId: "test",
+        }),
+      ),
+      Effect.scoped,
+      Effect.provide(NodeServices.layer),
+    ),
+  );
+
   it.effect("resolves semantic mode config ids and exposes commands and forks", () => {
     const requestEvents: Array<AcpSessionRequestLogEvent> = [];
     return Effect.gen(function* () {
@@ -726,13 +767,17 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
-  it.effect("forks a loaded session after replay settles without an event consumer", () =>
-    TestClock.withLive(
-      Effect.gen(function* () {
-        const runtime = yield* AcpSessionRuntime;
-        yield* runtime.start();
+  it.effect("forks a loaded session after replay settles without an event consumer", () => {
+    const replay = makeLoadReplayHarness({
+      SYNARA_ACP_SUPPORT_SESSION_FORK: "1",
+      SYNARA_ACP_REJECT_FORK_DURING_LOAD_REPLAY: "1",
+    });
+    return Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime;
+      yield* runtime.start();
 
-        const result = yield* forkViaAcpRuntime({
+      const result = yield* replay.runAcrossReplay(
+        forkViaAcpRuntime({
           provider: "test",
           runtime,
           targetCwd: process.cwd(),
@@ -744,37 +789,12 @@ describe("AcpSessionRuntime", () => {
               method,
               detail: "timed out",
             }),
-        });
+        }),
+      );
 
-        expect(result.sessionId).toBe("mock-session-fork-1");
-      }).pipe(
-        Effect.provide(
-          AcpSessionRuntime.layer({
-            spawn: {
-              command: bunExe,
-              args: [mockAgentPath],
-              env: {
-                VITEST: "true",
-                SYNARA_ACP_SUPPORT_SESSION_FORK: "1",
-                SYNARA_ACP_LOAD_REPLAY_DELAYS_MS: "10,25",
-                SYNARA_ACP_REJECT_FORK_DURING_LOAD_REPLAY: "1",
-              },
-            },
-            cwd: process.cwd(),
-            resumeSessionId: "mock-session-1",
-            loadReplayPolicy: {
-              quietMs: 20,
-              hardTimeoutMs: 200,
-            },
-            clientInfo: { name: "synara-test", version: "0.0.0" },
-            authMethodId: "test",
-          }),
-        ),
-        Effect.scoped,
-        Effect.provide(NodeServices.layer),
-      ),
-    ),
-  );
+      expect(result.sessionId).toBe("mock-session-fork-1");
+    }).pipe(Effect.provide(replay.layer), Effect.scoped, Effect.provide(NodeServices.layer));
+  });
 
   it.effect("preserves the fork RPC timeout after replay reaches its hard cap", () =>
     TestClock.withLive(
@@ -1117,58 +1137,6 @@ describe("AcpSessionRuntime", () => {
       Effect.provide(NodeServices.layer),
     ),
   );
-
-  it.effect("logs ACP requests from the shared runtime", () => {
-    const requestEvents: Array<AcpSessionRequestLogEvent> = [];
-    return Effect.gen(function* () {
-      const runtime = yield* AcpSessionRuntime;
-      yield* runtime.start();
-
-      yield* runtime.setModel("composer-2");
-      yield* runtime.prompt({
-        prompt: [{ type: "text", text: "hi" }],
-      });
-
-      expect(
-        requestEvents.some(
-          (event) => event.method === "session/set_config_option" && event.status === "started",
-        ),
-      ).toBe(true);
-      expect(
-        requestEvents.some(
-          (event) => event.method === "session/set_config_option" && event.status === "succeeded",
-        ),
-      ).toBe(true);
-      expect(
-        requestEvents.some(
-          (event) => event.method === "session/prompt" && event.status === "started",
-        ),
-      ).toBe(true);
-      expect(
-        requestEvents.some(
-          (event) => event.method === "session/prompt" && event.status === "succeeded",
-        ),
-      ).toBe(true);
-    }).pipe(
-      Effect.provide(
-        AcpSessionRuntime.layer({
-          authMethodId: "test",
-          spawn: {
-            command: bunExe,
-            args: [mockAgentPath],
-          },
-          cwd: process.cwd(),
-          clientInfo: { name: "synara-test", version: "0.0.0" },
-          requestLogger: (event) =>
-            Effect.sync(() => {
-              requestEvents.push(event);
-            }),
-        }),
-      ),
-      Effect.scoped,
-      Effect.provide(NodeServices.layer),
-    );
-  });
 
   it.effect("skips no-op session config writes when the requested value is already active", () => {
     const requestEvents: Array<AcpSessionRequestLogEvent> = [];

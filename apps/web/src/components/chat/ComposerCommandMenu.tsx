@@ -145,7 +145,8 @@ function commandMenuSecondaryText(item: ComposerCommandItem): string | null {
     item.type === "connector" ||
     item.type === "skill" ||
     item.type === "local-root" ||
-    item.type === "thread"
+    item.type === "thread" ||
+    item.type === "mate"
   ) {
     return item.description;
   }
@@ -228,6 +229,13 @@ export type ComposerCommandItem =
     }
   | {
       id: string;
+      type: "mate";
+      mention: ProviderMentionReference;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "connector";
       /** Display name, also what picks the brand mark or favicon. */
       connectorName: string;
@@ -267,6 +275,7 @@ export function groupCommandItems(
     const connectorItems = items.filter((item) => item.type === "connector");
     const pluginItems = items.filter((item) => item.type === "plugin");
     const threadItems = items.filter((item) => item.type === "thread");
+    const mateItems = items.filter((item) => item.type === "mate");
     const localItems = items.filter((item) => item.type === "local-root" || item.type === "path");
     const agentItems = items.filter((item) => item.type === "agent");
     const otherItems = items.filter(
@@ -274,6 +283,7 @@ export function groupCommandItems(
         item.type !== "connector" &&
         item.type !== "plugin" &&
         item.type !== "thread" &&
+        item.type !== "mate" &&
         item.type !== "local-root" &&
         item.type !== "path" &&
         item.type !== "agent",
@@ -288,6 +298,9 @@ export function groupCommandItems(
     }
     if (threadItems.length > 0) {
       groups.push({ id: "chats", label: t("workspace:general_chats"), items: threadItems });
+    }
+    if (mateItems.length > 0) {
+      groups.push({ id: "mates", label: "Mates", items: mateItems });
     }
     if (localItems.length > 0) {
       groups.push({ id: "local", label: t("computer:worktreeMode_local"), items: localItems });
@@ -417,7 +430,7 @@ export function ComposerCommandMenu(props: {
             >
               {t("workspace:toolCallDetails_filesSection")}
             </p>
-            <p className="px-2 pt-0.5 text-ui-sm text-muted-foreground/55">
+            <p className="px-2 pt-0.5 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
               {t("workspace:typeToSearchForFiles")}
             </p>
           </div>
@@ -427,7 +440,7 @@ export function ComposerCommandMenu(props: {
         props.items.length === 0 ? (
           <p
             className={cn(
-              "text-muted-foreground/50 text-ui-sm",
+              "text-[var(--color-text-foreground-tertiary)] text-ui-sm",
               props.isLoading
                 ? "flex h-[calc(1.625rem+0.5rem)] items-center px-2 text-left"
                 : "px-2 py-1.5",
@@ -502,6 +515,7 @@ function commandMenuItemGlyph(item: ComposerCommandItem, theme: "light" | "dark"
       return commandMenuSlashGlyph(item.command, SkillCubeIcon);
     case "model":
       return <BrainIcon className={cls} />;
+    case "mate":
     case "agent":
       return <BotIcon className={cls} />;
     case "plugin":

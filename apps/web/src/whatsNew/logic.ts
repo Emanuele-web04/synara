@@ -7,41 +7,11 @@
 // That lets us unit-test version arithmetic and selection rules in isolation
 // and keeps the hook thin.
 
-/**
- * A single feature highlight inside a release. Modelled after the
- * IndieDevs "feature card" format so each bullet can carry a screenshot and
- * a longer technical blurb, not just a title.
- *
- * `image`, `imageAlt`, and `details` are optional — a release can still ship
- * text-only notes when visuals aren't available yet.
- */
-export interface WhatsNewFeature {
-  readonly id: string;
-  readonly title: string;
-  readonly description: string;
-  readonly image?: string;
-  readonly imageAlt?: string;
-  readonly details?: string;
-}
-
-/**
- * A single release entry. `version` is a semver-like `MAJOR.MINOR.PATCH`
- * string that matches the `version` field in `apps/web/package.json` (mirrored
- * into `import.meta.env.APP_VERSION`). `date` is a human-readable label
- * rendered verbatim (e.g. `"Apr 18"`), so authors control the format.
- *
- * `heroImage` / `heroImageAlt` are optional artwork shown on the post-update
- * popout card (the little "New: ..." pill in the bottom-left corner). When
- * omitted, the card falls back to a gradient + icon — so a release without a
- * screenshot still gets a polished entry point.
- */
-export interface WhatsNewEntry {
-  readonly version: string;
-  readonly date: string;
-  readonly features: readonly WhatsNewFeature[];
-  readonly heroImage?: string;
-  readonly heroImageAlt?: string;
-}
+import type { ChangelogEntry as WhatsNewEntry } from "@synara/shared/releaseHistory";
+export type {
+  ChangelogEntry as WhatsNewEntry,
+  ChangelogFeature as WhatsNewFeature,
+} from "@synara/shared/releaseHistory";
 
 /**
  * Parse a `MAJOR.MINOR.PATCH` string into a numeric tuple. Non-numeric or
@@ -64,7 +34,7 @@ function parseVersion(version: string): readonly [number, number, number] {
  * Three-way version comparison. Returns a negative number when `a < b`, zero
  * when equal, and a positive number when `a > b`. Suitable for `Array.sort`.
  */
-function compareVersions(a: string, b: string): number {
+export function compareVersions(a: string, b: string): number {
   const [majorA, minorA, patchA] = parseVersion(a);
   const [majorB, minorB, patchB] = parseVersion(b);
   if (majorA !== majorB) return majorA - majorB;

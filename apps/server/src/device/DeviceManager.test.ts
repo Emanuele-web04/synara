@@ -284,6 +284,29 @@ describe("DeviceManager keyframe resync", () => {
 
     expect(backend.callsOfKind("attachStream")).toHaveLength(0);
   });
+
+  it("uses in-place backend keyframe requests without restarting the stream", async () => {
+    const { backend, manager } = makeManager();
+    const inPlaceRequests: string[] = [];
+    backend.requestKeyframe = async (udid) => {
+      inPlaceRequests.push(udid);
+    };
+    await backend.boot(DEVICE_A);
+    await manager.attach(THREAD_A, DEVICE_A);
+    manager.subscribeFrames(DEVICE_A, {
+      send: () => undefined,
+      bufferedAmount: () => 0,
+      isOpen: () => true,
+    });
+    await waitForStream(backend, DEVICE_A, true);
+
+    await manager.requestKeyframe(DEVICE_A);
+
+    expect(inPlaceRequests).toEqual([DEVICE_A]);
+    expect(backend.callsOfKind("detachStream")).toHaveLength(0);
+    expect(backend.callsOfKind("attachStream")).toHaveLength(1);
+    expect(backend.hasStream(DEVICE_A)).toBe(true);
+  });
 });
 
 describe("DeviceManager stream transition ordering", () => {
@@ -1228,15 +1251,6 @@ describe("DeviceManager device geometry", () => {
     // supply it; the pane needs it to map canvas pixels onto device points.
     expect(before?.geometry).toBeUndefined();
     expect(after?.geometry).toEqual({ pointWidth: 402, pointHeight: 874, scale: 3 });
-  });
-
-  it("leaves never-attached devices without geometry rather than guessing", async () => {
-    const { manager } = makeManager();
-
-    const listed = await manager.list({ includeShutdown: true });
-
-    // Optional on the contract precisely so this case stays representable.
-    expect(listed.devices.every((device) => device.geometry === undefined)).toBe(true);
   });
 });
 

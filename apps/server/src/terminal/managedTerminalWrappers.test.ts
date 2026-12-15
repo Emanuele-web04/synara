@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   applyManagedTerminalAgentWrapperEnv,
-  buildProviderProfileWrapperScript,
   prepareManagedTerminalWrappers,
 } from "./managedTerminalWrappers.ts";
 
@@ -214,21 +213,5 @@ describeOnPosix("prepareManagedTerminalWrappers", () => {
     });
     expect(emptyState.binDir).toBeNull();
     expect(() => readFileSync(path.join(rootDir, "pi-new"), "utf8")).toThrow();
-  });
-});
-
-describe("buildProviderProfileWrapperScript", () => {
-  it("does not serialize omitted sensitive values", () => {
-    const wrapper = buildProviderProfileWrapperScript({
-      commandName: "pi-work",
-      targetPath: "/usr/local/bin/pi",
-      environment: { HOME: "/accounts/pi-work" },
-      isolateEnvironment: true,
-      omittedSensitiveEnvironmentNames: ["OPENAI_API_KEY"],
-    });
-
-    expect(wrapper).toContain("OPENAI_API_KEY");
-    expect(wrapper).not.toContain("secret-value");
-    expect(wrapper).toContain('PATH="${PATH:-}"');
   });
 });

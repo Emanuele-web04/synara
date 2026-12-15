@@ -29,6 +29,7 @@ export function pullRequestFromGitActionResult(
     baseBranch: pr.baseBranch,
     headBranch: pr.headBranch,
     state: "open",
+    ...(pr.isDraft !== undefined ? { isDraft: pr.isDraft } : {}),
   };
 }
 

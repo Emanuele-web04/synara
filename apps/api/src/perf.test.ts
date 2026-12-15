@@ -2,13 +2,15 @@ import { EventEmitter } from "node:events";
 import { Hono } from "hono";
 import type pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPerfRecorder, isPerfEnabled } from "./perf";
+import { createPerfRecorder } from "./perf";
 
 /** The two pg surfaces the recorder touches: the `connect` event and `connect()`. */
-function fakePool() {
+function fakePool(stream?: { bytesRead: number }) {
   const emitter = new EventEmitter();
   const client = {
+    connection: { stream },
     query: (...args: unknown[]) => {
+      if (stream) stream.bytesRead += 100;
       const last = args[args.length - 1];
       if (typeof last === "function") {
         (last as (error: null, result: { rows: never[] }) => void)(null, { rows: [] });
@@ -37,15 +39,9 @@ describe("account API perf recorder", () => {
     for (const undo of restore.splice(0)) undo();
   });
 
-  it("is off unless the flag is exactly 1", () => {
-    expect(isPerfEnabled({})).toBe(false);
-    expect(isPerfEnabled({ SYNARA_API_PERF: "true" })).toBe(false);
-    expect(isPerfEnabled({ SYNARA_API_PERF: "1" })).toBe(true);
-  });
-
   it("groups by route pattern and counts database and outbound work per request", async () => {
     const perf = createPerfRecorder();
-    const { pool, announce } = fakePool();
+    const { pool, announce } = fakePool({ bytesRead: 1234 });
     perf.instrumentPool(pool);
     announce();
 
@@ -84,6 +80,7 @@ describe("account API perf recorder", () => {
       key: "GET /api/v1/hosts/:id/authorization 2xx",
       count: 2,
       dbRoundTripsPerCall: 3,
+      dbResponseBytes: 600,
       externalCallsPerCall: 2,
     });
     expect(Object.keys(rows[0]!.externalPerMinute).toSorted()).toEqual(["other", "workos"]);
@@ -112,6 +109,7 @@ describe("account API perf recorder", () => {
       key: "job:push-flush",
       count: 1,
       dbRoundTripsPerCall: 2,
+      dbResponseBytes: null,
     });
 
     perf.reset();

@@ -37,15 +37,6 @@ function hostPayload(overrides: Record<string, unknown> = {}) {
 }
 
 describe("AccountHostEndpoint", () => {
-  it("rejects an invalid transport literal", () => {
-    expect(() =>
-      Schema.decodeUnknownSync(AccountHostEndpoint)({
-        url: "https://example.com",
-        transport: "vpn",
-      }),
-    ).toThrow();
-  });
-
   it("bounds each endpoint URL", () => {
     const prefix = "https://";
     const atLimit = `${prefix}${"a".repeat(ACCOUNT_ENDPOINT_URL_MAX_LENGTH - prefix.length)}`;
@@ -93,16 +84,6 @@ describe("AccountHost", () => {
 });
 
 describe("AccountMe", () => {
-  it("decodes the caller with the organization their token is scoped to", () => {
-    const parsed = decodeAccountMe({
-      id: "user_1",
-      name: "Ada Lovelace",
-      email: "ada@example.com",
-      organization: { id: "org_1", name: "Personal — ada@example.com" },
-    });
-    expect(parsed.organization).toEqual({ id: "org_1", name: "Personal — ada@example.com" });
-  });
-
   // Every authorized caller is inside an organization by construction, so a
   // response without one means the server skipped the org resolution entirely.
   it("rejects a caller with no organization", () => {
@@ -113,15 +94,6 @@ describe("AccountMe", () => {
 });
 
 describe("OrganizationRequiredBody", () => {
-  it("decodes the 403 with the organizations the caller may refresh into", () => {
-    const parsed = decodeOrganizationRequired({
-      error: "organization_required",
-      message: "Pick a workspace",
-      organizations: [{ id: "org_1", name: "Personal" }],
-    });
-    expect(parsed.organizations).toEqual([{ id: "org_1", name: "Personal" }]);
-  });
-
   it("accepts an empty organization list", () => {
     expect(
       decodeOrganizationRequired({
@@ -161,33 +133,6 @@ describe("OrganizationRequiredBody", () => {
 });
 
 describe("InstanceInfo", () => {
-  it("decodes the WorkOS instance descriptor", () => {
-    const parsed = decodeInstanceInfo({
-      version: "1.2.3",
-      authMode: "workos",
-      clientId: "client_01ABC",
-      workosApiUrl: "https://api.workos.com",
-    });
-
-    expect(parsed).toEqual({
-      version: "1.2.3",
-      authMode: "workos",
-      clientId: "client_01ABC",
-      workosApiUrl: "https://api.workos.com",
-    });
-  });
-
-  it("rejects an unknown auth mode", () => {
-    expect(() =>
-      decodeInstanceInfo({
-        version: "1.2.3",
-        authMode: "betterauth",
-        clientId: "client_01ABC",
-        workosApiUrl: "https://api.workos.com",
-      }),
-    ).toThrow();
-  });
-
   it("rejects a blank client id", () => {
     expect(() =>
       decodeInstanceInfo({

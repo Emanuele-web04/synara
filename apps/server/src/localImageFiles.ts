@@ -5,6 +5,7 @@
 // Depends on: fs realpath/stat, Codex generated image roots, safe preview extensions
 
 import crypto from "node:crypto";
+import { constants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -30,12 +31,64 @@ export interface ResolvedLocalPreviewFile {
   readonly fileName: string;
   /** From the allowlist stat, so responses can set Content-Length without re-statting. */
   readonly sizeBytes: number;
+  readonly videoEtag?: string;
+}
+
+function videoFileEtag(stat: BigIntStats): string {
+  const fingerprint = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+  return `"${crypto.createHash("sha256").update(fingerprint).digest("hex")}"`;
+}
+
+export async function* readVersionedLocalVideo(
+  filePath: string,
+  etag: string,
+  offset: number,
+  length: number,
+): AsyncGenerator<Uint8Array> {
+  if (length === 0) return;
+  const file = await fs.open(
+    filePath,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  const checkVersion = async () => {
+    const stat = await file.stat({ bigint: true });
+    if (!stat.isFile() || videoFileEtag(stat) !== etag) {
+      throw new Error("The video changed during streaming.");
+    }
+  };
+  try {
+    // Verify the actual descriptor in case the path was replaced after resolution.
+    await checkVersion();
+    let remaining = length;
+    for await (const chunk of file.createReadStream({
+      start: offset,
+      end: offset + length - 1,
+      autoClose: false,
+    })) {
+      const bytes = chunk as Buffer;
+      remaining -= bytes.byteLength;
+      // Check before the last bytes so a changed representation cannot look complete.
+      if (remaining === 0) await checkVersion();
+      yield bytes;
+    }
+    if (remaining !== 0) throw new Error("The video ended before the requested range.");
+  } finally {
+    await file.close();
+  }
 }
 
 export interface LocalPreviewGrantResult {
   readonly grant: string;
   readonly expiresAt: string;
   readonly canonicalPath: string;
+}
+
+/** The preview grant was requested for an existing directory, not a file. */
+export class LocalPreviewPathIsDirectoryError extends Error {
+  constructor(readonly requestedPath: string) {
+    super("This path is a folder, not a file.");
+    this.name = "LocalPreviewPathIsDirectoryError";
+  }
 }
 
 const LOCAL_PREVIEW_GRANT_TTL_MS = 2 * 60 * 1000;
@@ -157,14 +210,16 @@ export async function resolveAllowedLocalPreviewFile(input: {
     return null;
   }
 
-  const stat = await fs.stat(realFilePath).catch(() => null);
+  const stat = await fs.stat(realFilePath, { bigint: true }).catch(() => null);
   if (!stat?.isFile()) {
     return null;
   }
+  const isVideo = isSupportedLocalVideoPath(realFilePath);
   const resolved: ResolvedLocalPreviewFile = {
     path: realFilePath,
     fileName: path.basename(realFilePath),
-    sizeBytes: stat.size,
+    sizeBytes: Number(stat.size),
+    ...(isVideo ? { videoEtag: videoFileEtag(stat) } : {}),
   };
 
   // The workspace check covers the common case (file previews), so resolve it
@@ -204,7 +259,7 @@ export async function resolveAllowedLocalPreviewFile(input: {
   // videos (agent tools write recordings such as `simulator-*.mp4` to
   // os.tmpdir()); Codex `generated_images` roots stay image-only.
   const isImage = isSupportedLocalImagePath(realFilePath);
-  if (!isImage && !isSupportedLocalVideoPath(realFilePath)) {
+  if (!isImage && !isVideo) {
     return null;
   }
   if (tempRoots.some((root) => isPathInside(realFilePath, root))) {
@@ -298,8 +353,11 @@ export async function createLocalPreviewGrant(input: {
     throw new Error("Preview file not found.");
   }
   const stat = await fs.stat(realFilePath).catch(() => null);
+  if (stat?.isDirectory()) {
+    throw new LocalPreviewPathIsDirectoryError(realFilePath);
+  }
   if (!stat?.isFile()) {
-    throw new Error("Preview path is not a file.");
+    throw new Error("Preview file not found.");
   }
 
   const expiresAtMs = Date.now() + LOCAL_PREVIEW_GRANT_TTL_MS;

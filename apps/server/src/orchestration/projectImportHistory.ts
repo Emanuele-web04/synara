@@ -8,7 +8,7 @@ import type {
 import { Data, Effect } from "effect";
 import { readClaudeImportMessageDates } from "../provider/claudeProjectImport";
 import type { ProviderAdapterRegistryShape } from "../provider/Services/ProviderAdapterRegistry";
-import { readClaudeSessionMessagePageInEnvironment } from "./importThreadRoute";
+import { readClaudeSessionMessagePageInEnvironment } from "../provider/claudeSessionStore";
 import { mapClaudeSessionMessages, mapCodexSnapshotMessages } from "./importedThreadMessages";
 
 export class ProjectImportError extends Data.TaggedError("ProjectImportError")<{
@@ -35,6 +35,8 @@ export interface ReadProjectImportHistoryInput {
   readonly provider: ProjectImportProvider;
   readonly threadId: ThreadId;
   readonly nativeId: string;
+  readonly codexImportHome?: string | undefined;
+  readonly codexImportGeneration?: string | undefined;
   readonly sourceHome: string;
   readonly sourceCwd: string;
   readonly sourceCreatedAt: string;
@@ -108,10 +110,21 @@ export function makeProjectImportHistoryReader(registry: ProviderAdapterRegistry
         ),
       };
     }
+    if (input.codexImportGeneration && !input.codexImportHome) {
+      return yield* new ProjectImportError({
+        message: "Synara's Codex import storage is unavailable.",
+      });
+    }
     const adapter = yield* registry.getByProvider("codex");
     const snapshot = adapter.readExternalThreadPage
       ? yield* adapter.readExternalThreadPage({
           externalThreadId: input.nativeId,
+          ...(input.codexImportHome && input.codexImportGeneration
+            ? {
+                codexImportHome: input.codexImportHome,
+                expectedCodexContinuationGeneration: input.codexImportGeneration,
+              }
+            : {}),
           ...(input.cursor ? { cursor: input.cursor } : {}),
           ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
           ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),

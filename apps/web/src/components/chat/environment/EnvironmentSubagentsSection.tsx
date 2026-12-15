@@ -67,11 +67,7 @@ export function EnvironmentSubagentsSection({
             compact
             icon={<SubagentAvatarStack items={avatars} />}
             label={label}
-            trailing={
-              doneLabel ? (
-                <span className="text-[var(--color-text-foreground-secondary)]">{doneLabel}</span>
-              ) : null
-            }
+            trailing={doneLabel ? <span className="text-muted-foreground">{doneLabel}</span> : null}
           />
         </button>
       </div>

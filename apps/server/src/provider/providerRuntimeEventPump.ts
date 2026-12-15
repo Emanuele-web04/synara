@@ -4,6 +4,7 @@
  * Owns retry, restart, and health tracking at the ProviderAdapter.streamEvents
  * seam. An event is retried in place until its canonical processing succeeds,
  * so transient persistence failures cannot consume and lose terminal events.
+ * Server shutdown gives failed writes a deadline to release adapter backpressure.
  *
  * @module providerRuntimeEventPump
  */
@@ -12,6 +13,7 @@ import { Cause, Effect, Stream } from "effect";
 import * as Semaphore from "effect/Semaphore";
 import { reportReliabilityIssue } from "../reliability";
 
+import { normalizeOptionalRuntimeDetail } from "./providerRuntimeEventDetail.ts";
 import type {
   ProviderRuntimeEventPumpHealth,
   ProviderRuntimeEventPumpStatus,
@@ -46,6 +48,8 @@ export interface ProviderRuntimeEventPumpOptions<R> {
   ) => Effect.Effect<void, unknown, R>;
   readonly retryBaseDelayMs?: number;
   readonly retryMaxDelayMs?: number;
+  /** Monotonic deadline set by the server when it starts shutting down. */
+  readonly shutdownRetryDeadline?: () => number | undefined;
   readonly degradedHealAfterSuccesses?: number;
   /** Only for an adapter declaring fresh-ids-once delivery, before durable acceptance. */
   readonly batchAssistantText?: boolean;
@@ -184,6 +188,21 @@ export function runProviderRuntimeEventPump<R>(
       ),
     );
 
+  // End the subscription if a failed write outlives shutdown's grace period.
+  // That releases publishers blocked on a full adapter event buffer.
+  const waitBeforePersistenceRetry = (event: ProviderRuntimeEvent, delayMs: number) =>
+    Effect.suspend(() => {
+      const deadline = options.shutdownRetryDeadline?.();
+      if (deadline === undefined) return Effect.sleep(delayMs);
+      const remainingMs = deadline - performance.now();
+      if (remainingMs > 0) return Effect.sleep(Math.min(delayMs, remainingMs));
+      return Effect.logWarning("provider.runtime_event_pump.shutdown_retry_exhausted", {
+        provider: options.provider,
+        eventId: event.eventId,
+        eventType: event.type,
+      }).pipe(Effect.andThen(Effect.interrupt));
+    });
+
   const persistQuarantineReliably = (
     event: ProviderRuntimeEvent,
     detail: string,
@@ -211,7 +230,7 @@ export function runProviderRuntimeEventPump<R>(
                 cause: quarantineDetail,
               }),
             ),
-            Effect.andThen(Effect.sleep(delayMs)),
+            Effect.andThen(waitBeforePersistenceRetry(event, delayMs)),
             Effect.andThen(persistQuarantineReliably(event, detail, attempt + 1)),
           );
         }),
@@ -219,11 +238,12 @@ export function runProviderRuntimeEventPump<R>(
     });
 
   const processEventReliably = (
-    event: ProviderRuntimeEvent,
+    rawEvent: ProviderRuntimeEvent,
     attempt = 1,
   ): Effect.Effect<void, never, R> =>
-    Effect.suspend(() =>
-      options.processEvent(event).pipe(
+    Effect.suspend(() => {
+      const event = normalizeOptionalRuntimeDetail(rawEvent);
+      return options.processEvent(event).pipe(
         Effect.tap(() =>
           Effect.suspend(() => {
             lastEventAt = event.createdAt;
@@ -285,12 +305,12 @@ export function runProviderRuntimeEventPump<R>(
             : Effect.void;
           return setHealth("recovering", attempt, detail).pipe(
             Effect.andThen(retryLog),
-            Effect.andThen(Effect.sleep(delayMs)),
+            Effect.andThen(waitBeforePersistenceRetry(event, delayMs)),
             Effect.andThen(processEventReliably(event, attempt + 1)),
           );
         }),
-      ),
-    );
+      );
+    });
 
   const runStreamOnce = () => {
     if (options.batchAssistantText !== true) {
@@ -300,6 +320,8 @@ export function runProviderRuntimeEventPump<R>(
       Effect.gen(function* () {
         const lock = yield* Semaphore.make(1);
         let pending: Extract<ProviderRuntimeEvent, { readonly type: "content.delta" }> | undefined;
+        let previous: typeof pending;
+        let leading = false;
         let pendingBytes = 0;
         let pendingCount = 0;
         let timerGeneration = 0;
@@ -312,6 +334,8 @@ export function runProviderRuntimeEventPump<R>(
           return processEventReliably(current).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
+                // Retain only the last envelope for continuity, never the reply text.
+                previous = { ...current, payload: { ...current.payload, delta: "" } };
                 pending = undefined;
                 pendingBytes = 0;
                 pendingCount = 0;
@@ -327,7 +351,7 @@ export function runProviderRuntimeEventPump<R>(
             ),
           ),
         );
-        const accept = (event: ProviderRuntimeEvent) =>
+        const accept = (event: ProviderRuntimeEvent, endOfChunk: boolean) =>
           Effect.uninterruptible(
             lock.withPermits(1)(
               Effect.gen(function* () {
@@ -354,25 +378,32 @@ export function runProviderRuntimeEventPump<R>(
                     !isBatchableAssistantText(event) ||
                     bytes >= PROVIDER_RUNTIME_TEXT_BATCH_MAX_BYTES
                   ) {
+                    previous = undefined;
                     yield* processEventReliably(event);
                     return;
                   }
                   pending = event;
                   pendingBytes = bytes;
                   pendingCount = 1;
-                  const generation = ++timerGeneration;
-                  yield* Effect.sleep(PROVIDER_RUNTIME_TEXT_BATCH_WINDOW_MS).pipe(
-                    Effect.andThen(
-                      lock.withPermits(1)(
-                        Effect.suspend(() =>
-                          timerGeneration === generation ? flush : Effect.void,
+                  // The adapter queue already hands us a chunk of ready events.
+                  // Combine those, but never wait for more to show the first text.
+                  leading = !previous || !compatibleAssistantText(previous, event);
+                  if (!leading) {
+                    const generation = ++timerGeneration;
+                    yield* Effect.sleep(PROVIDER_RUNTIME_TEXT_BATCH_WINDOW_MS).pipe(
+                      Effect.andThen(
+                        lock.withPermits(1)(
+                          Effect.suspend(() =>
+                            timerGeneration === generation ? flush : Effect.void,
+                          ),
                         ),
                       ),
-                    ),
-                    Effect.forkScoped,
-                  );
+                      Effect.forkScoped,
+                    );
+                  }
                 }
                 if (
+                  (leading && endOfChunk) ||
                   pendingBytes >= PROVIDER_RUNTIME_TEXT_BATCH_MAX_BYTES ||
                   pendingCount >= PROVIDER_RUNTIME_TEXT_BATCH_MAX_EVENTS
                 )
@@ -382,7 +413,11 @@ export function runProviderRuntimeEventPump<R>(
           );
         // End, defect, and graceful scope interruption settle every admitted delta
         // before subscription restart or producer shutdown. Controls flush inline.
-        yield* Stream.runForEach(options.stream, accept).pipe(
+        yield* Stream.runForEachArray(options.stream, (chunk) =>
+          Effect.forEach(chunk, (event, index) => accept(event, index === chunk.length - 1), {
+            discard: true,
+          }),
+        ).pipe(
           Effect.ensuring(lock.withPermits(1)(flush)),
           Effect.ensuring(Effect.sync(() => options.onTextBatchFlusher?.(undefined))),
         );

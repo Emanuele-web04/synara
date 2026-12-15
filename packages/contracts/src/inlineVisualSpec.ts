@@ -3,7 +3,7 @@
 //          a list of typed blocks (stats, charts, tables, lists, calculators, choices, tabs)
 //          that clients draw with their own components.
 // Layer: Cross-process contract (validated by the gateway tool, decoded by the web renderer)
-// Exports: InlineVisualSpec, InlineVisualBlock, InlineVisualLeafBlock, limits
+// Exports: InlineVisualSpec, InlineVisualBlock, InlineVisualLeafBlock, limits, block type lists
 
 import { Schema } from "effect";
 
@@ -42,6 +42,8 @@ const StatsBlock = Schema.Struct({
       detail: OptionalText(80),
       trend: Schema.optional(Schema.Literals(["up", "down", "flat"])),
       tone: Schema.optional(InlineVisualTone),
+      /** The headline figure, drawn large above the others; at most one per block. */
+      lead: Schema.optional(Schema.Boolean),
     }),
     1,
     6,
@@ -57,9 +59,11 @@ const BarChartBlock = Schema.Struct({
     Schema.Struct({
       label: Text(60),
       value: Schema.Finite,
-      /** The earlier value ("before") of a before/after comparison, drawn as a faint bar above. */
+      /** The earlier value ("before") of a before/after comparison, drawn as a faint bar behind. */
       baseline: Schema.optional(Schema.Finite),
       highlight: Schema.optional(Schema.Boolean),
+      /** A short context line under the label, such as the sample or run count. */
+      detail: OptionalText(80),
     }),
     1,
     40,
@@ -101,6 +105,8 @@ const TableBlock = Schema.Struct({
       label: Text(60),
       /** Numbers right-align and use tabular figures; percent appends "%". */
       format: Schema.optional(Schema.Literals(["text", "number", "percent"])),
+      /** A status column: each cell whose text is a key here is drawn as a pill in that tone. */
+      tones: Schema.optional(Schema.Record(Schema.String, InlineVisualTone)),
     }),
     1,
     10,
@@ -245,6 +251,10 @@ export type InlineVisualBlock = typeof InlineVisualBlock.Type;
 
 export const InlineVisualSpec = Schema.Struct({
   blocks: List(InlineVisualBlock, 1, INLINE_VISUAL_MAX_BLOCKS),
+  /** One line under the visual's title, such as what was measured and against what. */
+  subtitle: OptionalText(160),
+  /** Where the data comes from, shown at the foot of the visual. */
+  footnote: OptionalText(200),
 });
 export type InlineVisualSpec = typeof InlineVisualSpec.Type;
 
@@ -260,4 +270,14 @@ export const INLINE_VISUAL_BLOCK_TYPES = [
   "calculator",
   "choices",
   "tabs",
+] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;
+
+/**
+ * Blocks that read as part of the reply on their own. A spec made only of these is
+ * drawn bare; any other block frames the visual in a titled panel.
+ */
+export const INLINE_VISUAL_UNFRAMED_BLOCK_TYPES = [
+  "markdown",
+  "callout",
+  "choices",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;

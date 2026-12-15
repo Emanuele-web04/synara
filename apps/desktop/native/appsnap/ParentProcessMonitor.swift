@@ -5,24 +5,23 @@ final class ParentProcessMonitor {
     private let originalParentProcessIdentifier = getppid()
     private var timer: Timer?
 
-    func start() {
+    func start(onParentExit: @escaping () -> Void = { exit(EXIT_SUCCESS) }) {
         guard originalParentProcessIdentifier > 1 else {
             exit(EXIT_SUCCESS)
         }
 
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.exitIfParentStopped()
+            self?.checkParent(onParentExit)
         }
-        exitIfParentStopped()
+        checkParent(onParentExit)
     }
 
-    private func exitIfParentStopped() {
-        if getppid() != originalParentProcessIdentifier {
-            exit(EXIT_SUCCESS)
-        }
-
-        if Darwin.kill(originalParentProcessIdentifier, 0) != 0, errno == ESRCH {
-            exit(EXIT_SUCCESS)
+    private func checkParent(_ onParentExit: () -> Void) {
+        if getppid() != originalParentProcessIdentifier ||
+            (Darwin.kill(originalParentProcessIdentifier, 0) != 0 && errno == ESRCH) {
+            timer?.invalidate()
+            timer = nil
+            onParentExit()
         }
     }
 }

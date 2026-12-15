@@ -1,6 +1,6 @@
 // FILE: betaUsageSnapshot.test.ts
-// Purpose: Coverage for the beta-only usage snapshot writer — counts, atomic
-//          file output, and the beta-bundle-id gate in server main.ts.
+// Purpose: Coverage for the Remote-only usage snapshot writer — counts, atomic
+//          file output, and the Remote bundle-id gate in server main.ts.
 // Layer: Server maintenance tests
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 function makeRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), "synara-beta-usage-test-"));
+  const root = mkdtempSync(join(tmpdir(), "synara-usage-snapshot-test-"));
   roots.push(root);
   return root;
 }
@@ -100,21 +100,20 @@ describe("writeBetaUsageSnapshot", () => {
 });
 
 describe("bundle gate", () => {
-  it("main.ts starts the snapshot job only for the Beta and Remote bundle ids", () => {
+  it("main.ts starts the snapshot job only for the Remote bundle id", () => {
     const mainSource = readFileSync(
       join(dirname(fileURLToPath(import.meta.url)), "main.ts"),
       "utf8",
     );
-    // The job is invoked inside the Beta/Remote bundle-id branch, not
-    // unconditionally. The gate sits in the few lines directly above the call
-    // (a bundle-id gate also guards the earlier beta-import block, so anchor on
-    // the call site itself).
+    // The job is invoked inside the Remote bundle-id branch, not
+    // unconditionally. The gate sits in the few lines directly above the call,
+    // so anchor on the call site itself.
     const callIndex = mainSource.lastIndexOf("startBetaUsageSnapshotJob");
     expect(callIndex).toBeGreaterThan(0);
-    const gate = mainSource.slice(callIndex - 400, callIndex + 100);
-    expect(gate).toContain("const desktopBundleId = process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV];");
+    const gate = mainSource.slice(callIndex - 200, callIndex + 100);
     expect(gate).toContain(
-      "desktopBundleId === SYNARA_BETA_BUNDLE_ID || desktopBundleId === SYNARA_REMOTE_BUNDLE_ID",
+      "if (process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] === SYNARA_REMOTE_BUNDLE_ID) {",
     );
+    expect(mainSource).not.toContain("SYNARA_BETA_BUNDLE_ID");
   });
 });

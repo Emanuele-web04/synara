@@ -2,7 +2,8 @@ import {
   type RuntimeEventRawSource,
   RuntimeItemId,
   type CanonicalRequestType,
-  type EventId,
+  EventId,
+  RuntimeTaskId,
   type ProviderApprovalDecision,
   type ProviderKind,
   type ProviderRuntimeEvent,
@@ -13,6 +14,9 @@ import {
   type TurnId,
 } from "@synara/contracts";
 
+import { DateTime, Effect, Random } from "effect";
+import type { EventNdjsonLogger } from "../Layers/EventNdjsonLogger.ts";
+import { acceptAcpPlanUpdate, isAcpNestedTaskToolCall } from "./AcpAdapterSessionSupport.ts";
 import { canonicalItemTypeFromAcpToolKind } from "./AcpAdapterSupport.ts";
 import type { AcpPermissionRequest, AcpPlanUpdate, AcpToolCallState } from "./AcpRuntimeModel.ts";
 
@@ -115,6 +119,7 @@ export function makeAcpRequestOpenedEvent(input: {
       requestType: canonicalRequestTypeFromAcpKind(input.permissionRequest.kind),
       detail: input.detail,
       args: input.args,
+      ...acpPermissionToolCallId(input.permissionRequest),
     },
     raw: {
       source: input.source,
@@ -145,8 +150,18 @@ export function makeAcpRequestResolvedEvent(input: {
     payload: {
       requestType: canonicalRequestTypeFromAcpKind(input.permissionRequest.kind),
       decision: input.decision,
+      ...acpPermissionToolCallId(input.permissionRequest),
     },
   };
+}
+
+// The tool call a permission request gates, so a declined approval can be tied
+// to the tool row the agent reports for the same `toolCallId`.
+function acpPermissionToolCallId(permissionRequest: AcpPermissionRequest): {
+  readonly toolCallId?: string;
+} {
+  const toolCallId = permissionRequest.toolCall?.toolCallId.trim();
+  return toolCallId ? { toolCallId } : {};
 }
 
 export function makeAcpPlanUpdatedEvent(input: {
@@ -296,4 +311,114 @@ export function makeAcpTokenUsageEvent(input: {
       payload: input.rawPayload,
     },
   };
+}
+
+export function makeAcpSessionEvents<
+  Session extends {
+    readonly threadId: ThreadId;
+    activeTurnId: TurnId | undefined;
+    lastPlanFingerprint: string | undefined;
+  },
+>(
+  provider: ProviderKind,
+  nativeEventLogger: EventNdjsonLogger | undefined,
+  publish: (session: Session, event: ProviderRuntimeEvent) => Effect.Effect<void>,
+) {
+  const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+  const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
+  const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
+
+  const logNative = (threadId: ThreadId, method: string, payload: unknown) =>
+    Effect.gen(function* () {
+      if (!nativeEventLogger) return;
+      const observedAt = new Date().toISOString();
+      yield* nativeEventLogger.write(
+        {
+          observedAt,
+          event: {
+            id: crypto.randomUUID(),
+            kind: "notification",
+            provider,
+            createdAt: observedAt,
+            method,
+            threadId,
+            payload,
+          },
+        },
+        threadId,
+      );
+    });
+
+  const emitPlanUpdate = (
+    ctx: Session,
+    payload: AcpPlanUpdate,
+    rawPayload: unknown,
+    source: AcpAdapterRawSource = "acp.jsonrpc",
+    method = "session/update",
+  ) =>
+    Effect.gen(function* () {
+      if (!acceptAcpPlanUpdate(ctx, payload)) return;
+      yield* publish(
+        ctx,
+        makeAcpPlanUpdatedEvent({
+          stamp: yield* makeEventStamp(),
+          provider,
+          threadId: ctx.threadId,
+          turnId: ctx.activeTurnId,
+          payload,
+          source,
+          method,
+          rawPayload,
+        }),
+      );
+    });
+
+  const emitNestedTaskLifecycle = (
+    ctx: Session & {
+      readonly nestedTaskLifecycleByToolCallId: Map<string, "active" | "completed">;
+    },
+    toolCall: AcpToolCallState,
+    turnId: TurnId,
+  ) =>
+    Effect.gen(function* () {
+      if (!isAcpNestedTaskToolCall(toolCall)) return;
+      const { toolCallId, status, detail } = toolCall;
+      const tasks = ctx.nestedTaskLifecycleByToolCallId;
+      const previous = tasks.get(toolCallId);
+      // A late progress update cannot make a finished task extend the idle budget again.
+      if (previous === "completed") return;
+      const terminal = status === "completed" || status === "failed";
+      if (!terminal && previous === "active") return;
+      tasks.set(toolCallId, terminal ? "completed" : "active");
+      const taskId = RuntimeTaskId.makeUnsafe(toolCallId);
+      if (terminal) {
+        yield* publish(ctx, {
+          type: "task.completed",
+          ...(yield* makeEventStamp()),
+          provider,
+          threadId: ctx.threadId,
+          turnId,
+          payload: { taskId, status, ...(detail ? { summary: detail } : {}) },
+        });
+        return;
+      }
+      const { rawInput } = toolCall.data;
+      const description =
+        typeof rawInput === "object" &&
+        rawInput !== null &&
+        "description" in rawInput &&
+        typeof rawInput.description === "string"
+          ? rawInput.description
+          : detail;
+      yield* publish(ctx, {
+        type: "task.started",
+        ...(yield* makeEventStamp()),
+        provider,
+        threadId: ctx.threadId,
+        turnId,
+        payload: { taskId, taskType: "subagent", ...(description ? { description } : {}) },
+      });
+    });
+
+  return { nowIso, makeEventStamp, logNative, emitPlanUpdate, emitNestedTaskLifecycle };
 }

@@ -40,6 +40,12 @@ export interface OrchestrationEventStoreShape {
   /** Capture the latest durable sequence for a finite replay fence. */
   readonly getHighWaterSequence: () => Effect.Effect<number, OrchestrationEventStoreError>;
 
+  /** The global shell cursor is resumable only when its journal suffix has no purged rows. */
+  readonly hasCompleteShellReplaySuffix: (
+    sequenceExclusive: number,
+    limit: number,
+  ) => Effect.Effect<boolean, OrchestrationEventStoreError>;
+
   /** Capture the latest durable sequence for one thread stream. */
   readonly getThreadHighWaterSequence: (
     threadId: string,
@@ -74,6 +80,14 @@ export interface OrchestrationEventStoreShape {
     throughSequenceInclusive?: number,
     eventTypes?: ReadonlyArray<string>,
   ) => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError>;
+
+  /** Check the cursor and row budget for a thread replay without loading event payloads. */
+  readonly canReplayThreadEventsInRange: (input: {
+    readonly threadId: string;
+    readonly sequenceExclusive: number;
+    readonly throughSequenceInclusive: number;
+    readonly limit: number;
+  }) => Effect.Effect<boolean, OrchestrationEventStoreError>;
 
   /**
    * Replay events after the provided sequence.

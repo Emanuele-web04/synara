@@ -236,7 +236,18 @@ export async function captureInstallerDownloads(db: D1Database): Promise<void> {
                 json_extract(value, '$.platform'), json_extract(value, '$.downloads')
          FROM json_each(?)`,
       )
-      .bind(JSON.stringify(assets.map(({ createdAt: _, ...asset }) => asset))),
+      .bind(
+        JSON.stringify(
+          assets.map(
+            ({ id, channel, platform, downloads }): AssetHead => ({
+              id,
+              channel,
+              platform,
+              downloads,
+            }),
+          ),
+        ),
+      ),
     db.prepare("DELETE FROM installer_download_history WHERE observed_at < ?").bind(cutoff),
     db.prepare("DELETE FROM installer_download_snapshots WHERE observed_at < ?").bind(cutoff),
   ]);
@@ -257,7 +268,7 @@ export async function loadInstallerDownloads(
   }
   const clause = filters.channel ? " AND h.channel = ?" : "";
   const binds = filters.channel ? [filters.channel] : [];
-  const latest = await db
+  const latestQuery = db
     .prepare(
       `SELECT h.observed_at AS observedAt, SUM(h.total) AS total
        FROM installer_download_history h
@@ -266,7 +277,7 @@ export async function loadInstallerDownloads(
     )
     .bind(...binds)
     .first<{ observedAt: string; total: number }>();
-  const history = await db
+  const historyQuery = db
     .prepare(
       `SELECT s.previous_observed_at AS "from", h.observed_at AS "to", SUM(h.total) AS total,
               CASE WHEN COUNT(*) = COUNT(h.downloads) THEN SUM(h.downloads) END AS downloads
@@ -277,6 +288,7 @@ export async function loadInstallerDownloads(
     )
     .bind(filters.fromTimestamp, filters.beforeTimestamp, ...binds)
     .all<{ from: string | null; to: string; total: number; downloads: number | null }>();
+  const [latest, history] = await Promise.all([latestQuery, historyQuery]);
   return {
     status: latest ? "available" : "awaiting_snapshot",
     observedAt: latest?.observedAt ?? null,

@@ -69,6 +69,7 @@ export interface ContextWindowMeterDisplay {
 
 const KNOWN_CONTEXT_WINDOW_MAX_TOKENS = {
   "200k": 200_000,
+  "400k": 400_000,
   "1m": 1_000_000,
 } as const;
 
@@ -335,7 +336,7 @@ export function deriveCumulativeCostUsd(
   return foundTurnDelta ? turnDeltaTotal : null;
 }
 
-function formatContextWindowSelectionLabel(value: string | null | undefined): string | null {
+export function formatContextWindowSelectionLabel(value: string | null | undefined): string | null {
   if (typeof value !== "string") {
     return null;
   }

@@ -95,7 +95,7 @@ export function SidebarCollapsibleSection({
       onClick={onToggle}
     >
       <span className={cn("min-w-0 truncate", SIDEBAR_SECTION_LABEL_CLASS_NAME)}>{label}</span>
-      <DisclosureChevron open={open} className="text-muted-foreground/58" />
+      <DisclosureChevron open={open} className="text-[var(--color-text-foreground-tertiary)]" />
     </button>
   );
   return (

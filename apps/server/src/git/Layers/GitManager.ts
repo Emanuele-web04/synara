@@ -29,9 +29,9 @@ import { GitHubCli, type GitHubPullRequestSummary } from "../Services/GitHubCli.
 import { TextGeneration } from "../Services/TextGeneration.ts";
 import { detectPrTemplate } from "../PrTemplateDetection.ts";
 import { buildGitTextGenerationCallInput } from "../textGenerationSelection.ts";
-import { reportBetaOperationalIssue } from "../../betaOperationalIssue.ts";
-import { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
 import { ServerConfig } from "../../config.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { appendPullRequestAttribution } from "../gitAttribution.ts";
 
 const MAX_PROGRESS_TEXT_LENGTH = 500;
 const OPEN_PR_LOOKUP_LIMIT = 10;
@@ -693,6 +693,7 @@ export const makeGitManager = Effect.gen(function* () {
   const gitCore = yield* GitCore;
   const gitHubCli = yield* GitHubCli;
   const textGeneration = yield* TextGeneration;
+  const serverSettings = yield* ServerSettingsService;
 
   const createProgressEmitter = (
     input: { cwd: string; action: GitStackedAction },
@@ -1242,6 +1243,7 @@ export const makeGitManager = Effect.gen(function* () {
       readonly body?: string | undefined;
       readonly draft?: boolean | undefined;
     },
+    attribution = false,
   ) =>
     Effect.gen(function* () {
       const details = yield* gitCore.statusDetails(cwd);
@@ -1273,6 +1275,7 @@ export const makeGitManager = Effect.gen(function* () {
           baseBranch: existing.baseRefName,
           headBranch: existing.headRefName,
           title: existing.title,
+          isDraft: existing.isDraft,
         };
       }
 
@@ -1319,9 +1322,10 @@ export const makeGitManager = Effect.gen(function* () {
         prBody ??= generated.body;
       }
 
+      const finalPrBody = attribution ? appendPullRequestAttribution(prBody) : prBody;
       const bodyFile = path.join(tempDir, `synara-pr-body-${process.pid}-${randomUUID()}.md`);
       yield* fileSystem
-        .writeFileString(bodyFile, prBody)
+        .writeFileString(bodyFile, finalPrBody)
         .pipe(
           Effect.mapError((cause) =>
             gitManagerError("runPrStep", "Failed to write pull request body temp file.", cause),
@@ -1354,6 +1358,7 @@ export const makeGitManager = Effect.gen(function* () {
           baseBranch: existingAfterCreateConflict.baseRefName,
           headBranch: existingAfterCreateConflict.headRefName,
           title: existingAfterCreateConflict.title,
+          isDraft: existingAfterCreateConflict.isDraft,
         };
       }
 
@@ -1364,6 +1369,7 @@ export const makeGitManager = Effect.gen(function* () {
           baseBranch,
           headBranch: headContext.headBranch,
           title: prTitle,
+          isDraft: prOptions?.draft ?? false,
         };
       }
 
@@ -1374,6 +1380,7 @@ export const makeGitManager = Effect.gen(function* () {
         baseBranch: created.baseRefName,
         headBranch: created.headRefName,
         title: created.title,
+        isDraft: created.isDraft ?? prOptions?.draft ?? false,
       };
     });
 
@@ -2666,12 +2673,22 @@ The local stash entry was kept for recovery.`,
       );
     });
 
+  // The server setting decides whether a new pull request gets the "Created with Synara"
+  // footer. It never blocks a git action, so an unreadable setting is logged and treated as off.
+  const resolvePullRequestAttribution = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.gitAttributionEnabled),
+    Effect.catch((error) =>
+      Effect.logWarning("Failed to read the git attribution setting; skipping attribution.", {
+        error: error.message,
+      }).pipe(Effect.as(false)),
+    ),
+  );
+
   const runStackedAction: GitManagerShape["runStackedAction"] = Effect.fnUntraced(
     function* (input, options) {
       const progress = createProgressEmitter(input, options);
       let currentPhase: GitActionProgressPhase | null = null;
 
-      const diagnosticStartedAt = Date.now();
       const runAction = Effect.gen(function* () {
         const initialStatus = yield* gitCore.readActionStatus(input.cwd);
         const textGenerationParams: GitTextGenerationParams = {
@@ -2688,6 +2705,7 @@ The local stash entry was kept for recovery.`,
           (input.action === "create_pr" &&
             (input.featureBranch || !initialStatus.hasUpstream || initialStatus.aheadCount > 0));
         const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
+        const attribution = wantsPr ? yield* resolvePullRequestAttribution : false;
         const phases: GitActionProgressPhase[] = [
           ...(input.featureBranch ? (["branch"] as const) : []),
           ...(wantsCommit ? (["commit"] as const) : []),
@@ -2814,11 +2832,17 @@ The local stash entry was kept for recovery.`,
                 Effect.flatMap(() =>
                   Effect.gen(function* () {
                     currentPhase = "pr";
-                    return yield* runPrStep(input.cwd, currentBranch, textGenerationParams, {
-                      title: input.prTitle,
-                      body: input.prBody,
-                      draft: input.prDraft,
-                    });
+                    return yield* runPrStep(
+                      input.cwd,
+                      currentBranch,
+                      textGenerationParams,
+                      {
+                        title: input.prTitle,
+                        body: input.prBody,
+                        draft: input.prDraft,
+                      },
+                      attribution,
+                    );
                   }),
                 ),
               )
@@ -2839,15 +2863,6 @@ The local stash entry was kept for recovery.`,
       });
 
       return yield* runAction.pipe(
-        Effect.tapError((error) =>
-          Effect.sync(() =>
-            reportBetaOperationalIssue({
-              code: `git.${currentPhase ?? "request"}.failed`,
-              reason: diagnosticIssueReason(error.message),
-              durationMs: Date.now() - diagnosticStartedAt,
-            }),
-          ),
-        ),
         Effect.catch((error) =>
           progress
             .emit({

@@ -96,6 +96,10 @@ An update failure does not prove that local task data was deleted. Avoid combini
 
 Synara continues checking on its normal four-hour schedule while a downloaded update waits for installation. **Check for Updates** also checks immediately. If a newer compatible release is available, Synara downloads it and replaces the pending version; a failed check keeps the already verified download. Installation waits until checking and downloading finish.
 
+## Synara Beta no longer updates
+
+Synara Beta has been retired. An installed Beta app keeps its own data in `~/.synara-beta`, and receives no new Beta releases. Install Synara from the [official download page](/install) to keep receiving updates. Synara never reads, imports or migrates Beta data, so chats, projects and settings created only in Beta stay with the Beta app.
+
 ## Update a Mac from an iPhone or iPad
 
 In companion builds that support remote updates, open **Settings → Connections**, select the Mac, then open **Software Update**. You can check, download, and choose **Restart & Install** for the downloaded version. This requires an approved connection to the packaged Synara Remote app on macOS; older desktop builds must first be updated on the Mac.
@@ -153,7 +157,7 @@ If normal shutdown maintenance cannot reclaim a large legacy database, close eve
 synara-compact-database "$HOME/.synara/userdata/state.sqlite"
 ```
 
-For Beta, explicitly select `$HOME/.synara-beta/userdata/state.sqlite`; custom homes require their actual path. The command never discovers another channel's database. On PowerShell, use a quoted path such as `"$env:USERPROFILE\.synara\userdata\state.sqlite"`.
+For a remaining Synara Beta installation, explicitly select `$HOME/.synara-beta/userdata/state.sqlite`; custom homes require their actual path. The command never discovers another channel's database. On PowerShell, use a quoted path such as `"$env:USERPROFILE\.synara\userdata\state.sqlite"`.
 
 Compaction holds Synara's lifecycle lock, refuses pending migration recovery and verifies a private copy's integrity, row counts and identity before replacement. It preserves retained rows and migration backups. Allow about 125% of live-page space plus 64 MiB on the same volume; insufficient space requires freeing space, not deleting application history to force success.
 

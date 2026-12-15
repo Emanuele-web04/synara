@@ -108,7 +108,7 @@ export function BrowserAnnotationChip({
             #{annotation.ordinal} · {label}
           </p>
           <p className="text-ui-sm text-muted-foreground">{pageLabel}</p>
-          <p className="break-all font-mono text-ui-xs text-muted-foreground/80">
+          <p className="break-all font-mono text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {annotation.selector}
           </p>
         </div>

@@ -58,6 +58,8 @@ export interface TerminalSessionState {
   managedAgentObserved: boolean;
   runtimeEnv: Record<string, string> | null;
   providerAuthInstanceId?: string;
+  /** The sign-in CLI only prints its link; the client opens it. */
+  clientOpensSignInLink?: boolean;
   /** Buffered shell input used to detect canonical CLI commands at submit time. */
   pendingInputBuffer: string;
   /** Live terminal-mode mirror used to replay input modes after renderer reattach. */
@@ -68,6 +70,8 @@ export interface TerminalSessionState {
   pendingOutputLength: number;
   /** Timer handle for the next scheduled output flush. */
   outputFlushTimer: ReturnType<typeof setTimeout> | null;
+  /** Monotonic timestamp (ms) of the previous output flush, used for leading-edge interactive sends. */
+  lastOutputFlushAt: number;
   /**
    * When false, output is still drained and parsed into history but no live
    * `output` events are emitted. Set for headless sessions (e.g. dev servers)

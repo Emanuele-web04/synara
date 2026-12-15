@@ -14,6 +14,7 @@ import { isElectron } from "../../env";
 import { resolveShortcutCommand } from "../../keybindings";
 import { focusedDockTerminalPaneId } from "../../hooks/useTerminalSurfaceController";
 import { isEditableEventTarget } from "../../lib/editableEventTarget";
+import { isCodeEditorFocused } from "../../lib/codeEditorFocus";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import type { Project } from "../../types";
 import { type Thread } from "../../types";
@@ -54,6 +55,8 @@ function canHandleComposerPickerShortcut(
 }
 interface ChatKeyboardShortcutsInput {
   onToggleDevicePanel: (() => void) | undefined;
+  onToggleRightDock: (() => void) | undefined;
+  onToggleDockTerminal: (() => void) | undefined;
   onSplitSurface: (() => void) | undefined;
   surfaceMode: "single" | "split";
   isFocusedPane: boolean;
@@ -126,6 +129,8 @@ interface ChatKeyboardShortcutsInput {
 
 export function useChatKeyboardShortcuts({
   onToggleDevicePanel,
+  onToggleRightDock,
+  onToggleDockTerminal,
   onSplitSurface,
   surfaceMode,
   isFocusedPane,
@@ -253,6 +258,8 @@ export function useChatKeyboardShortcuts({
             event.target.closest(`[${MODEL_PICKER_POPUP_ATTRIBUTE}]`) !== null),
         terminalFocus: isTerminalFocused(),
         terminalOpen: Boolean(terminalState.terminalOpen),
+        // The code editor keeps Mod+S as save; the sidebar toggle must not claim it.
+        editorFocus: isCodeEditorFocused(),
         terminalWorkspaceOpen,
         terminalWorkspaceTerminalOnly: terminalState.workspaceLayout === "terminal-only",
         terminalWorkspaceTerminalTabActive,
@@ -462,6 +469,24 @@ export function useChatKeyboardShortcuts({
         return;
       }
 
+      // Same action as the chat header's dock button. Surfaces without a dock to
+      // toggle leave it unwired, and the chord passes through untouched.
+      if (command === "rightDock.toggle") {
+        if (!onToggleRightDock) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleRightDock();
+        return;
+      }
+
+      if (command === "rightDock.terminal") {
+        if (!onToggleDockTerminal) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleDockTerminal();
+        return;
+      }
+
       if (command === "chat.split") {
         event.preventDefault();
         event.stopPropagation();
@@ -512,6 +537,8 @@ export function useChatKeyboardShortcuts({
     terminalWorkspaceTerminalTabActive,
     onToggleBrowser,
     onToggleDevicePanel,
+    onToggleRightDock,
+    onToggleDockTerminal,
     onToggleDiff,
     onInterruptFromStopControl,
     onSplitSurface,

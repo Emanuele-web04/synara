@@ -11,6 +11,7 @@ import {
   shouldPromptForTerminalClose,
 } from "~/lib/terminalCloseConfirmation";
 import { dockTerminalThreadId } from "~/lib/dockTerminalScope";
+import { requestComposerFocus } from "~/composerFocusRequestStore";
 import { readNativeApi } from "~/nativeApi";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { selectThreadTerminalState, useTerminalStateStore } from "~/terminalStateStore";
@@ -125,6 +126,15 @@ export function focusedDockTerminalPaneId(hostThreadId: ThreadId): string | null
     (candidate) => candidate.id === paneId,
   );
   return pane?.kind === "terminal" ? paneId : null;
+}
+
+// Shows or hides a terminal beside the chat (the rightDock.terminal command). Hiding the
+// dock gives focus back to the host's composer, which the hidden terminal would keep.
+export function toggleDockTerminalPane(hostThreadId: ThreadId): void {
+  useRightDockStore.getState().toggleTerminalPane(hostThreadId);
+  if (!selectRightDockState(hostThreadId)(useRightDockStore.getState()).open) {
+    requestComposerFocus(hostThreadId);
+  }
 }
 
 export async function closeDockTerminalPane(input: {

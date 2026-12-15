@@ -11,7 +11,9 @@ import "server-only";
 
 import {
   mapReleaseAssets,
+  mergeMirrorReleaseDownloads,
   parseReleaseDownloadsSnapshot,
+  RELEASE_DOWNLOADS_MANIFEST_URL,
   type GitHubReleaseAssets,
   type ReleaseDownloads,
 } from "@synara/shared/releaseDownloads";
@@ -19,6 +21,10 @@ import storedLatestReleaseDownloads from "@/data/latest-release-downloads.json";
 
 const REPO = "Emanuele-web04/synara";
 const LATEST_RELEASE_API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+const MIRROR_MANIFEST_URL =
+  process.env.SYNARA_RELEASE_DOWNLOADS_MANIFEST_URL?.trim() || RELEASE_DOWNLOADS_MANIFEST_URL;
+const REVALIDATE_SECONDS = 300;
+const MIRROR_FETCH_TIMEOUT_MS = 4_000;
 
 export const RELEASES_URL = `https://github.com/${REPO}/releases`;
 
@@ -41,9 +47,7 @@ function getFallbackDownloads(): ReleaseDownloads {
   return parseReleaseDownloadsSnapshot(STORED_FALLBACK) ?? FALLBACK;
 }
 
-export async function getReleaseDownloads(): Promise<ReleaseDownloads> {
-  if (process.env.VISUAL_TEST === "1") return getFallbackDownloads();
-
+async function fetchGitHubReleaseDownloads(): Promise<ReleaseDownloads | null> {
   try {
     const headers: HeadersInit = {
       Accept: "application/vnd.github+json",
@@ -55,14 +59,41 @@ export async function getReleaseDownloads(): Promise<ReleaseDownloads> {
 
     const response = await fetch(LATEST_RELEASE_API_URL, {
       headers,
-      // Release artifacts change rarely; cache for 30 minutes.
-      next: { revalidate: 1800 },
+      // Keep fresh releases quick to appear on /install while bounding API traffic.
+      next: { revalidate: REVALIDATE_SECONDS },
     });
 
-    if (!response.ok) return getFallbackDownloads();
+    if (!response.ok) return null;
 
     return mapReleaseAssets((await response.json()) as GitHubReleaseAssets, RELEASES_URL);
   } catch {
-    return getFallbackDownloads();
+    return null;
   }
+}
+
+async function fetchMirrorReleaseDownloads(): Promise<ReleaseDownloads | null> {
+  try {
+    const response = await fetch(MIRROR_MANIFEST_URL, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(MIRROR_FETCH_TIMEOUT_MS),
+      next: { revalidate: REVALIDATE_SECONDS },
+    });
+
+    if (!response.ok) return null;
+
+    return parseReleaseDownloadsSnapshot(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+export async function getReleaseDownloads(): Promise<ReleaseDownloads> {
+  if (process.env.VISUAL_TEST === "1") return getFallbackDownloads();
+
+  const [github, mirror] = await Promise.all([
+    fetchGitHubReleaseDownloads(),
+    fetchMirrorReleaseDownloads(),
+  ]);
+
+  return mergeMirrorReleaseDownloads(github, mirror, getFallbackDownloads());
 }

@@ -1,6 +1,6 @@
 import { ThreadId, TurnId, type ProviderSession } from "@synara/contracts";
 import { Deferred, Effect, Exit, Scope } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   clearAcpActiveTurn,
@@ -8,6 +8,11 @@ import {
   forkAcpAdapterTurnIdleWatchdog,
   recordAcpSessionCost,
   resolveAcpSessionCwd,
+  readAcpResumeSessionId,
+  setAcpDiscoveryCacheEntry,
+  isRenderableAcpAssistantDelta,
+  isAcpNestedTaskToolCall,
+  shouldIgnoreAcpInterrupt,
   resolveRequestedAcpSessionModeId,
   resolveAcpTurnInteractionMode,
   scopeAcpRuntimeItemIdForTurn,
@@ -190,36 +195,89 @@ describe("ACP adapter session support", () => {
     ).toBe("  preserve spacing  ");
   });
 
-  it("resolves explicit, session, and server fallback working directories in order", () => {
+  it("resolves explicit, session, server and home working directories in order", () => {
+    const server = { cwd: "/server", homeDir: "/home/test" };
+    expect(resolveAcpSessionCwd("/explicit", server, "/session")).toBe("/explicit");
+    expect(resolveAcpSessionCwd(undefined, server, "/session")).toBe("/session");
+    expect(resolveAcpSessionCwd(undefined, server)).toBe("/server");
+    expect(resolveAcpSessionCwd(" ", { ...server, cwd: "" })).toBe("/home/test");
+  });
+
+  it.each(["droid", "omp", "grok", "devin"])(
+    "scopes reused %s item ids while preserving the original tool id",
+    (provider) => {
+      const id = `assistant:${provider}-session:segment:5`;
+      for (const turn of ["turn-a", "turn-b"]) {
+        expect(scopeAcpRuntimeItemIdForTurn(provider, TurnId.makeUnsafe(turn), id)).toBe(
+          `${provider}:${turn}:${id}`,
+        );
+      }
+      const scoped = scopeAcpToolCallStateForTurn(provider, TurnId.makeUnsafe("turn-a"), {
+        toolCallId: "call-1",
+        kind: "execute",
+        status: "completed",
+        title: "Ran command",
+        data: { toolCallId: "call-1" },
+      });
+      expect(scoped.toolCallId).toBe(`${provider}:turn-a:call-1`);
+      expect(scoped.data).toMatchObject({ toolCallId: "call-1", providerToolCallId: "call-1" });
+    },
+  );
+
+  it.each([
+    ["assistant_text", "done", true],
+    ["assistant_text", "   ", false],
+    ["reasoning_text", "thinking", false],
+  ] as const)("checks visible content of %s %j", (streamKind, text, expected) => {
+    expect(isRenderableAcpAssistantDelta({ streamKind, text })).toBe(expected);
+  });
+
+  it("recognizes parent task rows by title or nested task input", () => {
+    const call = { toolCallId: "task-1", status: "pending" as const, data: {} };
+    expect(isAcpNestedTaskToolCall({ ...call, title: "Task" })).toBe(true);
     expect(
-      resolveAcpSessionCwd({
-        inputCwd: "/explicit",
-        sessionCwd: "/session",
-        serverCwd: "/server",
-        homeDir: "/home/test",
-      }),
-    ).toBe("/explicit");
-    expect(
-      resolveAcpSessionCwd({
-        inputCwd: undefined,
-        sessionCwd: "/session",
-        serverCwd: "/server",
-        homeDir: "/home/test",
-      }),
-    ).toBe("/session");
-    expect(
-      resolveAcpSessionCwd({
-        inputCwd: undefined,
-        serverCwd: "/server",
-        homeDir: "/home/test",
-      }),
-    ).toBe("/server");
+      isAcpNestedTaskToolCall({ ...call, data: { rawInput: { subagent_type: "worker" } } }),
+    ).toBe(true);
+    expect(isAcpNestedTaskToolCall({ ...call, title: "Read" })).toBe(false);
+  });
+
+  it("ignores delayed stops while starting up or working on another turn", () => {
+    const old = TurnId.makeUnsafe("turn-a");
+    const active = TurnId.makeUnsafe("turn-b");
+    expect(shouldIgnoreAcpInterrupt(old, active)).toBe(true);
+    expect(shouldIgnoreAcpInterrupt(old, undefined)).toBe(true);
+    expect(shouldIgnoreAcpInterrupt(active, active)).toBe(false);
+    expect(shouldIgnoreAcpInterrupt(undefined, active)).toBe(false);
+  });
+
+  it("reads only nonempty session ids from matching resume cursor versions", () => {
+    expect(readAcpResumeSessionId({ schemaVersion: 1, sessionId: " id " }, 1)).toBe("id");
+    for (const cursor of [
+      null,
+      [],
+      { schemaVersion: 1, sessionId: " " },
+      { schemaVersion: 2, sessionId: "id" },
+    ]) {
+      expect(readAcpResumeSessionId(cursor, 1)).toBeUndefined();
+    }
+  });
+
+  it("evicts the oldest discovery entry while preserving a refreshed key", () => {
+    const cache = new Map<string, number>();
+    for (let i = 0; i < 16; i++) setAcpDiscoveryCacheEntry(cache, String(i), i);
+    setAcpDiscoveryCacheEntry(cache, "0", 20);
+    setAcpDiscoveryCacheEntry(cache, "16", 16);
+    expect(cache.size).toBe(16);
+    expect(cache.get("0")).toBe(20);
+    expect(cache.has("1")).toBe(false);
   });
 
   it("runs the shared turn watchdog from adapter lifecycle state", async () => {
-    const result = await Effect.runPromise(
+    const idleMs = await Effect.runPromise(
       Effect.gen(function* () {
-        const scope = yield* Scope.make();
+        const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
+          Scope.close(scope, Exit.void),
+        );
         const timedOut = yield* Deferred.make<number>();
         const turnId = TurnId.makeUnsafe("turn-watchdog");
         const pendingApprovals = new Map<string, unknown>([["approval", {}]]);
@@ -239,18 +297,16 @@ describe("ACP adapter session support", () => {
           checkIntervalMs: 1,
           onIdleTimeout: (idleMs) => Deferred.succeed(timedOut, idleMs).pipe(Effect.asVoid),
         });
-        yield* Effect.sleep(5);
-        const touchedWhileAwaitingHuman = (context.lastTurnActivityAt ?? 0) > 0;
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(context.lastTurnActivityAt).toBeGreaterThan(0)),
+        );
         pendingApprovals.clear();
         context.lastTurnActivityAt = 0;
-        const idleMs = yield* Deferred.await(timedOut).pipe(Effect.timeout(1_000));
-        yield* Scope.close(scope, Exit.void);
-        return { idleMs, touchedWhileAwaitingHuman };
-      }),
+        return yield* Deferred.await(timedOut).pipe(Effect.timeout(1_000));
+      }).pipe(Effect.scoped),
     );
 
-    expect(result.touchedWhileAwaitingHuman).toBe(true);
-    expect(result.idleMs).toBeGreaterThanOrEqual(1);
+    expect(idleMs).toBeGreaterThanOrEqual(1);
   });
 
   it("waits until the consumer catches up with enqueued session updates", async () => {

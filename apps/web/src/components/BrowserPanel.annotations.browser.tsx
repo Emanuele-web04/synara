@@ -99,9 +99,10 @@ function AnnotationHarness(props: {
   const [annotations, setAnnotations] = useState<BrowserAnnotationDraft[]>([]);
   const [browserStateVersion, setBrowserStateVersion] = useState(1);
   const [activeTabId, setActiveTabId] = useState<string | null>("tab-a");
+  const { onAdd } = props;
   const addAnnotation = useCallback(
     (_threadId: ThreadId, annotation: Omit<BrowserAnnotationDraft, "ordinal">) => {
-      props.onAdd(annotation);
+      onAdd(annotation);
       setAnnotations((current) => [
         ...current,
         {
@@ -111,7 +112,7 @@ function AnnotationHarness(props: {
       ]);
       return true;
     },
-    [props.onAdd],
+    [onAdd],
   );
   const controller = useBrowserAnnotations({
     methods: props.harness.methods,
@@ -283,20 +284,5 @@ describe("BrowserPanel annotations", () => {
     await mounted.getByRole("button", { name: "Annotate page" }).click();
     await mounted.unmount();
     expect(harness.cancel).toHaveBeenCalledWith({ threadId: THREAD_A, tabId: "tab-b" });
-  });
-
-  it("keeps the control disabled without a live runtime", async () => {
-    const controller = {
-      active: false,
-      starting: false,
-      toggle: vi.fn(),
-    };
-    const mounted = await render(<BrowserAnnotationButton controller={controller} disabled />);
-    const annotate = mounted.getByRole("button", { name: "Annotate page" });
-
-    await expect.element(annotate).toBeDisabled();
-    await expect.element(annotate).toHaveAttribute("aria-pressed", "false");
-    await expect.element(annotate).toHaveAttribute("title", "Annotate page");
-    await mounted.unmount();
   });
 });

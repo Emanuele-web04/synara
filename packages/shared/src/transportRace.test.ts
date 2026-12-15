@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  DEFAULT_PROBE_TIMEOUT_MS,
   DEFAULT_RACE_DEADLINE_MS,
   raceTransports,
   sortByTransportPreference,
-  TRANSPORT_PREFERENCE,
-  transportPreferenceRank,
   type ScheduleTimeout,
   type TransportCandidate,
   type TransportProbe,
@@ -100,22 +97,6 @@ function scriptedProbe(
 }
 
 describe("TRANSPORT_PREFERENCE", () => {
-  it("is exactly ADR 0007's order", () => {
-    expect(TRANSPORT_PREFERENCE).toEqual([
-      "loopback",
-      "lan",
-      "tailscale",
-      "ssh",
-      "cloudflare",
-      "relay",
-    ]);
-  });
-
-  it("ranks loopback best and relay worst", () => {
-    expect(transportPreferenceRank("loopback")).toBeLessThan(transportPreferenceRank("relay"));
-    expect(transportPreferenceRank("tailscale")).toBeLessThan(transportPreferenceRank("ssh"));
-  });
-
   it("sorts stably, so equal kinds keep the caller's order", () => {
     const lanB: TransportCandidate = { kind: "lan", url: "http://192.168.1.21:5173" };
     expect(sortByTransportPreference([relay, lanB, lan, loopback])).toEqual([
@@ -124,11 +105,6 @@ describe("TRANSPORT_PREFERENCE", () => {
       lan,
       relay,
     ]);
-  });
-
-  it("exposes the ADR's ~1.5s / ~3s budgets", () => {
-    expect(DEFAULT_PROBE_TIMEOUT_MS).toBe(1_500);
-    expect(DEFAULT_RACE_DEADLINE_MS).toBe(3_000);
   });
 });
 

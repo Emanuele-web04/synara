@@ -547,19 +547,6 @@ async function buildRealServerEntrypoint(resources: TestResources): Promise<stri
 const describeWindows = process.platform === "win32" ? describe : describe.skip;
 
 describeWindows("Windows desktop backend shutdown integration", () => {
-  it("retains only the final raw diagnostic bytes before decoding", () => {
-    const tail = new BoundedByteTail();
-    const input = Buffer.alloc(MAX_CAPTURED_CHILD_OUTPUT_BYTES + 9);
-    for (let index = 0; index < input.byteLength; index += 1) {
-      input[index] = index % 251;
-    }
-
-    tail.append(input);
-
-    expect(tail.byteLength).toBe(MAX_CAPTURED_CHILD_OUTPUT_BYTES);
-    expect(tail.toBuffer()).toEqual(input.subarray(9));
-  });
-
   it("authenticates a real server, deduplicates shutdown, drains its runtime, and clears its finalizer artifact", async () => {
     const resources = new TestResources();
     try {

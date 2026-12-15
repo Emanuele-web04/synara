@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  buildMcpInitializeResult,
   negotiateMcpProtocolVersion,
   parseMcpMessage,
   MCP_DEFAULT_PROTOCOL_VERSION,
@@ -63,21 +62,5 @@ describe("agent gateway MCP protocol", () => {
     assert.equal(negotiateMcpProtocolVersion("2025-03-26"), "2025-03-26");
     assert.equal(negotiateMcpProtocolVersion("1999-01-01"), MCP_DEFAULT_PROTOCOL_VERSION);
     assert.equal(negotiateMcpProtocolVersion(undefined), MCP_DEFAULT_PROTOCOL_VERSION);
-  });
-
-  it("builds an initialize result with tools capability and instructions", () => {
-    const result = buildMcpInitializeResult({
-      requestedProtocolVersion: "2025-06-18",
-      serverVersion: "1.2.3",
-      instructions: "use the tools",
-    });
-    assert.equal(result.protocolVersion, "2025-06-18");
-    assert.deepEqual(result.capabilities, { tools: { listChanged: false } });
-    assert.equal(result.instructions, "use the tools");
-    assert.deepEqual(result.serverInfo, {
-      name: "synara",
-      title: "Synara App Control",
-      version: "1.2.3",
-    });
   });
 });

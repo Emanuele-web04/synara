@@ -259,7 +259,7 @@ Fuori da questo piano: cloud Synara gestito, sostituzione dei provider runner, n
 
 ## 10. Riferimenti al codice
 
-I link sono relativi al repository; numero di riga riferito allo snapshot dichiarato. La guida corrente [Hubs](../hubs.md) è il riferimento prodotto da aggiornare in ogni fase; [Beta](../../BETA.md), [providers](../providers.md) e [contribution](../../CONTRIBUTING.md) definiscono i vincoli da preservare.
+I link sono relativi al repository; numero di riga riferito allo snapshot dichiarato. La guida corrente [Hubs](../hubs.md) è il riferimento prodotto da aggiornare in ogni fase; [Beta](../release.md#pre-release-features), [providers](../providers.md) e [contribution](../../CONTRIBUTING.md) definiscono i vincoli da preservare.
 
 - **[S1] Routing e voce:** [projectBotPlaybook.ts:9](../../apps/server/src/projectAgent/projectBotPlaybook.ts#L9), routing 15–39, monitor/redelegate 75–84.
 - **[S2] Multi-repo e non-code:** [core-concepts.md:240](../core-concepts.md#L240), [GroupEnvironmentSection.tsx:80](../../apps/web/src/components/chat/group/GroupEnvironmentSection.tsx#L80).

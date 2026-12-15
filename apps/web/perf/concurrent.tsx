@@ -58,6 +58,11 @@ const queryClient = new QueryClient({
 let commits = 0;
 let renderMs = 0;
 let hookRenders = 0;
+// Module helper: the render counter is a profiling side channel, and React Compiler
+// cannot lower a global `++` inside the component.
+function recordHookRender(): void {
+  hookRenders += 1;
+}
 let removedCodeBlocks = 0;
 const observer = new MutationObserver((records) => {
   for (const record of records)
@@ -77,7 +82,7 @@ function Panel({ index }: { index: number }) {
     promptRef,
     setComposerDraftPrompt: () => {},
   });
-  hookRenders++;
+  recordHookRender();
   return (
     <section
       style={{ width: `${100 / panels}%`, height: "100vh", overflow: "auto" }}

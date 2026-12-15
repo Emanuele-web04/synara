@@ -20,6 +20,7 @@ import {
 import {
   buildAutomationIntentPrompt,
   buildAutomationCompletionEvaluationPrompt,
+  buildMemoryNotesExtractionPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildComposerPredictionPrompt,
@@ -277,6 +278,7 @@ const makeCursorTextGeneration = Effect.gen(function* () {
       message: input.message,
       ...(input.context ? { context: input.context } : {}),
       ...(input.attachments ? { attachments: input.attachments } : {}),
+      ...(input.maxWords !== undefined ? { maxWords: input.maxWords } : {}),
     });
     const generated = yield* runAcpTextGeneration(cursorAcpConfig, {
       childProcessSpawner,
@@ -290,7 +292,7 @@ const makeCursorTextGeneration = Effect.gen(function* () {
     });
 
     return {
-      title: sanitizeGeneratedThreadTitle(generated.title),
+      title: sanitizeGeneratedThreadTitle(generated.title, input.maxWords),
     };
   });
 
@@ -431,6 +433,28 @@ const makeCursorTextGeneration = Effect.gen(function* () {
       });
     });
 
+  const extractMemoryNotes: TextGenerationShape["extractMemoryNotes"] = Effect.fn(
+    "CursorTextGeneration.extractMemoryNotes",
+  )(function* (input) {
+    const modelSelection = resolveCursorModelSelection(input);
+    if (!modelSelection) {
+      return yield* new TextGenerationError({
+        operation: "extractMemoryNotes",
+        detail: "Invalid Cursor model selection.",
+      });
+    }
+    const { prompt, outputSchemaJson } = buildMemoryNotesExtractionPrompt(input);
+    return yield* runAcpTextGeneration(cursorAcpConfig, {
+      childProcessSpawner,
+      operation: "extractMemoryNotes",
+      cwd: input.cwd,
+      prompt,
+      outputSchemaJson,
+      modelSelection,
+      providerOptions: input.providerOptions,
+    });
+  });
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -442,6 +466,7 @@ const makeCursorTextGeneration = Effect.gen(function* () {
     generateProjectDigest,
     generateAutomationIntent,
     evaluateAutomationCompletion,
+    extractMemoryNotes,
   } satisfies TextGenerationShape;
 });
 

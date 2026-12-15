@@ -5,7 +5,7 @@
 // Layer: Web hook
 // Exports: useWindowFolderDrop
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { isFileDrag, resolveDroppedFolder } from "../lib/folderDrop";
 
@@ -15,11 +15,9 @@ export function useWindowFolderDrop(options: {
   readonly onError: (message: string) => void;
 }): boolean {
   const [isDropTarget, setIsDropTarget] = useState(false);
-  // Latest callbacks through refs so the listeners bind once per `enabled` flip.
-  const onFolderRef = useRef(options.onFolder);
-  const onErrorRef = useRef(options.onError);
-  onFolderRef.current = options.onFolder;
-  onErrorRef.current = options.onError;
+  // Latest callbacks through effect events so the listeners bind once per `enabled` flip.
+  const onFolder = useEffectEvent((path: string) => options.onFolder(path));
+  const onError = useEffectEvent((message: string) => options.onError(message));
 
   useEffect(() => {
     if (!options.enabled) return;
@@ -48,10 +46,10 @@ export function useWindowFolderDrop(options: {
       const dropped = event.dataTransfer ? resolveDroppedFolder(event.dataTransfer) : null;
       if (!dropped) return;
       if ("error" in dropped) {
-        onErrorRef.current(dropped.error);
+        onError(dropped.error);
         return;
       }
-      onFolderRef.current(dropped.path);
+      onFolder(dropped.path);
     };
     window.addEventListener("dragenter", handleDragEnter, true);
     window.addEventListener("dragover", handleDragOver, true);

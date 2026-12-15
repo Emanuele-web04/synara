@@ -61,9 +61,7 @@ export function EnvironmentSidechatsSection({
                 trailing={
                   <>
                     {expired ? (
-                      <span className="text-[var(--color-text-foreground-secondary)]">
-                        {t("common:expired")}
-                      </span>
+                      <span className="text-muted-foreground">{t("common:expired")}</span>
                     ) : null}
                     <span
                       aria-hidden

@@ -17,7 +17,7 @@ import {
 } from "@synara/contracts";
 import { resolveThreadBranchRegressionGuard } from "@synara/shared/git";
 import { mergeAsyncUserInput } from "@synara/shared/asyncUserInput";
-import { normalizeModelSlug } from "@synara/shared/model";
+import { normalizeStoredModelSlug } from "@synara/shared/model";
 import { createStalePendingInteractionMatcher } from "@synara/shared/pendingInteractions";
 import {
   deriveThreadSummaryMetadata,
@@ -26,7 +26,7 @@ import {
 } from "@synara/shared/threadSummary";
 
 import { orderedActivities } from "./workLog";
-import { toAttachmentPreviewUrl } from "./lib/wsHttpUrl";
+import { toAttachmentPreviewUrl, toAttachmentThumbnailUrl } from "./lib/wsHttpUrl";
 import { textSegmentsCoverText } from "./messageTextSegments";
 import {
   countOutstandingBackgroundWork,
@@ -38,6 +38,7 @@ import { getRememberedProjectUiState, projectCwdKey } from "./storePersistence";
 import { resolveInitialLastVisitedAt } from "./threadVisitedPersistence";
 import type {
   ChatAttachment,
+  ChatImageAttachment,
   ChatMessage,
   Project,
   Space,
@@ -109,6 +110,7 @@ function latestTurnsEqual(left: Thread["latestTurn"], right: Thread["latestTurn"
     left.startedAt === right.startedAt &&
     left.completedAt === right.completedAt &&
     left.assistantMessageId === right.assistantMessageId &&
+    (left.pendingMessageId ?? null) === (right.pendingMessageId ?? null) &&
     sourceProposedPlansEqual(left.sourceProposedPlan, right.sourceProposedPlan)
   );
 }
@@ -121,6 +123,7 @@ export function threadSessionsEqual(
   if (left == null || right == null) return false;
   return (
     left.provider === right.provider &&
+    left.supportsNativeTurnSteering === right.supportsNativeTurnSteering &&
     left.status === right.status &&
     left.orchestrationStatus === right.orchestrationStatus &&
     left.runtimeMode === right.runtimeMode &&
@@ -386,7 +389,7 @@ export function normalizeModelSelection<T extends { provider: ProviderKind; mode
   value: T,
   previous: T | null | undefined,
 ): T {
-  const normalizedModel = normalizeModelSlug(value.model, value.provider) ?? value.model;
+  const normalizedModel = normalizeStoredModelSlug(value.model, value.provider) ?? value.model;
   const next = normalizedModel === value.model ? value : { ...value, model: normalizedModel };
   return previous && deepEqualJson(previous, next) ? previous : next;
 }
@@ -551,15 +554,7 @@ function normalizeChatAttachments(
               mimeType: attachment.mimeType,
               sizeBytes: attachment.sizeBytes,
             }
-          : {
-              type: "image",
-              ...(attachment.sourcePath !== undefined ? { sourcePath: attachment.sourcePath } : {}),
-              id: attachment.id,
-              name: attachment.name,
-              mimeType: attachment.mimeType,
-              sizeBytes: attachment.sizeBytes,
-              previewUrl: toAttachmentPreviewUrl(attachmentPreviewRoutePath(attachment.id)),
-            };
+          : imageAttachmentView(attachment);
     const existing = previousById.get(attachment.id);
     if (
       existing &&
@@ -573,7 +568,8 @@ function normalizeChatAttachments(
           existing.mimeType === nextAttachment.mimeType &&
           existing.sizeBytes === nextAttachment.sizeBytes &&
           existing.sourcePath === nextAttachment.sourcePath &&
-          existing.previewUrl === nextAttachment.previewUrl) ||
+          existing.previewUrl === nextAttachment.previewUrl &&
+          existing.thumbnailUrl === nextAttachment.thumbnailUrl) ||
         (existing.type === "file" &&
           nextAttachment.type === "file" &&
           existing.name === nextAttachment.name &&
@@ -650,14 +646,23 @@ export function normalizeChatMessage(
     ...(mentions.length > 0 ? { mentions: [...mentions] } : {}),
   };
 }
+
+function indexChatMessages(messages: readonly ChatMessage[]) {
+  const index = new Map<MessageId, ChatMessage>();
+  for (const message of messages) index.set(message.id, message);
+  return index;
+}
+
 function normalizeChatMessages(
   incoming: ReadModelThread["messages"],
   previous: ChatMessage[] | undefined,
 ): ChatMessage[] {
-  const previousById = new Map(previous?.map((message) => [message.id, message] as const));
-  const nextMessages = incoming
-    .slice(-MAX_THREAD_MESSAGES)
-    .map((message) => normalizeChatMessage(message, previousById.get(message.id)));
+  const previousById = previous?.length ? indexChatMessages(previous) : undefined;
+  const nextMessages: ChatMessage[] = [];
+  for (let i = Math.max(0, incoming.length - MAX_THREAD_MESSAGES); i < incoming.length; i++) {
+    const message = incoming[i]!;
+    nextMessages.push(normalizeChatMessage(message, previousById?.get(message.id)));
+  }
   return arraysShallowEqual(previous, nextMessages) ? previous : nextMessages;
 }
 
@@ -785,9 +790,7 @@ function mergeReadModelMessagesWithLiveHotPath(
   }
   const authoritativeTurnId = options?.authoritativeTurnId ?? null;
 
-  const previousMessageById = new Map(
-    previousThread.messages.map((message) => [message.id, message] as const),
-  );
+  const previousMessageById = indexChatMessages(previousThread.messages);
   const mergedById = new Map<MessageId, ReadModelThread["messages"][number]>();
   let changed = false;
 
@@ -821,19 +824,20 @@ function mergeReadModelMessagesWithLiveHotPath(
           snapshotLength: incomingMessage.text.length,
         });
       }
-      mergedById.set(incomingMessage.id, {
-        ...incomingMessage,
-        ...(!incomingMessage.mentions || incomingMessage.mentions.length === 0
-          ? previousMessage.mentions && previousMessage.mentions.length > 0
-            ? { mentions: previousMessage.mentions }
-            : {}
-          : {}),
-        ...(!incomingMessage.skills || incomingMessage.skills.length === 0
-          ? previousMessage.skills && previousMessage.skills.length > 0
-            ? { skills: previousMessage.skills }
-            : {}
-          : {}),
-      });
+      const mentions =
+        !incomingMessage.mentions?.length && previousMessage.mentions?.length
+          ? previousMessage.mentions
+          : undefined;
+      const skills =
+        !incomingMessage.skills?.length && previousMessage.skills?.length
+          ? previousMessage.skills
+          : undefined;
+      mergedById.set(
+        incomingMessage.id,
+        mentions || skills
+          ? { ...incomingMessage, ...(mentions ? { mentions } : {}), ...(skills ? { skills } : {}) }
+          : incomingMessage,
+      );
       continue;
     }
 
@@ -953,6 +957,9 @@ function readModelSessionFromThreadSession(
       previousThread?.runtimeMode ??
       incomingSession?.runtimeMode ??
       "full-access",
+    ...(previousSession.supportsNativeTurnSteering !== undefined
+      ? { supportsNativeTurnSteering: previousSession.supportsNativeTurnSteering }
+      : {}),
     activeTurnId: previousSession.activeTurnId ?? null,
     lastError: previousSession.lastError ?? null,
     updatedAt: previousSession.updatedAt,
@@ -1779,6 +1786,9 @@ export function normalizeThreadSession(
     status: toLegacySessionStatus(incoming.status),
     orchestrationStatus: incoming.status,
     runtimeMode: incoming.runtimeMode,
+    ...(incoming.supportsNativeTurnSteering !== undefined
+      ? { supportsNativeTurnSteering: incoming.supportsNativeTurnSteering }
+      : {}),
     activeTurnId: incoming.activeTurnId ?? undefined,
     createdAt: incoming.updatedAt,
     updatedAt: incoming.updatedAt,
@@ -1791,6 +1801,7 @@ export function normalizeThreadSession(
     previous.status === nextSession.status &&
     previous.orchestrationStatus === nextSession.orchestrationStatus &&
     previous.runtimeMode === nextSession.runtimeMode &&
+    previous.supportsNativeTurnSteering === nextSession.supportsNativeTurnSteering &&
     previous.activeTurnId === nextSession.activeTurnId &&
     previous.createdAt === nextSession.createdAt &&
     previous.updatedAt === nextSession.updatedAt &&
@@ -1824,6 +1835,7 @@ function normalizeLatestTurn(
     previous.startedAt === incoming.startedAt &&
     previous.completedAt === incoming.completedAt &&
     previous.assistantMessageId === incoming.assistantMessageId &&
+    (previous.pendingMessageId ?? null) === (incoming.pendingMessageId ?? null) &&
     previous.sourceProposedPlan === nextSourceProposedPlan
   ) {
     return previous;
@@ -1835,6 +1847,9 @@ function normalizeLatestTurn(
     requestedAt: incoming.requestedAt,
     startedAt: incoming.startedAt,
     completedAt: incoming.completedAt,
+    // The only link from a prompt to a turn that failed before any output;
+    // edit-and-resend reads it through failedTailTurnHintFor.
+    ...(incoming.pendingMessageId != null ? { pendingMessageId: incoming.pendingMessageId } : {}),
     assistantMessageId: incoming.assistantMessageId,
     ...(nextSourceProposedPlan ? { sourceProposedPlan: nextSourceProposedPlan } : {}),
   };
@@ -2397,6 +2412,26 @@ export function toLegacyProvider(providerName: string | null): ProviderKind {
 
 function attachmentPreviewRoutePath(attachmentId: string): string {
   return `/attachments/${encodeURIComponent(attachmentId)}`;
+}
+
+function imageAttachmentView(attachment: {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly sourcePath?: string | undefined;
+}): ChatImageAttachment {
+  const thumbnailUrl = toAttachmentThumbnailUrl(attachment.id);
+  return {
+    type: "image",
+    ...(attachment.sourcePath !== undefined ? { sourcePath: attachment.sourcePath } : {}),
+    id: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+    previewUrl: toAttachmentPreviewUrl(attachmentPreviewRoutePath(attachment.id)),
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
+  };
 }
 
 export function resolveThreadSidebarMetadata(

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   AutomationId,
@@ -6,6 +7,7 @@ import {
   CommandId,
   DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS,
   DEFAULT_AUTOMATION_HEARTBEAT_COOLDOWN_SECONDS,
+  DEFAULT_AUTOMATION_MAX_RUNTIME_SECONDS,
   DEFAULT_AUTOMATION_MINIMUM_INTERVAL_SECONDS,
   DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES,
   MessageId,
@@ -20,6 +22,7 @@ import {
   type AutomationRunStatus,
   type AutomationStreamEvent,
   type AutomationUpdateInput,
+  type AutomationWatchGate,
   type OrchestrationProjectShell,
   type OrchestrationThreadShell,
   type ProviderInstanceId,
@@ -38,7 +41,7 @@ import { isTerminalAutomationRunStatus } from "@synara/shared/automationRunLifec
 import { buildTemporaryWorktreeBranchName } from "@synara/shared/git";
 import { providerStartOptionsFromServerSettings } from "@synara/shared/serverSettings";
 import { autoRuntimeModeSelectionIssue } from "@synara/shared/runtimeMode";
-import { Cause, Effect, Layer, Option, PubSub, Queue, Stream } from "effect";
+import { Cause, Effect, Layer, Option, PubSub, Queue, Semaphore, Stream } from "effect";
 import {
   isUnresolvedAutomationInstanceId,
   providerStartOptionsFromInstance,
@@ -57,10 +60,14 @@ import { OrchestrationEngineService } from "../../orchestration/Services/Orchest
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { providerDisabledSettingsMessage } from "../../provider/enabledProviderAdapter.ts";
 import { threadHasInFlightTurn } from "../../orchestration/commandInvariants.ts";
+import { isServerMatesEnabled } from "../../mates/matesGate.ts";
 import {
   AutomationRepository,
+  type AutomationWatchGateStateWrite,
   type MarkAutomationRunFailedResult,
 } from "../../persistence/Services/AutomationRepository.ts";
+import { MateRepository } from "../../persistence/Services/MateRepository.ts";
+import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { runWorktreeSetupScript } from "../../worktreeSetup.ts";
 import type { ProjectionTurn } from "../../persistence/Services/ProjectionTurns.ts";
@@ -91,6 +98,9 @@ import {
   computeNextAutomationRunAt,
   computeNextAutomationRunAtAfter,
 } from "../schedule.ts";
+import { decideWatchGate, watchGateConfigError } from "../watchGate.ts";
+import { WATCH_GATE_UNAVAILABLE_MESSAGE, hasWatchGateAccess } from "../watchGateAccess.ts";
+import type { WatchGateEvaluator } from "../watchGateProbes.ts";
 
 const AUTOMATION_ERROR_MAX_CHARS = 4_000;
 const FAST_INTERVAL_ACKNOWLEDGED_MINIMUM_SECONDS = 1;
@@ -102,6 +112,7 @@ const AUTOMATION_COMPLETION_EVALUATION_QUEUE_CAPACITY = 100;
 const AUTOMATION_COMPLETION_EVALUATION_TIMEOUT_MS = 30_000;
 const AUTOMATION_HEARTBEAT_DEFER_RETRY_MS = 15_000;
 const AUTOMATION_HEARTBEAT_DEFER_WINDOW_MS = 10 * 60_000;
+const AUTOMATION_TIMED_HEARTBEAT_DEFER_WINDOW_MS = 60 * 60_000;
 const AUTOMATION_MEMORY_MAX_BYTES = 32 * 1_024;
 const AUTOMATION_DEFINITION_UPDATE_MAX_ATTEMPTS = 3;
 
@@ -590,6 +601,59 @@ function proposalCreateError(input: AutomationCreateInput): string | null {
   return null;
 }
 
+function matchesHeartbeatRequest(
+  definition: AutomationDefinition,
+  input: AutomationCreateInput,
+): boolean {
+  const pendingRequest = input.proposalState === "pending";
+  const matchingState =
+    definition.proposalState === "pending"
+      ? pendingRequest && !definition.enabled
+      : definition.enabled &&
+        (pendingRequest
+          ? definition.proposalState === "accepted"
+          : !definition.proposalState || definition.proposalState === "accepted");
+  return (
+    matchingState &&
+    !definition.managedByProject &&
+    definition.mode === "heartbeat" &&
+    definition.sourceThreadId === input.sourceThreadId &&
+    definition.targetThreadId === input.targetThreadId &&
+    definition.name === input.name &&
+    definition.prompt === input.prompt &&
+    isDeepStrictEqual(definition.schedule, input.schedule) &&
+    isDeepStrictEqual(definition.watchGate ?? null, input.watchGate ?? null) &&
+    isDeepStrictEqual(
+      {
+        ...definition.modelSelection,
+        instanceId: resolveModelSelectionInstanceId(definition.modelSelection),
+      },
+      {
+        ...input.modelSelection,
+        instanceId: resolveModelSelectionInstanceId(input.modelSelection),
+      },
+    ) &&
+    definition.runtimeMode === (input.runtimeMode ?? "approval-required") &&
+    definition.interactionMode === (input.interactionMode ?? "default") &&
+    definition.worktreeMode === (input.worktreeMode ?? "auto") &&
+    definition.notificationPolicy === (input.notificationPolicy ?? "all") &&
+    definition.heartbeatCooldownSeconds ===
+      (input.heartbeatCooldownSeconds ?? DEFAULT_AUTOMATION_HEARTBEAT_COOLDOWN_SECONDS) &&
+    definition.maxIterations === (input.maxIterations ?? null) &&
+    definition.stopAfterConsecutiveFailures === input.stopAfterConsecutiveFailures &&
+    isDeepStrictEqual(definition.completionPolicy, input.completionPolicy ?? { type: "none" }) &&
+    definition.minimumIntervalSeconds ===
+      (input.minimumIntervalSeconds ?? DEFAULT_AUTOMATION_MINIMUM_INTERVAL_SECONDS) &&
+    definition.maxRuntimeSeconds ===
+      (input.maxRuntimeSeconds === undefined
+        ? DEFAULT_AUTOMATION_MAX_RUNTIME_SECONDS
+        : input.maxRuntimeSeconds) &&
+    isDeepStrictEqual(definition.retryPolicy, input.retryPolicy ?? { type: "none" }) &&
+    definition.misfirePolicy === (input.misfirePolicy ?? "coalesce") &&
+    isDeepStrictEqual(definition.acknowledgedRisks, input.acknowledgedRisks ?? [])
+  );
+}
+
 function isBeforeIso(value: string, comparison: string): boolean {
   const valueMs = Date.parse(value);
   const comparisonMs = Date.parse(comparison);
@@ -641,6 +705,10 @@ function scheduledOccurrenceForDefinition(
     nextRunAt,
     skip: missed && definition.misfirePolicy === "skip",
   };
+}
+
+function isSameWatchGate(a: AutomationWatchGate | null, b: AutomationWatchGate | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function mergeDefinitionUpdate(
@@ -735,8 +803,22 @@ function mergeDefinitionUpdate(
     iterationCount: userRestartedExhaustedLoop ? 0 : current.iterationCount,
     updatedAt: now,
   };
+  // Omitted keeps the gate and what it saw; a different gate starts from a new baseline.
+  const { watchGate: _gate, watchGateState: _gateState, ...ungated } = nextDefinition;
+  const watchGate = hasOwn(input, "watchGate")
+    ? (input.watchGate ?? null)
+    : (current.watchGate ?? null);
+  const gated: AutomationDefinition = watchGate
+    ? {
+        ...ungated,
+        watchGate,
+        watchGateState: isSameWatchGate(current.watchGate ?? null, watchGate)
+          ? (current.watchGateState ?? null)
+          : null,
+      }
+    : ungated;
 
-  return withoutAutomationProviderOptions(nextDefinition);
+  return withoutAutomationProviderOptions(gated);
 }
 
 type ThreadEnvironment = {
@@ -763,6 +845,15 @@ export const AutomationServiceLive = Layer.effect(
   AutomationService,
   Effect.gen(function* () {
     const automationRepository = yield* AutomationRepository;
+    const mateRepository = yield* MateRepository;
+    const projectAgentRepository = yield* ProjectAgentRepository;
+    const targetsMate = (targetThreadId: ThreadId | null | undefined) =>
+      Effect.gen(function* () {
+        if (!targetThreadId || !isServerMatesEnabled()) return false;
+        const config = yield* projectAgentRepository.getConfigByCoordinatorThread(targetThreadId);
+        if (Option.isNone(config)) return false;
+        return (yield* mateRepository.getProfile(config.value.projectId)) !== null;
+      }).pipe(Effect.mapError(toServiceError("Failed to load the heartbeat's Mate target.")));
     const scheduleInstallSalt = yield* automationRepository
       .getOrCreateInstallSalt()
       .pipe(Effect.mapError(toServiceError("Failed to initialize automation schedule jitter.")));
@@ -967,6 +1058,21 @@ export const AutomationServiceLive = Layer.effect(
               );
         }),
       );
+
+    const validateWatchGate = (input: Parameters<typeof watchGateConfigError>[0]) => {
+      const message = watchGateConfigError(input);
+      return message ? Effect.fail(new AutomationServiceError({ message })) : Effect.void;
+    };
+
+    // Server-side admission for every entry point (RPC and agent tools): setting a gate needs
+    // Mates on this host. Removing one (null) or leaving it untouched is always allowed.
+    const requireWatchGateAccess = (watchGate: AutomationWatchGate | null | undefined) =>
+      Effect.gen(function* () {
+        if (!watchGate || (yield* hasWatchGateAccess)) return;
+        return yield* Effect.fail(
+          new AutomationServiceError({ message: WATCH_GATE_UNAVAILABLE_MESSAGE }),
+        );
+      });
 
     const validateHeartbeatTarget = (input: {
       readonly mode: AutomationDefinition["mode"];
@@ -1688,6 +1794,7 @@ export const AutomationServiceLive = Layer.effect(
         readonly nextRunAt: string | null;
         readonly disable: boolean;
         readonly consumeIteration?: boolean;
+        readonly watchGateState?: AutomationWatchGateStateWrite;
       },
       deferredUntil?: string | null,
       threadIdOverride?: ThreadId | null,
@@ -2874,7 +2981,8 @@ export const AutomationServiceLive = Layer.effect(
         return updated;
       });
 
-    const create: AutomationServiceShape["create"] = (input) =>
+    const heartbeatCreation = yield* Semaphore.make(1);
+    const create: AutomationServiceShape["create"] = (input, options) =>
       Effect.gen(function* () {
         const now = isoNow();
         if (input.schedule.type === "project-event") {
@@ -2898,7 +3006,13 @@ export const AutomationServiceLive = Layer.effect(
         }
         yield* validateResolvedAutomationIdentity(input.modelSelection);
         yield* requireProject(input.projectId);
-        yield* validateSchedulePolicy({
+        const reuseMatchingHeartbeat =
+          options?.reuseMatchingHeartbeat === true &&
+          input.mode === "heartbeat" &&
+          input.sourceThreadId != null &&
+          (input.enabled !== false || input.proposalState === "pending") &&
+          (yield* targetsMate(input.targetThreadId));
+        const validateSchedule = validateSchedulePolicy({
           schedule: input.schedule,
           enabled: input.enabled ?? true,
           maxIterations: input.maxIterations ?? null,
@@ -2907,6 +3021,7 @@ export const AutomationServiceLive = Layer.effect(
           acknowledgedRisks: input.acknowledgedRisks ?? [],
           now,
         });
+        if (!reuseMatchingHeartbeat) yield* validateSchedule;
         yield* validateExecutionPolicies({
           retryPolicy: input.retryPolicy ?? { type: "none" },
         });
@@ -2924,21 +3039,39 @@ export const AutomationServiceLive = Layer.effect(
           projectId: input.projectId,
           targetThreadId: input.targetThreadId ?? null,
         });
-        const id = makeAutomationId();
-        const initialNextRunAt = computeNextAutomationRunAt(
-          input.schedule,
-          now,
-          jitterContextFor(id),
-        );
-        const persistenceInput = withoutAutomationProviderOptions(normalizedInput);
-        const definition = yield* automationRepository
-          .createDefinition({ id, input: persistenceInput, now, nextRunAt: initialNextRunAt })
-          .pipe(Effect.mapError(toServiceError("Failed to create automation.")));
-        const normalized = yield* normalizeCreatedDefinitionSchedule(definition, now).pipe(
-          Effect.mapError(toServiceError("Failed to initialize automation schedule.")),
-        );
-        yield* publish({ type: "definition-upserted", definition: normalized });
-        return normalized;
+        yield* validateWatchGate({
+          mode: input.mode ?? "standalone",
+          schedule: input.schedule,
+          watchGate: input.watchGate,
+        });
+        yield* requireWatchGateAccess(input.watchGate);
+        const persist = Effect.gen(function* () {
+          if (reuseMatchingHeartbeat) {
+            const { definitions } = yield* list({ projectId: input.projectId });
+            const existing = definitions.find((definition) =>
+              matchesHeartbeatRequest(definition, normalizedInput),
+            );
+            if (existing) return { ...existing, reused: true as const };
+            // A retry can arrive after a one-shot's due time, while its original run is deferred.
+            yield* validateSchedule;
+          }
+          const id = makeAutomationId();
+          const initialNextRunAt = computeNextAutomationRunAt(
+            input.schedule,
+            now,
+            jitterContextFor(id),
+          );
+          const persistenceInput = withoutAutomationProviderOptions(normalizedInput);
+          const definition = yield* automationRepository
+            .createDefinition({ id, input: persistenceInput, now, nextRunAt: initialNextRunAt })
+            .pipe(Effect.mapError(toServiceError("Failed to create automation.")));
+          const normalized = yield* normalizeCreatedDefinitionSchedule(definition, now).pipe(
+            Effect.mapError(toServiceError("Failed to initialize automation schedule.")),
+          );
+          yield* publish({ type: "definition-upserted", definition: normalized });
+          return normalized;
+        });
+        return yield* reuseMatchingHeartbeat ? heartbeatCreation.withPermits(1)(persist) : persist;
       });
 
     const createProjectManaged: AutomationServiceShape["createProjectManaged"] = (input) =>
@@ -2998,6 +3131,7 @@ export const AutomationServiceLive = Layer.effect(
         });
         yield* validateAutoRuntimeMode(definition);
         yield* validateHeartbeatTarget(definition);
+        yield* validateWatchGate(definition);
       });
 
     const validateDedicatedProviderUpdate = (
@@ -3093,7 +3227,9 @@ export const AutomationServiceLive = Layer.effect(
           }),
         );
       }
-      return saveDefinitionUpdate(input, 1);
+      return requireWatchGateAccess(input.watchGate).pipe(
+        Effect.andThen(saveDefinitionUpdate(input, 1)),
+      );
     };
 
     const resolveProposal: AutomationServiceShape["resolveProposal"] = (input) =>
@@ -3298,12 +3434,16 @@ export const AutomationServiceLive = Layer.effect(
         return { eligible: true as const };
       });
 
-    const heartbeatDeferState = (scheduledFor: string, now: string) => {
+    const heartbeatDeferState = (
+      scheduledFor: string,
+      now: string,
+      windowMs = AUTOMATION_HEARTBEAT_DEFER_WINDOW_MS,
+    ) => {
       const scheduledForMs = Date.parse(scheduledFor);
       const nowMs = Date.parse(now);
       const safeScheduledForMs = Number.isFinite(scheduledForMs) ? scheduledForMs : nowMs;
       const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
-      const deadlineMs = safeScheduledForMs + AUTOMATION_HEARTBEAT_DEFER_WINDOW_MS;
+      const deadlineMs = safeScheduledForMs + windowMs;
       return {
         expired: safeNowMs >= deadlineMs,
         deferredUntil: new Date(
@@ -3311,6 +3451,11 @@ export const AutomationServiceLive = Layer.effect(
         ).toISOString(),
       };
     };
+
+    const isTimedMateHeartbeat = (definition: AutomationDefinition) =>
+      definition.mode === "heartbeat" && definition.schedule.type === "once"
+        ? targetsMate(definition.targetThreadId)
+        : Effect.succeed(false);
 
     const restartExhaustedBoundedDefinition = (definition: AutomationDefinition, now: string) =>
       Effect.gen(function* () {
@@ -3505,7 +3650,9 @@ export const AutomationServiceLive = Layer.effect(
         const skipped = yield* automationRepository
           .markRunSkipped({ id: run.id, reason, finishedAt: now })
           .pipe(Effect.mapError(toServiceError("Failed to skip automation run.")));
-        return yield* publishRunResult(skipped, "skipped", now, reason);
+        return skipped.status === "skipped"
+          ? yield* publishRunResult(skipped, "skipped", now, reason)
+          : skipped;
       });
 
     const advanceScheduledDefinition = (
@@ -3539,8 +3686,46 @@ export const AutomationServiceLive = Layer.effect(
     // Run one due definition: enforce the iteration cap, apply misfire policy, skip when a
     // prior heartbeat run is still in flight, then dispatch. The run row is durable before
     // schedule advancement, so dispatch failures still leave auditable history.
-    const runDueDefinition = (definition: AutomationDefinition, now: string) =>
+    // A gated heartbeat's tick: check the gate and say whether the tick may wake the model. A
+    // verdict that does not wake is recorded at once (only while the stored gate is still this
+    // one). A wake's state is returned unwritten: the caller commits it in the same transaction
+    // as the run that delivers it, so a crash or failure before that run exists leaves the old
+    // value and the next tick sees the change again.
+    const checkWatchGate = (
+      definition: AutomationDefinition,
+      gate: AutomationWatchGate,
+      evaluate: WatchGateEvaluator,
+      now: string,
+    ) =>
       Effect.gen(function* () {
+        const observation = yield* evaluate(definition, gate);
+        const decision = decideWatchGate({
+          state: definition.watchGateState ?? null,
+          observation,
+          now,
+        });
+        if (!observation.ok) {
+          yield* Effect.logWarning("automation watch gate check failed", {
+            automationId: definition.id,
+            gate: gate.type,
+            error: observation.error,
+          });
+        }
+        if (!decision.wake) {
+          yield* automationRepository
+            .setWatchGateState({ id: definition.id, gate, state: decision.state })
+            .pipe(Effect.mapError(toServiceError("Failed to record the watch gate check.")));
+        }
+        return decision;
+      });
+
+    const runDueDefinition = (
+      dueDefinition: AutomationDefinition,
+      now: string,
+      evaluateWatchGate: WatchGateEvaluator | undefined,
+    ) =>
+      Effect.gen(function* () {
+        let definition = dueDefinition;
         if (!isAutomationAvailable(definition)) return Option.none<AutomationRunNowResult>();
         if (definition.proposalState === "pending") {
           return Option.none<AutomationRunNowResult>();
@@ -3619,11 +3804,39 @@ export const AutomationServiceLive = Layer.effect(
             }),
           );
         }
+        // A gated watch wakes its model only when the gate saw a change; otherwise the tick
+        // only advances the schedule and leaves no run behind. A host without Mates never
+        // wakes through a stored gate.
+        const watchGate = definition.mode === "heartbeat" ? definition.watchGate : null;
+        let gateWake: AutomationWatchGateStateWrite | null = null;
+        if (watchGate && !(yield* hasWatchGateAccess)) {
+          yield* advanceScheduledDefinition(definition, nextRunAt, now);
+          return Option.none<AutomationRunNowResult>();
+        }
+        if (watchGate && evaluateWatchGate) {
+          const checked = yield* checkWatchGate(definition, watchGate, evaluateWatchGate, now);
+          if (!checked.wake) {
+            yield* advanceScheduledDefinition(definition, nextRunAt, now);
+            return Option.none<AutomationRunNowResult>();
+          }
+          definition = { ...definition, watchGateState: checked.state };
+          gateWake = { gate: watchGate, state: checked.state };
+        }
+        // The changed gate value is committed with the run that delivers it, never with a run
+        // skipped on the spot.
+        const commitGateWake = (skipped = false) =>
+          gateWake && !skipped ? { watchGateState: gateWake } : {};
         const continuationThreadId = automationContinuationThreadId(definition);
         if (continuationThreadId) {
+          const deferState = heartbeatDeferState(
+            scheduledFor,
+            now,
+            (yield* isTimedMateHeartbeat(definition))
+              ? AUTOMATION_TIMED_HEARTBEAT_DEFER_WINDOW_MS
+              : undefined,
+          );
           const runState = yield* heartbeatThreadRunState(continuationThreadId);
           if (runState.pendingCompletionEvaluations > 0) {
-            const deferState = heartbeatDeferState(scheduledFor, now);
             const deferredRun = yield* claimPendingRun(
               definition,
               { type: "scheduled" },
@@ -3635,6 +3848,7 @@ export const AutomationServiceLive = Layer.effect(
                 // can see it. It is disabled when that durable run is dispatched
                 // or terminally skipped.
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
               null,
@@ -3655,7 +3869,6 @@ export const AutomationServiceLive = Layer.effect(
             return Option.some({ run: deferredRun.value });
           }
           if (runState.activeRuns > 0) {
-            const deferState = heartbeatDeferState(scheduledFor, now);
             const deferredRun = yield* claimPendingRun(
               definition,
               { type: "scheduled" },
@@ -3664,6 +3877,7 @@ export const AutomationServiceLive = Layer.effect(
               {
                 nextRunAt,
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
               null,
@@ -3685,7 +3899,6 @@ export const AutomationServiceLive = Layer.effect(
           }
           const eligibility = yield* continuationEligibility(definition, now);
           if (!eligibility.eligible) {
-            const deferState = heartbeatDeferState(scheduledFor, now);
             const deferredRun = yield* claimPendingRun(
               definition,
               { type: "scheduled" },
@@ -3694,6 +3907,7 @@ export const AutomationServiceLive = Layer.effect(
               {
                 nextRunAt,
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
             );
@@ -3718,6 +3932,7 @@ export const AutomationServiceLive = Layer.effect(
           {
             nextRunAt,
             disable: definition.schedule.type === "once" && nextRunAt === null,
+            ...commitGateWake(),
           },
         );
         yield* publishDefinition(definition.id);
@@ -3753,14 +3968,35 @@ export const AutomationServiceLive = Layer.effect(
         if (!definition.enabled) {
           return Option.none<AutomationRunNowResult>();
         }
+        const timedMateHeartbeat =
+          run.trigger.type === "scheduled" && (yield* isTimedMateHeartbeat(definition));
+        const timedDeferState = timedMateHeartbeat
+          ? heartbeatDeferState(run.scheduledFor, now, AUTOMATION_TIMED_HEARTBEAT_DEFER_WINDOW_MS)
+          : null;
+        if (timedDeferState?.expired) {
+          yield* markScheduledRunSkipped(run, "Scheduled occurrence was missed.", now);
+          yield* completeDeferredOneShotDefinition(definition, now);
+          return Option.none<AutomationRunNowResult>();
+        }
+        // A gated watch's deferred run delivers a gate change: like the scheduled tick, it never
+        // wakes the model once this host lost watch-gate access (Mates off, or Alto revoked).
+        if (
+          definition.mode === "heartbeat" &&
+          definition.watchGate &&
+          !(yield* hasWatchGateAccess)
+        ) {
+          yield* markScheduledRunSkipped(run, WATCH_GATE_UNAVAILABLE_MESSAGE, now);
+          yield* completeDeferredOneShotDefinition(definition, now);
+          return Option.none<AutomationRunNowResult>();
+        }
         const disabledReason = yield* providerDisabledReason(definition);
         if (disabledReason) {
           const deferred = yield* automationRepository
             .setRunDeferred({
               id: run.id,
-              deferredUntil: new Date(
-                Date.parse(now) + AUTOMATION_HEARTBEAT_DEFER_RETRY_MS,
-              ).toISOString(),
+              deferredUntil:
+                timedDeferState?.deferredUntil ??
+                new Date(Date.parse(now) + AUTOMATION_HEARTBEAT_DEFER_RETRY_MS).toISOString(),
               updatedAt: now,
             })
             .pipe(Effect.mapError(toServiceError("Failed to defer automation run.")));
@@ -3796,7 +4032,17 @@ export const AutomationServiceLive = Layer.effect(
           );
           return Option.some(result);
         }
-        const deferState = heartbeatDeferState(run.scheduledFor, now);
+        // A gated watch's run carries a change the gate already recorded as seen: it waits for its
+        // busy target past the usual window, or the change would never reach the mate.
+        const deferState =
+          definition.mode === "heartbeat" && definition.watchGate
+            ? {
+                expired: false,
+                deferredUntil: new Date(
+                  Date.parse(now) + AUTOMATION_HEARTBEAT_DEFER_RETRY_MS,
+                ).toISOString(),
+              }
+            : (timedDeferState ?? heartbeatDeferState(run.scheduledFor, now));
         const continuationThreadId = automationContinuationThreadId(definition);
         const runState = continuationThreadId
           ? yield* heartbeatThreadRunState(continuationThreadId)
@@ -3929,7 +4175,7 @@ export const AutomationServiceLive = Layer.effect(
         const results = yield* Effect.forEach(
           definitions,
           (definition) =>
-            runDueDefinition(definition, now).pipe(
+            runDueDefinition(definition, now, input.evaluateWatchGate).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("automation scheduled run failed", {
                   automationId: definition.id,

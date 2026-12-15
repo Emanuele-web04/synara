@@ -58,14 +58,13 @@ export interface ProviderSessionRuntimeRepositoryShape {
   ) => Effect.Effect<Option.Option<ProviderSessionRuntime>, ProviderSessionRuntimeRepositoryError>;
 
   /**
-   * List all provider runtime rows.
+   * List provider runtime rows, optionally excluding stopped sessions.
    *
    * Returned in ascending last-seen order.
    */
-  readonly list: () => Effect.Effect<
-    ReadonlyArray<ProviderSessionRuntime>,
-    ProviderSessionRuntimeRepositoryError
-  >;
+  readonly list: (options?: {
+    readonly excludeStopped?: boolean;
+  }) => Effect.Effect<ReadonlyArray<ProviderSessionRuntime>, ProviderSessionRuntimeRepositoryError>;
 
   /**
    * Delete provider runtime state by canonical thread id.

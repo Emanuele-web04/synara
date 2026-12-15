@@ -58,6 +58,8 @@ function spySession(): { session: AccountSession; calls: () => string[] } {
     };
   const session: AccountSession = {
     status: record("status", { state: "signed-out" as const }),
+    recordOpening: record("recordOpening", undefined),
+    remoteEntitlement: record("remoteEntitlement", { leaseSeconds: 60 }),
     billingStatus: record("billingStatus", {
       provider: "polar",
       environment: "sandbox",
@@ -97,6 +99,7 @@ function spySession(): { session: AccountSession; calls: () => string[] } {
       skills: [],
       environments: [],
     }),
+    artifactShare: record("artifactShare", { publication: null }),
     saveInboxRecap: record("saveInboxRecap", {} as SavedInboxRecap),
     listInboxRecaps: record("listInboxRecaps", { recaps: [], nextCursor: null }),
     deleteInboxRecap: record("deleteInboxRecap", undefined),

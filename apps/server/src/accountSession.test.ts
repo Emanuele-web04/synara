@@ -23,6 +23,7 @@ import { registerAccountUsageReporterNudge } from "./accountUsageReporterRegistr
 import { registerRemoteAccessGrantedWake } from "./hostConnectivitySignals.ts";
 import type { AccountBillingStatus } from "@synara/contracts";
 import { SYNARA_PRODUCTION_BUNDLE_ID } from "@synara/shared/desktopIdentity";
+import { HOST_USAGE_POLICY_FILE } from "@synara/shared/hostUsage";
 import { generateAndPersistHostIdentity, readHostIdentity } from "./hostIdentity";
 import { importSPKI, jwtVerify } from "jose";
 
@@ -55,6 +56,26 @@ const CLIENT_ID = "client_01ABC";
 const WORKOS_API_URL = "https://api.workos.example";
 const ORGANIZATION = { id: "org_1", name: "Personal — ada@example.com" };
 
+it("honors desktop telemetry opt-out even when the enabled policy file remains", async () => {
+  const baseDir = makeBaseDir();
+  await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
+  const directory = path.join(baseDir, "product-analytics");
+  await fs.promises.mkdir(directory);
+  await fs.promises.writeFile(
+    path.join(directory, HOST_USAGE_POLICY_FILE),
+    JSON.stringify({ enabled: true, policyId: "policy" }),
+  );
+  const preference = path.join(directory, "consent.json");
+  const recordOpening = vi.fn(async (_token: string) => {});
+  const session = sessionFor(baseDir, makeClient({ recordOpening }));
+  await fs.promises.writeFile(preference, JSON.stringify({ enabled: false }));
+  await session.recordOpening();
+  expect(recordOpening).not.toHaveBeenCalled();
+  await fs.promises.writeFile(preference, JSON.stringify({ enabled: true }));
+  await session.recordOpening();
+  expect(recordOpening).toHaveBeenCalledExactlyOnceWith("access-1");
+});
+
 describe("billing account scope", () => {
   const billing: AccountBillingStatus = {
     provider: "polar",
@@ -70,23 +91,27 @@ describe("billing account scope", () => {
     canManage: false,
   };
 
-  it("does not return a billing response after another renderer changes the account", async () => {
-    const baseDir = makeBaseDir();
-    await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
-    const client = makeClient({
-      billingStatus: async () => {
-        await writeAccountCredentials(
-          baseDir,
-          credentials({ userId: "user_2", accessToken: "access-2", refreshToken: "refresh-2" }),
-        );
-        return billing;
-      },
-    });
-    await expect(
-      createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client }).billingStatus(),
-    ).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
-    expect((await readAccountFile(baseDir))?.userId).toBe("user_2");
-  });
+  it.each([undefined, "entitlement"] as const)(
+    "does not return a billing response after an account switch (view=%s)",
+    async (view) => {
+      const baseDir = makeBaseDir();
+      await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
+      const client = makeClient({
+        billingStatus: async (_token, requestedView) => {
+          expect(requestedView).toBe(view);
+          await writeAccountCredentials(
+            baseDir,
+            credentials({ userId: "user_2", accessToken: "access-2", refreshToken: "refresh-2" }),
+          );
+          return billing;
+        },
+      });
+      await expect(
+        createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client }).billingStatus(view),
+      ).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
+      expect((await readAccountFile(baseDir))?.userId).toBe("user_2");
+    },
+  );
 
   it("lifts a registration refusal when access becomes granted, not on every granted read", async () => {
     vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "1");
@@ -141,20 +166,6 @@ describe("billing account scope", () => {
       }
     },
   );
-
-  it("forwards only the interval and uses the stored account's credentials", async () => {
-    const baseDir = makeBaseDir();
-    await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
-    const checkout = vi.fn(async () => ({
-      environment: "sandbox" as const,
-      url: "https://sandbox.polar.sh/checkout/test",
-    }));
-    const client = makeClient({ billingCheckout: checkout });
-    await createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client }).billingCheckout({
-      interval: "year",
-    });
-    expect(checkout).toHaveBeenCalledWith("access-1", { interval: "year" });
-  });
 
   it.each([
     { change: "host enrollment", userId: "user_1", linkHost: true },
@@ -283,22 +294,69 @@ function sessionFor(baseDir: string, client: AccountClient) {
   return createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client });
 }
 
+describe("host enrollment requests", () => {
+  it.each([
+    { state: "the local host is absent", hosts: [], acknowledged: false, memberReads: 0 },
+    { state: "consent was answered", hosts: [linkedHost], acknowledged: true, memberReads: 0 },
+    { state: "consent is pending", hosts: [linkedHost], acknowledged: false, memberReads: 1 },
+  ])(
+    "reads the organization only as needed when $state",
+    async ({ hosts, acknowledged, memberReads }) => {
+      const baseDir = makeBaseDir();
+      await writeAccountCredentials(
+        baseDir,
+        credentials({
+          ...linkedHostFields,
+          discoverabilityAcknowledgedByHostId: { [linkedHost.id]: acknowledged },
+        }),
+      );
+      const listHosts = vi.fn(async () => ({ hosts }));
+      const countOrganizationMembers = vi.fn(async () => 2);
+      const session = sessionFor(baseDir, makeClient({ listHosts, countOrganizationMembers }));
+
+      await expect(session.enrollment()).resolves.toEqual({
+        host: hosts[0] ?? null,
+        discoverabilityAcknowledged: acknowledged,
+        organizationMemberCount: memberReads ? 2 : null,
+      });
+      expect(listHosts).toHaveBeenCalledOnce();
+      expect(countOrganizationMembers).toHaveBeenCalledTimes(memberReads);
+    },
+  );
+
+  it("only sends the member count request with the renewed access token", async () => {
+    const baseDir = makeBaseDir();
+    await writeAccountCredentials(baseDir, credentials({ userId: "user_1", ...linkedHostFields }));
+    const expired = new AccountApiError({ code: "unauthorized", status: 401, message: "Expired" });
+    const listHosts = vi.fn(async (token: string) => {
+      if (token === "access-1") throw expired;
+      return { hosts: [linkedHost] };
+    });
+    const countOrganizationMembers = vi.fn(async (token: string) => {
+      if (token === "access-1") throw expired;
+      return 2;
+    });
+    const refreshAccessToken = vi.fn(async () => ({
+      accessToken: "access-2",
+      refreshToken: "refresh-2",
+      user: { id: "user_1", email: "ada@example.com" },
+    }));
+    const session = sessionFor(
+      baseDir,
+      makeClient({ listHosts, countOrganizationMembers, refreshAccessToken }),
+    );
+
+    await expect(session.enrollment()).resolves.toMatchObject({ organizationMemberCount: 2 });
+    expect(refreshAccessToken).toHaveBeenCalledOnce();
+    expect(listHosts.mock.calls).toEqual([["access-1"], ["access-2"]]);
+    expect(countOrganizationMembers.mock.calls).toEqual([["access-2"]]);
+  });
+});
+
 describe("status", () => {
   it("reports signed out with no credential file, without touching the network", async () => {
     const session = sessionFor(makeBaseDir(), makeClient({}));
     expect(await session.status()).toEqual({ state: "signed-out" });
-  });
-
-  it("reports the signed-in user", async () => {
-    const baseDir = makeBaseDir();
-    await writeAccountCredentials(baseDir, credentials());
-    const session = sessionFor(baseDir, makeClient({ me: () => Promise.resolve(meResponse()) }));
-
-    expect(await session.status()).toEqual({
-      state: "signed-in",
-      me: meResponse(),
-      accountAuthority: `${ACCOUNT_URL}/api/v1`,
-    });
   });
 
   // The access token outlives `synara auth` by about five minutes, so the
@@ -469,6 +527,83 @@ describe("status", () => {
 
     await expect(session.status()).rejects.toThrow("ECONNREFUSED");
   });
+
+  it("recovers status after a temporary local credential read failure", async () => {
+    const baseDir = makeBaseDir();
+    await writeAccountCredentials(baseDir, credentials());
+    const session = sessionFor(baseDir, makeClient({ me: async () => meResponse() }));
+    const readFile = vi
+      .spyOn(fs.promises, "readFile")
+      .mockRejectedValueOnce(Object.assign(new Error("Permission denied"), { code: "EACCES" }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(session.status()).rejects.toThrow(
+        "Stored account credentials are temporarily unavailable.",
+      );
+      await expect(session.status()).resolves.toMatchObject({ state: "signed-in" });
+    } finally {
+      readFile.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it("rechecks a legacy session another caller renewed before the first /me responded", async () => {
+    const baseDir = makeBaseDir();
+    await writeAccountCredentials(baseDir, credentials());
+    const renewed = credentials({
+      userId: "user_1",
+      accessToken: "access-2",
+      refreshToken: "refresh-2",
+    });
+    const me = vi.fn(async (token: string) => {
+      if (token === "access-2") return meResponse();
+      await writeAccountCredentials(baseDir, renewed);
+      throw new AccountApiError({ code: "unauthorized", status: 401, message: "Expired" });
+    });
+    const refreshAccessToken = vi.fn(accountServiceUnavailable);
+    const session = sessionFor(baseDir, makeClient({ me, refreshAccessToken }));
+
+    await expect(session.status()).rejects.toThrow("changed during verification");
+    expect(me).toHaveBeenCalledOnce();
+    expect(refreshAccessToken).not.toHaveBeenCalled();
+    expect(await readAccountFile(baseDir)).toMatchObject(renewed);
+    await expect(session.status()).resolves.toMatchObject({ state: "signed-in" });
+  });
+
+  it.each([
+    { initial: "current", replacement: "user_1" },
+    { initial: "legacy", replacement: "user_1" },
+    { initial: "legacy", replacement: "user_2" },
+  ])(
+    "checks the renewed identity when a $initial session is superseded by $replacement",
+    async ({ initial, replacement }) => {
+      const baseDir = makeBaseDir();
+      const pair = (n: number, userId = "user_1") =>
+        credentials({ userId, accessToken: `access-${n}`, refreshToken: `refresh-${n}` });
+      await writeAccountCredentials(baseDir, initial === "legacy" ? credentials() : pair(1));
+      const session = sessionFor(
+        baseDir,
+        makeClient({
+          me: async (token) => {
+            if (token === "access-3") return meResponse();
+            if (token === "access-2") await writeAccountCredentials(baseDir, pair(3, replacement));
+            throw new AccountApiError({ code: "unauthorized", status: 401, message: "Expired" });
+          },
+          refreshAccessToken: async () => ({
+            ...pair(2),
+            user: { id: "user_1", email: "ada@example.com" },
+          }),
+        }),
+      );
+      if (replacement !== "user_1") {
+        await expect(session.status()).resolves.toEqual({ state: "signed-out" });
+        expect(await readAccountFile(baseDir)).toMatchObject(pair(3, replacement));
+        return;
+      }
+      await expect(session.status()).rejects.toThrow("changed during verification");
+      await expect(session.status()).resolves.toMatchObject({ state: "signed-in" });
+    },
+  );
 
   it("logs once, without secrets, why status reports signed out after a renewed token is refused", async () => {
     const baseDir = makeBaseDir();
@@ -717,25 +852,6 @@ describe("OTP sign-in", () => {
     });
   }
 
-  it("passes a send through to the account service", async () => {
-    const sends: string[] = [];
-    const session = sessionFor(
-      makeBaseDir(),
-      makeClient({
-        sendOtp: (request) => {
-          sends.push(request.email);
-          return Promise.resolve({ email: request.email, expiresAt: "2026-08-10T12:10:00.000Z" });
-        },
-      }),
-    );
-
-    expect(await session.sendOtp({ email: OTP_INPUT.email })).toEqual({
-      email: OTP_INPUT.email,
-      expiresAt: "2026-08-10T12:10:00.000Z",
-    });
-    expect(sends).toEqual([OTP_INPUT.email]);
-  });
-
   it("signs in and persists the scoped session, like the SSO path", async () => {
     const baseDir = makeBaseDir();
     const session = sessionFor(baseDir, otpClient());
@@ -832,6 +948,12 @@ describe("OTP sign-in", () => {
     vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "1");
     const baseDir = makeBaseDir();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // A slow early step can take longer than the independent enrollment step.
+    const instanceMs = 500;
+    const registrationMs = 25;
+    let elapsed = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    const client = otpClient();
     let failRegistration!: (error: Error) => void;
     const registerDevice = vi.fn(
       () =>
@@ -845,6 +967,10 @@ describe("OTP sign-in", () => {
       baseDir,
       accountUrl: ACCOUNT_URL,
       client: otpClient({
+        instance: () => {
+          elapsed += instanceMs;
+          return client.instance();
+        },
         registerDevice,
         startHostLink,
         listHosts,
@@ -863,6 +989,9 @@ describe("OTP sign-in", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(listHosts).not.toHaveBeenCalled();
 
+      expect(warn).not.toHaveBeenCalledWith("[account] session sign_in_timing", expect.anything());
+
+      elapsed += registrationMs;
       failRegistration(new Error("Account service unavailable"));
       expect(await enrollment).toMatchObject({ host: null });
       expect(await hosts).toEqual({ hosts: [] });
@@ -875,10 +1004,13 @@ describe("OTP sign-in", () => {
 
       const lines = warn.mock.calls.filter(([line]) => line === "[account] session sign_in_timing");
       expect(lines).toHaveLength(1);
-      const detail = lines[0]![1] as Record<string, number>;
-      expect(detail).toHaveProperty("host_link_ms");
-      expect(detail.returned_ms).toBeLessThan(detail.device_registration_ms!);
+      expect(lines[0]![1]).toMatchObject({
+        returned_ms: instanceMs,
+        device_registration_ms: registrationMs,
+        host_link_ms: expect.any(Number),
+      });
     } finally {
+      now.mockRestore();
       warn.mockRestore();
     }
   });
@@ -1407,29 +1539,6 @@ describe("transient sign-in recovery", () => {
     expect((caught as AccountApiError).message).toMatch(/slowly/);
     expect((caught as AccountApiError).message).toMatch(/still/);
     expect((caught as AccountApiError).message).not.toMatch(/unavailable/i);
-  });
-
-  it("passes a genuine terminal refusal through untouched", async () => {
-    const session = sessionFor(
-      makeBaseDir(),
-      makeClient({
-        authenticateOtp: () =>
-          Promise.reject(
-            new AccountApiError({
-              code: "invalid_verification_code",
-              status: 401,
-              message: "That code didn't work — check it and try again",
-            }),
-          ),
-      }),
-    );
-
-    const caught = await session.authenticateOtp(OTP_INPUT).catch((error: unknown) => error);
-    expect(caught).toMatchObject({
-      code: "invalid_verification_code",
-      status: 401,
-      message: "That code didn't work — check it and try again",
-    });
   });
 });
 

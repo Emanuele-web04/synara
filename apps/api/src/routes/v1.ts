@@ -1,3 +1,5 @@
+import type { ArtifactStorage } from "../artifactStorage";
+import { registerArtifactRoutes } from "./artifacts";
 import { AccountBillingCheckoutRequest, AccountWebCheckoutRequest } from "@synara/contracts";
 import { decideRemoteBillingAccess, isProfileBillingEntitled } from "../billing/accessPolicy";
 import { BILLING_UNAVAILABLE, BillingError, type BillingService } from "../billing/service";
@@ -8,6 +10,7 @@ import {
   LiveActivityHostSnapshot,
 } from "@synara/contracts";
 import type { LiveActivityService } from "../liveActivities/service";
+import type { AccountActivity } from "../accountActivity";
 import { createAccountDeletionService, type AccountDeletionService } from "../accountDeletion";
 import { DeleteAccountRequest } from "@synara/contracts";
 import {
@@ -24,8 +27,6 @@ import {
   RemoteTunnelRequest,
   type AccountErrorBody,
   type AccountErrorCode,
-  ACCOUNT_HOST_ENDPOINTS_MAX,
-  AccountHostEndpoint,
   AuthorizeTokenRequest,
   AuthorizeUrlRequest,
   type AuthorizeUrlResponse,
@@ -43,19 +44,17 @@ import {
   OtpAuthenticateRequest,
   OtpSendRequest,
   type PublicProfile,
-  type PublicProfileHeatmapDay,
-  type PublicProfileModelUsage,
   PushUsageRequest,
   type PushUsageResponse,
   type UsageSummary,
-  type UsageSummaryDay,
-  type UsageSummaryEnvironment,
-  type UsageSummaryHour,
   type UsageSummarySkill,
   RegisterDeviceRequest,
   type RegisterDeviceResponse,
   GrantRequest,
   type GrantResponse,
+  BatchGrantRequest,
+  type BatchGrantHostResult,
+  type BatchGrantResponse,
   type GetHostSecretResponse,
   type GetSyncKeyWrapResponse,
   type HostSecretConflictBody,
@@ -71,6 +70,7 @@ import {
   SESSION_CREDENTIAL_MAX_AGE_SECONDS,
   RefreshTokenRequest,
   type RefreshTokenResponse,
+  ReplaceHostEndpointsRequest,
   UpdateHostRequest,
   UpdateOrganizationRequest,
   UpdateProfileRequest,
@@ -94,6 +94,7 @@ import {
   sanitizeForwardableIp,
   sanitizeForwardableUserAgent,
 } from "../clientIp";
+import { publicPeakDay, readUsageStats } from "../usageStats";
 import type * as schema from "../db/schema";
 import {
   deviceRevocationDeliveries,
@@ -118,7 +119,6 @@ import {
   type DeviceRegistry,
   type HostGrantIssuer,
   type HostKeyRegistry,
-  type HostRecord,
   type HostSecretStore,
   type IdentityUser,
   type OrganizationRef,
@@ -245,12 +245,6 @@ function secretHeaderMatches(expected: string, presented: string | undefined): b
   );
 }
 
-const ReplaceHostEndpointsRequest = Schema.Struct({
-  endpoints: Schema.Array(AccountHostEndpoint).check(
-    Schema.isMaxLength(ACCOUNT_HOST_ENDPOINTS_MAX),
-  ),
-});
-
 type ProfileRow = typeof profiles.$inferSelect;
 
 function errorResponse(
@@ -261,6 +255,27 @@ function errorResponse(
 ) {
   const body: AccountErrorBody = { error, message };
   return c.json(body, status);
+}
+
+// Sign-in routes supply a fixed message because schema errors can quote codes and tokens.
+async function readRequestBody<T>(
+  c: Context,
+  schema: Schema.Decoder<T>,
+  invalidMessage?: string,
+): Promise<T | Response> {
+  const json: unknown = await c.req.json().catch(() => null);
+  if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
+
+  try {
+    return Schema.decodeUnknownSync(schema)(json);
+  } catch (error) {
+    return errorResponse(
+      c,
+      400,
+      "validation_failed",
+      invalidMessage ?? (error instanceof Error ? error.message : String(error)),
+    );
+  }
 }
 
 /** Return a complete accent pair, or no published theme. */
@@ -380,11 +395,14 @@ function authTokensBody(auth_: AuthTokens): AuthTokensResponse {
 
 export function createV1Routes(deps: {
   accountDeletion?: AccountDeletionService;
+  accountActivity?: AccountActivity;
   billing?: BillingService;
   webCheckoutOrigin?: string;
   liveActivities?: LiveActivityService;
   tunnels?: TunnelCoordinator;
   apiIssuer?: string;
+  artifactPublicOrigin?: string;
+  artifactStorage?: ArtifactStorage;
   remoteTestUserIds?: readonly string[];
   remoteBetaAccessEnabled?: boolean;
   remoteBillingEnforced?: boolean;
@@ -453,6 +471,7 @@ export function createV1Routes(deps: {
       db,
       verifier,
       ...(deps.billing ? { billing: deps.billing } : {}),
+      ...(deps.accountActivity ? { accountActivity: deps.accountActivity } : {}),
       ...(avatarStorage ? { avatarStorage } : {}),
     });
   const scheduleDeferred =
@@ -960,10 +979,28 @@ export function createV1Routes(deps: {
     const session = await requireUserSession(c);
     return session instanceof Response ? session : billingAction(c, session.userId, action);
   }
+  registerArtifactRoutes(v1, {
+    db,
+    apiIssuer: deps.apiIssuer ?? accountBaseUrl,
+    ...(deps.artifactPublicOrigin ? { publicOrigin: deps.artifactPublicOrigin } : {}),
+    session: requireUserSession,
+    callerIp,
+    requireAlto: (c, userId) =>
+      requireFreshAltoAccess(c, userId, {
+        subscriptionRequired: "Publishing artifacts requires Synara Alto.",
+        unavailable: "Unable to verify Synara Alto right now.",
+      }),
+    ...(deps.billing ? { initializeBilling: deps.billing.initialize } : {}),
+    ...(deps.artifactStorage ? { storage: deps.artifactStorage } : {}),
+  });
   v1.get("/billing/status", (c) =>
     billingRequest(
       c,
-      (userId) => deps.billing?.status(userId) ?? Promise.resolve(BILLING_UNAVAILABLE),
+      (userId) =>
+        deps.billing?.status(
+          userId,
+          c.req.query("view") === "entitlement" ? "entitlement" : undefined,
+        ) ?? Promise.resolve(BILLING_UNAVAILABLE),
     ),
   );
   v1.post("/billing/checkout", (c) =>
@@ -1013,6 +1050,18 @@ export function createV1Routes(deps: {
     if (user instanceof Response) return user;
 
     return c.json(await accountMe(user, session.organization));
+  });
+
+  v1.post("/account-activity/open", async (c) => {
+    if (!deps.accountActivity) return c.notFound();
+    const session = await requireUserSession(c);
+    if (session instanceof Response) return session;
+    try {
+      await deps.accountActivity.recordOpening(session.userId);
+      return c.json({ recorded: true as const });
+    } catch {
+      return errorResponse(c, 503, "internal_error", "Account activity is temporarily unavailable");
+    }
   });
 
   // The target is derived solely from the verified session. Erasure is
@@ -1065,7 +1114,7 @@ export function createV1Routes(deps: {
       // Lock the source while saving so a concurrent removal or visibility
       // change cannot race the authorization check. Historical rows have no FK.
       const [host] = await tx
-        .select()
+        .select({ id: hostRows.id, name: hostRows.name })
         .from(hostRows)
         .where(
           and(
@@ -1079,7 +1128,7 @@ export function createV1Routes(deps: {
         .limit(1)
         .for("share");
       if (!host) return undefined;
-      const [row] = await tx
+      const upsert = tx
         .insert(inboxRecaps)
         .values({
           userId: session.userId,
@@ -1106,8 +1155,14 @@ export function createV1Routes(deps: {
           },
           // A manual Save may restore a deleted day; automatic retries never do.
           ...(automatic ? { setWhere: isNull(inboxRecaps.deletedAt) } : {}),
-        })
-        .returning();
+        });
+      // Sync acknowledges both a saved snapshot and a skipped tombstone with
+      // 204. Only an explicit Save needs the private payload back from Postgres.
+      if (automatic) {
+        await upsert;
+        return null;
+      }
+      const [row] = await upsert.returning();
       return row ?? null;
     });
     if (stored === undefined)
@@ -1560,20 +1615,8 @@ export function createV1Routes(deps: {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
 
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-
-    let parsed: UpdateOrganizationRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(UpdateOrganizationRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, UpdateOrganizationRequest);
+    if (parsed instanceof Response) return parsed;
 
     const user = await loadSessionUser(c, session.userId);
     if (user instanceof Response) return user;
@@ -1631,19 +1674,8 @@ export function createV1Routes(deps: {
   v1.post("/hosts/link/start", async (c) => {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: typeof LinkStartRequest.Type;
-    try {
-      parsed = Schema.decodeUnknownSync(LinkStartRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, LinkStartRequest);
+    if (parsed instanceof Response) return parsed;
     try {
       return c.json(await hostKeys.startLink(session, parsed), 201);
     } catch (error) {
@@ -1652,19 +1684,8 @@ export function createV1Routes(deps: {
   });
 
   v1.post("/hosts/link/complete", async (c) => {
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: typeof LinkCompleteRequest.Type;
-    try {
-      parsed = Schema.decodeUnknownSync(LinkCompleteRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, LinkCompleteRequest);
+    if (parsed instanceof Response) return parsed;
     try {
       return c.json(await hostKeys.completeLink(parsed));
     } catch (error) {
@@ -1685,19 +1706,8 @@ export function createV1Routes(deps: {
     }
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: typeof LinkDeviceApproveRequest.Type;
-    try {
-      parsed = Schema.decodeUnknownSync(LinkDeviceApproveRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, LinkDeviceApproveRequest);
+    if (parsed instanceof Response) return parsed;
     try {
       await hostKeys.approveDeviceLink(session, parsed.userCode);
       return c.body(null, 204);
@@ -1707,19 +1717,8 @@ export function createV1Routes(deps: {
   });
 
   v1.post("/hosts/link/device/token", async (c) => {
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: typeof LinkDeviceTokenRequest.Type;
-    try {
-      parsed = Schema.decodeUnknownSync(LinkDeviceTokenRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, LinkDeviceTokenRequest);
+    if (parsed instanceof Response) return parsed;
     try {
       return c.json(await hostKeys.exchangeDeviceCode(parsed.deviceCode));
     } catch (error) {
@@ -1733,19 +1732,8 @@ export function createV1Routes(deps: {
     if (!deviceMutationRateLimiter.tryConsume(`user:${session.userId}`)) {
       return errorResponse(c, 429, "rate_limited", "Too many device changes — slow down");
     }
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: typeof RegisterDeviceRequest.Type;
-    try {
-      parsed = Schema.decodeUnknownSync(RegisterDeviceRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, RegisterDeviceRequest);
+    if (parsed instanceof Response) return parsed;
     try {
       const body: RegisterDeviceResponse = {
         device: await devices.register(session.userId, parsed.proof, session.sessionId),
@@ -1846,20 +1834,8 @@ export function createV1Routes(deps: {
 
   v1.patch("/hosts/:id", async (c) => {
     const id = c.req.param("id");
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-
-    let parsed: UpdateHostRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(UpdateHostRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, UpdateHostRequest);
+    if (parsed instanceof Response) return parsed;
 
     if (parsed.endpoints?.some((endpoint) => endpoint.transport === "cloudflare"))
       return errorResponse(
@@ -1906,19 +1882,8 @@ export function createV1Routes(deps: {
 
   v1.put("/hosts/:id/endpoints", async (c) => {
     const id = c.req.param("id");
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: typeof ReplaceHostEndpointsRequest.Type;
-    try {
-      parsed = Schema.decodeUnknownSync(ReplaceHostEndpointsRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, ReplaceHostEndpointsRequest);
+    if (parsed instanceof Response) return parsed;
     if (parsed.endpoints.some((endpoint) => endpoint.transport === "cloudflare"))
       return errorResponse(
         c,
@@ -1928,7 +1893,12 @@ export function createV1Routes(deps: {
       );
     try {
       return c.json({
-        host: await hostKeys.replaceEndpoints(c.req.header("authorization"), id, parsed.endpoints),
+        host: await hostKeys.replaceEndpoints(
+          c.req.header("authorization"),
+          id,
+          parsed.endpoints,
+          parsed.appVersion,
+        ),
       });
     } catch (error) {
       return hostDomainError(c, error);
@@ -1960,6 +1930,17 @@ export function createV1Routes(deps: {
         "The host owner no longer belongs to this workspace",
       );
   }
+
+  // Desktop-managed SSH hosts never contact this API, so the controlling desktop asks here
+  // before each SSH dial and every lease while connected (ADR 0017). Same policy as host
+  // authorization: Alto when enforced, otherwise the remote beta allowlist.
+  v1.get("/remote/entitlement", async (c) => {
+    const session = await requireOrgSession(c, { freshMembership: true });
+    if (session instanceof Response) return session;
+    const denied = await requireRemoteAccess(c, session.userId);
+    if (denied) return denied;
+    return c.json({ admitted: true, leaseSeconds: 60 });
+  });
 
   const liveActivityLimiter = createRateLimiter({ limit: 60, windowMs: 60_000 });
   v1.put("/live-activities", async (c) => {
@@ -2060,10 +2041,7 @@ export function createV1Routes(deps: {
         const denied = await requireRemoteAccess(c, host.ownerUserId);
         if (denied) return denied;
       }
-      const [turns, previews] = await Promise.all([
-        deps.liveActivities.watches(host),
-        deps.liveActivities.previewWatches(host),
-      ]);
+      const { turns, previews } = await deps.liveActivities.watches(host);
       return c.json({ turns, ...(previews.length > 0 ? { previews } : {}) });
     } catch (error) {
       return hostDomainError(c, error);
@@ -2406,6 +2384,118 @@ export function createV1Routes(deps: {
     }
   });
 
+  v1.post("/hosts/grants", async (c) => {
+    if (!grantRateLimiter.tryConsume(`ip:${callerIp(c)}`)) {
+      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
+    }
+    const session = await requireOrgSession(c, { freshMembership: true });
+    if (session instanceof Response) return session;
+    const accessDenied = await requireRemoteAccess(c, session.userId);
+    if (accessDenied) return accessDenied;
+    if (!grantRateLimiter.tryConsume(`user:${session.userId}`)) {
+      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
+    }
+    const parsed = await readRequestBody(c, BatchGrantRequest);
+    if (parsed instanceof Response) return parsed;
+    const uniqueHostIds = [...new Set(parsed.hostIds)];
+    const validUuidHostIds = uniqueHostIds.filter(isUuid).toSorted();
+    try {
+      const { results, grantedHostIds } = await db.transaction(async (tx) => {
+        // Device first, then hosts in deterministic id order to match global lock ordering.
+        const [device] = await tx
+          .select()
+          .from(deviceRows)
+          .where(
+            and(
+              eq(deviceRows.userId, session.userId),
+              eq(deviceRows.jkt, parsed.deviceJkt),
+              isNull(deviceRows.revokedAt),
+            ),
+          )
+          .limit(1)
+          .for("update");
+        if (!device) {
+          throw new HostAuthDomainError(
+            403,
+            "device_not_registered",
+            "The device is not registered or was revoked",
+          );
+        }
+        const rows =
+          validUuidHostIds.length > 0
+            ? await tx
+                .select()
+                .from(hostRows)
+                .where(inArray(hostRows.id, validUuidHostIds))
+                .orderBy(hostRows.id)
+                .for("update")
+            : [];
+        const rowsById = new Map(rows.map((row) => [row.id, row]));
+        const out: Record<string, BatchGrantHostResult> = {};
+        const grantedIds: string[] = [];
+        let issuedAny = false;
+        for (const hostId of uniqueHostIds) {
+          const row = rowsById.get(hostId);
+          const visible =
+            row &&
+            (row.ownerUserId === session.userId ||
+              (row.ownerOrgId === session.orgId && row.discoverable));
+          if (!row || !visible) {
+            out[hostId] = { ok: false, status: 404, error: "host_not_found" };
+            continue;
+          }
+          if (!row.publicKeyJwk) {
+            out[hostId] = { ok: false, status: 409, error: "host_not_linked" };
+            continue;
+          }
+          if (row.ownerUserId !== session.userId) {
+            out[hostId] = { ok: false, status: 403, error: "not_host_owner" };
+            continue;
+          }
+          const grant = await hostGrants.issueGrant({
+            userId: session.userId,
+            host: hostRecordFromRow(row),
+            deviceJkt: device.jkt,
+          });
+          issuedAny = true;
+          grantedIds.push(row.id);
+          out[hostId] = {
+            ok: true,
+            grant,
+            environmentId: row.environmentId,
+            endpoints: row.endpoints.filter((endpoint) => endpoint.transport !== "cloudflare"),
+          };
+        }
+        if (issuedAny) {
+          await tx
+            .update(deviceRows)
+            .set({ lastUsedAt: new Date() })
+            .where(eq(deviceRows.id, device.id));
+        }
+        return { results: out, grantedHostIds: grantedIds };
+      });
+      if (grantedHostIds.length > 0) {
+        const managedEndpoints = await deps.tunnels?.endpoints(grantedHostIds);
+        if (managedEndpoints) {
+          for (const hostId of grantedHostIds) {
+            const entry = results[hostId];
+            const tunnelUrl = managedEndpoints.get(hostId);
+            if (entry?.ok && tunnelUrl) {
+              results[hostId] = {
+                ...entry,
+                endpoints: [...entry.endpoints, { transport: "cloudflare", url: tunnelUrl }],
+              };
+            }
+          }
+        }
+      }
+      const body: BatchGrantResponse = { results };
+      return c.json(body);
+    } catch (error) {
+      return hostDomainError(c, error);
+    }
+  });
+
   v1.post("/hosts/:id/grant", async (c) => {
     // Rate limit BEFORE the session gate: requireOrgSession with
     // freshMembership makes two live WorkOS calls, so limiting afterwards
@@ -2423,19 +2513,8 @@ export function createV1Routes(deps: {
     if (!grantRateLimiter.tryConsume(`user:${session.userId}`)) {
       return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
     }
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: typeof GrantRequest.Type;
-    try {
-      parsed = Schema.decodeUnknownSync(GrantRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, GrantRequest);
+    if (parsed instanceof Response) return parsed;
     const hostId = c.req.param("id");
     if (!isUuid(hostId)) return errorResponse(c, 404, "host_not_found", "Host not found");
     // The owner-membership decision needs a WorkOS round trip, which must not
@@ -2633,19 +2712,8 @@ export function createV1Routes(deps: {
    * loss the client can resolve rather than a silent clobber (spec §3).
    */
   v1.put("/hosts/:id/secrets", async (c) => {
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: PutHostSecretRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(PutHostSecretRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, PutHostSecretRequest);
+    if (parsed instanceof Response) return parsed;
     // The version the client sealed under is bound into the ciphertext's AAD,
     // so a write whose envelope version does not follow expectedVersion would
     // store a blob that can never be opened at the version it lands on.
@@ -2701,19 +2769,8 @@ export function createV1Routes(deps: {
     if (!hostSecretWriteRateLimiter.tryConsume(`user:${session.userId}`)) {
       return errorResponse(c, 429, "rate_limited", "Too many pairing uploads — slow down");
     }
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-    let parsed: PutSyncKeyWrapRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(PutSyncKeyWrapRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, PutSyncKeyWrapRequest);
+    if (parsed instanceof Response) return parsed;
 
     // Scoped to the caller's own devices, and revoked ones are excluded: a
     // wrap addressed to a device that was just removed would hand the Sync
@@ -2819,20 +2876,8 @@ export function createV1Routes(deps: {
     const session = await requireOrgSession(c);
     if (session instanceof Response) return session;
 
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-
-    let parsed: PushUsageRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(PushUsageRequest)(json);
-    } catch (error) {
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    const parsed = await readRequestBody(c, PushUsageRequest);
+    if (parsed instanceof Response) return parsed;
 
     // Each table replaces exactly the minutes its own payload names: model
     // and skill buckets travel in one request but need not cover the same
@@ -2931,52 +2976,12 @@ export function createV1Routes(deps: {
     // that hides the whole dashboard.
     const rawOffset = Number.parseInt(c.req.query("utcOffsetMinutes") ?? "0", 10);
     const offsetMinutes = Number.isFinite(rawOffset) ? Math.max(-720, Math.min(840, rawOffset)) : 0;
-    // Interval arithmetic instead of a timezone name: the client knows its
-    // offset, and Postgres shifting by a fixed interval is DST-agnostic in
-    // exactly the way the local dashboard's own bucketing is. Inlined rather
-    // than parameterized — safe because the value is a clamped integer, and
-    // necessary because a placeholder appears as DIFFERENT params in SELECT
-    // and GROUP BY, which Postgres refuses to unify.
-    const localMinute = sql`(${usageModelStats.minute} + make_interval(mins => ${sql.raw(String(offsetMinutes))}))`;
-
-    const models = await db
-      .select({
-        provider: usageModelStats.provider,
-        model: usageModelStats.model,
-        reasoning: usageModelStats.reasoning,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(usageModelStats.provider, usageModelStats.model, usageModelStats.reasoning)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const days = await db
-      .select({
-        day: sql<string>`to_char(${localMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(
-        and(
-          eq(usageModelStats.userId, session.userId),
-          sql`${usageModelStats.minute} >= now() - interval '366 days'`,
-        ),
-      )
-      .groupBy(sql`to_char(${localMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`);
-
-    const hours = await db
-      .select({
-        hour: sql<string>`extract(hour from ${localMinute} AT TIME ZONE 'UTC')`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(sql`extract(hour from ${localMinute} AT TIME ZONE 'UTC')`);
+    const {
+      models: modelRows,
+      days: dayRows,
+      hours: hourRows,
+      environments: environmentRows,
+    } = await readUsageStats(db, session.userId, offsetMinutes, "owner");
 
     const skills = await db
       .select({
@@ -2989,46 +2994,11 @@ export function createV1Routes(deps: {
       .groupBy(usageSkillStats.name, usageSkillStats.kind)
       .orderBy(sql`SUM(${usageSkillStats.runs}) DESC`);
 
-    const environments = await db
-      .select({
-        environmentId: usageModelStats.environmentId,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(usageModelStats.environmentId)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const modelRows = models.map((entry) => ({
-      provider: entry.provider,
-      model: entry.model,
-      reasoning: entry.reasoning === "" ? null : entry.reasoning,
-      tokens: Number(entry.tokens),
-      turns: Number(entry.turns),
-      prompts: Number(entry.prompts),
-    }));
-    const dayRows: UsageSummaryDay[] = days.map((entry) => ({
-      day: entry.day,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-      turns: Number(entry.turns),
-    }));
-    const hourRows: UsageSummaryHour[] = hours.map((entry) => ({
-      hour: Number(entry.hour),
-      prompts: Number(entry.prompts),
-    }));
     const skillRows: UsageSummarySkill[] = skills.map((entry) => ({
       name: entry.name,
       kind: entry.kind,
       runs: Number(entry.runs),
     }));
-    const environmentRows: UsageSummaryEnvironment[] = environments.map((entry) => ({
-      environmentId: entry.environmentId,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-    }));
-
     const body: UsageSummary = {
       lifetimeTokens: modelRows.reduce((total, entry) => total + entry.tokens, 0),
       lifetimePrompts: modelRows.reduce((total, entry) => total + entry.prompts, 0),
@@ -3102,81 +3072,18 @@ export function createV1Routes(deps: {
       return errorResponse(c, 404, "profile_not_found", "No public profile by that handle");
     }
 
-    // The OWNER's offset, stored at profile save — inlined for the same
-    // SELECT/GROUP BY reason as the summary route, safe because it is a
-    // clamped integer column.
-    const ownerLocalMinute = sql`(${usageModelStats.minute} + make_interval(mins => ${sql.raw(
-      String(row.utcOffsetMinutes),
-    )}))`;
-
-    const models = await db
-      .select({
-        provider: usageModelStats.provider,
-        model: usageModelStats.model,
-        reasoning: usageModelStats.reasoning,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, row.userId))
-      .groupBy(usageModelStats.provider, usageModelStats.model, usageModelStats.reasoning)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const heatmap = await db
-      .select({
-        day: sql<string>`to_char(${ownerLocalMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(
-        and(
-          eq(usageModelStats.userId, row.userId),
-          // A year of days bounds the payload however long the account lives.
-          sql`${usageModelStats.minute} >= now() - interval '366 days'`,
-        ),
-      )
-      .groupBy(sql`to_char(${ownerLocalMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`);
-
-    const hours = await db
-      .select({
-        hour: sql<string>`extract(hour from ${ownerLocalMinute} AT TIME ZONE 'UTC')`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, row.userId))
-      .groupBy(sql`extract(hour from ${ownerLocalMinute} AT TIME ZONE 'UTC')`);
-
-    const modelRows: PublicProfileModelUsage[] = models.map((entry) => ({
-      provider: entry.provider,
-      model: entry.model,
-      // '' is the stored spelling of "no reasoning setting"; the wire says null.
-      reasoning: entry.reasoning === "" ? null : entry.reasoning,
-      tokens: Number(entry.tokens),
-      turns: Number(entry.turns),
-      prompts: Number(entry.prompts),
-    }));
-    const heatmapRows: PublicProfileHeatmapDay[] = heatmap.map((entry) => ({
-      day: entry.day,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-    }));
-    const hourRows = hours.map((entry) => ({
-      hour: Number(entry.hour),
-      prompts: Number(entry.prompts),
-    }));
+    const {
+      models: modelRows,
+      days,
+      hours: hourRows,
+    } = await readUsageStats(db, row.userId, row.utcOffsetMinutes, "public");
+    // Only the owner summary includes day-level turn counts.
+    const heatmapRows = days.map(({ day, tokens, prompts }) => ({ day, tokens, prompts }));
 
     // Peak day and streaks derive from the (owner-local) heatmap days. The
     // current streak is anchored on the owner's local today; an active
     // yesterday keeps it alive, matching the in-app derivation.
-    const peak = heatmapRows.reduce<PublicProfile["peakDay"]>(
-      (best, entry) =>
-        entry.tokens > 0 && (best === null || entry.tokens > best.tokens)
-          ? { day: entry.day, tokens: entry.tokens }
-          : best,
-      null,
-    );
+    const peak = await publicPeakDay(db, row.userId, row.utcOffsetMinutes, days);
     const activeDays = heatmapRows
       .filter((entry) => entry.tokens > 0 || entry.prompts > 0)
       .map((entry) => entry.day)
@@ -3320,15 +3227,8 @@ export function createV1Routes(deps: {
       return errorResponse(c, 429, "rate_limited", "Too many code requests — wait a minute");
     }
 
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-
-    let parsed: OtpSendRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(OtpSendRequest)(json);
-    } catch {
-      return errorResponse(c, 400, "validation_failed", "An email address is required");
-    }
+    const parsed = await readRequestBody(c, OtpSendRequest, "An email address is required");
+    if (parsed instanceof Response) return parsed;
 
     // Second gate, keyed on the recipient rather than the caller: bounds
     // mail into one mailbox even when the per-IP key is defeated.
@@ -3357,17 +3257,12 @@ export function createV1Routes(deps: {
       return errorResponse(c, 429, "rate_limited", "Too many attempts — wait a minute and retry");
     }
 
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-
-    let parsed: OtpAuthenticateRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(OtpAuthenticateRequest)(json);
-    } catch {
-      // Deliberately not the decoder's message: effect/Schema quotes the
-      // offending value, which here is the emailed code.
-      return errorResponse(c, 400, "validation_failed", "An email and 6-digit code are required");
-    }
+    const parsed = await readRequestBody(
+      c,
+      OtpAuthenticateRequest,
+      "An email and 6-digit code are required",
+    );
+    if (parsed instanceof Response) return parsed;
 
     try {
       return c.json(
@@ -3433,22 +3328,12 @@ export function createV1Routes(deps: {
       return errorResponse(c, 429, "rate_limited", "Too many sign-in requests");
     }
 
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-
-    let parsed: AuthorizeUrlRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(AuthorizeUrlRequest)(json);
-    } catch {
-      // Not the decoder's message: it quotes offending values, and the
-      // challenge/state fields are flow secrets' derivatives.
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        "A provider, loopback redirect URI, code challenge, and state are required",
-      );
-    }
+    const parsed = await readRequestBody(
+      c,
+      AuthorizeUrlRequest,
+      "A provider, loopback redirect URI, code challenge, and state are required",
+    );
+    if (parsed instanceof Response) return parsed;
 
     if (!isLoopbackRedirectUri(parsed.redirectUri)) {
       return errorResponse(
@@ -3474,22 +3359,12 @@ export function createV1Routes(deps: {
       return errorResponse(c, 429, "rate_limited", "Too many attempts — wait a minute and retry");
     }
 
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-
-    let parsed: AuthorizeTokenRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(AuthorizeTokenRequest)(json);
-    } catch {
-      // Not the decoder's message: it quotes the offending value, which here
-      // is the authorization code and PKCE verifier.
-      return errorResponse(
-        c,
-        400,
-        "validation_failed",
-        "An authorization code and its PKCE verifier are required",
-      );
-    }
+    const parsed = await readRequestBody(
+      c,
+      AuthorizeTokenRequest,
+      "An authorization code and its PKCE verifier are required",
+    );
+    if (parsed instanceof Response) return parsed;
 
     try {
       return c.json(
@@ -3523,17 +3398,8 @@ export function createV1Routes(deps: {
       );
     }
 
-    const json = await c.req.json().catch(() => null);
-    if (json === null) return errorResponse(c, 400, "validation_failed", "Invalid JSON body");
-
-    let parsed: RefreshTokenRequest;
-    try {
-      parsed = Schema.decodeUnknownSync(RefreshTokenRequest)(json);
-    } catch {
-      // Not the decoder's message: it quotes the offending value, which here
-      // is the refresh token.
-      return errorResponse(c, 400, "validation_failed", "A refresh token is required");
-    }
+    const parsed = await readRequestBody(c, RefreshTokenRequest, "A refresh token is required");
+    if (parsed instanceof Response) return parsed;
 
     try {
       const refreshed = await verifier.refreshTokens({
@@ -3541,6 +3407,13 @@ export function createV1Routes(deps: {
         ...(parsed.organizationId ? { organizationId: parsed.organizationId } : {}),
         context: authContext(c),
       });
+      // The provider can still rotate a session while sign-out delivery is pending.
+      // Check the verified session identity before returning either credential.
+      const session = await verifier.verifyAccessToken(refreshed.accessToken);
+      if (session.userId !== refreshed.user.id)
+        throw new IdentityProviderError(502, "Refreshed account identity did not match");
+      if (await accountDeletion.isSessionFenced(session.userId, session.sessionId))
+        throw new RefreshRejectedError();
       const body: RefreshTokenResponse = {
         ...authTokensBody(refreshed),
         ...(refreshed.organizationId ? { organizationId: refreshed.organizationId } : {}),

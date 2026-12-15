@@ -57,7 +57,9 @@ export function ComposerUltrafastMenu(props: {
           aria-description={selected.label}
           className={cn(
             "flex size-6 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-foreground/6 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60 data-popup-open:bg-foreground/6",
-            selected === standard ? "text-muted-foreground/70" : "text-[var(--color-text-accent)]",
+            selected === standard
+              ? "text-[var(--color-text-foreground-tertiary)]"
+              : "text-[var(--color-text-accent)]",
           )}
         >
           {selected === ultrafast ? (

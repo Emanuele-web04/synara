@@ -8,8 +8,18 @@ import {
 } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
-import { derivePendingApprovals, derivePendingUserInputs } from "./pendingInteractionDerivation";
+import {
+  deriveAnsweredApprovals,
+  derivePendingApprovals,
+  derivePendingUserInputs,
+} from "./pendingInteractionDerivation";
+import {
+  buildPendingUserInputAnswers,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+} from "./pendingUserInput";
 import { makeActivity } from "./storeTestFixtures";
+import { deriveWorkLogEntries } from "./workLog";
 
 function makePendingInteraction(
   interactionKind: OrchestrationPendingInteraction["interactionKind"],
@@ -429,7 +439,109 @@ describe("derivePendingApprovals", () => {
   });
 });
 
+describe("deriveAnsweredApprovals", () => {
+  const asked = (requestId: string, createdAt: string, generation?: string) =>
+    makeActivity({
+      kind: "approval.requested",
+      tone: "approval",
+      createdAt,
+      payload: {
+        requestId,
+        requestKind: "command",
+        detail: "/bin/zsh -lc 'git status'",
+        ...(generation ? { lifecycleGeneration: generation } : {}),
+      },
+    });
+  const resolved = (requestId: string, createdAt: string, decision?: string, generation?: string) =>
+    makeActivity({
+      kind: "approval.resolved",
+      tone: "approval",
+      createdAt,
+      payload: {
+        requestId,
+        ...(decision ? { decision } : {}),
+        ...(generation ? { lifecycleGeneration: generation } : {}),
+      },
+    });
+
+  it("pairs each answered request with its decision, oldest first", () => {
+    const answered = deriveAnsweredApprovals([
+      resolved("b", "2026-02-23T00:00:04.000Z", "decline"),
+      asked("a", "2026-02-23T00:00:01.000Z"),
+      resolved("a", "2026-02-23T00:00:02.000Z", "accept"),
+      asked("b", "2026-02-23T00:00:03.000Z"),
+    ]);
+    expect(answered.map((entry) => [entry.approval.requestId, entry.decision])).toEqual([
+      ["a", "accept"],
+      ["b", "decline"],
+    ]);
+    expect(answered[0]).toMatchObject({
+      answeredAt: "2026-02-23T00:00:02.000Z",
+      approval: { requestKind: "command", detail: "/bin/zsh -lc 'git status'" },
+    });
+  });
+
+  it("leaves out a request that is still open, expired without a decision, or of another lifecycle", () => {
+    expect(
+      deriveAnsweredApprovals([
+        asked("open", "2026-02-23T00:00:01.000Z"),
+        asked("expired", "2026-02-23T00:00:02.000Z"),
+        resolved("expired", "2026-02-23T00:00:03.000Z"),
+        asked("old", "2026-02-23T00:00:04.000Z", "g1"),
+        resolved("old", "2026-02-23T00:00:05.000Z", "accept", "g2"),
+        resolved("orphan", "2026-02-23T00:00:06.000Z", "accept"),
+      ]),
+    ).toEqual([]);
+  });
+});
+
 describe("derivePendingUserInputs", () => {
+  it.each([
+    { typedText: null, answers: { q1: "2" }, label: "Pear" },
+    { typedText: "2", answers: { q1_other: "2" }, label: "2" },
+  ])(
+    "keeps the selected ID and free-form response distinct ($label)",
+    ({ typedText, answers, label }) => {
+      const request = makeActivity({
+        id: "question",
+        sequence: 1,
+        kind: "user-input.requested",
+        payload: {
+          requestId: "req-antigravity",
+          questions: [
+            {
+              id: "q1",
+              header: "Fruit",
+              question: "Which fruit?",
+              options: [{ value: "2", label: "Pear", description: "Pear" }],
+              customAnswerId: "q1_other",
+            },
+          ],
+        },
+      });
+      const [pending] = derivePendingUserInputs([request]);
+      expect(pending).toBeDefined();
+      const question = pending!.questions[0]!;
+      const pear = question.options[0]!;
+      const draft =
+        typedText === null
+          ? togglePendingUserInputOptionSelection(question, undefined, pear.value ?? pear.label)
+          : setPendingUserInputCustomAnswer(undefined, typedText);
+      const submitted = buildPendingUserInputAnswers(pending!.questions, { q1: draft });
+      expect(submitted).toEqual(answers);
+
+      const resolved = makeActivity({
+        id: "answer",
+        sequence: 2,
+        kind: "user-input.resolved",
+        payload: { requestId: "req-antigravity", answers: submitted },
+      });
+      expect(deriveWorkLogEntries([request, resolved], undefined)).toMatchObject([
+        { id: "answer", userInputExchange: [{ id: "q1", answer: label }] },
+      ]);
+    },
+  );
+
   it.each([
     {
       name: "current generation stale failure",

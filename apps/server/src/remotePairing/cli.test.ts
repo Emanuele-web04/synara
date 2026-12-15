@@ -4,14 +4,20 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import { WebSocketServer } from "ws";
-import { expect, it } from "vitest";
-import { WS_COMPATIBILITY_QUERY, WS_METHODS } from "@synara/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  WS_COMPATIBILITY_QUERY,
+  WS_METHODS,
+  type RemoteAccessRequest,
+  type RemoteAccessResult,
+  type RemotePairingStatus,
+} from "@synara/contracts";
 import {
   computeExternalMcpRuntimeProof,
   EXTERNAL_MCP_RUNTIME_CHALLENGE_HEADER,
 } from "../externalMcp/runtimeProof";
 import { controllerProtocol } from "../hostConnections/dialer";
-import { requestLocalRemoteAccess } from "./cli";
+import { requestLocalRemoteAccess, runRemotePairingCode, terminalSafeLabel } from "./cli";
 
 it.each([true, false])(
   "negotiates with a separately identified owner process only after its runtime proof (valid=%s)",
@@ -114,3 +120,114 @@ it.each([true, false])(
     }
   },
 );
+
+describe("runRemotePairingCode", () => {
+  const code = {
+    kind: "pairing-code",
+    code: "ABCD-2345",
+    inviteId: "invite-1",
+    expiresAt: "2026-12-11T12:09:00.000Z",
+    rootFingerprint: "f1e2d3c4a5b6c7d8e9f0",
+    accountAuthority: "https://api.example.com/api/v1",
+  } as const;
+  const device = {
+    deviceJkt: "device-jkt",
+    label: "iOS 27 iPhone",
+    publicKey: { kty: "OKP", crv: "Ed25519", x: "device-public-key" },
+  } as const;
+  const invitation = (overrides: Partial<RemotePairingStatus> = {}) =>
+    ({
+      inviteId: code.inviteId,
+      expiresAt: code.expiresAt,
+      pendingDevice: null,
+      approved: false,
+      revoked: false,
+      ...overrides,
+    }) as RemotePairingStatus;
+  const hostState = (...invitations: RemotePairingStatus[]) =>
+    ({
+      kind: "host-state",
+      invitations,
+      devices: [],
+      rootExpiresAt: null,
+      rootNeedsRepair: false,
+    }) as RemoteAccessResult;
+
+  /** Answers `create-code` with the code above and each `list` with the next state. */
+  const scriptedHost = (...states: RemoteAccessResult[]) => {
+    const operations: string[] = [];
+    const request = async (input: RemoteAccessRequest): Promise<RemoteAccessResult> => {
+      operations.push(input.operation);
+      if (input.operation === "create-code") return code;
+      return states.length > 1 ? states.shift()! : states[0]!;
+    };
+    return { request, operations };
+  };
+  const run = (request: (input: RemoteAccessRequest) => Promise<RemoteAccessResult>) => {
+    const output: string[] = [];
+    const done = runRemotePairingCode({
+      request,
+      write: (text) => output.push(text),
+      commandPrefix: "synara --home-dir '/srv/synara home'",
+      qr: false,
+      wait: true,
+    });
+    return { done, output };
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-11T12:00:00.000Z") });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("refuses to create a code that would withdraw a request still waiting for approval", async () => {
+    const host = scriptedHost(hostState(invitation({ inviteId: "older", pendingDevice: device })));
+    await expect(run(host.request).done).rejects.toThrow(
+      "synara --home-dir '/srv/synara home' remote approve --invite-id older --device-jkt device-jkt",
+    );
+    expect(host.operations).toEqual(["list"]);
+  });
+
+  it("prints the code for the phone and waits through a pending approval until the device joins", async () => {
+    const host = scriptedHost(
+      hostState(),
+      hostState(invitation()),
+      hostState(invitation({ pendingDevice: device })),
+      hostState(invitation({ pendingDevice: device, approved: true })),
+    );
+    const { done, output } = run(host.request);
+    await vi.advanceTimersByTimeAsync(3 * 2_000);
+    await done;
+    const text = output.join("");
+    expect(text).toContain("Pairing code   ABCD-2345\nFingerprint    f1e2d3c4 a5b6c7d8 e9f0\n");
+    expect(text).toContain(
+      "Link           synara://connect#v=1&account=https%3A%2F%2Fapi.example.com&code=ABCD-2345&fingerprint=f1e2d3c4a5b6c7d8e9f0&expires=2026-12-11T12%3A09%3A00.000Z\n",
+    );
+    expect(text).toContain(
+      "  synara --home-dir '/srv/synara home' remote approve --invite-id invite-1 --device-jkt device-jkt\n",
+    );
+    expect(text.endsWith("\niOS 27 iPhone is now connected to this host.\n")).toBe(true);
+    expect(host.operations).toEqual(["list", "create-code", "list", "list", "list"]);
+  });
+
+  it.each([
+    ["expires unused", invitation(), "expired before a device used it"],
+    ["is withdrawn", invitation({ revoked: true }), "was withdrawn"],
+  ])("stops waiting when the code %s", async (_name, status, message) => {
+    const { done } = run(scriptedHost(hostState(), hostState(status)).request);
+    const settled = expect(done).rejects.toThrow(message);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await settled;
+  });
+});
+
+describe("terminalSafeLabel", () => {
+  it("strips terminal control sequences from a device-chosen label", () => {
+    expect(terminalSafeLabel("Emma's iPhone")).toBe("Emma's iPhone");
+    expect(terminalSafeLabel("\u001b[2K\u001b[1AiPhone\u0007")).toBe("[2K[1AiPhone");
+    expect(terminalSafeLabel("\u001b]52;c;ZXZpbA==\u0007")).toBe("]52;c;ZXZpbA==");
+    expect(terminalSafeLabel("\u009b\u0000\n")).toBe("A device");
+  });
+});

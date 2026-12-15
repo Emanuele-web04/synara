@@ -10,6 +10,7 @@
 // Exports: GitHubInbox
 
 import type { GitHubInboxItem, GitHubInboxListError, ProjectId, ThreadId } from "@synara/contracts";
+import { isGitLabRepositoryReference } from "@synara/shared/gitlabRepository";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -231,7 +232,10 @@ function DetailEmptyState() {
   // Quiet and centered; not a card.
   return (
     <div className="flex h-full flex-col items-center justify-center gap-1.5 px-6 text-center">
-      <GitPullRequestIcon aria-hidden className="mb-2 size-6 text-muted-foreground/60" />
+      <GitPullRequestIcon
+        aria-hidden
+        className="mb-2 size-6 text-[var(--color-text-foreground-tertiary)]"
+      />
       <p className="m-0 text-ui-lg text-foreground">{t("git:selectAPullRequestOrIssue")}</p>
       <p className="m-0 text-ui-sm text-muted-foreground">
         {t("git:chooseOneFromTheSidebarToReviewIt")}
@@ -385,8 +389,17 @@ export function GitHubInbox({
   );
   const scopedErrors = inboxErrorsInScope(listData?.errors ?? [], filters);
   const rateLimitedError = scopedErrors.find((error) => error.reason === "rate-limited");
-  const unavailableErrorCount = scopedErrors.filter(
-    (error) => error.reason !== "rate-limited",
+  const unavailableErrors = scopedErrors.filter((error) => error.reason !== "rate-limited");
+  // A GitLab failure is about `glab` itself (missing, signed out), so its fix is shown verbatim.
+  const gitlabErrorMessages = [
+    ...new Set(
+      unavailableErrors
+        .filter((error) => isGitLabRepositoryReference(error.repository))
+        .map((error) => error.message),
+    ),
+  ];
+  const unavailableErrorCount = unavailableErrors.filter(
+    (error) => !isGitLabRepositoryReference(error.repository),
   ).length;
   const noun = githubInboxItemNoun(filters.kind);
 
@@ -639,6 +652,11 @@ export function GitHubInbox({
                   {rateLimitedWarningText(rateLimitedError, settings.timestampFormat)}
                 </PullRequestWarningNote>
               ) : null}
+              {gitlabErrorMessages.map((message) => (
+                <PullRequestWarningNote key={message} shape="callout">
+                  {message}
+                </PullRequestWarningNote>
+              ))}
               {unavailableErrorCount > 0 ? (
                 <PullRequestWarningNote shape="callout">
                   {t("git:projectRepositoriesUnavailableHealthyRepositoriesAreStillShown", {

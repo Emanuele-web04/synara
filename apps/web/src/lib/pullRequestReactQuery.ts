@@ -21,6 +21,7 @@ export { githubInboxStateForPullRequestState } from "./pullRequestCache";
 export {
   pullRequestActionMutationOptions,
   pullRequestCommentMutationOptions,
+  pullRequestEditTitleMutationOptions,
   pullRequestMutationKeys,
   pullRequestsForceRefreshMutationOptions,
   pullRequestSetAutoFixMutationOptions,

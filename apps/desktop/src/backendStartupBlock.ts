@@ -6,8 +6,10 @@ import { StringDecoder } from "node:string_decoder";
 import {
   MIGRATION_DIVERGENCE_CONSENT_REQUIRED_PREFIX,
   MIGRATION_SCHEMA_TOO_NEW_BLOCK_PREFIX,
+  parseMigrationBackupSpaceStartupBlock,
   parseMigrationDivergenceConsentChallenge,
   parseMigrationSchemaTooNewStartupBlock,
+  type MigrationBackupSpaceStartupBlock,
   type MigrationDivergenceConsentChallenge,
   type MigrationSchemaTooNewStartupBlock,
 } from "@synara/shared/migrationRecovery";
@@ -40,6 +42,10 @@ export type BackendStartupBlock =
     }
   | {
       readonly kind: "migration-startup-block-invalid";
+    }
+  | {
+      readonly kind: "migration-backup-space";
+      readonly block: MigrationBackupSpaceStartupBlock;
     };
 
 export class BackendStartupBlockDetector {
@@ -121,6 +127,10 @@ export class BackendStartupBlockDetector {
       return { kind: "migration-schema-too-new", block: schemaTooNewBlock };
     }
     if (this.block) return this.block;
+    // Not a structured prefix above on purpose: an unreadable record here is an
+    // ordinary failed start, never a reason to open database recovery.
+    const backupSpaceBlock = parseMigrationBackupSpaceStartupBlock(this.output);
+    if (backupSpaceBlock) return { kind: "migration-backup-space", block: backupSpaceBlock };
     return containsStructuredStartupBlock(this.output)
       ? { kind: "migration-startup-block-invalid" }
       : null;

@@ -52,6 +52,7 @@ interface BinaryFrameSourceOptions<Frame> {
   readonly resyncMessage: string;
   readonly handlers: {
     readonly onFrame: (frame: Frame) => void;
+    readonly onText?: (text: string) => void;
     /**
      * The socket dropped. The pane resets its decoder because the next
      * connection starts a new stream generation with its own parameter sets.
@@ -86,6 +87,12 @@ export interface BinaryFrameSource {
    * actually went out.
    */
   readonly requestResync: () => boolean;
+  /**
+   * Send a small JSON control message (e.g. live touch input) directly on the
+   * uncompressed frame socket when open. Returns false if the socket is closed
+   * or still connecting.
+   */
+  readonly sendJson: (payload: unknown) => boolean;
   /** Idempotent; a source is single-use and cannot be restarted after close. */
   readonly close: () => void;
 }
@@ -123,23 +130,23 @@ export function createBinaryFrameSource<Frame>(
   socket.binaryType = "arraybuffer";
 
   const now = options.now ?? (() => Date.now());
-  let closed = false;
-  let open = false;
+  // A pre-open gap needs one keyframe on open. Closing either end discards that
+  // intent permanently, even if a late open arrives during reconnect.
+  let phase: "connecting" | "resync-pending" | "open" | "closed" = "connecting";
   let lastResyncAt: number | null = null;
-  // A gap can be detected before the socket finishes opening (the first frames
-  // of a fresh connection). Remember the intent and send it on open rather than
-  // dropping it, or the canvas waits for the server's next natural keyframe.
-  let resyncPending = false;
 
   const reset = (reason: FrameSourceResetReason) => {
-    if (closed) return;
+    if (phase === "closed") return;
+    if (reason === "closed") phase = "closed";
     options.handlers.onReset(reason);
   };
 
-  const sendResync = (): boolean => {
-    if (closed) return false;
+  const sendJson = (payload: unknown): boolean => {
+    if (phase !== "open") return false;
+    // A browser can silently discard sends after closing starts.
+    if (socket.readyState !== undefined && socket.readyState !== WebSocket.OPEN) return false;
     try {
-      socket.send(JSON.stringify({ type: options.resyncMessage }));
+      socket.send(JSON.stringify(payload));
       return true;
     } catch {
       // A socket that dropped between the readyState check and the send; the
@@ -148,18 +155,22 @@ export function createBinaryFrameSource<Frame>(
     }
   };
 
+  const sendResync = () => sendJson({ type: options.resyncMessage });
+
   socket.addEventListener("open", (() => {
-    open = true;
-    if (!resyncPending) return;
-    resyncPending = false;
-    sendResync();
+    if (phase === "closed") return;
+    const pending = phase === "resync-pending";
+    phase = "open";
+    if (pending) sendResync();
   }) as (event: never) => void);
 
   socket.addEventListener("message", ((event: { data: unknown }) => {
-    if (closed) return;
+    if (phase === "closed") return;
+    if (typeof event.data === "string") {
+      options.handlers.onText?.(event.data);
+      return;
+    }
     const bytes = frameBytes(event.data);
-    // Text on this socket is a protocol violation, not a frame; ignoring it
-    // keeps a stray server log line from tearing down a healthy stream.
     if (!bytes) return;
 
     const result = options.decode(bytes);
@@ -178,22 +189,22 @@ export function createBinaryFrameSource<Frame>(
 
   return {
     requestResync: () => {
-      if (closed) return false;
+      if (phase === "closed") return false;
       const at = now();
       if (lastResyncAt !== null && at - lastResyncAt < options.resyncCooldownMs) {
         return false;
       }
       lastResyncAt = at;
-      if (!open) {
-        resyncPending = true;
+      if (phase !== "open") {
+        phase = "resync-pending";
         return false;
       }
       return sendResync();
     },
+    sendJson,
     close: () => {
-      if (closed) return;
-      closed = true;
-      resyncPending = false;
+      if (phase === "closed") return;
+      phase = "closed";
       try {
         socket.close();
       } catch {

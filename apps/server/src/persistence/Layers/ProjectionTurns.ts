@@ -11,6 +11,8 @@ import {
   GetProjectionPendingTurnStartInput,
   GetProjectionTurnByTurnIdInput,
   ListProjectionTurnsByThreadInput,
+  ProjectionAgentWaitSnapshot,
+  ProjectionAgentWaitTarget,
   ProjectionPendingTurnStart,
   ProjectionTurn,
   ProjectionTurnById,
@@ -58,27 +60,31 @@ const ProjectionWaitTurnDbRowSchema = Schema.Struct({
 const makeProjectionTurnRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
+  const insertTurn = sql`
+    INSERT INTO projection_turns (
+      thread_id,
+      turn_id,
+      pending_message_id,
+      source_proposed_plan_thread_id,
+      source_proposed_plan_id,
+      assistant_message_id,
+      state,
+      requested_at,
+      started_at,
+      completed_at,
+      started_without_git_workspace,
+      checkpoint_turn_count,
+      checkpoint_ref,
+      checkpoint_status,
+      checkpoint_files_json
+    )
+  `;
+
   const upsertProjectionTurnById = SqlSchema.void({
     Request: ProjectionTurnByIdRequestSchema,
     execute: (row) =>
       sql`
-        INSERT INTO projection_turns (
-          thread_id,
-          turn_id,
-          pending_message_id,
-          source_proposed_plan_thread_id,
-          source_proposed_plan_id,
-          assistant_message_id,
-          state,
-          requested_at,
-          started_at,
-          completed_at,
-          started_without_git_workspace,
-          checkpoint_turn_count,
-          checkpoint_ref,
-          checkpoint_status,
-          checkpoint_files_json
-        )
+        ${insertTurn}
         VALUES (
           ${row.threadId},
           ${row.turnId},
@@ -135,23 +141,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
     Request: ProjectionPendingTurnStart,
     execute: (row) =>
       sql`
-        INSERT INTO projection_turns (
-          thread_id,
-          turn_id,
-          pending_message_id,
-          source_proposed_plan_thread_id,
-          source_proposed_plan_id,
-          assistant_message_id,
-          state,
-          requested_at,
-          started_at,
-          completed_at,
-          started_without_git_workspace,
-          checkpoint_turn_count,
-          checkpoint_ref,
-          checkpoint_status,
-          checkpoint_files_json
-        )
+        ${insertTurn}
         VALUES (
           ${row.threadId},
           NULL,
@@ -217,28 +207,32 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
       `,
   });
 
+  const selectTurns = sql`
+    SELECT
+      thread_id AS "threadId",
+      turn_id AS "turnId",
+      pending_message_id AS "pendingMessageId",
+      source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
+      source_proposed_plan_id AS "sourceProposedPlanId",
+      assistant_message_id AS "assistantMessageId",
+      state,
+      requested_at AS "requestedAt",
+      started_at AS "startedAt",
+      completed_at AS "completedAt",
+      started_without_git_workspace AS "startedWithoutGitWorkspace",
+      checkpoint_turn_count AS "checkpointTurnCount",
+      checkpoint_ref AS "checkpointRef",
+      checkpoint_status AS "checkpointStatus",
+      checkpoint_files_json AS "checkpointFiles"
+    FROM projection_turns
+  `;
+
   const listProjectionTurnsByThread = SqlSchema.findAll({
     Request: ListProjectionTurnsByThreadInput,
     Result: ProjectionTurnDbRowSchema,
     execute: ({ threadId }) =>
       sql`
-        SELECT
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          pending_message_id AS "pendingMessageId",
-          source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
-          source_proposed_plan_id AS "sourceProposedPlanId",
-          assistant_message_id AS "assistantMessageId",
-          state,
-          requested_at AS "requestedAt",
-          started_at AS "startedAt",
-          completed_at AS "completedAt",
-          started_without_git_workspace AS "startedWithoutGitWorkspace",
-          checkpoint_turn_count AS "checkpointTurnCount",
-          checkpoint_ref AS "checkpointRef",
-          checkpoint_status AS "checkpointStatus",
-          checkpoint_files_json AS "checkpointFiles"
-        FROM projection_turns
+        ${selectTurns}
         WHERE thread_id = ${threadId}
         ORDER BY
           CASE
@@ -256,23 +250,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
     Result: ProjectionTurnByIdDbRowSchema,
     execute: ({ threadId, turnId }) =>
       sql`
-        SELECT
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          pending_message_id AS "pendingMessageId",
-          source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
-          source_proposed_plan_id AS "sourceProposedPlanId",
-          assistant_message_id AS "assistantMessageId",
-          state,
-          requested_at AS "requestedAt",
-          started_at AS "startedAt",
-          completed_at AS "completedAt",
-          started_without_git_workspace AS "startedWithoutGitWorkspace",
-          checkpoint_turn_count AS "checkpointTurnCount",
-          checkpoint_ref AS "checkpointRef",
-          checkpoint_status AS "checkpointStatus",
-          checkpoint_files_json AS "checkpointFiles"
-        FROM projection_turns
+        ${selectTurns}
         WHERE thread_id = ${threadId}
           AND turn_id = ${turnId}
         LIMIT 1
@@ -284,23 +262,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
     Result: ProjectionTurnByIdDbRowSchema,
     execute: (input) =>
       sql`
-        SELECT
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          pending_message_id AS "pendingMessageId",
-          source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
-          source_proposed_plan_id AS "sourceProposedPlanId",
-          assistant_message_id AS "assistantMessageId",
-          state,
-          requested_at AS "requestedAt",
-          started_at AS "startedAt",
-          completed_at AS "completedAt",
-          started_without_git_workspace AS "startedWithoutGitWorkspace",
-          checkpoint_turn_count AS "checkpointTurnCount",
-          checkpoint_ref AS "checkpointRef",
-          checkpoint_status AS "checkpointStatus",
-          checkpoint_files_json AS "checkpointFiles"
-        FROM projection_turns
+        ${selectTurns}
         WHERE thread_id IN ${sql.in([...new Set(input.map((entry) => entry.threadId))])}
           AND turn_id IN ${sql.in([...new Set(input.map((entry) => entry.turnId))])}
       `,
@@ -335,6 +297,69 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
             WHERE threads.thread_id IN ${sql.in(threadIds)}
               AND threads.deleted_at IS NULL
           `,
+  });
+
+  const getAgentWaitSnapshots = SqlSchema.findAll({
+    Request: Schema.Struct({
+      targets: Schema.Array(ProjectionAgentWaitTarget),
+      resolveUnpinned: Schema.Boolean,
+    }),
+    Result: Schema.Struct({
+      ...ProjectionAgentWaitSnapshot.fields,
+      threadExists: SqliteBoolean,
+    }),
+    execute: ({ targets, resolveUnpinned }) => sql`
+      WITH targets (position, thread_id, turn_id, pending_message_id) AS (
+        VALUES ${sql.csv(
+          targets.map(
+            (target, index) =>
+              sql`(${index}, ${target.threadId}, ${target.turnId}, ${target.pendingMessageId})`,
+          ),
+        )}
+      )
+      SELECT
+        targets.thread_id AS "threadId",
+        threads.thread_id IS NOT NULL AS "threadExists",
+        turns.turn_id AS "turnId",
+        turns.pending_message_id AS "pendingMessageId",
+        CASE
+          WHEN startup.status = 'error' THEN 'error'
+          WHEN startup.status IN ('stopped', 'interrupted') THEN 'interrupted'
+          ELSE turns.state
+        END AS state,
+        startup.last_error AS error
+      FROM targets
+      LEFT JOIN projection_threads AS threads
+        ON threads.thread_id = targets.thread_id AND threads.deleted_at IS NULL
+      LEFT JOIN projection_turns AS turns ON turns.row_id = CASE
+        WHEN targets.turn_id IS NOT NULL THEN (
+          SELECT turn.row_id FROM projection_turns AS turn
+          WHERE turn.thread_id = threads.thread_id AND turn.turn_id = targets.turn_id
+        )
+        WHEN targets.pending_message_id IS NOT NULL THEN (
+          SELECT turn.row_id FROM projection_turns AS turn
+          WHERE turn.thread_id = threads.thread_id
+            AND turn.pending_message_id = targets.pending_message_id
+          ORDER BY turn.turn_id IS NOT NULL DESC, turn.requested_at DESC, turn.row_id DESC
+          LIMIT 1
+        )
+        WHEN ${resolveUnpinned ? 1 : 0} = 1 THEN (
+          SELECT turn.row_id FROM projection_turns AS turn
+          WHERE turn.thread_id = threads.thread_id
+            AND (turn.turn_id IS NOT NULL OR (
+              turn.state = 'pending' AND turn.pending_message_id IS NOT NULL
+              AND turn.checkpoint_turn_count IS NULL
+            ))
+          ORDER BY turn.requested_at DESC, (turn.turn_id IS NULL) DESC, turn.turn_id DESC, turn.row_id DESC
+          LIMIT 1
+        )
+      END
+      LEFT JOIN projection_thread_sessions AS startup
+        ON startup.thread_id = threads.thread_id AND turns.turn_id IS NULL
+        AND turns.pending_message_id IS NOT NULL AND startup.active_turn_id IS NULL
+        AND startup.updated_at >= turns.requested_at
+      ORDER BY targets.position
+    `,
   });
 
   const clearCheckpointTurnConflictRow = SqlSchema.void({
@@ -508,6 +533,21 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
     );
   };
 
+  const getManyAgentWaitSnapshots: ProjectionTurnRepositoryShape["getManyAgentWaitSnapshots"] = (
+    input,
+  ) =>
+    input.targets.length === 0
+      ? Effect.succeed([])
+      : getAgentWaitSnapshots(input).pipe(
+          Effect.mapError(
+            toPersistenceSqlOrDecodeError(
+              "ProjectionTurnRepository.getManyAgentWaitSnapshots:query",
+              "ProjectionTurnRepository.getManyAgentWaitSnapshots:decodeRows",
+            ),
+          ),
+          Effect.map((rows) => rows.map(({ threadExists, ...row }) => (threadExists ? row : null))),
+        );
+
   const clearCheckpointTurnConflict: ProjectionTurnRepositoryShape["clearCheckpointTurnConflict"] =
     (input) =>
       clearCheckpointTurnConflictRow(input).pipe(
@@ -529,8 +569,25 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
     deletePendingTurnStartByThreadId,
     listByThreadId,
     getByTurnId,
+    findCompletedNonGitTurnId: ({ threadId, messageId, completedAt }) =>
+      sql<{ readonly turnId: TurnId }>`
+        SELECT turn_id AS "turnId" FROM projection_turns
+        WHERE thread_id = ${threadId}
+          AND pending_message_id = ${messageId}
+          AND completed_at = ${completedAt}
+          AND state = 'completed'
+          AND started_without_git_workspace = 1
+          AND turn_id IS NOT NULL
+        LIMIT 2
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectionTurnRepository.findCompletedNonGitTurnId"),
+        ),
+        Effect.map(([turn, other]) => (turn && !other ? Option.some(turn.turnId) : Option.none())),
+      ),
     getManyByTurnId,
     getManyWaitSnapshot,
+    getManyAgentWaitSnapshots,
     clearCheckpointTurnConflict,
     deleteByThreadId,
   } satisfies ProjectionTurnRepositoryShape;

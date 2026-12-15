@@ -23,7 +23,7 @@ function LocalPreview({ source, onError }: { source: string; onError: () => void
     <div role="alert">Image failed</div>
   ) : (
     <div data-status={status}>
-      <img {...imgProps} alt="Local owned image" />
+      <img {...imgProps} alt="Local owned preview" />
     </div>
   );
 }
@@ -44,19 +44,19 @@ function Preview({
   fill?: boolean;
   onLoadResult?: ((realImage: boolean) => void) | undefined;
 }) {
-  const image = useExecutionImageSource(source, lazy);
+  const { ref, src, intrinsicProps, onLoad, error } = useExecutionImageSource(source, lazy);
   return (
     <img
-      ref={image.ref}
-      src={image.src}
-      {...image.intrinsicProps}
-      style={{ ...image.intrinsicProps.style, ...(fill ? { width: "100%" } : {}) }}
+      ref={ref}
+      src={src}
+      {...intrinsicProps}
+      style={{ ...intrinsicProps.style, ...(fill ? { width: "100%" } : {}) }}
       onLoad={(event) => {
-        const realImage = image.onLoad(event);
+        const realImage = onLoad(event);
         onLoadResult?.(realImage);
       }}
-      alt="Owned image"
-      data-error={image.error}
+      alt="Owned preview"
+      data-error={error}
     />
   );
 }

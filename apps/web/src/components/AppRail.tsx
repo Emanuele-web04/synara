@@ -15,11 +15,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { TasksCoachmark } from "./OneTimeCoachmark";
 import type { RailItemId } from "~/appRail.logic";
 import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { createCentralIconComponent } from "~/lib/central-icons";
 import {
+  CanvasIcon,
   ClockIcon,
   CodeReviewIcon,
   FoldersIcon,
@@ -36,6 +36,7 @@ import {
   SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME,
 } from "~/sidebarRowStyles";
 import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
+import { MatesMarkIcon } from "./mates/MatesMarkIcon";
 import type { SidebarActionBadge } from "./Sidebar.logic";
 import { SidebarIconButton } from "./SidebarIconButton";
 import { useTranslation } from "~/i18n";
@@ -86,17 +87,20 @@ export function railProjectGlyphs(
 /** A rail item whose glyph has no solid twin: the same icon at rest and while active. */
 const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: glyph });
 
-/** Hugeicons rail items: the same stroke glyph at rest and active. */
-type HugeiconRailItemId =
+/** Rail items with one glyph at rest and active: Hugeicons strokes, and SynMate's mark. */
+type SingleGlyphRailItemId =
   | "home"
+  | "canvas"
   | "inbox"
   | "pullRequests"
   | "automations"
   | "tasks"
   | "spaces"
-  | "studio";
-const RAIL_HUGEICON_GLYPHS: Record<HugeiconRailItemId, AppRailGlyphs> = {
+  | "studio"
+  | "mates";
+const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   home: sameGlyphs(HomeIcon),
+  canvas: sameGlyphs(CanvasIcon),
   inbox: sameGlyphs(InboxIcon),
   pullRequests: sameGlyphs(CodeReviewIcon),
   automations: sameGlyphs(ClockIcon),
@@ -104,20 +108,22 @@ const RAIL_HUGEICON_GLYPHS: Record<HugeiconRailItemId, AppRailGlyphs> = {
   spaces: sameGlyphs(FoldersIcon),
   // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
   studio: sameGlyphs(HubIcon),
+  // SynMate: the main mascot's outline.
+  mates: sameGlyphs(MatesMarkIcon),
 };
 
 /** Central glyphs matching the Codex rail for the remaining fixed rail items. */
-const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, HugeiconRailItemId>, string> = {
+const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, SingleGlyphRailItemId>, string> = {
   kanban: "columns-3-wide",
   settings: "settings-gear-4",
 };
 
-function isHugeiconRailItem(id: RailItemId): id is HugeiconRailItemId {
-  return id in RAIL_HUGEICON_GLYPHS;
+function isSingleGlyphRailItem(id: RailItemId): id is SingleGlyphRailItemId {
+  return id in RAIL_SINGLE_GLYPHS;
 }
 
 export function railItemGlyphs(id: RailItemId): AppRailGlyphs {
-  if (isHugeiconRailItem(id)) return RAIL_HUGEICON_GLYPHS[id];
+  if (isSingleGlyphRailItem(id)) return RAIL_SINGLE_GLYPHS[id];
   return railCentralGlyphs(RAIL_ITEM_GLYPH_NAMES[id]);
 }
 
@@ -167,11 +173,13 @@ export const APP_RAIL_LABEL_KEYS = {
   home: "common:home",
   spaces: "common:spaces",
   inbox: "workspace:inbox",
+  canvas: "workspace:canvasTitle",
   kanban: "workspace:view_kanban",
   tasks: "chat:tasks",
   pullRequests: "workspace:codeReview",
   automations: "automation:detail_breadcrumb",
   studio: "common:hubs",
+  mates: "mates:railLabel",
   settings: "workspace:toast_settings",
   "editor:file": "workspace:toolCallDetails_filesSection",
   "editor:diff": "workspace:toolCallDetails_diffSection",
@@ -195,7 +203,7 @@ function AppRailButton({ item }: { item: AppRailItem }) {
       iconClassName={APP_RAIL_GLYPH_CLASS_NAME}
       label={label}
       size="lg"
-      tooltip={item.id === "tasks" ? undefined : label}
+      tooltip={label}
       tooltipSide="right"
       aria-current={item.active ? "page" : undefined}
       className={appRailButtonClassName(item.active)}
@@ -207,7 +215,7 @@ function AppRailButton({ item }: { item: AppRailItem }) {
   return (
     // The app tour finds rail destinations by their item id.
     <div className="relative shrink-0" data-app-tour={item.id}>
-      {item.id === "tasks" ? <TasksCoachmark tooltip={label}>{button}</TasksCoachmark> : button}
+      {button}
       {/* Same corner dot as the Activity bell's unread marker; the count is in the tooltip. */}
       {item.badge ? (
         <span

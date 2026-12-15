@@ -2,6 +2,7 @@ import {
   ApprovalRequestId,
   type OrchestrationPendingInteraction,
   type OrchestrationThreadActivity,
+  type ProviderApprovalDecision,
   type TurnId,
   type UserInputQuestion,
 } from "@synara/contracts";
@@ -251,6 +252,61 @@ function replayPendingInteractions<
   );
 }
 
+/** A pending approval from its `approval.requested` activity, or null for a request kind the
+ * client does not know. */
+export function parseApprovalRequest({
+  activity,
+  payload,
+  requestId,
+  lifecycleGeneration,
+}: {
+  activity: OrchestrationThreadActivity;
+  payload: Record<string, unknown> | null;
+  requestId: ApprovalRequestId;
+  lifecycleGeneration: string | undefined;
+}): PendingApproval | null {
+  const requestKind =
+    payload?.requestKind === "command" ||
+    payload?.requestKind === "file-read" ||
+    payload?.requestKind === "file-change" ||
+    payload?.requestKind === "permissions" ||
+    payload?.requestKind === "tool"
+      ? payload.requestKind
+      : approvalRequestKindFromRequestType(payload?.requestType);
+  if (!requestKind) {
+    return null;
+  }
+  const detail = typeof payload?.detail === "string" ? payload.detail : undefined;
+  const permissionProfile =
+    payload?.permissionProfile !== null &&
+    typeof payload?.permissionProfile === "object" &&
+    !Array.isArray(payload.permissionProfile)
+      ? (payload.permissionProfile as Record<string, unknown>)
+      : undefined;
+  const sessionApprovalAvailable =
+    typeof payload?.sessionApprovalAvailable === "boolean"
+      ? payload.sessionApprovalAvailable
+      : undefined;
+  const toolName = typeof payload?.toolName === "string" ? payload.toolName : undefined;
+  const toolParamsDisplay = parseToolParamsDisplay(payload?.toolParamsDisplay);
+  return {
+    requestId,
+    ...(lifecycleGeneration !== undefined ? { lifecycleGeneration } : {}),
+    requestKind,
+    createdAt: activity.createdAt,
+    ...(detail ? { detail } : {}),
+    ...(permissionProfile ? { permissionProfile } : {}),
+    ...(sessionApprovalAvailable !== undefined ? { sessionApprovalAvailable } : {}),
+    ...(payload?.approvalScope === "computer-task" || payload?.approvalScope === "device-task"
+      ? { approvalScope: payload.approvalScope as "computer-task" | "device-task" }
+      : payload?.approvalScope === "computer-foreground"
+        ? { approvalScope: "computer-foreground" as const }
+        : {}),
+    ...(toolName ? { toolName } : {}),
+    ...(toolParamsDisplay ? { toolParamsDisplay } : {}),
+  };
+}
+
 export function derivePendingApprovals(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
   settlements?: ReadonlyArray<OrchestrationPendingInteraction>,
@@ -263,48 +319,7 @@ export function derivePendingApprovals(
       interactionKind: "approval",
       requestedActivityKind: "approval.requested",
       resolvedActivityKind: "approval.resolved",
-      parseRequested: ({ activity, payload, requestId, lifecycleGeneration }) => {
-        const requestKind =
-          payload?.requestKind === "command" ||
-          payload?.requestKind === "file-read" ||
-          payload?.requestKind === "file-change" ||
-          payload?.requestKind === "permissions" ||
-          payload?.requestKind === "tool"
-            ? payload.requestKind
-            : approvalRequestKindFromRequestType(payload?.requestType);
-        if (!requestKind) {
-          return null;
-        }
-        const detail = typeof payload?.detail === "string" ? payload.detail : undefined;
-        const permissionProfile =
-          payload?.permissionProfile !== null &&
-          typeof payload?.permissionProfile === "object" &&
-          !Array.isArray(payload.permissionProfile)
-            ? (payload.permissionProfile as Record<string, unknown>)
-            : undefined;
-        const sessionApprovalAvailable =
-          typeof payload?.sessionApprovalAvailable === "boolean"
-            ? payload.sessionApprovalAvailable
-            : undefined;
-        const toolName = typeof payload?.toolName === "string" ? payload.toolName : undefined;
-        const toolParamsDisplay = parseToolParamsDisplay(payload?.toolParamsDisplay);
-        return {
-          requestId,
-          ...(lifecycleGeneration !== undefined ? { lifecycleGeneration } : {}),
-          requestKind,
-          createdAt: activity.createdAt,
-          ...(detail ? { detail } : {}),
-          ...(permissionProfile ? { permissionProfile } : {}),
-          ...(sessionApprovalAvailable !== undefined ? { sessionApprovalAvailable } : {}),
-          ...(payload?.approvalScope === "computer-task" || payload?.approvalScope === "device-task"
-            ? { approvalScope: payload.approvalScope as "computer-task" | "device-task" }
-            : payload?.approvalScope === "computer-foreground"
-              ? { approvalScope: "computer-foreground" as const }
-              : {}),
-          ...(toolName ? { toolName } : {}),
-          ...(toolParamsDisplay ? { toolParamsDisplay } : {}),
-        };
-      },
+      parseRequested: parseApprovalRequest,
     },
     options,
   );
@@ -329,6 +344,51 @@ export function derivePendingApprovals(
     );
     return responseAttemptKey === undefined ? approval : { ...approval, responseAttemptKey };
   });
+}
+
+export interface AnsweredApproval {
+  readonly approval: PendingApproval;
+  readonly decision: ProviderApprovalDecision;
+  /** When the answer was recorded. */
+  readonly answeredAt: string;
+}
+
+/**
+ * Every approval request that got an answer, oldest first: its request (as it was asked) and
+ * the decision it was resolved with. A request resolved without a recorded decision (it expired
+ * or its session ended) is left out, as is a resolution with no request before it.
+ */
+export function deriveAnsweredApprovals(
+  activities: ReadonlyArray<OrchestrationThreadActivity>,
+): AnsweredApproval[] {
+  const asked = new Map<string, PendingApproval>();
+  const answered: AnsweredApproval[] = [];
+  for (const activity of orderedActivities(activities)) {
+    if (activity.kind !== "approval.requested" && activity.kind !== "approval.resolved") continue;
+    const payload = activityPayload(activity);
+    if (typeof payload?.requestId !== "string") continue;
+    const requestId = ApprovalRequestId.makeUnsafe(payload.requestId);
+    const lifecycleGeneration = activityLifecycleGeneration(payload);
+    const key = pendingRequestInstanceKey(requestId, lifecycleGeneration);
+    if (activity.kind === "approval.requested") {
+      const approval = parseApprovalRequest({ activity, payload, requestId, lifecycleGeneration });
+      if (approval) asked.set(key, approval);
+      continue;
+    }
+    const approval = asked.get(key);
+    asked.delete(key);
+    const decision = payload.decision;
+    if (
+      approval &&
+      (decision === "accept" ||
+        decision === "acceptForSession" ||
+        decision === "decline" ||
+        decision === "cancel")
+    ) {
+      answered.push({ approval, decision, answeredAt: activity.createdAt });
+    }
+  }
+  return answered;
 }
 
 function parseToolParamsDisplay(

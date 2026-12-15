@@ -1,11 +1,12 @@
 // FILE: RunningChatsQuitDialog.tsx
-// Purpose: Confirms desktop quit, including when no chats are running.
+// Purpose: Confirms a desktop quit while chats are running, and lets the person
+//          stop being asked.
 // Layer: Root web overlay
 // Depends on: Base UI alert-dialog primitives, the ⌘P palette surface, the shared running spinner,
-// and the persisted "resume chats after quit" app setting.
+// and the persisted quit app settings.
 
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { useId } from "react";
+import { useId, useRef, type Ref } from "react";
 
 import { useAppSettings } from "~/appSettings";
 import { APP_DISPLAY_NAME } from "~/branding";
@@ -37,6 +38,8 @@ export interface RunningChatsQuitDialogProps {
   readonly chats: ReadonlyArray<RunningChatQuitSummary> | null;
   /** Quit was confirmed and is being finalized; the dialog stays visible but inert. */
   readonly quitting?: boolean;
+  readonly quietQuit: boolean;
+  readonly onQuietQuitChange: (checked: boolean) => void;
   readonly onStay: () => void;
   readonly onQuit: (decision: RunningChatsQuitDecision) => void;
 }
@@ -50,15 +53,20 @@ const BODY_CLASS =
   "relative rounded-t-[calc(var(--radius-2xl)-1px)] border-b border-[color:var(--color-border-light)] bg-[var(--color-background-surface-under)] px-4 pt-3 pb-3.5";
 const FOOTER_CLASS = "relative flex items-center gap-2 px-3 py-2";
 const KEY_HINT_CLASS = "text-ui-sm font-normal tabular-nums opacity-55";
+const CHECKBOX_CLASS =
+  "flex cursor-pointer select-none items-center gap-2 text-ui font-normal leading-[18px] text-muted-foreground";
 
 export function RunningChatsQuitDialog({
   chats,
   quitting = false,
+  quietQuit,
+  onQuietQuitChange,
   onStay,
   onQuit,
 }: RunningChatsQuitDialogProps) {
   const { t } = useTranslation();
   const copy = chats != null ? runningChatsQuitCopy(chats, APP_DISPLAY_NAME, t) : null;
+  const quitButtonRef = useRef<HTMLButtonElement>(null);
 
   return (
     <AlertDialog
@@ -71,6 +79,29 @@ export function RunningChatsQuitDialog({
         <AlertDialogBackdrop />
         <AlertDialogViewport>
           <AlertDialogPrimitive.Popup
+            initialFocus={quitButtonRef}
+            onKeyDown={(event) => {
+              if (
+                event.key !== "Enter" ||
+                event.defaultPrevented ||
+                event.repeat ||
+                event.nativeEvent.isComposing ||
+                quitting ||
+                !quitButtonRef.current
+              ) {
+                return;
+              }
+              // Chromium does not activate a button on Command-Return. Plain
+              // Return keeps the native behavior of an explicitly focused button,
+              // but a focused checkbox has no Return action of its own.
+              const onCheckbox =
+                event.target instanceof Element &&
+                event.target.closest('[role="checkbox"]') != null;
+              if (!event.metaKey && !onCheckbox) return;
+              event.preventDefault();
+              event.stopPropagation();
+              quitButtonRef.current.click();
+            }}
             className={cn(
               commandDialogPopupClassName,
               uiFont,
@@ -83,7 +114,10 @@ export function RunningChatsQuitDialog({
                 chats={chats}
                 copy={copy}
                 quitting={quitting}
+                quietQuit={quietQuit}
+                onQuietQuitChange={onQuietQuitChange}
                 onQuit={onQuit}
+                quitButtonRef={quitButtonRef}
               />
             ) : null}
           </AlertDialogPrimitive.Popup>
@@ -93,23 +127,51 @@ export function RunningChatsQuitDialog({
   );
 }
 
+function QuitCheckbox(props: {
+  readonly id: string;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly onCheckedChange: (checked: boolean) => void;
+  readonly className: string;
+  readonly label: string;
+}) {
+  return (
+    <label htmlFor={props.id} className={cn(uiFont, CHECKBOX_CLASS, props.className)}>
+      <Checkbox
+        id={props.id}
+        checked={props.checked}
+        disabled={props.disabled}
+        onCheckedChange={(checked) => props.onCheckedChange(checked === true)}
+      />
+      <span className="truncate">{props.label}</span>
+    </label>
+  );
+}
+
 // Mounted only while the dialog is open so the settings subscription costs nothing otherwise.
 function RunningChatsQuitDialogContent({
   chats,
   copy,
   quitting,
+  quietQuit,
+  onQuietQuitChange,
   onQuit,
+  quitButtonRef,
 }: {
   readonly chats: ReadonlyArray<RunningChatQuitSummary>;
   readonly copy: RunningChatsQuitCopy;
   readonly quitting: boolean;
+  readonly quietQuit: boolean;
+  readonly onQuietQuitChange: (checked: boolean) => void;
   readonly onQuit: (decision: RunningChatsQuitDecision) => void;
+  readonly quitButtonRef: Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
 
   const { settings, updateSettings } = useAppSettings();
   const resume = settings.resumeChatsAfterQuit;
   const resumeCheckboxId = useId();
+  const quietQuitCheckboxId = useId();
 
   return (
     <>
@@ -124,6 +186,7 @@ function RunningChatsQuitDialogContent({
           )}
         >
           {copy.description}
+          {copy.backgroundWarning ? ` ${copy.backgroundWarning}` : null}
         </AlertDialogPrimitive.Description>
         {chats.length > 0 ? (
           <ul className="m-0 mt-3 flex max-h-[40vh] list-none flex-col gap-2 overflow-y-auto p-0">
@@ -137,30 +200,30 @@ function RunningChatsQuitDialogContent({
             ))}
           </ul>
         ) : null}
+        <QuitCheckbox
+          id={quietQuitCheckboxId}
+          checked={quietQuit}
+          disabled={quitting}
+          onCheckedChange={onQuietQuitChange}
+          className="mt-3"
+          label={t("workspace:quit_quietLabel")}
+        />
       </div>
       <div className={FOOTER_CLASS}>
-        {chats.length > 0 ? (
-          <label
-            htmlFor={resumeCheckboxId}
-            className={cn(
-              uiFont,
-              "flex min-w-0 cursor-pointer select-none items-center gap-2 px-1 text-ui font-normal leading-[18px] text-muted-foreground",
-            )}
-          >
-            <Checkbox
-              id={resumeCheckboxId}
-              checked={resume}
-              disabled={quitting}
-              onCheckedChange={(checked) => {
-                updateSettings({ resumeChatsAfterQuit: checked === true });
-              }}
-            />
-            <span className="truncate">{copy.resumeLabel}</span>
-          </label>
+        {copy.resumeLabel !== null ? (
+          <QuitCheckbox
+            id={resumeCheckboxId}
+            checked={resume}
+            disabled={quitting}
+            onCheckedChange={(checked) => {
+              updateSettings({ resumeChatsAfterQuit: checked });
+            }}
+            className="min-w-0 px-1"
+            label={copy.resumeLabel}
+          />
         ) : null}
         <div className="ml-auto flex items-center gap-2">
           <AlertDialogClose
-            autoFocus={chats.length === 0}
             disabled={quitting}
             render={<Button variant="ghost" size="sm" className={cn(uiFont, "gap-1.5")} />}
           >
@@ -168,19 +231,17 @@ function RunningChatsQuitDialogContent({
             <span className={KEY_HINT_CLASS}>{t("common:esc")}</span>
           </AlertDialogClose>
           <Button
-            autoFocus={chats.length > 0}
+            ref={quitButtonRef}
             variant="default"
             size="sm"
             className={cn(uiFont, "gap-1.5")}
             disabled={quitting}
-            onClick={() => onQuit({ resume: chats.length > 0 && resume })}
+            onClick={() => onQuit({ resume })}
           >
             {copy.quitLabel}
-            {chats.length > 0 ? (
-              <span aria-hidden className={KEY_HINT_CLASS}>
-                ↵
-              </span>
-            ) : null}
+            <span aria-hidden className={KEY_HINT_CLASS}>
+              ↵
+            </span>
           </Button>
         </div>
       </div>

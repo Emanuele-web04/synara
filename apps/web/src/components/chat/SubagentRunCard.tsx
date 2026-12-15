@@ -2,8 +2,9 @@
 // Purpose: The transcript row a turn's subagents fold into, at the point the
 // parent launched them. It reads like a tool row: the subagents' avatars and
 // "Created 2 subagents · 1 running · 12s" (Stop all while live), with one
-// unboxed line per subagent underneath (avatar, name, role, model, live state
-// with the current command, or the past-tense outcome with a one-line result).
+// unboxed line per subagent underneath: avatar, name, state and duration, and
+// the provider glyph with the model and effort at the end. The current command
+// or one-line result stays in the row's tooltip; per-row Stop shows on hover.
 // Nested subagents sit collapsed under the row that launched them. The row
 // starts collapsed and expands on click.
 // Layer: Chat transcript UI
@@ -23,15 +24,18 @@ import type { WorkLogEntry } from "../../session-logic";
 import { Button } from "../ui/button";
 import { DisclosureChevron } from "../ui/DisclosureChevron";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
+import { ProviderIcon } from "../ProviderIcon";
 import type { ComposerSubagentStripItem } from "./ComposerSubagentStrip.logic";
 import {
   collectLiveSubagentRunItems,
   deriveSubagentRunCard,
   describeSubagentRunHeader,
   describeSubagentRunRow,
+  formatSubagentRunModelLabel,
   isLaunchTurnLive,
   type SubagentRunAction,
   type SubagentRunRow,
+  type SubagentRunRowDetail,
 } from "./SubagentRunCard.logic";
 import { SubagentAvatar, SubagentAvatarStack } from "./SubagentAvatar";
 import { useSubagentRunContext, type SubagentRunContextValue } from "./subagentRunContext";
@@ -43,21 +47,17 @@ const EMPTY_TASK_ENDS: SubagentRunContextValue["taskEndByToolUseId"] = new Map()
 // Avatars in the header before the rest collapse into "+N".
 const HEADER_AVATAR_LIMIT = 3;
 
-/** Name, role, and model of one subagent: the identity line every row shares. */
+/** Name of one subagent; its role rides in the tooltip with the full label. */
 export function SubagentIdentityLine({ item }: { item: ComposerSubagentStripItem }) {
   const { t } = useTranslation();
 
   return (
     <span className="flex min-w-0 items-baseline gap-1.5" title={item.fullLabel}>
-      <span className="min-w-0 truncate font-medium text-foreground/88">{item.primaryLabel}</span>
-      {item.role ? (
-        <span className="shrink-0 text-ui-sm text-muted-foreground/60">{item.role}</span>
-      ) : null}
-      {item.modelLabel ? (
-        <span className="shrink-0 text-ui-sm text-muted-foreground/48">{item.modelLabel}</span>
-      ) : null}
+      <span className="min-w-0 truncate font-medium text-foreground">{item.primaryLabel}</span>
       {item.isBackground ? (
-        <span className="shrink-0 text-ui-sm text-muted-foreground/48">{t("chat:background")}</span>
+        <span className="shrink-0 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+          {t("chat:background")}
+        </span>
       ) : null}
     </span>
   );
@@ -69,12 +69,51 @@ function plainPreview(text: string): string {
   return text.replaceAll("`", "");
 }
 
-function ActionText({ action }: { action: SubagentRunAction }) {
-  return <span className="min-w-0 truncate">{action.command ?? action.label}</span>;
+function actionText(action: SubagentRunAction): string {
+  return action.command ?? action.label ?? "";
+}
+
+// What the row used to spell out beside its state: the current command, the
+// one-line result, or the failure cause. It reads on hover, not in the row.
+function rowDetailTooltip(
+  detail: SubagentRunRowDetail | null,
+  wasRunning: string,
+): string | undefined {
+  switch (detail?.kind) {
+    case "action":
+      return actionText(detail.action);
+    case "outcome":
+      return plainPreview(detail.text);
+    case "was-running":
+      return `${wasRunning} ${actionText(detail.action)}`;
+    default:
+      return undefined;
+  }
+}
+
+/** The provider glyph, model, and effort at the end of a row. */
+function SubagentModelLabel({ row }: { row: SubagentRunRow }) {
+  const { t } = useTranslation();
+  const { model } = row;
+  const label = useMemo(
+    () => (model ? formatSubagentRunModelLabel(model, t) : undefined),
+    [model, t],
+  );
+  const modelLabel = label ?? row.item.modelLabel;
+  if (!modelLabel) return null;
+  return (
+    <span
+      className="flex max-w-[45%] shrink-0 items-center gap-1 px-1 text-ui-sm text-[var(--color-text-foreground-tertiary)]"
+      data-subagent-run-model="true"
+    >
+      <ProviderIcon provider={model?.selection.provider ?? null} className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">{modelLabel}</span>
+    </span>
+  );
 }
 
 function Separator() {
-  return <span className="shrink-0 text-muted-foreground/40">·</span>;
+  return <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">·</span>;
 }
 
 function SubagentRunRowView({
@@ -103,7 +142,7 @@ function SubagentRunRowView({
   const wordToneClassName =
     description.statusKind === "failed"
       ? subagentStatusTextToneClassName("failed")
-      : "text-muted-foreground/70";
+      : "text-[var(--color-text-foreground-tertiary)]";
 
   return (
     <div data-testid="subagent-run-row" data-phase={row.phase} data-depth={depth}>
@@ -116,6 +155,7 @@ function SubagentRunRowView({
           disabled={!openThread}
           onClick={openThread}
           aria-label={t("workspace:open", { value0: row.item.primaryLabel })}
+          title={rowDetailTooltip(description.detail, t("chat:wasRunning"))}
         >
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <SubagentAvatar
@@ -124,31 +164,16 @@ function SubagentRunRowView({
               className="size-3.5"
             />
             <SubagentIdentityLine item={row.item} />
-            <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted-foreground/70">
+            <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
               {/* The avatar leads the row; a live word shimmers like the header count. */}
               <span className={cn("shrink-0", wordToneClassName, live && "shimmer")}>
                 {description.word}
               </span>
-              {description.detail?.kind === "action" ? (
-                <ActionText action={description.detail.action} />
-              ) : null}
               {description.durationLabel ? (
                 <>
                   <Separator />
                   <span className="shrink-0 tabular-nums">{description.durationLabel}</span>
                 </>
-              ) : null}
-              {description.detail?.kind === "outcome" ? (
-                <span className="min-w-0 truncate">
-                  <span aria-hidden="true">→ </span>
-                  {plainPreview(description.detail.text)}
-                </span>
-              ) : null}
-              {description.detail?.kind === "was-running" ? (
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0">{t("chat:wasRunning")}</span>
-                  <ActionText action={description.detail.action} />
-                </span>
               ) : null}
             </span>
           </span>
@@ -158,7 +183,7 @@ function SubagentRunRowView({
             type="button"
             variant="ghost"
             size="xs"
-            className="shrink-0 text-muted-foreground/70"
+            className="shrink-0 text-[var(--color-text-foreground-tertiary)]"
             aria-expanded={nestedOpen}
             onClick={() => setNestedOpen((open) => !open)}
           >
@@ -196,22 +221,24 @@ function SubagentRunRowView({
           </Button>
         ) : null}
         {live && onStop ? (
+          // Stop is visible on touch and reveals on hover or keyboard focus.
           <Button
             type="button"
             variant="ghost"
-            size="xs"
-            className="shrink-0"
+            size="icon-xs"
+            className="shrink-0 opacity-0 transition-opacity group-hover/subagent-row:opacity-100 group-focus-within/subagent-row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
             onClick={() => void onStop(row.item)}
             aria-label={t("chat:stop2", { value0: row.item.primaryLabel })}
+            title={t("chat:stop")}
           >
             <StopIcon className="size-2.5" />
-            {t("chat:stop")}
           </Button>
         ) : null}
+        <SubagentModelLabel row={row} />
         <ChevronRightIcon
           aria-hidden="true"
           className={cn(
-            "size-3.5 shrink-0 text-muted-foreground/45 opacity-0 transition-opacity group-hover/subagent-row:opacity-100 group-focus-within/subagent-row:opacity-100",
+            "size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)] opacity-0 transition-opacity group-hover/subagent-row:opacity-100 group-focus-within/subagent-row:opacity-100",
             !openThread && "invisible",
           )}
         />
@@ -371,7 +398,9 @@ export function SubagentRunCard({
           </span>
           <span className="min-w-0 truncate">
             <span>{header.title}</span>
-            {header.subject ? <span className="text-foreground/80"> {header.subject}</span> : null}
+            {header.subject ? (
+              <span className="text-muted-foreground"> {header.subject}</span>
+            ) : null}
             {header.nestedLabel ? <span> ({header.nestedLabel})</span> : null}
             {header.segments.map((segment) => (
               <Fragment key={segment.text}>
@@ -394,14 +423,17 @@ export function SubagentRunCard({
               </span>
             ) : null}
           </span>
-          <DisclosureChevron open={expanded} className="text-muted-foreground/70" />
+          <DisclosureChevron
+            open={expanded}
+            className="text-[var(--color-text-foreground-tertiary)]"
+          />
         </button>
         {card.isLive && liveItems.length > 0 && onStop ? (
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            className="shrink-0 text-foreground/80"
+            className="shrink-0 text-muted-foreground"
             onClick={() => void Promise.all(liveItems.map((item) => onStop(item)))}
           >
             <StopIcon className="size-2.5" />

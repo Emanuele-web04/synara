@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 
 import type {
   OrchestrationEvent,
+  OrchestrationThread,
   ProviderKind,
   ProviderRuntimeEvent,
   ProviderSession,
@@ -16,12 +17,15 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  RuntimeItemId,
   ThreadId,
   TurnId,
 } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  Clock,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -360,19 +364,7 @@ function createRetainingPiProviderServiceLayer(options?: {
 
 async function waitForThread(
   engine: OrchestrationEngineShape,
-  predicate: (thread: {
-    id: string;
-    latestTurn: { turnId: string } | null;
-    checkpoints: ReadonlyArray<{
-      turnId: string;
-      checkpointTurnCount: number;
-      checkpointRef: string;
-      status: "ready" | "missing" | "error";
-      assistantMessageId?: MessageId | null;
-      files?: ReadonlyArray<{ path: string }>;
-    }>;
-    activities: ReadonlyArray<{ kind: string; payload?: unknown }>;
-  }) => boolean,
+  predicate: (thread: OrchestrationThread) => boolean,
   timeoutOrThread: number | ThreadId = 30_000,
   timeoutIfThread = 30_000,
 ) {
@@ -380,19 +372,7 @@ async function waitForThread(
   const threadId =
     typeof timeoutOrThread === "number" ? ThreadId.makeUnsafe("thread-1") : timeoutOrThread;
   const deadline = Date.now() + timeoutMs;
-  const poll = async (): Promise<{
-    id: string;
-    latestTurn: { turnId: string } | null;
-    checkpoints: ReadonlyArray<{
-      turnId: string;
-      checkpointTurnCount: number;
-      checkpointRef: string;
-      status: "ready" | "missing" | "error";
-      assistantMessageId?: MessageId | null;
-      files?: ReadonlyArray<{ path: string }>;
-    }>;
-    activities: ReadonlyArray<{ kind: string; payload?: unknown }>;
-  }> => {
+  while (true) {
     const readModel = await Effect.runPromise(engine.getReadModel());
     const thread = readModel.threads.find((entry) => entry.id === threadId);
     if (thread && predicate(thread)) {
@@ -402,9 +382,7 @@ async function waitForThread(
       throw new Error("Timed out waiting for thread state.");
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
-    return poll();
-  };
-  return poll();
+  }
 }
 
 async function waitForEvent(
@@ -413,7 +391,7 @@ async function waitForEvent(
   timeoutMs = 30_000,
 ) {
   const deadline = Date.now() + timeoutMs;
-  const poll = async () => {
+  while (true) {
     const events = await Effect.runPromise(
       Stream.runCollect(engine.readEvents(0)).pipe(Effect.map((chunk) => Array.from(chunk))),
     );
@@ -424,9 +402,7 @@ async function waitForEvent(
       throw new Error("Timed out waiting for orchestration event.");
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
-    return poll();
-  };
-  return poll();
+  }
 }
 
 function runGit(cwd: string, args: ReadonlyArray<string>) {
@@ -494,32 +470,12 @@ function gitShowFileAtRef(cwd: string, ref: string, filePath: string): string {
 
 async function waitForGitRefExists(cwd: string, ref: string, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
-  const poll = async (): Promise<void> => {
-    if (gitRefExists(cwd, ref)) {
-      return;
-    }
+  while (!gitRefExists(cwd, ref)) {
     if (Date.now() >= deadline) {
       throw new Error(`Timed out waiting for git ref '${ref}'.`);
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
-    return poll();
-  };
-  return poll();
-}
-
-async function waitForGitRefMissing(cwd: string, ref: string, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  const poll = async (): Promise<void> => {
-    if (!gitRefExists(cwd, ref)) {
-      return;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for git ref '${ref}' to be deleted.`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    return poll();
-  };
-  return poll();
+  }
 }
 
 describe("CheckpointReactor", () => {
@@ -540,6 +496,7 @@ describe("CheckpointReactor", () => {
   const tempDirs: string[] = [];
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     if (scope) {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
@@ -573,6 +530,7 @@ describe("CheckpointReactor", () => {
     readonly startReactor?: boolean;
     readonly simulateProviderBaseline?: boolean;
     readonly liveTurnDiffThrottleWindowMs?: number;
+    readonly checkpointClock?: Clock.Clock;
     readonly hubWakes?: string[];
     readonly hubMonitorLive?: boolean;
     readonly hubRuntimeIngestion?: boolean;
@@ -638,12 +596,19 @@ describe("CheckpointReactor", () => {
         : undefined,
     );
 
-    const checkpointLayer = makeCheckpointReactorLive(
+    const defaultCheckpointLayer = makeCheckpointReactorLive(
       options?.liveTurnDiffThrottleWindowMs === undefined
         ? undefined
         : { liveTurnDiffThrottleWindowMs: options.liveTurnDiffThrottleWindowMs },
     );
+    const checkpointLayer =
+      options?.checkpointClock === undefined
+        ? defaultCheckpointLayer
+        : defaultCheckpointLayer.pipe(
+            Layer.provide(Layer.succeed(Clock.Clock, options.checkpointClock)),
+          );
     const hubAutomation = {
+      list: () => Effect.succeed({ definitions: [], runs: [] }),
       runNow: (input: { automationId: string }) =>
         Effect.sync(() => {
           options?.hubWakes?.push(input.automationId);
@@ -2396,9 +2361,11 @@ describe("CheckpointReactor", () => {
         createdAt: now,
       }),
     );
-    const sessions = harness.provider.service.listSessions;
-    vi.spyOn(harness.provider.service, "listSessions").mockImplementation(() =>
-      sessions().pipe(
+    // Capture the listing before replacing an existing spy: wrapping that spy
+    // would make a second peer call the new implementation recursively.
+    const sessions = harness.provider.service.listSessions();
+    vi.spyOn(harness.provider.service, "listSessions").mockReturnValue(
+      sessions.pipe(
         Effect.map((entries) => [
           ...entries,
           {
@@ -2425,6 +2392,198 @@ describe("CheckpointReactor", () => {
     createdAt: new Date().toISOString(),
     payload: { state: "completed" },
   });
+
+  it.each([
+    ["completed", false, null, "completed", "thread.turn-diff-completed"],
+    ["cancelled", false, null, "interrupted", "worker.interrupted"],
+    ["failed", true, null, "failed", "worker.error"],
+    ["failed", false, null, "failed", "worker.error"],
+    ["failed", true, "stopped", "failed", "worker.error"],
+    ["failed", true, "error", "failed", "worker.error"],
+  ] as const)(
+    "settles provider %s with Git baseline=%s and health polling before capture=%s",
+    async (state, baseline, earlyStatus, outcome, wakeEvent) => {
+      const workspace = createGitRepository();
+      tempDirs.push(workspace);
+      const wakes: string[] = [];
+      const h = await createHarness({
+        projectWorkspaceRoot: workspace,
+        threadWorktreePath: workspace,
+        providerSessionCwd: workspace,
+        seedFilesystemCheckpoints: false,
+        simulateProviderBaseline: false,
+        hubWakes: wakes,
+      });
+      const service = await runtime!.runPromise(
+        Effect.serviceOption(ProjectAgentService).pipe(Effect.map(Option.getOrThrow)),
+      );
+      const repository = await runtime!.runPromise(
+        Effect.serviceOption(ProjectAgentRepository).pipe(Effect.map(Option.getOrThrow)),
+      );
+      const projectId = asProjectId("project-1");
+      const threadId = ThreadId.makeUnsafe("thread-1");
+      const coordinatorThreadId = ThreadId.makeUnsafe("baseline-hub-coordinator");
+      const createdAt = new Date().toISOString();
+      const modelSelection = { provider: "codex" as const, model: "fixture" };
+      await Effect.runPromise(
+        h.engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe("baseline-hub-create"),
+          threadId: coordinatorThreadId,
+          projectId,
+          title: "Coordinator",
+          modelSelection,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          branch: null,
+          worktreePath: null,
+          createdAt,
+        }),
+      );
+      await runtime!.runPromise(
+        repository.saveConfig(
+          {
+            projectId,
+            coordinatorThreadId,
+            coordinatorName: "Coordinator",
+            coordinatorModelSelection: modelSelection,
+            limits: {
+              maxConcurrentWorkers: 1,
+              maxNewWorkersPerTurn: 2,
+              maxWorkerCreationsPerGoal: 10,
+              maxAutomaticContinuationsPerGoal: 4,
+              maxRepairRoundsPerTask: 1,
+            },
+            captureEnabled: true,
+            enabled: true,
+            automationId: AutomationId.makeUnsafe("baseline-hub-wake"),
+            revision: 1,
+            createdAt,
+            updatedAt: createdAt,
+            disabledAt: null,
+            pausedAt: null,
+            archivedAt: null,
+          },
+          null,
+        ),
+      );
+      await runtime!.runPromise(
+        service.recordManagedWorkerThreads({
+          requestId: "baseline-worker",
+          callerThreadId: coordinatorThreadId,
+          threadIds: [threadId],
+          titles: ["Git worker"],
+        }),
+      );
+      const getWorker = async () =>
+        Option.getOrThrow(
+          await runtime!.runPromise(repository.findManagedWorkerByThread(threadId)),
+        );
+      await runtime!.runPromise(
+        repository.upsertManagedWorker({ ...(await getWorker()), recoveriesUsed: 2 }),
+      );
+      const turnId = asTurnId("missing-git-baseline");
+      if (baseline) {
+        await runtime!.runPromise(
+          h.checkpointStore.captureCheckpoint({
+            cwd: workspace,
+            checkpointRef: checkpointRefForThreadTurnStart(threadId, turnId),
+          }),
+        );
+      }
+      const setSession = (status: "running" | "interrupted" | "error" | "stopped") =>
+        Effect.runPromise(
+          h.engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.makeUnsafe(`baseline-session-${status}`),
+            threadId,
+            session: {
+              threadId,
+              status,
+              providerName: "codex",
+              runtimeMode: "approval-required",
+              activeTurnId: status === "running" ? turnId : null,
+              lastError:
+                status === "error" || status === "stopped" ? "Prompt transport failed" : null,
+              updatedAt: createdAt,
+            },
+            createdAt,
+          }),
+        );
+      await setSession("running");
+      const allowCapture = await Effect.runPromise(Deferred.make<void>());
+      const captureCheckpoint = h.checkpointStore.captureCheckpoint;
+      const capture =
+        earlyStatus !== null
+          ? vi
+              .spyOn(h.checkpointStore, "captureCheckpoint")
+              .mockImplementation((input) =>
+                Deferred.await(allowCapture).pipe(Effect.andThen(captureCheckpoint(input))),
+              )
+          : undefined;
+      try {
+        await runtime!.runPromise(
+          h.runtimeEvents.append({
+            type: "turn.completed",
+            eventId: EventId.makeUnsafe("terminal-provider-event"),
+            provider: "codex",
+            threadId,
+            turnId,
+            createdAt,
+            payload: { state },
+          }),
+        );
+        if (earlyStatus !== null) {
+          await setSession("error");
+          if (earlyStatus === "stopped") {
+            await setSession("stopped");
+            await runtime!.runPromise(service.inspectWorkerHealth());
+            expect((await getWorker()).settleOutcome).toBe("failed");
+          } else {
+            const saveMonitor = vi
+              .spyOn(repository, "saveManagedWorkerMonitor")
+              .mockReturnValueOnce(
+                Effect.fail(new PersistenceSqlError({ operation: "test", detail: "monitor I/O" })),
+              );
+            try {
+              await runtime!.runPromise(service.inspectWorkerHealth());
+            } finally {
+              saveMonitor.mockRestore();
+            }
+            expect((await getWorker()).settleOutcome).toBeNull();
+            const earlyInbox = await runtime!.runPromise(
+              repository.listInboxAfter({ projectId, limit: 20 }),
+            );
+            expect(earlyInbox.filter((event) => event.eligibleWake)).toEqual([]);
+          }
+          await Effect.runPromise(Deferred.succeed(allowCapture, undefined));
+        }
+        await h.drain();
+        const thread = await waitForThread(h.engine, (entry) => entry.checkpoints.length === 1);
+        expect(thread.checkpoints[0]?.status).toBe(baseline ? "error" : "missing");
+        if (state === "cancelled") await setSession("interrupted");
+        if (state === "failed" && earlyStatus === null) {
+          // Failed prompt and immediate provider close reach the projection in
+          // the same window, before the health poller comes back around.
+          await setSession("error");
+          await setSession("stopped");
+        }
+        await expect.poll(async () => (await getWorker()).settleOutcome).toBe(outcome);
+        if (state === "failed") await runtime!.runPromise(service.inspectWorkerHealth());
+        expect((await getWorker()).recoveriesUsed).toBe(state === "completed" ? 0 : 2);
+        await expect.poll(() => wakes.length).toBe(1);
+        const inbox = await runtime!.runPromise(
+          repository.listInboxAfter({ projectId, limit: 20 }),
+        );
+        expect(inbox.filter((event) => event.eligibleWake).map((event) => event.eventType)).toEqual(
+          [wakeEvent],
+        );
+      } finally {
+        await Effect.runPromise(Deferred.succeed(allowCapture, undefined));
+        capture?.mockRestore();
+      }
+    },
+  );
 
   it.each([
     "live",
@@ -5698,9 +5857,7 @@ describe("CheckpointReactor", () => {
         (checkpoint) => checkpoint.status === "missing",
       );
       expect(livePlaceholder?.checkpointTurnCount).toBe(1);
-      const liveFile = livePlaceholder?.files?.find((file) => file.path === "live.txt") as
-        | { readonly path: string; readonly additions?: number; readonly deletions?: number }
-        | undefined;
+      const liveFile = livePlaceholder?.files.find((file) => file.path === "live.txt");
       expect(liveFile?.additions).toBe(1);
       const diffQuery = await Effect.runPromise(
         Effect.service(CheckpointDiffQuery).pipe(
@@ -5812,6 +5969,8 @@ describe("CheckpointReactor", () => {
       );
       expect(nextDiff.diff).toContain("+next");
       expect(nextDiff.diff).not.toContain("+live");
+      // The new snapshot is published before the old Git ref is removed.
+      await harness.drain();
       expect(
         gitRefExists(
           harness.cwd,
@@ -5979,6 +6138,7 @@ describe("CheckpointReactor", () => {
           Effect.runPromise(diffQuery.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 1 })),
         ).rejects.toThrow("Checkpoint diff is not available yet");
       }
+      await harness.drain();
       expect(
         gitRefExists(
           harness.cwd,
@@ -6142,16 +6302,42 @@ describe("CheckpointReactor", () => {
   );
 
   it("throttles live turn-diff captures per thread and ends a burst with its last edit", async () => {
-    // About twice the ~0.25 s the five drained edits below take locally.
     const throttleWindowMs = 500;
+    const liveClock = Clock.Clock.defaultValue();
+    const pendingCaptures: Array<{
+      readonly deadline: Deferred.Deferred<void>;
+      readonly fiber: Fiber.Fiber<unknown, unknown>;
+    }> = [];
+    const checkpointClock: Clock.Clock = {
+      currentTimeMillisUnsafe: () => liveClock.currentTimeMillisUnsafe(),
+      currentTimeMillis: liveClock.currentTimeMillis,
+      currentTimeNanosUnsafe: () => liveClock.currentTimeNanosUnsafe(),
+      currentTimeNanos: liveClock.currentTimeNanos,
+      // Pause only the capture deadline. Journal and Git work still use live time.
+      sleep: (duration) =>
+        Duration.toMillis(duration) === throttleWindowMs
+          ? Effect.withFiber((fiber) =>
+              Effect.suspend(() => {
+                const deadline = Deferred.makeUnsafe<void>();
+                pendingCaptures.push({ deadline, fiber });
+                return Deferred.await(deadline);
+              }),
+            )
+          : liveClock.sleep(duration),
+    };
     const harness = await createHarness({
       seedFilesystemCheckpoints: false,
       providerName: "claudeAgent",
       liveTurnDiffThrottleWindowMs: throttleWindowMs,
+      checkpointClock,
     });
     const threadId = ThreadId.makeUnsafe("thread-1");
     const turnId = asTurnId("turn-claude-burst");
     const createdAt = new Date().toISOString();
+    const appendAndDrain = async (event: ProviderRuntimeEvent) => {
+      await Effect.runPromise(harness.runtimeEvents.append(event));
+      await harness.drain();
+    };
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.set",
@@ -6170,30 +6356,45 @@ describe("CheckpointReactor", () => {
       }),
     );
     await harness.prepareBaseline(turnId);
-    harness.provider.emit({
+    await appendAndDrain({
       type: "turn.started",
       eventId: EventId.makeUnsafe("evt-turn-started-claude-burst"),
       provider: "claudeAgent",
       createdAt: new Date().toISOString(),
       threadId,
       turnId,
+      payload: {},
     });
-    await waitForGitRefExists(harness.cwd, checkpointRefForThreadTurnStart(threadId, turnId));
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const finishThrottleWindow = async () => {
+      const capture = await vi.waitFor(() => {
+        expect(pendingCaptures).toHaveLength(1);
+        return pendingCaptures[0]!;
+      });
+      pendingCaptures.shift();
+      now += throttleWindowMs;
+      await Effect.runPromise(
+        Deferred.succeed(capture.deadline, undefined).pipe(
+          Effect.andThen(Fiber.await(capture.fiber)),
+        ),
+      );
+    };
 
     const liveRef = checkpointRefForThreadTurnLive(threadId, turnId);
     const captures = vi.spyOn(harness.checkpointStore, "captureCheckpoint");
     const liveCaptures = () =>
       captures.mock.calls.filter(([input]) => input.checkpointRef.startsWith(`${liveRef}_`)).length;
-    const emitFileChange = (index: number) => {
+    const emitFileChange = async (index: number) => {
       fs.writeFileSync(path.join(harness.cwd, `burst-${index}.txt`), `edit ${index}\n`, "utf8");
-      harness.provider.emit({
+      await appendAndDrain({
         type: "item.completed",
         eventId: EventId.makeUnsafe(`evt-item-file-change-burst-${index}`),
         provider: "claudeAgent",
         createdAt: new Date().toISOString(),
         threadId,
         turnId,
-        itemId: `item-file-change-burst-${index}`,
+        itemId: RuntimeItemId.makeUnsafe(`item-file-change-burst-${index}`),
         payload: { itemType: "file_change", status: "completed" },
       });
     };
@@ -6201,33 +6402,35 @@ describe("CheckpointReactor", () => {
     // Each edit is processed on its own (no newer journaled edit supersedes it),
     // so only the throttle keeps this burst from capturing once per edit.
     for (let index = 1; index <= 5; index++) {
-      emitFileChange(index);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      await harness.drain();
+      await emitFileChange(index);
     }
     expect(liveCaptures()).toBe(1);
 
     const burstFiles = [1, 2, 3, 4, 5].map((index) => `burst-${index}.txt`);
-    await waitForThread(harness.engine, (entry) =>
-      entry.checkpoints.some(
-        (checkpoint) =>
-          checkpoint.status === "missing" &&
-          burstFiles.every((file) => checkpoint.files?.some((entry) => entry.path === file)),
-      ),
-    );
+    const readThread = async () =>
+      (await Effect.runPromise(harness.engine.getReadModel())).threads.find(
+        (entry) => entry.id === threadId,
+      );
+    await finishThrottleWindow();
+    expect((await readThread())?.checkpoints).toEqual([
+      expect.objectContaining({
+        status: "missing",
+        files: expect.arrayContaining(
+          burstFiles.map((file) => expect.objectContaining({ path: file })),
+        ),
+      }),
+    ]);
     expect(liveCaptures()).toBe(2);
     const retainedLiveRefs = () =>
       captures.mock.calls
         .map(([input]) => input.checkpointRef)
         .filter((ref) => ref.startsWith(`${liveRef}_`) && gitRefExists(harness.cwd, ref));
-    await vi.waitFor(() => expect(retainedLiveRefs()).toHaveLength(1));
+    expect(retainedLiveRefs()).toHaveLength(1);
 
     // A stale completion for another turn must not cancel this turn's pending
     // capture or replace its journal watermark with a terminal fence.
-    emitFileChange(6);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    await harness.drain();
-    harness.provider.emit({
+    await emitFileChange(6);
+    await appendAndDrain({
       type: "turn.completed",
       eventId: EventId.makeUnsafe("evt-old-turn-completed-claude-burst"),
       provider: "claudeAgent",
@@ -6236,21 +6439,16 @@ describe("CheckpointReactor", () => {
       turnId: asTurnId("old-burst-turn"),
       payload: { state: "completed" },
     });
-    await waitForThread(
-      harness.engine,
-      (entry) =>
-        entry.checkpoints.some((checkpoint) =>
-          checkpoint.files?.some((file) => file.path === "burst-6.txt"),
-        ),
-      2000,
+    expect(liveCaptures()).toBe(2);
+    await finishThrottleWindow();
+    expect((await readThread())?.checkpoints[0]?.files).toContainEqual(
+      expect.objectContaining({ path: "burst-6.txt" }),
     );
     expect(liveCaptures()).toBe(3);
 
     // An edit inside the next window stays pending; its own completion drops it.
-    emitFileChange(7);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    await harness.drain();
-    harness.provider.emit({
+    await emitFileChange(7);
+    await appendAndDrain({
       type: "turn.completed",
       eventId: EventId.makeUnsafe("evt-turn-completed-claude-burst"),
       provider: "claudeAgent",
@@ -6259,20 +6457,12 @@ describe("CheckpointReactor", () => {
       turnId,
       payload: { state: "completed" },
     });
-    await waitForThread(harness.engine, (entry) =>
-      entry.checkpoints.some(
-        (checkpoint) => checkpoint.checkpointTurnCount === 1 && checkpoint.status === "ready",
-      ),
-    );
-    await new Promise((resolve) => setTimeout(resolve, throttleWindowMs + 200));
-    await harness.drain();
+    await finishThrottleWindow();
     expect(liveCaptures()).toBe(3);
     expect(retainedLiveRefs()).toHaveLength(0);
-    const thread = (await Effect.runPromise(harness.engine.getReadModel())).threads.find(
-      (entry) => entry.id === threadId,
-    );
+    const thread = await readThread();
     expect(thread?.checkpoints).toHaveLength(1);
-    expect(thread?.checkpoints[0]?.status).toBe("ready");
+    expect(thread?.checkpoints[0]).toMatchObject({ checkpointTurnCount: 1, status: "ready" });
     expect(thread?.checkpoints[0]?.files?.map((file) => file.path).toSorted()).toEqual([
       ...burstFiles,
       "burst-6.txt",
@@ -7486,14 +7676,10 @@ describe("CheckpointReactor", () => {
     expect(fs.readFileSync(path.join(harness.cwd, "README.md"), "utf8")).toBe("v2\n");
     // Stale refs are dropped only after the completion commits, so `thread.reverted`
     // does not imply the cleanup already ran.
-    await waitForGitRefMissing(
-      harness.cwd,
-      checkpointRefForThreadTurn(ThreadId.makeUnsafe("thread-1"), 2),
-    );
+    await harness.drain();
     expect(
       gitRefExists(harness.cwd, checkpointRefForThreadTurn(ThreadId.makeUnsafe("thread-1"), 2)),
     ).toBe(false);
-    await harness.drain();
     // The rescue snapshot is throwaway: a successful revert must not leave one
     // behind, since nothing else ever sweeps them.
     expect(listRevertRescueRefs(harness.cwd)).toEqual([]);

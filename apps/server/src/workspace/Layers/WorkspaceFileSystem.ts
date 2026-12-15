@@ -15,6 +15,7 @@ import {
   WorkspaceFileDeletedError,
   WorkspaceFileSystem,
   WorkspaceFileSystemError,
+  WorkspacePathIsDirectoryError,
   type WorkspaceFileSystemShape,
 } from "../Services/WorkspaceFileSystem";
 import { WorkspaceEntries } from "../Services/WorkspaceEntries";
@@ -404,6 +405,12 @@ export const makeWorkspaceFileSystem = Effect.gen(function* () {
           const handle = await NodeFs.open(realPath, READ_FILE_FLAGS);
           try {
             const fileInfo = await handle.stat();
+            if (fileInfo.isDirectory()) {
+              throw new WorkspacePathIsDirectoryError({
+                cwd: input.cwd,
+                relativePath: input.relativePath,
+              });
+            }
             if (!fileInfo.isFile()) {
               throw new Error("Path is not a file.");
             }
@@ -419,13 +426,20 @@ export const makeWorkspaceFileSystem = Effect.gen(function* () {
           }
         },
         catch: (cause) =>
-          new WorkspaceFileSystemError({
-            cwd: input.cwd,
-            relativePath: input.relativePath,
-            operation: "workspaceFileSystem.readFile",
-            detail: cause instanceof Error ? cause.message : String(cause),
-            cause,
-          }),
+          cause instanceof WorkspacePathIsDirectoryError
+            ? cause
+            : (cause as NodeJS.ErrnoException | null)?.code === "EISDIR"
+              ? new WorkspacePathIsDirectoryError({
+                  cwd: input.cwd,
+                  relativePath: input.relativePath,
+                })
+              : new WorkspaceFileSystemError({
+                  cwd: input.cwd,
+                  relativePath: input.relativePath,
+                  operation: "workspaceFileSystem.readFile",
+                  detail: cause instanceof Error ? cause.message : String(cause),
+                  cause,
+                }),
       });
 
       if (isBinaryLike(bytes)) {

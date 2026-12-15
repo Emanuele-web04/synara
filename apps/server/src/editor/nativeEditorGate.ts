@@ -1,6 +1,6 @@
 // FILE: nativeEditorGate.ts
 // Purpose: Apply the shared native-editor availability policy to server RPCs.
-//          Stable and Beta both expose the language service and debugger.
+//          Every build exposes the language service and debugger.
 // Layer: Server runtime gate
 // Exports: NATIVE_EDITOR_UNAVAILABLE_CODE, nativeEditorUnavailableError, requireNativeEditor
 

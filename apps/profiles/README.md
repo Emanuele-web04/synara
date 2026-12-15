@@ -7,9 +7,9 @@ separate database or authentication system.
 
 ## Application activation
 
-The account profile flow is available in Stable and Beta. Stable and Remote
-enable it for signed-in accounts by default; `SYNARA_ACCOUNT_PROFILE_SYNC=0`
-disables it. Beta/development and generic servers retain the explicit
+The account profile flow is available in Stable and Remote, which enable it for
+signed-in accounts by default; `SYNARA_ACCOUNT_PROFILE_SYNC=0` disables it.
+Development and generic servers retain the explicit
 `SYNARA_ACCOUNT_PROFILE_SYNC=1` opt-in. When disabled, the local profile remains
 available and account profile RPCs and usage reporting stay disabled. Signed-in
 Settings and the sidebar still display the same account identity; editing is

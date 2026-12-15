@@ -1,6 +1,6 @@
 // FILE: src/App.tsx
 // Purpose: Auth gate, hash router, underline nav, filter row, and the shared
-// page shell for the beta diagnostics dashboard.
+// page shell for the desktop diagnostics dashboard.
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -146,6 +146,7 @@ export function App() {
         )}
         {route.view === "issue" && (
           <IssueDetail
+            key={route.key}
             issueKey={route.key}
             filters={filters}
             onFilterChange={setFilters}
@@ -164,8 +165,8 @@ export function App() {
       </main>
 
       <footer className="footer label-13">
-        Product events cover installations that enabled sharing and expire after 30 days. Beta
-        diagnostics follow their existing policy.
+        Product events cover installations that enabled sharing and expire after 30 days. Remote
+        diagnostics and retained Synara Beta history follow their existing policy.
       </footer>
     </div>
   );

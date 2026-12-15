@@ -8,6 +8,8 @@ import {
   type SpaceJumpKeybindingCommand,
   THREAD_JUMP_KEYBINDING_COMMANDS,
   type ThreadJumpKeybindingCommand,
+  THREAD_TAB_JUMP_KEYBINDING_COMMANDS,
+  type ThreadTabJumpKeybindingCommand,
 } from "@synara/contracts";
 import { isKeyboardShortcutsHelpChord } from "@synara/shared/browserShortcuts";
 import { isUnassignedKeybindingShortcut } from "@synara/shared/keybindingRules";
@@ -106,6 +108,11 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
   {
     command: "sidechat.toggle",
     shortcut: commandShortcut("s", { altKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
+    command: "rightDock.terminal",
+    shortcut: commandShortcut("j", { altKey: true }),
     whenAst: whenModChordAllowed,
   },
   {
@@ -361,10 +368,26 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
     shortcut: commandShortcut("2", { ctrlKey: true, modKey: false }),
     whenAst: whenIdentifier("terminalWorkspaceOpen"),
   },
+  // Mirrors the server defaults: Mod+S toggles the sidebar, except inside the code
+  // editor (where it saves) and inside a terminal on Windows/Linux (Ctrl+S is shell
+  // input; macOS keeps the chord since Cmd never reaches the PTY).
+  {
+    command: "sidebar.toggle",
+    shortcut: commandShortcut("b"),
+    whenAst: whenNotTerminalFocus,
+  },
+  {
+    command: "sidebar.toggle",
+    shortcut: commandShortcut("s"),
+    whenAst: whenAnd(
+      whenNot(whenIdentifier("editorFocus")),
+      whenOr(whenNotTerminalFocus, whenIdentifier("isMac")),
+    ),
+  },
   {
     command: "editor.file.save",
     shortcut: commandShortcut("s"),
-    whenAst: whenNotTerminalFocus,
+    whenAst: whenIdentifier("editorFocus"),
   },
   // In-app code editor; mirrors the server defaults. F-keys take no `mod`, so they are
   // the same chord on every platform. Go to symbol, Go to line and Show problems ship
@@ -478,6 +501,31 @@ export function suspendShortcutDispatch(): () => void {
 /** True while a shortcut recorder holds the keyboard. */
 export function isShortcutDispatchSuspended(): boolean {
   return dispatchSuspensions > 0;
+}
+
+/** Decides whether a surface owns one key press (its target, its chord). */
+export type ShortcutClaim = (event: KeyboardEvent) => boolean;
+const shortcutClaims = new Set<ShortcutClaim>();
+
+/**
+ * Lets a focused surface keep the chords it handles itself from the app's shortcuts, which
+ * listen on the window and see every key first. While the claim says yes for a press, no
+ * binding or fixed shortcut resolves for it, so the press reaches the surface (the canvas
+ * editor's ⌘B bolds text instead of toggling the sidebar). Returns the release.
+ */
+export function claimShortcuts(claim: ShortcutClaim): () => void {
+  shortcutClaims.add(claim);
+  return () => {
+    shortcutClaims.delete(claim);
+  };
+}
+
+/** True when a surface claimed this key press (see {@link claimShortcuts}). */
+export function isShortcutClaimed(event: ShortcutEventLike): boolean {
+  if (shortcutClaims.size === 0 || typeof KeyboardEvent === "undefined") return false;
+  if (!(event instanceof KeyboardEvent)) return false;
+  for (const claim of shortcutClaims) if (claim(event)) return true;
+  return false;
 }
 
 function normalizeEventKey(key: string): string {
@@ -703,7 +751,7 @@ export function resolveShortcutCommand(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutMatchOptions,
 ): string | null {
-  if (dispatchSuspensions > 0) return null;
+  if (dispatchSuspensions > 0 || isShortcutClaimed(event)) return null;
   const command = resolveShortcutCommandUntracked(event, keybindings, options);
   if (command !== null && typeof event === "object" && event !== null) {
     trackShortcutCommand(event, command);
@@ -860,6 +908,13 @@ export function spaceJumpIndexFromCommand(command: string): number | null {
   return index === -1 ? null : index;
 }
 
+export function threadTabJumpIndexFromCommand(command: string): number | null {
+  const index = THREAD_TAB_JUMP_KEYBINDING_COMMANDS.indexOf(
+    command as ThreadTabJumpKeybindingCommand,
+  );
+  return index === -1 ? null : index;
+}
+
 export function shouldShowThreadJumpHints(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
@@ -897,6 +952,15 @@ export function isEditorFileSaveShortcut(
 ): boolean {
   return matchesCommandShortcut(event, keybindings, "editor.file.save", options);
 }
+
+/**
+ * Shortcut context for a key press handled by the in-app code editor itself. The editor
+ * resolves the save chord from its own capture handler, so it names the focused surface
+ * rather than leaving a caller to guess whether `editorFocus` is implied.
+ */
+export const CODE_EDITOR_SHORTCUT_CONTEXT: ShortcutMatchOptions = {
+  context: { editorFocus: true, terminalFocus: false },
+};
 
 /** The built-in commands the in-app code editor runs from its own keydown handler. */
 export const EDITOR_SHORTCUT_COMMANDS = [

@@ -98,7 +98,7 @@ index 429dc05..7e53848 100644
 diff --git a/package.json b/package.json
 --- a/package.json
 +++ b/package.json
-@@ -8,6 +8,11 @@
+@@ -6,6 +6,11 @@
    "main": "dist/src/index.js",
    "types": "types/index.d.ts",
    "exports": {

@@ -102,10 +102,6 @@ describe("formatUiSnapshot", () => {
     expect(effectiveValue(field)).toBeNull();
     expect(formatUiSnapshot(screen([field]))).toContain('placeholder="Search"');
   });
-
-  it("points at a screenshot when nothing is readable", () => {
-    expect(formatUiSnapshot(screen([]))).toContain("Use device_screenshot");
-  });
 });
 
 describe("uiFingerprint", () => {

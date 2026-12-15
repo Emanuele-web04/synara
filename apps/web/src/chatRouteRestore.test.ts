@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   resolveRestorableThreadRoute,
+  resolveThreadRouteRecoveryState,
   shouldHoldMissingThreadRouteFallback,
   shouldHoldRememberedRouteFallback,
   shouldStartMissingThreadRouteRecovery,
@@ -106,5 +107,19 @@ describe("resolveRestorableThreadRoute", () => {
         routeThreadExists: false,
       }),
     ).toBe(false);
+  });
+
+  it("reads recovery recorded for another thread route as idle", () => {
+    const previousThreadDone = { threadId: "thread-a", state: "done" } as const;
+    expect(resolveThreadRouteRecoveryState(previousThreadDone, "thread-a")).toBe("done");
+    expect(resolveThreadRouteRecoveryState(null, "thread-b")).toBe("idle");
+
+    // The next route sees "idle" in the same commit, so a missing thread still recovers
+    // instead of falling straight back to the home route.
+    const recoveryState = resolveThreadRouteRecoveryState(previousThreadDone, "thread-b");
+    expect(recoveryState).toBe("idle");
+    const missingRoute = { hasKnownServerThreads: false, recoveryState, routeThreadExists: false };
+    expect(shouldStartMissingThreadRouteRecovery(missingRoute)).toBe(true);
+    expect(shouldHoldMissingThreadRouteFallback(missingRoute)).toBe(true);
   });
 });

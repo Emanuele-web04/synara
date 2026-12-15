@@ -9,6 +9,7 @@ import {
   BotIcon,
   BrainIcon,
   BugIcon,
+  CanvasIcon,
   ClockIcon,
   ComputerUseIcon,
   EraserIcon,
@@ -41,6 +42,7 @@ export const SLASH_COMMAND_ICONS: Record<string, LucideIcon> = {
   subagents: BotIcon,
   feedback: BugIcon,
   automation: ClockIcon,
+  design: CanvasIcon,
   goal: GoalIcon,
   "computer-use": ComputerUseIcon,
 };

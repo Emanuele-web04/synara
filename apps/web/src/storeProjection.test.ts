@@ -40,6 +40,7 @@ import {
   makeState,
   makeProject,
   makeReadModelThread,
+  makeUsageLimitRecovery,
   makeReadModel,
   makeShellSnapshot,
   makeReadModelProject,
@@ -161,6 +162,8 @@ const makeBackgroundedState = () =>
     ],
   );
 
+const at = (minute: number) => `2026-09-17T10:0${minute}:00.000Z`;
+
 describe("store projection", () => {
   it("drops missed rollback messages while preserving live text within the same revision", () => {
     const thread = makeReadModelThread({
@@ -240,6 +243,26 @@ describe("store projection", () => {
     expect(evicted.sidebarThreadSummaryById["thread-1"]?.pendingBackgroundWorkCount).toBe(0);
   });
 
+  it("projects recovery admission and cancellation into sidebar summaries", () => {
+    const thread = makeReadModelThread({});
+    const shell = makeShellSnapshot(thread).threads[0]!;
+    const initial = syncServerShellSnapshot(makeState(makeThread()), makeShellSnapshot(thread));
+    const recovering = applyShellEvent(initial, {
+      kind: "thread-upserted",
+      sequence: 10,
+      thread: { ...shell, usageLimitRecovery: makeUsageLimitRecovery() },
+    });
+    const cleared = applyShellEvent(recovering, {
+      kind: "thread-upserted",
+      sequence: 11,
+      thread: { ...shell, usageLimitRecovery: null },
+    });
+
+    expect(initial.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(false);
+    expect(recovering.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(true);
+    expect(cleared.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(false);
+  });
+
   it("trusts the server's background task count over frozen local detail", () => {
     // Local detail stopped at "Moved to background": its lease dropped before
     // the task's end arrived.
@@ -310,7 +333,6 @@ describe("store projection", () => {
   });
 
   it("retains an active resend timestamp through binding updates and rollback", () => {
-    const at = (minute: number) => `2026-09-17T10:0${minute}:00.000Z`;
     const messageId = MessageId.makeUnsafe("resent");
     const thread = makeThread({
       latestHumanMessageAt: at(1),
@@ -508,6 +530,7 @@ describe("store projection", () => {
     expect(getThreadFromState(restored, threadId)?.claudeCacheReview).toEqual(
       incoming.claudeCacheReview,
     );
+    expect(restored.sidebarThreadSummaryById[threadId]?.hasClaudeCacheReview).toBe(true);
 
     const hydrated = syncServerThreadDetailHotPath(restored, incoming);
     const evicted = evictThreadDetailFromClientState(hydrated, threadId);
@@ -521,6 +544,7 @@ describe("store projection", () => {
       thread: { ...incoming, claudeCacheReview: null },
     });
     expect(getThreadFromState(cleared, threadId)?.claudeCacheReview).toBeNull();
+    expect(cleared.sidebarThreadSummaryById[threadId]?.hasClaudeCacheReview).toBe(false);
   });
 
   it("restores a failed cache review and clears it from an authoritative full snapshot", () => {
@@ -919,7 +943,6 @@ describe("store projection", () => {
   it("applies shell goals without clobbering detail annotations", () => {
     // Shell snapshots carry goals but not pinned messages or notes. A shell upsert must update the
     // former while preserving detail-only values.
-    const threadId = ThreadId.makeUnsafe("thread-1");
     const messageId = MessageId.makeUnsafe("assistant-pin-3");
     const pinnedMessages = [
       { messageId, label: null, done: true, pinnedAt: "2026-02-27T00:03:00.000Z" },
@@ -1029,7 +1052,7 @@ describe("store projection", () => {
     expect(threadsOf(evicted).find((thread) => thread.id === threadId)?.messages).toEqual([]);
   });
 
-  it("preserves assistant image aliases and authenticated attachment preview URLs", () => {
+  it("preserves assistant image aliases and authenticated attachment preview and thumbnail URLs", () => {
     const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
     const testWindow = {
       location: { origin: "synara://app" },
@@ -1058,6 +1081,13 @@ describe("store projection", () => {
                 mimeType: "image/png",
                 sizeBytes: 5,
               },
+              {
+                type: "image",
+                id: "att_v2_0123456789abcdef0123456789abcdef",
+                name: "screen.png",
+                mimeType: "image/png",
+                sizeBytes: 5,
+              },
             ],
             createdAt: "2026-02-27T00:00:00.000Z",
             updatedAt: "2026-02-27T00:00:00.000Z",
@@ -1073,9 +1103,18 @@ describe("store projection", () => {
     try {
       const next = syncServerReadModel(initialState, readModel);
 
-      expect(threadsOf(next)[0]?.messages[0]?.attachments?.[0]).toMatchObject({
+      const [legacy, managed] = threadsOf(next)[0]?.messages[0]?.attachments ?? [];
+      expect(legacy).toMatchObject({
         sourcePath: "./literal%20.png",
         previewUrl: "http://127.0.0.1:53036/attachments/thread-1-image?token=desktop-secret",
+      });
+      // Only managed uploads can carry a stored thumbnail.
+      expect(legacy).not.toHaveProperty("thumbnailUrl");
+      expect(managed).toMatchObject({
+        previewUrl:
+          "http://127.0.0.1:53036/attachments/att_v2_0123456789abcdef0123456789abcdef?token=desktop-secret",
+        thumbnailUrl:
+          "http://127.0.0.1:53036/attachments/att_v2_0123456789abcdef0123456789abcdef?variant=thumbnail&token=desktop-secret",
       });
     } finally {
       if (previousWindow) {
@@ -1109,7 +1148,32 @@ describe("store projection", () => {
     expect(threadsOf(next)[0]?.session?.lastError).toBeUndefined();
   });
 
-  it("resolves claude aliases when session provider is claudeAgent", () => {
+  it("resolves versioned claude aliases when session provider is claudeAgent", () => {
+    const initialState = makeState(makeThread());
+    const readModel = makeReadModel(
+      makeReadModelThread({
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "sonnet-4.6",
+        },
+        session: makeReadModelSession(
+          ThreadId.makeUnsafe("thread-1"),
+          "ready",
+          "claudeAgent",
+          "2026-02-27T00:00:00.000Z",
+          { runtimeMode: "approval-required" },
+        ),
+      }),
+    );
+
+    const next = syncServerReadModel(initialState, readModel);
+
+    expect(threadsOf(next)[0]?.modelSelection.model).toBe("claude-sonnet-4-6");
+  });
+
+  // Claude Code resolves a bare alias to its current release; the composer resolves
+  // it against discovery, so the store must not pin it to the static alias table.
+  it("keeps a bare claude alias for discovery to resolve", () => {
     const initialState = makeState(makeThread());
     const readModel = makeReadModel(
       makeReadModelThread({
@@ -1129,7 +1193,7 @@ describe("store projection", () => {
 
     const next = syncServerReadModel(initialState, readModel);
 
-    expect(threadsOf(next)[0]?.modelSelection.model).toBe("claude-sonnet-5");
+    expect(threadsOf(next)[0]?.modelSelection.model).toBe("sonnet");
   });
 
   it("preserves OpenCode as the active session provider", () => {
@@ -1955,19 +2019,19 @@ describe("thread detail sync state", () => {
   });
 });
 
+function makeEmptyShellSnapshot(snapshotSequence: number) {
+  return {
+    snapshotSequence,
+    updatedAt: "2026-02-27T00:10:00.000Z",
+    spaces: [],
+    projects: [],
+    threads: [],
+  };
+}
+
 describe("deletion tombstone retirement", () => {
   const projectId = ProjectId.makeUnsafe("project-1");
   const deletedThreadId = ThreadId.makeUnsafe("thread-1");
-
-  function makeEmptyShellSnapshot(snapshotSequence: number) {
-    return {
-      snapshotSequence,
-      updatedAt: "2026-02-27T00:10:00.000Z",
-      spaces: [],
-      projects: [],
-      threads: [],
-    };
-  }
 
   function makeShellSnapshotListingDeletedThread(snapshotSequence: number, title: string) {
     return {

@@ -47,19 +47,6 @@ const CURSOR_RUNTIME_MODEL_300K: ProviderModelDescriptor = {
   defaultContextWindow: "300k",
 };
 
-const PI_RUNTIME_MODEL_WITH_REASONING: ProviderModelDescriptor = {
-  slug: "openai/gpt-5.5",
-  name: "GPT-5.5",
-  upstreamProviderId: "openai",
-  upstreamProviderName: "OpenAI",
-  supportedReasoningEfforts: [
-    { value: "off", label: "Off" },
-    { value: "medium", label: "Medium" },
-    { value: "xhigh", label: "Extra High" },
-  ],
-  defaultReasoningEffort: "medium",
-};
-
 const OMP_RUNTIME_MODEL_WITH_REASONING: ProviderModelDescriptor = {
   slug: "deepseek/deepseek-v4-flash",
   name: "DeepSeek V4 Flash",

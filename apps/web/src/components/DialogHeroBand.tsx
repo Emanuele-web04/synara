@@ -39,7 +39,7 @@ export function DialogHeroLink(props: { badge?: ReactNode; delayMs?: number }) {
       className="relative flex h-8 shrink-0 items-center justify-center"
       style={{ width: HERO_LINK_WIDTH }}
     >
-      <span className="absolute inset-x-0 top-1/2 border-t border-dashed border-foreground/20" />
+      <span className="absolute inset-x-0 top-1/2 border-t border-dashed border-[color:var(--color-border-heavy)]" />
       <span
         className="scene-packet absolute top-1/2 left-0 rounded-full bg-sky-500 dark:bg-sky-400"
         style={

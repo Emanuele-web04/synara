@@ -1,3 +1,4 @@
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
 /**
  * GrokAdapterLive - Grok Build CLI (`grok agent ... stdio`) via ACP.
@@ -7,7 +8,6 @@ import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
 import {
   ApprovalRequestId,
   type GrokModelOptions,
-  EventId,
   type ProviderComposerCapabilities,
   type ProviderApprovalDecision,
   type ProviderInteractionMode,
@@ -30,7 +30,6 @@ import {
 import { decodeOutboundJson, decodeOutboundText, outboundHttp } from "@synara/shared/outboundHttp";
 import {
   Cause,
-  DateTime,
   Deferred,
   Effect,
   Exit,
@@ -39,7 +38,6 @@ import {
   Layer,
   Option,
   PubSub,
-  Random,
   Schema,
   Scope,
   Stream,
@@ -62,7 +60,8 @@ import {
   type AgentGatewaySessionLease,
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
-import { ServerConfig, type ServerConfigShape } from "../../config.ts";
+import { isObject } from "effect/Predicate";
+import { ServerConfig } from "../../config.ts";
 import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
 import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
 import { appendFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
@@ -83,11 +82,11 @@ import {
   selectAcpPermissionOptionId,
 } from "../acp/AcpAdapterSupport.ts";
 import {
-  acceptAcpPlanUpdate,
   clearAcpActiveTurn,
   finalizeAcpActiveTurnCost,
   forkAcpAdapterTurnIdleWatchdog,
   makeAcpThreadLock,
+  makeAcpSessionLookup,
   recordAcpSessionCost,
   resolveAcpSessionCwd,
   resolveAcpTurnInteractionMode,
@@ -97,23 +96,26 @@ import {
   settleAcpPendingUserInputsAsEmptyAnswers,
   waitForAcpQueuedTurnEventsDrained,
   withAcpPlanModePrompt,
+  isRenderableAcpAssistantDelta,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import { forkViaAcpRuntime } from "../acp/acpFork.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
   makeAcpAssistantItemEvent,
   makeAcpContentDeltaEvent,
-  makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
   makeAcpTokenUsageEvent,
   makeAcpToolCallEvent,
+  makeAcpSessionEvents,
   stampAcpRuntimeEventLifecycleGeneration,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { type AcpToolCallState, parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpDebugLoggers, makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
   isAcpTurnProgressEventTag,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
@@ -280,7 +282,7 @@ export function resolveGrokPlanHookResponse(
   interactionMode: ProviderInteractionMode | undefined,
   payload: unknown,
 ): Record<string, never> | { readonly decision: "deny"; readonly systemMessage: string } {
-  if (interactionMode !== "plan" || !isRecord(payload)) {
+  if (interactionMode !== "plan" || !isObject(payload)) {
     return {};
   }
   if (payload.hookCallbackId !== GROK_PLAN_GUARD_HOOK_CALLBACK_ID) {
@@ -329,7 +331,7 @@ function mapGrokModelDiscoveryError(cause: unknown): ProviderAdapterRequestError
   });
 }
 
-export interface GrokAdapterLiveOptions {
+export interface GrokAdapterLiveOptions extends TurnIdlePolicy {
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
 }
@@ -418,30 +420,6 @@ export function isGrokContextCompactionToolCall(toolCall: AcpToolCallState): boo
   return /\b(compact|summariz)/u.test(haystack);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function scopeGrokRuntimeItemIdForTurn(turnId: TurnId, itemId: string): string {
-  return scopeAcpRuntimeItemIdForTurn(PROVIDER, turnId, itemId);
-}
-
-// Grok can close a stale assistant segment before any visible text arrives.
-export function isRenderableGrokAssistantDelta(input: {
-  readonly streamKind?: string | undefined;
-  readonly text: string;
-}): boolean {
-  return input.streamKind !== "reasoning_text" && input.text.trim().length > 0;
-}
-
-// Grok may reuse ACP item ids across resumed history; DP runtime ids must stay turn-local.
-export function scopeGrokToolCallStateForTurn(
-  turnId: TurnId,
-  toolCall: AcpToolCallState,
-): AcpToolCallState {
-  return scopeAcpToolCallStateForTurn(PROVIDER, turnId, toolCall);
-}
-
 // `model` and `reasoningEffort` record the `-m` / `--reasoning-effort` flags the
 // native session was created with. Grok only reads them at process start.
 interface GrokResume {
@@ -451,7 +429,7 @@ interface GrokResume {
 }
 
 function parseGrokResume(raw: unknown): GrokResume | undefined {
-  if (!isRecord(raw)) return undefined;
+  if (!isObject(raw)) return undefined;
   if (raw.schemaVersion !== GROK_RESUME_VERSION) return undefined;
   if (typeof raw.sessionId !== "string" || !raw.sessionId.trim()) return undefined;
   const model = typeof raw.model === "string" ? raw.model.trim() : "";
@@ -559,7 +537,7 @@ function parseGrokCliModelList(stdout: string): Array<{ slug: string; name: stri
 export function parseXaiLanguageModelDescriptors(
   input: unknown,
 ): Array<{ slug: string; name: string }> {
-  if (!isRecord(input)) return [];
+  if (!isObject(input)) return [];
   const rawModels = Array.isArray(input.models)
     ? input.models
     : Array.isArray(input.data)
@@ -569,7 +547,7 @@ export function parseXaiLanguageModelDescriptors(
   const seen = new Set<string>();
 
   for (const rawModel of rawModels) {
-    if (!isRecord(rawModel) || typeof rawModel.id !== "string") {
+    if (!isObject(rawModel) || typeof rawModel.id !== "string") {
       continue;
     }
     const slug = rawModel.id.trim();
@@ -747,17 +725,6 @@ export function resolveGrokRuntimeModelSettings(
   };
 }
 
-function resolveGrokSessionCwd(
-  inputCwd: string | undefined,
-  serverConfig: ServerConfigShape,
-): string | undefined {
-  return resolveAcpSessionCwd({
-    inputCwd,
-    serverCwd: serverConfig.cwd,
-    homeDir: serverConfig.homeDir,
-  });
-}
-
 export function makeGrokAdapter(
   grokSettings: GrokAcpRuntimeSettings,
   options?: GrokAdapterLiveOptions,
@@ -785,10 +752,6 @@ export function makeGrokAdapter(
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
     );
 
-    const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
-    const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
-
     const offerRuntimeEvent = (
       lifecycleGeneration: string | undefined,
       event: ProviderRuntimeEvent,
@@ -805,66 +768,14 @@ export function makeGrokAdapter(
     const offerSessionRuntimeEvent = (ctx: GrokSessionContext, event: ProviderRuntimeEvent) =>
       offerRuntimeEvent(ctx.lifecycleGeneration, event, ctx.session.providerInstanceId);
 
-    const logNative = (threadId: ThreadId, method: string, payload: unknown) =>
-      Effect.gen(function* () {
-        if (!nativeEventLogger) return;
-        const observedAt = new Date().toISOString();
-        yield* nativeEventLogger.write(
-          {
-            observedAt,
-            event: {
-              id: crypto.randomUUID(),
-              kind: "notification",
-              provider: PROVIDER,
-              createdAt: observedAt,
-              method,
-              threadId,
-              payload,
-            },
-          },
-          threadId,
-        );
-      });
+    const { nowIso, makeEventStamp, logNative, emitPlanUpdate } =
+      makeAcpSessionEvents<GrokSessionContext>(
+        PROVIDER,
+        nativeEventLogger,
+        offerSessionRuntimeEvent,
+      );
 
-    const emitPlanUpdate = (
-      ctx: GrokSessionContext,
-      payload: {
-        readonly explanation?: string | null;
-        readonly plan: ReadonlyArray<{
-          readonly step: string;
-          readonly status: "pending" | "inProgress" | "completed";
-        }>;
-      },
-      rawPayload: unknown,
-    ) =>
-      Effect.gen(function* () {
-        if (!acceptAcpPlanUpdate(ctx, payload)) return;
-        yield* offerSessionRuntimeEvent(
-          ctx,
-          makeAcpPlanUpdatedEvent({
-            stamp: yield* makeEventStamp(),
-            provider: PROVIDER,
-            threadId: ctx.threadId,
-            turnId: ctx.activeTurnId,
-            payload,
-            source: "acp.jsonrpc",
-            method: "session/update",
-            rawPayload,
-          }),
-        );
-      });
-
-    const requireSession = (
-      threadId: ThreadId,
-    ): Effect.Effect<GrokSessionContext, ProviderAdapterSessionNotFoundError> => {
-      const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
-        return Effect.fail(
-          new ProviderAdapterSessionNotFoundError({ provider: PROVIDER, threadId }),
-        );
-      }
-      return Effect.succeed(ctx);
-    };
+    const requireSession = makeAcpSessionLookup(PROVIDER, sessions);
 
     const stopSessionInternal = (ctx: GrokSessionContext) =>
       Effect.gen(function* () {
@@ -1057,7 +968,7 @@ export function makeGrokAdapter(
               issue: `Expected provider '${PROVIDER}' but received '${input.provider}'.`,
             });
           }
-          const cwd = resolveGrokSessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (cwd === undefined) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -1479,7 +1390,8 @@ export function makeGrokAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      const scopedItemId = scopeGrokRuntimeItemIdForTurn(
+                      const scopedItemId = scopeAcpRuntimeItemIdForTurn(
+                        PROVIDER,
                         activeTurnId,
                         event.itemId,
                       );
@@ -1593,7 +1505,11 @@ export function makeGrokAdapter(
                             provider: PROVIDER,
                             threadId: ctx.threadId,
                             turnId: lateTurnId,
-                            toolCall: scopeGrokToolCallStateForTurn(lateTurnId, event.toolCall),
+                            toolCall: scopeAcpToolCallStateForTurn(
+                              PROVIDER,
+                              lateTurnId,
+                              event.toolCall,
+                            ),
                             rawPayload: event.rawPayload,
                           }),
                         );
@@ -1616,7 +1532,11 @@ export function makeGrokAdapter(
                           provider: PROVIDER,
                           threadId: ctx.threadId,
                           turnId: activeTurnId,
-                          toolCall: scopeGrokToolCallStateForTurn(activeTurnId, event.toolCall),
+                          toolCall: scopeAcpToolCallStateForTurn(
+                            PROVIDER,
+                            activeTurnId,
+                            event.toolCall,
+                          ),
                           rawPayload: event.rawPayload,
                         }),
                       );
@@ -1630,9 +1550,9 @@ export function makeGrokAdapter(
                       }
                       yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                       const scopedItemId = event.itemId
-                        ? scopeGrokRuntimeItemIdForTurn(activeTurnId, event.itemId)
+                        ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
                         : undefined;
-                      if (isRenderableGrokAssistantDelta(event)) {
+                      if (isRenderableAcpAssistantDelta(event)) {
                         ctx.activeTurnHadAssistantContent = true;
                         if (ctx.activeInteractionMode === "plan") {
                           ctx.activePlanResponseText += event.text;
@@ -2164,13 +2084,16 @@ export function makeGrokAdapter(
         // Backstop the forked prompt: if the child goes silent, fail the turn
         // instead of leaving it "Working" forever. Self-terminates when the
         // turn settles; pauses while a human approval is pending.
-        yield* forkAcpAdapterTurnIdleWatchdog({
-          context: ctx,
-          turnId,
-          idleTimeoutMs: GROK_TURN_IDLE_TIMEOUT_MS,
-          checkIntervalMs: GROK_TURN_WATCHDOG_INTERVAL_MS,
-          onIdleTimeout: (idleMs) => failGrokTurnAsTimedOut(ctx, turnId, idleMs),
-        });
+        const idleTimeoutMs = turnIdleBudgetMs(options, GROK_TURN_IDLE_TIMEOUT_MS);
+        if (Number.isFinite(idleTimeoutMs)) {
+          yield* forkAcpAdapterTurnIdleWatchdog({
+            context: ctx,
+            turnId,
+            idleTimeoutMs,
+            checkIntervalMs: GROK_TURN_WATCHDOG_INTERVAL_MS,
+            onIdleTimeout: (idleMs) => failGrokTurnAsTimedOut(ctx, turnId, idleMs),
+          });
+        }
 
         return {
           threadId: input.threadId,
@@ -2628,8 +2551,8 @@ export function makeGrokAdapter(
 
     const forkThread: NonNullable<GrokAdapterShape["forkThread"]> = (input) =>
       Effect.gen(function* () {
-        const sourceCwd = resolveGrokSessionCwd(input.sourceCwd ?? input.cwd, serverConfig);
-        const targetCwd = resolveGrokSessionCwd(input.cwd ?? input.sourceCwd, serverConfig);
+        const sourceCwd = resolveAcpSessionCwd(input.sourceCwd ?? input.cwd, serverConfig);
+        const targetCwd = resolveAcpSessionCwd(input.cwd ?? input.sourceCwd, serverConfig);
         if (!sourceCwd || !targetCwd) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
@@ -2736,8 +2659,6 @@ export function makeGrokAdapter(
       ),
     );
 
-    const streamEvents = Stream.fromPubSub(runtimeEventPubSub);
-
     return {
       provider: PROVIDER,
       capabilities: {
@@ -2758,7 +2679,7 @@ export function makeGrokAdapter(
       listModels,
       hasSession,
       stopAll,
-      streamEvents,
+      ...freshMappedRuntimeEvents(Stream.fromPubSub(runtimeEventPubSub), "acp.jsonrpc"),
     } satisfies GrokAdapterShape;
   });
 }

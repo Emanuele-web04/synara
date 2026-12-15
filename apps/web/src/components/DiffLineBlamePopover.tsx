@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 
 import type { TimestampFormat } from "~/appSettings";
 import { gitBlameLineQueryOptions } from "~/lib/gitReactQuery";
@@ -100,30 +100,33 @@ export function DiffLineBlamePopover(props: {
     }),
   );
 
+  // Subscribed once; the effect event always calls the latest `onClose`.
+  const closePopover = useEffectEvent(() => onClose());
   useEffect(() => {
+    const close = () => closePopover();
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (target instanceof Node && containerRef.current?.contains(target)) {
         return;
       }
-      onClose();
+      close();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        onClose();
+        close();
       }
     };
     window.addEventListener("pointerdown", handlePointerDown);
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", onClose);
-    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", onClose);
-      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
     };
-  }, [onClose]);
+  }, []);
 
   const blame = props.cwd === null ? undefined : blameQuery.data;
   const isLoadingBlame = props.cwd !== null && blameQuery.isPending;
@@ -159,14 +162,14 @@ export function DiffLineBlamePopover(props: {
             <span className="font-mono">{blame.shortSha}</span>
           </p>
           {blame.authorTime.length > 0 ? (
-            <p className="text-ui-sm text-muted-foreground/75">
+            <p className="text-ui-sm text-[var(--color-text-foreground-tertiary)]">
               {formatShortDateTimestamp(blame.authorTime, props.timestampFormat, formatLocale)}
             </p>
           ) : null}
         </>
       )}
       {handleReferenceInChat || (blame && !blame.uncommitted) ? (
-        <div className="flex items-center gap-1 border-t border-border/60 pt-1.5">
+        <div className="flex items-center gap-1 border-t border-border pt-1.5">
           {blame && !blame.uncommitted ? (
             <BlameActionButton
               label={t("common:copySha")}

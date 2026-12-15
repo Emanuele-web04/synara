@@ -3,6 +3,8 @@ import path from "node:path";
 import { accountApiIssuer, accountCredentialsPath, readAccountCredentials } from "../accountAuth";
 import type { HostConnectionRegistry } from "./registry";
 
+const ACCOUNT_SAFETY_NET_POLL_MS = 5_000;
+
 /** A local account change immediately invalidates every stream in the old
  * account scope, including idle HTTP transports owned by that relationship. */
 export function observeControllerAccount(
@@ -50,7 +52,9 @@ export function observeControllerAccount(
   } catch {
     /* Atomic writes are still observed by the bounded poll. */
   }
-  const poll = setInterval(() => void check(), 5_000);
+  // A live watcher can still miss a credential change. Bound stale authorization
+  // even when it reports no errors.
+  const poll = setInterval(() => void check(), ACCOUNT_SAFETY_NET_POLL_MS);
   poll.unref();
   void check();
   return () => {

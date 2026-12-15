@@ -6,6 +6,7 @@ import pg from "pg";
 import { createDb } from "./index";
 import { runMigrations } from "./migrate";
 import { devices, hosts, revocationEvents } from "./schema";
+import { createIsolatedTestDatabase } from "../testing/isolatedDatabase";
 import * as schema from "./schema";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -27,6 +28,45 @@ function hostRow(overrides: Partial<typeof hosts.$inferInsert> = {}) {
 describe.skipIf(!url)("schema", () => {
   beforeAll(async () => {
     await runMigrations(url!);
+  });
+
+  it("keeps the unique usage key and defers index retirement on populated upgrades", async () => {
+    const isolated = await createIsolatedTestDatabase(url!);
+    const client = new pg.Client({ connectionString: isolated.url });
+    await client.connect();
+    try {
+      await client.query("BEGIN");
+      // A temporary schema cannot exercise a schema-qualified index change.
+      // Use the fixture database with a transaction and restore it on exit.
+      const migration = await readFile(
+        new URL("../../drizzle/0030_usage_bucket_index.sql", import.meta.url),
+        "utf8",
+      );
+      const check = () =>
+        client.query(
+          "SELECT indexname FROM pg_indexes WHERE schemaname='public' AND tablename='usage_model_stats' ORDER BY indexname",
+        );
+      expect((await check()).rows).toEqual([{ indexname: "usage_model_stats_bucket_unique" }]);
+      await client.query(
+        "CREATE INDEX usage_model_stats_user_minute ON usage_model_stats(user_id,minute)",
+      );
+      const insert =
+        "INSERT INTO usage_model_stats(user_id,org_id,environment_id,minute,provider,model) VALUES ($1,'org','env',now(),'provider','model')";
+      const userId = crypto.randomUUID();
+      await client.query(insert, [userId]);
+      await client.query(migration);
+      expect((await check()).rows).toHaveLength(2);
+      await client.query("DROP INDEX public.usage_model_stats_user_minute");
+      expect(
+        (await client.query("SELECT user_id FROM usage_model_stats WHERE user_id=$1", [userId]))
+          .rowCount,
+      ).toBe(1);
+      await expect(client.query(insert, [userId])).rejects.toMatchObject({ code: "23505" });
+    } finally {
+      await client.query("ROLLBACK");
+      await client.end();
+      await isolated.close();
+    }
   });
 
   it("blocks untrusted table access while preserving the account API owner", async () => {

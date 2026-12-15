@@ -1,9 +1,9 @@
 // FILE: betaUsageSnapshot.ts
-// Purpose: Computes the anonymous last-24h usage snapshot for Synara Beta and Remote.
-// Layer: Server maintenance task — runs only on Beta and Remote desktop builds.
+// Purpose: Computes the anonymous last-24h usage snapshot for Synara Remote.
+// Layer: Server maintenance task — runs only on Remote desktop builds.
 //
 // The desktop main process cannot reach the projection database, so the server
-// writes counts to <betaHome>/diagnostics/usage-snapshot.json and the main
+// writes counts to <home>/diagnostics/usage-snapshot.json and the main
 // process relays them as one `usage.daily` diagnostics event per UTC day.
 // Only fixed health counts are written. Model/effort/token usage belongs to the
 // product-consent pipeline in hostUsageSnapshot.ts. Never thread titles,
@@ -23,7 +23,7 @@ interface CountRow {
 }
 
 /** Writes one snapshot. Fails the returned Effect on error; callers catch. */
-export const writeBetaUsageSnapshot = (betaHomeDir: string) =>
+export const writeBetaUsageSnapshot = (homeDir: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const path = yield* Path.Path;
@@ -42,7 +42,7 @@ export const writeBetaUsageSnapshot = (betaHomeDir: string) =>
       activeThreads: Number(activeThreads[0]?.n ?? 0),
     };
     yield* writeFileStringAtomically({
-      filePath: path.join(betaHomeDir, "diagnostics", BETA_USAGE_SNAPSHOT_FILE_NAME),
+      filePath: path.join(homeDir, "diagnostics", BETA_USAGE_SNAPSHOT_FILE_NAME),
       contents: `${JSON.stringify(snapshot)}\n`,
     });
   });
@@ -51,12 +51,12 @@ export const writeBetaUsageSnapshot = (betaHomeDir: string) =>
  * Snapshot at call time, then every 6h. Each write failure is logged and the
  * loop keeps going — diagnostics must never affect server startup or uptime.
  */
-export const startBetaUsageSnapshotJob = (betaHomeDir: string) =>
+export const startBetaUsageSnapshotJob = (homeDir: string) =>
   Effect.gen(function* () {
     while (true) {
-      yield* writeBetaUsageSnapshot(betaHomeDir).pipe(
+      yield* writeBetaUsageSnapshot(homeDir).pipe(
         Effect.catch((cause) =>
-          Effect.logWarning("beta usage snapshot write failed").pipe(
+          Effect.logWarning("remote usage snapshot write failed").pipe(
             Effect.annotateLogs({ cause: String(cause) }),
           ),
         ),

@@ -1,4 +1,4 @@
-import { afterAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { EnvironmentId } from "@synara/contracts";
 import { initializeExecutionContext, executionKey } from "./executionContext";
 import { openIndexedDbDatabase, awaitIdbRequest, waitForIdbTransaction } from "../indexedDb";
@@ -28,6 +28,15 @@ async function database(name: string) {
     label: "fixture images",
   });
 }
+beforeAll(async () => {
+  // The legacy database is shared by the whole origin; start from an empty one.
+  await new Promise<void>((resolve) => {
+    const request = indexedDB.deleteDatabase(legacy);
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => resolve());
+    request.addEventListener("blocked", () => resolve());
+  });
+});
 afterAll(() => {
   indexedDB.deleteDatabase(legacy);
   indexedDB.deleteDatabase(executionKey(legacy));

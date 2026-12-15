@@ -6,7 +6,7 @@
 import { ThreadId } from "@synara/contracts";
 import type { ResolvedTerminalVisualIdentity } from "@synara/shared/terminalThreads";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { usePinnedThreadsStore } from "../pinnedThreadsStore";
@@ -66,7 +66,8 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
   const recentViews = useRecentViewsStore((state) => state.recentViews);
   const recordRecentView = useRecentViewsStore((state) => state.recordRecentView);
   const pruneRecentViewsStore = useRecentViewsStore((state) => state.pruneRecentViews);
-  const { prewarmThreadDetail, prewarmThreadDetails } = useThreadDetailPrewarm();
+  const { prewarmThreadDetail, prewarmThreadDetailForActivation, prewarmThreadDetails } =
+    useThreadDetailPrewarm();
   const persistedPinnedThreadIds = usePinnedThreadsStore((state) => state.pinnedThreadIds);
   const draftThreadsByThreadId = useComposerDraftStore((state) => state.draftThreadsByThreadId);
   const sidebarThreadSummaryById = useStore((state) => state.sidebarThreadSummaryById);
@@ -215,11 +216,15 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
     prewarmThreadDetails(recentThreadIds);
   }, [prewarmThreadDetails, recentThreadIds]);
 
+  // Reads the latest availability without re-running the one-shot prune effect.
+  const pruneUnavailableRecentViews = useEffectEvent(() => {
+    pruneRecentViewsStore(buildRecentViewAvailability());
+  });
   useEffect(() => {
     if (!threadsHydrated || didHydrationPruneRef.current) return;
     didHydrationPruneRef.current = true;
-    pruneRecentViewsStore(buildRecentViewAvailability());
-  }, [buildRecentViewAvailability, pruneRecentViewsStore, threadsHydrated]);
+    pruneUnavailableRecentViews();
+  }, [threadsHydrated]);
 
   const activateRecentView = (view: RecentView) => {
     switch (view.kind) {
@@ -227,7 +232,7 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
         if (!buildRecentViewAvailability().availableThreadIds.has(view.threadId)) {
           return;
         }
-        prewarmThreadDetail(view.threadId);
+        prewarmThreadDetailForActivation(view.threadId);
         const splitActivation = resolveRecentThreadSplitActivation({
           view,
           splitViewsById: useSplitViewStore.getState().splitViewsById,
@@ -316,6 +321,10 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
     return true;
   };
 
+  // Window listeners subscribe once and always commit through the latest selection logic.
+  const commitLatestRecentSwitcherSelection = useEffectEvent(() => {
+    commitRecentSwitcherSelection();
+  });
   useEffect(() => {
     const onWindowKeyUp = (event: KeyboardEvent) => {
       if (!recentSwitcherStateRef.current || event.ctrlKey) {
@@ -323,10 +332,10 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
       }
       event.preventDefault();
       event.stopPropagation();
-      commitRecentSwitcherSelection();
+      commitLatestRecentSwitcherSelection();
     };
     const onWindowBlur = () => {
-      commitRecentSwitcherSelection();
+      commitLatestRecentSwitcherSelection();
     };
 
     window.addEventListener("keyup", onWindowKeyUp, { capture: true });
@@ -335,7 +344,7 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
       window.removeEventListener("keyup", onWindowKeyUp, { capture: true });
       window.removeEventListener("blur", onWindowBlur);
     };
-  }, [commitRecentSwitcherSelection]);
+  }, []);
 
   return {
     recentSwitcherState,

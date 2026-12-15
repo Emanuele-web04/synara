@@ -50,16 +50,26 @@ export const makeUsageLimitRecoveryReactorLive = () =>
           // cannot fall into the startup snapshot gap.
           const events = yield* engine.subscribeDomainEvents;
           const settingsChanges = yield* serverSettings.subscribeChanges;
-          const snapshot = yield* query.getShellSnapshot().pipe(
+          const loadInitialRecoveries = query.listActiveUsageLimitRecoveryThreads
+            ? query.listActiveUsageLimitRecoveryThreads()
+            : query.getShellSnapshot().pipe(
+                Effect.map((shell) => ({
+                  snapshotSequence: shell.snapshotSequence,
+                  threads: shell.threads.flatMap((thread) =>
+                    thread.archivedAt == null && thread.usageLimitRecovery != null
+                      ? [{ id: thread.id, usageLimitRecovery: thread.usageLimitRecovery }]
+                      : [],
+                  ),
+                })),
+              );
+          const snapshot = yield* loadInitialRecoveries.pipe(
             Effect.tapError((error) =>
               Effect.logWarning("failed to restore usage-limit waits", { error }),
             ),
             Effect.retry(Schedule.spaced(Duration.millis(RETRY_INTERVAL_MS))),
           );
           for (const thread of snapshot.threads) {
-            if (thread.archivedAt == null && thread.usageLimitRecovery != null) {
-              recoveries.set(thread.id, thread.usageLimitRecovery);
-            }
+            recoveries.set(thread.id, thread.usageLimitRecovery);
           }
 
           const recoveryKey = (threadId: ThreadId, recoveryId: string) =>

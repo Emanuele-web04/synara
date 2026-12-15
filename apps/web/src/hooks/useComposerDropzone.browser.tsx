@@ -37,7 +37,7 @@ function Dropzone({ disabled = false }: { disabled?: boolean }) {
       onDragLeave={onComposerDragLeave}
       onDrop={onComposerDrop}
     >
-      <textarea ref={composer} value={draft} disabled={disabled} readOnly />
+      <textarea aria-label="Composer" ref={composer} value={draft} disabled={disabled} readOnly />
       <output data-testid="images">{images.map((file) => file.name).join(",")}</output>
       <output data-testid="files">{files.map((file) => file.name).join(",")}</output>
     </div>

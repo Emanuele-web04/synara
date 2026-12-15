@@ -41,6 +41,12 @@ claude auth status
 
 Synara does not copy or replace Claude credentials.
 
+### Use a separate Claude login on macOS
+
+Set **Claude home path** for the account in provider settings. Synara keeps the system home directory so Claude can use the login Keychain, and points configuration and secure storage at the selected folder’s `.claude` directory. Sign in through that account to keep it separate from a terminal login.
+
+Existing sessions remain in place. If you previously kept global preferences in `<home>/.claude.json`, Claude now looks in `<home>/.claude/.claude.json`. Check those preferences after upgrading. An explicit `HOME` override and home paths on Linux and Windows retain their previous behavior.
+
 ## Verify
 
 Before opening Synara, verify Claude Code from a fresh terminal in a test repository:

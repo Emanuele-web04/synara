@@ -10,11 +10,12 @@ import type {
   ServerVoiceTranscriptionInput,
   ServerVoiceTranscriptionResult,
 } from "@synara/contracts";
-import { SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES } from "@synara/contracts";
+import {
+  SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES,
+  SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS,
+} from "@synara/contracts";
 import { requestChatGptVoiceTranscription } from "@synara/shared/chatGptVoiceTranscription";
 import { decodeOutboundJson, type OutboundHttpResponse } from "@synara/shared/outboundHttp";
-
-const MAX_DURATION_MS = 120_000;
 
 export interface ChatGptVoiceAuthContext {
   readonly token: string;
@@ -80,7 +81,7 @@ function decodeVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
   if (input.durationMs <= 0) {
     throw new Error("Voice messages must include a positive duration.");
   }
-  if (input.durationMs > MAX_DURATION_MS) {
+  if (input.durationMs > SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS) {
     throw new Error("Voice messages are limited to 120 seconds.");
   }
 

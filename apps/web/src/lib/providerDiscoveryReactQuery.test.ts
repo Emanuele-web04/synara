@@ -66,6 +66,9 @@ describe("isInitialModelDiscoveryPending", () => {
   });
 });
 
+const key = (instanceId: string, agentDir: string) =>
+  providerModelsQueryOptions({ provider: "omp", instanceId, agentDir }).queryKey;
+
 describe("providerModelsQueryOptions", () => {
   it("fails fast for Cursor so a missing CLI settles instead of spinning (#103)", async () => {
     const listModels = mockListModels(
@@ -356,6 +359,23 @@ describe("providerModelsQueryOptions", () => {
     expect(queryClient.getQueryData(options.queryKey)).toBeUndefined();
   });
 
+  it("shares one Antigravity catalog across projects", async () => {
+    const listModels = mockListModels(
+      vi.fn().mockResolvedValue({
+        models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro" }],
+        source: "antigravity.acp",
+        cached: false,
+      }),
+    );
+    const first = providerModelsQueryOptions({ provider: "antigravity", cwd: "/work/app" });
+    const other = providerModelsQueryOptions({ provider: "antigravity", cwd: "/work/site" });
+    const queryClient = new QueryClient();
+
+    expect(other.queryKey).toEqual(first.queryKey);
+    await queryClient.fetchQuery({ ...first, retry: 0 });
+    expect(listModels).toHaveBeenCalledWith({ provider: "antigravity" });
+  });
+
   it("caches runtime catalogs long enough to skip respawning provider CLIs", () => {
     // Server-side catalogs persist across restarts (30min fresh / 24h SWR), so
     // the client keeps a matching window; OMP stays short to revalidate its
@@ -489,8 +509,6 @@ describe("providerModelsQueryOptions", () => {
   });
 
   it("keeps OMP catalogs isolated by provider instance and agent directory", () => {
-    const key = (instanceId: string, agentDir: string) =>
-      providerModelsQueryOptions({ provider: "omp", instanceId, agentDir }).queryKey;
     expect(key("omp_work", "/work")).not.toEqual(key("omp_personal", "/work"));
     expect(key("omp_work", "/work")).not.toEqual(key("omp_work", "/other"));
   });
@@ -507,10 +525,10 @@ describe("providerModelsQueryOptions", () => {
   });
 });
 
-describe("providerCommandsQueryOptions", () => {
-  const keyFor = (provider: "claudeAgent" | "codex", threadId: string) =>
-    hashKey(providerCommandsQueryOptions({ provider, cwd: "/repo", threadId }).queryKey);
+const keyFor = (provider: "claudeAgent" | "codex", threadId: string) =>
+  hashKey(providerCommandsQueryOptions({ provider, cwd: "/repo", threadId }).queryKey);
 
+describe("providerCommandsQueryOptions", () => {
   it("keys Claude commands per thread because a session fixes its Artifact opt-in", () => {
     expect(keyFor("claudeAgent", "thread-a")).not.toBe(keyFor("claudeAgent", "thread-b"));
   });

@@ -6,7 +6,7 @@
 // Exports: useTimelineRowHeightHints
 
 import type { LegendListRef } from "@legendapp/list/react";
-import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import {
   DEFAULT_TIMELINE_ROW_WIDTH_PX,
@@ -16,9 +16,23 @@ import {
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 // The root owns these typography variables, so their signature is available before rows mount.
+// Once `useAppTypography` and `useTheme` have written their inline variables, read those
+// (the UI size and the theme's UI font, which `--font-ui-family` and `--font-display-family`
+// derive from) instead of forcing a synchronous full-document style recalculation.
 function readTimelineFontKey(): string {
-  if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return "";
-  const style = getComputedStyle(document.documentElement);
+  if (typeof document === "undefined") return "";
+  const root = document.documentElement;
+  const inlineStyle = root?.style;
+  const inlineSize = inlineStyle?.getPropertyValue?.("--app-font-size-ui") ?? "";
+  if (inlineSize) {
+    return JSON.stringify([
+      "inline",
+      inlineStyle?.getPropertyValue?.("--theme-font-ui-family") ?? "",
+      inlineSize,
+    ]);
+  }
+  if (!root || typeof getComputedStyle === "undefined") return "";
+  const style = getComputedStyle(root);
   return JSON.stringify([
     style.getPropertyValue("--font-ui-family"),
     style.getPropertyValue("--font-display-family"),
@@ -34,8 +48,12 @@ export function useTimelineRowHeightHints(
 ) {
   const rowWidthPxRef = useRef(DEFAULT_TIMELINE_ROW_WIDTH_PX);
   const rowWidthMeasuredRef = useRef(false);
-  const initialFontKey = useMemo(readTimelineFontKey, [namespace, chatFontSizePx]);
+  // Only the mount's key seeds the ref; later keys are re-read where rows are measured.
+  const [initialFontKey] = useState(readTimelineFontKey);
   const fontKeyRef = useRef(initialFontKey);
+  useLayoutEffect(() => {
+    fontKeyRef.current = initialFontKey;
+  }, [initialFontKey]);
 
   // Reads one rendered row. Callers run right after layout (resize callbacks and the
   // list's own measurement pass), so this does not force an extra layout.

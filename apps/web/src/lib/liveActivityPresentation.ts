@@ -62,7 +62,9 @@ export function useLiveActivityNow(activity: WorkLogLiveActivity | undefined): n
     getLiveActivityClockSnapshot,
     getLiveActivityClockSnapshot,
   );
-  return inProgress ? nowMs : Date.now();
+  // Elapsed time for a settled activity comes from its own timestamps, so the
+  // shared clock snapshot is enough here and render stays pure.
+  return nowMs;
 }
 
 function parseTimestamp(value: string | undefined): number | null {

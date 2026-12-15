@@ -81,10 +81,32 @@ so a lapsed subscription hides the page without changing the owner's stored
 visibility, and resubscribing restores it. Private profiles (including the
 onboarding handle setup) never need a subscription.
 
+### Billing status and host polling
+
+Settings uses `GET /api/v1/billing/status` for current plan prices and account
+state. Background desktop checks send `?view=entitlement` on the same authenticated
+route. This view refreshes customer state without requesting the price catalog.
+It returns the same schema with empty `plans` and `canCheckout: false`. Older
+servers ignore the query. Checkout always verifies current prices independently.
+
+Overlapping full status reads can share the in-flight product lookup. A
+customer refresh can serve multiple callers for that account only if they
+join before its provider request starts. A pending webhook or checkout keeps
+reconciliations separate. The authorization lease and offline grace are unchanged.
+
+Each eligible host watch poll reads ordinary turns and encrypted preview
+recipients in a single PostgreSQL snapshot. The statement is prepared per
+connection. Keep using the direct or session pooler connection described
+below. No watch result is cached. Host authentication, membership checks,
+commercial access, polling intervals and delivery checks remain in force.
+
 ### Execution-host policy and manual paid rollout
 
 Alto covers all official Remote ingress, including managed tunnels, LAN/Tailscale,
-SSH forwarding, HTTP/file access, WebSocket sessions and remote UI frames. A
+SSH forwarding, HTTP/file access, WebSocket sessions and remote UI frames.
+Desktop-managed SSH hosts never contact the account API, so the controller enforces
+Alto for them through `GET /v1/remote/entitlement` before every SSH dial and every
+60 seconds while connected (ADR 0017). A
 local-network address, a browser cookie, a legacy pairing or an untagged session
 is not an exemption. Free local desktop admission requires positive local proof:
 the current private startup capability on a loopback-bound desktop process with
@@ -112,13 +134,14 @@ last `200` the running API process returned, without a request to the container.
 It is kept per runtime-configuration fingerprint and dropped whenever the
 container starts, so it is exactly as fresh as the process it describes.
 
-| Setting                                 | Runs on               | Default and rollout use                                                                                                                                                                            |
-| --------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SYNARA_ACCOUNT_URL`                    | Remote execution host | Set explicitly to the canonical account API origin for the actual Remote deployment. Match the intended account/host authority; do not copy a trial URL or infer it from a generic UI fallback.    |
-| `SYNARA_REMOTE_BILLING_POLICY_REQUIRED` | Remote execution host | `false` during current preparation. Set to `true` only as part of the approved manual paid rollout. It requires fresh policy proof before admitting unverified Remote sessions, even before login. |
-| `POLAR_REMOTE_ACCESS_ENFORCED`          | Account API           | `false` now. The future paid rollout sets it to `true` with configured billing; beta/test enrollment cannot override it.                                                                           |
-| `POLAR_PROFILE_ACCESS_ENFORCED`         | Account API           | `false` by default. `true` (with configured billing) makes public profiles an Alto feature: publishing needs a fresh check and pages of owners without stored access answer 404.                   |
-| `POLAR_PRODUCTION_PAYMENTS_ENABLED`     | Account API           | `false` now. Production billing separately requires explicit `true`, production credentials, expected catalog and approved return origins.                                                         |
+| Setting                                 | Runs on               | Default and rollout use                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SYNARA_ACCOUNT_URL`                    | Remote execution host | Set explicitly to the canonical account API origin for the actual Remote deployment. Match the intended account/host authority; do not copy a trial URL or infer it from a generic UI fallback.                                                                                                                                   |
+| `SYNARA_ACCOUNT_ISSUER`                 | Remote execution host | Unset by default. Set to the API issuer (`<origin>/api/v1`, the API's `API_PUBLIC_URL`) only when `SYNARA_ACCOUNT_URL` is a new address for a service that kept an older issuer. Sign-ins then store the issuer's origin, so existing credentials, host links and pairings stay valid, while requests go to `SYNARA_ACCOUNT_URL`. |
+| `SYNARA_REMOTE_BILLING_POLICY_REQUIRED` | Remote execution host | `false` during current preparation. Set to `true` only as part of the approved manual paid rollout. It requires fresh policy proof before admitting unverified Remote sessions, even before login.                                                                                                                                |
+| `POLAR_REMOTE_ACCESS_ENFORCED`          | Account API           | `false` now. The future paid rollout sets it to `true` with configured billing; beta/test enrollment cannot override it.                                                                                                                                                                                                          |
+| `POLAR_PROFILE_ACCESS_ENFORCED`         | Account API           | `false` by default. `true` (with configured billing) makes public profiles an Alto feature: publishing needs a fresh check and pages of owners without stored access answer 404.                                                                                                                                                  |
+| `POLAR_PRODUCTION_PAYMENTS_ENABLED`     | Account API           | `false` now. Production billing separately requires explicit `true`, production credentials, expected catalog and approved return origins.                                                                                                                                                                                        |
 
 With strict host policy enabled, an unknown policy or first-read outage holds
 Remote closed while positive local desktop use remains available. A verified
@@ -432,6 +455,12 @@ backs both:
 Both converge on the same token pair, so everything downstream — workspace
 scoping, credential storage, refresh — is one code path.
 
+In Synara production, a session expires after **7 days without a successful
+refresh**. For example, an iPhone that goes a week without refreshing its session
+will prompt for sign-in even if its paired Mac stays online. Access tokens last
+5 minutes. Both values are configured in the production AuthKit application's
+[session settings](https://workos.com/docs/authkit/sessions#configuring-sessions).
+
 Refresh follows WorkOS's
 [session-resilience contract](https://workos.com/docs/authkit/session-resilience):
 refresh tokens rotate, a replay of the just-used token within 30 seconds returns
@@ -446,7 +475,11 @@ configured or started before the request was forwarded (`Retry-After: 5`). A
 failure after forwarding stays the generic `503`, since its outcome is unknown.
 Upstream `429 rate_limited`, timeouts, other unknown outcomes and lost API
 responses remain distinct: they do not prove that a token was unused. Only
-`401 unauthorized` from the refresh endpoint proves a terminal refusal. Identity
+`401 unauthorized` from the refresh endpoint proves a terminal refusal. Before
+returning the rotated pair, the API verifies the new access token and checks the
+same local session-revocation and account-erasure records used by protected
+routes. A session signed out locally receives `401` while provider delivery is
+still pending. Identity
 metadata or verification-key outages surface as server failures, so they do not
 tell desktop clients to renew a valid session. Invalid or expired access tokens
 still receive `401 unauthorized`.
@@ -487,11 +520,46 @@ stops once the budget cannot fit another attempt. Revoked or expired grants
 behavior. Account-status failures are request-scoped RPC errors, so a temporary
 renewal fault does not fail unrelated requests on the connection.
 
+## Artifact publications
+
+The [Artifacts pane](../../docs/core-concepts.md#artifacts) uses migration
+`0028_artifact_publications` and the additive storage fields and cleanup queue in
+`0029_artifact_objects`. Both tables have row-level security enabled. Each
+publication keeps its UUID, owner, title and revision in Postgres. HTML stays
+there by default. To enable private R2 storage, follow the [staged migration and
+recovery procedure](cloudflare/README.md#private-artifact-storage) before
+removing SQL bodies. After cutover, restore those bodies before downgrading
+the API. Account erasure removes publications and queues object deletion.
+
+| Route                                  | Access and effect                                                                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUT /api/v1/artifacts/:artifactId`    | Owner session and fresh Alto verification. Publish or replace HTML, title and revision at the same random public URL.                             |
+| `GET /api/v1/artifacts/:artifactId`    | Owner session. Return publication status without the document.                                                                                    |
+| `DELETE /api/v1/artifacts/:artifactId` | Owner session, including after a lapse. Remove the snapshot and retire its public URL.                                                            |
+| `GET /api/v1/a/:id`                    | Anonymous, read-only view. Missing, revoked or ineligible pages return 404. The stored Alto entitlement follows the public profile renewal grace. |
+
+Synara’s hosted account API sets `ARTIFACT_PUBLIC_ORIGIN` to
+`https://artifacts.trysynara.com`. It returns a share URL under `/a/<uuid>`
+and returns the title and HTML as JSON by default. A viewer with the private
+bucket binding negotiates an object reference with `x-synara-artifact-format: r2-v1`
+after the same live authorization check. The [viewer
+Worker](cloudflare/README.md#artifact-viewer) renders this data in a sandbox.
+With no separate origin configured, a local instance renders the sandboxed
+viewer at its own `/api/v1/a/<uuid>` URL. Keep that origin reachable by viewers.
+
+The API limits each account to 100 simultaneous publications and 20 writes
+per minute. Updating an existing link still works at the publication limit.
+The 640 KiB document budget includes React. Only artifact PUT requests get a
+larger JSON body allowance for escaping. Public reads have a separate budget
+of 120 per minute per IP. Link removal and account erasure retire the snapshot.
+Operators can take down a reported page by deleting the publication by its
+public UUID after verifying the report. Preserve revocations during recovery.
+
 ## Hosts are account entities shared through organizations
 
 ### Private saved Inbox recaps
 
-Signed-in computers in Stable, Beta and Remote save snapshots automatically with
+Signed-in computers in Stable and Remote save snapshots automatically with
 `POST /api/v1/inbox/recaps/sync`. **Save privately** sends an immediate
 `PUT /api/v1/inbox/recaps`. Both accept `{ sourceHostId, day, timezone, recap }`, where
 `recap` is `StatsGetRecapResult` and the window runs from 04:00 on `day` to the
@@ -834,10 +902,12 @@ Provider references: [connections](https://supabase.com/docs/guides/database/con
 [Data API settings](https://supabase.com/docs/guides/api/securing-your-api),
 [RLS](https://supabase.com/docs/guides/database/postgres/row-level-security).
 
-Host polling keeps its authorization and notification cadence. To limit database
-egress, proof verification projects only identity and heartbeat fields under the
-existing row lock, and skips the heartbeat UPDATE while that locked timestamp is
-less than a minute old. Authorization reads all three bounded revocation sources
+Host polling keeps its authorization and notification cadence. Read-only polls
+compare the last verified host identity, public key, generation and visibility
+with the current database row. A match returns only the heartbeat. A mismatch
+requires a full identity read. Every request still verifies the proof, and a
+failed database check cannot authorize a request. Mutations retain the host
+row lock. Authorization reads all three bounded revocation sources
 in one statement, retaining pending-delivery precedence on equal timestamps and
 requiring acknowledgements even beyond ordinary event retention. The
 authorization snapshot reads the owner's membership live; the watch poll takes
@@ -890,8 +960,8 @@ egress, so the hot paths are built to make few round trips and to hold no
 connection while a provider answers:
 
 - **Read-only host polls** (`GET /hosts/:id/authorization`,
-  `GET /hosts/:id/live-activities`) verify the host proof with one plain
-  `SELECT`; `last_seen_at` is written at most once a minute. Every route that
+  `GET /hosts/:id/live-activities`) normally verify the host proof with one
+  `SELECT`. A changed host needs a second read. `last_seen_at` is written at most once a minute. Every route that
   changes state, signs or issues something keeps the transaction and
   `FOR UPDATE` on the host row.
 - **Authorization snapshot**: the live membership read and the revocation query
@@ -899,12 +969,21 @@ connection while a provider answers:
   never causes a provider call.
 - **Billing reconcile**: the stored authorization is one read-only statement
   for 30 seconds. After that the provider is asked first, outside any
-  transaction; the ledger row is then locked and the snapshot written only if
-  the row is unchanged, otherwise it is re-decided under the lock. Concurrent
+  transaction. Under the per-user lock, a refresh locks an existing ledger row
+  directly and checks for erasure again. When the provider inputs still match,
+  the lock query returns only a confirmation. A successful update returns
+  just the stored expiry and uses its write values for the remaining fields.
+  A missing row or erasure intent goes
+  through initialization so the deletion fence is preserved. The snapshot is
+  applied only if its inputs still match, otherwise the service re-evaluates
+  access under the lock. Concurrent
   checks for one user queue in the process and share the result. Webhook
   flush, checkout, portal and erasure cleanup take the same queue; they still
   call the provider under the lock.
-- **Push delivery** reads membership and billing before the row transaction.
+- **Automatic Inbox sync** locks the source for its ID and name and writes
+  the recap without returning the payload. Explicit saves still return the saved recap.
+- **Push delivery** omits host-only recipient proofs and skips encrypted previews
+  for destinations that cannot use them. It reads membership and billing before the row transaction.
   Each read is used only within two seconds of its own answer; an older one
   (a slow sibling read, a wait for a connection) is made again inside the
   transaction. The send and its bookkeeping stay in the row-locked
@@ -921,12 +1000,44 @@ then carries a `Server-Timing` header and the process logs one `[api-perf]`
 JSON line a minute with, per route pattern and status class: count, latency
 p50/p95/max, database round trips and time, pool wait, outbound calls by
 provider, and bytes. Only route patterns, provider labels and numbers are
-recorded.
+recorded. `dbResponseBytes` totals the PostgreSQL socket bytes read during
+queries in the window, or is null when the counter is unavailable. Sort by this
+field to find expensive routes. Compare representative windows at similar
+traffic levels with [Shared Pooler Egress](https://supabase.com/docs/guides/platform/manage-your-usage/egress)
+in Supabase Usage. HTTP bytes and PostgreSQL response bytes are separate, and
+neither measures the organization's total billed egress.
 
 `bun run scripts/measure-perf.ts public` times unauthenticated endpoints from
 the caller's machine; `bun run scripts/measure-perf.ts tail` aggregates live
 requests per route from `wrangler tail` (needs `wrangler login`). Both are
 read-only.
+
+### Usage statistics and index rollout
+
+The account summary reads models, hours, days and environments in one grouped
+query, plus a separate skill read. Public profiles skip environments and skills.
+Only positive peak ties consult the previous day order. The 366-day cutoff
+applies to the heatmap alone. Ingestion still replaces minutes atomically.
+
+Migration 0030 keeps the optional user/minute index on populated installations.
+Deploy the API first. Compare usage results, write latency (especially 1–4
+minute replacements), read latency and plans on representative account sizes.
+Check for other range queries and confirm that the six-column unique bucket
+index is valid. Keep the optional index if there is a regression. With enough
+space to rebuild it, an operator can retire it in a standalone session outside
+a transaction and check plans and latency again.
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS public.usage_model_stats_user_minute;
+```
+
+To roll back, first confirm the index is absent, then run separately and
+verify the rebuilt index is valid before reverting the API.
+
+```sql
+CREATE INDEX CONCURRENTLY usage_model_stats_user_minute
+  ON public.usage_model_stats (user_id, minute);
+```
 
 ## Build and run
 

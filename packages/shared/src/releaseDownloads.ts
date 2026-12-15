@@ -37,6 +37,17 @@ export const RELEASE_ASSET_PATTERNS = {
   linuxArm64: /arm64\.AppImage$/i,
 } as const;
 
+export const RELEASE_DOWNLOADS_MIRROR_BASE_URL = "https://downloads.trysynara.com";
+export const RELEASE_DOWNLOADS_MANIFEST_PATH = "releases/latest.json";
+export const RELEASE_DOWNLOADS_MANIFEST_URL = `${RELEASE_DOWNLOADS_MIRROR_BASE_URL}/${RELEASE_DOWNLOADS_MANIFEST_PATH}`;
+
+const RELEASE_ASSET_PATTERN_LIST = Object.values(RELEASE_ASSET_PATTERNS);
+const SAFE_RELEASE_TAG_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+export function isInstallerAssetName(name: string): boolean {
+  return RELEASE_ASSET_PATTERN_LIST.some((pattern) => pattern.test(name));
+}
+
 /** Download targets are rendered as hrefs, so only absolute HTTPS URLs pass. */
 function isSafeDownloadUrl(value: string | undefined): value is string {
   if (!value) return false;
@@ -45,6 +56,79 @@ function isSafeDownloadUrl(value: string | undefined): value is string {
   } catch {
     return false;
   }
+}
+
+export function buildMirrorAssetUrl(
+  mirrorBaseUrl: string,
+  tag: string,
+  assetName: string,
+): string | null {
+  if (!isSafeDownloadUrl(mirrorBaseUrl) || !SAFE_RELEASE_TAG_PATTERN.test(tag)) {
+    return null;
+  }
+  const normalizedBase = mirrorBaseUrl.replace(/\/+$/, "");
+  return `${normalizedBase}/releases/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`;
+}
+
+export function buildMirrorReleaseDownloads(
+  release: GitHubReleaseAssets,
+  mirrorBaseUrl: string,
+  fallbackUrl: string,
+): ReleaseDownloads {
+  const tag = release.tag_name;
+  const assets = release.assets ?? [];
+  const releasesUrl = isSafeDownloadUrl(release.html_url) ? release.html_url : fallbackUrl;
+  const urlFor = (pattern: RegExp): string => {
+    const match = assets.find((asset) => asset.name && pattern.test(asset.name));
+    if (!match?.name || !tag) return releasesUrl;
+    return buildMirrorAssetUrl(mirrorBaseUrl, tag, match.name) ?? releasesUrl;
+  };
+
+  return {
+    version: tag ?? null,
+    releasesUrl,
+    mac: {
+      arm64: urlFor(RELEASE_ASSET_PATTERNS.macArm64),
+      x64: urlFor(RELEASE_ASSET_PATTERNS.macX64),
+    },
+    windows: urlFor(RELEASE_ASSET_PATTERNS.windows),
+    linux: {
+      x64: urlFor(RELEASE_ASSET_PATTERNS.linuxX64),
+      arm64: urlFor(RELEASE_ASSET_PATTERNS.linuxArm64),
+    },
+  };
+}
+
+/**
+ * Prefers the R2 mirror when it matches the latest GitHub release version (or when
+ * GitHub is unavailable), while falling back immediately to GitHub during the brief
+ * post-release mirror upload window so newly published versions are never delayed.
+ */
+export function mergeMirrorReleaseDownloads(
+  github: ReleaseDownloads | null,
+  mirror: ReleaseDownloads | null,
+  fallback: ReleaseDownloads,
+): ReleaseDownloads {
+  if (github && mirror && github.version !== null && mirror.version === github.version) {
+    const pick = (mirrorUrl: string, githubUrl: string): string =>
+      mirrorUrl !== mirror.releasesUrl ? mirrorUrl : githubUrl;
+    return {
+      version: github.version,
+      releasesUrl: github.releasesUrl,
+      mac: {
+        arm64: pick(mirror.mac.arm64, github.mac.arm64),
+        x64: pick(mirror.mac.x64, github.mac.x64),
+      },
+      windows: pick(mirror.windows, github.windows),
+      linux: {
+        x64: pick(mirror.linux.x64, github.linux.x64),
+        arm64: pick(mirror.linux.arm64, github.linux.arm64),
+      },
+    };
+  }
+  if (github) return github;
+  if (mirror) return mirror;
+  return fallback;
 }
 
 export function mapReleaseAssets(

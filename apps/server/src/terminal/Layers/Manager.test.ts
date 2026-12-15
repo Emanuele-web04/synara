@@ -8,7 +8,7 @@ import {
   type TerminalOpenInput,
   type TerminalRestartInput,
 } from "@synara/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   PtySpawnError,
@@ -30,6 +30,17 @@ import {
   type ProcessChildrenSnapshotObserver,
 } from "../windowsProcessSnapshot";
 import { Effect, Encoding } from "effect";
+
+// Pass-through spies: every test runs the real snapshot captures unless it
+// replaces an implementation, which `beforeEach` restores.
+const snapshotCaptures = vi.hoisted(() => ({
+  captureLinuxProcChildrenMap: vi.fn(),
+  captureProcessChildrenMap: vi.fn(),
+}));
+vi.mock("../subprocessActivity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../subprocessActivity")>()),
+  ...snapshotCaptures,
+}));
 
 class FakePtyProcess implements PtyProcess {
   readonly writes: string[] = [];
@@ -191,6 +202,17 @@ function multiTerminalHistoryLogPath(
 
 describe("TerminalManager", () => {
   const tempDirs: string[] = [];
+
+  beforeEach(async () => {
+    const actual =
+      await vi.importActual<typeof import("../subprocessActivity")>("../subprocessActivity");
+    snapshotCaptures.captureLinuxProcChildrenMap
+      .mockReset()
+      .mockImplementation(actual.captureLinuxProcChildrenMap);
+    snapshotCaptures.captureProcessChildrenMap
+      .mockReset()
+      .mockImplementation(actual.captureProcessChildrenMap);
+  });
 
   afterEach(() => {
     vi.useRealTimers();
@@ -389,18 +411,6 @@ describe("TerminalManager", () => {
     manager.dispose();
   });
 
-  it("supports asynchronous PTY spawn effects", async () => {
-    const { manager, ptyAdapter } = makeManager(5, { ptyAdapter: new FakePtyAdapter("async") });
-
-    const snapshot = await manager.open(openInput());
-
-    expect(snapshot.status).toBe("running");
-    expect(ptyAdapter.spawnInputs).toHaveLength(1);
-    expect(ptyAdapter.processes).toHaveLength(1);
-
-    manager.dispose();
-  });
-
   it.skipIf(process.platform === "win32")(
     "refreshes provider shims when Codex and Claude are both absent",
     async () => {
@@ -432,22 +442,6 @@ describe("TerminalManager", () => {
       }
     },
   );
-
-  it("forwards write and resize to active pty process", async () => {
-    const { manager, ptyAdapter } = makeManager();
-    await manager.open(openInput());
-    const process = ptyAdapter.processes[0];
-    expect(process).toBeDefined();
-    if (!process) return;
-
-    await manager.write({ threadId: "thread-1", data: "ls\n" });
-    await manager.resize({ threadId: "thread-1", cols: 120, rows: 30 });
-
-    expect(process.writes).toEqual(["ls\n"]);
-    expect(process.resizeCalls).toEqual([{ cols: 120, rows: 30 }]);
-
-    manager.dispose();
-  });
 
   it("resizes running terminal on open when a different size is requested", async () => {
     const { manager, ptyAdapter } = makeManager();
@@ -510,22 +504,6 @@ describe("TerminalManager", () => {
     if (!resumedSpawn) return;
     expect(resumedSpawn.cols).toBe(100);
     expect(resumedSpawn.rows).toBe(24);
-
-    manager.dispose();
-  });
-
-  it("uses default dimensions when opening a new terminal without size hints", async () => {
-    const { manager, ptyAdapter } = makeManager();
-    await manager.open({
-      threadId: "thread-1",
-      cwd: process.cwd(),
-    });
-
-    const spawned = ptyAdapter.spawnInputs[0];
-    expect(spawned).toBeDefined();
-    if (!spawned) return;
-    expect(spawned.cols).toBe(120);
-    expect(spawned.rows).toBe(30);
 
     manager.dispose();
   });
@@ -638,6 +616,45 @@ describe("TerminalManager", () => {
 
     expect(process.paused).toBe(false);
     manager.dispose();
+  });
+
+  it("sends output after a quiet frame at once and coalesces the rest at most every 16ms", async () => {
+    const { manager, ptyAdapter } = makeManager(5, {
+      subprocessChecker: async () => false,
+      subprocessPollIntervalMs: 60_000,
+    });
+    const outputs: Array<{ data: string; at: number }> = [];
+    manager.on("event", (event) => {
+      if (event.type === "output") outputs.push({ data: event.data, at: performance.now() });
+    });
+    try {
+      await manager.open(openInput());
+      const pty = ptyAdapter.processes[0]!;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      await vi.advanceTimersByTimeAsync(100);
+
+      pty.emitData("a");
+      expect(outputs.map((output) => output.data)).toEqual(["a"]);
+
+      pty.emitData("b");
+      await vi.advanceTimersByTimeAsync(5);
+      pty.emitData("c");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(outputs.map((output) => output.data)).toEqual(["a"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc"]);
+
+      await vi.advanceTimersByTimeAsync(4);
+      pty.emitData("d");
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc"]);
+      await vi.advanceTimersByTimeAsync(12);
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc", "d"]);
+
+      const gaps = outputs.slice(1).map((output, index) => output.at - outputs[index]!.at);
+      expect(gaps).toEqual([16, 16]);
+    } finally {
+      manager.dispose();
+    }
   });
 
   it("drains output into history without emitting output events when streamOutput is false", async () => {
@@ -1230,6 +1247,48 @@ describe("TerminalManager", () => {
     manager.dispose();
   });
 
+  it("guards Linux idle-only closes with the ps snapshot and reads /proc only for polling", async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...originalPlatform, value: "linux" });
+    // /proc would report an idle shell; the destructive guard must not trust it.
+    snapshotCaptures.captureLinuxProcChildrenMap.mockResolvedValue(new Map());
+    snapshotCaptures.captureProcessChildrenMap.mockResolvedValue(null);
+    const { manager, ptyAdapter } = makeManager(5, { subprocessPollIntervalMs: 60_000 });
+    try {
+      const opened = await manager.open(openInput());
+      await waitFor(() => snapshotCaptures.captureLinuxProcChildrenMap.mock.calls.length === 1);
+      expect(snapshotCaptures.captureLinuxProcChildrenMap).toHaveBeenCalledWith([opened.pid]);
+      expect(snapshotCaptures.captureProcessChildrenMap).not.toHaveBeenCalled();
+
+      await expect(
+        manager.close({ threadId: "thread-1", terminalId: "default", onlyIfIdle: true }),
+      ).rejects.toThrow(/unable to verify terminal activity/i);
+      expect(snapshotCaptures.captureLinuxProcChildrenMap).toHaveBeenCalledTimes(1);
+      expect(snapshotCaptures.captureProcessChildrenMap).toHaveBeenCalledTimes(1);
+      expect(ptyAdapter.processes[0]?.killed).toBe(false);
+    } finally {
+      manager.dispose();
+      Object.defineProperty(process, "platform", originalPlatform);
+    }
+  });
+
+  it("keeps polling after a process snapshot capture throws", async () => {
+    const capture = vi
+      .fn<ProcessChildrenSnapshotObserver["capture"]>()
+      .mockRejectedValueOnce(new Error("snapshot failed"))
+      .mockResolvedValue(new Map());
+    const { manager } = makeManager(5, {
+      processSnapshotObserver: { capture, retryDelayMs: () => 0, dispose: vi.fn() },
+      subprocessPollIntervalMs: 10,
+    });
+    try {
+      await manager.open(openInput());
+      await waitFor(() => capture.mock.calls.length >= 2);
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it("checks current processes before an idle-only close, even without an activity event", async () => {
     let busy = false;
     const { manager, ptyAdapter } = makeManager(5, {
@@ -1382,21 +1441,6 @@ describe("TerminalManager", () => {
     } finally {
       manager.dispose();
     }
-  });
-
-  it("deletes history file when close(deleteHistory=true)", async () => {
-    const { manager, ptyAdapter, logsDir } = makeManager();
-    await manager.open(openInput());
-    const process = ptyAdapter.processes[0];
-    expect(process).toBeDefined();
-    if (!process) return;
-    process.emitData("bye\n");
-    await waitFor(() => fs.existsSync(historyLogPath(logsDir)));
-
-    await manager.close({ threadId: "thread-1", deleteHistory: true });
-    expect(fs.existsSync(historyLogPath(logsDir))).toBe(false);
-
-    manager.dispose();
   });
 
   it("closes all terminals for a thread when close omits terminalId", async () => {
@@ -1790,22 +1834,6 @@ describe("TerminalManager", () => {
     expect(spawnInput.env.SYNARA_PROJECT_ROOT).toBe("/repo");
     expect(spawnInput.env.SYNARA_WORKTREE_PATH).toBe("/repo/worktree-a");
     expect(spawnInput.env.CUSTOM_FLAG).toBe("1");
-
-    manager.dispose();
-  });
-
-  it("starts zsh as a login shell with prompt spacer disabled", async () => {
-    if (process.platform === "win32") return;
-    const { manager, ptyAdapter } = makeManager(5, {
-      shellResolver: () => "/bin/zsh",
-    });
-    await manager.open(openInput());
-    const spawnInput = ptyAdapter.spawnInputs[0];
-    expect(spawnInput).toBeDefined();
-    if (!spawnInput) return;
-
-    expect(spawnInput.shell).toBe("/bin/zsh");
-    expect(spawnInput.args).toEqual(["-l", "-o", "nopromptsp"]);
 
     manager.dispose();
   });

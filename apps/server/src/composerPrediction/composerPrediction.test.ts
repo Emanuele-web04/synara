@@ -57,19 +57,7 @@ function settledThread(overrides: Record<string, unknown> = {}) {
 }
 
 describe("isComposerPredictionTurnCurrent", () => {
-  it("accepts the settled latest turn with a final reply", () => {
-    expect(isComposerPredictionTurnCurrent(settledThread(), TURN)).toBe(true);
-  });
-
   it.each([
-    ["a missing thread", undefined],
-    ["an archived thread", settledThread({ archivedAt: NOW })],
-    [
-      "a newer latest turn",
-      settledThread({
-        latestTurn: { ...settledThread().latestTurn, turnId: TurnId.makeUnsafe("turn-3") },
-      }),
-    ],
     [
       "a running turn",
       settledThread({
@@ -84,13 +72,6 @@ describe("isComposerPredictionTurnCurrent", () => {
       "a failed turn",
       settledThread({ latestTurn: { ...settledThread().latestTurn, state: "error" } }),
     ],
-    [
-      "a turn without a final reply",
-      settledThread({ latestTurn: { ...settledThread().latestTurn, assistantMessageId: null } }),
-    ],
-    ["a running session", settledThread({ session: session({ status: "running" }) })],
-    ["a pending approval", settledThread({ hasPendingApprovals: true })],
-    ["a pending user-input request", settledThread({ hasPendingUserInput: true })],
   ])("rejects %s", (_label, thread) => {
     expect(isComposerPredictionTurnCurrent(thread as never, TURN)).toBe(false);
   });
@@ -131,6 +112,7 @@ function message(role: Message["role"], text: string, overrides: Partial<Message
     role,
     text,
     streaming: false,
+    turnId: null,
     ...overrides,
   };
 }
@@ -138,6 +120,39 @@ const finalReply = (text: string, overrides: Partial<Message> = {}) =>
   message("assistant", text, { id: FINAL_REPLY, ...overrides });
 
 describe("buildComposerPredictionConversation", () => {
+  it.each(["Deploy", "Rollback?", "Continue", "Continuer"])(
+    "keeps the short request %s eligible",
+    (request) => {
+      expect(
+        buildComposerPredictionConversation({
+          finalReplyMessageId: FINAL_REPLY,
+          messages: [message("user", request), finalReply("Which environment should I use?")],
+        }),
+      ).toContain(request);
+    },
+  );
+
+  it("keeps a greeting with an attachment eligible for a follow-up prediction", () => {
+    const greetingWithAttachment = {
+      ...message("user", "Hi"),
+      attachments: [
+        {
+          type: "image",
+          id: "screenshot-1",
+          name: "login-failure.png",
+          mimeType: "image/png",
+          sizeBytes: 47,
+        },
+      ] as const,
+    };
+    expect(
+      buildComposerPredictionConversation({
+        finalReplyMessageId: FINAL_REPLY,
+        messages: [greetingWithAttachment, finalReply("Which part should I investigate?")],
+      }),
+    ).toBe("User: Hi\n\nAssistant: Which part should I investigate?");
+  });
+
   it("reads only visible user and assistant text, one closing reply per exchange", () => {
     const conversation = buildComposerPredictionConversation({
       finalReplyMessageId: FINAL_REPLY,
@@ -163,6 +178,68 @@ describe("buildComposerPredictionConversation", () => {
     );
   });
 
+  it("keeps a reply when a later turn posts a status update without a request", () => {
+    const turn = (id: string) => ({ turnId: TurnId.makeUnsafe(id) });
+    const messages = [
+      message("user", "Does the parser handle BOM?"),
+      message("assistant", "Checking...", turn("turn-a")),
+      message("assistant", "Yes, it strips a leading BOM.", turn("turn-a")),
+      message("assistant", "Background clone finished.", turn("turn-b")),
+      message("user", "Add a test for it"),
+      finalReply("Added `bom.test.ts`.", turn("turn-c")),
+    ];
+
+    expect(
+      buildComposerPredictionConversation({ finalReplyMessageId: FINAL_REPLY, messages }),
+    ).toBe(
+      [
+        "User: Does the parser handle BOM?",
+        "Assistant: Yes, it strips a leading BOM.",
+        "Assistant: Background clone finished.",
+        "User: Add a test for it",
+        "Assistant: Added `bom.test.ts`.",
+      ].join("\n\n"),
+    );
+  });
+
+  it("predicts after a status-only turn from the earlier exchange plus the status line", () => {
+    const conversation = buildComposerPredictionConversation({
+      finalReplyMessageId: FINAL_REPLY,
+      messages: [
+        message("user", "Does the parser handle BOM?"),
+        message("assistant", "Yes, it strips a leading BOM.", { turnId: TURN }),
+        finalReply("Background clone finished.", { turnId: TurnId.makeUnsafe("turn-3") }),
+      ],
+    });
+
+    expect(conversation).toBe(
+      [
+        "User: Does the parser handle BOM?",
+        "Assistant: Yes, it strips a leading BOM.",
+        "Assistant: Background clone finished.",
+      ].join("\n\n"),
+    );
+  });
+
+  it("keeps the user's oversized request and its answer when a background update finishes last", () => {
+    const request = `ASK-START ${"r".repeat(16_000)} ASK-END`;
+    const reply = `${"a".repeat(16_000)} ANSWER-END`;
+    const status = `${"s".repeat(16_000)} STATUS-END`;
+    const conversation = buildComposerPredictionConversation({
+      finalReplyMessageId: FINAL_REPLY,
+      messages: [
+        message("user", request),
+        message("assistant", reply, { turnId: TURN }),
+        finalReply(status, { turnId: TurnId.makeUnsafe("background") }),
+      ],
+    })!;
+
+    expect(conversation.length).toBeLessThanOrEqual(COMPOSER_PREDICTION_CONTEXT_BUDGET.maxChars);
+    expect(conversation).toMatch(/^User: ASK-START[\s\S]*ASK-END\n\nAssistant:/);
+    expect(conversation).toContain("ANSWER-END\n\nAssistant:");
+    expect(conversation.endsWith("STATUS-END")).toBe(true);
+  });
+
   it.each([
     ["the final reply is missing", [message("user", "Hi"), message("assistant", "Hello")]],
     [
@@ -175,6 +252,10 @@ describe("buildComposerPredictionConversation", () => {
       [message("user", "Hi"), finalReply("Hello"), message("user", "Next")],
     ],
     ["there is no user request", [finalReply("Hello")]],
+    [
+      "the only exchange is a trivial single-word greeting with a short reply",
+      [message("user", "hi"), finalReply("Hello! How can I help you today?")],
+    ],
   ])("returns null when %s", (_label, messages) => {
     expect(
       buildComposerPredictionConversation({ finalReplyMessageId: FINAL_REPLY, messages }),

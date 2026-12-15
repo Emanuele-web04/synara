@@ -32,10 +32,10 @@ interface LocalServerIdentityToneTokens {
 const IDENTITY_TONE: Record<LocalServerIdentityTone, LocalServerIdentityToneTokens> = {
   menu: {
     primary: "text-ui font-normal text-[var(--color-text-foreground)]",
-    meta: "text-ui-xs text-muted-foreground/65",
+    meta: "text-ui-xs text-[var(--color-text-foreground-tertiary)]",
     address: "tabular-nums",
-    separator: "text-muted-foreground/30",
-    folder: "text-muted-foreground/45",
+    separator: "text-[var(--color-text-foreground-tertiary)]",
+    folder: "text-[var(--color-text-foreground-tertiary)]",
   },
   browser: {
     primary: "text-ui-lg font-semibold text-white",

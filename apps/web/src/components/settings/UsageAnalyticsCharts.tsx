@@ -118,9 +118,13 @@ export function ChartTooltip(props: {
   );
 }
 
-/** Provider legend; each entry hides or shows that provider's series in the charts. */
+/**
+ * Provider legend; each entry hides or shows that provider's series in the charts.
+ * Providers without a series (`unpriced`: tokens with no API price) are listed after them.
+ */
 export function ChartLegend(props: {
   providers: ReadonlyArray<UsageAnalyticsProvider>;
+  unpriced?: ReadonlyArray<UsageAnalyticsProvider>;
   hidden: ReadonlySet<UsageAnalyticsProvider>;
   onToggle: (provider: UsageAnalyticsProvider) => void;
 }) {
@@ -137,7 +141,9 @@ export function ChartLegend(props: {
             onClick={() => props.onToggle(provider)}
             className={cn(
               "flex h-6 items-center gap-1.5 rounded-md px-1.5 text-ui-sm transition-colors hover:bg-foreground/[0.05] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-              shown ? "text-muted-foreground" : "text-muted-foreground/50 line-through",
+              shown
+                ? "text-muted-foreground"
+                : "text-[var(--color-text-foreground-tertiary)] line-through",
             )}
           >
             <span
@@ -148,6 +154,18 @@ export function ChartLegend(props: {
           </button>
         );
       })}
+      {props.unpriced?.map((provider) => (
+        <span
+          key={provider}
+          className="flex h-6 items-center gap-1.5 px-1.5 text-ui-sm text-muted-foreground"
+        >
+          <span
+            className="size-2 rounded-full opacity-40"
+            style={{ background: PROVIDER_SERIES_COLOR[provider] }}
+          />
+          {providerLabel(provider)} · no price
+        </span>
+      ))}
     </div>
   );
 }
@@ -245,7 +263,6 @@ function HoverColumns(props: {
   return Array.from({ length: props.count }, (_, index) => (
     <rect
       // Days are positional: the column index is the day.
-      // oxlint-disable-next-line react/no-array-index-key
       key={index}
       x={props.left(index)}
       y={PLOT_TOP}

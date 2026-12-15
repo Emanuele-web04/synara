@@ -8,6 +8,7 @@ import type {
   FormInfo,
 } from "@opencode/client";
 import type { AssistantMessage, Event, Message, Part, ToolPart } from "@opencode-ai/sdk/v2";
+import { detectOpenCodeBackgroundShell } from "./openCodeBackgroundTasks.ts";
 import { openCodeV2Permission, openCodeV2Question } from "./openCodeV2Mapping.ts";
 
 export interface OpenCodeExecutionEvent {
@@ -24,10 +25,26 @@ export interface OpenCodeExecutionStartedEvent {
   readonly type: "synara.opencode.execution.started";
   readonly properties: { readonly sessionID: string };
 }
+interface OpenCodeShellExitEvent {
+  readonly id: string;
+  readonly type: "synara.opencode.shell.ended";
+  readonly properties: {
+    readonly shellId: string;
+    readonly status: "completed" | "failed" | "stopped";
+    readonly summary?: string;
+  };
+}
+
 export type NormalizedOpenCodeEvent =
   | Event
+  | OpenCodeShellExitEvent
   | OpenCodeExecutionEvent
-  | OpenCodeExecutionStartedEvent;
+  | OpenCodeExecutionStartedEvent
+  | {
+      readonly id: string;
+      readonly type: "synara.opencode.prompt.enqueued";
+      readonly properties: { readonly sessionID: string };
+    };
 export interface OpenCodeMessage {
   readonly info: Message;
   readonly parts: Part[];
@@ -230,6 +247,34 @@ export function createOpenCodeV2EventMapper(
   // so keep each block's native ordinal instead of inferring it from position.
   const blockOrdinals = new WeakMap<AssistantBlock, number>();
   const outcomes = new Map<string, OpenCodeExecutionEvent>();
+  const shellExits = new Map<string, OpenCodeShellExitEvent>();
+  function shellEnded(
+    eventId: string,
+    shellId: string,
+    status: OpenCodeShellExitEvent["properties"]["status"],
+    exit: unknown,
+  ): OpenCodeShellExitEvent {
+    const event: OpenCodeShellExitEvent = {
+      id: eventId,
+      type: "synara.opencode.shell.ended",
+      properties: {
+        shellId,
+        status,
+        ...(status === "failed" && typeof exit === "number"
+          ? { summary: `Exit code: ${exit}` }
+          : {}),
+      },
+    };
+    shellExits.set(shellId, event);
+    if (shellExits.size > 256) shellExits.delete(shellExits.keys().next().value!);
+    return event;
+  }
+  function completedShell(part: Part): OpenCodeShellExitEvent[] {
+    const shell = part.type === "tool" ? detectOpenCodeBackgroundShell(part) : null;
+    const outcome = shell ? shellExits.get(shell.taskId) : undefined;
+    // A fast command can exit before the tool result announces its background hand-off.
+    return outcome ? [outcome] : [];
+  }
   function rememberOutcome(event: OpenCodeExecutionEvent) {
     outcomes.set(event.properties.sessionID, event);
     if (outcomes.size > 256) outcomes.delete(outcomes.keys().next().value!);
@@ -268,10 +313,22 @@ export function createOpenCodeV2EventMapper(
         }),
       ),
       ...snapshot.parts.flatMap(completedChild),
+      ...snapshot.parts.flatMap(completedShell),
     ];
   }
   return (event: OpenCodeEvent): NormalizedOpenCodeEvent[] => {
     switch (event.type) {
+      case "shell.exited": {
+        const { id, status, exit } = event.data;
+        if (status === "running") return [];
+        const outcome =
+          status === "killed"
+            ? "stopped"
+            : status === "exited" && exit === 0
+              ? "completed"
+              : "failed";
+        return [shellEnded(event.id, id, outcome, exit)];
+      }
       case "permission.asked":
         return [
           { id: event.id, type: "permission.asked", properties: openCodeV2Permission(event.data) },
@@ -345,8 +402,39 @@ export function createOpenCodeV2EventMapper(
       }
       case "session.inbox.enqueued": {
         const item = event.data.item;
+        if (item.type === "user") {
+          // A new prompt admits work before execution, including subagent follow-ups.
+          return [
+            {
+              id: event.id,
+              type: "synara.opencode.prompt.enqueued",
+              properties: { sessionID: event.data.sessionID },
+            },
+          ];
+        }
         if (item.type !== "synthetic") return [];
         const metadata = item.payload.metadata;
+        if (metadata?.source === "shell" && typeof metadata.shellID === "string") {
+          if (metadata.state === "cancelled" || metadata.killed === true) {
+            return [shellEnded(event.id, metadata.shellID, "stopped", metadata.exit)];
+          }
+          if (metadata.state === "completed" || metadata.state === "error") {
+            const succeeded =
+              metadata.state === "completed" &&
+              metadata.exit === 0 &&
+              metadata.timeout !== true &&
+              metadata.signal === undefined;
+            return [
+              shellEnded(
+                event.id,
+                metadata.shellID,
+                succeeded ? "completed" : "failed",
+                metadata.exit,
+              ),
+            ];
+          }
+          return [];
+        }
         if (metadata?.source !== "subagent" || typeof metadata.childID !== "string") return [];
         const outcome =
           metadata.state === "completed"
@@ -548,6 +636,7 @@ export function createOpenCodeV2EventMapper(
             },
           },
           ...completedChild(part),
+          ...completedShell(part),
         ];
       }
       default:

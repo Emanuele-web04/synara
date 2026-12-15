@@ -1,6 +1,7 @@
 // FILE: useLiveThreadModelSelection.ts
 // Purpose: Connects a chat composer to the shared thread model-selection sync, so
-//          its model, effort and speed and the phone's stay in step live.
+//          its model, effort and speed and the phone's stay in step live. A mate's
+//          chat passes the mate's engine sync and its saved engine instead.
 // Layer: Chat composer hook
 // Exports: useLiveThreadModelSelection
 
@@ -13,7 +14,10 @@ import { readNativeApi } from "~/nativeApi";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { onComposerModelSelectionCommitted } from "../../composerModelSelectionCommits";
 import { toastManager } from "../ui/toast";
-import { createThreadModelSelectionSync } from "./threadModelSelectionSync";
+import {
+  createThreadModelSelectionSync,
+  type ThreadModelSelectionSync,
+} from "./threadModelSelectionSync";
 
 // One sync for every pane, so two panes on one chat share a single pending write.
 const threadModelSelectionSync = createThreadModelSelectionSync({
@@ -45,8 +49,11 @@ export function useLiveThreadModelSelection(input: {
   serverModelSelection: ModelSelection | null | undefined;
   /** What a send would store: the composer's normalized selection. */
   composerModelSelection: ModelSelection;
+  /** Where picks are stored instead of the thread (a mate chat: the mate's engine). */
+  sync?: ThreadModelSelectionSync;
 }) {
   const { threadId, serverModelSelection, composerModelSelection } = input;
+  const sync = input.sync ?? threadModelSelectionSync;
   const queuedTurns = useComposerDraftStore(
     (state) => state.draftsByThreadId[threadId]?.queuedTurns,
   );
@@ -56,26 +63,26 @@ export function useLiveThreadModelSelection(input: {
   );
 
   useLayoutEffect(() => {
-    threadModelSelectionSync.updateView({
+    sync.updateView({
       threadId,
       serverModelSelection,
       composerModelSelection,
       queuedModelSelections,
     });
-  }, [composerModelSelection, queuedModelSelections, serverModelSelection, threadId]);
+  }, [composerModelSelection, queuedModelSelections, serverModelSelection, sync, threadId]);
 
   useEffect(() => {
     const stopListening = onComposerModelSelectionCommitted((committedThreadId) => {
-      if (committedThreadId === threadId) threadModelSelectionSync.committed(threadId);
+      if (committedThreadId === threadId) sync.committed(threadId);
     });
     return () => {
       stopListening();
       // Leaving the chat stores a pick still waiting out its pause instead of dropping it.
-      threadModelSelectionSync.flush(threadId);
+      sync.flush(threadId);
     };
-  }, [threadId]);
+  }, [sync, threadId]);
 
   useEffect(() => {
-    threadModelSelectionSync.serverChanged(threadId);
-  }, [serverModelSelection, threadId]);
+    sync.serverChanged(threadId);
+  }, [serverModelSelection, sync, threadId]);
 }

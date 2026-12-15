@@ -69,6 +69,36 @@ describe("retired interface language preference", () => {
   });
 });
 
+describe("retired Synara Beta app icon", () => {
+  it("decodes a stored beta icon as the default icon without resetting other settings", () => {
+    const settings = Schema.decodeSync(Schema.fromJsonString(AppSettingsSchema))(
+      JSON.stringify({ desktopAppIcon: "beta", chatFontSizePx: 15, autoOpenDevicePane: false }),
+    );
+
+    expect(settings.desktopAppIcon).toBe("default");
+    expect(settings.chatFontSizePx).toBe(15);
+    expect(settings.autoOpenDevicePane).toBe(false);
+  });
+
+  it("keeps the icons this build still offers", () => {
+    for (const desktopAppIcon of ["default", "icon", "dark"] as const) {
+      expect(Schema.decodeSync(AppSettingsSchema)({ desktopAppIcon }).desktopAppIcon).toBe(
+        desktopAppIcon,
+      );
+    }
+  });
+});
+
+describe("turn inactivity settings", () => {
+  it.each(["off", "15", "default"] as const)("round trips %s", (turnIdleTimeout) => {
+    expect(appSettingsPatchToServerSettingsPatch({ turnIdleTimeout })).toEqual({ turnIdleTimeout });
+    expect(
+      serverSettingsToAppSettings({ ...DEFAULT_SERVER_SETTINGS_VIEW, turnIdleTimeout })
+        .turnIdleTimeout,
+    ).toBe(turnIdleTimeout);
+  });
+});
+
 describe("provider process priority settings", () => {
   it("defaults on and forwards explicit opt-out and reset to the server", () => {
     expect(Schema.decodeSync(AppSettingsSchema)({}).lowerProviderProcessPriority).toBe(true);
@@ -97,6 +127,23 @@ describe("source control writing settings", () => {
     });
     expect(appSettingsPatchToServerSettingsPatch({ sourceControlCustomInstructions: "" })).toEqual({
       sourceControlCustomInstructions: "",
+    });
+  });
+});
+
+describe("git attribution setting", () => {
+  it("defaults on and mirrors the server setting both ways", () => {
+    expect(Schema.decodeSync(AppSettingsSchema)({}).gitAttributionEnabled).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS_VIEW.gitAttributionEnabled).toBe(true);
+    expect(
+      serverSettingsToAppSettings({ ...DEFAULT_SERVER_SETTINGS_VIEW, gitAttributionEnabled: false })
+        .gitAttributionEnabled,
+    ).toBe(false);
+    expect(appSettingsPatchToServerSettingsPatch({ gitAttributionEnabled: false })).toEqual({
+      gitAttributionEnabled: false,
+    });
+    expect(appSettingsPatchToServerSettingsPatch({ gitAttributionEnabled: true })).toEqual({
+      gitAttributionEnabled: true,
     });
   });
 });
@@ -266,6 +313,40 @@ describe("resolveFollowUpDispatchMode", () => {
         hasLiveTurn: true,
       }),
     ).toBe("steer");
+  });
+
+  it("treats a turn that is about to start as live", () => {
+    // Between a send (or a steer that restarts the turn) and the turn's start,
+    // the phase is not running yet; steer must still steer, not fall back to queue.
+    expect(
+      resolveFollowUpDispatchMode({
+        behavior: "steer",
+        hasLiveTurn: false,
+        turnStarting: true,
+      }),
+    ).toBe("steer");
+    expect(
+      resolveFollowUpDispatchMode({
+        behavior: "queue",
+        hasLiveTurn: false,
+        turnStarting: true,
+      }),
+    ).toBe("queue");
+    expect(
+      resolveFollowUpDispatchMode({
+        behavior: "queue",
+        hasLiveTurn: false,
+        turnStarting: true,
+        useOppositeBehavior: true,
+      }),
+    ).toBe("steer");
+    expect(
+      resolveFollowUpDispatchMode({
+        behavior: "steer",
+        hasLiveTurn: false,
+        turnStarting: false,
+      }),
+    ).toBe("queue");
   });
 
   it("uses Ctrl/Cmd+Enter as a one-message inversion", () => {

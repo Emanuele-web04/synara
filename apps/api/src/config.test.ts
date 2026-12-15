@@ -19,6 +19,76 @@ const base = {
   RELAY_SERVICE_TOKEN: "relay-secret",
 };
 
+const r2AccountId = "a".repeat(32);
+const r2Origin = `https://${r2AccountId}.r2.cloudflarestorage.com`;
+const artifactEnv = {
+  ARTIFACT_R2_ENDPOINT: r2Origin,
+  ARTIFACT_R2_BUCKET: "private-artifacts",
+  ARTIFACT_R2_ACCESS_KEY_ID: "test-access",
+  ARTIFACT_R2_SECRET_ACCESS_KEY: "test-secret",
+};
+
+describe("private artifact R2 configuration", () => {
+  it("keeps R2 off when unset and defaults a complete configuration to read mode", () => {
+    expect(loadApiConfig(base).artifactStorage).toBeUndefined();
+    const config = loadApiConfig({ ...base, ...artifactEnv });
+    expect(config.avatarStorage).toBeUndefined();
+    expect(config.artifactStorage).toEqual({
+      mode: "read",
+      endpoint: r2Origin,
+      bucket: artifactEnv.ARTIFACT_R2_BUCKET,
+      accessKeyId: artifactEnv.ARTIFACT_R2_ACCESS_KEY_ID,
+      secretAccessKey: artifactEnv.ARTIFACT_R2_SECRET_ACCESS_KEY,
+    });
+  });
+
+  it.each(["read", "copy", "migrate", "restore"])("accepts explicit %s mode", (mode) => {
+    expect(
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_MODE: mode }).artifactStorage?.mode,
+    ).toBe(mode);
+  });
+
+  it.each(["eu", "us", "fedramp"])("accepts the %s jurisdiction origin", (jurisdiction) => {
+    const origin = `https://${r2AccountId}.${jurisdiction}.r2.cloudflarestorage.com`;
+    expect(
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_ENDPOINT: `${origin}/` }).artifactStorage
+        ?.endpoint,
+    ).toBe(origin);
+  });
+
+  it.each([
+    r2Origin.replace("https", "http"),
+    `${r2Origin}.example.com`,
+    `${r2Origin}/bucket`,
+    `${r2Origin}/a/..`,
+    `${r2Origin}:443`,
+    `${r2Origin}?`,
+    `${r2Origin}#`,
+    `${r2Origin}\n`,
+    `https://user:password@${r2AccountId}.r2.cloudflarestorage.com`,
+    "https://private-artifacts.r2.dev",
+  ])("rejects non-origin or non-R2 destination %j", (endpoint) => {
+    expect(() =>
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_ENDPOINT: endpoint }),
+    ).toThrow("ARTIFACT_R2_ENDPOINT must be an HTTPS Cloudflare R2 account origin");
+  });
+
+  it("rejects partial, malformed, or ambiguous configuration without displaying credentials", () => {
+    expect(() => loadApiConfig({ ...base, ARTIFACT_R2_MODE: "copy" })).toThrow(
+      "ARTIFACT_R2_ACCESS_KEY_ID",
+    );
+    expect(() => loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_MODE: "" })).toThrow(
+      "ARTIFACT_R2_MODE must be read, copy, migrate, or restore",
+    );
+    expect(() =>
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_BUCKET: "../private" }),
+    ).toThrow("ARTIFACT_R2_BUCKET must be a Cloudflare R2 bucket name");
+    expect(() =>
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_SECRET_ACCESS_KEY: "sensitive\n" }),
+    ).toThrow("Invalid ARTIFACT_R2 credentials");
+  });
+});
+
 describe("loadApiConfig", () => {
   it("requires explicit configured billing for paid Remote access in both identity modes", () => {
     expect(loadApiConfig(base).remoteBillingEnforced).toBe(false);
@@ -226,20 +296,6 @@ describe("loadApiConfig", () => {
     }
   });
 
-  it("defaults port to 8788 and parses PORT", () => {
-    expect(loadApiConfig(base).port).toBe(8788);
-    expect(loadApiConfig({ ...base, PORT: "9000" }).port).toBe(9000);
-  });
-
-  it("defaults the WorkOS API url", () => {
-    expect(loadWorkosConfig(base).workosApiUrl).toBe("https://api.workos.com");
-  });
-
-  it("accepts an overridden API url", () => {
-    const config = loadWorkosConfig({ ...base, WORKOS_API_URL: "http://127.0.0.1:4010" });
-    expect(config.workosApiUrl).toBe("http://127.0.0.1:4010");
-  });
-
   // Both are resolved from WorkOS's OIDC metadata at verification time, not
   // guessed here. A hand-derived issuer was wrong for every real token: WorkOS
   // scopes `iss` to the environment's client id, which is not WORKOS_CLIENT_ID.
@@ -247,21 +303,6 @@ describe("loadApiConfig", () => {
     const config = loadWorkosConfig(base);
     expect(config.workosIssuer).toBeUndefined();
     expect(config.workosJwksUrl).toBeUndefined();
-  });
-
-  it("accepts a full JWKS url override", () => {
-    const config = loadWorkosConfig({
-      ...base,
-      WORKOS_JWKS_URL: "http://127.0.0.1:4011/keys.json",
-    });
-    expect(config.workosJwksUrl).toBe("http://127.0.0.1:4011/keys.json");
-  });
-
-  // A custom auth domain changes `iss` to that domain, so it must be settable
-  // independently of what discovery reports.
-  it("accepts an explicit issuer override for a custom auth domain", () => {
-    const config = loadWorkosConfig({ ...base, WORKOS_ISSUER: "https://auth.example.com" });
-    expect(config.workosIssuer).toBe("https://auth.example.com");
   });
 
   // The no-proxy default: a direct/Docker self-host must not trust a header

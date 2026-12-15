@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  allowedDigestSources,
-  mergePinnedFocusItems,
-  validateDigestFocusItems,
-  wakeReceiptRequestId,
-} from "./digest";
+import { allowedDigestSources, mergePinnedFocusItems, validateDigestFocusItems } from "./digest";
 
 describe("project digest helpers", () => {
   it("drops focus items without a known source", () => {
@@ -42,15 +37,5 @@ describe("project digest helpers", () => {
       "pin-1",
       "gen-2",
     ]);
-  });
-
-  it("uses a stable wake receipt id for an event range", () => {
-    expect(
-      wakeReceiptRequestId({
-        projectId: "project-1",
-        fromInboxId: "a",
-        toInboxId: "b",
-      }),
-    ).toBe("wake:project-1:a:b");
   });
 });

@@ -198,12 +198,13 @@ const KEYBINDINGS: ResolvedKeybindingsConfig = [
   ...DEFAULT_SHORTCUT_FALLBACKS,
 ];
 
-function keydown(key: string, opts: { ctrl?: boolean; meta?: boolean } = {}) {
+function keydown(key: string, opts: { ctrl?: boolean; meta?: boolean; alt?: boolean } = {}) {
   const event = new FakeKeyboardEvent({
     key,
     code: `Digit${key}`,
     ctrlKey: opts.ctrl ?? false,
     metaKey: opts.meta ?? false,
+    altKey: opts.alt ?? false,
   });
   fakeWindow.dispatchEvent(event);
   return event;
@@ -213,6 +214,8 @@ interface HarnessOptions {
   terminalOpen?: boolean;
   workspaceLayout?: "both" | "terminal-only";
   workspaceActiveTab?: "terminal" | "chat";
+  keybindings?: ResolvedKeybindingsConfig;
+  dockHandlers?: boolean;
 }
 
 function mountHarness(options: HarnessOptions = {}) {
@@ -227,11 +230,16 @@ function mountHarness(options: HarnessOptions = {}) {
     setTerminalWorkspaceTab: vi.fn(),
     onCloseActiveThreadTab: vi.fn(() => true),
     onCloseDockTerminalPane: vi.fn(),
+    onToggleRightDock: vi.fn(),
+    onToggleDockTerminal: vi.fn(),
   };
+  const dockHandlers = options.dockHandlers ?? true;
   const render = () => {
     reactHarness.beginRender();
     useChatKeyboardShortcuts({
       onToggleDevicePanel: undefined,
+      onToggleRightDock: dockHandlers ? calls.onToggleRightDock : undefined,
+      onToggleDockTerminal: dockHandlers ? calls.onToggleDockTerminal : undefined,
       onSplitSurface: undefined,
       surfaceMode: "single",
       isFocusedPane: true,
@@ -257,7 +265,7 @@ function mountHarness(options: HarnessOptions = {}) {
         (workspaceLayout === "terminal-only" || workspaceActiveTab === "terminal"),
       terminalWorkspaceChatTabActive:
         terminalWorkspaceOpen && workspaceLayout === "both" && workspaceActiveTab === "chat",
-      keybindings: KEYBINDINGS,
+      keybindings: options.keybindings ?? KEYBINDINGS,
       toggleComposerFocus: vi.fn(),
       shouldRenderChatPaneContent: true,
       setThreadFindOpen: vi.fn(),
@@ -401,6 +409,43 @@ describe("mod+w chord ownership", () => {
   });
 });
 
+describe("right dock commands (issue #2155)", () => {
+  it("toggles a terminal beside the chat with the default mod+alt+j", () => {
+    const { calls } = mountHarness();
+    const event = keydown("j", { meta: true, alt: true });
+    expect(calls.onToggleDockTerminal).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+    expect(calls.onToggleRightDock).not.toHaveBeenCalled();
+  });
+
+  it("hides the dock from inside its focused terminal on macOS", () => {
+    fakeDocument.activeElement = new FakeElement(["xterm-helper-textarea"]);
+    const { calls } = mountHarness();
+    keydown("j", { meta: true, alt: true });
+    expect(calls.onToggleDockTerminal).toHaveBeenCalledTimes(1);
+    fakeDocument.activeElement = null;
+  });
+
+  it("runs the header dock toggle from a user binding", () => {
+    const { calls } = mountHarness({
+      keybindings: [
+        ...KEYBINDINGS,
+        { command: "rightDock.toggle", shortcut: shortcut("k", true, true) },
+      ],
+    });
+    const event = keydown("k", { meta: true, ctrl: true });
+    expect(calls.onToggleRightDock).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("leaves the chord untouched on a surface without a dock", () => {
+    const { calls } = mountHarness({ dockHandlers: false });
+    const event = keydown("j", { meta: true, alt: true });
+    expect(calls.onToggleDockTerminal).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+});
+
 describe("workspace tab switching (issue #1984)", () => {
   it("Ctrl+2 then Ctrl+1 round-trips through the real terminalStateStore", () => {
     const threadId = "thread-real" as never;
@@ -417,6 +462,8 @@ describe("workspace tab switching (issue #1984)", () => {
       reactHarness.beginRender();
       useChatKeyboardShortcuts({
         onToggleDevicePanel: undefined,
+        onToggleRightDock: undefined,
+        onToggleDockTerminal: undefined,
         onSplitSurface: undefined,
         surfaceMode: "single",
         isFocusedPane: true,

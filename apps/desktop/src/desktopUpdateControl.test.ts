@@ -94,7 +94,7 @@ function fixture(
 }
 
 describe("desktop updater control", () => {
-  it.each(["production", "beta", "remote"] as const)(
+  it.each(["production", "remote"] as const)(
     "confirms the %s update and flushes the commit reply before install",
     (flavor) => {
       const f = fixture({ flavor });

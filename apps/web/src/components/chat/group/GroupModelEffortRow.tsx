@@ -263,8 +263,9 @@ export function GroupEffortRow(props: {
     t,
   );
   const optionId = traits.primarySelectDescriptor?.id ?? null;
+  const promptInjectedValues = new Set(traits.promptInjectedValues);
   const effortOptions = traits.effortLevels.filter(
-    (option) => !traits.promptInjectedValues.includes(option.value),
+    (option) => !promptInjectedValues.has(option.value),
   );
   const hasOverride =
     optionId !== null &&

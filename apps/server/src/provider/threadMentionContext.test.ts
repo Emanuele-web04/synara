@@ -5,13 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { OrchestrationThreadMentionContext } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 
 import {
-  appendThreadMentionContextBlocks,
   formatThreadMentionContextBlock,
   resolveThreadMentionPromptProjection,
   THREAD_MENTION_MAX_CONTEXT_CHARS,
   THREAD_MENTION_MAX_TITLE_CHARS,
   THREAD_MENTION_MAX_TOTAL_CONTEXT_CHARS,
-  threadMentionContextSuffix,
 } from "./threadMentionContext.ts";
 
 function thread(
@@ -74,6 +72,18 @@ describe("thread mention prompt context", () => {
         "</mentioned_thread_context>",
       ].join("\n"),
     );
+  });
+
+  it("keeps Mate references navigational without loading or forwarding their contents", async () => {
+    const lookup = vi.fn(() => Effect.succeed(Option.none()));
+    const projection = await Effect.runPromise(
+      resolveThreadMentionPromptProjection({
+        mentions: [{ name: "Design Engineer", path: "mate://project-unused" }],
+        snapshotQuery: { getThreadMentionContextById: lookup },
+      }),
+    );
+    expect(lookup).not.toHaveBeenCalled();
+    expect(projection).toEqual({ contextBlocks: [], providerMentions: undefined });
   });
 
   it("formats a missing thread as a non-fatal context note", async () => {
@@ -165,17 +175,6 @@ describe("thread mention prompt context", () => {
     });
     expect(oversizedId.length).toBeLessThanOrEqual(256);
     expect(oversizedId.endsWith("</mentioned_thread_context>")).toBe(true);
-  });
-
-  it("builds an appendable suffix that stays outside the wrapped user message", () => {
-    expect(threadMentionContextSuffix([])).toBe("");
-    expect(threadMentionContextSuffix(["<block-a>", "<block-b>"])).toBe(
-      "\n\n<block-a>\n\n<block-b>",
-    );
-    expect(appendThreadMentionContextBlocks({ text: "hi", contextBlocks: [] })).toBe("hi");
-    expect(appendThreadMentionContextBlocks({ text: "hi", contextBlocks: ["<block>"] })).toBe(
-      "hi\n\n<block>",
-    );
   });
 
   it("reports omitted older messages from the total when only the newest page is loaded", () => {

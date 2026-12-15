@@ -34,12 +34,17 @@ export function TaskTextFields({
   const [notes, setNotes] = useState(todo.notes);
   // Adopt remote edits (another window, the row's inline rename) when not mid-edit.
   const [focusedField, setFocusedField] = useState<"title" | "notes" | null>(null);
-  useEffect(() => {
+  // Adjusted during render rather than in effects, so a remote edit never paints stale.
+  const [adoptedTitle, setAdoptedTitle] = useState({ focusedField, value: todo.title });
+  if (adoptedTitle.focusedField !== focusedField || adoptedTitle.value !== todo.title) {
+    setAdoptedTitle({ focusedField, value: todo.title });
     if (focusedField !== "title") setTitle(todo.title);
-  }, [focusedField, todo.title]);
-  useEffect(() => {
+  }
+  const [adoptedNotes, setAdoptedNotes] = useState({ focusedField, value: todo.notes });
+  if (adoptedNotes.focusedField !== focusedField || adoptedNotes.value !== todo.notes) {
+    setAdoptedNotes({ focusedField, value: todo.notes });
     if (focusedField !== "notes") setNotes(todo.notes);
-  }, [focusedField, todo.notes]);
+  }
 
   // Escape blurs the field too; the blur must not save what Escape discarded.
   const discardTitleOnBlurRef = useRef(false);
@@ -107,7 +112,7 @@ export function TaskTextFields({
         onFocus={() => focusField("notes")}
         onChange={(event) => setNotes(event.target.value)}
         onBlur={commitNotes}
-        className="font-system-ui field-sizing-content min-h-5 w-full resize-none bg-transparent text-ui-sm leading-relaxed text-muted-foreground outline-none placeholder:text-muted-foreground/70 focus:text-foreground"
+        className="font-system-ui field-sizing-content min-h-5 w-full resize-none bg-transparent text-ui-sm leading-relaxed text-muted-foreground outline-none placeholder:text-[var(--color-text-foreground-tertiary)] focus:text-foreground"
       />
     </div>
   );

@@ -268,6 +268,11 @@ it("cancels a scheduled capacity retry when switching to an ordinary chat", asyn
   }
 });
 
+function History() {
+  const history = useImportedHistory("imported", true);
+  return <ImportedHistoryButton history={history} />;
+}
+
 it("continues capacity recovery after backoff reaches its maximum delay", async () => {
   api.loadProjectImportHistory.mockReset();
   api.loadProjectImportHistory.mockRejectedValue(
@@ -277,10 +282,6 @@ it("continues capacity recovery after backoff reaches its maximum delay", async 
       retryAfterMs: 10_000,
     }),
   );
-  function History() {
-    const history = useImportedHistory("imported", true);
-    return <ImportedHistoryButton history={history} />;
-  }
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const screen = await render(<History />);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

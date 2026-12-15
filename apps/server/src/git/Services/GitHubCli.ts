@@ -324,9 +324,16 @@ export interface GitHubCliShape {
     readonly cwd: string;
     readonly repository: string;
     readonly number: number;
-    readonly action: "merge" | "ready" | "draft" | "close" | "reopen";
+    readonly action: "merge" | "ready" | "draft" | "close" | "reopen" | "approve";
     readonly mergeMethod?: PullRequestMergeMethod;
   }) => Effect.Effect<{ readonly mergeOutcome: "merged" | "enqueued" | null }, GitHubCliError>;
+
+  /** Bring a pull request's branch up to date with its base (`gh pr update-branch`). */
+  readonly updatePullRequestBranch: (input: {
+    readonly cwd: string;
+    readonly repository: string;
+    readonly number: number;
+  }) => Effect.Effect<void, GitHubCliError>;
 
   /**
    * Post an issue comment on a pull request as the authenticated gh user.
@@ -336,6 +343,16 @@ export interface GitHubCliShape {
     readonly repository: string;
     readonly number: number;
     readonly body: string;
+  }) => Effect.Effect<void, GitHubCliError>;
+
+  /**
+   * Rename a pull request as the authenticated gh user.
+   */
+  readonly editPullRequestTitle: (input: {
+    readonly cwd: string;
+    readonly repository: string;
+    readonly number: number;
+    readonly title: string;
   }) => Effect.Effect<void, GitHubCliError>;
 
   /**

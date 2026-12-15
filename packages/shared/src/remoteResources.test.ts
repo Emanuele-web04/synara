@@ -48,3 +48,37 @@ describe("decodeRemoteResourceReference", () => {
     ).toThrow();
   });
 });
+
+describe("attachment thumbnails", () => {
+  const attachmentId = "att_v2_0123456789abcdef0123456789abcdef";
+
+  it("routes the thumbnail variant to the same attachment URL", () => {
+    const { resource } = decodeRemoteResourceReference(
+      reference({ kind: "attachment", attachmentId, variant: "thumbnail" }),
+    );
+    expect(remoteResourceRoute(resource)).toEqual({
+      path: `/attachments/${attachmentId}?variant=thumbnail`,
+      method: "GET",
+      maxBodyBytes: 0,
+    });
+    expect(remoteResourceRoute({ kind: "attachment", attachmentId }).path).toBe(
+      `/attachments/${attachmentId}`,
+    );
+    expect(() =>
+      decodeRemoteResourceReference(reference({ kind: "attachment", attachmentId, variant: "x" })),
+    ).toThrow();
+  });
+
+  it("uploads a thumbnail as a small POST bound to its thread", () => {
+    const threadId = "ios:78B2F93C-528C-4AC3-A6E3-FD448E82695C:thread";
+    const { resource } = decodeRemoteResourceReference(
+      reference({ kind: "attachment-thumbnail-upload", threadId, attachmentId }),
+    );
+    const route = remoteResourceRoute(resource);
+    expect(route.method).toBe("POST");
+    expect(route.maxBodyBytes).toBe(256 * 1024);
+    expect(route.path).toBe(
+      `/api/attachments/thumbnail?${new URLSearchParams({ threadId, attachmentId })}`,
+    );
+  });
+});

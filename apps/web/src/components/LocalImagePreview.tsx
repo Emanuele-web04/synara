@@ -58,7 +58,7 @@ export function useLocalImagePreview(input: {
   onPreviewReady?: (() => void) | undefined;
   onPreviewError?: (() => void) | undefined;
 }): LocalImagePreviewState {
-  const { src, cwd, previewGrant } = input;
+  const { src, cwd, previewGrant, onPreviewError } = input;
   const previewUrl =
     input.resourceUrl ??
     buildLocalImageUrl({
@@ -91,12 +91,12 @@ export function useLocalImagePreview(input: {
     if (imageError) {
       if (errorNotifiedFor.current !== previewUrl) {
         errorNotifiedFor.current = previewUrl;
-        input.onPreviewError?.();
+        onPreviewError?.();
       }
     } else {
       errorNotifiedFor.current = null;
     }
-  }, [imageError, input.onPreviewError, previewUrl]);
+  }, [imageError, onPreviewError, previewUrl]);
   // A generation distinguishes separate visits to the same URL. This keeps an
   // A -> B -> A transition from reviving A's old error branch (which contains
   // no <img> and therefore cannot retry), and rejects stale image events.

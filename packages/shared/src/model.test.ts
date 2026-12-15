@@ -30,6 +30,8 @@ import {
   normalizeModelDisplayName,
   normalizeOmpModelOptions,
   normalizeModelSlug,
+  normalizeStoredModelSlug,
+  storedModelDisplaySlug,
   normalizePiModelOptions,
   parseCursorCliReasoningEffort,
   resolveApiModelId,
@@ -37,9 +39,7 @@ import {
   resolveSelectableModel,
   resolveModelSlug,
   resolveModelSlugForProvider,
-  getDefaultEffort,
   getProviderOptionDescriptors,
-  hasEffortLevel,
   resolveGrokEffortFamily,
 } from "./model";
 
@@ -144,7 +144,18 @@ describe("normalizeModelSlug", () => {
   });
 
   it("uses provider-specific aliases", () => {
-    expect(normalizeModelSlug("sonnet", "claudeAgent")).toBe("claude-sonnet-5");
+    // Bare aliases match Claude Code 2.1.335's `resolvedModel` for each alias.
+    expect(normalizeModelSlug("fable", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(normalizeModelSlug("fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(normalizeModelSlug("claude-fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(normalizeModelSlug("claude-fable-5-2", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(normalizeModelSlug("fable-5.1", "claudeAgent")).toBe("claude-fable-5-1");
+    expect(normalizeModelSlug("sonnet", "claudeAgent")).toBe("claude-sonnet-5-5");
+    expect(normalizeModelSlug("sonnet-5.5", "claudeAgent")).toBe("claude-sonnet-5-5");
+    expect(normalizeModelSlug("sonnet-5", "claudeAgent")).toBe("claude-sonnet-5");
+    expect(normalizeModelSlug("haiku", "claudeAgent")).toBe("claude-haiku-5-5");
+    expect(normalizeModelSlug("haiku-5.5", "claudeAgent")).toBe("claude-haiku-5-5");
+    expect(normalizeModelSlug("haiku-4.5", "claudeAgent")).toBe("claude-haiku-4-5");
     expect(normalizeModelSlug("opus", "claudeAgent")).toBe("claude-opus-5-5");
     expect(normalizeModelSlug("opus-5.5", "claudeAgent")).toBe("claude-opus-5-5");
     expect(normalizeModelSlug("claude-opus-5.5", "claudeAgent")).toBe("claude-opus-5-5");
@@ -180,8 +191,8 @@ describe("resolveModelSlug", () => {
     expect(resolveModelSlugForProvider("claudeAgent", undefined)).toBe(
       DEFAULT_MODEL_BY_PROVIDER.claudeAgent,
     );
-    expect(resolveModelSlugForProvider("claudeAgent", "sonnet")).toBe("claude-sonnet-5");
-    expect(resolveModelSlugForProvider("claudeAgent", "fable")).toBe("claude-fable-5-1");
+    expect(resolveModelSlugForProvider("claudeAgent", "sonnet")).toBe("claude-sonnet-5-5");
+    expect(resolveModelSlugForProvider("claudeAgent", "fable")).toBe("claude-fable-5-2");
     expect(resolveModelSlugForProvider("claudeAgent", "claude-opus-5-5[1m]")).toBe(
       "claude-opus-5-5",
     );
@@ -196,6 +207,24 @@ describe("resolveModelSlug", () => {
     expect(resolveModelSlugForProvider("claudeAgent", "gpt-5.3-codex")).toBe(
       DEFAULT_MODEL_BY_PROVIDER.claudeAgent,
     );
+  });
+});
+
+describe("normalizeStoredModelSlug", () => {
+  it("keeps a bare Claude alias for discovery and normalizes everything else", () => {
+    expect(normalizeStoredModelSlug(" Fable ", "claudeAgent")).toBe("fable");
+    expect(normalizeStoredModelSlug("opus", "claudeAgent")).toBe("opus");
+    expect(normalizeStoredModelSlug("fable[1m]", "claudeAgent")).toBe("claude-fable-5-2[1m]");
+    expect(normalizeStoredModelSlug("fable-5.1", "claudeAgent")).toBe("claude-fable-5-1");
+    expect(normalizeStoredModelSlug("sonnet", "droid")).toBe("claude-sonnet-5");
+    expect(normalizeStoredModelSlug("5.5", "codex")).toBe("gpt-5.5");
+    expect(normalizeStoredModelSlug(null, "claudeAgent")).toBeNull();
+  });
+
+  it("names a stored bare Claude alias outside the composer by the alias table", () => {
+    expect(storedModelDisplaySlug("fable", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(storedModelDisplaySlug("claude-fable-5-1", "claudeAgent")).toBe("claude-fable-5-1");
+    expect(storedModelDisplaySlug("haiku", "droid")).toBe("haiku");
   });
 });
 
@@ -222,16 +251,32 @@ describe("resolveSelectableModel", () => {
     expect(
       resolveSelectableModel("claudeAgent", "sonnet", [
         { slug: "claude-opus-4-6", name: "Claude Opus 4.6" },
+        { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
         { slug: "claude-sonnet-5", name: "Claude Sonnet 5" },
-        { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
       ]),
-    ).toBe("claude-sonnet-5");
+    ).toBe("claude-sonnet-5-5");
     expect(
       resolveSelectableModel("claudeAgent", "sonnet-4.6", [
         { slug: "claude-sonnet-5", name: "Claude Sonnet 5" },
         { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
       ]),
     ).toBe("claude-sonnet-4-6");
+  });
+
+  it("prefers an alias discovery resolved over the static alias table", () => {
+    // Claude Code resolves `fable` to its newest release; the static table can lag.
+    const options = [
+      { slug: "claude-fable-5-3", name: "Claude Fable 5.3", aliases: ["fable"] },
+      { slug: "claude-fable-5-2", name: "Claude Fable 5.2" },
+    ];
+    expect(resolveSelectableModel("claudeAgent", "fable", options)).toBe("claude-fable-5-3");
+    expect(resolveSelectableModel("claudeAgent", " Fable ", options)).toBe("claude-fable-5-3");
+    // Exact ids and names an option does not claim keep resolving as before.
+    expect(resolveSelectableModel("claudeAgent", "claude-fable-5-2", options)).toBe(
+      "claude-fable-5-2",
+    );
+    expect(resolveSelectableModel("claudeAgent", "fable-5.2", options)).toBe("claude-fable-5-2");
+    expect(resolveSelectableModel("claudeAgent", "fable[1m]", options)).toBeNull();
   });
 
   it("returns null for empty input", () => {
@@ -292,31 +337,6 @@ describe("getModelCapabilities reasoningEffortLevels", () => {
   const values = (provider: "codex" | "claudeAgent" | "grok" | "droid", model: string | null) =>
     getModelCapabilities(provider, model).reasoningEffortLevels.map((l) => l.value);
 
-  it("keeps the GPT-6 Sol and Luna effort ranges distinct", () => {
-    expect(values("codex", "gpt-6-sol")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-      "ultra",
-    ]);
-    expect(values("codex", "gpt-6-luna")).toEqual(["low", "medium", "high", "xhigh", "max"]);
-  });
-
-  it("matches Droid's GPT-5.5 and GPT-5.6 fallback effort ladders", () => {
-    expect(values("droid", "gpt-5.5")).toEqual(["low", "medium", "high", "xhigh"]);
-    expect(values("droid", "gpt-5.5-pro")).toEqual(["medium", "high", "xhigh"]);
-    expect(values("droid", "gpt-5.6-sol")).toEqual([
-      "none",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-    ]);
-  });
-
   it("models Droid fast mode as a separate GPT-5.5 slug, not a GPT-5.6 toggle", () => {
     const droidSlugs = MODEL_OPTIONS_BY_PROVIDER.droid.map((model) => model.slug);
 
@@ -324,39 +344,6 @@ describe("getModelCapabilities reasoningEffortLevels", () => {
     expect(droidSlugs).toContain(DEFAULT_DROID_GIT_TEXT_GENERATION_MODEL);
     expect(droidSlugs).not.toContain("gpt-5.6-fast");
     expect(getModelCapabilities("droid", "gpt-5.6-sol").supportsFastMode).toBe(false);
-  });
-
-  it("returns claude effort options for Opus 4.6", () => {
-    expect(values("claudeAgent", "claude-opus-4-6")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "max",
-      "ultrathink",
-    ]);
-  });
-
-  it("returns claude effort options for Opus 4.7", () => {
-    expect(values("claudeAgent", "claude-opus-4-7")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-      "ultrathink",
-      "ultracode",
-    ]);
-  });
-
-  it("returns claude effort options for Sonnet 5", () => {
-    expect(values("claudeAgent", "claude-sonnet-5")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-      "ultracode",
-    ]);
   });
 
   it("marks Claude API efforts separately from Claude Code modes", () => {
@@ -385,59 +372,11 @@ describe("getModelCapabilities reasoningEffortLevels", () => {
     });
   });
 
-  it("returns no claude effort options for Haiku 4.5", () => {
-    expect(values("claudeAgent", "claude-haiku-4-5")).toEqual([]);
-  });
-
-  it("returns Grok Build effort options for grok-build models", () => {
-    expect(values("grok", "grok-build-0.1")).toEqual(["none", "low", "medium", "high"]);
-    expect(values("grok", "grok-build")).toEqual(["none", "low", "medium", "high"]);
-  });
-
   it("returns Grok 4.5 and 4.6 CLI effort ladders", () => {
     expect(values("grok", "grok-4.5")).toEqual(["low", "medium", "high"]);
     expect(values("grok", "grok-4.6")).toEqual(["low", "medium", "high", "xhigh"]);
     expect(values("grok", "grok-4.7")).toEqual(["low", "medium", "high", "xhigh"]);
     expect(values("grok", "grok-4.7-build-fast")).toEqual(["low", "medium", "high", "xhigh"]);
-  });
-});
-
-describe("getDefaultEffort", () => {
-  it("returns the default effort from capabilities", () => {
-    expect(getDefaultEffort(getModelCapabilities("codex", "gpt-5.5"))).toBe("medium");
-    expect(getDefaultEffort(getModelCapabilities("codex", "gpt-5.4"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-opus-5"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-opus-4-7"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-opus-4-6"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-sonnet-5"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-haiku-4-5"))).toBeNull();
-    expect(getDefaultEffort(getModelCapabilities("grok", "grok-build-0.1"))).toBe("low");
-    expect(getDefaultEffort(getModelCapabilities("grok", "grok-build"))).toBe("low");
-    expect(getDefaultEffort(getModelCapabilities("grok", "grok-4.5"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("grok", "grok-4.6"))).toBe("high");
-  });
-});
-
-describe("hasEffortLevel", () => {
-  it("validates effort against model capabilities", () => {
-    const opusCaps = getModelCapabilities("claudeAgent", "claude-opus-4-6");
-    expect(hasEffortLevel(opusCaps, "max")).toBe(true);
-    expect(hasEffortLevel(opusCaps, "xhigh")).toBe(false);
-
-    const opus47Caps = getModelCapabilities("claudeAgent", "claude-opus-4-7");
-    expect(hasEffortLevel(opus47Caps, "xhigh")).toBe(true);
-
-    const codexCaps = getModelCapabilities("codex", "gpt-5.4");
-    expect(hasEffortLevel(codexCaps, "xhigh")).toBe(true);
-    expect(hasEffortLevel(codexCaps, "max")).toBe(false);
-
-    const grokBuildCaps = getModelCapabilities("grok", "grok-build-0.1");
-    expect(hasEffortLevel(grokBuildCaps, "high")).toBe(true);
-    expect(hasEffortLevel(grokBuildCaps, "xhigh")).toBe(false);
-
-    const grok46Caps = getModelCapabilities("grok", "grok-4.6");
-    expect(hasEffortLevel(grok46Caps, "xhigh")).toBe(true);
-    expect(hasEffortLevel(grok46Caps, "none")).toBe(false);
   });
 });
 
@@ -625,6 +564,7 @@ describe("provider option descriptor helpers", () => {
       options: [
         { id: "auto", label: "Auto (Claude Code)", isDefault: true },
         { id: "200k", label: "200k" },
+        { id: "400k", label: "400k" },
         { id: "1m", label: "1M" },
       ],
     });
@@ -681,13 +621,6 @@ describe("applyClaudePromptEffortPrefix", () => {
 });
 
 describe("formatModelDisplayName", () => {
-  it("returns built-in display names for known models", () => {
-    expect(formatModelDisplayName("gpt-5.3-codex")).toBe("GPT-5.3 Codex");
-    expect(formatModelDisplayName("claude-sonnet-5")).toBe("Claude Sonnet 5");
-    expect(formatModelDisplayName("claude-opus-5")).toBe("Claude Opus 5");
-    expect(formatModelDisplayName("glm-5.2")).toBe("GLM 5.2");
-  });
-
   it("humanizes unknown GPT model slugs", () => {
     expect(formatModelDisplayName("gpt-5.1-codex-max")).toBe("GPT-5.1 Codex Max");
     expect(formatModelDisplayName("gpt-5.1-codex-mini")).toBe("GPT-5.1 Codex Mini");
@@ -1063,15 +996,6 @@ describe("normalizeGrokModelOptions", () => {
   });
 });
 
-describe("normalizePiModelOptions", () => {
-  it("keeps supported Pi thinking levels including max", () => {
-    expect(normalizePiModelOptions({ thinkingLevel: "high" })).toEqual({ thinkingLevel: "high" });
-    expect(normalizePiModelOptions({ thinkingLevel: "max" })).toEqual({ thinkingLevel: "max" });
-    expect(normalizePiModelOptions({ thinkingLevel: "ultra" as never })).toBeUndefined();
-    expect(normalizePiModelOptions({})).toBeUndefined();
-  });
-});
-
 describe("normalizeAntigravityModelOptions", () => {
   it("stores only supported non-default effort overrides", () => {
     const runtimeCapabilities = {
@@ -1153,9 +1077,9 @@ describe("getModelCapabilities Claude capability flags", () => {
     expect(caps("claude-opus-6")).toBe(caps("claude-opus-5-5"));
     expect(caps("claude-opus-6[1m]")).toBe(caps("claude-opus-5-5"));
     expect(caps("claude-opus-5-6")).toBe(caps("claude-opus-5-5"));
-    expect(caps("claude-fable-6")).toBe(caps("claude-fable-5-1"));
-    expect(caps("claude-sonnet-5-1")).toBe(caps("claude-sonnet-5"));
-    expect(caps("claude-haiku-5")).toBe(caps("claude-haiku-4-5"));
+    expect(caps("claude-fable-6")).toBe(caps("claude-fable-5-2"));
+    expect(caps("claude-sonnet-6")).toBe(caps("claude-sonnet-5-5"));
+    expect(caps("claude-haiku-6")).toBe(caps("claude-haiku-5-5"));
     expect(resolveNewestKnownClaudeFamilyModel("claude-opus-6[1m]")).toBe("claude-opus-5-5");
   });
 

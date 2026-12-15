@@ -17,6 +17,7 @@ const harness = vi.hoisted(() => ({
     id: ThreadId;
     projectId: ProjectId;
     parentThreadId?: ThreadId;
+    associatedWorktreePath?: string;
     session: { status: string } | null;
   }>,
   orphanResolver: vi.fn(),
@@ -52,7 +53,8 @@ vi.mock("../threadDerivation", () => ({
   getThreadsFromState: () => harness.threads,
 }));
 
-vi.mock("../worktreeCleanup", () => ({
+vi.mock("../worktreeCleanup", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../worktreeCleanup")>()),
   formatWorktreePathForDisplay: (path: string) => path,
   getOrphanedWorktreePathForThread: harness.orphanResolver,
 }));
@@ -179,6 +181,34 @@ describe("deleteActiveThreadFromClient", () => {
 
     expect(harness.orphanResolver).toHaveBeenCalledWith([THREAD], THREAD_ID);
     expect(harness.confirm).not.toHaveBeenCalled();
+    expect(removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it("defers family worktree cleanup and keeps a worktree a surviving thread claimed meanwhile", async () => {
+    const path = "/repo-worktree";
+    harness.orphanedWorktreePath = path;
+    harness.confirm.mockResolvedValue(true);
+    const deferredWorktreeRemovals = new Map<string, (() => Promise<void>) | null>();
+    const removeWorktree = vi.fn();
+
+    await deleteActiveThreadFromClient({
+      threadId: THREAD_ID,
+      deferredWorktreeRemovals,
+      onDeleted: vi.fn(),
+      removeWorktree,
+    });
+
+    expect(harness.dispatchCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ requireActive: true }),
+    );
+    expect(removeWorktree).not.toHaveBeenCalled();
+    expect(deferredWorktreeRemovals.get(path)).toEqual(expect.any(Function));
+    harness.threads.push({
+      ...THREAD,
+      id: ThreadId.makeUnsafe("new-owner"),
+      associatedWorktreePath: path,
+    });
+    await deferredWorktreeRemovals.get(path)?.();
     expect(removeWorktree).not.toHaveBeenCalled();
   });
 

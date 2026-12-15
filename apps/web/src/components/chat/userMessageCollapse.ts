@@ -18,3 +18,19 @@ export function userMessageLikelyOverflows(text: string): boolean {
   }
   return false;
 }
+
+// First-paint hint for the bubble shape before the rendered height is measured: short
+// messages without a newline usually fit on one line. The measurement corrects it.
+const SINGLE_LINE_USER_MESSAGE_MAX_CHARS = 60;
+
+export function userMessageLikelySingleLine(text: string): boolean {
+  return text.length <= SINGLE_LINE_USER_MESSAGE_MAX_CHARS && !text.includes("\n");
+}
+
+// A rendered body counts as multi-line once it is taller than one and a half lines.
+export function isMultiLineUserMessageHeight(
+  contentHeightPx: number,
+  lineHeightPx: number,
+): boolean {
+  return contentHeightPx > lineHeightPx * 1.5;
+}

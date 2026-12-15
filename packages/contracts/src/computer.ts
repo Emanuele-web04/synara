@@ -80,6 +80,7 @@ export const COMPUTER_DELIVERY_PATH_MAX_LENGTH = 64;
  * because a backend enumerator must clamp its own list to this.
  */
 export const COMPUTER_WINDOW_LIST_MAX_LENGTH = 512;
+export const COMPUTER_APP_LIST_MAX_LENGTH = 1_024;
 /**
  * A sane ceiling on one window's `occludedBy` entries, far below the list
  * maximum: stacking metadata is an N² hint in the worst case, and no caller
@@ -741,7 +742,7 @@ export type ComputerApp = typeof ComputerApp.Type;
 
 export const ComputerListAppsResult = Schema.Struct({
   computerId: ComputerId,
-  apps: Schema.Array(ComputerApp).check(Schema.isMaxLength(1_024)),
+  apps: Schema.Array(ComputerApp).check(Schema.isMaxLength(COMPUTER_APP_LIST_MAX_LENGTH)),
   availability: ComputerAvailability,
 });
 export type ComputerListAppsResult = typeof ComputerListAppsResult.Type;
@@ -828,7 +829,9 @@ export type ComputerAccessibilityTreeWindow = typeof ComputerAccessibilityTreeWi
  */
 export const ComputerAccessibilityTreeResult = Schema.Struct({
   computerId: ComputerId,
-  apps: Schema.Array(ComputerAccessibilityTreeApp).check(Schema.isMaxLength(1_024)),
+  apps: Schema.Array(ComputerAccessibilityTreeApp).check(
+    Schema.isMaxLength(COMPUTER_APP_LIST_MAX_LENGTH),
+  ),
   windows: Schema.Array(ComputerAccessibilityTreeWindow).check(
     Schema.isMaxLength(COMPUTER_WINDOW_LIST_MAX_LENGTH),
   ),
@@ -913,6 +916,8 @@ export const ComputerLaunchAppResult = Schema.Struct({
   /** Observed desktop focus change during launch, including app-initiated activation. */
   focusChangedDuringLaunch: Schema.optional(Schema.Boolean),
   pid: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 0x7fffffff }))),
+  /** A visible current-Space window was independently observed for the launched PID and bundle. */
+  visibleWindowObserved: Schema.optional(Schema.Literal(true)),
   /** Launch delivery and usable-window readiness are separate facts. */
   windowStatus: Schema.optional(Schema.Literals(["ready", "no_usable_window", "not_checked"])),
   windowReason: Schema.optional(

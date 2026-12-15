@@ -1,25 +1,42 @@
-import { relative } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { BaseSequencer, createVitest, type TestSpecification } from "vitest/node";
 
 const serverRoot = fileURLToPath(new URL("../apps/server/", import.meta.url));
+// Opening the CI config rebuilds its dependency bundle. Never replace the
+// cache of a server suite running concurrently in this checkout.
+const cacheDir = mkdtempSync(join(tmpdir(), "server-ci-shards-"));
+afterAll(() => rmSync(cacheDir, { recursive: true, force: true }));
 const count = 3;
 // Expected placement must not come from the config being checked.
 const expectedPins: Record<string, number> = {
-  "src/orchestration/Layers/ProviderCommandReactor.test.ts": 2,
   "src/accountLiveActivityReporter.test.ts": 2,
+  // ProviderCommandReactor.test.ts was split into these seven files; all stay on shard 2.
+  "src/orchestration/Layers/ProviderCommandReactor.test.ts": 2,
+  "src/orchestration/Layers/ProviderCommandReactor.claudeCacheReview.test.ts": 2,
+  "src/orchestration/Layers/ProviderCommandReactor.deliveryRecovery.test.ts": 2,
+  "src/orchestration/Layers/ProviderCommandReactor.resumeAndEdits.test.ts": 2,
+  "src/orchestration/Layers/ProviderCommandReactor.turnStart.test.ts": 2,
+  "src/orchestration/Layers/ProviderCommandReactor.queueAndHandoff.test.ts": 2,
+  "src/orchestration/Layers/ProviderCommandReactor.sessionLifecycle.test.ts": 2,
 };
 
 const name = (file: TestSpecification) => relative(serverRoot, file.moduleId).replaceAll("\\", "/");
 
 async function collectShard(index: number) {
-  const vitest = await createVitest("test", {
-    root: serverRoot,
-    config: "vitest.config.ts",
-    watch: false,
-    shard: `${index}/${count}`,
-  });
+  const vitest = await createVitest(
+    "test",
+    {
+      root: serverRoot,
+      config: "vitest.unit.ci.config.ts",
+      watch: false,
+      shard: `${index}/${count}`,
+    },
+    { cacheDir },
+  );
   try {
     const files = await vitest.globTestSpecifications();
     const Sequencer = vitest.config.sequence.sequencer;

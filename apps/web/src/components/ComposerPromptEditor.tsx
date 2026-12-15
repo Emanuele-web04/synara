@@ -45,6 +45,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ClipboardEventHandler,
   type Ref,
 } from "react";
@@ -54,6 +55,7 @@ import {
   collapseExpandedComposerCursor,
   expandCollapsedComposerCursor,
   isCollapsedCursorAdjacentToInlineToken,
+  resolveComposerCursor,
   type ComposerCommandKey,
 } from "~/composer-logic";
 import {
@@ -96,6 +98,8 @@ import {
 
 const COMPOSER_EDITOR_HMR_KEY = `composer-editor-${Math.random().toString(36).slice(2)}`;
 
+const COMPOSER_TEXT_SCROLL_CLASS_NAME = "max-h-[200px] overflow-y-auto";
+
 const ComposerRemoveTerminalContextContext = createContext<(contextId: string) => void>(() => {});
 
 // Node classes imported from ./composer-nodes
@@ -116,6 +120,9 @@ function terminalContextSignature(contexts: ReadonlyArray<TerminalContextDraft>)
     )
     .join("\u001e");
 }
+
+// Shared fallback so an absent prop keeps one identity across renders (effect deps).
+const EMPTY_MENTION_REFERENCES: ReadonlyArray<ProviderMentionReference> = [];
 
 function mentionReferencesSignature(mentions: ReadonlyArray<ProviderMentionReference>): string {
   return mentions.map((mention) => `${mention.name}\u0000${mention.path}`).join("\u0001");
@@ -506,6 +513,11 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
+  /**
+   * Takes DOM focus with the caret at the end, without reporting a change.
+   * For callers inside a commit, where the draft may still be settling.
+   */
+  claimFocusAtEnd: () => void;
   isFocused: () => boolean;
   readSnapshot: () => {
     value: string;
@@ -963,22 +975,25 @@ function ComposerPromptEditorInner({
   onPaste,
   editorRef,
 }: ComposerPromptEditorInnerProps) {
-  const mentionReferences = mentionReferencesProp ?? [];
+  const mentionReferences = mentionReferencesProp ?? EMPTY_MENTION_REFERENCES;
   const [editor] = useLexicalComposerContext();
   const isEditable = useLexicalEditable();
   const onChangeRef = useRef(onChange);
-  const initialCursor = clampCollapsedComposerCursor(value, cursor);
   const terminalContextsSignature = terminalContextSignature(terminalContexts);
   const terminalContextsSignatureRef = useRef(terminalContextsSignature);
   const mentionsSignature = mentionReferencesSignature(mentionReferences);
   const mentionsSignatureRef = useRef(mentionsSignature);
-  const snapshotRef = useRef({
-    value,
-    cursor: initialCursor,
-    expandedCursor: expandCollapsedComposerCursor(value, initialCursor),
-    selectionCollapsed: true,
-    terminalContextIds: terminalContexts.map((context) => context.id),
+  const [initialSnapshot] = useState(() => {
+    const initialCursor = clampCollapsedComposerCursor(value, cursor);
+    return {
+      value,
+      cursor: initialCursor,
+      expandedCursor: expandCollapsedComposerCursor(value, initialCursor),
+      selectionCollapsed: true,
+      terminalContextIds: terminalContexts.map((context) => context.id),
+    };
   });
+  const snapshotRef = useRef(initialSnapshot);
   const isApplyingControlledUpdateRef = useRef(false);
 
   useEffect(() => {
@@ -1017,8 +1032,12 @@ function ComposerPromptEditorInner({
   }, [disabled, editor, isEditable]);
 
   useLayoutEffect(() => {
-    const normalizedCursor = clampCollapsedComposerCursor(value, cursor);
     const previousSnapshot = snapshotRef.current;
+    // Local edits already carry a bounded cursor from the Lexical change event.
+    const normalizedCursor =
+      previousSnapshot.value === value && previousSnapshot.cursor === cursor
+        ? cursor
+        : clampCollapsedComposerCursor(value, cursor);
     const contextsChanged = terminalContextsSignatureRef.current !== terminalContextsSignature;
     const mentionsChanged = mentionsSignatureRef.current !== mentionsSignature;
     if (
@@ -1103,6 +1122,24 @@ function ComposerPromptEditorInner({
     [editor],
   );
 
+  const claimFocusAtEnd = useCallback(() => {
+    const rootElement = editor.getRootElement();
+    if (!rootElement) return;
+    const endCursor = collapseExpandedComposerCursor(
+      snapshotRef.current.value,
+      snapshotRef.current.value.length,
+    );
+    rootElement.focus();
+    // Same guard as a controlled update: the caret move must not surface as a user edit.
+    isApplyingControlledUpdateRef.current = true;
+    editor.update(() => {
+      $setSelectionAtComposerOffset(endCursor);
+    });
+    queueMicrotask(() => {
+      isApplyingControlledUpdateRef.current = false;
+    });
+  }, [editor]);
+
   const blurEditor = useCallback(() => {
     editor.getRootElement()?.blur();
   }, [editor]);
@@ -1130,18 +1167,13 @@ function ComposerPromptEditorInner({
       const selection = $getSelection();
       const selectionCollapsed = !$isRangeSelection(selection) || selection.isCollapsed();
       const nextValue = $getRoot().getTextContent();
-      const fallbackCursor = clampCollapsedComposerCursor(nextValue, snapshotRef.current.cursor);
       const nextCursor = clampCollapsedComposerCursor(
         nextValue,
-        $readSelectionOffsetFromEditorState(fallbackCursor),
-      );
-      const fallbackExpandedCursor = clampExpandedCursor(
-        nextValue,
-        snapshotRef.current.expandedCursor,
+        $readSelectionOffsetFromEditorState(snapshotRef.current.cursor),
       );
       const nextExpandedCursor = clampExpandedCursor(
         nextValue,
-        $readExpandedSelectionOffsetFromEditorState(fallbackExpandedCursor),
+        $readExpandedSelectionOffsetFromEditorState(snapshotRef.current.expandedCursor),
       );
       const terminalContextIds = collectTerminalContextIds($getRoot());
       snapshot = {
@@ -1172,10 +1204,11 @@ function ComposerPromptEditorInner({
           ),
         );
       },
+      claimFocusAtEnd,
       isFocused: isEditorFocused,
       readSnapshot,
     }),
-    [blurEditor, focusAt, isEditorFocused, readSnapshot],
+    [blurEditor, claimFocusAtEnd, focusAt, isEditorFocused, readSnapshot],
   );
 
   const handleEditorChange = useCallback((editorState: EditorState) => {
@@ -1183,18 +1216,17 @@ function ComposerPromptEditorInner({
       const selection = $getSelection();
       const selectionCollapsed = !$isRangeSelection(selection) || selection.isCollapsed();
       const nextValue = $getRoot().getTextContent();
-      const fallbackCursor = clampCollapsedComposerCursor(nextValue, snapshotRef.current.cursor);
-      const nextCursor = clampCollapsedComposerCursor(
+      const {
+        cursor: nextCursor,
+        left,
+        right,
+      } = resolveComposerCursor(
         nextValue,
-        $readSelectionOffsetFromEditorState(fallbackCursor),
-      );
-      const fallbackExpandedCursor = clampExpandedCursor(
-        nextValue,
-        snapshotRef.current.expandedCursor,
+        $readSelectionOffsetFromEditorState(snapshotRef.current.cursor),
       );
       const nextExpandedCursor = clampExpandedCursor(
         nextValue,
-        $readExpandedSelectionOffsetFromEditorState(fallbackExpandedCursor),
+        $readExpandedSelectionOffsetFromEditorState(snapshotRef.current.expandedCursor),
       );
       const terminalContextIds = collectTerminalContextIds($getRoot());
       const previousSnapshot = snapshotRef.current;
@@ -1217,14 +1249,11 @@ function ComposerPromptEditorInner({
         selectionCollapsed,
         terminalContextIds,
       };
-      const cursorAdjacentToMention =
-        isCollapsedCursorAdjacentToInlineToken(nextValue, nextCursor, "left") ||
-        isCollapsedCursorAdjacentToInlineToken(nextValue, nextCursor, "right");
       onChangeRef.current(
         nextValue,
         nextCursor,
         nextExpandedCursor,
-        cursorAdjacentToMention,
+        left || right,
         terminalContextIds,
       );
     });
@@ -1232,15 +1261,16 @@ function ComposerPromptEditorInner({
 
   return (
     <ComposerRemoveTerminalContextContext.Provider value={onRemoveTerminalContext}>
-      {/* With a prediction, the editor and its ghost text share one grid cell, so the field is
-          as tall as whichever is taller: the ghost's rows grow the composer instead of
-          spilling over the controls below. */}
-      <div className={cn("relative", prediction && "grid")}>
+      {/* The prediction shares the editor's viewport without letting a narrow composer
+          grow past the draft's scroll limit. */}
+      <div className={cn("relative", prediction && ["grid", COMPOSER_TEXT_SCROLL_CLASS_NAME])}>
         <PlainTextPlugin
           contentEditable={
             <ContentEditable
               className={cn(
-                "block max-h-[200px] w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
+                "block w-full whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
+                // The shared grid scrolls the ghost and its editable hit area together.
+                !prediction && COMPOSER_TEXT_SCROLL_CLASS_NAME,
                 COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
                 COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME,
                 COMPOSER_EDITOR_CONTENT_RESET_CLASS_NAME,
@@ -1259,7 +1289,6 @@ function ComposerPromptEditorInner({
             terminalContexts.length > 0 ? null : prediction ? (
               <ComposerPredictionGhost
                 suggestion={prediction}
-                layoutKey={singleLine ? "row" : "block"}
                 className="col-start-1 row-start-1 self-start"
               />
             ) : (

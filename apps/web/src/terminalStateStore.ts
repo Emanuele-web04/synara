@@ -270,12 +270,13 @@ function normalizeThreadTerminalState(state: ThreadTerminalState): ThreadTermina
   const nextTerminalIds = dockTerminalIdsByPaneId ? terminalIds : [activeTerminalId];
   // Legacy nested sessions retire only after the server acknowledges an idle close.
   // Dock panes keep their independently owned sessions.
+  const nextTerminalIdSet = new Set(nextTerminalIds);
   const retiredTerminalIds = [
     ...new Set([
       ...(state.retiredTerminalIds ?? []),
-      ...terminalIds.filter((id) => !nextTerminalIds.includes(id)),
+      ...terminalIds.filter((id) => !nextTerminalIdSet.has(id)),
     ]),
-  ].filter((id) => !nextTerminalIds.includes(id));
+  ].filter((id) => !nextTerminalIdSet.has(id));
   const terminalLabelsById = normalizeTerminalLabels(
     (state as Partial<ThreadTerminalState>).terminalLabelsById,
     nextTerminalIds,

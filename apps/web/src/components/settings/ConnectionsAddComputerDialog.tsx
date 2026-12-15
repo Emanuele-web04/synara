@@ -33,6 +33,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { RootFingerprint } from "./ConnectionsRows";
+import { settleAfter } from "~/lib/settle";
 
 export function ConnectionsAddComputerDialog({
   open,
@@ -85,82 +86,89 @@ function AddComputerDialogContent({
     setBusy(true);
     let preparingDevice = request.operation === "redeem-code";
     let preflightDeviceJkt = "";
-    try {
-      if (request.operation === "re-register-device") {
-        const confirmed = await ensureNativeApi().dialogs.confirm(
-          t("settings:confirmPairingDeviceRegistration"),
-        );
-        if (!confirmed || !mounted.current) return;
-      }
-      setError(null);
-      setNotice(null);
-      if (preparingDevice) {
-        // Get the fingerprint before redeeming the single-use code so a local
-        // setup failure leaves that code available for the next attempt.
-        const info = await callRemoteAccess({ operation: "device-info" });
-        if (!mounted.current) return;
-        if (info.kind === "device-registration-revoked") {
-          setDeviceRecoveryId(info.recoveryId);
-          setError(t("settings:pairingDeviceRegistrationRevoked"));
-          return;
+    await settleAfter(
+      async () => {
+        try {
+          if (request.operation === "re-register-device") {
+            const confirmed = await ensureNativeApi().dialogs.confirm(
+              t("settings:confirmPairingDeviceRegistration"),
+            );
+            if (!confirmed || !mounted.current) return;
+          }
+          setError(null);
+          setNotice(null);
+          if (preparingDevice) {
+            // Get the fingerprint before redeeming the single-use code so a local
+            // setup failure leaves that code available for the next attempt.
+            const info = await callRemoteAccess({ operation: "device-info" });
+            if (!mounted.current) return;
+            if (info.kind === "device-registration-revoked") {
+              setDeviceRecoveryId(info.recoveryId);
+              setError(t("settings:pairingDeviceRegistrationRevoked"));
+              return;
+            }
+            if (info.kind !== "device-info" || !info.deviceJkt) {
+              setError(t("settings:pairingDeviceIdentityUnavailable"));
+              return;
+            }
+            preflightDeviceJkt = info.deviceJkt;
+            preparingDevice = false;
+          }
+          const result = await callRemoteAccess(request);
+          if (!mounted.current) return;
+          if (request.operation === "re-register-device") {
+            setDeviceRecoveryId(null);
+            if (result.kind !== "device-info" || !result.deviceJkt) {
+              setError(t("settings:pairingDeviceRegistrationFailed"));
+              return;
+            }
+            setNotice(t("settings:pairingDeviceRegistrationSucceeded"));
+            return;
+          }
+          if (result.kind === "pairing-preview") {
+            setPreview(result);
+            setDeviceJkt(result.deviceJkt ?? preflightDeviceJkt);
+            setCompared(false);
+          }
+          if (request.operation === "forget-host") {
+            setPreview(null);
+            setCompared(false);
+            setNotice(
+              "Saved pairing removed. Create a new code on the other computer to pair again.",
+            );
+          }
+          if (result.kind === "paired") {
+            setPaired(preview?.label ?? "The computer");
+            onPaired();
+          }
+        } catch (cause) {
+          if (!mounted.current) return;
+          if (preparingDevice) {
+            const fallback = t("settings:pairingDeviceIdentityUnavailable");
+            setError(readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback);
+          } else if (request.operation === "re-register-device") {
+            // A failed attempt may have consumed this challenge or saved a new key.
+            // Find rechecks the current identity before offering another challenge.
+            setDeviceRecoveryId(null);
+            const fallback = t("settings:pairingDeviceRegistrationFailed");
+            setError(readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback);
+          } else {
+            setError(
+              remoteAccessErrorMessage(
+                cause,
+                "The request did not complete. Check the other computer before retrying.",
+              ),
+            );
+          }
         }
-        if (info.kind !== "device-info" || !info.deviceJkt) {
-          setError(t("settings:pairingDeviceIdentityUnavailable"));
-          return;
+      },
+      () => {
+        if (mounted.current) {
+          setBusy(false);
+          setWaiting(false);
         }
-        preflightDeviceJkt = info.deviceJkt;
-        preparingDevice = false;
-      }
-      const result = await callRemoteAccess(request);
-      if (!mounted.current) return;
-      if (request.operation === "re-register-device") {
-        setDeviceRecoveryId(null);
-        if (result.kind !== "device-info" || !result.deviceJkt) {
-          setError(t("settings:pairingDeviceRegistrationFailed"));
-          return;
-        }
-        setNotice(t("settings:pairingDeviceRegistrationSucceeded"));
-        return;
-      }
-      if (result.kind === "pairing-preview") {
-        setPreview(result);
-        setDeviceJkt(result.deviceJkt ?? preflightDeviceJkt);
-        setCompared(false);
-      }
-      if (request.operation === "forget-host") {
-        setPreview(null);
-        setCompared(false);
-        setNotice("Saved pairing removed. Create a new code on the other computer to pair again.");
-      }
-      if (result.kind === "paired") {
-        setPaired(preview?.label ?? "The computer");
-        onPaired();
-      }
-    } catch (cause) {
-      if (!mounted.current) return;
-      if (preparingDevice) {
-        const fallback = t("settings:pairingDeviceIdentityUnavailable");
-        setError(readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback);
-      } else if (request.operation === "re-register-device") {
-        // A failed attempt may have consumed this challenge or saved a new key.
-        // Find rechecks the current identity before offering another challenge.
-        setDeviceRecoveryId(null);
-        const fallback = t("settings:pairingDeviceRegistrationFailed");
-        setError(readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback);
-      } else {
-        setError(
-          remoteAccessErrorMessage(
-            cause,
-            "The request did not complete. Check the other computer before retrying.",
-          ),
-        );
-      }
-    } finally {
-      if (mounted.current) {
-        setBusy(false);
-        setWaiting(false);
-      }
-    }
+      },
+    );
   };
 
   const cancelRequest = () => {

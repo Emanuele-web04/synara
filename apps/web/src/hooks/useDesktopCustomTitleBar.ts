@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 
-import type { DesktopCustomTitleBarState } from "@synara/contracts";
+import type { DesktopCustomTitleBarState, DesktopWindowButtonLayout } from "@synara/contracts";
 
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
@@ -15,8 +15,22 @@ const DEFAULT_STATE: DesktopCustomTitleBarState = {
   supported: false,
   preference: true,
   active: false,
+  roundedCornersPreference: true,
+  roundedCornersActive: true,
   restartRequired: false,
 };
+
+/** Caption buttons when the desktop has no layout of its own (Windows, non-GNOME Linux). */
+export const DEFAULT_DESKTOP_WINDOW_BUTTON_LAYOUT: DesktopWindowButtonLayout = {
+  left: [],
+  right: ["minimize", "maximize", "close"],
+};
+
+/**
+ * Last layout the bridge reported. The main process reads it once per run, so later
+ * mounts (route headers, gutters) start from it instead of flashing the default.
+ */
+let lastWindowButtonLayout: DesktopWindowButtonLayout | null = null;
 
 /**
  * Optimistic default before the bridge replies. Matches the shared platform
@@ -36,6 +50,7 @@ export function useDesktopCustomTitleBarState(): DesktopCustomTitleBarState {
       ...DEFAULT_STATE,
       active,
       supported: active,
+      ...(lastWindowButtonLayout ? { windowButtonLayout: lastWindowButtonLayout } : {}),
     };
   });
 
@@ -48,6 +63,7 @@ export function useDesktopCustomTitleBarState(): DesktopCustomTitleBarState {
     let cancelled = false;
 
     void nextState.then((next) => {
+      lastWindowButtonLayout = next.windowButtonLayout ?? null;
       if (!cancelled) setState(next);
     });
 
@@ -61,4 +77,10 @@ export function useDesktopCustomTitleBarState(): DesktopCustomTitleBarState {
 
 export function useDesktopCustomTitleBarActive(): boolean {
   return useDesktopCustomTitleBarState().active;
+}
+
+export function resolveDesktopWindowButtonLayout(
+  state: Pick<DesktopCustomTitleBarState, "windowButtonLayout">,
+): DesktopWindowButtonLayout {
+  return state.windowButtonLayout ?? DEFAULT_DESKTOP_WINDOW_BUTTON_LAYOUT;
 }

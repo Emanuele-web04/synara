@@ -1,3 +1,4 @@
+export * from "./canvasLibrary";
 export * from "./account";
 export * from "./hostAuth";
 export * from "./hostSecrets";
@@ -47,12 +48,16 @@ export * from "./orchestration";
 export * from "./asyncUserInput";
 export * from "./editor";
 export * from "./editorIntelligence";
+export * from "./feedback";
 export * from "./environment";
 export * from "./project";
 export * from "./projectAgent";
 export * from "./hubWork";
+export * from "./mates";
+export * from "./chatRecaps";
 export * from "./projectImport";
 export * from "./studio";
+export * from "./artifact";
 export * from "./inlineVisual";
 export * from "./inlineVisualSpec";
 export * from "./filesystem";
@@ -69,7 +74,9 @@ export * from "./remotePairing";
 export * from "./remoteResources";
 
 export * from "./remoteAgentGateway";
+export * from "./remoteThreadHandoff";
 export * from "./todo";
+export * from "./secretRequest";
 export * from "./inboxRecaps";
 export * from "./productAnalytics";
 export * from "./reliability";
@@ -81,3 +88,5 @@ export * from "./accountBilling";
 export * from "./uiLocale";
 
 export * from "./usageLimit";
+
+export * from "./designCanvas";

@@ -7,15 +7,15 @@ import {
   HostLinkClaims,
   HostProofClaims,
   LinkedAccountHost,
-  type LinkStartRequest,
 } from "@synara/contracts";
-import { and, eq, gt, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, exists, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { Schema } from "effect";
 import { decodeJwt } from "jose";
 import { createHash, randomBytes } from "node:crypto";
 import type * as schema from "../db/schema";
-import { hosts, linkChallenges } from "../db/schema";
+import { hosts, linkChallenges, remoteTunnels } from "../db/schema";
 import { isUniqueViolation, toAccountHost } from "./hostRecords";
 import { hostEnvironmentLockKey } from "./environmentLock";
 import { HostAuthDomainError, type HostKeyRegistry, type HostRecord } from "./interfaces";
@@ -49,6 +49,28 @@ function expiredCleanupCutoff(): Date {
   return new Date(Date.now() - EXPIRED_CHALLENGE_GRACE_MS);
 }
 
+// Link-time appVersion was not refreshed on upgrade. Keep every registration
+// seen on or after the day Remote Connections shipped in Synara 1.5.0.
+const FIRST_STABLE_REMOTE_DAY = new Date("2026-11-10T00:00:00Z");
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Grace period before cleaning up a legacy Remote entry with a current replacement. */
+export const SUPERSEDED_HOST_IDLE_MS = 7 * DAY_MS;
+/** Longer grace period for legacy Remote entries that still advertise a managed tunnel. */
+export const ABANDONED_HOST_IDLE_MS = 30 * DAY_MS;
+/** Hosts unlinked per maintenance pass, oldest silence first. */
+export const STALE_HOST_SWEEP_BATCH = 25;
+
+/** Machine name as reinstalls report it: case-insensitive, mDNS `.local` suffix ignored. */
+function normalizedHostName(name: AnyPgColumn) {
+  return sql`regexp_replace(lower(${name}), '\\.local$', '')`;
+}
+
+/** The pre-Stable Remote channel this maintenance sweep is migrating. */
+function isLegacyRemoteHost(appVersion: AnyPgColumn) {
+  return sql`coalesce(${appVersion}, '') ~ '^1[.]0[.]6-remote[.][0-9]+$'`;
+}
+
 /** The one row→HostRecord projection, shared with the route layer. */
 export function hostRecordFromRow(row: HostRecord): HostRecord {
   return {
@@ -73,6 +95,7 @@ const HOST_PROOF_SCHEME = /^HostProof\s+(.+)$/i;
 
 type UnlinkScope =
   | { hostId: string }
+  | { hostIds: readonly string[] }
   | { environmentId: string; ownerUserId: string; excludeHostId: string };
 
 /**
@@ -92,12 +115,14 @@ async function unlinkHostRows(
   const where =
     "hostId" in scope
       ? and(eq(hosts.id, scope.hostId), isNotNull(hosts.publicKeyJwk))
-      : and(
-          eq(hosts.environmentId, scope.environmentId),
-          eq(hosts.ownerUserId, scope.ownerUserId),
-          ne(hosts.id, scope.excludeHostId),
-          isNotNull(hosts.publicKeyJwk),
-        );
+      : "hostIds" in scope
+        ? and(inArray(hosts.id, [...scope.hostIds]), isNotNull(hosts.publicKeyJwk))
+        : and(
+            eq(hosts.environmentId, scope.environmentId),
+            eq(hosts.ownerUserId, scope.ownerUserId),
+            ne(hosts.id, scope.excludeHostId),
+            isNotNull(hosts.publicKeyJwk),
+          );
   const unlinked = await tx
     .update(hosts)
     .set({
@@ -202,6 +227,37 @@ export function createHostKeyRegistry(
   // (replaceEndpoints) carry their own fresh lastSeenAt.
   const LAST_SEEN_GRANULARITY_MS = 60_000;
 
+  // An equality hint, never a proof or an authorization decision. Only keep
+  // verified hosts, bounded per registry even if the fleet keeps changing.
+  const proofHints = new Map<string, HostRecord>();
+  const MAX_PROOF_HINTS = 1024;
+
+  async function readProofRow(id: string): Promise<HostProofRow | undefined> {
+    const hint = proofHints.get(id);
+    if (hint?.publicKeyJwk) {
+      // Check every field against the same committed row. On a match only
+      // the heartbeat needs to cross the wire. A database error propagates.
+      const [match] = await db
+        .select({ lastSeenAt: hosts.lastSeenAt })
+        .from(hosts)
+        .where(
+          and(
+            eq(hosts.id, id),
+            eq(hosts.ownerUserId, hint.ownerUserId),
+            eq(hosts.ownerOrgId, hint.ownerOrgId),
+            eq(hosts.environmentId, hint.environmentId),
+            eq(hosts.publicKeyJwk, hint.publicKeyJwk),
+            eq(hosts.keyGeneration, hint.keyGeneration),
+            eq(hosts.discoverable, hint.discoverable),
+          ),
+        );
+      if (match) return { ...hint, ...match };
+      proofHints.delete(id);
+    }
+    const [row] = await db.select(hostProofColumns).from(hosts).where(eq(hosts.id, id)).limit(1);
+    return row;
+  }
+
   async function withAuthenticatedHost<T>(
     authorization: string | undefined | null,
     expectedHostId: string,
@@ -239,12 +295,11 @@ export function createHostKeyRegistry(
     expectedHostId: string,
   ): Promise<HostRecord> {
     const { proof, claims } = parseHostProof(authorization, expectedHostId);
-    const [selected] = await db
-      .select(hostProofColumns)
-      .from(hosts)
-      .where(eq(hosts.id, claims.sub))
-      .limit(1);
-    const row = await verifyHostProof(proof, claims, selected);
+    const row = await verifyHostProof(proof, claims, await readProofRow(claims.sub));
+    if (!proofHints.has(row.id)) {
+      if (proofHints.size >= MAX_PROOF_HINTS) proofHints.delete(proofHints.keys().next().value!);
+      proofHints.set(row.id, hostRecordFromRow(row));
+    }
     const now = new Date();
     const staleBefore = new Date(now.getTime() - LAST_SEEN_GRANULARITY_MS);
     if (row.lastSeenAt.getTime() < staleBefore.getTime()) {
@@ -429,8 +484,10 @@ export function createHostKeyRegistry(
         let target = challenge.hostId
           ? (await tx.select().from(hosts).where(eq(hosts.id, challenge.hostId)).limit(1))[0]
           : undefined;
-        // The bound placeholder may have been deleted after start. Resolve
-        // the unique org/environment slot again before deciding to insert.
+        // Deleting an explicitly selected host invalidates its outstanding challenge.
+        if (challenge.hostId && !target)
+          return failed(new HostAuthDomainError(409, "challenge_expired", "Start a new host link"));
+        // Device-code challenges leave the final environment selection to the host.
         target ??= (
           await tx
             .select()
@@ -601,11 +658,15 @@ export function createHostKeyRegistry(
       );
     },
 
-    replaceEndpoints(authorization, hostId, endpoints) {
+    replaceEndpoints(authorization, hostId, endpoints, appVersion) {
       return withAuthenticatedHost(authorization, hostId, async (tx) => {
         const [row] = await tx
           .update(hosts)
-          .set({ endpoints: [...endpoints], lastSeenAt: new Date() })
+          .set({
+            endpoints: [...endpoints],
+            lastSeenAt: new Date(),
+            ...(appVersion === undefined ? {} : { appVersion }),
+          })
           .where(eq(hosts.id, hostId))
           .returning();
         if (!row) throw new HostAuthDomainError(404, "host_not_found", "Host not found");
@@ -634,6 +695,72 @@ export function createHostKeyRegistry(
         const [updated] = await unlinkHostRows(tx, { hostId });
         if (!updated) throw new HostAuthDomainError(404, "host_not_found", "Host not found");
         return toAccountHost(updated);
+      });
+    },
+
+    async retireStaleHosts() {
+      const now = Date.now();
+      const supersededBefore = new Date(now - SUPERSEDED_HOST_IDLE_MS);
+      const abandonedBefore = new Date(now - ABANDONED_HOST_IDLE_MS);
+      const newer = alias(hosts, "newer");
+      // A legacy host without a replacement must still have a desired tunnel.
+      const abandonedRule = and(
+        lt(hosts.lastSeenAt, abandonedBefore),
+        exists(
+          db
+            .select({ id: remoteTunnels.id })
+            .from(remoteTunnels)
+            .where(and(eq(remoteTunnels.hostId, hosts.id), eq(remoteTunnels.desired, true))),
+        ),
+      );
+      const supersededRule = and(
+        lt(hosts.lastSeenAt, supersededBefore),
+        exists(
+          db
+            .select({ id: newer.id })
+            .from(newer)
+            .where(
+              and(
+                eq(newer.ownerUserId, hosts.ownerUserId),
+                ne(newer.id, hosts.id),
+                eq(newer.platform, hosts.platform),
+                isNotNull(newer.publicKeyJwk),
+                gt(newer.createdAt, hosts.createdAt),
+                gt(newer.lastSeenAt, supersededBefore),
+                sql`NOT ${isLegacyRemoteHost(newer.appVersion)}`,
+                sql`coalesce(${newer.appVersion}, '') <> ''`,
+                sql`${normalizedHostName(newer.name)} = ${normalizedHostName(hosts.name)}`,
+              ),
+            ),
+        ),
+      );
+      return db.transaction(async (tx) => {
+        // Row locks match the proof-authenticated paths. SKIP LOCKED leaves a
+        // host that is heartbeating or relinking right now to the next pass,
+        // and the lock re-checks the idle cutoff against its latest row.
+        const stale = await tx
+          .select({ id: hosts.id, abandoned: sql<boolean>`coalesce(${abandonedRule}, false)` })
+          .from(hosts)
+          .where(
+            and(
+              isNotNull(hosts.publicKeyJwk),
+              isLegacyRemoteHost(hosts.appVersion),
+              lt(hosts.lastSeenAt, FIRST_STABLE_REMOTE_DAY),
+              or(abandonedRule, supersededRule),
+            ),
+          )
+          .orderBy(hosts.lastSeenAt)
+          .limit(STALE_HOST_SWEEP_BATCH)
+          .for("update", { skipLocked: true });
+        if (stale.length === 0) return { superseded: 0, abandoned: 0 };
+        const unlinked = new Set(
+          (await unlinkHostRows(tx, { hostIds: stale.map((host) => host.id) })).map(
+            (host) => host.id,
+          ),
+        );
+        const retired = stale.filter((host) => unlinked.has(host.id));
+        const abandoned = retired.filter((host) => host.abandoned).length;
+        return { superseded: retired.length - abandoned, abandoned };
       });
     },
   };

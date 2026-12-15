@@ -225,6 +225,20 @@ export function resolveWsHttpUrl(
   }
 }
 
+const MANAGED_ATTACHMENT_ID_PATTERN = /^att_v2_[0-9a-f]{32}$/;
+
+/**
+ * The small transcript copy of a sent image. Only managed attachments can have
+ * one; a host without it serves the original for the same request.
+ */
+export function toAttachmentThumbnailUrl(attachmentId: string): string | undefined {
+  if (!MANAGED_ATTACHMENT_ID_PATTERN.test(attachmentId)) return undefined;
+  if (readExecutionContext()?.remote) {
+    return resolveExecutionResource({ kind: "attachment", attachmentId, variant: "thumbnail" });
+  }
+  return resolveWsHttpUrl(`/attachments/${attachmentId}?variant=thumbnail`);
+}
+
 export function toAttachmentPreviewUrl(rawUrl: string): string {
   if (rawUrl.startsWith("/attachments/") && readExecutionContext()?.remote) {
     const attachmentId = rawUrl.slice("/attachments/".length);

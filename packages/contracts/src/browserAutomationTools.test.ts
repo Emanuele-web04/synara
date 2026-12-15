@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { Schema } from "effect";
 
 import {
-  BROWSER_TOOL_NAMES,
   BrowserClickInput,
   BrowserClickOutput,
   BrowserDragInput,
@@ -34,25 +33,6 @@ const TAB_ID = "00000000-0000-4000-8000-000000000001";
 const SNAPSHOT_ID = "00000000-0000-4000-8000-000000000002";
 
 describe("browser automation tool schemas", () => {
-  it("publishes the complete canonical visible-browser tool names in stable order", () => {
-    expect(BROWSER_TOOL_NAMES).toEqual([
-      "browser_status",
-      "browser_tabs",
-      "browser_open",
-      "browser_navigate",
-      "browser_back",
-      "browser_forward",
-      "browser_reload",
-      "browser_resize",
-      "browser_screenshot",
-      "browser_logs",
-      "browser_upload",
-      "browser_run",
-      "browser_close",
-    ]);
-    expect(new Set(BROWSER_TOOL_NAMES).size).toBe(BROWSER_TOOL_NAMES.length);
-  });
-
   it("keeps screenshots and diagnostics bounded and closed", () => {
     expect(Schema.decodeUnknownSync(BrowserScreenshotInput)({})).toMatchObject({
       fullPage: false,

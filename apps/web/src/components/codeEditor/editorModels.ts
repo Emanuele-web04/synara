@@ -187,6 +187,16 @@ export function acquireEditorModel(
   if (surface) entry.surfaces++;
   clearTimeout(entry.idleTimer);
   let released = false;
+  const scheduleIdleDispose = () => {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = setTimeout(() => {
+      if (entry.references > 0) return;
+      // Unsaved edits must survive, but a model that becomes clean later must
+      // not stay loaded forever: check again after another idle period.
+      if (entry.session?.dirty || entry.session?.saving) scheduleIdleDispose();
+      else entry.dispose();
+    }, IDLE_MODEL_DISPOSE_MS);
+  };
   return {
     entry,
     release: () => {
@@ -201,11 +211,7 @@ export function acquireEditorModel(
         entry.dispose();
         return;
       }
-      clearTimeout(entry.idleTimer);
-      entry.idleTimer = setTimeout(() => {
-        if (entry.references === 0 && !entry.session?.dirty && !entry.session?.saving)
-          entry.dispose();
-      }, IDLE_MODEL_DISPOSE_MS);
+      scheduleIdleDispose();
     },
   };
 }
@@ -245,9 +251,9 @@ export async function ensureEditorModels(
     ),
   );
   const failed = results.find((result) => result.status === "rejected");
+  const openPaths = new Set(paths);
   const hasOpenTarget =
-    paths.includes(entry.relativePath) ||
-    owners.some((owner) => paths.includes(owner.relativePath));
+    openPaths.has(entry.relativePath) || owners.some((owner) => openPaths.has(owner.relativePath));
   if (failed && !hasOpenTarget && results.every((result) => result.status === "rejected")) {
     const message = isRpcCapacityExceededError(failed.reason)
       ? "Workspace file reads are busy. Try the command again."
@@ -521,7 +527,7 @@ function validateEditorEditTargets(
         `${file.relativePath} changed while the edit was being prepared. Nothing was changed; run the action again.`,
       );
     }
-    const ordered = [...file.edits].sort((a, b) => a.start - b.start);
+    const ordered = file.edits.toSorted((a, b) => a.start - b.start);
     let end = 0;
     for (const edit of ordered) {
       if (edit.start < end || edit.start + edit.length > file.expectedContents.length)

@@ -135,27 +135,4 @@ describe("ProviderInstancePicker", () => {
       await screen.unmount();
     }
   });
-
-  it("links to account settings, where the missing account can be added back", async () => {
-    const onManageAccounts = vi.fn();
-    const screen = await render(
-      <ProviderInstancePicker
-        provider="codex"
-        providerInstances={[INSTANCES[0]!]}
-        providers={[PROVIDERS[0]!]}
-        selectedProviderInstanceId={REMOVED_ACCOUNT_ID}
-        onProviderInstanceChange={vi.fn()}
-        onManageAccounts={onManageAccounts}
-      />,
-    );
-
-    try {
-      await page.getByRole("button", { name: /Account: Missing account/ }).click();
-      await page.getByRole("menuitem", { name: "Manage accounts…" }).click();
-
-      expect(onManageAccounts).toHaveBeenCalledOnce();
-    } finally {
-      await screen.unmount();
-    }
-  });
 });

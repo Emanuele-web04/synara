@@ -124,10 +124,12 @@ export function WorkspaceFileEditorHeader(props: WorkspaceFileEditorHeaderProps)
         <span className="flex min-w-0 shrink-[9999] items-center overflow-hidden">
           {prefixSegments.map((segment) => (
             <Fragment key={segment.key}>
-              <span className="truncate text-muted-foreground/80">{segment.name}</span>
+              <span className="truncate text-[var(--color-text-foreground-tertiary)]">
+                {segment.name}
+              </span>
               <ChevronRightIcon
                 aria-hidden="true"
-                className="mx-0.5 size-3 shrink-0 text-muted-foreground/40"
+                className="mx-0.5 size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
               />
             </Fragment>
           ))}
@@ -147,7 +149,9 @@ export function WorkspaceFileEditorHeader(props: WorkspaceFileEditorHeaderProps)
         ) : null}
       </nav>
 
-      <span className="shrink-0 text-ui-sm text-muted-foreground/70">{props.title}</span>
+      <span className="shrink-0 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+        {props.title}
+      </span>
 
       <span role="status" className="shrink-0 text-ui-sm text-muted-foreground">
         {props.saving
@@ -233,7 +237,7 @@ export function WorkspaceFileEditorNoticeBar(props: WorkspaceFileEditorNoticeBar
         aria-hidden="true"
         className="size-3.5 shrink-0 text-[var(--color-warning)]"
       />
-      <p className="min-w-0 flex-1 truncate text-ui-sm text-foreground/85" title={props.message}>
+      <p className="min-w-0 flex-1 truncate text-ui-sm text-foreground" title={props.message}>
         {props.message}
       </p>
       {props.actions}

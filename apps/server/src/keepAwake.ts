@@ -170,16 +170,41 @@ export const makeKeepAwake = Effect.fn(function* (runtime: KeepAwakeRuntime) {
 
   const onChildExit = (child: KeepAwakeChild, code: number | null, signal: NodeJS.Signals | null) =>
     Effect.gen(function* () {
-      const current = yield* Ref.get(processRef);
-      if (current.child !== child) return;
-      if (current.stopping) {
-        yield* Ref.set(processRef, { child: null, stopping: null, restarts: 0 });
-        yield* Deferred.succeed(current.stopping, undefined);
+      // One atomic transition: this listener runs outside `reconcileLock`, so a
+      // concurrent `stopChild` must see either the live child or the cleared state.
+      const transition = yield* Ref.modify(
+        processRef,
+        (
+          current,
+        ): readonly [
+          (
+            | { readonly kind: "stale" }
+            | { readonly kind: "stopped"; readonly stopping: Deferred.Deferred<void> }
+            | { readonly kind: "unexpected"; readonly restarts: number }
+          ),
+          ProcessState,
+        ] => {
+          if (current.child !== child) return [{ kind: "stale" }, current];
+          if (current.stopping) {
+            return [
+              { kind: "stopped", stopping: current.stopping },
+              { child: null, stopping: null, restarts: 0 },
+            ];
+          }
+          const restarts = current.restarts + 1;
+          return [
+            { kind: "unexpected", restarts },
+            { child: null, stopping: null, restarts },
+          ];
+        },
+      );
+      if (transition.kind === "stale") return;
+      if (transition.kind === "stopped") {
+        yield* Deferred.succeed(transition.stopping, undefined);
         return;
       }
       // Unexpected exit while we still want the child alive.
-      const restarts = current.restarts + 1;
-      yield* Ref.set(processRef, { child: null, stopping: null, restarts });
+      const restarts = transition.restarts;
       yield* publish({ active: false });
       const desired = yield* desiredNow;
       if (!desired) return;
@@ -213,11 +238,18 @@ export const makeKeepAwake = Effect.fn(function* (runtime: KeepAwakeRuntime) {
   });
 
   const stopChild = Effect.gen(function* () {
-    const current = yield* Ref.get(processRef);
-    if (!current.child || current.stopping) return;
     const stopping = yield* Deferred.make<void>();
-    yield* Ref.set(processRef, { ...current, stopping });
-    current.child.kill("SIGTERM");
+    // Claim the stop atomically, so `stopping` is only awaited when it was
+    // installed on the still-current child (whose exit listener resolves it).
+    const child = yield* Ref.modify(
+      processRef,
+      (current): readonly [KeepAwakeChild | null, ProcessState] =>
+        !current.child || current.stopping
+          ? [null, current]
+          : [current.child, { ...current, stopping }],
+    );
+    if (!child) return;
+    child.kill("SIGTERM");
     yield* Deferred.await(stopping);
     yield* publish({ active: false });
   });

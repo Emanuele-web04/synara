@@ -8,6 +8,7 @@
  */
 import type {
   OrchestrationCheckpointSummary,
+  OrchestrationLatestTurn,
   OrchestrationProject,
   OrchestrationProjectShell,
   OrchestrationSpaceShell,
@@ -15,14 +16,18 @@ import type {
   OrchestrationShellSnapshot,
   OrchestrationThreadDetailSnapshot,
   OrchestrationThread,
+  OrchestrationThreadActivity,
   OrchestrationThreadShell,
   CheckpointRef,
+  EventId,
   ProjectId,
   ProjectKind,
+  RemoteThreadHandoffTranscript,
   SpaceId,
   ThreadId,
   ThreadEnvironmentMode,
   TurnId,
+  UsageLimitRecovery,
 } from "@synara/contracts";
 import { ServiceMap } from "effect";
 import type { Effect, Option } from "effect";
@@ -42,6 +47,10 @@ export interface OrchestrationThreadMentionContext {
    */
   readonly totalMessageCount: number;
 }
+
+export type ProjectionThreadHandoffRead =
+  | { readonly status: "ready"; readonly transcript: Omit<RemoteThreadHandoffTranscript, "source"> }
+  | { readonly status: "missing" | "busy" | "empty" | "unsupported" | "oversized" };
 
 /**
  * A full thread detail without its activity timeline. The field is removed at
@@ -101,6 +110,20 @@ export interface ProjectionGeneratedImageActivityRecord {
   readonly payload: unknown;
 }
 
+/**
+ * Narrow task-lifecycle activity row used to find restart-orphaned tasks across
+ * a thread's full history without being truncated by the thread-detail window.
+ */
+export interface ProjectionTaskLifecycleActivity {
+  readonly id: EventId;
+  readonly threadId: ThreadId;
+  readonly turnId: TurnId | null;
+  readonly kind: string;
+  readonly payload: OrchestrationThreadActivity["payload"];
+  readonly sequence?: number;
+  readonly createdAt: string;
+}
+
 export interface ProjectionFullThreadDiffContext {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
@@ -141,6 +164,26 @@ export interface ProjectionThreadShellReadOptions {
    * reply of each thread.
    */
   readonly includeLatestReplyPreview?: boolean;
+}
+
+export interface ProjectionActiveSnoozedThread {
+  readonly id: ThreadId;
+  readonly snoozedUntil: string;
+}
+
+export interface ProjectionActiveSnoozedThreadsSnapshot {
+  readonly snapshotSequence: number;
+  readonly threads: ReadonlyArray<ProjectionActiveSnoozedThread>;
+}
+
+export interface ProjectionActiveUsageLimitRecoveryThread {
+  readonly id: ThreadId;
+  readonly usageLimitRecovery: UsageLimitRecovery;
+}
+
+export interface ProjectionActiveUsageLimitRecoveryThreadsSnapshot {
+  readonly snapshotSequence: number;
+  readonly threads: ReadonlyArray<ProjectionActiveUsageLimitRecoveryThread>;
 }
 
 /**
@@ -214,6 +257,26 @@ export interface ProjectionSnapshotQueryShape {
   >;
 
   /**
+   * Read only live, unarchived threads with an active snooze deadline plus the
+   * projection cursor in one transaction. Used by ThreadSnoozeReactor at startup
+   * to avoid hydrating and decoding the entire workspace shell snapshot.
+   */
+  readonly listActiveSnoozedThreads?: () => Effect.Effect<
+    ProjectionActiveSnoozedThreadsSnapshot,
+    ProjectionRepositoryError
+  >;
+
+  /**
+   * Read only live, unarchived threads with a durable usage-limit recovery wait
+   * plus the projection cursor in one transaction. Used by UsageLimitRecoveryReactor
+   * at startup to avoid hydrating and decoding the entire workspace shell snapshot.
+   */
+  readonly listActiveUsageLimitRecoveryThreads?: () => Effect.Effect<
+    ProjectionActiveUsageLimitRecoveryThreadsSnapshot,
+    ProjectionRepositoryError
+  >;
+
+  /**
    * Read the latest orchestration shell snapshot.
    *
    * Returns only project rows plus thread shell summaries so clients can
@@ -224,6 +287,23 @@ export interface ProjectionSnapshotQueryShape {
     /** Client-facing snapshots: see ProjectionThreadShellReadOptions. */
     readonly includeLatestReplyPreview?: boolean;
   }) => Effect.Effect<OrchestrationShellSnapshot, ProjectionRepositoryError>;
+
+  /**
+   * Drop the retained shell snapshots so the next read rebuilds them. Call after
+   * rewriting projection rows in a way that can leave the projection cursors
+   * where they were. Optional: test doubles keep no memo.
+   */
+  readonly invalidateShellSnapshotMemo?: () => Effect.Effect<void>;
+
+  /**
+   * Run `effect` with the shell snapshot memo off: invalidated when it starts and
+   * when it ends, and neither served nor filled in between. Wrap work that rewrites
+   * projection rows while the cursors can land back where they were (projection
+   * repair). Optional: test doubles keep no memo.
+   */
+  readonly withShellSnapshotMemoSuspended?: <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
 
   /**
    * Read the active project for an exact workspace root match.
@@ -277,6 +357,11 @@ export interface ProjectionSnapshotQueryShape {
     turnId: TurnId,
   ) => Effect.Effect<Option.Option<ProjectionThreadTurnDiffContext>, ProjectionRepositoryError>;
 
+  /** Read the latest named turn without hydrating the thread or session. */
+  readonly getLatestTurnByThreadId: (
+    threadId: ThreadId,
+  ) => Effect.Effect<OrchestrationLatestTurn | null, ProjectionRepositoryError>;
+
   /**
    * Read the durable generated-image records for one turn. This narrow query is
    * intentionally independent of the bounded thread-detail activity window so
@@ -289,6 +374,17 @@ export interface ProjectionSnapshotQueryShape {
     ReadonlyArray<ProjectionGeneratedImageActivityRecord>,
     ProjectionRepositoryError
   >;
+
+  /**
+   * Read task-lifecycle activities (`task.started`, `task.updated`,
+   * `task.completed`, and `background_tasks_changed` notices) for the given
+   * threads across their full history, ordered causally per thread.
+   * Discovery can omit progress patches that cannot open or close a task.
+   */
+  readonly listTaskLifecycleActivitiesByThreads: (
+    threadIds: ReadonlyArray<ThreadId>,
+    mode?: "discovery",
+  ) => Effect.Effect<ReadonlyArray<ProjectionTaskLifecycleActivity>, ProjectionRepositoryError>;
 
   /**
    * Read the narrow context needed to diff a whole thread through one checkpoint.
@@ -343,6 +439,36 @@ export interface ProjectionSnapshotQueryShape {
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
 
+  /** Durable website and artifact activity independent of the transcript window. */
+  readonly listThreadWebsiteActivities: (
+    threadId: ThreadId,
+    activityId?: EventId,
+  ) => Effect.Effect<readonly OrchestrationThreadActivity[], ProjectionRepositoryError>;
+
+  /**
+   * Read restart state under the provider lease in one transaction. Includes
+   * only streaming assistant messages, unwindowed task and checkpoint revert
+   * transitions, and the last provider activity for sequence allocation.
+   */
+  readonly getThreadRestartContextById: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    Option.Option<
+      Pick<
+        OrchestrationThread,
+        | "id"
+        | "modelSelection"
+        | "runtimeMode"
+        | "session"
+        | "latestTurn"
+        | "activities"
+        | "messages"
+        | "pendingInteractions"
+      >
+    >,
+    ProjectionRepositoryError
+  >;
+
   /**
    * Read the same active thread detail as `getThreadDetailById` (messages,
    * plans, pending interactions, checkpoints, session, latest turn and summary
@@ -375,11 +501,31 @@ export interface ProjectionSnapshotQueryShape {
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
 
+  /** Read an entire portable transcript with its settlement checks in the same SQL snapshot. */
+  readonly readThreadForRemoteHandoff: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ProjectionThreadHandoffRead, ProjectionRepositoryError>;
+
   /**
    * Read a single active thread detail snapshot and its projection cursor in one transaction.
    */
   readonly getThreadDetailSnapshotById: (
     threadId: ThreadId,
+  ) => Effect.Effect<Option.Option<OrchestrationThreadDetailSnapshot>, ProjectionRepositoryError>;
+
+  /**
+   * Read a fast tail-bounded preview snapshot ONLY when the thread exceeds the
+   * small-thread threshold; returns `None` for small or missing threads so the
+   * caller serves the full snapshot directly without extra work.
+   */
+  readonly getThreadDetailPreviewById?: (
+    threadId: ThreadId,
+    options?: {
+      readonly maxMessages?: number;
+      readonly maxActivities?: number;
+      readonly minMessagesForPreview?: number;
+      readonly minActivitiesForPreview?: number;
+    },
   ) => Effect.Effect<Option.Option<OrchestrationThreadDetailSnapshot>, ProjectionRepositoryError>;
 }
 

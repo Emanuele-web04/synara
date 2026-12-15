@@ -17,18 +17,19 @@ Read only what the task needs:
 
 - Product and ownership semantics: [core concepts](docs/core-concepts.md) and [providers](docs/providers.md).
 - Contribution and verification conventions: [CONTRIBUTING.md](CONTRIBUTING.md) and the affected package's scripts.
-- Release/signing work: [release guide](docs/release.md). Beta channel and flavor work: [Beta guide](BETA.md). Local Canary operations: [Canary guide](docs/canary.md).
+- Release/signing and desktop flavor work: [release guide](docs/release.md). Synara Remote early access: [Remote guide](docs/remote.md). Local Canary operations: [Canary guide](docs/canary.md).
 - Current commands, toolchain requirements, and patched dependencies: [package.json](package.json), `bun.lock`, and `.mise.toml`. Resolve current paths from the checkout rather than relying on an old repository map.
 
-## Beta and Stable
+## Stable and other flavors
 
-Synara ships two desktop apps from the same `main`: **Synara** (Stable) and **Synara Beta**. [BETA.md](BETA.md) has the full picture; these rules apply to every change:
+Every desktop flavor builds from the same `main`: **Synara** (Stable), **Synara Remote** (packaged early access), **Canary** (local source build), **Cua** and development builds. Synara Beta has been retired. [docs/release.md](docs/release.md#desktop-flavors) and [docs/remote.md](docs/remote.md) have the full picture; these rules apply to every change:
 
-- There is no Beta branch. Merge into `main`; the release tag picks the app (`vX.Y.Z` is Stable, `vX.Y.Z-beta.N` is Beta). Beta tags carry the _next_ Stable version (`v0.9.2` → `v0.9.3-beta.1`).
-- Beta and Stable have separate identities, data homes (`~/.synara` vs `~/.synara-beta`), and update feeds. Do not add code that reads, writes, or updates across them, except the one-way Stable → Beta copy in the Beta channel code.
-- Everything you merge ships in both apps. To keep a feature out of Stable, add its key to `BETA_ONLY_FEATURES` in `packages/shared/src/betaFeatures.ts`, refuse it on the server (authoritative), hide its entry points on the web, and make persisted state for it inert on Stable. Hiding UI alone is not a gate.
-- Migrations run in both apps. A migration added for a Beta-only feature must be additive so Stable ignores it safely.
-- Diagnostics are Beta-only. Never send diagnostics from Stable, and route every field through the shared allowlist and `diagnosticsRedaction.ts`. Never collect chat content, prompts, file contents, project names, credentials, or identity.
+- There is no release branch. Merge into `main`; the release tag picks the app (`vX.Y.Z` is Stable, `vX.Y.Z-remote.N` is Remote). Release preflight rejects `vX.Y.Z-beta.N` tags.
+- Each flavor has its own identity, data home (`~/.synara`, `~/.synara-remote`, `~/.synara-canary`, …), and update path. Do not add code that reads, writes, or updates across them. Already-installed Beta apps keep `~/.synara-beta`; never read, import, or migrate it.
+- Everything you merge ships in every flavor, including Stable. To keep a feature out of Stable while Remote, Canary, Cua, and development builds keep it, add its key to `BETA_ONLY_FEATURES` in `packages/shared/src/betaFeatures.ts` (historical name), refuse it on the server (authoritative), hide its entry points on the web, and make persisted state for it inert on Stable. Hiding UI alone is not a gate.
+- Features available in Stable while in beta use a Beta label at their entry point. Keep any existing server-side entitlement or platform restrictions in place.
+- Migrations run in every flavor. A migration added for a pre-release feature must be additive so Stable ignores it safely.
+- Release diagnostics are sent only by Synara Remote, under its **Share usage and diagnostics** switch. Never send release diagnostics from Stable; Stable's product analytics and reliability reports keep their existing consent settings. Route every field through the shared allowlist and `diagnosticsRedaction.ts`. Never collect chat content, prompts, file contents, project names, credentials, or identity.
 
 ## Transcript and UI safeguards
 
@@ -67,6 +68,8 @@ Write replies and completion reports as a TL;DR: the result first, then only wha
 ## Verification and completion
 
 Migration changes require an independent review of data preservation, replay safety, and backup/recovery.
+
+Before publishing a desktop release, verify the updater in an isolated packaged build of the exact candidate: initialize it and exercise a check, download, install, and relaunch using a controlled feed where supported. Record platform, source and results; ordinary packaged startup or module mocks do not prove updates work. If the installed baseline has a broken updater, document the manual recovery path instead of claiming an automatic upgrade was tested.
 
 Keep unrelated formatter changes out of logic commits. If those formatting changes are necessary, place them in a separate format-only commit.
 

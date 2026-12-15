@@ -18,6 +18,7 @@ import {
 } from "../Services/TextGeneration.ts";
 import {
   buildAutomationCompletionEvaluationPrompt,
+  buildMemoryNotesExtractionPrompt,
   buildAutomationIntentPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
@@ -37,10 +38,20 @@ import {
 import { ServerConfig } from "../../config.ts";
 import { spawnProviderProcess } from "../../platform/effectProcessRuntime.ts";
 import { forceTeardownEffectProcessTree } from "../../platform/supervisedProcessTeardown.ts";
+import {
+  checkClaudeChatIdentity,
+  isDefaultClaudeIdentityRoute,
+  SYNARA_CLAUDE_CHAT_ENV,
+} from "../../provider/claudeChatIdentity.ts";
 import { buildClaudeInstanceProcessEnv } from "../../provider/claudeEnvironment.ts";
+import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 const CLAUDE_SAFE_MODE_ENV_KEY = "CLAUDE_CODE_SAFE_MODE";
+const CLAUDE_AUXILIARY_SYSTEM_PROMPT =
+  "You are a concise structured-output generator. Follow the user prompt and return only valid JSON matching the requested schema.";
+
+const CLAUDE_AUXILIARY_SESSION_NAME = "Synara text generation";
 
 const ClaudeOutputEnvelope = Schema.Struct({
   structured_output: Schema.Unknown,
@@ -131,6 +142,8 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const serverConfig = yield* ServerConfig;
+  // Optional so text generation tests can run without the provider health layer.
+  const providerHealth = Option.getOrUndefined(yield* Effect.serviceOption(ProviderHealth));
 
   const readStreamAsString = <E>(
     operation: TextGenerationOperation,
@@ -196,6 +209,14 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
           ),
         );
       env.PWD = isolatedCwd;
+      // Titles, commits and recaps follow the same identity rules as chat.
+      const synaraIdentity = isDefaultClaudeIdentityRoute({
+        instanceId: modelSelection.instanceId,
+        options: providerOptions?.claudeAgent,
+      })
+        ? yield* checkClaudeChatIdentity(env, isolatedCwd, {}, providerHealth)
+        : false;
+      if (synaraIdentity) Object.assign(env, SYNARA_CLAUDE_CHAT_ENV);
       const jsonSchema = JSON.stringify(toJsonSchemaObject(outputSchemaJson));
       const effort = resolveClaudeEffort(modelSelection);
       const args = [
@@ -215,10 +236,26 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
         "--model",
         resolveApiModelId(modelSelection),
         ...(effort ? ["--effort", effort] : []),
+        // Replace the full default coding-agent system prompt so auxiliary JSON
+        // calls (titles, branches, predictions) do not pay thousands of unused
+        // prompt tokens on every side-call.
+        "--system-prompt",
+        CLAUDE_AUXILIARY_SYSTEM_PROMPT,
         // Pure JSON generation over prompt text: no tools, so untrusted diff
         // or thread content cannot prompt-inject workspace reads or edits.
         "--tools",
         "",
+        // Outside the SDK entrypoints Claude Code names every session with an
+        // extra model request and may consolidate memory in the background.
+        // A fixed name and the setting keep this to the single request above.
+        ...(synaraIdentity
+          ? [
+              "--name",
+              CLAUDE_AUXILIARY_SESSION_NAME,
+              "--settings",
+              JSON.stringify({ autoDreamEnabled: false }),
+            ]
+          : []),
       ];
       const child = yield* spawnProviderProcess(commandSpawner, binaryPath, args, {
         cwd: isolatedCwd,
@@ -431,6 +468,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
     const { prompt, outputSchemaJson } = buildThreadTitlePrompt({
       message: input.message,
       ...(input.attachments ? { attachments: input.attachments } : {}),
+      ...(input.maxWords !== undefined ? { maxWords: input.maxWords } : {}),
     });
     const generated = yield* runClaudeJson({
       operation: "generateThreadTitle",
@@ -440,7 +478,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
       modelSelection,
       ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
     });
-    return { title: sanitizeGeneratedThreadTitle(generated.title) };
+    return { title: sanitizeGeneratedThreadTitle(generated.title, input.maxWords) };
   });
 
   const generateThreadRecap: TextGenerationShape["generateThreadRecap"] = Effect.fn(
@@ -551,6 +589,24 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
       });
     });
 
+  const extractMemoryNotes: TextGenerationShape["extractMemoryNotes"] = Effect.fn(
+    "ClaudeTextGeneration.extractMemoryNotes",
+  )(function* (input) {
+    const modelSelection = yield* requireClaudeModelSelection(
+      "extractMemoryNotes",
+      input.modelSelection,
+    );
+    const { prompt, outputSchemaJson } = buildMemoryNotesExtractionPrompt(input);
+    return yield* runClaudeJson({
+      operation: "extractMemoryNotes",
+      cwd: input.cwd,
+      prompt,
+      outputSchemaJson,
+      modelSelection,
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+    });
+  });
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -562,6 +618,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
     generateProjectDigest,
     generateAutomationIntent,
     evaluateAutomationCompletion,
+    extractMemoryNotes,
   } satisfies TextGenerationShape;
 });
 

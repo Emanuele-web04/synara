@@ -32,7 +32,14 @@ export interface ResolvedImportProject {
   directoryExists: boolean;
   existingProjectId: ProjectId | null;
   providers: ProjectImportProvider[];
+  /** Newest first. */
   threads: ResolvedImportSession[];
+  /** Newest thread update; null without threads. */
+  lastActiveAt: string | null;
+  /** Distinct Git worktrees, other than the main checkout, the threads ran in. */
+  worktreeCount: number;
+  /** Missing folder only: the single same-named directory next to a known project folder. */
+  suggestedWorkspaceRoot: string | null;
 }
 
 interface ExistingProject {
@@ -158,6 +165,9 @@ export async function buildProjectImportCatalog(
         existingProjectId: existing?.id ?? null,
         providers: [],
         threads: [],
+        lastActiveAt: null,
+        worktreeCount: 0,
+        suggestedWorkspaceRoot: null,
       };
       projects.set(identity, project);
     }
@@ -257,14 +267,68 @@ export async function buildProjectImportCatalog(
     }
   }
 
+  // Known folders a moved project may sit next to: saved Synara projects and
+  // discovered projects whose folder still exists.
+  const knownRoots = new Map<string, string>();
+  for (const project of existingByRoot.values())
+    knownRoots.set(importPathIdentity(project.workspaceRoot), project.workspaceRoot);
+  for (const project of projects.values())
+    if (project.directoryExists)
+      knownRoots.set(importPathIdentity(project.workspaceRoot), project.workspaceRoot);
+
   for (const project of projects.values()) {
     project.providers = project.providers.toSorted();
-    project.threads = project.threads.toSorted(
-      (left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt) || left.key.localeCompare(right.key),
-    );
+    project.threads = project.threads.toSorted(compareImportThreads);
+    project.lastActiveAt = project.threads[0]?.updatedAt ?? null;
+    const worktrees = new Set<string>();
+    for (const cwd of new Set(project.threads.map((thread) => thread.cwd))) {
+      const git = await availableImportEntry(() =>
+        canonical(cwd).then((physical) => gitWorkspace(physical)),
+      );
+      if (git?.worktree) worktrees.add(importPathIdentity(git.worktree));
+    }
+    project.worktreeCount = worktrees.size;
+    if (!project.directoryExists) {
+      project.suggestedWorkspaceRoot = await suggestMovedWorkspaceRoot(
+        project.workspaceRoot,
+        [...knownRoots.values()],
+        directoryExists,
+      );
+    }
   }
   return [...projects.values()].toSorted(
-    (left, right) => left.title.localeCompare(right.title) || left.key.localeCompare(right.key),
+    (left, right) =>
+      (right.lastActiveAt ?? "").localeCompare(left.lastActiveAt ?? "") ||
+      left.title.localeCompare(right.title) ||
+      left.key.localeCompare(right.key),
   );
+}
+
+/** Newest first, then by key for a stable page boundary. */
+export function compareImportThreads(
+  left: { readonly updatedAt: string; readonly key: string },
+  right: { readonly updatedAt: string; readonly key: string },
+): number {
+  return right.updatedAt.localeCompare(left.updatedAt) || left.key.localeCompare(right.key);
+}
+
+// Never guess beyond one same-named sibling of a known folder: two candidates
+// are ambiguous and yield no suggestion.
+async function suggestMovedWorkspaceRoot(
+  missingRoot: string,
+  knownRoots: ReadonlyArray<string>,
+  directoryExists: (value: string) => Promise<boolean>,
+): Promise<string | null> {
+  const name = path.basename(missingRoot);
+  if (!name) return null;
+  const missingIdentity = importPathIdentity(missingRoot);
+  const candidates = new Map<string, string>();
+  for (const root of knownRoots) {
+    const candidate = path.join(path.dirname(root), name);
+    const identity = importPathIdentity(candidate);
+    if (identity === missingIdentity || candidates.has(identity)) continue;
+    if (await availableImportEntry(() => directoryExists(candidate)))
+      candidates.set(identity, candidate);
+  }
+  return candidates.size === 1 ? [...candidates.values()][0]! : null;
 }

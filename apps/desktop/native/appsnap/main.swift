@@ -92,7 +92,7 @@ do {
             socketPath: socketPath
         )
         let parentProcessMonitor = ParentProcessMonitor()
-        parentProcessMonitor.start()
+        parentProcessMonitor.start(onParentExit: tap.stop)
 
         // The host sends SIGTERM for ordinary preview retirement. Keep the
         // event loop alive until ScreenCaptureKit finishes stopping the stream.

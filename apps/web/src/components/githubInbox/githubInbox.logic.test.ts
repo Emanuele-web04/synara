@@ -165,6 +165,24 @@ describe("parseGitHubInboxSearch", () => {
     ).toEqual({});
   });
 
+  it("keeps a GitLab issue deep link through route validation", () => {
+    const raw = {
+      selectedProjectId: "project-a",
+      selectedRepo: "GitLab.example.com/group/sub/app",
+      number: 7,
+    };
+    expect(githubInboxSelection(parseGitHubInboxSearch({ ...raw, kind: "issue" }))).toEqual({
+      kind: "issue",
+      projectId: "project-a",
+      repository: "gitlab.example.com/group/sub/app",
+      number: 7,
+    });
+    expect(githubInboxSelection(parseGitHubInboxSearch(raw))).toBeNull();
+    expect(
+      githubInboxSelection(parseGitHubInboxSearch({ ...raw, kind: "pullRequest" })),
+    ).toBeNull();
+  });
+
   it("reads links from the pull request page", () => {
     // The old sidebar forced involvement=all&state=open on every visit.
     expect(parseGitHubInboxSearch({ involvement: "all", state: "open" })).toEqual({

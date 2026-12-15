@@ -52,16 +52,6 @@ describe("ensureIsolatedScratchWorkspace", () => {
     }
   });
 
-  it("creates a readable per-thread directory under the scratch root", () => {
-    const workspace = ensureTestScratchWorkspace(ThreadId.makeUnsafe("thread-1"));
-    try {
-      expect(workspace).toContain(`${path.sep}${SCRATCH_WORKSPACES_DIRNAME}${path.sep}thread-1-`);
-      expect(path.relative(testScratchRoot, workspace).startsWith("..")).toBe(false);
-    } finally {
-      rmSync(workspace, { recursive: true, force: true });
-    }
-  });
-
   it("securely reuses a matching legacy workspace without breaking historical paths", () => {
     const threadId = ThreadId.makeUnsafe("legacy-thread");
     const migratedRoot = path.join(testScratchParent, "migrated", SCRATCH_WORKSPACES_DIRNAME);

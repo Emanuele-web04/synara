@@ -16,7 +16,7 @@ afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true
 
 function checkpoint(
   platform: "linux" | "mac" | "win" = "linux",
-  flavor: "production" | "beta" | "remote" = "production",
+  flavor: "production" | "remote" = "production",
   archOverride?: "arm64" | "x64",
 ) {
   const assetsDirectory = mkdtempSync(join(tmpdir(), "synara-checkpoint-"));
@@ -26,9 +26,7 @@ function checkpoint(
   // Electron Builder's AppImage target emits x86_64 for Intel while provenance
   // records the matrix spelling; other targets keep the matrix spelling.
   const nativeFileArch = platform === "linux" && arch === "x64" ? "x86_64" : arch;
-  const productName = { production: "Synara", beta: "Synara-Beta", remote: "Synara-Remote" }[
-    flavor
-  ];
+  const productName = { production: "Synara", remote: "Synara-Remote" }[flavor];
   const stem = `${productName}-${version}-${nativeFileArch}`;
   const payload = `${stem}.${platform === "mac" ? "dmg" : platform === "win" ? "exe" : "AppImage"}`;
   const updater =
@@ -141,13 +139,10 @@ function signedWindowsCheckpoint() {
 describe("same-run release artifact checkpoint", () => {
   it.each([
     ["linux", "production"],
-    ["linux", "beta"],
     ["linux", "remote"],
     ["mac", "production"],
-    ["mac", "beta"],
     ["mac", "remote"],
     ["win", "production"],
-    ["win", "beta"],
     ["win", "remote"],
   ] as const)(
     "accepts the native producer's %s %s payload and its full inventory",
@@ -158,12 +153,11 @@ describe("same-run release artifact checkpoint", () => {
     },
   );
 
-  it("refuses Remote receipts as Stable or Beta and unsupported Remote targets", async () => {
+  it("refuses Remote receipts as Stable and unsupported Remote targets", async () => {
     const { input } = checkpoint("mac", "remote");
-    for (const flavor of ["production", "beta"] as const)
-      await expect(verifyReleaseArtifactCheckpoint({ ...input, flavor })).rejects.toThrow(
-        "unexpected or duplicate artifact name",
-      );
+    await expect(
+      verifyReleaseArtifactCheckpoint({ ...input, flavor: "production" }),
+    ).rejects.toThrow("unexpected or duplicate artifact name");
     for (const change of [{ arch: "x64" }, { version: "1.2.3", sourceTag: "v1.2.3" }])
       await expect(verifyReleaseArtifactCheckpoint({ ...input, ...change })).rejects.toThrow(
         "Invalid expected release checkpoint identity",
@@ -291,10 +285,11 @@ describe("same-run release artifact checkpoint", () => {
     await expect(verifyReleaseArtifactCheckpoint(input)).rejects.toThrow("missing required asset");
   });
 
-  it("rejects Stable payload names when qualifying the Beta flavor", async () => {
+  it("refuses the retired Beta flavor", async () => {
     const { input } = checkpoint();
-    await expect(verifyReleaseArtifactCheckpoint({ ...input, flavor: "beta" })).rejects.toThrow(
-      "unexpected or duplicate artifact name",
+    const flavor = "beta" as unknown as ReleaseArtifactCheckpointInput["flavor"];
+    await expect(verifyReleaseArtifactCheckpoint({ ...input, flavor })).rejects.toThrow(
+      "Invalid expected release checkpoint identity",
     );
   });
 

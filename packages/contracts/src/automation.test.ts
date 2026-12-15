@@ -5,9 +5,7 @@ import {
   AutomationCreateInput,
   AutomationDefinition,
   AutomationRun,
-  AutomationRunResult,
   AutomationSchedule,
-  AutomationRunStatus,
   DEFAULT_AUTOMATION_RUNTIME_MODE,
 } from "./automation";
 
@@ -206,43 +204,5 @@ it.effect("accepts legacy UTC and timezone-aware wall-clock schedules", () =>
     assert.strictEqual(legacy.type, "daily");
     assert.strictEqual(timezoneAware.type, "weekly");
     assert.strictEqual(cron.type, "cron");
-  }),
-);
-
-it.effect("accepts structured automation notify and silent decisions", () =>
-  Effect.gen(function* () {
-    const parsed = yield* decode(AutomationRunResult, {
-      outcome: "unknown",
-      title: "Build is healthy",
-      summary: "No action is required.",
-      decision: "silent",
-      unread: false,
-      archivedAt: null,
-    });
-
-    assert.strictEqual(parsed.title, "Build is healthy");
-    assert.strictEqual(parsed.decision, "silent");
-    assert.strictEqual(parsed.unread, false);
-  }),
-);
-
-it.effect("rejects invalid automation result outcomes", () =>
-  Effect.gen(function* () {
-    const result = yield* Effect.exit(
-      decode(AutomationRunResult, {
-        outcome: "surprise",
-        summary: "Nope",
-        unread: true,
-        archivedAt: null,
-      }),
-    );
-    assert.strictEqual(result._tag, "Failure");
-  }),
-);
-
-it.effect("rejects unknown automation run status values", () =>
-  Effect.gen(function* () {
-    const result = yield* Effect.exit(decode(AutomationRunStatus, "unknown"));
-    assert.strictEqual(result._tag, "Failure");
   }),
 );

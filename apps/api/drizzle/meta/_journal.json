@@ -190,6 +190,34 @@
       "when": 1793137821727,
       "tag": "0026_billing_environment",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796854013226,
+      "tag": "0027_account_activity",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797091247062,
+      "tag": "0028_artifact_publications",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797182872102,
+      "tag": "0029_artifact_objects",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797188712907,
+      "tag": "0030_usage_bucket_index",
+      "breakpoints": true
     }
   ]
 }

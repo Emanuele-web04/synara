@@ -150,7 +150,7 @@ function PerformanceHarness() {
     try {
       observer.observe({ type: "longtask", buffered: true });
     } catch {
-      return;
+      // Long-task entries are unsupported here; the cleanup below still owns the observer.
     }
     return () => observer.disconnect();
   }, []);

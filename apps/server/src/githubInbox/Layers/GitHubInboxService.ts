@@ -6,11 +6,13 @@ import type {
   OrchestrationProject,
 } from "@synara/contracts";
 import { pullRequestListProjectContexts } from "@synara/shared/githubRepository";
+import { isGitLabRepositoryReference } from "@synara/shared/gitlabRepository";
 import { Effect, Layer, Scope, Stream } from "effect";
 
 import type { GitHubCliError } from "../../git/Errors";
 import { GITHUB_READ_SLOTS } from "../../git/githubReadGate";
 import { GitCore } from "../../git/Services/GitCore";
+import { GitLabCli } from "../../git/Services/GitLabCli";
 import {
   GitHubCli,
   type GitHubCliShape,
@@ -43,6 +45,7 @@ import {
 import { recoverPinnedInboxItems } from "../../pullRequests/pullRequestPinRecovery";
 import {
   resolveGitHubRepositories,
+  resolvePreferredRemotes,
   type GitHubRepositoryInventory,
 } from "../../pullRequests/repositoryResolution";
 import { ServerSettingsService } from "../../serverSettings";
@@ -54,6 +57,12 @@ import {
   summarizeGitHubInboxError,
   type GitHubInboxRowContext,
 } from "../githubInbox.logic";
+import {
+  makeGitLabInboxIssues,
+  resolveGitLabProject,
+  type GitLabInboxIssuesDependencies,
+  type GitLabInboxListResult,
+} from "../gitlabInboxIssues";
 import {
   makeGitHubInboxSnapshotStore,
   type GitHubInboxSnapshotEntry,
@@ -86,7 +95,11 @@ export interface GitHubInboxServiceDependencies {
   readonly includeUpstreams: () => Effect.Effect<boolean>;
   /** Injectable for tests; defaults to `Date.now`. */
   readonly now?: () => number;
+  /** GitLab issues through `glab`, listed beside GitHub items. Absent in GitHub-only tests. */
+  readonly gitlab?: GitLabInboxIssuesDependencies;
 }
+
+const EMPTY_GITLAB_LIST: GitLabInboxListResult = { items: [], errors: [], repositoryBatches: [] };
 
 function belongsToRepository(key: string, repository: string): boolean {
   return key.startsWith(`${repository.trim().toLowerCase()}\u0000`);
@@ -148,6 +161,9 @@ export const makeGitHubInboxService = (
       GitHubIssueDetailData,
       GitHubCliError
     >({ maxEntries: ISSUE_DETAIL_CACHE_MAX_ENTRIES, ttlMs: GITHUB_ITEM_DETAIL_CACHE_TTL_MS });
+    const gitlabIssues = dependencies.gitlab
+      ? yield* makeGitLabInboxIssues(dependencies.gitlab)
+      : null;
 
     const resolveProjectRepositories = (project: OrchestrationProject) =>
       repositoryCache.get(project.workspaceRoot, dependencies.resolveRepositories(project));
@@ -182,14 +198,22 @@ export const makeGitHubInboxService = (
           );
         }
 
-        const [resolved, pinnedRows] = yield* Effect.all(
+        const [resolved, pinnedRows, gitlab] = yield* Effect.all(
           [
             resolveProjectRepositoryInventories({ projects, resolve: resolveProjectRepositories }),
             dependencies.pins.listByProjectIds({
               projectIds: projects.map((project) => project.id),
             }),
+            gitlabIssues
+              ? gitlabIssues.list({
+                  projects,
+                  state: input.state,
+                  sort: input.sort ?? "updated",
+                  forceRefresh,
+                })
+              : Effect.succeed(EMPTY_GITLAB_LIST),
           ],
-          { concurrency: 2 },
+          { concurrency: 3 },
         );
         const pinnedKeys = new Set(
           pinnedRows.map((row) =>
@@ -212,22 +236,27 @@ export const makeGitHubInboxService = (
           repositoryKeysByProject,
           resolved,
         });
-        const errors: GitHubInboxListError[] = [...inventoryErrors, ...cleanupErrors];
+        const errors: GitHubInboxListError[] = [
+          ...inventoryErrors,
+          ...cleanupErrors,
+          ...gitlab.errors,
+        ];
         const inventoryIncomplete = resolved.some(
           (item) => item.error !== null || !item.inventory.authoritative,
         );
         if (uniqueRepositories.size === 0) {
           return {
             viewer: null,
-            items: [],
+            items: orderPullRequestListEntries([...gitlab.items]),
             errors,
-            repositoryBatches: [],
+            repositoryBatches: [...gitlab.repositoryBatches],
             rateLimit: snapshots.rateLimit(),
             reviewRequestedCount: 0,
             reviewRequestedCountIncomplete: inventoryIncomplete,
           } satisfies GitHubInboxListResult;
         }
 
+        const hasGitLabRows = gitlab.items.length > 0;
         const loads: ReadonlyArray<RepositoryLoad> = yield* Effect.forEach(
           uniqueRepositories.values(),
           ({ projects: repositoryProjects, repository }) =>
@@ -238,6 +267,7 @@ export const makeGitHubInboxService = (
                 state: input.state,
                 sort: input.sort ?? "updated",
                 forceRefresh,
+                allowSetupFailure: hasGitLabRows,
               })
               .pipe(
                 Effect.map(
@@ -253,6 +283,7 @@ export const makeGitHubInboxService = (
 
         // Nothing to show and GitHub's budget is the reason: one clear state for the whole view.
         if (
+          !hasGitLabRows &&
           loads.every(
             ({ load }) =>
               load._tag === "stale" && load.entry === null && load.error.reason === "rate-limited",
@@ -351,7 +382,7 @@ export const makeGitHubInboxService = (
           }),
           repositoryKeysByProject,
           projectById,
-          isGlobalError: isGlobalGitHubCliError,
+          isGlobalError: (error) => !hasGitLabRows && isGlobalGitHubCliError(error),
           loadItems: (context, numbers) =>
             pinRecoveryCache.get(
               [
@@ -375,9 +406,9 @@ export const makeGitHubInboxService = (
 
         return {
           viewer,
-          items: orderPullRequestListEntries([...items, ...recovery.items]),
+          items: orderPullRequestListEntries([...items, ...recovery.items, ...gitlab.items]),
           errors: [...errors, ...recovery.errors],
-          repositoryBatches,
+          repositoryBatches: [...repositoryBatches, ...gitlab.repositoryBatches],
           rateLimit: snapshots.rateLimit(),
           reviewRequestedCount,
           reviewRequestedCountIncomplete,
@@ -387,6 +418,14 @@ export const makeGitHubInboxService = (
     const issueDetail: GitHubInboxServiceShape["issueDetail"] = (input) =>
       Effect.gen(function* () {
         const project = yield* access.findProject(input.projectId);
+        if (gitlabIssues && isGitLabRepositoryReference(input.repository)) {
+          return yield* gitlabIssues.detail({
+            project,
+            repository: input.repository,
+            number: input.number,
+            forceRefresh: input.forceRefresh === true,
+          });
+        }
         const repository = yield* access.validateProjectRepository(project, input.repository);
         const key = githubItemCacheKey(repository, input.number);
         if (input.forceRefresh === true) yield* issueDetailCache.invalidate(key);
@@ -450,7 +489,11 @@ export const makeGitHubInboxService = (
       resolveProjectRepositories,
       withGitHubRead,
       invalidateRepository,
-      invalidateRepositoryInventories: repositoryCache.invalidateAll,
+      invalidateRepositoryInventories: gitlabIssues
+        ? Effect.all([repositoryCache.invalidateAll, gitlabIssues.invalidateProjects], {
+            discard: true,
+          })
+        : repositoryCache.invalidateAll,
     };
   });
 
@@ -459,6 +502,7 @@ export const GitHubInboxServiceLive = Layer.effect(
   Effect.gen(function* () {
     const git = yield* GitCore;
     const github = yield* GitHubCli;
+    const gitlab = yield* GitLabCli;
     const pins = yield* ProjectPullRequestPins;
     const projection = yield* ProjectionSnapshotQuery;
     const settings = yield* ServerSettingsService;
@@ -476,6 +520,18 @@ export const GitHubInboxServiceLive = Layer.effect(
           Effect.map((current) => current.githubInboxIncludeUpstreams),
           Effect.catch(() => Effect.succeed(false)),
         ),
+      gitlab: {
+        gitlab,
+        resolveProject: (project) =>
+          resolvePreferredRemotes(git, project.workspaceRoot).pipe(
+            Effect.flatMap((remotes) =>
+              resolveGitLabProject({
+                remoteUrls: remotes.map((remote) => remote.configuredUrl),
+                isAuthenticatedHost: (host) => gitlab.isAuthenticatedHost({ host }),
+              }),
+            ),
+          ),
+      },
     });
     // Adding, removing, or re-rooting a project changes which repositories the inbox reads.
     // Project events are rare, so dropping the whole (local git config) inventory cache is cheap.

@@ -1,30 +1,39 @@
 // FILE: SynaraThreadCreationCard.tsx
-// Purpose: End-of-turn recap for threads created through the Synara MCP harness.
+// Purpose: Live card for threads created through the Synara MCP harness. A wave starts
+//          as one compact line (stacked provider logos with their status, counts, elapsed
+//          time) and opens into a row per thread; a single thread is just its row.
 // Layer: Chat transcript UI
 
-import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
 import { formatModelDisplayName } from "@synara/shared/model";
-import { memo } from "react";
+import { memo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
+import { useNowMs } from "../../hooks/useNowMs";
+import {
+  delegatedThreadElapsedMs,
+  delegatedWaveElapsedMs,
+  isDelegatedThreadActive,
+  resolveDelegatedThreadStatus,
+} from "../../lib/delegatedThreads";
 import {
   readAvailableWorkspaceNavigation,
   useWorkspaceSessions,
+  type WorkspaceSession,
 } from "../../lib/hosts/workspaceSessions";
-import type { WorkLogSynaraThreadCreation } from "../../session-logic";
-import { ProviderIcon } from "../ProviderIcon";
-import { SynaraLogo } from "@synara/profile-ui/logo";
+import { formatClockDuration, type WorkLogSynaraThreadCreation } from "../../session-logic";
+import { useStore } from "../../store";
+import { DisclosureChevron } from "../ui/DisclosureChevron";
+import { DisclosureRegion } from "../ui/DisclosureRegion";
 import { Button } from "../ui/button";
 import { useTranslation } from "~/i18n";
+import { cn } from "~/lib/utils";
+import { ELEVATED_HOVER_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 
-function threadMeta(
-  thread: WorkLogSynaraThreadCreation["threads"][number],
-  hostName: string | undefined,
-): string {
-  const model = formatModelDisplayName(thread.model) ?? thread.model;
-  const environment = thread.environment === "worktree" ? "Worktree" : "Local";
-  const meta = `${PROVIDER_DISPLAY_NAMES[thread.provider]} · ${model} · ${environment}`;
-  return hostName ? `${meta} · on ${hostName}` : meta;
-}
+import {
+  DelegatedThreadLogoStack,
+  DelegatedThreadRow,
+  useDelegatedThreadCountsLabel,
+} from "./DelegatedThreads";
 
 /** Threads on another computer open in its connected workspace, never as local ids. */
 function useCreatedThreadOpener(
@@ -39,12 +48,26 @@ function useCreatedThreadOpener(
       readAvailableWorkspaceNavigation(entry),
   );
   if (!session) return undefined;
-  return (threadId) => {
-    // Loaded on click: the transcript must not create the app history at import.
-    void import("../../lib/hosts/workspaceCommands").then(({ openWorkspacePath }) =>
-      openWorkspacePath(session, `/${threadId}`),
-    );
-  };
+  return (threadId) => openCreatedThreadInWorkspace(session, threadId);
+}
+
+function openCreatedThreadInWorkspace(session: WorkspaceSession, threadId: string): void {
+  // Loaded on click: the transcript must not create the app history at import.
+  void import("../../lib/hosts/workspaceCommands").then(({ openWorkspacePath }) =>
+    openWorkspacePath(session, `/${threadId}`),
+  );
+}
+
+/** Live summaries of the created threads; another computer's threads have none here. */
+function useCreatedThreadSummaries(creation: WorkLogSynaraThreadCreation) {
+  const remote = creation.environmentId !== undefined;
+  return useStore(
+    useShallow((state) =>
+      creation.threads.map((thread) =>
+        remote ? undefined : state.sidebarThreadSummaryById[thread.threadId],
+      ),
+    ),
+  );
 }
 
 export const SynaraThreadCreationCard = memo(function SynaraThreadCreationCard({
@@ -55,84 +78,104 @@ export const SynaraThreadCreationCard = memo(function SynaraThreadCreationCard({
   readonly onOpenThread?: (threadId: string) => void;
 }) {
   const { t } = useTranslation();
-
+  const [open, setOpen] = useState(false);
   const onOpenThread = useCreatedThreadOpener(creation, onOpenLocalThread);
-  const singleThread = creation.threads.length === 1 ? creation.threads[0] : undefined;
-  const title = singleThread
-    ? t("chat:threadCreated")
-    : t("chat:threadsCreated", { value0: creation.createdCount });
-  const summary = singleThread
-    ? singleThread.title
-    : t("chat:requestedThreadsCreated", {
-        value0: creation.createdCount,
-        value1: creation.requestedCount,
-      });
+  const summaries = useCreatedThreadSummaries(creation);
 
+  const threads = creation.threads.map((thread, index) => {
+    const summary = summaries[index];
+    return {
+      ...thread,
+      summary,
+      status: resolveDelegatedThreadStatus(summary),
+      title: summary?.title ?? thread.title,
+    };
+  });
+  const statuses = threads.map((thread) => thread.status);
+  const nowMs = useNowMs(statuses.some(isDelegatedThreadActive));
+  const countsLabel = useDelegatedThreadCountsLabel(statuses);
+  const hostLabel = creation.hostName
+    ? t("chat:delegatedThreads_onHost", { host: creation.hostName })
+    : null;
+
+  const rows = threads.map((thread) => {
+    const elapsedMs = delegatedThreadElapsedMs(thread, nowMs);
+    return (
+      <DelegatedThreadRow
+        key={thread.threadId}
+        title={thread.title}
+        detail={thread.summary?.latestReplyPreview ?? hostLabel}
+        provider={thread.provider}
+        status={thread.status}
+        model={formatModelDisplayName(thread.model) ?? thread.model}
+        elapsed={elapsedMs === null ? null : formatClockDuration(elapsedMs)}
+        onOpen={onOpenThread ? () => onOpenThread(thread.threadId) : undefined}
+      />
+    );
+  });
+
+  const cardClassName =
+    "rounded-xl border border-[color:var(--color-border-light)] bg-[var(--color-background-elevated-primary)] p-1 dark:border-[color:color-mix(in_srgb,var(--color-border-light)_55%,transparent)]";
+  if (threads.length === 1) {
+    return (
+      <div className={cardClassName} data-synara-thread-creation-card="true">
+        {rows}
+      </div>
+    );
+  }
+
+  const waveElapsedMs = delegatedWaveElapsedMs(threads, nowMs);
+  const waitingThread = threads.find((thread) => thread.status === "needsYou");
+  const countLabel =
+    creation.createdCount < creation.requestedCount
+      ? t("chat:requestedThreadsCreated", {
+          value0: creation.createdCount,
+          value1: creation.requestedCount,
+        })
+      : t("chat:delegatedThreads_count", { count: creation.createdCount });
   return (
-    <div
-      className="overflow-hidden rounded-[0.65rem] border border-[color:var(--color-border-light)] bg-[var(--color-background-elevated-primary)] dark:border-[color:color-mix(in_srgb,var(--color-border-light)_55%,transparent)]"
-      data-synara-thread-creation-card="true"
-    >
-      <div className="flex min-w-0 items-center gap-3 px-3 py-2.5">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[var(--color-background-elevated-secondary)] text-foreground">
-          <SynaraLogo className="h-[22px] w-auto" aria-label="Synara" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-system-ui text-ui-lg font-medium text-foreground/95">
-            {title}
-          </p>
-          <p className="truncate font-system-ui text-ui-sm text-muted-foreground/65">{summary}</p>
-          {singleThread ? (
-            <div className="mt-1 flex min-w-0 items-center gap-1.5 text-ui-xs text-muted-foreground/52">
-              <ProviderIcon provider={singleThread.provider} className="size-3 shrink-0" />
-              <span className="truncate">{threadMeta(singleThread, creation.hostName)}</span>
-            </div>
+    <div className={cardClassName} data-synara-thread-creation-card="true">
+      <div className="flex min-w-0 items-center gap-1">
+        <button
+          type="button"
+          aria-expanded={open}
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2.5 py-1.5 text-left outline-none focus-visible:bg-[var(--color-background-elevated-secondary)]",
+            ELEVATED_HOVER_SURFACE_CLASS_NAME,
+          )}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <DelegatedThreadLogoStack threads={threads} />
+          <span className="min-w-0 flex-1 truncate font-system-ui text-ui">
+            <span className="font-medium text-foreground">{countLabel}</span>
+            {/* The status dots on the logos show where the wave stands; the counts are
+                spoken only. */}
+            {countsLabel ? <span className="sr-only">, {countsLabel}</span> : null}
+            {hostLabel ? <span className="ml-2 text-muted-foreground">{hostLabel}</span> : null}
+          </span>
+          {waveElapsedMs !== null ? (
+            <span className="shrink-0 text-ui-sm tabular-nums text-[var(--color-text-foreground-tertiary)]">
+              {formatClockDuration(waveElapsedMs)}
+            </span>
           ) : null}
-        </div>
-        {singleThread && onOpenThread ? (
+          <DisclosureChevron open={open} className="text-[var(--color-text-foreground-tertiary)]" />
+        </button>
+        {!open && waitingThread && onOpenThread ? (
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="shrink-0"
-            onClick={() => onOpenThread(singleThread.threadId)}
+            size="xs"
+            className="mr-2 shrink-0"
+            aria-label={t("chat:delegatedThreads_reviewThread", { title: waitingThread.title })}
+            onClick={() => onOpenThread(waitingThread.threadId)}
           >
-            {t("workspace:timeline_openThread")}
+            {t("chat:delegatedThreads_review")}
           </Button>
         ) : null}
       </div>
-
-      {!singleThread ? (
-        <div className="border-t border-[color:var(--color-border-light)]">
-          {creation.threads.map((thread) => (
-            <div
-              key={thread.threadId}
-              className="flex min-w-0 items-center gap-2.5 border-t border-[color:var(--color-border-light)] px-3 py-2 first:border-t-0"
-            >
-              <ProviderIcon provider={thread.provider} className="size-4 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-system-ui text-ui font-medium text-foreground/90">
-                  {thread.title}
-                </p>
-                <p className="truncate font-system-ui text-ui-xs text-muted-foreground/52">
-                  {threadMeta(thread, creation.hostName)}
-                </p>
-              </div>
-              {onOpenThread ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  className="shrink-0"
-                  onClick={() => onOpenThread(thread.threadId)}
-                >
-                  {t("onboarding:notification_open")}
-                </Button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <DisclosureRegion open={open}>
+        <div className="flex flex-col pt-0.5">{rows}</div>
+      </DisclosureRegion>
     </div>
   );
 });

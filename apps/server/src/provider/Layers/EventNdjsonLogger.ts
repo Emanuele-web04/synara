@@ -9,7 +9,7 @@ import path from "node:path";
 
 import type { ThreadId } from "@synara/contracts";
 import { RotatingFileSink } from "@synara/shared/logging";
-import { Effect, Exit, Logger, Scope } from "effect";
+import { Effect } from "effect";
 
 import { stripDiagnosticImages } from "../stripDiagnosticImages.ts";
 import { toSafeThreadAttachmentSegment } from "../../attachmentStore.ts";
@@ -54,18 +54,8 @@ function resolveThreadSegment(raw: string | null | undefined): string {
   return normalized ?? GLOBAL_THREAD_SEGMENT;
 }
 
-function formatLoggerMessage(message: unknown): string {
-  if (Array.isArray(message)) {
-    return message.map((part) => (typeof part === "string" ? part : String(part))).join(" ");
-  }
-  return typeof message === "string" ? message : String(message);
-}
-
-function makeLineLogger(streamLabel: string): Logger.Logger<unknown, string> {
-  return Logger.make(
-    ({ date, message }) =>
-      `[${date.toISOString()}] ${streamLabel}: ${formatLoggerMessage(message)}\n`,
-  );
+function formatThreadLogLine(streamLabel: string, message: string): string {
+  return `[${new Date().toISOString()}] ${streamLabel}: ${message}\n`;
 }
 
 function resolveStreamLabel(stream: EventNdjsonStream): string {
@@ -139,40 +129,75 @@ function makeThreadWriter(input: {
     }
 
     const sink = sinkResult.sink;
-    const scope = yield* Scope.make();
-    const lineLogger = makeLineLogger(input.streamLabel);
-    const batchedLogger = yield* Logger.batched(lineLogger, {
-      window: input.batchWindowMs,
-      flush: (messages) =>
-        Effect.gen(function* () {
-          const flushResult = yield* Effect.sync(() => {
-            try {
-              for (const message of messages) {
-                sink.write(message);
-              }
-              return { ok: true as const };
-            } catch (error) {
-              return { ok: false as const, error };
-            }
-          });
+    // Batch writes with a one-shot timer armed only while lines are buffered,
+    // avoiding a perpetual per-thread 200ms Effect fiber once a thread goes idle.
+    let pending: string[] = [];
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
 
-          if (!flushResult.ok) {
-            yield* logWarning("provider event log batch flush failed", {
-              filePath: input.filePath,
-              error: flushResult.error,
-            });
-          }
-        }),
-    }).pipe(Effect.provideService(Scope.Scope, scope));
+    const flushPendingSync = ():
+      | { readonly ok: true }
+      | { readonly ok: false; readonly error: unknown } => {
+      if (pending.length === 0) return { ok: true };
+      const batch = pending;
+      pending = [];
+      try {
+        for (const line of batch) {
+          sink.write(line);
+        }
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error };
+      }
+    };
 
-    const loggerLayer = Logger.layer([batchedLogger], { mergeWithExisting: false });
+    const flushPending = Effect.gen(function* () {
+      const flushResult = yield* Effect.sync(flushPendingSync);
+      if (!flushResult.ok) {
+        yield* logWarning("provider event log batch flush failed", {
+          filePath: input.filePath,
+          error: flushResult.error,
+        });
+      }
+    });
 
     return {
       writeMessage(message: string) {
-        return Effect.log(message).pipe(Effect.provide(loggerLayer));
+        if (closed) return Effect.void;
+        const line = formatThreadLogLine(input.streamLabel, message);
+        if (input.batchWindowMs <= 0) {
+          pending.push(line);
+          return flushPending;
+        }
+        return Effect.sync(() => {
+          if (closed) return;
+          pending.push(line);
+          if (flushTimer === undefined) {
+            flushTimer = setTimeout(() => {
+              flushTimer = undefined;
+              const flushResult = flushPendingSync();
+              if (!flushResult.ok) {
+                void Effect.runFork(
+                  logWarning("provider event log batch flush failed", {
+                    filePath: input.filePath,
+                    error: flushResult.error,
+                  }),
+                );
+              }
+            }, input.batchWindowMs);
+            flushTimer.unref?.();
+          }
+        });
       },
       close() {
-        return Scope.close(scope, Exit.void);
+        return Effect.gen(function* () {
+          closed = true;
+          if (flushTimer !== undefined) {
+            clearTimeout(flushTimer);
+            flushTimer = undefined;
+          }
+          yield* flushPending;
+        });
       },
     } satisfies ThreadWriter;
   });

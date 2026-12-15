@@ -20,6 +20,7 @@ import type { Project, Thread } from "../types";
 import type { ComposerTrigger } from "../composer-logic";
 import { extendReplacementRangeForTrailingSpace } from "../composerTriggerInsertion";
 import {
+  buildDesignSlashCommandPrompt,
   buildGoalSlashCommandPrompt,
   buildSlashReviewComposerPrompt,
   buildSubagentsPrompt,
@@ -42,6 +43,7 @@ const SLASH_COMMANDS_COUNTED_ON_SEND = new Set<string>([
   "rename",
   "automation",
   "computer-use",
+  "design",
 ]);
 import type { ComposerCommandItem } from "../components/chat/ComposerCommandMenu";
 import { buildNextProviderOptions } from "../providerModelOptions";
@@ -53,6 +55,8 @@ import { downloadUrlAsBlob } from "../lib/browserDownload";
 import { resolveExecutionResource } from "../lib/wsHttpUrl";
 import { useFeedbackDialogStore } from "../feedbackDialogStore";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { openChatCanvasPane } from "../components/canvas/canvasPane";
+import type { StandaloneSlashCommandResult } from "../components/chat/chatSendTypes";
 import { useStore } from "../store";
 import { getThreadFromState } from "../threadDerivation";
 import { dispatchThreadGoal, dispatchThreadGoalPaused } from "../threadGoal";
@@ -93,6 +97,10 @@ export function useComposerSlashCommands(input: {
   canExecuteSideCommand: boolean;
   sidechatTargetProviders: ReadonlyArray<ProviderKind>;
   canOfferExportCommand: boolean;
+  canOfferDesignCommand: boolean;
+  /** Without Synara Pro, `/design` opens the locked Design view instead. */
+  designCanvasLocked: boolean;
+  openDesignLibrary: () => void;
   supportsTextNativeReviewCommand: boolean;
   fastModeEnabled: boolean;
   providerNativeCommands: readonly ProviderNativeCommandDescriptor[];
@@ -100,7 +108,6 @@ export function useComposerSlashCommands(input: {
   selectedProvider: ProviderKind;
   currentProviderModelOptions: ProviderModelOptions[ProviderKind] | undefined;
   selectedModelSelection: ModelSelection;
-  environmentMode: string | null;
   runtimeMode: RuntimeMode;
   interactionMode: ProviderInteractionMode;
   threadId: ThreadId;
@@ -136,7 +143,7 @@ export function useComposerSlashCommands(input: {
   const { t, formatLocale } = useTranslation();
 
   const [isSlashStatusDialogOpen, setIsSlashStatusDialogOpen] = useState(false);
-  const openGlobalFeedbackDialog = useFeedbackDialogStore((state) => state.openDialog);
+  const openFeedbackDialog = useFeedbackDialogStore((state) => state.openDialog);
   const {
     activeProject,
     activeThread,
@@ -148,6 +155,9 @@ export function useComposerSlashCommands(input: {
     canExecuteSideCommand,
     sidechatTargetProviders,
     canOfferExportCommand,
+    canOfferDesignCommand,
+    designCanvasLocked,
+    openDesignLibrary,
     supportsTextNativeReviewCommand,
     fastModeEnabled,
     providerNativeCommands,
@@ -155,7 +165,6 @@ export function useComposerSlashCommands(input: {
     selectedProvider,
     currentProviderModelOptions,
     selectedModelSelection,
-    environmentMode,
     runtimeMode,
     interactionMode,
     threadId,
@@ -177,6 +186,7 @@ export function useComposerSlashCommands(input: {
     canOfferForkCommand: true,
     canOfferSideCommand: true,
     canOfferExportCommand,
+    canOfferDesignCommand,
     providerNativeCommandNames,
   });
 
@@ -869,35 +879,57 @@ export function useComposerSlashCommands(input: {
     });
   }, [canOfferExportCommand, threadId, t]);
 
-  const openFeedbackDialog = useCallback(() => {
-    openGlobalFeedbackDialog({
-      provider: selectedProvider,
-      model: selectedModelSelection.model,
-      projectKind: activeProject?.kind ?? null,
-      environmentMode,
-      runtimeMode,
-      interactionMode,
-      sessionStatus: activeThread?.session?.status ?? null,
-      latestTurnState: activeThread?.latestTurn?.state ?? null,
-      messageCount: activeThread?.messages.length ?? 0,
-      activityCount: activeThread?.activities.length ?? 0,
-      hasPendingApproval: activeThread?.hasPendingApprovals === true,
-      hasPendingUserInput: activeThread?.hasPendingUserInput === true,
-      hasThreadError: Boolean(activeThread?.error),
-    });
-  }, [
-    activeProject?.kind,
-    activeThread,
-    environmentMode,
-    interactionMode,
-    openGlobalFeedbackDialog,
-    runtimeMode,
-    selectedModelSelection.model,
-    selectedProvider,
-  ]);
+  // `/design` without a brief: the design this chat last worked on, beside it.
+  const openChatDesign = useCallback(() => {
+    void openChatCanvasPane(threadId)
+      .then((opened) => {
+        if (opened) return;
+        toastManager.add({
+          type: "info",
+          title: t("common:addABriefAfterDesign"),
+          description: t("common:forExampleDesignAPricingPageForABikeShop"),
+        });
+        editorActions.scheduleComposerFocus();
+      })
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: t("common:couldNotOpenDesign"),
+          description:
+            error instanceof Error
+              ? error.message
+              : t("common:anErrorOccurredWhileOpeningTheDesign"),
+        });
+      });
+  }, [editorActions, threadId, t]);
 
   const handleStandaloneSlashCommand = useCallback(
-    async (trimmed: string): Promise<boolean> => {
+    async (
+      trimmed: string,
+      options: { readonly promptOnly: boolean },
+    ): Promise<StandaloneSlashCommandResult> => {
+      const designInvocation = parseComposerSlashInvocationForCommands(
+        trimmed,
+        availableBuiltInSlashCommands,
+      );
+      if (designInvocation?.command === "design") {
+        // Handled with attachments too: a reference image is part of a design brief.
+        trackSlashCommand("design");
+        if (designCanvasLocked) {
+          openDesignLibrary();
+          return true;
+        }
+        if (designInvocation.args) {
+          return { prompt: buildDesignSlashCommandPrompt(designInvocation.args) };
+        }
+        if (options.promptOnly) editorActions.clearComposerSlashDraft();
+        openChatDesign();
+        return true;
+      }
+      // Every other command needs a bare prompt; with attachments the text is sent as typed.
+      if (!options.promptOnly) {
+        return false;
+      }
       const fastSlashAction = parseFastSlashCommandAction(trimmed);
       if (selectedProvider === "claudeAgent" && fastSlashAction !== null) {
         if (await checkClaudeFastSlashCommandAvailability()) {
@@ -1123,11 +1155,14 @@ export function useComposerSlashCommands(input: {
       compactProviderThread,
       createForkThreadFromSlashCommand,
       createSidechatFromSlashCommand,
+      designCanvasLocked,
       editorActions,
       handleClearConversation,
       handleInteractionModeChange,
       interactionMode,
       isServerThread,
+      openChatDesign,
+      openDesignLibrary,
       openForkTargetPicker,
       openFeedbackDialog,
       openReviewTargetPicker,
@@ -1163,7 +1198,8 @@ export function useComposerSlashCommands(input: {
         item.command === "model" ||
         item.command === "goal" ||
         item.command === "rename" ||
-        item.command === "automation"
+        item.command === "automation" ||
+        item.command === "design"
       ) {
         const replacement = `/${item.command} `;
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(

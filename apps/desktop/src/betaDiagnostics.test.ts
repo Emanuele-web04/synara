@@ -1,5 +1,5 @@
 // FILE: betaDiagnostics.test.ts
-// Purpose: Queue, sanitize, and flush behavior for beta-only diagnostics.
+// Purpose: Queue, sanitize, and flush behavior for Remote-only diagnostics.
 
 import { createServer, type Server } from "node:http";
 import {
@@ -19,9 +19,6 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-import { BackendIssueDetector } from "./backendIssueDetector";
-import { DESKTOP_DIAGNOSTIC_ISSUE_PREFIX } from "@synara/contracts";
 
 import {
   BetaDiagnostics,
@@ -45,7 +42,7 @@ const roots: string[] = [];
 const servers: Server[] = [];
 
 function makeRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), "synara-beta-diag-test-"));
+  const root = mkdtempSync(join(tmpdir(), "synara-diag-test-"));
   roots.push(root);
   return root;
 }
@@ -68,7 +65,7 @@ afterEach(async () => {
 const makeDiagnostics = (root: string, endpoint?: string) =>
   new BetaDiagnostics({
     homeDir: root,
-    appVersion: "9.9.9-beta.1",
+    appVersion: "9.9.9-remote.1",
     platform: "linux",
     arch: "x64",
     env: endpoint ? { SYNARA_BETA_DIAGNOSTICS_URL: endpoint } : {},
@@ -80,7 +77,7 @@ describe("sanitizeBetaDiagnosticsPayload", () => {
       kind: "update",
       outcome: "error",
       errorContext: "download",
-      targetVersion: "1.2.3-beta.4",
+      targetVersion: "1.2.3-remote.4",
       // @ts-expect-error deliberately smuggling a forbidden field
       promptText: "secret prompt",
       path: "/home/user/project",
@@ -91,7 +88,7 @@ describe("sanitizeBetaDiagnosticsPayload", () => {
       kind: "update",
       outcome: "error",
       errorContext: "download",
-      targetVersion: "1.2.3-beta.4",
+      targetVersion: "1.2.3-remote.4",
     });
   });
 
@@ -154,31 +151,27 @@ describe("sanitizeBetaDiagnosticsPayload", () => {
     });
   });
 
-  it("validates beta outcomes per event", () => {
-    const installed = sanitizeBetaDiagnosticsPayload(
-      { kind: "beta", outcome: "imported" },
-      "/tmp/x",
-      "beta.installed",
-    );
-    expect(installed).toEqual({ kind: "beta", outcome: "imported" });
-    const left = sanitizeBetaDiagnosticsPayload(
-      { kind: "beta", outcome: "trash" },
-      "/tmp/x",
-      "beta.left",
-    );
-    expect(left).toEqual({ kind: "beta", outcome: "trash" });
-    // Outcomes are not interchangeable across the two events.
+  it("keeps only the fresh outcome on the install event", () => {
     expect(
       sanitizeBetaDiagnosticsPayload(
-        { kind: "beta", outcome: "trash" },
+        { kind: "beta", outcome: "fresh" },
         "/tmp/x",
         "beta.installed",
       ),
-    ).toEqual({ kind: "beta" });
-    expect(
-      sanitizeBetaDiagnosticsPayload({ kind: "beta", outcome: "imported" }, "/tmp/x", "beta.left"),
-    ).toEqual({ kind: "beta" });
-    // A beta payload under a non-beta event drops the outcome entirely.
+    ).toEqual({ kind: "beta", outcome: "fresh" });
+    // Outcomes of the retired Beta import and leave flows are dropped.
+    for (const outcome of ["imported", "import-failed", "trash", "keep"]) {
+      expect(
+        sanitizeBetaDiagnosticsPayload(
+          { kind: "beta", outcome } as unknown as Parameters<
+            typeof sanitizeBetaDiagnosticsPayload
+          >[0],
+          "/tmp/x",
+          "beta.installed",
+        ),
+      ).toEqual({ kind: "beta" });
+    }
+    // An install payload under another event drops the outcome entirely.
     expect(
       sanitizeBetaDiagnosticsPayload({ kind: "beta", outcome: "fresh" }, "/tmp/x", "app.start"),
     ).toEqual({ kind: "beta" });
@@ -229,7 +222,7 @@ describe("BetaDiagnostics error tracking", () => {
     let now = new Date("2026-10-04T20:00:00Z");
     const diag = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "1.0.0-beta.1",
+      appVersion: "1.0.0-remote.1",
       platform: "linux",
       arch: "x64",
       now: () => now,
@@ -262,7 +255,7 @@ describe("BetaDiagnostics error tracking", () => {
     expect(stack ?? "").not.toMatch(/chat.send|project.import|import failed/);
     now = new Date(now.getTime() + 11 * 60_000);
     diag.trackError("renderer", new Error("later failure"));
-    expect(readQueue(root)[2].payload.stack ?? "").not.toContain("Beta diagnostic context");
+    expect(readQueue(root)[2].payload.stack ?? "").not.toContain("Diagnostic context");
   });
 
   it("samples bounded numeric memory history and stops its timer on disposal", async () => {
@@ -278,7 +271,7 @@ describe("BetaDiagnostics error tracking", () => {
     }));
     const diag = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "1.0.0-beta.1",
+      appVersion: "1.0.0-remote.1",
       platform: "linux",
       arch: "x64",
       sampleMemory,
@@ -305,14 +298,14 @@ describe("BetaDiagnostics error tracking", () => {
       const root = makeRoot();
       const diag = makeDiagnostics(root);
       const initial = createInitialDesktopUpdateState(
-        "9.9.9-beta.1",
+        "9.9.9-remote.1",
         { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false },
-        "beta",
+        "remote",
       );
       const checkedAt = "2026-09-28T00:00:00Z";
       const available = reduceDesktopUpdateStateOnUpdateAvailable(
         initial,
-        "9.9.9-beta.2",
+        "9.9.9-remote.2",
         checkedAt,
       );
       const begin =
@@ -330,7 +323,7 @@ describe("BetaDiagnostics error tracking", () => {
             : reduceDesktopUpdateStateOnInstallFailure;
       const previous = begin(
         context === "install"
-          ? reduceDesktopUpdateStateOnDownloadComplete(available, "9.9.9-beta.2")
+          ? reduceDesktopUpdateStateOnDownloadComplete(available, "9.9.9-remote.2")
           : available,
       );
       const failed = fail(previous, "Updater failure for user@example.com");
@@ -393,14 +386,14 @@ describe("BetaDiagnostics error tracking", () => {
     const root = makeRoot();
     const diag = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
       platform: "linux",
       arch: "x64",
       env: {},
     });
     diag.trackError(
       "main",
-      new Error("boom in /Users/alice/.synara-beta with sk-AbCdEfGhIjKlMnOpQrStUvWx"),
+      new Error("boom in /Users/alice/.synara-remote with sk-AbCdEfGhIjKlMnOpQrStUvWx"),
     );
     const events = readQueue(root);
     expect(events).toHaveLength(1);
@@ -417,7 +410,7 @@ describe("BetaDiagnostics error tracking", () => {
     let now = new Date("2026-09-23T00:00:00Z");
     const diag = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
       platform: "linux",
       arch: "x64",
       env: {},
@@ -437,7 +430,7 @@ describe("BetaDiagnostics error tracking", () => {
     let now = new Date("2026-09-23T00:00:00Z");
     const diag = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
       platform: "linux",
       arch: "x64",
       env: {},
@@ -505,7 +498,7 @@ describe("BetaDiagnostics", () => {
     diag.track("update.downloaded", {
       kind: "update",
       outcome: "ok",
-      targetVersion: "9.9.9-beta.2",
+      targetVersion: "9.9.9-remote.2",
     });
     const queuePath = join(root, "diagnostics", "events.jsonl");
     const lines = readFileSync(queuePath, "utf8")
@@ -516,15 +509,15 @@ describe("BetaDiagnostics", () => {
     expect(lines[0]).toMatchObject({
       v: 1,
       event: "app.start",
-      flavor: "beta",
+      flavor: "remote",
       platform: "linux",
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
     });
     expect(lines[0].installId).toBe(diag.installId);
     expect(lines[1].payload).toEqual({
       kind: "update",
       outcome: "ok",
-      targetVersion: "9.9.9-beta.2",
+      targetVersion: "9.9.9-remote.2",
     });
     // Same install id is reused across instances (persisted).
     expect(makeDiagnostics(root).installId).toBe(diag.installId);
@@ -751,12 +744,12 @@ describe("BetaDiagnostics", () => {
     diag.track("app.start", { kind: "lifecycle" });
     const flushing = diag.flush();
     await requestLanded;
-    diag.track("beta.left", { kind: "beta", outcome: "trash" });
+    diag.track("app.exit", { kind: "lifecycle" });
     const disposing = diag.dispose(5_000);
     release();
     await Promise.all([flushing, disposing]);
 
-    expect(received.map((line) => JSON.parse(line).event)).toEqual(["app.start", "beta.left"]);
+    expect(received.map((line) => JSON.parse(line).event)).toEqual(["app.start", "app.exit"]);
     expect(existsSync(join(root, "diagnostics", "events.jsonl"))).toBe(false);
   });
 
@@ -798,15 +791,20 @@ describe("BetaDiagnostics", () => {
     expect(makeDiagnostics(root).hasInstallPending()).toBe(false);
   });
 
-  it("drops a beta event whose outcome is invalid for the event name", () => {
+  it("drops an install event whose outcome belongs to the retired Beta flows", () => {
     const root = makeRoot();
     const diag = makeDiagnostics(root);
-    diag.track("beta.installed", { kind: "beta", outcome: "trash" });
-    diag.track("beta.left", { kind: "beta", outcome: "fresh" });
-    diag.track("beta.installed", { kind: "beta", outcome: "imported" });
+    for (const outcome of ["trash", "imported"]) {
+      diag.track("beta.installed", {
+        kind: "beta",
+        outcome,
+      } as unknown as Parameters<typeof diag.track>[1]);
+    }
+    diag.track("beta.installed", { kind: "beta", outcome: "fresh" });
     const events = readQueue(root);
     expect(events).toHaveLength(1);
-    expect(events[0].payload).toEqual({ kind: "beta", outcome: "imported" });
+    expect(events[0]).toMatchObject({ flavor: "remote", event: "beta.installed" });
+    expect(events[0].payload).toEqual({ kind: "beta", outcome: "fresh" });
   });
 
   it("dispose relays a fresh snapshot so short sessions still report", async () => {
@@ -881,7 +879,7 @@ describe("BetaDiagnostics", () => {
     const now = new Date("2026-09-24T12:00:00.000Z");
     const diag = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
       platform: "linux",
       arch: "x64",
       env: {},
@@ -906,7 +904,7 @@ describe("BetaDiagnostics", () => {
     writeSnapshot(root, new Date(nextNow.getTime() - 60_000).toISOString());
     const diagNext = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
       platform: "linux",
       arch: "x64",
       env: {},
@@ -921,7 +919,7 @@ describe("BetaDiagnostics", () => {
     const now = new Date("2026-09-24T12:00:00.000Z");
     const diag = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
       platform: "linux",
       arch: "x64",
       env: {},
@@ -942,7 +940,7 @@ describe("BetaDiagnostics", () => {
 });
 
 describe("production gate", () => {
-  it("main.ts constructs BetaDiagnostics only for the baked beta flavor", () => {
+  it("main.ts constructs BetaDiagnostics only for the baked Remote flavor", () => {
     const mainSource = readFileSync(
       join(dirname(fileURLToPath(import.meta.url)), "main.ts"),
       "utf8",
@@ -951,7 +949,8 @@ describe("production gate", () => {
       mainSource.indexOf("const betaDiagnostics ="),
       mainSource.indexOf("const trackBetaDiagnostics"),
     );
-    expect(construction).toContain('desktopFlavor === "beta"');
+    expect(construction).toContain('desktopFlavor === "remote"');
+    expect(construction).not.toContain('"beta"');
     expect(construction).toContain("new BetaDiagnostics(");
     expect(construction).toContain(": null");
   });
@@ -1056,31 +1055,20 @@ describe("handled issue reports", () => {
     await diagnostics.dispose();
   });
 
-  it("validates fragmented backend reports and never uploads arbitrary fields or oversized lines", async () => {
+  it("validates issue reports and never queues arbitrary fields", async () => {
     const root = makeRoot();
     const diagnostics = makeDiagnostics(root, "http://127.0.0.1:1");
-    const detector = new BackendIssueDetector((issue) => {
-      diagnostics.trackIssue("main", issue);
-    });
-    const line =
-      DESKTOP_DIAGNOSTIC_ISSUE_PREFIX +
-      JSON.stringify({
+    expect(
+      diagnostics.trackIssue("main", {
         code: "claude.cache.uncertain",
         reason: "timeout",
         durationMs: 120000,
         prompt: "private chat text",
         path: "/Users/person/private",
         token: "private credentials",
-      }) +
-      "\n";
-    detector.push(Buffer.from(line.slice(0, 12)), "stdout");
-    detector.push(Buffer.from("ordinary error\n"), "stderr");
-    detector.push(Buffer.from(line.slice(12)), "stdout");
-    detector.push(Buffer.from(DESKTOP_DIAGNOSTIC_ISSUE_PREFIX + "x".repeat(4096) + line), "stdout");
-    detector.push(
-      Buffer.from(DESKTOP_DIAGNOSTIC_ISSUE_PREFIX + '{"code":"private payload"}\n'),
-      "stdout",
-    );
+      }),
+    ).not.toBeNull();
+    expect(diagnostics.trackIssue("main", { code: "private payload" })).toBeNull();
     expect(
       diagnostics.trackIssue("renderer", { code: "voice.transcribe.failed", durationMs: Infinity }),
     ).toBeNull();

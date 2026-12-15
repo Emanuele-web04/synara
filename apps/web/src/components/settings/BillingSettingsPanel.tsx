@@ -38,6 +38,7 @@ import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 import { SETTINGS_CARD_CLASS_NAME, SETTINGS_RADIUS_CLASS_NAME } from "~/settingsPanelStyles";
 import { SettingsCard, SettingsListRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
+import { settleAfter } from "~/lib/settle";
 
 type BillingPlan = AccountBillingStatus["plans"][number];
 
@@ -64,7 +65,11 @@ const ALTO_FEATURES: ReadonlyArray<{
     description: "Share the activity, models and streaks from your usage.",
   },
   { icon: DeviceMobileIcon, title: "Remote from iPhone and iPad", soon: true },
-  { icon: BotIcon, title: "Synara Bots", soon: true },
+  {
+    icon: BotIcon,
+    title: "Mates (Beta)",
+    description: "Your crew of coding mates that delegate work, run tasks and report back.",
+  },
 ];
 
 /** Deep-link target for "See plans" / plan links elsewhere in Settings. */
@@ -86,8 +91,10 @@ export function useOpenSynaraPlan() {
  * never flashes a guess.
  */
 export function useSynaraPlan(): { readonly granted: boolean; readonly open: () => void } | null {
-  const { status } = useAccount();
-  const signedIn = status?.state === "signed-in";
+  const { status, me } = useAccount();
+  // `me` is the availability projection: an unanswered read is not a signed-in
+  // account, and it is not a sign-out either — this hook simply stays null.
+  const signedIn = me !== null;
   const query = useQuery({
     ...accountBillingQueryOptions(status),
     enabled: ACCOUNT_BILLING_ENABLED && signedIn,
@@ -98,12 +105,40 @@ export function useSynaraPlan(): { readonly granted: boolean; readonly open: () 
 }
 
 export function BillingSettingsPanel() {
-  const { status } = useAccount();
-  const scope = accountStatusScope(status ?? { state: "signed-out" });
-  return <BillingAccountPanel key={scope} status={status} scope={scope} />;
+  const account = useAccount();
+  const scope = accountStatusScope(account.status ?? { state: "signed-out" });
+  return (
+    <BillingAccountPanel
+      key={scope}
+      status={account.status}
+      scope={scope}
+      signedOut={account.signedOut === true}
+      statusUnavailable={account.statusUnavailable === true}
+    />
+  );
 }
 
-function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; scope: string }) {
+/** Rejects a billing redirect that left the vendor origin for the current environment. */
+function assertVerifiedBillingRedirect(
+  redirect: { readonly environment: AccountBillingStatus["environment"]; readonly url: string },
+  environment: AccountBillingStatus["environment"],
+): void {
+  if (redirect.environment !== environment || !isPolarBillingUrl(redirect.url, environment)) {
+    throw new Error("The billing link could not be verified.");
+  }
+}
+
+function BillingAccountPanel({
+  status,
+  scope,
+  signedOut,
+  statusUnavailable,
+}: {
+  status: AccountStatus | null;
+  scope: string;
+  signedOut: boolean;
+  statusUnavailable: boolean;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const query = useQuery(accountBillingQueryOptions(status));
@@ -125,45 +160,45 @@ function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; 
     if (pending || !signedIn || !billing?.available) return;
     setPending(true);
     setMessage(null);
-    try {
-      const redirect = await runAccountBillingOperation(scope, (account) =>
-        interval ? account.billingCheckout({ interval }) : account.billingPortal(),
-      );
-      if (!mounted.current) return;
-      if (
-        redirect.environment !== billing.environment ||
-        !isPolarBillingUrl(redirect.url, billing.environment)
-      ) {
-        throw new Error("The billing link could not be verified.");
-      }
-      await ensureNativeApi().shell.openExternal(redirect.url);
-      if (mounted.current) {
-        setMessage({
-          text: sandbox
-            ? "Test billing opened in your browser."
-            : "Billing opened in your browser.",
-          opened: true,
-        });
-      }
-    } catch (cause) {
-      trackReliabilityIssue("billing.redirect_failed");
-      if (mounted.current) {
-        const fallback = sandbox
-          ? t("settings:testBillingOpenFailed")
-          : t("settings:billingOpenFailed");
-        setMessage({
-          text: readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback,
-          opened: false,
-        });
-      }
-    } finally {
-      if (mounted.current) {
-        setPending(false);
-        void queryClient.invalidateQueries({
-          queryKey: accountBillingQueryOptions(status).queryKey,
-        });
-      }
-    }
+    await settleAfter(
+      async () => {
+        try {
+          const redirect = await runAccountBillingOperation(scope, (account) =>
+            interval ? account.billingCheckout({ interval }) : account.billingPortal(),
+          );
+          if (!mounted.current) return;
+          assertVerifiedBillingRedirect(redirect, billing.environment);
+          await ensureNativeApi().shell.openExternal(redirect.url);
+          if (mounted.current) {
+            setMessage({
+              text: sandbox
+                ? "Test billing opened in your browser."
+                : "Billing opened in your browser.",
+              opened: true,
+            });
+          }
+        } catch (cause) {
+          trackReliabilityIssue("billing.redirect_failed");
+          if (mounted.current) {
+            const fallback = sandbox
+              ? t("settings:testBillingOpenFailed")
+              : t("settings:billingOpenFailed");
+            setMessage({
+              text: readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback,
+              opened: false,
+            });
+          }
+        }
+      },
+      () => {
+        if (mounted.current) {
+          setPending(false);
+          void queryClient.invalidateQueries({
+            queryKey: accountBillingQueryOptions(status).queryKey,
+          });
+        }
+      },
+    );
   };
 
   return (
@@ -179,21 +214,30 @@ function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; 
       }
     >
       {!signedIn ? (
-        <SettingsCard>
-          <SettingsListRow
-            title="Sign in to subscribe"
-            actions={
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!status}
-                onClick={() => useAccountDialogStore.getState().openSignIn()}
-              >
-                Sign in
-              </Button>
-            }
-          />
-        </SettingsCard>
+        // A status read that has not answered is not a sign-out: offer the
+        // sign-in only when the server said there is no session.
+        signedOut ? (
+          <SettingsCard>
+            <SettingsListRow
+              title="Sign in to subscribe"
+              actions={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => useAccountDialogStore.getState().openSignIn()}
+                >
+                  Sign in
+                </Button>
+              }
+            />
+          </SettingsCard>
+        ) : (
+          <SettingsCard>
+            <SettingsListRow
+              title={statusUnavailable ? "Your account is unavailable" : "Checking your account…"}
+            />
+          </SettingsCard>
+        )
       ) : query.isPending ? (
         <SettingsCard>
           <SettingsListRow title="Loading plans…" />

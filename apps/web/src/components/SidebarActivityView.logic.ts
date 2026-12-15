@@ -1,4 +1,3 @@
-import { resolveActivityDayStartMs } from "@synara/shared/inboxDay";
 export { resolveActivityDayStartMs } from "@synara/shared/inboxDay";
 // FILE: SidebarActivityView.logic.ts
 // Purpose: Pure grouping/sorting model for the sidebar Activity view (threads as tasks).

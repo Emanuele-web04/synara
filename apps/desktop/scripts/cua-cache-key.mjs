@@ -23,19 +23,7 @@ export function cuaBuildFlags(env) {
   );
 }
 
-export function collectCuaCacheInputs(root, env = process.env) {
-  // Compiler paths/wrappers may change bytes at an unchanged path. The release
-  // cache supports the selected runner toolchain, not arbitrary wrappers.
-  for (const key of Object.keys(env)) {
-    if (
-      /^(RUSTC($|_)|RUSTDOC$|CC($|_)|CXX($|_)|AR($|_)|CARGO_BUILD_(RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER)$|CARGO_TARGET_.*_LINKER$)/.test(
-        key,
-      ) &&
-      env[key]
-    )
-      throw new Error(`Release Cua cache does not support toolchain override ${key}.`);
-  }
-  const output = (command, args) => execFileSync(command, args, { encoding: "utf8" }).trim();
+export function collectCuaFileFingerprints(root, platform = process.platform) {
   const hashFile = (path) =>
     createHash("sha256")
       .update(readFileSync(resolve(root, path)))
@@ -49,18 +37,40 @@ export function collectCuaCacheInputs(root, env = process.env) {
     "apps/desktop/scripts/find-cua-artifact.mjs",
     "scripts/lib/build-timing.ts",
     ".github/actions/provision-cua/action.yml",
+    ...(platform === "darwin" ? ["apps/desktop/scripts/strip-mac-cua-symbols.mjs"] : []),
     ...readdirSync(resolve(root, patchRoot))
       .toSorted()
       .map((name) => `${patchRoot}/${name}`),
   ];
+  return Object.fromEntries(paths.map((path) => [path, hashFile(path)]));
+}
+
+export function collectCuaCacheInputs(root, env = process.env) {
+  // Compiler paths/wrappers may change bytes at an unchanged path. The release
+  // cache supports the selected runner toolchain, not arbitrary wrappers.
+  for (const key of Object.keys(env)) {
+    if (
+      /^(RUSTC($|_)|RUSTDOC$|CC($|_)|CXX($|_)|AR($|_)|CARGO_BUILD_(RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER)$|CARGO_TARGET_.*_LINKER$)/.test(
+        key,
+      ) &&
+      env[key]
+    )
+      throw new Error(`Release Cua cache does not support toolchain override ${key}.`);
+  }
+  const output = (command, args) => execFileSync(command, args, { encoding: "utf8" }).trim();
   return {
     platform: process.platform,
     arch: process.arch,
     // Apple Silicon also cross-compiles the Intel driver.
     targetArch: env.SYNARA_CUA_TARGET_ARCH || process.arch,
+    // macOS: the major version only. Hosted runners serve several images of one
+    // label at once (macos-15 from August and December 2026 in one evening), and
+    // a patch-level key made every leg on the other image compile the driver
+    // from source (453 s arm64, 752 s Intel). The pinned Xcode, SDK, compiler
+    // and Rust toolchain below still decide the bytes.
     os:
       process.platform === "darwin"
-        ? output("sw_vers", ["-productVersion"])
+        ? output("sw_vers", ["-productVersion"]).split(".")[0]
         : readFileSync("/etc/os-release", "utf8"),
     rust: output("rustc", ["-vV"]),
     cargo: output("cargo", ["--version"]),
@@ -89,7 +99,7 @@ export function collectCuaCacheInputs(root, env = process.env) {
             "pkg-config",
           ]),
     flags: cuaBuildFlags(env),
-    files: Object.fromEntries(paths.map((path) => [path, hashFile(path)])),
+    files: collectCuaFileFingerprints(root),
   };
 }
 

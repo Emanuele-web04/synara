@@ -5,7 +5,20 @@ import { providerModelSupportsAutoRuntimeMode } from "../../lib/runtimeMode";
 import { mergeDynamicModelOptions, type ProviderOptions } from "../../providerModelOptions";
 import { getComposerProviderState } from "./composerProviderRegistry";
 import { getComposerTraitSelection } from "./composerTraits";
-import { resolveRuntimeModelDescriptor } from "./runtimeModelCapabilities";
+import {
+  matchesPersistedClaudeModel,
+  resolveRuntimeModelDescriptor,
+} from "./runtimeModelCapabilities";
+
+it("retains saved Auto support for a floating Claude alias without live discovery", () => {
+  expect(matchesPersistedClaudeModel("opus", "claude-opus-5-5", [])).toBe(true);
+  expect(matchesPersistedClaudeModel("opus", "claude-sonnet-5-5", [])).toBe(false);
+  expect(
+    matchesPersistedClaudeModel("sonnet", "claude-sonnet-5", [
+      { slug: "claude-sonnet-5", name: "Sonnet 5", aliases: ["sonnet"] },
+    ]),
+  ).toBe(true);
+});
 
 describe("resolveRuntimeModelDescriptor", () => {
   it("matches a Claude model by its resolved canonical id", () => {

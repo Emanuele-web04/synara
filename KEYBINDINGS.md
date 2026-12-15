@@ -26,18 +26,19 @@ Settings → Keybindings lists every built-in command with its shortcuts and wri
   - Synara's own chords:
     - Settings and the keybindings sheet;
     - back and forward in the desktop app (⌘[ / ⌘] on macOS, Alt+← / Alt+→ elsewhere);
-    - file search (Mod+P) and search in files (Mod+Shift+F);
     - terminal search (Mod+F, only while the terminal has focus).
 - If the chord types a character on your keyboard layout (for example ⌥L types "@" on a German Mac), the recorder warns that saving stops those keys from typing it.
 - When the keys already run another command in a context that can overlap, the recorder names it and saving moves the shortcut over. If it has no other shortcuts, the other command is left unassigned. Commands for two different focused surfaces, such as `composerFocus` and `terminalFocus`, never overlap, because only one surface has focus at a time.
 - The plus adds another shortcut to a command, and the trash removes one. A command with none left shows as Unassigned.
-- "Jump to visible thread 1–9" and "Jump to space 1–9" are each rebound as one modifier combination across the number keys. Rebind a single number in the file and the list shows the nine commands separately.
+- "Jump to visible thread 1–9", "Jump to space 1–9" and "Jump to tab 1–9" are each rebound as one modifier combination across the number keys. Rebind a single number in the file and the list shows the nine commands separately.
 - "Reset to default" in the recorder restores one command. If another command has since taken one of its shipped keys, the recorder names it first, and resetting takes the key back. "Reset all to defaults" restores every built-in command. Project script shortcuts are kept.
 - If the bindings change while the recorder is open (another window, or `keybindings.json` edited by hand), it says so and won't save. The server also rejects any edit made against bindings that are no longer there.
 
 A new shortcut takes the `when` condition its command ships with. Edit the file to change a condition.
 
 In the desktop app, the View menu's New Terminal Tab, Toggle Sidebar, and Toggle Browser items follow unconditional shortcuts that do not share their keys with a conditional command. Conditional shortcuts stay in the app's keyboard dispatcher so their `when` conditions are respected; those menu items have no native accelerator. Unassigned commands also have no native accelerator. Menu clicks remain available.
+
+⌘S (Ctrl+S on Windows and Linux) toggles the sidebar, as ⌘B always has. The save shortcut still owns the chord while the in-app code editor — the file editor, the diff editor, or its plain-text preview — has focus. A focused terminal keeps the chord on Windows and Linux, where Ctrl+S is real shell input (flow control, a pager, an editor running in the PTY); on macOS the sidebar still toggles, because Cmd chords never reach the terminal. Both rows show in Settings → Keybindings, so a rebind of either surface is visible in one place.
 
 Shortcuts follow the character your layout types: on AZERTY, the key labelled A fires a binding on `a`. A key that types something other than a letter or digit, such as Option+S typing "ß" on macOS or Shift+1 typing "!", matches by its physical key.
 
@@ -67,10 +68,16 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "mod+w", "command": "terminal.close", "when": "terminalFocus" },
   { "key": "mod+shift+j", "command": "terminal.workspace.newFullWidth" },
   { "key": "mod+w", "command": "terminal.workspace.closeActive", "when": "terminalWorkspaceOpen" },
+  {
+    "key": "mod+w",
+    "command": "threadTab.close",
+    "when": "!terminalFocus && !terminalWorkspaceOpen"
+  },
   { "key": "ctrl+1", "command": "terminal.workspace.terminal", "when": "terminalWorkspaceOpen" },
   { "key": "ctrl+2", "command": "terminal.workspace.chat", "when": "terminalWorkspaceOpen" },
   { "key": "mod+shift+b", "command": "browser.toggle", "when": "!terminalFocus" },
   { "key": "mod+alt+s", "command": "sidechat.toggle", "when": "!terminalFocus || isMac" },
+  { "key": "mod+alt+j", "command": "rightDock.terminal", "when": "!terminalFocus || isMac" },
   { "key": "mod+d", "command": "diff.toggle", "when": "!terminalFocus" },
   { "key": "alt+arrowdown", "command": "diff.change.next", "when": "!terminalFocus" },
   { "key": "alt+arrowup", "command": "diff.change.previous", "when": "!terminalFocus" },
@@ -153,7 +160,12 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "meta+ctrl+p", "command": "git.commitAndPush", "when": "!terminalFocus && isMac" },
   { "key": "ctrl+alt+p", "command": "git.commitAndPush", "when": "!terminalFocus && !isMac" },
   { "key": "mod+o", "command": "editor.openFavorite" },
-  { "key": "mod+s", "command": "editor.file.save", "when": "!terminalFocus" },
+  {
+    "key": "mod+s",
+    "command": "sidebar.toggle",
+    "when": "!editorFocus && (!terminalFocus || isMac)"
+  },
+  { "key": "mod+s", "command": "editor.file.save", "when": "editorFocus" },
   { "key": "f1", "command": "editor.commands", "when": "!terminalFocus" },
   { "key": "f2", "command": "editor.rename", "when": "!terminalFocus" },
   { "key": "f12", "command": "editor.goToDefinition", "when": "!terminalFocus" },
@@ -234,6 +246,8 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `chat.newClaude`, `chat.newCodex`, `chat.newCursor`      | Start a thread with the named provider selected.                                                     |
 | `chat.split`                                             | Open the current conversation in a second pane.                                                      |
 | `sidechat.toggle`                                        | Open or hide the active main thread's side chat.                                                     |
+| `rightDock.toggle`                                       | Show or hide the right dock, like the chat header's dock button; no default binding.                 |
+| `rightDock.terminal`                                     | Show a terminal in the right dock beside the chat, or hide the dock when that terminal shows.        |
 | `view.recent.next`, `view.recent.previous`               | Cycle recent primary views in an installed Electron or standalone PWA window.                        |
 | `thread.jump.1` … `thread.jump.9`                        | Select a visible sidebar thread by its numbered position.                                            |
 | `thread.copyId`                                          | Copy the active thread's ID.                                                                         |
@@ -243,6 +257,8 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `chat.visible.next`, `chat.visible.previous`             | Cycle threads currently visible in the sidebar.                                                      |
 | `chat.attention.next`                                    | Cycle through chats needing attention: waiting on you first, then unseen work.                       |
 | `threadTab.next`, `threadTab.previous`                   | Select the next or previous open thread tab.                                                         |
+| `threadTab.close`                                        | Close the active open-thread tab, like a browser tab.                                                |
+| `threadTab.jump.1` … `threadTab.jump.9`                  | Select an open thread tab by its position in the tab strip; no default binding.                      |
 | `editor.openFavorite`                                    | Open the current project or worktree in the last-used editor.                                        |
 | `editor.file.save`                                       | Save the focused file editor's unsaved changes.                                                      |
 | `editor.commands`                                        | Open the editor command picker for the focused code editor.                                          |
@@ -259,7 +275,7 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `git.commitAndPush`                                      | Commit pending changes and push the active thread's repository.                                      |
 | `script.{id}.run`                                        | Run a project script, for example `script.test.run`.                                                 |
 
-The in-app code editor runs `editor.commands` through `editor.debug.stepOut` while it has focus. These commands belong to the native editor, which ships in Synara Beta only (see [BETA.md](BETA.md)); Stable keeps their defaults in the shared configuration but hides them from the Shortcuts sheet and Settings → Keybindings, and nothing runs them there. Their defaults are F-keys, which keep the same chord on every platform; on macOS, F11 is Show Desktop unless you change it in System Settings. `editor.goToSymbol`, `editor.goToLine` and `editor.problems` ship unassigned because Mod+Shift+O, Mod+G and Mod+Shift+M already add a project, toggle the terminal and open the model picker; the editor command picker (F1) reaches them. The engine's own editing chords (Ctrl+Space, Alt+F12, F8, Alt+Up and the rest) stay active while the editor has focus unless a Synara binding claims the key.
+The in-app code editor runs `editor.commands` through `editor.debug.stepOut` while it has focus. These commands belong to the native editor (see [Native editor intelligence](docs/editor/intelligence.md)) and appear in the Shortcuts sheet and Settings → Keybindings. Their defaults are F-keys, which keep the same chord on every platform; on macOS, F11 is Show Desktop unless you change it in System Settings. `editor.goToSymbol`, `editor.goToLine` and `editor.problems` ship unassigned because Mod+Shift+O, Mod+G and Mod+Shift+M already add a project, toggle the terminal and open the model picker; the editor command picker (F1) reaches them. The engine's own editing chords (Ctrl+Space, Alt+F12, F8, Alt+Up and the rest) stay active while the editor has focus unless a Synara binding claims the key.
 
 The legacy identifiers `terminal.split`, `terminal.splitRight`, `terminal.splitLeft`, `terminal.splitDown`, and `terminal.splitUp` remain accepted by the schema for old files. They have no defaults, are omitted from Settings, and the dispatcher ignores them so they cannot consume terminal input.
 
@@ -272,6 +288,8 @@ the thread menu's availability rules and opens its existing date and time picker
 All three can be changed or unassigned in Settings → Keyboard shortcuts.
 
 `sidechat.toggle` defaults to ⌘⌥S on macOS and Ctrl+Alt+S elsewhere. In the single-chat view, it reopens an existing side chat (or creates one using `/side`) and focuses its composer. Pressing it again hides the panel and focuses the main composer without interrupting either chat. Escape also hides a visible side chat when no menu or dialog needs dismissal; terminal input keeps Escape. The shortcut can be changed in Settings → Keyboard shortcuts.
+
+`rightDock.terminal` defaults to ⌘⌥J on macOS and Ctrl+Alt+J elsewhere. It shows the right dock with a terminal pane: the active or newest terminal tab, or a new one when the dock has none (the same as Add panel → Terminal). The terminal gets focus. Pressing it again while a terminal is the visible pane hides the dock and focuses the main composer; the terminal tabs stay. In a split view, it acts on the focused pane's thread. On Windows and Linux the chord yields to a focused terminal; on macOS it also works from the terminal. `rightDock.toggle` has no default binding: assign one to show or hide the dock with its last active pane.
 
 Enter while a composer voice note is recording is not a configurable command: a plain Enter (no modifiers) finishes the recording instead of sending the typed draft. Settings → Behavior → Enter while dictating decides whether it only transcribes into the composer (the default) or also sends the message once the transcript is in.
 
@@ -301,6 +319,7 @@ Context keys supplied by the relevant shortcut surface include:
 - `terminalOpen`: the terminal surface is open.
 - `terminalWorkspaceOpen`: the full-width terminal workspace is open.
 - `composerFocus`: the composer or its effort control has focus.
+- `editorFocus`: the in-app code editor (file or diff editor, including the plain-text preview) has focus.
 - `isMac`: the resolved platform is macOS.
 
 `true` and `false` are also accepted. A surface that does not supply a context key treats it as false.

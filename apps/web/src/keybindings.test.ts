@@ -7,6 +7,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@synara/contracts";
 import {
+  CODE_EDITOR_SHORTCUT_CONTEXT,
   formatKeybindingWhenExpression,
   formatShortcutLabel,
   isEditorFileSaveShortcut,
@@ -23,6 +24,7 @@ import {
   terminalNavigationShortcutData,
   threadJumpCommandForIndex,
   threadJumpIndexFromCommand,
+  threadTabJumpIndexFromCommand,
   type ShortcutEventLike,
 } from "./keybindings";
 
@@ -98,19 +100,20 @@ describe("active thread action shortcuts", () => {
   });
 });
 
+const rules = (...entries: Array<[KeybindingCommand, string]>): ResolvedKeybindingsConfig =>
+  entries.map(([command, key]) => ({
+    command,
+    shortcut: {
+      key,
+      modKey: true,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: true,
+    },
+  }));
+
 describe("layout-aware matching", () => {
-  const rules = (...entries: Array<[KeybindingCommand, string]>): ResolvedKeybindingsConfig =>
-    entries.map(([command, key]) => ({
-      command,
-      shortcut: {
-        key,
-        modKey: true,
-        metaKey: false,
-        ctrlKey: false,
-        altKey: false,
-        shiftKey: true,
-      },
-    }));
   const options = { platform: "MacIntel", context: { terminalFocus: false, terminalOpen: false } };
 
   it("matches a typed letter only as that letter, not also as its physical key", () => {
@@ -466,8 +469,16 @@ const DEFAULT_BINDINGS = compile([
   { shortcut: modShortcut("o"), command: "editor.openFavorite" },
   {
     shortcut: modShortcut("s"),
+    command: "sidebar.toggle",
+    whenAst: whenAnd(
+      whenNot(whenIdentifier("editorFocus")),
+      whenOr(whenNot(whenIdentifier("terminalFocus")), whenIdentifier("isMac")),
+    ),
+  },
+  {
+    shortcut: modShortcut("s"),
     command: "editor.file.save",
-    whenAst: whenNot(whenIdentifier("terminalFocus")),
+    whenAst: whenIdentifier("editorFocus"),
   },
 ]);
 
@@ -517,51 +528,6 @@ describe("terminal shortcuts", () => {
         context: { terminalOpen: true, terminalFocus: false },
       }),
       "terminal.new",
-    );
-  });
-
-  it("matches physical digit shortcuts even when event.key is layout-shifted", () => {
-    assert.strictEqual(
-      resolveShortcutCommand(
-        event({
-          code: "Digit1",
-          key: "&",
-          ctrlKey: true,
-        }),
-        DEFAULT_BINDINGS,
-        {
-          platform: "Win32",
-          context: { terminalWorkspaceOpen: true },
-        },
-      ),
-      "terminal.workspace.terminal",
-    );
-  });
-
-  it("matches physical bracket shortcuts even when event.key differs from the printed symbol", () => {
-    const keybindings = compile([
-      {
-        shortcut: modShortcut("[", { shiftKey: true }),
-        command: "chat.visible.previous",
-        whenAst: whenNot(whenIdentifier("terminalFocus")),
-      },
-    ]);
-
-    assert.strictEqual(
-      resolveShortcutCommand(
-        event({
-          code: "BracketLeft",
-          key: "^",
-          ctrlKey: true,
-          shiftKey: true,
-        }),
-        keybindings,
-        {
-          platform: "Win32",
-          context: { terminalFocus: false },
-        },
-      ),
-      "chat.visible.previous",
     );
   });
 
@@ -745,6 +711,43 @@ describe("copy thread id shortcut", () => {
         platform: "Linux",
         context: { terminalFocus: true },
       }),
+    );
+  });
+});
+
+describe("thread tab jump shortcuts", () => {
+  it("maps tab jump commands to tab strip indices", () => {
+    assert.strictEqual(threadTabJumpIndexFromCommand("threadTab.jump.1"), 0);
+    assert.strictEqual(threadTabJumpIndexFromCommand("threadTab.jump.4"), 3);
+    assert.strictEqual(threadTabJumpIndexFromCommand("threadTab.jump.9"), 8);
+    assert.isNull(threadTabJumpIndexFromCommand("thread.jump.1"));
+    assert.isNull(threadTabJumpIndexFromCommand("threadTab.next"));
+  });
+
+  it("ships unassigned and resolves once the user binds it", () => {
+    const press = event({ code: "Digit4", key: "4", ctrlKey: true });
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      for (const bindings of [[], DEFAULT_BINDINGS]) {
+        const resolved = resolveShortcutCommand(press, bindings, { platform });
+        assert.notMatch(String(resolved), /^threadTab\.jump\./);
+      }
+    }
+
+    const userBindings = compile([
+      {
+        shortcut: ctrlShortcut("4"),
+        command: "threadTab.jump.4",
+        whenAst: whenIdentifier("isMac"),
+      },
+    ]);
+    assert.strictEqual(
+      resolveShortcutCommand(press, userBindings, { platform: "MacIntel" }),
+      "threadTab.jump.4",
+    );
+    // The rule is Mac-only, so the same chord stays with its other owners on Windows.
+    assert.notStrictEqual(
+      resolveShortcutCommand(press, userBindings, { platform: "Win32" }),
+      "threadTab.jump.4",
     );
   });
 });
@@ -968,23 +971,100 @@ describe("chat/editor shortcuts", () => {
     );
   });
 
-  it("matches editor.file.save shortcut outside terminal focus", () => {
+  it("keeps the save chord in the editor and hands it to the sidebar elsewhere", () => {
+    const save = event({ key: "s", metaKey: true });
+    // The editor owns Mod+S while it has focus.
+    assert.equal(
+      resolveShortcutCommand(save, DEFAULT_BINDINGS, {
+        platform: "MacIntel",
+        context: { editorFocus: true },
+      }),
+      "editor.file.save",
+    );
+    // Everywhere else the same chord toggles the sidebar; Mod+B still does too.
+    assert.equal(
+      resolveShortcutCommand(save, DEFAULT_BINDINGS, {
+        platform: "MacIntel",
+        context: { editorFocus: false, terminalFocus: false },
+      }),
+      "sidebar.toggle",
+    );
+    assert.equal(
+      resolveShortcutCommand(event({ key: "b", metaKey: true }), DEFAULT_BINDINGS, {
+        platform: "MacIntel",
+        context: { editorFocus: false, terminalFocus: false },
+      }),
+      "sidebar.toggle",
+    );
+    assert.equal(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        platform: "Linux",
+        context: { editorFocus: false, terminalFocus: false },
+      }),
+      "sidebar.toggle",
+    );
+  });
+
+  it("leaves the save chord to a focused terminal on Windows and Linux only", () => {
+    // Ctrl+S is real shell input (flow control, a pager, an editor inside the PTY).
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        platform: "Win32",
+        context: { editorFocus: false, terminalFocus: true },
+      }),
+    );
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        platform: "Linux",
+        context: { editorFocus: false, terminalFocus: true },
+      }),
+    );
+    // Cmd chords never reach the PTY on macOS, so the sidebar still gets it there.
+    assert.equal(
+      resolveShortcutCommand(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
+        platform: "MacIntel",
+        context: { editorFocus: false, terminalFocus: true },
+      }),
+      "sidebar.toggle",
+    );
+    // Editing a file in a split pane outranks a background terminal.
+    assert.equal(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        platform: "Linux",
+        context: { editorFocus: true, terminalFocus: true },
+      }),
+      "editor.file.save",
+    );
+  });
+
+  it("still matches the save chord from the editor's own handler", () => {
+    // The editor's capture handler names its own surface through the shared context,
+    // so the gated save binding resolves there and nowhere else.
     assert.isTrue(
       isEditorFileSaveShortcut(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
+        ...CODE_EDITOR_SHORTCUT_CONTEXT,
         platform: "MacIntel",
-        context: { terminalFocus: false },
       }),
     );
     assert.isTrue(
       isEditorFileSaveShortcut(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        ...CODE_EDITOR_SHORTCUT_CONTEXT,
         platform: "Linux",
-        context: { terminalFocus: false },
       }),
     );
     assert.isFalse(
+      isEditorFileSaveShortcut(
+        event({ key: "s", metaKey: true, shiftKey: true }),
+        DEFAULT_BINDINGS,
+        { ...CODE_EDITOR_SHORTCUT_CONTEXT, platform: "MacIntel" },
+      ),
+    );
+    // Without that context the same call is honestly false: the helper assumes nothing
+    // about which surface asked.
+    assert.isFalse(
       isEditorFileSaveShortcut(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
         platform: "MacIntel",
-        context: { terminalFocus: true },
+        context: { terminalFocus: false },
       }),
     );
   });

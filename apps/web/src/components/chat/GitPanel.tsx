@@ -91,7 +91,7 @@ function GitFileRow(props: {
       >
         <FileEntryIcon pathValue={filePath} kind="file" theme={props.theme} className="size-4" />
         <span className="min-w-0 truncate text-ui text-foreground">
-          {dir ? <span className="text-muted-foreground/70">{dir}</span> : null}
+          {dir ? <span className="text-[var(--color-text-foreground-tertiary)]">{dir}</span> : null}
           <span>{name}</span>
         </span>
       </button>
@@ -329,12 +329,12 @@ export function GitPanel(props: {
           </Alert>
         ) : null}
         {!error && isLoading && !hasChanges ? (
-          <p className="px-1.5 py-1 text-ui-sm text-muted-foreground/70">
+          <p className="px-1.5 py-1 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
             {t("git:gitPanel_loading")}
           </p>
         ) : null}
         {!error && !isLoading && !hasChanges ? (
-          <p className="px-1.5 py-2 text-center text-ui text-muted-foreground/70">
+          <p className="px-1.5 py-2 text-center text-ui text-[var(--color-text-foreground-tertiary)]">
             {t("git:gitPanel_noChanges")}
           </p>
         ) : null}
@@ -372,7 +372,7 @@ export function GitPanel(props: {
         ) : null}
       </div>
 
-      <div className="diff-panel-viewport min-h-0 min-w-0 flex-1 overflow-hidden border-t border-border/70">
+      <div className="diff-panel-viewport min-h-0 min-w-0 flex-1 overflow-hidden border-t border-border">
         {selectedFileDiff ? (
           <SelectedFileDiff
             key={`${buildFileDiffRenderKey(selectedFileDiff)}:${theme}`}

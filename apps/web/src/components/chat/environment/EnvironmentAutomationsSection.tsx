@@ -46,17 +46,13 @@ export function EnvironmentAutomationsSection({
               <ClockIcon
                 className={cn(
                   ENVIRONMENT_ROW_ICON_CLASS_NAME,
-                  !definition.enabled && "text-[var(--color-text-foreground-secondary)]",
+                  !definition.enabled && "text-muted-foreground",
                 )}
                 aria-hidden
               />
             }
             label={<span className="truncate">{definition.name}</span>}
-            trailing={
-              <span className="max-w-24 truncate text-[var(--color-text-foreground-secondary)]">
-                {cadence}
-              </span>
-            }
+            trailing={<span className="max-w-24 truncate text-muted-foreground">{cadence}</span>}
             aria-label={t("automation:openAutomation", { value0: definition.name })}
             title={t("automation:symbol", { value0: definition.name, value1: cadence })}
             onClick={() => onOpenAutomation(definition)}

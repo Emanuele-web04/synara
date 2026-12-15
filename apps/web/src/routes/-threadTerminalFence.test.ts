@@ -3,19 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   doesSnapshotSatisfyTerminalFence,
-  isTerminalThreadSessionStatus,
   TERMINAL_FENCE_EMPTY_TURN_HOLD_MS,
 } from "./-threadTerminalFence";
-
-describe("isTerminalThreadSessionStatus", () => {
-  it.each(["stopped"] as const)("treats %s as terminal", (status) => {
-    expect(isTerminalThreadSessionStatus(status)).toBe(true);
-  });
-
-  it.each(["starting"] as const)("treats %s as non-terminal", (status) => {
-    expect(isTerminalThreadSessionStatus(status)).toBe(false);
-  });
-});
 
 describe("doesSnapshotSatisfyTerminalFence", () => {
   const assistantId = MessageId.makeUnsafe("assistant-1");

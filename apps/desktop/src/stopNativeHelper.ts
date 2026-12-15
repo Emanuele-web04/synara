@@ -4,6 +4,7 @@ import type * as ChildProcess from "node:child_process";
 export async function stopNativeHelper(
   child: ChildProcess.ChildProcess,
   hasExited: () => boolean,
+  graceMs = 1_000,
 ): Promise<void> {
   if (hasExited()) return;
   await new Promise<void>((resolve, reject) => {
@@ -27,7 +28,7 @@ export async function stopNativeHelper(
           ),
         );
       }, 1_000);
-    }, 1_000);
+    }, graceMs);
     child.once("exit", done);
     child.once("close", done);
     child.kill("SIGTERM");

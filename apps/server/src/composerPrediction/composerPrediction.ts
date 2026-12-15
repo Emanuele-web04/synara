@@ -26,7 +26,10 @@ import {
   resolveProviderInstance,
 } from "@synara/shared/providerInstances";
 
-import { COMPOSER_PREDICTION_CONTEXT_BUDGET } from "../git/textGenerationShared.ts";
+import {
+  COMPOSER_PREDICTION_CONTEXT_BUDGET,
+  isStandaloneGreeting,
+} from "../git/textGenerationShared.ts";
 import {
   hasDedicatedTextGenerationProvider,
   resolveTextGenerationInputForSelection,
@@ -79,17 +82,35 @@ export function isComposerPredictionTurnCurrent(
   return resolveComposerPredictionTurnBlocker(thread, expectedTurnId) === null;
 }
 
-type ComposerPredictionMessage = Pick<OrchestrationMessage, "id" | "role" | "text" | "streaming">;
+type ComposerPredictionMessage = Pick<
+  OrchestrationMessage,
+  "id" | "role" | "text" | "streaming" | "attachments" | "turnId"
+>;
 
 interface ComposerPredictionExchange {
   readonly requests: string[];
   reply: string | null;
+  replyTurnId?: TurnId | null;
 }
 
 const OMITTED_MARKER = "[...]";
 const USER_LABEL = "User: ";
 const ASSISTANT_LABEL = "Assistant: ";
 const MESSAGE_SEPARATOR = "\n\n";
+const TRIVIAL_GREETING_MAX_REPLY_CHARS = 200;
+
+function isTrivialGreetingOnlyExchange(
+  exchanges: ReadonlyArray<ComposerPredictionExchange>,
+): boolean {
+  if (exchanges.length !== 1) return false;
+  const only = exchanges[0];
+  if (!only || only.requests.length !== 1 || only.reply === null) return false;
+  return (
+    isStandaloneGreeting(only.requests[0] ?? "") &&
+    only.reply.length < TRIVIAL_GREETING_MAX_REPLY_CHARS &&
+    !only.reply.includes("```")
+  );
+}
 
 function keepTail(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
@@ -141,8 +162,9 @@ export function buildComposerPredictionConversation(input: {
     return null;
   }
 
+  const messagesThroughReply = input.messages.slice(0, finalIndex + 1);
   const exchanges: ComposerPredictionExchange[] = [];
-  for (const message of input.messages.slice(0, finalIndex + 1)) {
+  for (const message of messagesThroughReply) {
     const text = message.text.trim();
     if (message.streaming || text.length === 0) continue;
     const current = exchanges.at(-1);
@@ -150,16 +172,39 @@ export function buildComposerPredictionConversation(input: {
       if (current && current.reply === null) current.requests.push(text);
       else exchanges.push({ requests: [text], reply: null });
     } else if (message.role === "assistant" && current) {
-      // The last assistant message of an exchange is the reply that closed it.
-      current.reply = text;
+      // The last assistant message of a turn is the reply that closed it. A message
+      // from a later turn without a request (a background-task update) stands alone
+      // instead of replacing that reply. Without turn ids, keep the last message.
+      const sameTurn =
+        current.reply === null ||
+        current.replyTurnId == null ||
+        message.turnId == null ||
+        message.turnId === current.replyTurnId;
+      if (sameTurn) {
+        current.reply = text;
+        current.replyTurnId = message.turnId;
+      } else {
+        exchanges.push({ requests: [], reply: text, replyTurnId: message.turnId });
+      }
     }
   }
   const latest = exchanges.at(-1);
   if (!latest || latest.reply === null) return null;
+  // An attachment can make a short greeting a substantive request. Keep
+  // its follow-up eligible without adding attachment metadata to the prompt.
+  if (
+    isTrivialGreetingOnlyExchange(exchanges) &&
+    !messagesThroughReply.some((message) => message.attachments?.length)
+  ) {
+    return null;
+  }
 
+  // A background update does not replace the latest user request in the budget.
+  const requestedIndex = exchanges.findLastIndex((exchange) => exchange.requests.length > 0);
+  const requested = exchanges[requestedIndex]!;
   // The latest request (newest message first) gets its own share of the budget.
   const requestLines: string[] = [];
-  for (const request of latest.requests.toReversed()) {
+  for (const request of requested.requests.toReversed()) {
     const line =
       requestLines.length === 0
         ? `${USER_LABEL}${keepHeadAndTail(request, budget.maxLatestRequestChars - USER_LABEL.length)}`
@@ -172,22 +217,47 @@ export function buildComposerPredictionConversation(input: {
     joinedLength(requestLines) -
     MESSAGE_SEPARATOR.length -
     ASSISTANT_LABEL.length;
-  const latestLines = [...requestLines, `${ASSISTANT_LABEL}${keepTail(latest.reply, replyBudget)}`];
+  const requestBlock = [...requestLines];
+  let finalStatus: string[] = [];
+  if (requested === latest) {
+    requestBlock.push(`${ASSISTANT_LABEL}${keepTail(latest.reply, replyBudget)}`);
+  } else {
+    const reply = requested.reply ?? "";
+    const sharedBudget = replyBudget - MESSAGE_SEPARATOR.length - ASSISTANT_LABEL.length;
+    const statusBudget = Math.min(
+      latest.reply.length,
+      Math.max(Math.floor(sharedBudget / 2), sharedBudget - reply.length),
+    );
+    requestBlock.push(`${ASSISTANT_LABEL}${keepTail(reply, sharedBudget - statusBudget)}`);
+    finalStatus = [`${ASSISTANT_LABEL}${keepTail(latest.reply, statusBudget)}`];
+  }
 
-  // Older exchanges fill what is left, newest first, and only whole.
-  const olderBlocks: string[][] = [];
-  let used = joinedLength(latestLines);
-  for (const exchange of exchanges.slice(-budget.maxExchanges, -1).toReversed()) {
+  // Other exchanges fill what is left, newest first, and only whole.
+  const earlierBlocks: string[][] = [];
+  const interimBlocks: string[][] = [];
+  let used = joinedLength([...requestBlock, ...finalStatus]);
+  let exchangeCount = finalStatus.length + 1;
+  for (
+    let index = exchanges.length - 2;
+    index >= 0 && exchangeCount < budget.maxExchanges;
+    index--
+  ) {
+    if (index === requestedIndex) continue;
+    const exchange = exchanges[index]!;
     const lines = [
       ...exchange.requests.map((request) => `${USER_LABEL}${request}`),
       ...(exchange.reply === null ? [] : [`${ASSISTANT_LABEL}${exchange.reply}`]),
     ];
     const nextUsed = used + joinedLength(lines) + MESSAGE_SEPARATOR.length;
     if (nextUsed > budget.maxChars) break;
-    olderBlocks.unshift(lines);
+    const blocks = index > requestedIndex ? interimBlocks : earlierBlocks;
+    blocks.unshift(lines);
     used = nextUsed;
+    exchangeCount++;
   }
-  return [...olderBlocks.flat(), ...latestLines].join(MESSAGE_SEPARATOR);
+  return [...earlierBlocks.flat(), ...requestBlock, ...interimBlocks.flat(), ...finalStatus].join(
+    MESSAGE_SEPARATOR,
+  );
 }
 
 /** Option key each dedicated text-generation provider reads its effort from. */

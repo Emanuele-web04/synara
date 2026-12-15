@@ -13,6 +13,7 @@ final class ComputerFrameTap {
     private let ownerPID: pid_t?
     private let socketPath: String
     private let queue = DispatchQueue(label: "dev.synara.computer-frame-tap")
+    private let encoder = DispatchQueue(label: "dev.synara.computer-frame-tap.encoder")
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let stateLock = NSLock()
     private var stream: WindowFrameStream?
@@ -29,6 +30,7 @@ final class ComputerFrameTap {
 
     func start() {
         queue.async { [self] in
+            guard !stopped else { return }
             guard let descriptor = connectToHost() else {
                 exit(EXIT_FAILURE)
             }
@@ -108,13 +110,12 @@ final class ComputerFrameTap {
         }
         encodeInFlight = true
         stateLock.unlock()
-        queue.async { [self] in
+        encoder.async { [self] in
             defer {
                 stateLock.lock()
                 encodeInFlight = false
                 stateLock.unlock()
             }
-            guard !stopped else { return }
             guard let jpeg = encodeJPEG(sample) else {
                 fail(AppSnapFailure(
                     code: "frame_encode_failed",
@@ -177,18 +178,29 @@ final class ComputerFrameTap {
             }
             stopped = true
             stateLock.unlock()
-            if let failure { emitFailure(code: failure.code, message: failure.message) }
-
-            guard let active = stream else { exit(failure == nil ? EXIT_SUCCESS : EXIT_FAILURE) }
+            // A stalled reader may have a JPEG write blocked on the encoder queue.
+            if socketDescriptor >= 0 { Darwin.shutdown(socketDescriptor, SHUT_RDWR) }
+            func complete(_ error: AppSnapFailure?) -> Never {
+                if let error { emitFailure(code: error.code, message: error.message) }
+                exit(error == nil ? EXIT_SUCCESS : EXIT_FAILURE)
+            }
+            guard let active = stream else { complete(failure) }
             stream = nil
+            // There may be no parent left to reap a wedged ScreenCaptureKit client.
+            queue.asyncAfter(deadline: .now() + 6) {
+                complete(AppSnapFailure(
+                    code: "capture_stop_timed_out",
+                    message: "ScreenCaptureKit did not confirm the end of the preview."
+                ))
+            }
             active.stop { [self] result in
-                if case let .failure(error) = result {
-                    if failure == nil {
-                        emitFailure(code: "capture_stop_failed", message: error.localizedDescription)
+                queue.async {
+                    if case let .failure(error) = result {
+                        complete(AppSnapFailure(code: "capture_stop_failed", message: error.localizedDescription))
                     }
-                    exit(EXIT_FAILURE)
+                    // Report errors after capture stops; stdout may have closed with the host.
+                    complete(failure)
                 }
-                exit(failure == nil ? EXIT_SUCCESS : EXIT_FAILURE)
             }
         }
     }

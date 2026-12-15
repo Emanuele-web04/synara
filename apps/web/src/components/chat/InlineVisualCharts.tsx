@@ -1,46 +1,42 @@
 // FILE: InlineVisualCharts.tsx
-// Purpose: The chart blocks of a native inline visual: labeled horizontal bars and a
-//          measured, hoverable line chart. Drawn at the column's real pixel width so
-//          text and strokes stay crisp at every size.
+// Purpose: The chart blocks of a native inline visual: labeled horizontal bars (a before/after
+//          item as one row, its old value faint behind the new one) and a measured, hoverable
+//          line chart. Laid out by the visual's own width, and drawn at the column's real
+//          pixel width so text and strokes stay crisp at every size.
 // Layer: Chat transcript row content
 // Exports: InlineVisualBarChart, InlineVisualLineChart
 
 import type { InlineVisualBlock } from "@synara/contracts";
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
-import { formatVisualNumber, niceAxisTicks } from "./inlineVisualBlocks.logic";
+import { Badge } from "../ui/badge";
 import {
-  InlineVisualSurface,
-  SeriesSwatch,
-  seriesColor,
-  toneTextClassName,
-} from "./InlineVisualSurface";
+  axisLabelIndexes,
+  barDomains,
+  barSpan,
+  formatVisualNumber,
+  isImprovement,
+  niceAxisTicks,
+  percentChange,
+  type BarDomain,
+} from "./inlineVisualBlocks.logic";
+import { InlineVisualSurface, SeriesSwatch, seriesColor } from "./InlineVisualSurface";
 import { useTranslation } from "~/i18n";
 
 type BarChartBlock = Extract<InlineVisualBlock, { type: "bar-chart" }>;
+type BarItem = BarChartBlock["items"][number];
 type LineChartBlock = Extract<InlineVisualBlock, { type: "line-chart" }>;
 
 export function InlineVisualBarChart({ block }: { readonly block: BarChartBlock }) {
-  const { t, formatLocale } = useTranslation();
+  const { t } = useTranslation();
 
   const items =
     block.sort === "value" ? block.items.toSorted((a, b) => b.value - a.value) : block.items;
   const compared = items.some((item) => item.baseline !== undefined);
-  const values = items.flatMap((item) => [item.value, item.baseline ?? 0]);
-  const minimum = Math.min(0, ...values);
-  const maximum = Math.max(0, ...values);
-  // Normalize first so opposite, finite extreme values cannot overflow the span.
-  const scale = Math.max(Math.abs(minimum), Math.abs(maximum)) || 1;
-  const scaledMinimum = minimum / scale;
-  const range = maximum / scale - scaledMinimum || 1;
-  const zero = (-scaledMinimum / range) * 100;
+  const domains = barDomains(items);
   const anyHighlight = items.some((item) => item.highlight);
-  const barStyle = (value: number) => ({
-    marginLeft: `${((Math.min(0, value) / scale - scaledMinimum) / range) * 100}%`,
-    width: `${(Math.abs(value / scale) / range) * 100}%`,
-  });
   return (
     <InlineVisualSurface
       title={block.title}
@@ -48,7 +44,7 @@ export function InlineVisualBarChart({ block }: { readonly block: BarChartBlock 
         compared ? (
           <span className="flex items-center gap-3 text-chat-sm text-muted-foreground">
             <span className="flex items-center gap-1.5">
-              <span aria-hidden className="h-1.5 w-3 rounded-full bg-[var(--chart-muted)]" />
+              <span aria-hidden className="h-2 w-3 rounded-full bg-[var(--chart-muted)]" />
               {block.baselineLabel ?? t("chat:toolCallDetails_before")}
             </span>
             <span className="flex items-center gap-1.5">
@@ -62,145 +58,242 @@ export function InlineVisualBarChart({ block }: { readonly block: BarChartBlock 
       <div
         role="list"
         className={cn(
-          "grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)_max-content] items-center gap-x-3",
-          compared ? "gap-y-3" : "gap-y-1.5",
+          // Wide: label, bar, and figure columns shared by every row; narrow: the label
+          // and figures share a line above a full-width bar.
+          "flex flex-col gap-2.5 @md/visual:grid @md/visual:items-center @md/visual:gap-x-4 @md/visual:gap-y-2",
+          compared
+            ? "@md/visual:grid-cols-[fit-content(36%)_minmax(5rem,1fr)_max-content_max-content]"
+            : "@md/visual:grid-cols-[fit-content(40%)_minmax(6rem,1fr)_max-content]",
         )}
       >
-        {items.map((item, index) => {
-          // In a before/after chart color tells before from after, so every
-          // value bar keeps the accent and a highlight only weights the label.
-          const emphasized = compared || item.highlight || !anyHighlight;
-          return (
-            <div role="listitem" key={`${item.label}:${index}`} className="contents">
-              <span
-                className={cn(
-                  "max-w-48 truncate text-chat-sm",
-                  item.highlight ? "font-medium text-foreground" : "text-muted-foreground",
-                )}
-                title={item.label}
-              >
-                {item.label}
-              </span>
-              <span className="flex min-w-0 flex-col gap-1">
-                {item.baseline !== undefined ? (
-                  <span className="relative h-1.5 overflow-hidden rounded-full bg-[var(--chart-grid)]">
-                    <span
-                      className="block h-full rounded-full bg-[var(--chart-muted)]"
-                      style={barStyle(item.baseline)}
-                    />
-                  </span>
-                ) : null}
-                <span className="relative h-2.5 overflow-hidden rounded-full bg-[var(--chart-grid)]">
-                  {minimum < 0 ? (
-                    <span
-                      aria-hidden
-                      className="absolute inset-y-0 border-s border-foreground/40"
-                      style={{ left: `${zero}%` }}
-                    />
-                  ) : null}
-                  <span
-                    className="block h-full rounded-full"
-                    style={{
-                      ...barStyle(item.value),
-                      background: emphasized ? "var(--chart-accent)" : "var(--chart-muted)",
-                    }}
-                  />
-                </span>
-              </span>
-              <span
-                className={cn(
-                  "text-right text-chat-sm tabular-nums",
-                  item.highlight || compared
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground",
-                )}
-              >
-                {item.baseline !== undefined ? (
-                  <BarChange
-                    baseline={item.baseline}
-                    value={item.value}
-                    unit={block.unit}
-                    better={block.better}
-                  />
-                ) : (
-                  formatVisualNumber(item.value, { unit: block.unit }, formatLocale)
-                )}
-              </span>
-            </div>
-          );
-        })}
+        {items.map((item, index) => (
+          <BarRow
+            key={`${item.label}:${index}`}
+            item={item}
+            domain={domains[index]!}
+            compared={compared}
+            dimmed={anyHighlight && !item.highlight}
+            unit={block.unit}
+            better={block.better}
+          />
+        ))}
       </div>
     </InlineVisualSurface>
   );
 }
 
-/** "329 → 279 ms" with the relative change, colored when the agent said which way is better. */
-function BarChange({
-  baseline,
-  value,
+/**
+ * One item on one row: its label, its bar, and its figures, joining the chart's shared
+ * columns when the visual is wide. A before/after item draws the old value faintly
+ * behind the new one and adds the change.
+ */
+function BarRow({
+  item,
+  domain,
+  compared,
+  dimmed,
   unit,
   better,
 }: {
-  readonly baseline: number;
-  readonly value: number;
+  readonly item: BarItem;
+  readonly domain: BarDomain;
+  readonly compared: boolean;
+  readonly dimmed: boolean;
   readonly unit: string | undefined;
   readonly better: BarChartBlock["better"];
 }) {
   const { formatLocale } = useTranslation();
 
-  const change = baseline === 0 ? null : ((value - baseline) / Math.abs(baseline)) * 100;
-  const improved =
-    change === null || change === 0 || better === undefined
-      ? null
-      : better === "lower"
-        ? change < 0
-        : change > 0;
+  const emphasized = item.highlight || compared;
   return (
-    <span className="flex flex-col items-end leading-tight">
-      <span>
-        <span className="font-normal text-muted-foreground">
-          {formatVisualNumber(baseline, {}, formatLocale)} →{" "}
-        </span>
-        {formatVisualNumber(value, { unit }, formatLocale)}
-      </span>
-      {change !== null ? (
+    <div
+      role="listitem"
+      className={cn(
+        "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5 @md/visual:grid-cols-subgrid @md/visual:items-center",
+        compared ? "@md/visual:col-span-4" : "@md/visual:col-span-3",
+      )}
+    >
+      <span className="min-w-0 text-chat-sm text-pretty [overflow-wrap:anywhere]">
         <span
           className={cn(
-            "text-chat-sm font-normal",
-            improved === null
-              ? "text-muted-foreground"
-              : toneTextClassName(improved ? "success" : "danger"),
+            emphasized ? "text-foreground" : "text-muted-foreground",
+            item.highlight && "font-medium",
           )}
         >
-          {change > 0 ? "+" : ""}
-          {formatVisualNumber(
-            change,
-            { decimals: Math.abs(change) < 10 ? 1 : 0, unit: "%" },
-            formatLocale,
+          {item.label}
+        </span>
+        {item.detail ? (
+          <span className="block text-muted-foreground opacity-80">{item.detail}</span>
+        ) : null}
+      </span>
+      {/* One group beside the label when narrow; its own columns once the chart is wide. */}
+      <span className="col-start-2 row-start-1 flex items-baseline justify-end gap-2 text-chat-sm whitespace-nowrap tabular-nums @md/visual:contents">
+        <span
+          className={cn(
+            "text-right @md/visual:col-start-3 @md/visual:row-start-1",
+            item.highlight ? "font-medium text-foreground" : "text-muted-foreground",
+          )}
+        >
+          {item.baseline !== undefined ? (
+            <>
+              {formatVisualNumber(item.baseline, {}, formatLocale)} →{" "}
+              <span className="font-medium text-foreground">
+                {formatVisualNumber(item.value, { unit }, formatLocale)}
+              </span>
+            </>
+          ) : (
+            formatVisualNumber(item.value, { unit }, formatLocale)
           )}
         </span>
+        {item.baseline !== undefined ? (
+          <ChangeBadge baseline={item.baseline} value={item.value} better={better} />
+        ) : null}
+      </span>
+      <Track
+        domain={domain}
+        className="col-span-2 @md/visual:col-span-1 @md/visual:col-start-2 @md/visual:row-start-1"
+      >
+        {item.baseline !== undefined ? (
+          <BarFill value={item.baseline} domain={domain} color="var(--chart-muted)" />
+        ) : null}
+        <BarFill
+          value={item.value}
+          domain={domain}
+          color={dimmed && !compared ? "var(--chart-muted)" : "var(--chart-accent)"}
+        />
+        {item.baseline !== undefined && item.baseline > 0 && item.value > item.baseline ? (
+          // The new value covers the old one; a notch keeps where it ended.
+          <span
+            aria-hidden
+            className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-[var(--background)] opacity-80"
+            style={{ left: `${barSpan(item.baseline, domain).size + barSpan(0, domain).zero}%` }}
+          />
+        ) : null}
+      </Track>
+    </div>
+  );
+}
+
+/** Smallest drawn length of a non-zero bar, so a tiny value still shows where it sits. */
+const MIN_BAR = "3px";
+
+/** A bar's track, with a zero line over its bars when the domain crosses zero. */
+function Track({
+  domain,
+  className,
+  children,
+}: {
+  readonly domain: BarDomain;
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <span
+      className={cn(
+        "relative block h-2 min-w-0 overflow-hidden rounded-full bg-[var(--chart-grid)]",
+        className,
+      )}
+    >
+      {children}
+      {domain.min < 0 ? (
+        <span
+          aria-hidden
+          className="absolute inset-y-0 border-s border-foreground/40"
+          style={{ left: `${barSpan(0, domain).zero}%` }}
+        />
       ) : null}
     </span>
   );
 }
 
-const LINE_CHART_HEIGHT = 184;
+function BarFill({
+  value,
+  domain,
+  color,
+}: {
+  readonly value: number;
+  readonly domain: BarDomain;
+  readonly color: string;
+}) {
+  const span = barSpan(value, domain);
+  const length = value === 0 ? "0px" : `max(${span.size}%, ${MIN_BAR})`;
+  return (
+    <span
+      className="absolute inset-y-0 rounded-full"
+      // A loss ends at zero; a gain starts there.
+      style={
+        value < 0
+          ? { right: `${100 - span.zero}%`, width: length, background: color }
+          : { left: `${span.start}%`, width: length, background: color }
+      }
+    />
+  );
+}
+
+/** Whole percents, except small changes and near-total drops (-99.8% is not -100%). */
+function changeDecimals(change: number): number {
+  const size = Math.abs(change);
+  return size < 10 || (size >= 99.5 && size < 100) ? 1 : 0;
+}
+
+/** The relative change, green or red when the agent said which way is better. */
+function ChangeBadge({
+  baseline,
+  value,
+  better,
+}: {
+  readonly baseline: number;
+  readonly value: number;
+  readonly better: BarChartBlock["better"];
+}) {
+  const { formatLocale } = useTranslation();
+
+  const change = percentChange(baseline, value);
+  if (change === null) return <span className="@md/visual:col-start-4" />;
+  const improved = isImprovement(change, better);
+  return (
+    <Badge
+      variant={improved === null ? "secondary" : improved ? "success" : "error"}
+      className="tabular-nums @md/visual:col-start-4 @md/visual:row-start-1 @md/visual:justify-self-end"
+    >
+      {change > 0 ? "+" : ""}
+      {formatVisualNumber(change, { decimals: changeDecimals(change), unit: "%" }, formatLocale)}
+    </Badge>
+  );
+}
+
 const PLOT_TOP = 8;
-const PLOT_BOTTOM = 24;
+const PLOT_RIGHT = 8;
+/** Points are marked while there are few enough of them to tell apart. */
+const MARKED_POINTS = 16;
 
 export function InlineVisualLineChart({ block }: { readonly block: LineChartBlock }) {
   const { formatLocale } = useTranslation();
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const gradientId = useId();
   const [width, setWidth] = useState(0);
+  // The axis font (the chat's small size, set in Settings) measures the labels.
+  const [font, setFont] = useState({ shorthand: "", size: 13 });
   const [hover, setHover] = useState<number | null>(null);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (container === null) return;
+    const readFont = () => {
+      const style = getComputedStyle(container);
+      const size = Number.parseFloat(style.fontSize) || 13;
+      setFont((previous) =>
+        previous.shorthand === style.font && previous.size === size
+          ? previous
+          : { shorthand: style.font, size },
+      );
+    };
     setWidth(container.clientWidth);
+    readFont();
     const observer = new ResizeObserver(([entry]) => {
       if (entry) setWidth(Math.round(entry.contentRect.width));
+      readFont();
     });
     observer.observe(container);
     return () => observer.disconnect();
@@ -213,23 +306,22 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
   const low = ticks[0]!;
   const high = ticks[ticks.length - 1]!;
   const tickLabels = ticks.map((tick) => formatVisualNumber(tick, {}, formatLocale));
-  // Room for the widest tick label; approximate, the font is the chat font.
-  const plotLeft = Math.max(...tickLabels.map((label) => label.length)) * 7 + 10;
-  const plotRight = 8;
-  const plotWidth = Math.max(0, width - plotLeft - plotRight);
-  const plotHeight = LINE_CHART_HEIGHT - PLOT_TOP - PLOT_BOTTOM;
+  const measure = (text: string) => measureTextWidth(text, font.shorthand, font.size);
+  const plotLeft = Math.ceil(Math.max(...tickLabels.map(measure))) + 10;
+  const plotWidth = Math.max(0, width - plotLeft - PLOT_RIGHT);
+  // Wide charts stay low and narrow ones keep enough height to read a trend.
+  const height = Math.round(Math.min(240, Math.max(160, width * 0.36)));
+  const plotBottom = Math.ceil(font.size * 2);
+  const plotHeight = height - PLOT_TOP - plotBottom;
   const count = block.labels.length;
   const x = (index: number) => plotLeft + (count === 1 ? 0 : (index / (count - 1)) * plotWidth);
   const y = (value: number) =>
     PLOT_TOP + plotHeight - ((value - low) / (high - low || 1)) * plotHeight;
 
-  // First, last, and evenly spaced labels between, as many as fit.
-  const labelSlots = Math.max(2, Math.min(count, Math.floor(plotWidth / 72)));
-  const labelIndexes = new Set(
-    Array.from({ length: labelSlots }, (_, slot) =>
-      Math.round((slot / (labelSlots - 1)) * (count - 1)),
-    ),
-  );
+  // The first, the last, and evenly stepped labels between that do not touch.
+  const widestLabel = Math.max(...block.labels.map(measure));
+  const labelIndexes = axisLabelIndexes(count, plotWidth, widestLabel * 1.5 + 12);
+  const single = block.series.length === 1;
 
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -257,18 +349,26 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
         ) : null
       }
     >
-      <div ref={containerRef} className="relative">
+      <div ref={containerRef} className="relative text-chat-sm">
         {width > 0 ? (
           <svg
             width={width}
-            height={LINE_CHART_HEIGHT}
-            viewBox={`0 0 ${width} ${LINE_CHART_HEIGHT}`}
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
             className="block touch-pan-y overflow-visible"
             role="img"
             aria-label={block.title ?? block.series.map((series) => series.name).join(", ")}
             onPointerMove={onPointerMove}
             onPointerLeave={() => setHover(null)}
           >
+            {single ? (
+              <defs>
+                <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stopColor={seriesColor(0)} stopOpacity={0.16} />
+                  <stop offset="100%" stopColor={seriesColor(0)} stopOpacity={0} />
+                </linearGradient>
+              </defs>
+            ) : null}
             {ticks.map((tick, index) => (
               <g key={tick}>
                 <line
@@ -279,11 +379,11 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
                   stroke="var(--chart-grid)"
                 />
                 <text
-                  x={plotLeft - 8}
+                  x={plotLeft - 10}
                   y={y(tick)}
                   dy="0.32em"
                   textAnchor="end"
-                  className="fill-muted-foreground text-chat-sm tabular-nums"
+                  className="fill-muted-foreground tabular-nums"
                 >
                   {tickLabels[index]}
                 </text>
@@ -294,14 +394,20 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
                 <text
                   key={`${label}:${index}`}
                   x={x(index)}
-                  y={LINE_CHART_HEIGHT - 6}
+                  y={height - font.size * 0.45}
                   textAnchor={index === 0 ? "start" : index === count - 1 ? "end" : "middle"}
-                  className="fill-muted-foreground text-chat-sm"
+                  className="fill-muted-foreground"
                 >
                   {label}
                 </text>
               ) : null,
             )}
+            {single ? (
+              <path
+                d={areaPath(block.series[0]!.values, x, y, y(Math.max(low, Math.min(0, high))))}
+                fill={`url(#${gradientId})`}
+              />
+            ) : null}
             {block.series.map((series, seriesIndex) => (
               <path
                 key={series.name}
@@ -313,6 +419,15 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
                 strokeLinecap="round"
               />
             ))}
+            {count <= MARKED_POINTS
+              ? block.series.map((series, seriesIndex) => (
+                  <path
+                    key={series.name}
+                    d={pointsPath(series.values, x, y, 2.5, hover)}
+                    fill={seriesColor(seriesIndex)}
+                  />
+                ))
+              : null}
             {hover !== null ? (
               <g>
                 <line
@@ -329,7 +444,7 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
                       key={series.name}
                       cx={x(hover)}
                       cy={y(value)}
-                      r={3.5}
+                      r={4}
                       fill="var(--background)"
                       stroke={seriesColor(seriesIndex)}
                       strokeWidth={2}
@@ -340,11 +455,11 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
             ) : null}
           </svg>
         ) : (
-          <div style={{ height: LINE_CHART_HEIGHT }} />
+          <div style={{ height: 160 }} />
         )}
         {hover !== null ? (
           <div
-            className="pointer-events-none absolute top-0 z-10 min-w-28 rounded-lg border border-border/70 bg-popover px-2.5 py-1.5 text-chat-sm shadow-md"
+            className="pointer-events-none absolute top-0 z-10 max-w-[min(16rem,70%)] min-w-28 rounded-lg border border-border bg-popover px-2.5 py-1.5 shadow-md"
             style={
               x(hover) > width / 2 ? { right: width - x(hover) + 10 } : { left: x(hover) + 10 }
             }
@@ -356,7 +471,7 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
                 <span className="min-w-0 flex-1 truncate">
                   {block.series.length > 1 ? series.name : null}
                 </span>
-                <span className="font-medium tabular-nums">
+                <span className="font-medium whitespace-nowrap tabular-nums">
                   {formatVisualNumber(
                     series.values[hover] ?? Number.NaN,
                     { unit: block.unit },
@@ -370,6 +485,60 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
       </div>
     </InlineVisualSurface>
   );
+}
+
+/** A dot of radius `r` at every value, skipping gaps and the hovered point. */
+function pointsPath(
+  values: ReadonlyArray<number | null>,
+  x: (index: number) => number,
+  y: (value: number) => number,
+  r: number,
+  skip: number | null,
+): string {
+  let path = "";
+  values.forEach((value, index) => {
+    if (value === null || index === skip) return;
+    const cx = x(index);
+    const cy = y(value);
+    path += `M${(cx - r).toFixed(1)},${cy.toFixed(1)}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`;
+  });
+  return path;
+}
+
+let measureContext: CanvasRenderingContext2D | null | undefined;
+
+/** A label's drawn width in the given CSS font; an estimate until the font is known. */
+function measureTextWidth(text: string, font: string, size: number): number {
+  measureContext ??= document.createElement("canvas").getContext("2d");
+  if (measureContext === null || font === "") return text.length * size * 0.6;
+  measureContext.font = font;
+  return measureContext.measureText(text).width;
+}
+
+/** The filled region under each unbroken run of a line, down to the baseline. */
+function areaPath(
+  values: ReadonlyArray<number | null>,
+  x: (index: number) => number,
+  y: (value: number) => number,
+  baseline: number,
+): string {
+  let path = "";
+  let runStart: number | null = null;
+  const close = (end: number) => {
+    if (runStart === null) return;
+    path += `L${x(end).toFixed(1)},${baseline.toFixed(1)}L${x(runStart).toFixed(1)},${baseline.toFixed(1)}Z`;
+    runStart = null;
+  };
+  values.forEach((value, index) => {
+    if (value === null) {
+      close(index - 1);
+      return;
+    }
+    path += `${runStart === null ? "M" : "L"}${x(index).toFixed(1)},${y(value).toFixed(1)}`;
+    runStart ??= index;
+  });
+  close(values.length - 1);
+  return path;
 }
 
 /** A polyline that breaks at null values instead of bridging the gap. */

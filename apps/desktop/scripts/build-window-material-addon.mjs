@@ -65,6 +65,8 @@ export function buildWindowMaterialAddon({
     "dynamic_lookup",
     "-framework",
     "AppKit",
+    "-framework",
+    "CoreGraphics",
     sourcePath,
   ];
   const resolvedOutputPath = resolve(outputPath);

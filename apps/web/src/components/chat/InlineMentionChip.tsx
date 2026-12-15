@@ -19,7 +19,11 @@ import {
 } from "../composerInlineChip";
 import { InlineChipContent } from "../InlineChip";
 import { MentionChipIcon, type MentionChipKind } from "./MentionChipIcon";
-import { resolveMentionChipKind } from "~/lib/composerMentions";
+import { findMateMentionReferenceForToken, resolveMentionChipKind } from "~/lib/composerMentions";
+
+import { mateIdFromMentionPath } from "@synara/shared/threadMentions";
+import { useMatesStore } from "~/mates/matesStore";
+import { useOpenMate } from "../mates/matesNav";
 
 interface InlineMentionChipProps {
   path: string;
@@ -37,6 +41,37 @@ interface InlineMentionChipProps {
 }
 
 export function InlineMentionChip(props: InlineMentionChipProps) {
+  const mateReference = findMateMentionReferenceForToken(props.path, props.mentionReferences);
+  if (mateReference) {
+    return <MateMentionChip {...props} mateId={mateIdFromMentionPath(mateReference.path)} />;
+  }
+  return <MentionChip {...props} />;
+}
+
+function MateMentionChip(props: InlineMentionChipProps & { mateId: string | null }) {
+  const mate = useMatesStore((store) =>
+    store.status === "ready"
+      ? store.data.mates.find((candidate) => candidate.id === props.mateId)
+      : undefined,
+  );
+  const openMate = useOpenMate();
+  if (!mate) return <MentionChip {...props} />;
+  return (
+    <MentionChip
+      {...props}
+      label={mate.name}
+      href={mate.kind === "main" ? "/mates" : `/mates?mate=${encodeURIComponent(mate.id)}`}
+      onActivate={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openMate(mate);
+      }}
+    />
+  );
+}
+
+function MentionChip(props: InlineMentionChipProps) {
   const opener = useWorkspaceFileOpener();
   const resolvedKind = resolveMentionChipKind(props.path, {
     ...(props.kind ? { kind: props.kind } : {}),
@@ -44,7 +79,7 @@ export function InlineMentionChip(props: InlineMentionChipProps) {
   });
   const label =
     props.label ??
-    (resolvedKind === "thread" || resolvedKind === "connector"
+    (resolvedKind === "thread" || resolvedKind === "connector" || resolvedKind === "mate"
       ? props.path
       : basenameOfPath(props.path));
   const inner = (
@@ -79,7 +114,10 @@ export function InlineMentionChip(props: InlineMentionChipProps) {
         ? (event: MouseEvent<HTMLAnchorElement>) => {
             event.preventDefault();
             event.stopPropagation();
-            openWorkspaceFileReference(opener, props.path);
+            void openWorkspaceFileReference(opener, props.path, {
+              x: event.clientX,
+              y: event.clientY,
+            });
           }
         : undefined);
     const handleHoverPrefetch =

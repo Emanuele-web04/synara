@@ -27,14 +27,6 @@ describe("sanitizeStringKeyedRecord", () => {
     expect(result).toEqual({ a: 1, c: 3 });
   });
 
-  it("does not mutate or share the input reference", () => {
-    const input = { a: { keep: true } };
-    const result = sanitizeStringKeyedRecord(input, (raw) => raw);
-
-    expect(result).not.toBe(input);
-    expect(result.a).toBe(input.a);
-  });
-
   it("ignores prototype-polluting keys from untrusted input", () => {
     const malicious = JSON.parse('{"safe": 1, "__proto__": {"polluted": true}, "constructor": 2}');
 

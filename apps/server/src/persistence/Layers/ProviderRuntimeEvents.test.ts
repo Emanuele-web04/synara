@@ -20,6 +20,7 @@ import {
 import {
   ProviderRuntimeEventRepositoryLive,
   truncateUtf8ToBytes,
+  shrinkRuntimeEventStrings,
 } from "./ProviderRuntimeEvents.ts";
 import { SqlitePersistenceMemory } from "./Sqlite.ts";
 import { assignDerivedProviderRuntimeEventIds } from "../../provider/providerRuntimeEventIdentity.ts";
@@ -743,7 +744,7 @@ layer("ProviderRuntimeEventRepository", (it) => {
     Effect.gen(function* () {
       const repository = yield* ProviderRuntimeEventRepository;
       const oversized = {
-        ...runtimeEvent("runtime-event-oversized-raw", "terminal-safe"),
+        ...runtimeEvent("runtime-event-oversized-raw", "é".repeat(40_000)),
         raw: {
           source: "codex.eventmsg" as const,
           method: "codex/event/task_complete",
@@ -762,6 +763,7 @@ layer("ProviderRuntimeEventRepository", (it) => {
 
       assert.strictEqual(persisted.event.eventId, oversized.eventId);
       assert.deepStrictEqual(persisted.event.payload, oversized.payload);
+      assert.deepStrictEqual(rows[0]?.event.payload, oversized.payload);
       const compactedRaw = rows[0]?.event.raw?.payload as
         | {
             readonly synaraTruncated?: unknown;
@@ -858,6 +860,90 @@ layer("ProviderRuntimeEventRepository", (it) => {
     }),
   );
 
+  it.effect("preserves compacted optional details in journal order and on duplicate append", () =>
+    Effect.gen(function* () {
+      const repository = yield* ProviderRuntimeEventRepository;
+      // The 64 KiB compaction boundary lands on two spaces after a UTF-8 prefix.
+      const compactedDetail = "é".repeat(32_767);
+      const detail = compactedDetail + "  " + "x".repeat(PROVIDER_RUNTIME_EVENT_MAX_BYTES);
+      const request = {
+        ...runtimeEvent("runtime-event-large-approval", ""),
+        type: "request.opened",
+        payload: {
+          requestType: "command_execution_approval",
+          detail,
+          args: { command: "  printf 'ready'  \n" },
+        },
+      } satisfies ProviderRuntimeEvent;
+      const unmapped = {
+        ...runtimeEvent("runtime-event-large-unmapped", ""),
+        type: "event.unmapped",
+        payload: { nativeType: "item/future", detail },
+      } satisfies ProviderRuntimeEvent;
+      const normal = {
+        ...unmapped,
+        eventId: EventId.makeUnsafe("runtime-event-later-unmapped"),
+        payload: { ...unmapped.payload, detail: "normal-sized detail" },
+      };
+
+      const first = yield* repository.append(request);
+      const second = yield* repository.append(unmapped);
+      const third = yield* repository.append(normal);
+      const duplicate = yield* repository.append(request);
+      assert.deepStrictEqual(duplicate, first);
+
+      const rows = yield* repository.readAfter({
+        sequenceExclusive: first.sequence - 1,
+        throughSequenceInclusive: third.sequence,
+        limit: 4,
+      });
+      assert.deepStrictEqual(rows, [
+        {
+          sequence: first.sequence,
+          event: { ...request, payload: { ...request.payload, detail: compactedDetail } },
+        },
+        {
+          sequence: second.sequence,
+          event: { ...unmapped, payload: { ...unmapped.payload, detail: compactedDetail } },
+        },
+        third,
+      ]);
+      assert.deepStrictEqual(third.event, normal);
+    }),
+  );
+
+  it.effect("truncates an oversized approval instead of quarantining it", () =>
+    Effect.gen(function* () {
+      const repository = yield* ProviderRuntimeEventRepository;
+      const content = "x".repeat(PROVIDER_RUNTIME_EVENT_MAX_BYTES + 1);
+      const request = {
+        ...runtimeEvent("runtime-event-oversized-approval", ""),
+        type: "request.opened",
+        payload: {
+          requestType: "command_execution_approval",
+          detail: "Write the generated file",
+          args: { input: { content } },
+        },
+      } satisfies ProviderRuntimeEvent;
+
+      const appended = yield* repository.append(request);
+      const rows = yield* repository.readAfter({
+        sequenceExclusive: appended.sequence - 1,
+        throughSequenceInclusive: appended.sequence,
+        limit: 1,
+      });
+
+      // A truncated approval can still be answered; a quarantined one cannot.
+      assert.strictEqual(rows.length, 1);
+      const persisted = rows[0]!.event as Extract<ProviderRuntimeEvent, { type: "request.opened" }>;
+      assert.strictEqual(persisted.payload.detail, "Write the generated file");
+      const persistedContent = (persisted.payload.args as { input: { content: string } }).input
+        .content;
+      assert.isBelow(persistedContent.length, content.length);
+      assert.strictEqual(persistedContent, content.slice(0, persistedContent.length));
+    }),
+  );
+
   it.effect("still rejects an event whose oversized bulk is not string leaves", () =>
     Effect.gen(function* () {
       const repository = yield* ProviderRuntimeEventRepository;
@@ -879,6 +965,29 @@ layer("ProviderRuntimeEventRepository", (it) => {
       } satisfies ProviderRuntimeEvent;
 
       const failure = yield* Effect.flip(repository.append(oversizedEvent));
+      assert.strictEqual(failure._tag, "PersistenceDecodeError");
+    }),
+  );
+
+  it("keeps special JSON keys as data when compacting provider arguments", () => {
+    const args = { ["__proto__"]: { inherited: true }, nested: "x".repeat(100_000) };
+    const compacted = shrinkRuntimeEventStrings(args) as Record<string, unknown>;
+    assert.isTrue(Object.hasOwn(compacted, "__proto__"));
+    assert.isUndefined(compacted.inherited);
+    assert.deepStrictEqual(Object.getOwnPropertyDescriptor(compacted, "__proto__")?.value, {
+      inherited: true,
+    });
+  });
+
+  it.effect("rejects a malformed detail through the journal schema without a defect", () =>
+    Effect.gen(function* () {
+      const repository = yield* ProviderRuntimeEventRepository;
+      const malformed = {
+        ...runtimeEvent("invalid-detail", ""),
+        type: "event.unmapped",
+        payload: { nativeType: "future", detail: 42 },
+      } as unknown as ProviderRuntimeEvent;
+      const failure = yield* Effect.flip(repository.append(malformed));
       assert.strictEqual(failure._tag, "PersistenceDecodeError");
     }),
   );

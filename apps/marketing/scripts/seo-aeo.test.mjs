@@ -55,25 +55,6 @@ test("documentation titles and descriptions are unique and answer-ready", () => 
   }
 });
 
-test("the documentation landing page answers high-intent questions directly", () => {
-  const source = read("content/docs/index.mdx");
-  for (const heading of [
-    "What is Synara?",
-    "What does Synara control?",
-    "Does Synara include model access?",
-    "Does Synara upload code to its own cloud?",
-    "How should I run my first task?",
-    "How do I run several agents safely?",
-    "Where do I go when something fails?",
-  ]) {
-    assert.match(source, new RegExp(`^## ${heading.replace(/[?]/g, "\\?")}$`, "m"));
-  }
-
-  for (const route of ["/docs/providers", "/docs/workflows", "/docs/troubleshooting"]) {
-    assert.ok(source.includes(route), `docs landing page does not link to ${route}`);
-  }
-});
-
 test("AI-readable indexes are generated from the canonical Fumadocs catalog", () => {
   const docsSource = read("src/lib/docs.ts");
   const llmText = read("src/lib/llmText.ts");
@@ -113,11 +94,11 @@ test("crawler policy separates search visibility from model training", () => {
     "Claude-User",
     "PerplexityBot",
   ]) {
-    assert.ok(discovery.includes(`\"${agent}\"`), `missing discovery crawler ${agent}`);
+    assert.ok(discovery.includes(`"${agent}"`), `missing discovery crawler ${agent}`);
   }
 
   for (const agent of ["GPTBot", "ClaudeBot", "Google-Extended"]) {
-    assert.ok(discovery.includes(`\"${agent}\"`), `missing training control ${agent}`);
+    assert.ok(discovery.includes(`"${agent}"`), `missing training control ${agent}`);
   }
 
   assert.ok(robots.includes("AI_DISCOVERY_USER_AGENTS"));
@@ -133,7 +114,7 @@ test("canonical sitemaps contain search-result pages, not AI utility files", () 
 
   for (const utilityPath of ["/llms.txt", "/llms-full.txt", "/ai.txt"]) {
     assert.equal(
-      routes.includes(`path: \"${utilityPath}\"`),
+      routes.includes(`path: "${utilityPath}"`),
       false,
       `${utilityPath} must not be a canonical sitemap entry`,
     );

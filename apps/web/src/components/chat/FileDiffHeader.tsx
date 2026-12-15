@@ -51,7 +51,7 @@ export const FileDiffHeader = function FileDiffHeader(props: {
       )}
       title={prevPath ? t("chat:symbol9", { value0: prevPath, value1: filePath }) : filePath}
     >
-      <span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground/60">
+      <span className="inline-flex size-4 shrink-0 items-center justify-center text-[var(--color-text-foreground-tertiary)]">
         <FileEntryIcon
           pathValue={filePath}
           kind="file"
@@ -62,17 +62,22 @@ export const FileDiffHeader = function FileDiffHeader(props: {
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
         {prevLeaf ? (
           <>
-            <span className="shrink-0 truncate text-ui-sm text-muted-foreground/65 line-through">
+            <span className="shrink-0 truncate text-ui-sm text-[var(--color-text-foreground-tertiary)] line-through">
               {prevLeaf}
             </span>
-            <span className="shrink-0 text-ui-sm text-muted-foreground/45" aria-hidden>
+            <span
+              className="shrink-0 text-ui-sm text-[var(--color-text-foreground-tertiary)]"
+              aria-hidden
+            >
               →
             </span>
           </>
         ) : null}
-        <span className="shrink-0 truncate text-ui-sm font-medium text-foreground/85">{name}</span>
+        <span className="shrink-0 truncate text-ui-sm font-medium text-foreground">{name}</span>
         {dir ? (
-          <span className="min-w-0 truncate text-ui-sm text-muted-foreground/55">{dir}</span>
+          <span className="min-w-0 truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+            {dir}
+          </span>
         ) : null}
       </div>
       <DiffStat

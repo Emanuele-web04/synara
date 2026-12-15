@@ -58,7 +58,7 @@ export function TaskQuickAdd({
           stroke="currentColor"
           strokeWidth="1.5"
           strokeDasharray="2 3"
-          className="text-muted-foreground/45"
+          className="text-[var(--color-text-foreground-tertiary)]"
         />
       </svg>
       <input
@@ -68,7 +68,7 @@ export function TaskQuickAdd({
         value={draftTitle}
         onChange={(event) => setDraftTitle(event.target.value)}
         onKeyDown={handleKeyDown}
-        className="font-system-ui h-10 min-w-0 flex-1 -mx-1 rounded-md bg-transparent px-1 text-ui text-foreground outline-none placeholder:text-muted-foreground/70 focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
+        className="font-system-ui h-10 min-w-0 flex-1 -mx-1 rounded-md bg-transparent px-1 text-ui text-foreground outline-none placeholder:text-[var(--color-text-foreground-tertiary)] focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
       />
     </label>
   );

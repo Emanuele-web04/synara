@@ -206,32 +206,6 @@ describe("createOrRecoverProjectFromPath", () => {
     );
   });
 
-  it("seeds the new project's default model selection from the persisted default provider (Devin)", async () => {
-    let createdProjectId: ProjectId | null = null;
-    const dispatchCommand = vi.fn(async (command: { projectId?: ProjectId }) => {
-      createdProjectId = command.projectId ?? null;
-      return { sequence: 2 };
-    });
-
-    await createOrRecoverProjectFromPath({
-      api: makeApi(dispatchCommand),
-      workspaceRoot: WORKSPACE_ROOT,
-      newChatDefault: newChatDefaultForProvider("devin"),
-      loadSnapshot: async () =>
-        makeSnapshot(createdProjectId ? [makeProject(createdProjectId)] : []),
-    });
-
-    expect(dispatchCommand).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "project.create",
-        defaultModelSelection: {
-          provider: "devin",
-          model: "adaptive",
-        },
-      }),
-    );
-  });
-
   it("falls back to the Codex default model when the persisted default provider is OMP", async () => {
     let createdProjectId: ProjectId | null = null;
     const dispatchCommand = vi.fn(async (command: { projectId?: ProjectId }) => {

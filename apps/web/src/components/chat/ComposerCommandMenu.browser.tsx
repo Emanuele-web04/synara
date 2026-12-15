@@ -11,6 +11,7 @@ async function mountMenu(input: {
   triggerKind: "mention" | "skill" | "slash-command" | null;
   emptyStateText?: string;
   items?: ComposerCommandItem[];
+  onSelect?: (item: ComposerCommandItem) => void;
 }) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -23,7 +24,7 @@ async function mountMenu(input: {
       {...(input.emptyStateText === undefined ? {} : { emptyStateText: input.emptyStateText })}
       activeItemId={null}
       onHighlightedItemChange={vi.fn()}
-      onSelect={vi.fn()}
+      onSelect={input.onSelect ?? vi.fn()}
     />,
     { container: host },
   );
@@ -40,27 +41,6 @@ describe("ComposerCommandMenu empty states", () => {
   afterEach(() => {
     document.body.innerHTML = "";
   });
-
-  it.each([
-    ["mention", "mention", "Searching mentions..."],
-    ["slash command", "slash-command", "Loading commands..."],
-  ] as const)(
-    "shows the %s loading label before results are available",
-    async (_label, triggerKind, text) => {
-      const menu = await mountMenu({ isLoading: true, triggerKind });
-
-      try {
-        await expect.element(page.getByText(text, { exact: true })).toBeVisible();
-        if (triggerKind === "mention") {
-          await expect.element(page.getByText("Files", { exact: true })).toBeVisible();
-        } else {
-          expect(document.querySelector('[data-slot="command-list"]')).toBeNull();
-        }
-      } finally {
-        await menu.cleanup();
-      }
-    },
-  );
 
   it("uses the supplied empty copy after loading completes", async () => {
     const menu = await mountMenu({
@@ -120,6 +100,32 @@ describe("ComposerCommandMenu provider command notices", () => {
       expect(document.querySelectorAll('[role="img"][aria-label]').length).toBe(1);
       await badge.hover();
       await expect.element(page.getByText(notice, { exact: true })).toBeVisible();
+    } finally {
+      await menu.cleanup();
+    }
+  });
+});
+
+describe("ComposerCommandMenu Mate mentions", () => {
+  it("shows a separate Mates group and selects the stored Mate reference", async () => {
+    const onSelect = vi.fn();
+    const item = {
+      id: "mate:design",
+      type: "mate",
+      mention: { name: "Design Engineer", path: "mate://design" },
+      label: "Design Engineer",
+      description: "UI design",
+    } satisfies ComposerCommandItem;
+    const menu = await mountMenu({
+      isLoading: false,
+      triggerKind: "mention",
+      items: [item],
+      onSelect,
+    });
+    try {
+      await expect.element(page.getByText("Mates", { exact: true })).toBeVisible();
+      await page.getByText(item.label, { exact: true }).click();
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(item);
     } finally {
       await menu.cleanup();
     }
