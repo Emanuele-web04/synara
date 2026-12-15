@@ -14,7 +14,7 @@ import {
   type GitHubLinkOpenTarget,
   type VoiceEnterBehavior,
 } from "~/appSettings";
-import { CHAT_RECAPS_ON } from "~/betaFeatures";
+import { CHAT_RECAPS_ON, INBOX_ON } from "~/betaFeatures";
 import { useChatRecapsStore } from "~/chatRecaps/chatRecapsStore";
 import { BooleanSettingRow } from "~/components/settings/BooleanSettingRow";
 import {
@@ -298,6 +298,17 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
             description="settings:inboxChatRecapsDescription"
             resetLabel="settings:inboxChatRecapsReset"
             ariaLabel="settings:inboxChatRecapsAria"
+          />
+        ) : null}
+        {INBOX_ON ? (
+          <BooleanSettingRow
+            {...binding}
+            id="setting-inbox-triage-feed"
+            settingKey="inboxTriageFeed"
+            title="settings:inboxTriageFeed"
+            description="settings:inboxTriageFeedDescription"
+            resetLabel="settings:inboxTriageFeedReset"
+            ariaLabel="settings:inboxTriageFeedAria"
           />
         ) : null}
       </SettingsSection>

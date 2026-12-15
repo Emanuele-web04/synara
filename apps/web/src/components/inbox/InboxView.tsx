@@ -29,7 +29,6 @@ import { resolveProviderUsageSummary } from "~/hooks/useProviderUsageSummary";
 import { useActivityThreads } from "~/hooks/useActivityThreads";
 import { useDismissedThreadStatusKeys } from "~/hooks/useDismissedThreadStatusKeys";
 import { useNowMs } from "~/hooks/useNowMs";
-import { githubInboxReviewBadgeQueryOptions } from "~/lib/pullRequestReactQuery";
 import {
   deriveProviderUsageDisplayRows,
   providerUsageProgressTrackProps,
@@ -40,8 +39,6 @@ import {
   serverRecapQueryOptions,
 } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
-import { ensureNativeApi } from "~/nativeApi";
-import { automationAttentionCount, automationQueryKey } from "~/routes/-automations.shared";
 import { SETTINGS_PAGE_BACKGROUND_CLASS_NAME } from "~/settingsPanelStyles";
 import { useStore } from "~/store";
 import { createAccountRateLimitThreadsSelector } from "~/storeSelectors";
@@ -53,7 +50,6 @@ import { ProviderIcon } from "../ProviderIcon";
 import { RouteInsetSurface } from "../RouteInsetSurface";
 import { RouteSurfaceHeader } from "../RouteSurface";
 import { WorkspaceSurfaceComputerPicker } from "../hosts/ComputerPicker";
-import { resolvePullRequestReviewBadge } from "../Sidebar.logic";
 import {
   collectUnreadActivityThreads,
   resolveActivityThreadReadAt,
@@ -91,6 +87,8 @@ import {
 import { InboxTaskList } from "./InboxTaskList";
 import { InboxRecapHistory } from "./InboxRecapHistory";
 import { InboxTasks } from "./InboxTasks";
+import { InboxTriageView } from "./InboxTriageView";
+import { useInboxAttentionLinks } from "./useInboxAttentionLinks";
 import { useTranslation } from "~/i18n";
 
 // A turn finishing refreshes the recap, at most this often, so busy automations cannot
@@ -568,7 +566,13 @@ function SavedRecapDigest({ saved }: { saved: SavedInboxRecap }) {
   );
 }
 
+/** The Inbox route: the triage feed when its Beta setting is on, else the day view. */
 export default function InboxView() {
+  const { settings } = useAppSettings();
+  return settings.inboxTriageFeed && INBOX_ON ? <InboxTriageView /> : <InboxDayView />;
+}
+
+function InboxDayView() {
   const { t, formatLocale } = useTranslation();
 
   const navigate = useNavigate();
@@ -641,17 +645,7 @@ export default function InboxView() {
       live: false,
     }),
   );
-  // Only asked when there is a GitHub-backed project to ask about.
-  const reviewRequestQuery = useQuery({
-    ...githubInboxReviewBadgeQueryOptions(settings.githubInboxSort),
-    enabled: inboxAvailable && projects.some((project) => project.kind === "project"),
-  });
-  // Shares the ["automations"] cache the sidebar keeps live.
-  const automationsQuery = useQuery({
-    queryKey: automationQueryKey,
-    queryFn: () => ensureNativeApi().automation.list({}),
-    enabled: inboxAvailable,
-  });
+  const { reviewRequests, automationAttention } = useInboxAttentionLinks(inboxAvailable);
   const usageQuery = useQuery(serverAllProviderUsageQueryOptions(inboxAvailable));
   const quotaSnapshots = useMemo(
     () =>
@@ -662,15 +656,7 @@ export default function InboxView() {
   );
   const quota = useQuotaSummaries(quotaSnapshots);
 
-  const reviewRequestBadge = resolvePullRequestReviewBadge(reviewRequestQuery.data);
-  const reviewRequests =
-    reviewRequestBadge && reviewRequestQuery.data
-      ? { count: reviewRequestQuery.data.count, badge: reviewRequestBadge }
-      : null;
   const reviewRequestCount = reviewRequests?.count ?? 0;
-  const automationAttention = automationsQuery.data
-    ? automationAttentionCount(automationsQuery.data.runs)
-    : 0;
   const hasTasks =
     groups.needsYou.length +
       groups.working.length +

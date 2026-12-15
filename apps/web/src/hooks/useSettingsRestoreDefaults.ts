@@ -9,7 +9,7 @@ import { sameAppSnapShortcut } from "@synara/shared/appSnapShortcut";
 import { useState } from "react";
 
 import { type AppSettings, isGitTextGenerationSettingsDirty } from "~/appSettings";
-import { CHAT_RECAPS_ON, GROUPS_ON } from "~/betaFeatures";
+import { CHAT_RECAPS_ON, GROUPS_ON, INBOX_ON } from "~/betaFeatures";
 import { isProviderInstallSettingsDirty } from "~/components/settings/providers/providerInstallSettings";
 import {
   DEFAULT_DIFF_RENDER_MODE,
@@ -210,6 +210,9 @@ export function useSettingsRestoreDefaults({
       : []),
     ...(CHAT_RECAPS_ON && settings.inboxChatRecapsEnabled !== defaults.inboxChatRecapsEnabled
       ? ["settings:inboxChatRecaps"]
+      : []),
+    ...(INBOX_ON && settings.inboxTriageFeed !== defaults.inboxTriageFeed
+      ? ["settings:inboxTriageFeed"]
       : []),
     ...(settings.confirmThreadDelete !== defaults.confirmThreadDelete
       ? ["settings:changed_deleteConfirmation"]

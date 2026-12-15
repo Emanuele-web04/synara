@@ -5,6 +5,7 @@ import {
   persistSidebarUiState,
   readSidebarUiState,
   readSidebarUiStateSnapshot,
+  setThreadStatusDismissalOutsideSidebar,
   subscribeSidebarUiState,
   subscribeSidebarUiStateWrites,
 } from "./Sidebar.uiState";
@@ -177,6 +178,35 @@ describe("Sidebar.uiState", () => {
     unsubscribe();
     dispatchStorageEvent("synara:sidebar-ui:v1");
     expect(changes).toEqual([next]);
+  });
+
+  it("hands a dismissal made outside the sidebar to the sidebar, and takes it back", () => {
+    persistSidebarUiState({
+      ...readSidebarUiState(),
+      dismissedThreadStatusKeyByThreadId: { other: "Completed:1" },
+    });
+    const adopted: Array<Record<string, string>> = [];
+    const unsubscribe = subscribeSidebarUiState((state) =>
+      adopted.push(state.dismissedThreadStatusKeyByThreadId),
+    );
+
+    setThreadStatusDismissalOutsideSidebar("thread-1", "Pending Approval:turn-1");
+    setThreadStatusDismissalOutsideSidebar("thread-1", "Pending Approval:turn-1");
+    expect(readSidebarUiState().dismissedThreadStatusKeyByThreadId).toEqual({
+      other: "Completed:1",
+      "thread-1": "Pending Approval:turn-1",
+    });
+    setThreadStatusDismissalOutsideSidebar("thread-1", null);
+
+    expect(readSidebarUiState().dismissedThreadStatusKeyByThreadId).toEqual({
+      other: "Completed:1",
+    });
+    // One adoption per real change: the repeated dismissal wrote nothing.
+    expect(adopted).toEqual([
+      { other: "Completed:1", "thread-1": "Pending Approval:turn-1" },
+      { other: "Completed:1" },
+    ]);
+    unsubscribe();
   });
 
   it("migrates legacy all-or-nothing show-more state to one extra page", () => {
