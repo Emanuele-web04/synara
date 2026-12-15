@@ -106,6 +106,11 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
     whenAst: whenModChordAllowed,
   },
   {
+    command: "view.popOut",
+    shortcut: commandShortcut("o", { altKey: true, shiftKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
     command: "sidechat.toggle",
     shortcut: commandShortcut("s", { altKey: true }),
     whenAst: whenModChordAllowed,

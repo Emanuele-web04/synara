@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+import { useHostWindow } from "~/lib/hostWindow";
 
 export function useExpandedImagePreview() {
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
@@ -27,6 +28,7 @@ export function useExpandedImagePreview() {
     });
   }, []);
 
+  const hostWindow = useHostWindow();
   useEffect(() => {
     if (!expandedImage) {
       return;
@@ -55,9 +57,9 @@ export function useExpandedImagePreview() {
     };
 
     // Consume Escape before a containing dialog handles it and discards its draft.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [closeExpandedImage, expandedImage, navigateExpandedImage]);
+    hostWindow.addEventListener("keydown", onKeyDown, true);
+    return () => hostWindow.removeEventListener("keydown", onKeyDown, true);
+  }, [hostWindow, closeExpandedImage, expandedImage, navigateExpandedImage]);
 
   return { expandedImage, setExpandedImage, closeExpandedImage, navigateExpandedImage };
 }

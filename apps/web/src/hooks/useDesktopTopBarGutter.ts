@@ -19,6 +19,7 @@ import {
 } from "~/hooks/useDesktopCustomTitleBar";
 import { readDesktopZoomFactor, subscribeDesktopZoomFactor } from "~/lib/desktopZoom";
 import { isMacNavigatorPlatform } from "~/lib/utils";
+import { useInsideSurface } from "~/lib/hostWindow";
 
 /**
  * Class name backed by `index.css` (not Tailwind) so the gutter survives zoom
@@ -169,7 +170,13 @@ export function useSyncDesktopTopBarTrafficLightGutterZoom(): void {
  * Use this for any chrome surface whose top bar can sit flush against the
  * window's left edge: chat header, settings header, workspace header, etc.
  */
+/** No traffic-light gutter in a pop-out window: its own header sits where they would be. */
 export function useDesktopTopBarTrafficLightGutterClassName(): string {
+  const className = useMainWindowTrafficLightGutterClassName();
+  return useInsideSurface() ? "" : className;
+}
+
+function useMainWindowTrafficLightGutterClassName(): string {
   // Surfaces such as the right dock can render outside a SidebarProvider; with no
   // sidebar there is nothing covering the window's left edge, so it reads as closed.
   const sidebar = useOptionalSidebar();
@@ -250,7 +257,13 @@ export function shouldReserveDesktopTopBarWindowControlsGutter(input: {
  * Use this for any chrome surface whose top bar can sit flush against the window's
  * right edge: chat header, workspace header, plugin nav, the right dock header, etc.
  */
+/** No window-controls gutter in a pop-out window, whose own header has none. */
 export function useDesktopTopBarWindowControlsGutterClassName(): string {
+  const className = useMainWindowControlsGutterClassName();
+  return useInsideSurface() ? "" : className;
+}
+
+function useMainWindowControlsGutterClassName(): string {
   const titleBar = useDesktopCustomTitleBarState();
   const gutterClassName = shouldReserveDesktopTopBarWindowControlsGutter({
     isElectron: isDesktopPresentation,

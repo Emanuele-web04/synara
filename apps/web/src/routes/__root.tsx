@@ -145,6 +145,8 @@ import { useProjectRunStore } from "../projectRunStore";
 import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { MatesDesktopBridge } from "../components/mates/MatesDesktopBridge";
+import { PointAskCoordinator } from "../pointAsk/PointAskCoordinator";
+import { SurfacesCoordinator } from "../surfaces/SurfacesCoordinator";
 import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
 import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
 import { useMatesStore } from "../mates/matesStore";
@@ -273,6 +275,7 @@ import { createDesktopProjectRecoveryAttemptGate } from "./-desktopProjectRecove
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
 import { runThenSettle } from "~/lib/settle";
+import { useInsideSurface } from "~/lib/hostWindow";
 
 const SHELL_SNAPSHOT_BOOTSTRAP_FALLBACK_DELAY_MS = 1_500;
 const THREAD_DETAIL_CATCHUP_INTERVAL_MS = 1_500;
@@ -354,7 +357,15 @@ export const Route = createRootRouteWithContext<{
   }),
 });
 
+/**
+ * A pop-out window (a surface) renders this route tree on a router of its own inside the main
+ * window's React tree: the app-wide work below already runs there, so it shows the page only.
+ */
 function RootRouteView() {
+  return useInsideSurface() ? <Outlet /> : <MainWindowRootView />;
+}
+
+function MainWindowRootView() {
   const { t } = useTranslation();
 
   useAppTypography();
@@ -463,6 +474,8 @@ function RootRouteView() {
           {!readWorkspaceFrame() && <GlobalWhatsNewSurface />}
           <TaskCompletionNotifications />
           {MATES_ON && !readWorkspaceFrame() ? <MatesDesktopBridge /> : null}
+          {MATES_ON && !readWorkspaceFrame() ? <PointAskCoordinator /> : null}
+          {!readWorkspaceFrame() ? <SurfacesCoordinator /> : null}
           {/* Subscribes only while the host serves the canvas (Synara Pro). */}
           <CanvasEventBridge />
           <QueuedComposerDrainCoordinator />

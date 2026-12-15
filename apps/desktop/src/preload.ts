@@ -6,6 +6,10 @@ import type {
   DesktopBridge,
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
+  DesktopPointAskEvent,
+  DesktopPointAskLayout,
+  DesktopSurfaceZoomAction,
+  PointAskShortcut,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
 } from "@synara/contracts";
@@ -581,6 +585,53 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => {
       ipcRenderer.removeListener(IPC.updateState, wrappedListener);
     };
+  },
+  // Point and ask leans on the macOS AppSnap helper; other platforms do not offer it.
+  ...(process.platform === "darwin"
+    ? {
+        pointAsk: {
+          setEnabled: (enabled: boolean, shortcut: PointAskShortcut) =>
+            ipcRenderer.invoke(IPC.pointAsk.setEnabled, enabled, shortcut),
+          onEvent: (listener: (event: DesktopPointAskEvent) => void) => {
+            const wrappedListener = (_event: Electron.IpcRendererEvent, event: unknown) => {
+              if (typeof event !== "object" || event === null) return;
+              listener(event as DesktopPointAskEvent);
+            };
+            ipcRenderer.on(IPC.pointAsk.event, wrappedListener);
+            return () => ipcRenderer.removeListener(IPC.pointAsk.event, wrappedListener);
+          },
+          present: (input: DesktopPointAskLayout) =>
+            ipcRenderer.invoke(IPC.pointAsk.present, input),
+          select: (requestId: string) => ipcRenderer.invoke(IPC.pointAsk.select, requestId),
+          dismiss: (requestId: string) => ipcRenderer.invoke(IPC.pointAsk.dismiss, requestId),
+          openSynara: () => ipcRenderer.invoke(IPC.pointAsk.openSynara),
+        },
+      }
+    : {}),
+  surfaces: {
+    prepare: (surfaceId: string, onTop: boolean) =>
+      ipcRenderer.invoke(IPC.surfaces.prepare, surfaceId, onTop),
+    setAlwaysOnTop: (surfaceId: string, onTop: boolean) =>
+      ipcRenderer.invoke(IPC.surfaces.setAlwaysOnTop, surfaceId, onTop),
+    showMain: () => ipcRenderer.invoke(IPC.surfaces.showMain),
+    setHeight: (surfaceId: string, height: number) =>
+      ipcRenderer.invoke(IPC.surfaces.setHeight, surfaceId, height),
+    onZoomShortcut: (listener: (surfaceId: string, action: DesktopSurfaceZoomAction) => void) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, id: unknown, action: unknown) => {
+        if (typeof id !== "string") return;
+        if (action !== "zoomIn" && action !== "zoomOut" && action !== "resetZoom") return;
+        listener(id, action);
+      };
+      ipcRenderer.on(IPC.surfaces.zoom, wrappedListener);
+      return () => ipcRenderer.removeListener(IPC.surfaces.zoom, wrappedListener);
+    },
+    onWindowGone: (listener: (surfaceId: string, how: "closed" | "lost") => void) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, id: unknown, how: unknown) => {
+        if (typeof id === "string" && (how === "closed" || how === "lost")) listener(id, how);
+      };
+      ipcRenderer.on(IPC.surfaces.gone, wrappedListener);
+      return () => ipcRenderer.removeListener(IPC.surfaces.gone, wrappedListener);
+    },
   },
   notifications: {
     isSupported: () => ipcRenderer.invoke(IPC.notificationsIsSupported),

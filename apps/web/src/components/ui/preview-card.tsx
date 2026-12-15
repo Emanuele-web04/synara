@@ -1,6 +1,9 @@
+import { withPortalContainer } from "./portalContainer";
 import { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 
 import { cn } from "~/lib/utils";
+
+const ContainedPortal = withPortalContainer(PreviewCardPrimitive.Portal);
 
 // Hover-triggered, interactive card (Base UI PreviewCard). Unlike a Tooltip it
 // stays open while the pointer moves into the popup, so its content can hold
@@ -33,7 +36,7 @@ function PreviewCardPopup({
   const side = sideProp ?? "right";
   const sideOffset = sideOffsetProp ?? 8;
   return (
-    <PreviewCardPrimitive.Portal>
+    <ContainedPortal>
       <PreviewCardPrimitive.Positioner
         align={align}
         anchor={anchor}
@@ -56,7 +59,7 @@ function PreviewCardPopup({
           {children}
         </PreviewCardPrimitive.Popup>
       </PreviewCardPrimitive.Positioner>
-    </PreviewCardPrimitive.Portal>
+    </ContainedPortal>
   );
 }
 

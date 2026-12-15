@@ -46,6 +46,7 @@ import { DOCK_HEADER_ICON_BUTTON_CLASS } from "./chatHeaderControls";
 import { SurfaceContentTabs } from "./SurfaceContentTabs";
 import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 import { useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 
 const CLOSE_TABS_MENU_ID_PREFIX = "close-tabs:";
 const CLOSE_TABS_MENU_ROWS: readonly { scope: OpenThreadTabCloseScope; labelKey: string }[] = [
@@ -118,10 +119,11 @@ export function OpenThreadTabStrip(props: {
     });
     if (nextThreadId && nextThreadId !== shownThreadId) selectTab(nextThreadId);
   });
+  const hostWindow = useHostWindow();
   useEffect(() => {
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onKeyDown]);
+    hostWindow.addEventListener("keydown", onKeyDown);
+    return () => hostWindow.removeEventListener("keydown", onKeyDown);
+  }, [hostWindow, onKeyDown]);
 
   const closeTab = (threadId: ThreadId, projectId: ProjectId) => {
     cancelTabSelection();

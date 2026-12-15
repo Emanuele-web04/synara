@@ -1,5 +1,6 @@
 "use client";
 
+import { withPortalContainer } from "./portalContainer";
 import { GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
@@ -18,6 +19,8 @@ import {
   COMPOSER_PICKER_SELECT_OPTION_CLASS_NAME,
   COMPOSER_SURFACE_SHADOW_CLASS_NAME,
 } from "../chat/composerPickerStyles";
+
+const ContainedPortal = withPortalContainer(SelectPrimitive.Portal);
 
 const Select = SelectPrimitive.Root;
 
@@ -183,7 +186,7 @@ function SelectPopup({
 
   return (
     <SelectPopupSurfaceContext.Provider value={surface}>
-      <SelectPrimitive.Portal>
+      <ContainedPortal>
         <SelectPrimitive.Positioner
           align={align}
           alignItemWithTrigger={alignItemWithTrigger}
@@ -229,7 +232,7 @@ function SelectPopup({
             </SelectPrimitive.ScrollDownArrow>
           </SelectPrimitive.Popup>
         </SelectPrimitive.Positioner>
-      </SelectPrimitive.Portal>
+      </ContainedPortal>
     </SelectPopupSurfaceContext.Provider>
   );
 }

@@ -11,6 +11,32 @@ asked stays responsible for the result.
 > once Alto is back. If Synara can't reach your account for a moment, Mates keep working for up
 > to a minute before it locks.
 
+## Point and ask on Mac
+
+Turn on **Point and ask** in **Settings → Mates → On this Mac**. Choose the shortcut,
+default mate and screen edge here. Point at a window and press **⌥ Space** by default.
+With Screen Recording access, the first question includes a marked screenshot of that window.
+Choose **Preview screenshot** to see the image. **Remove screenshot** sends only your words.
+
+Use **Select on screen** to replace the screenshot or add one to a follow-up. Stay within one
+window on the current display.
+
+- Click a control to mark it without pressing it. Accessibility access lets Synara outline and
+  name controls in apps that support it.
+- Draw around a detail to mark it in blue. Like a click, this includes the whole window.
+- Hold **Shift** and drag a rectangle to share only those pixels, without the window title.
+
+Check the preview before sending. Escape during selection keeps your draft and the previous
+image. Follow-ups omit the attachment unless you select a new one.
+
+Type `@` and choose a mate under **Send to** to change who gets the question. Choosing a
+chat under **Chats** adds context without changing the recipient. Use `/` for skills.
+Switching to another mate starts a new conversation with the current selection, if any.
+
+Drag the header to move the panel. Click **Hide at screen edge** to keep the draft by
+the edge of the display. Hover over the face to peek, then click to keep the panel open.
+Escape closes a menu first, then dismisses the panel.
+
 ## Mates
 
 A mate is a role with a scope:

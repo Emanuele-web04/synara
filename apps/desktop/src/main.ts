@@ -374,7 +374,7 @@ import {
   readSynaraStorageSnapshot,
   resolveSynaraStorageSnapshotPath,
 } from "./desktopStorageMigration";
-import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
+import { DESKTOP_IPC_CHANNELS, POINT_ASK_IPC_CHANNELS } from "./ipcChannels";
 import { DesktopAppSnapManager } from "./appSnapManager";
 import { notifyBackendComputerEmergencyStop } from "./computerEmergencyStopNotice";
 import { EscapeKillSwitchMonitor } from "./escapeKillSwitchMonitor";
@@ -398,6 +398,14 @@ import {
   sendAppSnapPermissionGuideState,
   sendAppSnapState,
 } from "./appSnapIpc";
+import { POINT_ASK_SHORTCUTS } from "@synara/contracts";
+import { DesktopPointAsk, pointAskPanelWindowOptions } from "./pointAsk";
+import {
+  childWindowKindFor,
+  guardChildWindow,
+  SurfaceWindows,
+  type ChildWindowKind,
+} from "./surfaceWindows";
 
 const requestedSourceBuildMarker = process.env.SYNARA_SOURCE_DESKTOP_BUILD_MARKER;
 if (
@@ -731,6 +739,35 @@ const browserManager = new DesktopBrowserManager({
 });
 let browserHostPipeServer: BrowserHostPipeServer | null = null;
 let appSnapManager: DesktopAppSnapManager | null = null;
+let pointAsk: DesktopPointAsk | null = null;
+const surfaceWindows = new SurfaceWindows({
+  workAreas: () => screen.getAllDisplays().map((display) => display.workArea),
+  onZoom: (surfaceId, action) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.surfaces.zoom, surfaceId, action);
+    }
+  },
+  onGone: (surfaceId, how) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.surfaces.gone, surfaceId, how);
+    }
+  },
+  appLeaving: () => isQuitting || desktopShutdownComplete,
+});
+/** Renderer-drawn child windows, one allowlist: Point and ask's panel, then surfaces. */
+const childWindowKinds: readonly ChildWindowKind[] = [
+  {
+    accepts: (frameName) => pointAsk?.acceptsPanel(frameName) === true,
+    options: pointAskPanelWindowOptions,
+    attach: (child, frameName) => {
+      if (pointAsk) pointAsk.attachPanel(child, frameName);
+      else child.destroy();
+    },
+    // A reload would leave the panel empty, so it ends the ask instead.
+    reloaded: () => pointAsk?.reset(),
+  },
+  surfaceWindows,
+];
 let configuredUpdaterCacheDirName: string | null = null;
 
 browserManager.subscribe((state) => {
@@ -2037,8 +2074,12 @@ function registerDesktopProtocol(): void {
 
 function dispatchMenuAction(action: string): void {
   if (isQuitting || isMacUpdateShuttingDown()) return;
+  const focused = BrowserWindow.getFocusedWindow();
+  // A surface window has no app of its own listening: its menu actions belong to the main window.
   const existingWindow =
-    BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0];
+    (focused && !surfaceWindows.owns(focused) ? focused : null) ??
+    mainWindow ??
+    BrowserWindow.getAllWindows()[0];
   const targetWindow = existingWindow ?? createWindow();
   if (!existingWindow) {
     mainWindow = targetWindow;
@@ -2475,6 +2516,115 @@ function ensureMainWindowForAppSnap(): BrowserWindow | null {
   if (!mainWindow || mainWindow.isDestroyed()) return null;
   focusMainWindow({ stealAppFocus: true });
   return mainWindow;
+}
+
+// Point and ask SynMate (macOS): lazily built on the first IPC call, sharing the AppSnap helper.
+function getPointAsk(): DesktopPointAsk | null {
+  if (process.platform !== "darwin") return null;
+  if (pointAsk) return pointAsk;
+  initializeDesktopAppSnap();
+  const manager = appSnapManager;
+  if (!manager) return null;
+  pointAsk = new DesktopPointAsk({
+    shortcuts: globalShortcut,
+    cursor: () => screen.getCursorScreenPoint(),
+    workAreaAt: (point) => screen.getDisplayNearestPoint(point).workArea,
+    capture: (requestId, pointer) => manager.captureCurrentApp(requestId, pointer),
+    select: (requestId) => manager.captureCurrentApp(requestId, "select"),
+    cancelCapture: (requestId) => manager.cancelCapture(requestId),
+    send: (event) =>
+      sendAppSnapEvent(mainWindow, (webContents) =>
+        webContents.send(POINT_ASK_IPC_CHANNELS.event, event),
+      ),
+    // The main renderer draws the panel; a hidden or covered window must keep rendering it.
+    setRendererAwake: (awake) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.setBackgroundThrottling(!awake);
+      }
+    },
+    showSynara: () => focusMainWindow({ stealAppFocus: true }),
+    onError: (message) => safeConsoleError(`[desktop] Point and ask: ${message}`),
+  });
+  app.once("will-quit", () => pointAsk?.dispose());
+  return pointAsk;
+}
+
+function isPointAskRequestId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9-]{1,128}$/.test(value);
+}
+
+function registerPointAskIpcHandlers(): void {
+  const channels = POINT_ASK_IPC_CHANNELS;
+  ipcMain.removeHandler(channels.setEnabled);
+  ipcMain.handle(channels.setEnabled, (event, enabled: unknown, shortcut: unknown) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Point and ask is unavailable.");
+    const service = getPointAsk();
+    if (!service) throw new Error("Point and ask is unavailable.");
+    const accelerator = POINT_ASK_SHORTCUTS.find((key) => key === shortcut);
+    if (!accelerator) throw new Error("Unknown Point and ask shortcut.");
+    return service.setEnabled(enabled === true, accelerator);
+  });
+  ipcMain.removeHandler(channels.present);
+  ipcMain.handle(channels.present, (event, input: unknown) => {
+    if (event.sender !== mainWindow?.webContents || !input || typeof input !== "object") return;
+    const { requestId, height, edge, folding } = input as {
+      requestId?: unknown;
+      height?: unknown;
+      edge?: unknown;
+      folding?: unknown;
+    };
+    if (!isPointAskRequestId(requestId) || typeof height !== "number") return;
+    if (edge !== undefined && edge !== "left" && edge !== "right") return;
+    pointAsk?.present({ requestId, height, ...(edge ? { edge, folding: folding === true } : {}) });
+  });
+  ipcMain.removeHandler(channels.select);
+  ipcMain.handle(channels.select, (event, requestId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || !isPointAskRequestId(requestId) || !pointAsk) {
+      throw new Error("Point and ask is unavailable.");
+    }
+    return pointAsk.select(requestId);
+  });
+  ipcMain.removeHandler(channels.dismiss);
+  ipcMain.handle(channels.dismiss, (event, requestId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || !isPointAskRequestId(requestId)) return;
+    pointAsk?.dismiss(requestId);
+  });
+  ipcMain.removeHandler(channels.openSynara);
+  ipcMain.handle(channels.openSynara, (event) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    pointAsk?.openSynara();
+  });
+}
+
+function registerSurfaceIpcHandlers(): void {
+  const prepare = DESKTOP_IPC_CHANNELS.surfaces.prepare;
+  ipcMain.removeHandler(prepare);
+  ipcMain.handle(prepare, (event, surfaceId: unknown, onTop: unknown) => {
+    if (event.sender !== mainWindow?.webContents || typeof surfaceId !== "string") return false;
+    return surfaceWindows.prepare(surfaceId, onTop !== false);
+  });
+  const channel = DESKTOP_IPC_CHANNELS.surfaces.setAlwaysOnTop;
+  ipcMain.removeHandler(channel);
+  ipcMain.handle(channel, (event, surfaceId: unknown, onTop: unknown) => {
+    // Surface windows share the main renderer, so every call comes from its webContents.
+    if (event.sender !== mainWindow?.webContents || typeof surfaceId !== "string") return;
+    surfaceWindows.setAlwaysOnTop(surfaceId, onTop === true);
+  });
+  const setHeight = DESKTOP_IPC_CHANNELS.surfaces.setHeight;
+  ipcMain.removeHandler(setHeight);
+  ipcMain.handle(setHeight, (event, surfaceId: unknown, height: unknown) => {
+    if (event.sender !== mainWindow?.webContents || typeof surfaceId !== "string") return;
+    if (typeof height !== "number") return;
+    surfaceWindows.setHeight(surfaceId, height);
+  });
+  const showMain = DESKTOP_IPC_CHANNELS.surfaces.showMain;
+  ipcMain.removeHandler(showMain);
+  ipcMain.handle(showMain, (event) => {
+    if (event.sender !== mainWindow?.webContents || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
 }
 
 function canSendAppSnapEvent(window: BrowserWindow | null): window is BrowserWindow {
@@ -6379,6 +6529,8 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
       });
     },
   );
+  if (process.platform === "darwin") registerPointAskIpcHandlers();
+  registerSurfaceIpcHandlers();
   if (appSnapManager) {
     registerAppSnapIpcHandlers(ipcMain, appSnapManager, {
       openPermissionSettingsPane: (pane) => {
@@ -6671,7 +6823,10 @@ function createWindow(): BrowserWindow {
     Menu.buildFromTemplate(menuTemplate).popup({ window });
   });
 
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    // Point and ask's panel and surfaces: blank children the renderer draws into.
+    const kind = childWindowKindFor(childWindowKinds, url, frameName);
+    if (kind) return { action: "allow", overrideBrowserWindowOptions: kind.options() };
     const externalUrl = getSafeExternalUrl(url);
     if (externalUrl) {
       void shell.openExternal(externalUrl);
@@ -6679,6 +6834,26 @@ function createWindow(): BrowserWindow {
     return { action: "deny" };
   });
   attachAppSubframeNavigationGuard(window.webContents);
+  window.webContents.on("did-create-window", (child, details) => {
+    const kind = childWindowKindFor(childWindowKinds, "about:blank", details.frameName);
+    if (!kind) {
+      child.destroy();
+      return;
+    }
+    guardChildWindow(child, kind);
+    kind.attach(child, details.frameName);
+  });
+  // The renderer draws the panel: when it reloads or dies, the panel would freeze on screen.
+  window.webContents.on("did-start-navigation", (navigation) => {
+    if (navigation.isMainFrame && !navigation.isSameDocument) {
+      pointAsk?.reset();
+      surfaceWindows.closeAll();
+    }
+  });
+  window.webContents.on("render-process-gone", () => {
+    pointAsk?.reset();
+    surfaceWindows.closeAll();
+  });
 
   window.on("page-title-updated", (event) => {
     event.preventDefault();
@@ -6786,6 +6961,8 @@ function createWindow(): BrowserWindow {
 
   window.on("closed", () => {
     runningChatsQuitGuard.cancelPending();
+    // Surfaces are drawn by this window's renderer; they cannot outlive it.
+    surfaceWindows.closeAll();
     if (mainWindow === window) {
       mainWindow = null;
     }

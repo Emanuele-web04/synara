@@ -21,6 +21,7 @@ import {
   scrollTranscriptToSettledEnd,
   stopTranscriptScrollAtCurrentOffset,
 } from "./transcriptScroll";
+import { useHostWindow } from "~/lib/hostWindow";
 
 interface ChatTranscriptScrollInput {
   activeThreadId: ThreadId | null;
@@ -393,6 +394,7 @@ export function useChatTranscriptScroll({
     },
     [onMessagesScrollGesture],
   );
+  const hostWindow = useHostWindow();
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       const container = legendListRef.current?.getScrollableNode();
@@ -462,15 +464,16 @@ export function useChatTranscriptScroll({
       };
       pendingScrollGestureFrameRef.current = window.requestAnimationFrame(check);
     };
-    window.addEventListener("keydown", onKeyDown);
+    hostWindow.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", releaseKeyboardGesture);
     window.addEventListener("blur", releaseKeyboardGesture);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      hostWindow.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", releaseKeyboardGesture);
       window.removeEventListener("blur", releaseKeyboardGesture);
     };
   }, [
+    hostWindow,
     legendListRef,
     clearTranscriptAutoFollow,
     isFollowingFromViewport,

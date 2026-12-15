@@ -1,5 +1,6 @@
 "use client";
 
+import { withPortalContainer } from "./portalContainer";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { ChevronRightIcon } from "~/lib/icons";
 import * as React from "react";
@@ -19,6 +20,8 @@ import {
 } from "./checkbox";
 import { ShortcutKbd } from "./kbd";
 import { SWITCH_THUMB_CLASS_NAME, SWITCH_TRACK_CLASS_NAME } from "./switch";
+
+const ContainedPortal = withPortalContainer(MenuPrimitive.Portal);
 
 const MenuCreateHandle = MenuPrimitive.createHandle;
 
@@ -53,7 +56,7 @@ function Menu({
   return <MenuPrimitive.Root onOpenChange={handleOpenChange} {...props} />;
 }
 
-const MenuPortal = MenuPrimitive.Portal;
+const MenuPortal = withPortalContainer(MenuPrimitive.Portal);
 
 function MenuTrigger({ className, children, ...props }: MenuPrimitive.Trigger.Props) {
   return (
@@ -108,7 +111,7 @@ function MenuPopupBase({
   const popupOwnsClassName = surface !== "default";
 
   return (
-    <MenuPrimitive.Portal>
+    <ContainedPortal>
       <MenuPrimitive.Positioner
         ref={observeNativeSurfaceOverlay}
         align={align}
@@ -149,7 +152,7 @@ function MenuPopupBase({
           )}
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
-    </MenuPrimitive.Portal>
+    </ContainedPortal>
   );
 }
 

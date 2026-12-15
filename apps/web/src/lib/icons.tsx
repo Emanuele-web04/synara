@@ -59,6 +59,7 @@ import {
   IconPlus,
   IconRefresh,
   IconRotate2,
+  IconScreenshot,
   IconSelector,
   IconStar,
   IconStarFilled,
@@ -140,6 +141,7 @@ export const ChevronLeftIcon = adaptIcon(IconChevronLeft);
 export const ChevronRightIcon = adaptIcon(IconChevronRight);
 export const ChevronUpIcon = adaptIcon(IconChevronUp);
 export const ChevronsUpDownIcon = adaptIcon(IconSelector);
+export const ScreenshotIcon = adaptIcon(IconScreenshot);
 export const CircleAlertIcon = adaptIcon(IconAlertCircle);
 export const OctagonAlertIcon = adaptIcon(IconAlertOctagon);
 export const CircleCheckIcon = adaptIcon(IconCircleCheck);

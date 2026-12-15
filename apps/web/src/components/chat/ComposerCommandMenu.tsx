@@ -1,5 +1,6 @@
 import {
   type ProjectEntry,
+  type Mate,
   type ModelSlug,
   type ProviderNativeCommandDescriptor,
   type ProviderMentionReference,
@@ -29,6 +30,7 @@ import { slashCommandIcon } from "~/lib/slashCommandIcons";
 import { formatSkillScope } from "~/lib/providerDiscovery";
 import { cn } from "~/lib/utils";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { MateFace } from "../mates/MateFace";
 import { ProviderIcon } from "../ProviderIcon";
 import { ConnectorIcon } from "../ConnectorIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -141,6 +143,7 @@ function commandMenuSecondaryText(item: ComposerCommandItem): string | null {
   }
 
   if (
+    item.type === "recipient" ||
     item.type === "plugin" ||
     item.type === "connector" ||
     item.type === "skill" ||
@@ -155,6 +158,7 @@ function commandMenuSecondaryText(item: ComposerCommandItem): string | null {
 }
 
 export type ComposerCommandItem =
+  | { id: string; type: "recipient"; mate: Mate; label: string; description: string }
   | {
       id: string;
       type: "path";
@@ -272,6 +276,7 @@ export function groupCommandItems(
   groupSlashCommandSections: boolean,
 ): ComposerCommandGroupModel[] {
   if (triggerKind === "mention") {
+    const recipientItems = items.filter((item) => item.type === "recipient");
     const connectorItems = items.filter((item) => item.type === "connector");
     const pluginItems = items.filter((item) => item.type === "plugin");
     const threadItems = items.filter((item) => item.type === "thread");
@@ -280,6 +285,7 @@ export function groupCommandItems(
     const agentItems = items.filter((item) => item.type === "agent");
     const otherItems = items.filter(
       (item) =>
+        item.type !== "recipient" &&
         item.type !== "connector" &&
         item.type !== "plugin" &&
         item.type !== "thread" &&
@@ -290,6 +296,9 @@ export function groupCommandItems(
     );
 
     const groups: ComposerCommandGroupModel[] = [];
+    if (recipientItems.length > 0) {
+      groups.push({ id: "recipients", label: t("mates:pointAsk_sendTo"), items: recipientItems });
+    }
     if (connectorItems.length > 0) {
       groups.push({ id: "connectors", label: "Connectors", items: connectorItems });
     }
@@ -481,6 +490,8 @@ function commandMenuSlashGlyph(command: string, fallback: LucideIcon): ReactNode
 function commandMenuItemGlyph(item: ComposerCommandItem, theme: "light" | "dark"): ReactNode {
   const cls = COMPOSER_COMMAND_ITEM_GLYPH_CLASSNAME;
   switch (item.type) {
+    case "recipient":
+      return <MateFace mate={item.mate} size="card" still />;
     case "path":
       return (
         <FileEntryIcon

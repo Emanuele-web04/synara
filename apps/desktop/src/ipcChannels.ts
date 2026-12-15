@@ -105,6 +105,22 @@ export const DESKTOP_IPC_CHANNELS = {
     error: "desktop:appsnap-error",
     state: "desktop:appsnap-state",
   },
+  pointAsk: {
+    setEnabled: "desktop:point-ask-set-enabled",
+    present: "desktop:point-ask-present",
+    select: "desktop:point-ask-select",
+    dismiss: "desktop:point-ask-dismiss",
+    openSynara: "desktop:point-ask-open-synara",
+    event: "desktop:point-ask-event",
+  },
+  surfaces: {
+    setAlwaysOnTop: "desktop:surface-set-always-on-top",
+    showMain: "desktop:surface-show-main",
+    zoom: "desktop:surface-zoom",
+    gone: "desktop:surface-gone",
+    prepare: "desktop:surface-prepare",
+    setHeight: "desktop:surface-set-height",
+  },
   browser: {
     vault: {
       snapshot: "desktop:browser-vault-snapshot",
@@ -156,5 +172,6 @@ export const DESKTOP_IPC_CHANNELS = {
 export const BROWSER_IPC_CHANNELS = DESKTOP_IPC_CHANNELS.browser;
 export const BROWSER_ANNOTATION_GUEST_COMMAND_CHANNEL = "desktop:browser-annotations-guest-command";
 export const APPSNAP_IPC_CHANNELS = DESKTOP_IPC_CHANNELS.appSnap;
+export const POINT_ASK_IPC_CHANNELS = DESKTOP_IPC_CHANNELS.pointAsk;
 export const DESKTOP_WS_URL_CHANNEL = DESKTOP_IPC_CHANNELS.wsUrl;
 export const SERVER_TRANSCRIBE_VOICE_CHANNEL = DESKTOP_IPC_CHANNELS.transcribeVoice;

@@ -25,6 +25,7 @@ import { AppNavigationButtons } from "./AppNavigationButtons";
 import { SIDEBAR_OFFCANVAS_MOTION_CLASS, SidebarTrigger, useSidebar } from "./ui/sidebar";
 import { cn, getNavigatorPlatform, isLinuxPlatform, isMacNavigatorPlatform } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { useInsideSurface } from "~/lib/hostWindow";
 
 const LEADING_CONTROLS_CLASS = "flex shrink-0 items-center gap-0.5";
 
@@ -296,6 +297,9 @@ export function SidebarHeaderNavigationControls({
   const { isMobile, open } = useSidebar();
   const register = useContext(LeadingControlsDockContext);
   const shown = isMobile || !open;
+  // A pop-out window has no sidebar to open: its header keeps only the page.
+  const insideSurface = useInsideSurface();
+  if (insideSurface) return null;
 
   if (!register) {
     return shown ? <SidebarLeadingControls {...(className ? { className } : {})} /> : null;

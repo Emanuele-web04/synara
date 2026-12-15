@@ -33,6 +33,7 @@ import {
 } from "./ComposerMenuPanel";
 import { useAppSnapWindows } from "./useAppSnapWindows";
 import { t, useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 
 /** Marks the `+` trigger so the panel's outside-press close does not fight the trigger's toggle. */
 export const COMPOSER_EXTRAS_TRIGGER_ATTRIBUTE = "data-composer-extras-trigger";
@@ -260,6 +261,7 @@ export function ComposerExtrasPanel(props: {
   // The composer editor keeps focus while the panel is open so the user can keep typing;
   // the panel therefore claims only its own navigation keys, in capture phase, so Enter
   // cannot reach the composer form and send the draft.
+  const hostWindow = useHostWindow();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -308,9 +310,9 @@ export function ComposerExtrasPanel(props: {
       }
     };
 
-    window.addEventListener("keydown", onKeyDown, true);
+    hostWindow.addEventListener("keydown", onKeyDown, true);
     return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
+      hostWindow.removeEventListener("keydown", onKeyDown, true);
     };
   });
 

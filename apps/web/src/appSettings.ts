@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Option, Schema, SchemaTransformation } from "effect";
 import {
   type AssistantDeliveryMode,
+  POINT_ASK_SHORTCUTS,
   TurnIdleTimeout,
   CodexAccountConfig,
   DesktopAppIcon,
@@ -617,6 +618,16 @@ export const AppSettingsSchema = Schema.Struct({
   appSnapShortcut: AppSnapShortcut.pipe(withDefaults(() => DEFAULT_APP_SNAP_SHORTCUT)),
   // Local desktop preference: play the shutter cue when an AppSnap lands in a composer.
   appSnapPlaySound: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Local desktop preference (macOS, Mates): the shortcut asks a mate about what the
+  // pointer is on. Opt-in: it takes a global shortcut and uses AppSnap's macOS permissions.
+  matesPointAndAsk: Schema.Boolean.pipe(withDefaults(() => false)),
+  pointAskShortcut: Schema.Literals(POINT_ASK_SHORTCUTS).pipe(
+    withDefaults(() => POINT_ASK_SHORTCUTS[0]),
+  ),
+  pointAskMateId: Schema.NullOr(Schema.String).pipe(withDefaults((): string | null => null)),
+  pointAskEdge: Schema.Literals(["left", "right"]).pipe(withDefaults(() => "right" as const)),
+  // Local desktop preference (Beta): pop chats and pages out into windows of their own.
+  popOutWindows: Schema.Boolean.pipe(withDefaults(() => false)),
   // Deprecated rename bridge. Normalization migrates this value and then omits the key.
   enableAppshots: Schema.optionalKey(Schema.Boolean),
   // Show the in-chat Computer preview when an agent starts driving the desktop.

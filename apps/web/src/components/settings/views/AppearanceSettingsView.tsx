@@ -393,6 +393,23 @@ export function AppearanceSettingsView(binding: AppSettingsBinding) {
         </SettingsSection>
       ) : null}
 
+      {window.desktopBridge?.surfaces ? (
+        <SettingsSection title="settings:appearance_windows">
+          <SettingsRow
+            id="setting-pop-out-windows"
+            title="settings:popOutWindows"
+            description="settings:popOutWindowsDescription"
+            control={
+              <Switch
+                checked={settings.popOutWindows}
+                onCheckedChange={(checked) => updateSettings({ popOutWindows: Boolean(checked) })}
+                aria-label={t("settings:popOutWindows")}
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
+
       <SettingsSection title="settings:appearance_effects">
         <SettingsRow
           id="setting-ascii-background"

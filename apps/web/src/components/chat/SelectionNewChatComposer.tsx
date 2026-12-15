@@ -21,6 +21,7 @@ import { TRANSCRIPT_SELECTION_ACTION_HEIGHT_PX } from "./chatSelectionActions";
 import type { PendingTranscriptSelectionAction } from "./useTranscriptAssistantSelectionAction";
 import { useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";
+import { useHostWindow } from "~/lib/hostWindow";
 
 interface SelectionNewChatComposerProps {
   action: PendingTranscriptSelectionAction;
@@ -81,6 +82,7 @@ export function SelectionNewChatComposer({
     };
   }, [action]);
 
+  const hostWindow = useHostWindow();
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
       if (
@@ -103,12 +105,12 @@ export function SelectionNewChatComposer({
       }
     };
     document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", onKeyDown);
+    hostWindow.document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", onKeyDown);
+      hostWindow.document.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [hostWindow, onClose]);
 
   const submit = async (intent: "send" | "compose") => {
     const nextPrompt = inputRef.current?.readSnapshot().value ?? prompt;

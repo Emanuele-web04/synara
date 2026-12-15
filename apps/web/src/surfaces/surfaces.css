@@ -1,0 +1,5 @@
+/* A page in a pop-out window sits under the window's own header: the layouts sized to the
+   window's full height (h-svh) fill the area below that header instead. */
+[data-surface-body] .h-svh {
+  height: 100%;
+}

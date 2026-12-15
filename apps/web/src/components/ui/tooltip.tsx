@@ -1,3 +1,4 @@
+import { withPortalContainer } from "./portalContainer";
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 
 import { cn } from "~/lib/utils";
@@ -5,6 +6,8 @@ import {
   APP_TOOLTIP_SURFACE_CLASS_NAME,
   COMPOSER_PICKER_TOOLTIP_SURFACE_CLASS_NAME,
 } from "../chat/composerPickerStyles";
+
+const ContainedPortal = withPortalContainer(TooltipPrimitive.Portal);
 
 const TooltipCreateHandle = TooltipPrimitive.createHandle;
 
@@ -65,7 +68,7 @@ function TooltipPopup({
   const sideOffset = sideOffsetProp ?? 4;
   const side = sideProp ?? "top";
   return (
-    <TooltipPrimitive.Portal>
+    <ContainedPortal>
       <TooltipPrimitive.Positioner
         align={align}
         anchor={anchor}
@@ -100,7 +103,7 @@ function TooltipPopup({
           </TooltipPrimitive.Viewport>
         </TooltipPrimitive.Popup>
       </TooltipPrimitive.Positioner>
-    </TooltipPrimitive.Portal>
+    </ContainedPortal>
   );
 }
 

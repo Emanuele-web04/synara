@@ -295,6 +295,12 @@ const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
     description: "Mark the active chat unread and restore its dismissed notification.",
   },
   {
+    command: "view.popOut",
+    label: "Pop out this page",
+    description:
+      "Show the chat or page you are on in a small window of its own (Settings, Appearance, Pop-out windows).",
+  },
+  {
     command: "chat.visible.previous",
     label: "Previous visible thread",
     description: "Cycle to the previous thread that is currently visible in the sidebar.",

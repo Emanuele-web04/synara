@@ -4,7 +4,11 @@
 // Layer: Web data access
 // Exports: MCP_CONNECTORS_QUERY_KEY, mcpConnectorsQueryOptions
 
-import { queryOptions } from "@tanstack/react-query";
+import { useMemo } from "react";
+import type { ProviderKind } from "@synara/contracts";
+import { providerSupportsMcpConnectors } from "@synara/shared/mcpConnectors";
+import { MCP_CONNECTORS_ON } from "../betaFeatures";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { ensureNativeApi } from "~/nativeApi";
 
@@ -19,4 +23,21 @@ export function mcpConnectorsQueryOptions() {
     // repeats it. Paired clients read the list with each URL cut to its origin.
     retry: false,
   });
+}
+
+export function useMentionableConnectors(selectedProvider: ProviderKind) {
+  // Connectors are mentionable only where the session receives them.
+  const connectorsMentionable =
+    MCP_CONNECTORS_ON && providerSupportsMcpConnectors(selectedProvider);
+  const connectorsQuery = useQuery({
+    ...mcpConnectorsQueryOptions(),
+    enabled: connectorsMentionable,
+  });
+  return useMemo(
+    () =>
+      connectorsMentionable
+        ? (connectorsQuery.data ?? []).filter((connector) => connector.status === "connected")
+        : [],
+    [connectorsMentionable, connectorsQuery.data],
+  );
 }

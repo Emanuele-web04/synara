@@ -1,0 +1,363 @@
+/* FILE: pointAsk.css
+   Purpose: The Point and ask panel (PointAskPanel): one card in a see-through window by the
+            pointer, with room around it for its shadow. Theme variables and the Mates kit's
+            tokens (holobot.css) only; the bubbles and typing row are SynMate's own (thread.css). */
+
+.hb.point-ask {
+  box-sizing: border-box;
+  width: 100%;
+  /* The window's margin around the card: its shadow fits inside (pointAsk.ts insets by it). */
+  padding: 16px;
+  color: var(--popover-foreground);
+  /* SynMate's bubbles, sized for a narrow card. */
+  --hb-bubble-max: calc(100% - 2.5rem);
+  --hb-bubble-line: calc(var(--app-font-size-chat) * 1.38);
+}
+
+.hb .point-ask__card {
+  display: flex;
+  flex-direction: column;
+  /* The tallest window (560) less the margin. */
+  max-height: 528px;
+  overflow: hidden;
+  background: var(--popover);
+  border-radius: var(--radius-3xl);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 6px 14px -4px rgb(0 0 0 / 0.2);
+  transform-origin: top right;
+}
+
+/* Tucked, the mate rests in the screen's edge: the bezel melts out into a dark cradle
+   around its face. The face is drawn as on the Mates page; only the cradle and the
+   face's position move. Hover swells the cradle and shows "Ask <mate>" beside it. */
+.hb.point-ask {
+  --edge: 1;
+  --fold-offset: 20px;
+  --spring: linear(0, 0.38 14%, 0.8 30%, 1.04 51%, 1.06 63%, 1);
+}
+.hb.point-ask[data-edge="left"] {
+  --edge: -1;
+}
+.hb.point-ask[data-edge="left"] .point-ask__card {
+  transform-origin: top left;
+}
+.hb .point-ask__card[hidden] {
+  display: none;
+}
+.hb.point-ask:is([data-mode="hidden"], [data-mode="peek"]) {
+  height: var(--handle-height);
+  padding: 0;
+}
+.hb .point-ask__handle {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto auto;
+  width: var(--handle-width);
+  height: var(--handle-height);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.hb.point-ask[data-edge="left"] .point-ask__handle {
+  left: 0;
+  right: auto;
+}
+.hb.point-ask[data-mode="tucking"] .point-ask__handle {
+  pointer-events: none;
+}
+.hb .point-ask__handle:focus-visible {
+  outline: none;
+}
+.hb .point-ask__handle:focus-visible .point-ask__face {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* The bezel's own black in every theme, with a soft rim of light where it meets the screen. */
+.hb .point-ask__cradle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: #000;
+  filter: drop-shadow(0 0 4px rgb(255 255 255 / 0.3));
+}
+.hb.point-ask[data-edge="right"] .point-ask__cradle {
+  scale: -1 1;
+}
+.hb .point-ask__cradle path {
+  transform-box: view-box;
+  transform-origin: 0 50%;
+}
+/* About a fifth of the face stays behind the edge. A faint rim of light keeps a dark
+   face (SynMate's own) apart from the black cradle; the face itself is untouched. */
+.hb .point-ask__face {
+  position: absolute;
+  top: calc(50% - 22px);
+  right: -9px;
+  display: grid;
+  border-radius: 50%;
+  filter: drop-shadow(0 0 1px rgb(255 255 255 / 0.4)) drop-shadow(0 0 5px rgb(255 255 255 / 0.22));
+}
+.hb.point-ask[data-edge="left"] .point-ask__face {
+  left: -9px;
+  right: auto;
+}
+.hb .point-ask__ask {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 4px);
+  translate: 0 -50%;
+  padding: 5px 12px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 999px;
+  background: rgb(24 24 26 / 0.92);
+  color: rgb(255 255 255 / 0.84);
+  font-size: var(--app-font-size-ui-sm, 13px);
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+}
+.hb.point-ask[data-edge="left"] .point-ask__ask {
+  left: calc(100% + 4px);
+  right: auto;
+}
+.hb.point-ask[data-mode="peek"] .point-ask__ask {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hb .point-ask__cradle path,
+  .hb .point-ask__face {
+    transition:
+      scale 420ms var(--spring),
+      translate 420ms var(--spring);
+  }
+  .hb.point-ask[data-mode="peek"] .point-ask__cradle path {
+    scale: 1.16 1.06;
+  }
+  .hb.point-ask[data-mode="peek"] .point-ask__face {
+    translate: calc(var(--edge) * -6px) 0;
+  }
+  /* The label slides out of the face on hover and goes at once on leave, with the window. */
+  .hb .point-ask__ask {
+    translate: calc(var(--edge) * 8px) -50%;
+  }
+  .hb.point-ask[data-mode="peek"] .point-ask__ask {
+    translate: 0 -50%;
+    transition:
+      opacity var(--hb-in) ease-out,
+      translate var(--hb-in) var(--hb-ease-out);
+  }
+  /* The card folds into the face while the cradle grows out of the edge to catch it. */
+  .hb.point-ask[data-mode="tucking"] .point-ask__card {
+    transform-origin: calc(50% + var(--edge) * 50%) 36px;
+    transform: perspective(650px) translateX(calc(var(--edge) * var(--fold-offset)))
+      rotateY(calc(var(--edge) * -18deg)) scale(0.08, 0.24);
+    opacity: 0;
+    border-radius: 50%;
+    transition:
+      transform var(--fold-in) ease-in,
+      opacity var(--hb-in) ease-out,
+      border-radius var(--fold-in) ease-in;
+  }
+  @starting-style {
+    .hb .point-ask__cradle path {
+      scale: 0 0.6;
+    }
+    .hb .point-ask__face {
+      translate: calc(var(--edge) * 100%) 0;
+    }
+  }
+}
+
+/* Where the question comes from: the app's icon and name, then what the pointer is on. */
+.hb .point-ask__source,
+.hb .point-ask__where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
+}
+.hb .point-ask__source {
+  padding: 6px 16px;
+}
+.hb .point-ask__app {
+  flex: none;
+  font-weight: var(--hb-weight-semibold, 600);
+  color: var(--foreground);
+}
+.hb .point-ask__detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .point-ask__app-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+.hb .point-ask__link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: var(--hb-weight-semibold, 600);
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--foreground) 30%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.hb .point-ask__link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* The menu stays inside the panel. A long conversation gives up room first. */
+.hb .point-ask__composer {
+  flex: none;
+}
+.hb .point-ask__menu {
+  padding: 4px 8px 0;
+}
+.hb .point-ask__menu :is([data-slot="command-list"], [data-slot="menu-popup-body"]) {
+  max-height: 14rem;
+}
+.hb .point-ask__menu [data-slot="menu-popup-body"] [data-slot="command-list"] {
+  max-height: none;
+}
+.hb .point-ask__menu [data-slot="command-item"] span {
+  min-width: 0;
+}
+.hb .point-ask__menu [data-slot="command-item"] .shrink-0 {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .point-ask__head {
+  user-select: none;
+  cursor: grab;
+}
+.hb .point-ask__line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+}
+.hb .point-ask__input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--app-font-size-chat);
+}
+.hb .point-ask__input::placeholder {
+  color: var(--muted-foreground);
+}
+.hb .point-ask__card:has(.point-ask__input:focus-visible) {
+  outline: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
+}
+
+.hb .point-ask__recipient {
+  flex: none;
+  max-width: 32%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--foreground);
+  font-size: var(--app-font-size-ui);
+  font-weight: var(--hb-weight-semibold);
+}
+.hb .point-ask__head .point-ask__source {
+  flex: 1;
+  padding: 0;
+}
+.hb .point-ask__head:has(.point-ask__source) {
+  padding: 6px 8px 0 16px;
+  gap: 2px;
+}
+/* The chat, once asked: a header, the exchange, the reply line under a hairline. */
+.hb .point-ask__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px 4px 14px;
+}
+.hb .point-ask__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--app-font-size-ui);
+  font-weight: var(--hb-weight-semibold, 600);
+}
+.hb .point-ask__log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hb-gap-sm);
+  min-height: 0;
+  padding: 6px 14px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.hb .point-ask__log + .point-ask__composer {
+  border-top: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.hb .point-ask__row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.hb .point-ask__row--user {
+  align-items: flex-end;
+  gap: 4px;
+}
+.hb .point-ask__row--user .bubble {
+  white-space: pre-wrap;
+}
+.hb .point-ask__where {
+  max-width: var(--hb-bubble-max);
+  padding-inline: 4px;
+}
+.hb .point-ask__more {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.hb .point-ask__preview {
+  position: relative;
+  flex: none;
+  margin: 6px 12px 2px;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: var(--muted);
+}
+.hb .point-ask__preview img {
+  width: 100%;
+  max-height: 170px;
+  object-fit: contain;
+}
+.hb .point-ask__preview button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}

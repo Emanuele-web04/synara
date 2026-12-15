@@ -1,5 +1,6 @@
 "use client";
 
+import { withPortalContainer } from "./portalContainer";
 import { Autocomplete as AutocompletePrimitive } from "@base-ui/react/autocomplete";
 import { useTranslation } from "~/i18n";
 import { ChevronsUpDownIcon, XIcon } from "~/lib/icons";
@@ -7,6 +8,8 @@ import { ChevronsUpDownIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+
+const ContainedPortal = withPortalContainer(AutocompletePrimitive.Portal);
 
 const Autocomplete = AutocompletePrimitive.Root;
 
@@ -104,7 +107,7 @@ function AutocompletePopup({
   const sideOffset = sideOffsetProp ?? 4;
   const align = alignProp ?? "start";
   return (
-    <AutocompletePrimitive.Portal>
+    <ContainedPortal>
       <AutocompletePrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
@@ -129,7 +132,7 @@ function AutocompletePopup({
           </AutocompletePrimitive.Popup>
         </span>
       </AutocompletePrimitive.Positioner>
-    </AutocompletePrimitive.Portal>
+    </ContainedPortal>
   );
 }
 

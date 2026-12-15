@@ -12,6 +12,7 @@ import {
   type RightDockPane,
   resolveActivePane,
 } from "../../rightDockStore.logic";
+import { useHostWindow } from "~/lib/hostWindow";
 
 // The dock host owns the shortcut: the single-chat surface for its thread's sidechats, the
 // GitHub inbox for the selected item's. Embedded ChatViews must not each create or toggle a
@@ -65,6 +66,7 @@ export function useSidechatShortcut({
     });
   }, [dockState, focusRequest, threadId, enabled]);
 
+  const hostWindow = useHostWindow();
   useEffect(() => {
     if (!enabled) return;
     const hideSidechat = () => {
@@ -149,9 +151,18 @@ export function useSidechatShortcut({
       event.stopPropagation();
       toggleSidechat();
     };
-    window.addEventListener("keydown", capture, { capture: true });
-    return () => window.removeEventListener("keydown", capture, { capture: true });
-  }, [enabled, threadId, keybindings, sidechats, createSidechat, revealSidechat, onHidden]);
+    hostWindow.addEventListener("keydown", capture, { capture: true });
+    return () => hostWindow.removeEventListener("keydown", capture, { capture: true });
+  }, [
+    hostWindow,
+    enabled,
+    threadId,
+    keybindings,
+    sidechats,
+    createSidechat,
+    revealSidechat,
+    onHidden,
+  ]);
 
   return {
     focusSidechat: (targetId: ThreadId) => setFocusRequest({ sourceId: threadId, targetId }),
