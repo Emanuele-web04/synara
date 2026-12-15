@@ -84,6 +84,20 @@ describe("makeProviderLifecycleCoordinator", () => {
     );
   });
 
+  it("rewinds before reporting ownership when constructing the operation throws", async () => {
+    const settled = vi.fn();
+    const coordinator = makeProviderLifecycleCoordinator(settled);
+    coordinator.adoptCurrent(threadId, "original");
+    const result = await Effect.runPromiseExit(
+      coordinator.run(threadId, () => {
+        throw new Error("failed to prepare launch");
+      }),
+    );
+    expect(result._tag).toBe("Failure");
+    expect(coordinator.currentGeneration(threadId)).toBe("original");
+    expect(settled).toHaveBeenCalledExactlyOnceWith(threadId, "original");
+  });
+
   it("keeps an owned generation when the run is interrupted after committing", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

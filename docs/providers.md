@@ -96,6 +96,16 @@ started and has not run a turn yet is exempt for 30 seconds, so a batch of new
 threads is not restarted while each waits for its first turn. When that grace
 ends, the limit applies again.
 
+Background tasks keep their provider process active after the parent turn ends.
+When Synara replaces a provider session, only tasks from the session it keeps
+count toward idle cleanup. A failed start leaves the previous session's tasks
+intact. Synara records late completions from retired sessions without releasing
+a replacement task that reused the same ID.
+
+A delayed turn response cannot reopen a stopped session or replace a newer
+session's resume cursor. Compaction preserves the active turn, even when a
+new turn starts while the provider is compacting.
+
 ## Crash recovery
 
 Crash recovery distinguishes previous-process turns from work started by pending

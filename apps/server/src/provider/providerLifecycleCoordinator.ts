@@ -56,7 +56,9 @@ const URGENT_LOCK_WAIT = Duration.seconds(5);
 const URGENT_LOCK_POLL = Duration.millis(25);
 
 /** Serializes provider lifecycle mutations per thread and gives each mutation a unique epoch. */
-export function makeProviderLifecycleCoordinator(): ProviderLifecycleCoordinator {
+export function makeProviderLifecycleCoordinator(
+  onGenerationSettled?: (threadId: ThreadId, generation: string | undefined) => void,
+): ProviderLifecycleCoordinator {
   const locks = new Map<ThreadId, { readonly semaphore: Semaphore.Semaphore; users: number }>();
   const currentGenerations = new Map<ThreadId, string>();
 
@@ -146,7 +148,7 @@ export function makeProviderLifecycleCoordinator(): ProviderLifecycleCoordinator
           // generation-checked control call for that thread, forever.
           let owned = false;
           const isCurrent = () => currentGenerations.get(threadId) === ownedGeneration;
-          return operation({
+          const lease: ProviderLifecycleLease = {
             generation,
             isCurrent,
             commit: () => {
@@ -165,19 +167,18 @@ export function makeProviderLifecycleCoordinator(): ProviderLifecycleCoordinator
                 owned = true;
               }
             },
-          }).pipe(
-            Effect.onExit(() =>
-              // `isCurrent` also guards against clobbering a newer owner: only
-              // rewind while this run's generation is still the published one.
-              owned || !isCurrent()
-                ? Effect.void
-                : Effect.sync(() => {
-                    if (previousGeneration === undefined) {
-                      currentGenerations.delete(threadId);
-                    } else {
-                      currentGenerations.set(threadId, previousGeneration);
-                    }
-                  }),
+          };
+          return Effect.suspend(() => operation(lease)).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                // Rewind before retiring generation-owned state, under the same lock.
+                // A failed or no-op operation may leave the previous runtime live.
+                if (!owned && isCurrent()) {
+                  if (previousGeneration === undefined) currentGenerations.delete(threadId);
+                  else currentGenerations.set(threadId, previousGeneration);
+                }
+                onGenerationSettled?.(threadId, currentGenerations.get(threadId));
+              }),
             ),
           );
         }),
