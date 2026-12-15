@@ -79,6 +79,14 @@ describe("Stable remote activation", () => {
   });
 });
 
+describe("Remote desktop activation", () => {
+  it("honors an explicit opt-out even though Remote otherwise enables remote connections", () => {
+    vi.stubEnv("SYNARA_DESKTOP_BUNDLE_ID", SYNARA_REMOTE_BUNDLE_ID);
+    vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "0");
+    expect(remoteConnectionsUnavailableReason()).toBe("Remote connections are disabled.");
+  });
+});
+
 describe("account profile activation", () => {
   it.each([SYNARA_PRODUCTION_BUNDLE_ID, SYNARA_REMOTE_BUNDLE_ID])(
     "enables account profiles without operator setup in %s but honors an explicit opt-out",

@@ -16,13 +16,12 @@ import { FetchHttpClient } from "effect/unstable/http";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { afterEach, beforeEach, vi } from "vitest";
 import { NetService } from "@synara/shared/Net";
-
 import { ServerConfig, type ServerConfigShape } from "./config";
 import {
   computeExternalMcpRuntimeProof,
   EXTERNAL_MCP_RUNTIME_CHALLENGE_HEADER,
 } from "./externalMcp/runtimeProof.ts";
-import { Open, type OpenShape } from "./open";
+import { Open, OpenError, type OpenShape } from "./open";
 import { Server, type ServerShape } from "./effectServer";
 import { makeServerShutdownController } from "./serverShutdown";
 
@@ -43,7 +42,7 @@ import { CliConfig, makeServerStartupLogData, synaraCli, type CliConfigShape } f
 
 const start = vi.fn(() => undefined);
 const stop = vi.fn(() => undefined);
-const openBrowser = vi.fn((_target: string) => Effect.void);
+const openBrowser = vi.fn<OpenShape["openBrowser"]>(() => Effect.void);
 let resolvedConfig: ServerConfigShape | null = null;
 
 function getResolvedConfig(): ServerConfigShape | null {
@@ -567,12 +566,13 @@ it.layer(testLayer)("server CLI command", (it) => {
     }),
   );
 
-  it.effect("omits both server authority secrets from startup log data", () =>
+  it.effect("omits server authority and dev URL secrets from startup log data", () =>
     Effect.gen(function* () {
       yield* runCli([], {
         SYNARA_AUTH_TOKEN: "browser-secret",
         SYNARA_DESKTOP_SHUTDOWN_TOKEN: "shutdown-secret",
         SYNARA_MIGRATION_DIVERGENCE_CONSENT: "migration-secret",
+        VITE_DEV_SERVER_URL: "http://user:dev-password@127.0.0.1:5173/private?token=dev-token",
       });
       const config = resolvedConfig;
       if (!config) throw new Error("Expected resolved server config");
@@ -582,9 +582,31 @@ it.layer(testLayer)("server CLI command", (it) => {
       assert.equal(Object.hasOwn(logData, "desktopShutdownToken"), false);
       assert.equal(Object.hasOwn(logData, "migrationDivergenceConsent"), false);
       assert.equal(logData.authEnabled, true);
+      assert.equal(logData.devUrl, "http://127.0.0.1:5173");
       assert.notInclude(JSON.stringify(logData), "browser-secret");
       assert.notInclude(JSON.stringify(logData), "shutdown-secret");
       assert.notInclude(JSON.stringify(logData), "migration-secret");
+    }),
+  );
+
+  it.effect("opens the full dev URL but logs only its origin when auto-open fails", () =>
+    Effect.gen(function* () {
+      const devUrl = "http://user:dev-password@127.0.0.1:5173/private?token=dev-token#dev-fragment";
+      openBrowser.mockImplementationOnce(() =>
+        Effect.fail(new OpenError({ message: "Browser auto-open failed" })),
+      );
+
+      yield* runCli(["--browser"], { VITE_DEV_SERVER_URL: devUrl });
+
+      assert.deepStrictEqual(openBrowser.mock.calls, [[devUrl]]);
+      const config = getResolvedConfig();
+      if (!config) throw new Error("Expected resolved server config");
+      const log = fs.readFileSync(config.serverLogPath, "utf8");
+      assert.include(log, "browser auto-open unavailable");
+      assert.include(log, "Open http://127.0.0.1:5173 in your browser.");
+      for (const hidden of ["dev-password", "/private?", "dev-token", "dev-fragment"]) {
+        assert.notInclude(log, hidden);
+      }
     }),
   );
 
@@ -933,6 +955,119 @@ it.layer(testLayer)("server CLI command", (it) => {
 
       assert.isTrue(Exit.isSuccess(exit));
       assert.equal(start.mock.calls.length, 0);
+    }),
+  );
+
+  it.effect("starts in web mode and prints a secret-free summary for `synara serve`", () =>
+    Effect.gen(function* () {
+      const flagHome = makeTempHome("synara-main-serve-");
+      const output: string[] = [];
+      const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+        output.push(String(chunk));
+        return true;
+      });
+      try {
+        yield* runCli(
+          [
+            "serve",
+            "--port",
+            "4123",
+            "--host",
+            "127.0.0.1",
+            "--home-dir",
+            flagHome,
+            "--auth-token",
+            "serve-secret",
+            "--no-browser",
+          ],
+          {
+            SYNARA_MODE: "desktop",
+          },
+        );
+      } finally {
+        stdout.mockRestore();
+      }
+
+      assert.equal(start.mock.calls.length, 1);
+      assert.equal(resolvedConfig?.mode, "web");
+      assert.equal(resolvedConfig?.port, 4123);
+      assert.equal(resolvedConfig?.host, "127.0.0.1");
+      assert.equal(resolvedConfig?.baseDir, flagHome);
+      assert.equal(resolvedConfig?.noBrowser, true);
+      assert.equal(resolvedConfig?.authToken, "serve-secret");
+      const rendered = output.join("");
+      assert.include(rendered, "Synara web server listening");
+      assert.include(rendered, "URL: http://127.0.0.1:4123");
+      assert.include(rendered, `Data: ${flagHome}`);
+      assert.notInclude(rendered, "serve-secret");
+    }),
+  );
+
+  it.effect("accepts root flags placed before `synara serve`", () =>
+    Effect.gen(function* () {
+      const flagHome = makeTempHome("synara-main-serve-prefix-");
+      const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      try {
+        yield* runCli(["--home-dir", flagHome, "--port", "4124", "serve", "--no-browser"]);
+      } finally {
+        stdout.mockRestore();
+      }
+
+      assert.equal(start.mock.calls.length, 1);
+      assert.equal(resolvedConfig?.mode, "web");
+      assert.equal(resolvedConfig?.port, 4124);
+      assert.equal(resolvedConfig?.baseDir, flagHome);
+    }),
+  );
+
+  it.effect("rejects explicit `--mode desktop` on `synara serve`", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(runCli(["serve", "--mode", "desktop"]));
+
+      assert.equal(start.mock.calls.length, 0);
+      assert.match(String(error), /always runs in web mode/);
+    }),
+  );
+
+  it.effect("prints the startup pairing URL for `synara serve` remote access", () =>
+    Effect.gen(function* () {
+      const output: string[] = [];
+      const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+        output.push(String(chunk));
+        return true;
+      });
+      try {
+        yield* runCli([
+          "serve",
+          "--host",
+          "0.0.0.0",
+          "--port",
+          "4125",
+          "--auth-token",
+          "remote-secret",
+          "--public-url",
+          "https://synara.example.test",
+          "--no-browser",
+        ]);
+      } finally {
+        stdout.mockRestore();
+      }
+
+      assert.equal(start.mock.calls.length, 1);
+      const rendered = output.join("");
+      assert.include(rendered, "Listen: http://0.0.0.0:4125");
+      assert.include(rendered, "Public URL: https://synara.example.test");
+      assert.match(rendered, /Pairing URL: https:\/\/synara\.example\.test\/pair#token=/);
+      assert.notInclude(rendered, "remote-secret");
+    }),
+  );
+
+  it.effect("enforces remote access policy for `synara serve`", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(runCli(["serve", "--host", "0.0.0.0", "--no-browser"]));
+
+      assert.equal(start.mock.calls.length, 0);
+      assert.match(String(error), /Refusing to bind Synara to non-loopback host 0\.0\.0\.0/);
     }),
   );
 });

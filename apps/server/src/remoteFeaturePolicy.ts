@@ -9,6 +9,9 @@ export const REMOTE_IMPORT_SUSPENSION_FILE = "remote-suspended-after-import.json
 const REMOTE_V2_QUALIFIED = true;
 
 export function remoteConnectionsUnavailableReason(stateDir?: string): string | undefined {
+  if (process.env.SYNARA_REMOTE_CONNECTIONS?.trim() === "0") {
+    return "Remote connections are disabled.";
+  }
   const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
   if (flavor === "production") {
     // Stable needs both an explicit opt-in and a configured HTTPS account origin.
