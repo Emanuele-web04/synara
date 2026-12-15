@@ -2,15 +2,43 @@
 // Purpose: Verifies the capped pinned-project store mutates ids predictably.
 // Layer: UI state store test
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectId, SpaceId } from "@synara/contracts";
 import { spaceKey } from "./lib/spaceGrouping";
 import { unionPinnedProjectIds } from "./pinning.logic";
 import { usePinnedProjectsStore } from "./pinnedProjectsStore";
 
+vi.mock("./lib/hosts/executionStorage", async () => ({
+  getExecutionStorage: (await import("./lib/storage")).createMemoryStorage,
+}));
+
 describe("usePinnedProjectsStore", () => {
   beforeEach(() => {
     usePinnedProjectsStore.setState({ pinnedProjectIds: [], pinnedBySpace: {} });
+  });
+
+  it("transfers scoped pins through a full destination and Space deletion without dropping them on reload", () => {
+    const work = SpaceId.makeUnsafe("work");
+    const personal = SpaceId.makeUnsafe("personal");
+    const moved = ProjectId.makeUnsafe("D");
+    const pins = ["A", "B", "C"].map((id) => ProjectId.makeUnsafe(id));
+    const store = usePinnedProjectsStore.getState();
+    store.toggleSpaceProjectPin(work, moved);
+    for (const id of pins.toReversed()) store.toggleSpaceProjectPin(personal, id);
+    const ids = [...pins, moved];
+    for (const spaceId of [personal, null]) {
+      store.prunePinnedProjects(ids, new Map(ids.map((id) => [id, { spaceId }])));
+      const current = usePinnedProjectsStore.getState();
+      const options = usePinnedProjectsStore.persist.getOptions();
+      const restored = options.merge!(
+        options.partialize!(current),
+        usePinnedProjectsStore.getInitialState(),
+      );
+      expect(restored.pinnedBySpace).toEqual({ [spaceKey(spaceId)]: ids });
+      expect(store.toggleSpaceProjectPin(spaceId, ProjectId.makeUnsafe("E"))).toBe(false);
+    }
+    store.prunePinnedProjects([], new Map());
+    expect(usePinnedProjectsStore.getState().pinnedBySpace).toEqual({});
   });
 
   it("pins newest project ids first and rejects a fourth pin", () => {

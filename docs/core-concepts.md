@@ -64,6 +64,8 @@ decoration pauses while its chat is hidden.
   or use the project menu. Search always covers all spaces.
   Each window remembers the last chat in each space. Pins within a space are local to
   this device. **All projects** shows both global pins and pins from individual Spaces.
+  Pins follow moved projects, including when a Space is deleted. A move can bring a
+  group above three pins. Unpin down to two before adding another pin there.
   Turning Spaces off in **Settings → Layout → Sidebar** keeps pins visible and preserves assignments.
   Archiving the open thread or marking it **Done** opens the most recently used unfinished chat
   in the active Space, ordered by its last human message (or creation time). The **Chats** list

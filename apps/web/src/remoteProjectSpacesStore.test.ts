@@ -1,13 +1,17 @@
 // FILE: remoteProjectSpacesStore.test.ts
 // Purpose: A Space pin owns only the unassigned marker it wrote; a deliberate one survives.
 
-import { ProjectId } from "@synara/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ProjectId, SpaceId } from "@synara/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkoutKey } from "./lib/projectCatalog/model";
 import { useRemoteProjectSpacesStore } from "./remoteProjectSpacesStore";
 
 const checkout = { environmentId: "remote-host", projectId: "project-1" as ProjectId };
 const key = checkoutKey(checkout);
+
+vi.mock("./lib/hosts/executionStorage", async () => ({
+  getExecutionStorage: (await import("./lib/storage")).createMemoryStorage,
+}));
 
 describe("useRemoteProjectSpacesStore", () => {
   beforeEach(() => {
@@ -17,6 +21,30 @@ describe("useRemoteProjectSpacesStore", () => {
   afterEach(() =>
     useRemoteProjectSpacesStore.setState(useRemoteProjectSpacesStore.getInitialState(), true),
   );
+  it("moves a pinned checkout between Spaces and back to Projects, including on deletion", () => {
+    const work = SpaceId.makeUnsafe("work");
+    const personal = SpaceId.makeUnsafe("personal");
+    const store = useRemoteProjectSpacesStore.getState();
+    store.assignSpace(checkout, work);
+    store.togglePin(key, work);
+    const persisted = () =>
+      useRemoteProjectSpacesStore.persist.getOptions().partialize!(
+        useRemoteProjectSpacesStore.getState(),
+      );
+    for (const spaceId of [personal, null, work]) {
+      store.assignSpace(checkout, spaceId);
+      expect(persisted()).toMatchObject({
+        spaceByCheckout: { [key]: spaceId },
+        pinnedSpaceByCheckout: { [key]: spaceId },
+      });
+    }
+    store.reconcileSpaces(new Set([personal]));
+    expect(persisted()).toMatchObject({
+      spaceByCheckout: { [key]: null },
+      pinnedSpaceByCheckout: { [key]: null },
+    });
+  });
+
   it("forgets only the removed checkout including a temporary pin marker", () => {
     const other = checkoutKey({ ...checkout, environmentId: "another-host" });
     const store = useRemoteProjectSpacesStore.getState();

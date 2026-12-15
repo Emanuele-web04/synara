@@ -14,6 +14,7 @@ interface RemoteProjectSpacesState {
   pinnedUnassignedByCheckout: Readonly<Record<string, true>>;
   togglePin: (key: string, spaceId: SpaceId | null) => void;
   forgetCheckout: (key: string) => void;
+  reconcileSpaces: (spaceIds: ReadonlySet<SpaceId>) => void;
   assignSpace: (checkout: CheckoutRef, spaceId: SpaceId | null) => void;
 }
 
@@ -62,6 +63,20 @@ export const useRemoteProjectSpacesStore = create<RemoteProjectSpacesState>()(
           delete pinnedUnassignedByCheckout[key];
           return { spaceByCheckout, pinnedSpaceByCheckout, pinnedUnassignedByCheckout };
         }),
+      reconcileSpaces: (spaceIds) =>
+        set((state) => {
+          const removed = Object.entries(state.spaceByCheckout).filter(
+            ([, id]) => id !== null && !spaceIds.has(id),
+          );
+          if (!removed.length) return state;
+          const spaceByCheckout = { ...state.spaceByCheckout };
+          const pinnedSpaceByCheckout = { ...state.pinnedSpaceByCheckout };
+          for (const [key] of removed) {
+            spaceByCheckout[key] = null;
+            if (pinnedSpaceByCheckout[key] !== undefined) pinnedSpaceByCheckout[key] = null;
+          }
+          return { spaceByCheckout, pinnedSpaceByCheckout };
+        }),
       assignSpace: (checkout, spaceId) => {
         const key = checkoutKey(checkout);
         set((state) => {
@@ -74,7 +89,7 @@ export const useRemoteProjectSpacesStore = create<RemoteProjectSpacesState>()(
               : { pinnedUnassignedByCheckout };
           }
           const pinnedSpaceByCheckout = { ...state.pinnedSpaceByCheckout };
-          delete pinnedSpaceByCheckout[key];
+          if (pinnedSpaceByCheckout[key] !== undefined) pinnedSpaceByCheckout[key] = spaceId;
           return {
             spaceByCheckout: { ...state.spaceByCheckout, [key]: spaceId },
             pinnedSpaceByCheckout,

@@ -4780,6 +4780,55 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it.each([true, false])(
+    "shows all four combined project pins with Spaces enabled=%s",
+    async (enabled) => {
+      const snapshot = createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("combined-pins"),
+        targetText: "Combined pins",
+      });
+      const spaces = ["Work", "Personal"].map((name, sortOrder) => ({
+        id: SpaceId.makeUnsafe(name),
+        name,
+        sortOrder,
+        icon: "bag" as const,
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
+        deletedAt: null,
+      }));
+      const projects = ["A", "B", "C", "D"].map((name, i) => ({
+        ...snapshot.projects[0]!,
+        id: i === 0 ? PROJECT_ID : ProjectId.makeUnsafe(name),
+        title: name,
+        workspaceRoot: `/tmp/${name}`,
+        spaceId: spaces[i === 3 ? 1 : 0]!.id,
+      }));
+      const pins = usePinnedProjectsStore.getState();
+      useSpacesUiStore.getState().setAllProjects();
+      localStorage.setItem("synara:app-settings:v1", JSON.stringify({ spacesEnabled: enabled }));
+      for (const project of projects) pins.toggleSpaceProjectPin(project.spaceId, project.id);
+      const mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: { ...snapshot, spaces, projects },
+      });
+      try {
+        const list = page.getByTestId("workspace-project-list");
+        const fourth = list.getByRole("button", { name: "Unpin D", exact: true });
+        await expect.element(fourth).toHaveAttribute("aria-pressed", "true");
+        await fourth.click();
+        await expect
+          .element(list.getByRole("button", { name: "Pin D", exact: true }))
+          .toBeInTheDocument();
+        await expect
+          .element(list.getByRole("button", { name: "Unpin A", exact: true }))
+          .toBeInTheDocument();
+      } finally {
+        await mounted.cleanup();
+        usePinnedProjectsStore.setState(pins, true);
+      }
+    },
+  );
+
   it("shows every project when Spaces are disabled and restores assignments when enabled", async () => {
     const id = SpaceId.makeUnsafe("existing-space");
     const snapshot = withOpenProjectPickerFixtures(

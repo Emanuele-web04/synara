@@ -5289,6 +5289,13 @@ export default function Sidebar() {
   );
 
   const savedRemoteProjectSpaces = useRemoteProjectSpacesStore((state) => state.spaceByCheckout);
+  useEffect(() => {
+    if (threadsHydrated) {
+      useRemoteProjectSpacesStore
+        .getState()
+        .reconcileSpaces(new Set(spaces.map((space) => space.id)));
+    }
+  }, [spaces, threadsHydrated]);
   const remoteProjectSpaces = useMemo(() => {
     const spaceIds = new Set(spaces.map((space) => space.id));
     // A workspace deleted on the controller sends its projects back to Void.

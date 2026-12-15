@@ -3,7 +3,6 @@
 // Exports: Sidebar row state derivation, add-project error helpers, sort utilities, and visibility helpers.
 
 import {
-  MAX_PINNED_PROJECTS,
   type ProjectAgentSummary,
   type ProjectId,
   type SpaceId,
@@ -1258,7 +1257,6 @@ export function derivePinnedProjectIdsForSidebar<
     items: input.projects,
     persistedPinnedIds: input.persistedPinnedProjectIds,
     optimisticPinnedStateById: input.optimisticPinnedStateByProjectId,
-    maxCount: MAX_PINNED_PROJECTS,
   });
 }
 

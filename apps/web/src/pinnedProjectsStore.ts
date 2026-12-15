@@ -79,17 +79,18 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
       },
       restoreProjectPin: (projectId, before) => {
         // Other pins may have changed while this project's request was in flight.
-        const restore = (current: ProjectId[], previous: ProjectId[]) => {
+        const restore = (current: ProjectId[], previous: ProjectId[], scoped = false) => {
           const index = previous.indexOf(projectId);
           if (index < 0) return current.filter((id) => id !== projectId);
-          if (current.includes(projectId) || current.length >= MAX_PINNED_PROJECTS) return current;
+          if (current.includes(projectId) || (!scoped && current.length >= MAX_PINNED_PROJECTS))
+            return current;
           return current.toSpliced(index, 0, projectId);
         };
         set((state) => {
           const pinnedBySpace = { ...state.pinnedBySpace };
           for (const [key, pins] of Object.entries(before.pinnedBySpace)) {
             if (pins.includes(projectId))
-              pinnedBySpace[key] = restore(pinnedBySpace[key] ?? [], pins);
+              pinnedBySpace[key] = restore(pinnedBySpace[key] ?? [], pins, true);
           }
           return {
             pinnedBySpace,
@@ -105,15 +106,26 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
           );
           let pinnedBySpace = state.pinnedBySpace;
           if (projectsById) {
+            // Moves can merge full groups. Keep existing pins ahead of arrivals
+            // and enforce the limit on new pins only, including after relaunch.
+            const moves = new Map<ProjectId, string>();
             for (const [key, pins] of Object.entries(state.pinnedBySpace)) {
               const kept = pins.filter((id) => {
                 const project = projectsById.get(id);
-                return project && spaceKey(project.spaceId ?? null) === key;
+                if (!project) return false;
+                const destination = spaceKey(project.spaceId ?? null);
+                if (key === destination) return true;
+                moves.set(id, destination);
+                return false;
               });
               if (kept.length === pins.length && kept.length > 0) continue;
               if (pinnedBySpace === state.pinnedBySpace) pinnedBySpace = { ...state.pinnedBySpace };
               if (kept.length) pinnedBySpace[key] = kept;
               else delete pinnedBySpace[key];
+            }
+            for (const [id, destination] of moves) {
+              const pins = pinnedBySpace[destination] ?? [];
+              if (!pins.includes(id)) pinnedBySpace[destination] = [...pins, id];
             }
           }
           return pinnedBySpace === state.pinnedBySpace &&
@@ -142,7 +154,7 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
           pinnedBySpace: Object.fromEntries(
             Object.entries(saved?.pinnedBySpace ?? {}).map(([key, pins]) => [
               key,
-              normalizePinnedIds(Array.isArray(pins) ? pins : [], PINNED_PROJECTS_OPTIONS),
+              normalizePinnedIds(Array.isArray(pins) ? pins : []),
             ]),
           ),
         };
