@@ -228,15 +228,20 @@ type ThreadCreate = Extract<ClientOrchestrationCommand, { type: "thread.create" 
 
 const createdSidechats: ThreadCreate[] = [];
 const expiredSidechatIds = new Set<string>();
-const dispatchCommand = vi.fn(async (command: ClientOrchestrationCommand) => {
+// Receipts and snapshots describe the same committed event sequence.
+const shellSequence = () => 1 + createdSidechats.length + expiredSidechatIds.size;
+function recordCommand(command: ClientOrchestrationCommand) {
   if (command.type === "thread.create") createdSidechats.push(command);
-  return { sequence: createdSidechats.length };
-});
+  return { sequence: shellSequence() };
+}
+const dispatchCommand = vi.fn(async (command: ClientOrchestrationCommand) =>
+  recordCommand(command),
+);
 const preparePullRequestThread = vi.fn();
 
 function shellSnapshot(): OrchestrationShellSnapshot {
   return {
-    snapshotSequence: createdSidechats.length + 1,
+    snapshotSequence: shellSequence(),
     updatedAt: NOW,
     spaces: [],
     projects: [
@@ -633,9 +638,9 @@ describe("Ask", () => {
     await page.getByRole("button", { name: "Project: Alpha" }).click();
     await page.getByRole("menuitemradio", { name: "Beta" }).click();
     dispatchCommand.mockImplementationOnce((command) => {
-      if (command.type === "thread.create") createdSidechats.push(command);
+      const receipt = recordCommand(command);
       return new Promise((resolve) => {
-        finishCreation = () => resolve({ sequence: createdSidechats.length });
+        finishCreation = () => resolve(receipt);
       });
     });
     await page.getByRole("textbox", { name: "Ask about this issue" }).fill("Why does this crash?");
@@ -798,8 +803,8 @@ describe("Ask", () => {
     dispatchCommand.mockImplementationOnce(
       (command) =>
         new Promise((resolve) => {
-          if (command.type === "thread.create") createdSidechats.push(command);
-          finishCreate = () => resolve({ sequence: createdSidechats.length });
+          const receipt = recordCommand(command);
+          finishCreate = () => resolve(receipt);
         }),
     );
     await mount(ISSUE_SEARCH);
