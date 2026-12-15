@@ -99,6 +99,7 @@ export async function resolveRealPathForCreateWithinRoot(
 export async function prepareRealPathForWriteWithinRoot(
   workspaceRoot: string,
   absolutePath: string,
+  options: { readonly directoryMode?: number } = {},
 ): Promise<string | null> {
   if (!isLexicallyContainedPath(workspaceRoot, absolutePath)) {
     return null;
@@ -137,7 +138,7 @@ export async function prepareRealPathForWriteWithinRoot(
       }
 
       try {
-        await fs.mkdir(candidatePath);
+        await fs.mkdir(candidatePath, { mode: options.directoryMode });
       } catch (mkdirCause) {
         // A concurrent creator is accepted only after canonical validation.
         if (!isAlreadyExistsError(mkdirCause)) {

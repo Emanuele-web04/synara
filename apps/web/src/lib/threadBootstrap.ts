@@ -291,6 +291,7 @@ export function shouldReuseActiveDraftThread(input: {
 } {
   return Boolean(
     input.draftThread &&
+    !input.draftThread.skillCreatorScope &&
     input.draftThread.promotedTo === undefined &&
     input.routeThreadId &&
     input.draftThread.projectId === input.projectId &&

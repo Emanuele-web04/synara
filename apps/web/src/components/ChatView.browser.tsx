@@ -1156,6 +1156,7 @@ function createSnapshotWithSettledPlanAwaitingFollowUp(): OrchestrationReadModel
 
 function createSnapshotWithInlineToolOverflow(options: {
   active: boolean;
+  proposal?: OrchestrationReadModel["threads"][number]["activities"][number];
 }): OrchestrationReadModel {
   const snapshot = createSnapshotForTargetUser({
     targetMessageId: "msg-user-inline-tools-target" as MessageId,
@@ -1178,18 +1179,21 @@ function createSnapshotWithInlineToolOverflow(options: {
               completedAt: options.active ? null : isoAt(1_108),
               assistantMessageId: MessageId.makeUnsafe("msg-assistant-inline-tools"),
             },
-            activities: Array.from({ length: 6 }, (_, index) => ({
-              id: EventId.makeUnsafe(`activity-inline-tool-${index + 1}`),
-              createdAt: isoAt(1_102 + index),
-              kind: "tool.completed" as const,
-              summary: `tool ${index + 1}`,
-              tone: "tool" as const,
-              turnId: activeTurnId,
-              payload: {
-                itemType: "dynamic_tool_call",
-                toolName: `tool-${index + 1}`,
-              },
-            })),
+            activities: [
+              ...Array.from({ length: 6 }, (_, index) => ({
+                id: EventId.makeUnsafe(`activity-inline-tool-${index + 1}`),
+                createdAt: isoAt(1_102 + index),
+                kind: "tool.completed" as const,
+                summary: `tool ${index + 1}`,
+                tone: "tool" as const,
+                turnId: activeTurnId,
+                payload: {
+                  itemType: "dynamic_tool_call",
+                  toolName: `tool-${index + 1}`,
+                },
+              })),
+              ...(options.proposal ? [options.proposal] : []),
+            ],
             messages: [
               ...thread.messages,
               {
@@ -1396,6 +1400,22 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
       ),
     };
     return fixture.serverSettings;
+  }
+  if (tag === WS_METHODS.skillsGetInventory) {
+    return {
+      entries: [],
+      roots: [],
+      disabled: { global: [], project: [] },
+      synaraSkillsDir: "/Users/tester/.synara/skills",
+      generatedAt: isoAt(1),
+    };
+  }
+  if (tag === WS_METHODS.skillsCreate) {
+    return {
+      path: "/repo/project/.synara/skills/release-notes/SKILL.md",
+      directory: "/repo/project/.synara/skills/release-notes",
+      version: "sha256:created",
+    };
   }
   if (tag === WS_METHODS.serverListMcpConnectorProposals) {
     return fixture.connectorProposals;
@@ -18192,6 +18212,136 @@ describe("ChatView transcript geometry (full app)", () => {
       await mounted.cleanup();
     }
   });
+
+  it.each(["project", "global"])(
+    "opens a fresh %s skill creator chat without sending",
+    async (scope) => {
+      const mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: withActiveHomeChatThread(createSnapshotWithInlineToolOverflow({ active: false })),
+        configureFixture: (fixture) => {
+          fixture.welcome = {
+            ...fixture.welcome,
+            homeDir: "/Users/tester",
+            chatWorkspaceRoot: "/Users/tester/Documents/Synara",
+          };
+        },
+      });
+      try {
+        const projectId = scope === "project" ? PROJECT_ID : HOME_PROJECT_ID;
+        const ordinary = ThreadId.makeUnsafe("ordinary-draft");
+        const store = useComposerDraftStore.getState();
+        store.setProjectDraftThreadId(projectId, ordinary);
+        store.setPrompt(ordinary, "Outline next week's planning notes");
+        await mounted.router.navigate({ to: "/settings", search: { section: "skills" } });
+        if (scope === "project") await page.getByRole("radio", { name: "This project" }).click();
+        await page.getByRole("button", { name: "Create with agent" }).click();
+        await vi.waitFor(() => {
+          const id = mounted.router.state.location.pathname.slice(1) as ThreadId;
+          const state = useComposerDraftStore.getState();
+          expect(state.draftsByThreadId[id]?.prompt).toContain("synara_propose_skill");
+          expect(state.draftThreadsByThreadId[id]?.projectId).toBe(projectId);
+        });
+        await expect.element(page.getByText(/What I want to automate/).first()).toBeVisible();
+        const original = mounted.router.state.location.pathname.slice(1) as ThreadId;
+        await page.getByTestId("composer-editor").fill("Prepare the weekly changelog");
+        await vi.waitFor(() => {
+          expect(useComposerDraftStore.getState().draftsByThreadId[original]?.prompt).toBe(
+            "Prepare the weekly changelog",
+          );
+        });
+        await mounted.router.navigate({ to: "/settings", search: { section: "skills" } });
+        if (scope === "project") await page.getByRole("radio", { name: "This project" }).click();
+        await page.getByRole("button", { name: "Create with agent" }).click();
+        await expect.element(page.getByText(/What I want to automate/).first()).toBeVisible();
+        expect(mounted.router.state.location.pathname).not.toBe(`/${original}`);
+        mounted.router.history.back();
+        await expect.element(page.getByRole("button", { name: "Create with agent" })).toBeVisible();
+        mounted.router.history.back();
+        await expect
+          .element(page.getByTestId("composer-editor"))
+          .toHaveTextContent("Prepare the weekly changelog");
+        expect(mounted.router.state.location.pathname).toBe(`/${original}`);
+        await mounted.router.navigate({ to: "/settings", search: { section: "skills" } });
+        flushComposerDraftStorage();
+        await useComposerDraftStore.persist.rehydrate();
+        if (scope === "project") await page.getByRole("radio", { name: "This project" }).click();
+        await page.getByRole("button", { name: "Resume draft" }).click();
+        await vi.waitFor(() => expect(page.getByRole("menuitem").elements()).toHaveLength(2));
+        await page.getByRole("menuitem", { name: /Prepare the weekly changelog/ }).click();
+        await expect
+          .element(page.getByTestId("composer-editor"))
+          .toHaveTextContent("Prepare the weekly changelog");
+        expect(mounted.router.state.location.pathname).toBe(`/${original}`);
+        expect(store.getDraftThreadByProjectId(projectId)?.threadId).toBe(ordinary);
+        if (scope === "project") {
+          await page.getByLabelText("Create new thread in Project").click();
+          await expect
+            .element(page.getByTestId("composer-editor"))
+            .toHaveTextContent("Outline next week's planning notes");
+          expect(mounted.router.state.location.pathname).toBe(`/${ordinary}`);
+        }
+      } finally {
+        await mounted.cleanup();
+      }
+    },
+  );
+
+  it.each(["global", "project"])(
+    "reviews a proposed skill after the final answer and saves to %s only on request",
+    async (scope) => {
+      const base = createSnapshotWithInlineToolOverflow({
+        active: false,
+        proposal: {
+          id: EventId.makeUnsafe("release-skill"),
+          kind: "skill.proposed",
+          tone: "info",
+          summary: "Proposed skill: release-notes",
+          createdAt: isoAt(1107),
+          turnId: null,
+          payload: {
+            name: "release-notes",
+            description: "Prepare a release.",
+            instructions: "Group changes.",
+          },
+        },
+      });
+      const mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: scope === "global" ? withActiveHomeChatThread(base) : base,
+      });
+      try {
+        await page.getByRole("button", { name: "Review skill" }).click();
+        const instructions = page.getByLabelText("Instructions", { exact: true });
+        await expect.element(instructions).toHaveValue("Group changes.");
+        await instructions.fill("Summarize each change.");
+        const writes = () =>
+          wsRequests.filter((request) => request._tag === WS_METHODS.skillsCreate);
+        expect(writes()).toHaveLength(0);
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await expect.element(page.getByText("Saved release-notes")).toBeVisible();
+        await mounted.router.navigate({ to: "/settings", search: { section: "skills" } });
+        await expect.element(page.getByText("Saved release-notes")).not.toBeInTheDocument();
+        mounted.router.history.back();
+        await expect.element(page.getByText("Saved release-notes")).toBeVisible();
+        await expect
+          .element(page.getByRole("button", { name: "Review skill" }))
+          .not.toBeInTheDocument();
+        expect(writes()).toMatchObject([
+          {
+            target: {
+              scope,
+              ...(scope === "project" ? { cwd: "/repo/project" } : {}),
+              relativePath: "release-notes",
+            },
+            contents: expect.stringContaining("Summarize each change."),
+          },
+        ]);
+      } finally {
+        await mounted.cleanup();
+      }
+    },
+  );
 
   it("keeps the MCP proposal in the transcript recap after its final answer", async () => {
     const base = createSnapshotWithInlineToolOverflow({ active: false });

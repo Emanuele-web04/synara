@@ -5,7 +5,7 @@
 // Layer: Server provider tests
 
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -40,6 +40,7 @@ import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts"
 import { ProviderDiscoveryService } from "../Services/ProviderDiscoveryService.ts";
 import { ProviderHealth } from "../Services/ProviderHealth.ts";
 import { clearSkillsCatalogCacheForTests } from "../skillsCatalog.ts";
+import { resolvePromptSkillReferences } from "../promptSkillReferences.ts";
 import { ProviderDiscoveryServiceLive } from "./ProviderDiscoveryService.ts";
 
 let root: string;
@@ -102,17 +103,35 @@ const makeRegistryLayer = (adapter: Partial<ProviderAdapterShape<ProviderAdapter
 const runListSkills = (input: {
   adapter: Partial<ProviderAdapterShape<ProviderAdapterError>>;
   disabled?: string[];
+  projectDisabled?: Record<string, string[]>;
+  projectCwd?: string;
+  cwd?: string;
   provider: ProviderKind;
+  instanceId?: string;
+  providerInstances?: ServerSettings["providerInstances"];
 }) => {
   const baseLayer = Layer.mergeAll(
     makeConfigLayer(),
-    ServerSettingsService.layerTest({ skills: { disabled: input.disabled ?? [] } }),
+    ServerSettingsService.layerTest({
+      skills: {
+        disabled: input.disabled ?? [],
+        projectDisabled: input.projectDisabled ?? {},
+      },
+      ...(input.providerInstances ? { providerInstances: input.providerInstances } : {}),
+    }),
     makeRegistryLayer(input.adapter),
   ).pipe(Layer.provideMerge(NodeServices.layer));
   const testLayer = ProviderDiscoveryServiceLive.pipe(Layer.provideMerge(baseLayer));
   const program = Effect.gen(function* () {
     const discovery = yield* ProviderDiscoveryService;
-    return yield* discovery.listSkills({ provider: input.provider, cwd });
+    return yield* discovery.listSkills(
+      {
+        provider: input.provider,
+        cwd: input.cwd ?? cwd,
+        ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+      },
+      { projectCwd: input.projectCwd ?? null },
+    );
   }).pipe(Effect.provide(testLayer));
   return Effect.runPromise(
     program as unknown as Effect.Effect<ProviderListSkillsResult, never, never>,
@@ -172,6 +191,39 @@ afterEach(() => {
 });
 
 describe("ProviderDiscoveryService.listSkills", () => {
+  it("uses the registered checkout for portable picks and typed mentions in an external worktree", async () => {
+    const worktree = path.join(baseDir, "worktrees", "feature");
+    await mkdir(worktree, { recursive: true });
+    const directory = path.join(cwd, ".synara", "skills", "release");
+    await writeSkill(directory, "release");
+    const request = {
+      provider: "codex" as const,
+      cwd: worktree,
+      adapter: {
+        listSkills: (input: { cwd: string }) => {
+          expect(input.cwd).toBe(worktree);
+          return Effect.succeed({ skills: [], source: "native", cached: false });
+        },
+      },
+    };
+    expect((await runListSkills(request)).skills).toEqual([]);
+    const { skills } = await runListSkills({ ...request, projectCwd: cwd });
+    const descriptor = { name: "release", path: path.join(directory, "SKILL.md") };
+    expect(skills).toMatchObject([descriptor]);
+    expect(resolvePromptSkillReferences({ text: "/release", available: skills })).toMatchObject([
+      descriptor,
+    ]);
+    expect(
+      (
+        await runListSkills({
+          ...request,
+          projectCwd: cwd,
+          projectDisabled: { [await realpath(cwd)]: ["release"] },
+        })
+      ).skills,
+    ).toEqual([]);
+  });
+
   it("serves the unified catalog for providers without native skill discovery", async () => {
     await writeSkill(path.join(baseDir, "skills", "portable"), "portable");
 
@@ -210,6 +262,52 @@ describe("ProviderDiscoveryService.listSkills", () => {
     const result = await runListSkills({
       adapter: {},
       disabled: ["Muted"],
+      provider: "opencode",
+    });
+
+    expect(result.skills.map((skill) => skill.name)).toEqual(["portable"]);
+  });
+
+  it("uses the Codex home configured on the selected provider instance", async () => {
+    const codexHome = path.join(root, "instance-codex-home");
+    await writeSkill(path.join(codexHome, "skills", "instance-only"), "instance-only");
+
+    const result = await runListSkills({
+      adapter: {},
+      provider: "codex",
+      instanceId: "codex_work",
+      providerInstances: {
+        codex_work: { driver: "codex", enabled: true, config: { homePath: codexHome } },
+      },
+    });
+
+    expect(result.skills.map((skill) => skill.name)).toContain("instance-only");
+  });
+
+  it("applies project-scoped disabled names only to that project cwd", async () => {
+    await writeSkill(path.join(baseDir, "skills", "portable"), "portable");
+    await writeSkill(path.join(baseDir, "skills", "muted"), "muted");
+
+    const result = await runListSkills({
+      adapter: {},
+      projectDisabled: { [await realpath(cwd)]: ["Muted"] },
+      provider: "opencode",
+    });
+
+    expect(result.skills.map((skill) => skill.name)).toEqual(["portable"]);
+  });
+
+  it("matches project visibility through a symlinked cwd", async () => {
+    await writeSkill(path.join(baseDir, "skills", "portable"), "portable");
+    await writeSkill(path.join(baseDir, "skills", "muted"), "muted");
+    const linkedCwd = path.join(root, "repo-link");
+    await symlink(cwd, linkedCwd, "dir");
+    const canonicalCwd = await realpath(cwd);
+
+    const result = await runListSkills({
+      adapter: {},
+      cwd: linkedCwd,
+      projectDisabled: { [canonicalCwd]: ["Muted"] },
       provider: "opencode",
     });
 

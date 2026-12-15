@@ -16,7 +16,12 @@ import { HttpRouter } from "effect/unstable/http";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import type { ChatImageAttachment, ProviderKind, ProviderRuntimeEvent } from "@synara/contracts";
+import type {
+  ChatImageAttachment,
+  ProviderKind,
+  ProviderRuntimeEvent,
+  ProviderSkillReference,
+} from "@synara/contracts";
 import {
   CheckpointRef,
   CommandId,
@@ -2325,7 +2330,7 @@ describe("ProviderCommandReactor", () => {
       expect(turn.input).toContain(`Please run /${claudeSkillName} on this`);
       expect(turn.input).toContain(`<skill name="${claudeSkillName}"`);
       expect(turn.input).toContain("CLAUDE SKILL BODY");
-      expect(turn.skills).toEqual([{ name: claudeSkillName, path: claudePath }]);
+      expect(turn.skills).toEqual([{ name: claudeSkillName, path: claudePath, scope: "project" }]);
     });
 
     it("lets Claude Code load a .claude skill that starts the message", async () => {
@@ -2340,7 +2345,7 @@ describe("ProviderCommandReactor", () => {
       const turn = await sendTyped(await claudeHarness(), `/${claudeSkillName}: fix the bugs`);
       expect(turn.input?.startsWith(`$${claudeSkillName}: fix the bugs`)).toBe(true);
       expect(turn.input).toContain("CLAUDE SKILL BODY");
-      expect(turn.skills).toEqual([{ name: claudeSkillName, path: claudePath }]);
+      expect(turn.skills).toEqual([{ name: claudeSkillName, path: claudePath, scope: "project" }]);
     });
 
     it("hands Claude a leading skill shared from Codex as a mention with its instructions", async () => {
@@ -2358,8 +2363,8 @@ describe("ProviderCommandReactor", () => {
       );
       expect(turn.input).toContain(`Use $${codexSkillName} and $${claudeSkillName} now`);
       expect(turn.skills).toEqual([
-        { name: codexSkillName, path: codexPath },
-        { name: claudeSkillName, path: claudePath },
+        { name: codexSkillName, path: codexPath, scope: "project" },
+        { name: claudeSkillName, path: claudePath, scope: "project" },
       ]);
       // Codex loads its own folder natively; the shared Claude skill travels inline.
       expect(turn.input).toContain("CLAUDE SKILL BODY");
@@ -2455,7 +2460,11 @@ describe("ProviderCommandReactor", () => {
         expect(native.input?.startsWith(command)).toBe(true);
         expect(native.input).not.toContain("<skill name=");
         expect(native.skills).toEqual([
-          { name: claudeSkillName, path: path.join(customConfig, skillDir, "SKILL.md") },
+          {
+            name: claudeSkillName,
+            path: path.join(customConfig, skillDir, "SKILL.md"),
+            scope: "claude",
+          },
         ]);
       },
     );
@@ -2500,6 +2509,114 @@ describe("ProviderCommandReactor", () => {
       const turn = await sendTyped(await claudeHarness(), `Please /${claudeSkillName}`, "agent");
       expect(turn.skills).toBeUndefined();
       expect(turn.input).not.toContain("<skill name=");
+    });
+
+    describe("settings re-check of an explicit pick", () => {
+      const uniqueName = () => `synara-test-pick-${Math.random().toString(36).slice(2, 10)}`;
+
+      async function sendAttached(
+        harness: Awaited<ReturnType<typeof createHarness>>,
+        skill: ProviderSkillReference,
+        text: string,
+      ) {
+        const suffix = Math.random().toString(36).slice(2);
+        await Effect.runPromise(
+          harness.engine.dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`cmd-attached-skill-${suffix}`),
+            threadId: ThreadId.makeUnsafe("thread-1"),
+            message: {
+              messageId: asMessageId(`attached-skill-${suffix}`),
+              role: "user",
+              text,
+              attachments: [],
+              skills: [skill],
+            },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt: new Date().toISOString(),
+          }),
+        );
+        await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+        return harness.sendTurn.mock.calls[0]![0];
+      }
+
+      const ompHarness = (skills: {
+        disabled?: string[];
+        projectDisabled?: Record<string, string[]>;
+      }) =>
+        createHarness({
+          threadModelSelection: { provider: "omp", model: "model-a" },
+          serverSettings: { skills },
+        });
+
+      // The catalog drops the global hide once no global copy of the name is left, so it
+      // keeps offering the project copy; invocation has to answer the same way.
+      it("runs a project pick whose global hide outlived the deleted global skill", async () => {
+        const name = uniqueName();
+        const skillPath = writeProjectSkill(".claude", name, "STALE GLOBAL HIDE BODY");
+        const skill: ProviderSkillReference = { name, path: skillPath, scope: "project" };
+        const turn = await sendAttached(
+          await ompHarness({ disabled: [name] }),
+          skill,
+          "Use the attached skill on this change",
+        );
+        expect(turn.skills).toEqual([skill]);
+        expect(turn.input).toContain("STALE GLOBAL HIDE BODY");
+      });
+
+      it("runs the project copy of a stale global name through the Claude catalog path", async () => {
+        const name = uniqueName();
+        const skillPath = writeProjectSkill(".claude", name, "CLAUDE STALE HIDE BODY");
+        const skill: ProviderSkillReference = { name, path: skillPath, scope: "project" };
+        const turn = await sendAttached(
+          await createHarness({
+            threadModelSelection: { provider: "claudeAgent", model: "claude-opus-4-6" },
+            serverSettings: { skills: { disabled: [name] } },
+          }),
+          skill,
+          "Use the attached skill on this change",
+        );
+        expect(turn.skills).toEqual([skill]);
+        expect(turn.input).toContain("CLAUDE STALE HIDE BODY");
+      });
+
+      it("refuses a project pick the user hid for that project", async () => {
+        const name = uniqueName();
+        const skillPath = writeProjectSkill(".claude", name, "PROJECT HIDDEN BODY");
+        const turn = await sendAttached(
+          await ompHarness({
+            projectDisabled: { [fs.realpathSync(projectRoot)]: [name] },
+          }),
+          { name, path: skillPath, scope: "project" },
+          "Use the attached skill on this change",
+        );
+        expect(turn.skills).toBeUndefined();
+        expect(turn.input).not.toContain("PROJECT HIDDEN BODY");
+      });
+
+      it("refuses a project pick of a globally hidden name that still has a global copy", async () => {
+        const name = uniqueName();
+        const skillPath = writeProjectSkill(".claude", name, "SHADOWED BY GLOBAL BODY");
+        const turn = await sendAttached(
+          await ompHarness({ disabled: [name] }),
+          { name, path: skillPath, scope: "project", hasGlobalCopy: true },
+          "Use the attached skill on this change",
+        );
+        expect(turn.skills).toBeUndefined();
+        expect(turn.input).not.toContain("SHADOWED BY GLOBAL BODY");
+      });
+
+      it("refuses a global pick of a globally hidden name", async () => {
+        const name = uniqueName();
+        const skillPath = writeProjectSkill(".claude", name, "GLOBALLY HIDDEN BODY");
+        const turn = await sendAttached(
+          await ompHarness({ disabled: [name] }),
+          { name, path: skillPath, scope: "claude" },
+          "Use the attached skill on this change",
+        );
+        expect(turn.skills).toBeUndefined();
+      });
     });
   });
 

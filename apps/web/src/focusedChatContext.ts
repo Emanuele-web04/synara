@@ -35,14 +35,21 @@ export interface FocusedChatContext {
 }
 
 export function useFocusedChatContext(): FocusedChatContext {
-  const draftThreadsByThreadId = useComposerDraftStore((store) => store.draftThreadsByThreadId);
   const routeThreadId = useParams({
     strict: false,
     select: (params) => (params.threadId ? ThreadId.makeUnsafe(params.threadId) : null),
   });
   const routeSearch = useDiffRouteSearch();
+  return useChatContextForRoute(routeThreadId, routeSearch.splitViewId ?? null);
+}
+
+export function useChatContextForRoute(
+  routeThreadId: ThreadIdType | null,
+  splitViewId: string | null,
+): FocusedChatContext {
+  const draftThreadsByThreadId = useComposerDraftStore((store) => store.draftThreadsByThreadId);
   const activeSplitView = useSplitViewStore(
-    useMemo(() => selectSplitView(routeSearch.splitViewId ?? null), [routeSearch.splitViewId]),
+    useMemo(() => selectSplitView(splitViewId), [splitViewId]),
   );
   const focusedThreadId = activeSplitView
     ? resolveSplitViewFocusedPaneThreadId(activeSplitView)

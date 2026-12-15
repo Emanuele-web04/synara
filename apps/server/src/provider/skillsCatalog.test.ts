@@ -5,7 +5,7 @@
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
-import { access } from "node:fs/promises";
+import { access, open } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -14,10 +14,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   clearSkillsCatalogCacheForTests,
+  invalidateSkillsCatalogCache,
   discoverSkillsCatalog,
-  filterDisabledSkills,
+  filterHiddenSkills,
   mergeSkillsIntoCatalog,
   parseSkillFrontmatter,
+  readStableSkillBytes,
 } from "./skillsCatalog.ts";
 import { pathIsWithin } from "./claudePluginSkills.ts";
 
@@ -151,6 +153,27 @@ describe("pathIsWithin", () => {
 });
 
 describe("discoverSkillsCatalog", () => {
+  it("rejects a prefix when a helper grows after the size check", async () => {
+    const file = await open(path.join(root, "helper"), "w+");
+    try {
+      await file.writeFile("first");
+      const original = await file.stat();
+      await file.writeFile("second");
+      expect(await readStableSkillBytes(file, original)).toBeNull();
+    } finally {
+      await file.close();
+    }
+  });
+
+  it("does not let a pending scan repopulate the cache after invalidation", async () => {
+    const input = { homeDir, synaraBaseDir };
+    const pending = discoverSkillsCatalog(input);
+    invalidateSkillsCatalogCache();
+    await pending;
+    await writeSkill(path.join(synaraBaseDir, "skills", "added"), "added", "Fresh");
+    expect((await discoverSkillsCatalog(input)).map((skill) => skill.name)).toContain("added");
+  });
+
   it("creates the Synara skills folder on first discovery", async () => {
     await discoverSkillsCatalog({ homeDir, synaraBaseDir });
     await expect(access(path.join(synaraBaseDir, "skills"))).resolves.toBeUndefined();
@@ -207,6 +230,20 @@ describe("discoverSkillsCatalog", () => {
     expect(byName.get("pi-only")?.scope).toBe("pi");
   });
 
+  it("honors a custom Codex home for its native skill root", async () => {
+    const codexHome = path.join(root, "custom-codex-home");
+    await writeSkill(path.join(codexHome, "skills", "codex-custom"), "codex-custom", "Custom");
+
+    const skills = await discoverSkillsCatalog({
+      homeDir,
+      synaraBaseDir,
+      provider: "codex",
+      codexHomePath: codexHome,
+    });
+
+    expect(skills.find((skill) => skill.name === "codex-custom")?.scope).toBe("codex");
+  });
+
   it("honors a custom agentDir for omp and pi skill roots", async () => {
     const ompAgentDir = path.join(root, "custom-omp-agent");
     const piAgentDir = path.join(root, "custom-pi-agent");
@@ -226,7 +263,7 @@ describe("discoverSkillsCatalog", () => {
       homeDir,
       synaraBaseDir,
       provider: "omp",
-      agentDir: ompAgentDir,
+      ompAgentDir,
     });
     expect(ompSkills.find((s) => s.name === "omp-custom")?.scope).toBe("omp");
     expect(ompSkills.find((s) => s.name === "omp-default")).toBeUndefined();
@@ -235,7 +272,7 @@ describe("discoverSkillsCatalog", () => {
       homeDir,
       synaraBaseDir,
       provider: "pi",
-      agentDir: piAgentDir,
+      piAgentDir,
     });
     expect(piSkills.find((s) => s.name === "pi-custom")?.scope).toBe("pi");
   });
@@ -611,6 +648,31 @@ description: Direct Pi markdown skill
     expect(twins).toHaveLength(1);
     expect(twins[0]?.path).toContain(path.join("skills", "alpha"));
   });
+
+  it("keeps the project copy of a shared name and records that a global copy exists", async () => {
+    // Project roots are scanned first, so the project copy wins the dedupe. The
+    // evicted global copy must not vanish from the record: visibility decisions for
+    // the surviving copy still have to know it exists.
+    const cwd = path.join(root, "repo");
+    await writeSkill(path.join(synaraBaseDir, "skills", "everywhere"), "everywhere", "Global");
+    await writeSkill(path.join(cwd, ".synara", "skills", "everywhere"), "everywhere", "Local");
+
+    const skills = await discoverSkillsCatalog({ cwd, homeDir, synaraBaseDir });
+
+    const surviving = skills.filter((skill) => skill.name === "everywhere");
+    expect(surviving).toHaveLength(1);
+    expect(surviving[0]?.scope).toBe("project");
+    expect(surviving[0]?.hasGlobalCopy).toBe(true);
+  });
+
+  it("leaves a project-only skill without a global shadow", async () => {
+    const cwd = path.join(root, "repo");
+    await writeSkill(path.join(cwd, ".synara", "skills", "local-only"), "local-only", "Local");
+
+    const skills = await discoverSkillsCatalog({ cwd, homeDir, synaraBaseDir });
+
+    expect(skills.find((skill) => skill.name === "local-only")?.hasGlobalCopy).toBeUndefined();
+  });
 });
 
 describe("mergeSkillsIntoCatalog", () => {
@@ -634,15 +696,58 @@ describe("mergeSkillsIntoCatalog", () => {
   });
 });
 
-describe("filterDisabledSkills", () => {
+describe("filterHiddenSkills", () => {
+  const settings = (disabled: string[], projectDisabled: Record<string, string[]> = {}) =>
+    ({ disabled, projectDisabled }) as Parameters<typeof filterHiddenSkills>[1]["settings"];
+  const skills: ProviderSkillDescriptor[] = [
+    { name: "Reviewer", path: "/tmp/a/SKILL.md", enabled: true },
+    { name: "writer", path: "/tmp/b/SKILL.md", enabled: true },
+  ];
+
   it("filters disabled skills case-insensitively", () => {
-    const skills: ProviderSkillDescriptor[] = [
-      { name: "Reviewer", path: "/tmp/a/SKILL.md", enabled: true },
-      { name: "writer", path: "/tmp/b/SKILL.md", enabled: true },
+    expect(
+      filterHiddenSkills(skills, { settings: settings(["reviewer"]), cwd: null }).map(
+        (skill) => skill.name,
+      ),
+    ).toEqual(["writer"]);
+    expect(filterHiddenSkills(skills, { settings: settings([]), cwd: null })).toHaveLength(2);
+  });
+
+  it("hides a skill for the project that disabled it, whichever copy it has", () => {
+    const copies: ProviderSkillDescriptor[] = [
+      { name: "scoped", path: "/tmp/g/scoped/SKILL.md", enabled: true, scope: "synara" },
+      { name: "scoped", path: "/tmp/p/scoped/SKILL.md", enabled: true, scope: "project" },
     ];
-    expect(filterDisabledSkills(skills, ["reviewer"]).map((skill) => skill.name)).toEqual([
-      "writer",
-    ]);
-    expect(filterDisabledSkills(skills, [])).toHaveLength(2);
+    expect(
+      filterHiddenSkills(copies, { settings: settings([], { "/repo": ["scoped"] }), cwd: "/repo" }),
+    ).toHaveLength(0);
+    expect(filterHiddenSkills(copies, { settings: settings([]), cwd: "/repo" })).toHaveLength(2);
+  });
+
+  it("ignores a stale global name that has no global copy", () => {
+    const projectOnly: ProviderSkillDescriptor[] = [
+      { name: "local-only", path: "/tmp/p/local-only/SKILL.md", enabled: true, scope: "project" },
+    ];
+    expect(
+      filterHiddenSkills(projectOnly, { settings: settings(["local-only"]), cwd: "/repo" }),
+    ).toHaveLength(1);
+  });
+
+  it("applies a global hide to the project copy that shadowed the global copy", () => {
+    // The merged catalogue holds one entry per name, so the surviving project copy
+    // carries the fact that a global copy exists; a global hide reaches it.
+    const shadowed: ProviderSkillDescriptor[] = [
+      {
+        name: "everywhere",
+        path: "/tmp/p/everywhere/SKILL.md",
+        enabled: true,
+        scope: "project",
+        hasGlobalCopy: true,
+      },
+    ];
+    expect(
+      filterHiddenSkills(shadowed, { settings: settings(["everywhere"]), cwd: "/repo" }),
+    ).toHaveLength(0);
+    expect(filterHiddenSkills(shadowed, { settings: settings([]), cwd: "/repo" })).toHaveLength(1);
   });
 });

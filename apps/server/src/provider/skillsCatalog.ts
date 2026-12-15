@@ -6,13 +6,27 @@
 //          the active provider.
 // Layer: Server provider discovery helper
 // Exports: parseSkillFrontmatter, collectSkillsFromRoots, discoverSkillsCatalog,
-//          mergeSkillsIntoCatalog, filterDisabledSkills, ensureSynaraSkillsDir
+//          mergeSkillsIntoCatalog, filterHiddenSkills, ensureSynaraSkillsDir
 
+import { constants, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import * as nodePath from "node:path";
 
-import type { ProviderKind, ProviderSkillDescriptor } from "@synara/contracts";
+import type {
+  ProviderKind,
+  ProviderSkillDescriptor,
+  SkillsServerSettings,
+} from "@synara/contracts";
+import { SKILL_NAME_MAX_LENGTH, SKILL_FILE_MAX_BYTES } from "@synara/contracts";
+import { supportsPosixPermissions } from "@synara/shared/filesystemPlatform";
+import {
+  disabledSkillNameSets,
+  skillHasGlobalCopy,
+  normalizeSkillName,
+} from "@synara/shared/skills";
+
+import { resolveRealPathWithinRoot } from "../workspace/realPathContainment.ts";
 import { discoverClaudePluginSkillRoots } from "./claudePluginSkills.ts";
 
 let cachedYaml: typeof import("yaml") | undefined;
@@ -31,6 +45,10 @@ type FrontmatterValue = string | boolean;
 export interface SkillRoot {
   readonly path: string;
   readonly scope: string;
+  /** Native origin (synara, codex, claude, ...). Project roots keep their origin. */
+  readonly origin?: string;
+  readonly kind?: "home" | "project" | "plugin";
+  readonly writable?: boolean;
   readonly includeMarkdownFiles?: boolean;
   /** Prefix used by plugin-provided skills whose native invocation is namespaced. */
   readonly namespace?: string;
@@ -72,13 +90,29 @@ function readMetadataShortDescription(parsed: object): string | undefined {
 // Reads Agent Skills frontmatter as YAML so block scalars (`description: >-`) and nested maps
 // parse correctly. Frontmatter that is not valid YAML falls back to the lenient line reader.
 export function parseSkillFrontmatter(markdown: string): Record<string, FrontmatterValue> {
-  const normalized = markdown.replace(/\r\n/g, "\n");
-  const match = /^---\s*\n([\s\S]*?)\n---\s*(?:\n|$)/.exec(normalized);
+  const normalized = markdown.replace(/^\uFEFF/u, "").replace(/\r\n/g, "\n");
+  const match = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(normalized);
   if (!match) {
     return {};
   }
   const block = match[1] ?? "";
 
+  // Very wide, flat mappings need no YAML syntax tree. Only take this path for
+  // unambiguous plain strings. Quotes, comments, typed values, nested mappings
+  // and multiline scalars still go through the YAML parser.
+  if (block.length > 65536) {
+    const flat: Record<string, FrontmatterValue> = {};
+    let simple = true;
+    for (const line of block.split("\n")) {
+      const fields = /^([a-zA-Z][a-zA-Z0-9_-]*): +([a-zA-Z][a-zA-Z0-9 _-]*)$/u.exec(line);
+      if (!fields || /^(?:true|false|null)$/iu.test(fields[2]!.trim())) {
+        simple = false;
+        break;
+      }
+      flat[fields[1]!] = fields[2]!.trim();
+    }
+    if (simple) return flat;
+  }
   try {
     // Skill files can come from untrusted repositories: `uniqueKeys: false` skips the quadratic
     // duplicate-key check, and `logLevel: "error"` keeps unusual tags from printing process warnings.
@@ -197,6 +231,7 @@ async function isWalkableSkillDirectory(
 async function isReadableMarkdownFile(
   parentPath: string,
   dirent: import("node:fs").Dirent,
+  followSymlinks: boolean,
 ): Promise<boolean> {
   if (!dirent.name.toLowerCase().endsWith(".md") || dirent.name.toLowerCase() === "skill.md") {
     return false;
@@ -204,13 +239,67 @@ async function isReadableMarkdownFile(
   if (dirent.isFile()) {
     return true;
   }
-  if (!dirent.isSymbolicLink()) {
-    return false;
-  }
+  return (
+    followSymlinks &&
+    dirent.isSymbolicLink() &&
+    isLinkedSkillMarkdown(parentPath, nodePath.join(parentPath, dirent.name))
+  );
+}
+
+async function isLinkedSkillMarkdown(root: string, file: string): Promise<boolean> {
   try {
-    return (await fs.stat(nodePath.join(parentPath, dirent.name))).isFile();
+    const target = await resolveRealPathWithinRoot(root, file);
+    return (
+      target !== null && target.toLowerCase().endsWith(".md") && (await fs.stat(target)).isFile()
+    );
   } catch {
     return false;
+  }
+}
+
+// App-managed trash and tooling directories must never become skill roots.
+// `.system` stays scanned because Codex keeps built-in skills there.
+const SKILL_WALK_SKIP_DIR_NAMES = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  ".trash",
+  "node_modules",
+  "__MACOSX",
+]);
+
+export const SKILL_STAGE_PREFIX = ".skill-stage-";
+export function skipSkillDirectory(name: string) {
+  return SKILL_WALK_SKIP_DIR_NAMES.has(name) || name.startsWith(SKILL_STAGE_PREFIX);
+}
+
+// Callers open with their own link policy and check the size limit before allocation.
+export async function readStableSkillBytes(handle: fs.FileHandle, stat: Stats) {
+  const bytes = Buffer.alloc(stat.size);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+    if (!bytesRead) return null;
+    offset += bytesRead;
+  }
+  const after = await handle.stat();
+  return after.size === stat.size && after.mtimeMs === stat.mtimeMs ? bytes : null;
+}
+
+export async function readDiscoveryFile(path: string, limit = SKILL_FILE_MAX_BYTES) {
+  const handle = await fs
+    .open(path, constants.O_RDONLY | (supportsPosixPermissions() ? constants.O_NONBLOCK : 0))
+    .catch(() => null);
+  if (!handle) return null;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > limit) return null;
+    const bytes = await readStableSkillBytes(handle, stat);
+    return bytes ? { bytes, stat } : null;
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => undefined);
   }
 }
 
@@ -224,9 +313,13 @@ export async function collectSkillMarkdownPaths(
   async function visit(dir: string, depth: number): Promise<string[]> {
     const skillPath = nodePath.join(dir, "SKILL.md");
     try {
-      const stat =
-        options?.followSymlinks === false ? await fs.lstat(skillPath) : await fs.stat(skillPath);
-      if (stat.isFile()) {
+      const stat = await fs.lstat(skillPath);
+      if (
+        stat.isFile() ||
+        (stat.isSymbolicLink() &&
+          options?.followSymlinks !== false &&
+          (await isLinkedSkillMarkdown(rootPath, skillPath)))
+      ) {
         return [skillPath];
       }
     } catch {
@@ -244,13 +337,17 @@ export async function collectSkillMarkdownPaths(
             await Promise.all(
               dirents.map(async (dirent) => ({
                 name: dirent.name,
-                isMarkdownFile: await isReadableMarkdownFile(dir, dirent),
+                isMarkdownFile: await isReadableMarkdownFile(
+                  dir,
+                  dirent,
+                  options?.followSymlinks !== false,
+                ),
               })),
             )
           )
             .filter((entry) => entry.isMarkdownFile)
             .map((entry) => nodePath.join(dir, entry.name))
-            .sort()
+            .toSorted()
         : [];
     const subdirNames = (
       await Promise.all(
@@ -266,7 +363,8 @@ export async function collectSkillMarkdownPaths(
     )
       .filter((entry) => entry.isDirectory)
       .map((entry) => entry.name)
-      .sort();
+      .filter((name) => !skipSkillDirectory(name))
+      .toSorted();
     const nested = await Promise.all(
       subdirNames.map((name) => visit(nodePath.join(dir, name), depth + 1)),
     );
@@ -276,29 +374,34 @@ export async function collectSkillMarkdownPaths(
   return visit(rootPath, 0);
 }
 
+export function skillInvocationName(
+  skillPath: string,
+  frontmatter: Record<string, FrontmatterValue>,
+  namespace?: string,
+): string | null {
+  const file = nodePath.parse(skillPath);
+  const fallback = file.base.toLowerCase() === "skill.md" ? nodePath.basename(file.dir) : file.name;
+  const name = readStringField(frontmatter, ["name"]) ?? fallback.trim();
+  const invocation = namespace && !name.includes(":") ? `${namespace}:${name}` : name;
+  return invocation.length <= SKILL_NAME_MAX_LENGTH &&
+    skillNameKey(invocation).length <= SKILL_NAME_MAX_LENGTH
+    ? invocation
+    : null;
+}
+
 export async function readSkillDescriptor(input: {
   readonly skillPath: string;
   readonly scope: string;
+  readonly origin?: string;
   readonly namespace?: string;
 }): Promise<ProviderSkillDescriptor | null> {
-  let raw: string;
-  try {
-    raw = await fs.readFile(input.skillPath, "utf8");
-  } catch {
-    return null;
-  }
+  const file = await readDiscoveryFile(input.skillPath);
+  if (!file) return null;
+  const raw = file.bytes.toString("utf8");
 
   const frontmatter = parseSkillFrontmatter(raw);
-  const skillFilename = nodePath.basename(input.skillPath);
-  const fallbackName =
-    skillFilename.toLowerCase() === "skill.md"
-      ? nodePath.basename(nodePath.dirname(input.skillPath))
-      : nodePath.basename(input.skillPath, nodePath.extname(input.skillPath));
-  const unqualifiedName = readStringField(frontmatter, ["name"]) ?? fallbackName;
-  const name =
-    input.namespace && !unqualifiedName.includes(":")
-      ? `${input.namespace}:${unqualifiedName}`
-      : unqualifiedName;
+  const name = skillInvocationName(input.skillPath, frontmatter, input.namespace);
+  if (!name) return null;
   const description = readStringField(frontmatter, ["description"]);
   const displayName = readStringField(frontmatter, ["display-name", "displayName", "title"]);
   const shortDescription = readStringField(frontmatter, [
@@ -315,6 +418,7 @@ export async function readSkillDescriptor(input: {
     path: input.skillPath,
     enabled: !disabled,
     scope: input.scope,
+    ...(input.origin ? { origin: input.origin } : {}),
     ...(displayName || shortDescription
       ? {
           interface: {
@@ -326,9 +430,7 @@ export async function readSkillDescriptor(input: {
   };
 }
 
-export function skillNameKey(name: string): string {
-  return name.trim().toLowerCase();
-}
+export const skillNameKey = normalizeSkillName;
 
 async function collectSkillDescriptorsFromRoots(
   roots: ReadonlyArray<SkillRoot>,
@@ -344,15 +446,23 @@ async function collectSkillDescriptorsFromRoots(
             }
           : undefined,
       );
-      const descriptors = await Promise.all(
-        skillPaths.map((skillPath) =>
-          readSkillDescriptor({
-            skillPath,
-            scope: root.scope,
-            ...(root.namespace ? { namespace: root.namespace } : {}),
-          }),
-        ),
-      );
+      // Limit open handles and full-file buffers for large provider folders.
+      const descriptors: (ProviderSkillDescriptor | null)[] = [];
+      const batchSize = 16;
+      for (let index = 0; index < skillPaths.length; index += batchSize) {
+        descriptors.push(
+          ...(await Promise.all(
+            skillPaths.slice(index, index + batchSize).map((skillPath) =>
+              readSkillDescriptor({
+                skillPath,
+                scope: root.scope,
+                ...(root.origin ? { origin: root.origin } : {}),
+                ...(root.namespace ? { namespace: root.namespace } : {}),
+              }),
+            ),
+          )),
+        );
+      }
       return descriptors.filter((skill) => skill !== null);
     }),
   );
@@ -368,8 +478,16 @@ export async function collectSkillsFromRoots(
   const byName = new Map<string, ProviderSkillDescriptor>();
   for (const skill of allSkills) {
     const key = skillNameKey(skill.name);
-    if (!byName.has(key)) {
+    const survivor = byName.get(key);
+    if (!survivor) {
       byName.set(key, skill);
+      continue;
+    }
+    // Project roots are scanned first, so a project copy wins the dedupe and the
+    // global copy behind it leaves the list. The fact that it exists is part of the
+    // name's visibility, so the survivor has to carry it out of here.
+    if (survivor.scope === "project" && skill.scope !== "project") {
+      byName.set(key, { ...survivor, hasGlobalCopy: true });
     }
   }
   return [...byName.values()];
@@ -378,6 +496,8 @@ export async function collectSkillsFromRoots(
 // ── Unified cross-provider catalog ───────────────────────────────────
 
 export interface SkillsCatalogDiscoveryInput {
+  /** Registered checkout for a managed worktree. Only portable skills fall back to it. */
+  readonly projectCwd?: string | null;
   /** Optional workspace cwd; when present, project-level skill folders are included. */
   readonly cwd?: string | null;
   readonly homeDir: string;
@@ -391,8 +511,12 @@ export interface SkillsCatalogDiscoveryInput {
   readonly includeDuplicateOrigins?: boolean;
   /** Bypass the short-lived discovery cache. */
   readonly forceReload?: boolean;
-  /** Provider-configured agent dir (pi/omp) — overrides the default profile root. */
-  readonly agentDir?: string | null;
+  /** Codex home override; skills live in `{codexHomePath}/skills`. */
+  readonly codexHomePath?: string | null;
+  /** Provider-configured Pi agent dir; skills live in `{piAgentDir}/skills`. */
+  readonly piAgentDir?: string | null;
+  /** Provider-configured Oh My Pi agent dir; skills live in `{ompAgentDir}/skills`. */
+  readonly ompAgentDir?: string | null;
 }
 
 export interface SkillsCatalogRootInput extends SkillsCatalogDiscoveryInput {
@@ -428,11 +552,22 @@ interface SkillsCatalogCacheEntry {
 const skillsCatalogCache = new Map<string, SkillsCatalogCacheEntry>();
 const skillsCatalogInflight = new Map<string, Promise<ReadonlyArray<ProviderSkillDescriptor>>>();
 const ensuredSynaraSkillsDirs = new Set<string>();
+let skillsCatalogGeneration = 0;
 
 export function clearSkillsCatalogCacheForTests(): void {
+  skillsCatalogGeneration += 1;
   skillsCatalogCache.clear();
   skillsCatalogInflight.clear();
   ensuredSynaraSkillsDirs.clear();
+}
+
+/** Drop cached scans after a skill file changes. In-flight scans cannot repopulate stale data. */
+export function invalidateSkillsCatalogCache(): void {
+  skillsCatalogGeneration += 1;
+  skillsCatalogCache.clear();
+  // A scan that started before the write would otherwise keep serving its
+  // pre-write promise to the next caller for the same key.
+  skillsCatalogInflight.clear();
 }
 
 export function synaraSkillsDir(synaraBaseDir: string): string {
@@ -469,7 +604,12 @@ const SKILL_ORIGIN_ROOTS = {
   codex: {
     // Keep Synara's existing Codex-local root. Official Codex discovery uses
     // `.agents/skills`, which is represented separately by the shared origin.
-    homeRoots: (input) => [nodePath.join(input.homeDir, ".codex", "skills")],
+    homeRoots: (input) => [
+      nodePath.join(
+        input.codexHomePath?.trim() || nodePath.join(input.homeDir, ".codex"),
+        "skills",
+      ),
+    ],
     projectRootNames: [".codex"],
   },
   claude: {
@@ -499,7 +639,10 @@ const SKILL_ORIGIN_ROOTS = {
   },
   pi: {
     homeRoots: (input) => [
-      nodePath.join(input.agentDir ?? nodePath.join(input.homeDir, ".pi", "agent"), "skills"),
+      nodePath.join(
+        input.piAgentDir?.trim() || nodePath.join(input.homeDir, ".pi", "agent"),
+        "skills",
+      ),
     ],
     projectRootNames: [".pi"],
   },
@@ -523,7 +666,10 @@ const SKILL_ORIGIN_ROOTS = {
   },
   omp: {
     homeRoots: (input) => [
-      nodePath.join(input.agentDir ?? nodePath.join(input.homeDir, ".omp", "agent"), "skills"),
+      nodePath.join(
+        input.ompAgentDir?.trim() || nodePath.join(input.homeDir, ".omp", "agent"),
+        "skills",
+      ),
     ],
     projectRootNames: [".omp"],
   },
@@ -594,11 +740,14 @@ function rootsForOrderedOrigins(
   orderedOrigins: ReadonlyArray<SkillsHomeOrigin>,
 ): SkillRoot[] {
   const homeRoots = orderedOrigins.flatMap((origin) =>
-    homeRootsForOrigin(origin, input).map((path) =>
-      origin === "pi" || origin === "omp"
-        ? { path, scope: origin, includeMarkdownFiles: true }
-        : { path, scope: origin },
-    ),
+    homeRootsForOrigin(origin, input).map((path) => ({
+      path,
+      scope: origin,
+      origin,
+      kind: "home" as const,
+      writable: origin === "synara",
+      ...(origin === "pi" || origin === "omp" ? { includeMarkdownFiles: true } : {}),
+    })),
   );
   const homeRootPaths = new Set(homeRoots.map((root) => nodePath.resolve(root.path)));
   // A profile override replaces the default Claude home even if its path is
@@ -607,6 +756,8 @@ function rootsForOrderedOrigins(
     homeRootPaths.add(nodePath.resolve(input.homeDir, ".claude", "skills"));
   }
 
+  // A different desktop flavor may own the default home directory.
+  homeRootPaths.add(nodePath.resolve(input.homeDir, ".synara", "skills"));
   const projectRoots: SkillRoot[] = [];
   const cwd = input.cwd?.trim();
   if (cwd) {
@@ -626,17 +777,96 @@ function rootsForOrderedOrigins(
           if (homeRootPaths.has(nodePath.resolve(rootPath))) {
             continue;
           }
-          projectRoots.push(
-            origin === "pi" || origin === "omp"
-              ? { path: rootPath, scope: "project", includeMarkdownFiles: true }
-              : { path: rootPath, scope: "project" },
-          );
+          projectRoots.push({
+            path: rootPath,
+            scope: "project",
+            origin,
+            kind: "project",
+            writable: origin === "synara",
+            ...(origin === "pi" || origin === "omp" ? { includeMarkdownFiles: true } : {}),
+          });
         }
       }
     }
   }
 
+  if (input.projectCwd && orderedOrigins.includes("synara")) {
+    const path = nodePath.resolve(input.projectCwd, ".synara", "skills");
+    if (!homeRootPaths.has(path) && !projectRoots.some((root) => root.path === path)) {
+      projectRoots.push({
+        path,
+        scope: "project",
+        origin: "synara",
+        kind: "project",
+        writable: false,
+      });
+    }
+  }
   return [...projectRoots, ...homeRoots];
+}
+
+// A canonical workspace can reach the same home folder under a different
+// spelling (e.g. /private/tmp vs /tmp). Compare physical paths only for
+// identity, keeping the configured path and permissions on the home root.
+async function excludeProjectAliasesOfHome(roots: SkillRoot[]): Promise<SkillRoot[]> {
+  if (!roots.some((root) => root.kind === "project")) return roots;
+  const paths = await Promise.all(
+    roots.map((root) => fs.realpath(root.path).catch(() => nodePath.resolve(root.path))),
+  );
+  const homePaths = new Set(paths.filter((_, index) => roots[index]?.kind === "home"));
+  return roots.filter((root, index) => root.kind !== "project" || !homePaths.has(paths[index]!));
+}
+
+async function catalogRootsWithPlugins(input: SkillsCatalogDiscoveryInput): Promise<SkillRoot[]> {
+  const roots = await excludeProjectAliasesOfHome(skillsCatalogRoots(input));
+  const pluginRoots = (
+    await discoverClaudePluginSkillRoots({
+      homeDir: input.homeDir,
+      ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+    })
+  ).map((root) => ({
+    ...root,
+    origin: "claudePlugin" as const,
+    kind: "plugin" as const,
+    writable: false,
+  }));
+  return [...roots, ...pluginRoots];
+}
+
+/**
+ * Every skill root on disk — provider homes, project ancestors and Claude plugins —
+ * deduped by resolved path. Both the inventory and the manager read roots here so
+ * the writability rule below can never be written twice.
+ */
+export async function collectSkillRoots(input: SkillsCatalogDiscoveryInput): Promise<SkillRoot[]> {
+  const roots = await catalogRootsWithPlugins({ ...input, includeDuplicateOrigins: true });
+  const seen = new Set<string>();
+  const collected: SkillRoot[] = [];
+  for (const root of roots) {
+    const resolvedPath = nodePath.resolve(root.path);
+    if (seen.has(resolvedPath)) continue;
+    seen.add(resolvedPath);
+    collected.push({ ...root, path: resolvedPath });
+  }
+  return collected;
+}
+
+/**
+ * Only Synara-owned roots take writes. Ancestor project roots are readable context,
+ * so a project root is writable only when it is the open project's own `.synara/skills`.
+ */
+export function skillRootWritable(
+  root: Pick<SkillRoot, "scope" | "origin" | "path" | "writable">,
+  cwd: string | null | undefined,
+): boolean {
+  if (root.scope !== "project") return root.writable === true;
+  return (
+    root.origin === "synara" &&
+    cwd !== undefined &&
+    cwd !== null &&
+    nodePath.resolve(root.path) === nodePath.resolve(cwd, ".synara", "skills")
+  );
 }
 
 export function skillsCatalogRoots(input: SkillsCatalogRootInput): SkillRoot[] {
@@ -655,11 +885,14 @@ export async function discoverSkillsCatalog(
 ): Promise<ProviderSkillDescriptor[]> {
   const cacheKey = [
     input.cwd?.trim() ?? "",
+    input.projectCwd ?? "",
     input.provider ?? "",
     input.homeDir,
     input.claudeConfigDir ?? "",
     input.synaraBaseDir,
-    input.agentDir?.trim() ?? "",
+    input.codexHomePath?.trim() ?? "",
+    input.piAgentDir?.trim() ?? "",
+    input.ompAgentDir?.trim() ?? "",
     input.includeDuplicateOrigins ? "all-origins" : "deduped",
   ].join("\u0000");
 
@@ -675,20 +908,17 @@ export async function discoverSkillsCatalog(
     return [...(await inflight)];
   }
 
+  const scanGeneration = skillsCatalogGeneration;
   const scan = (async () => {
     await ensureSynaraSkillsDir(input.synaraBaseDir);
-    const roots = [
-      ...skillsCatalogRoots(input),
-      ...(await discoverClaudePluginSkillRoots({
-        homeDir: input.homeDir,
-        ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
-        ...(input.cwd ? { cwd: input.cwd } : {}),
-      })),
-    ];
+    const roots = await catalogRootsWithPlugins(input);
     const skills = input.includeDuplicateOrigins
       ? await collectSkillDescriptorsFromRoots(roots)
       : await collectSkillsFromRoots(roots);
 
+    if (scanGeneration !== skillsCatalogGeneration) {
+      return skills;
+    }
     skillsCatalogCache.delete(cacheKey);
     skillsCatalogCache.set(cacheKey, { at: Date.now(), skills });
     while (skillsCatalogCache.size > SKILLS_CATALOG_CACHE_MAX_ENTRIES) {
@@ -705,7 +935,7 @@ export async function discoverSkillsCatalog(
   try {
     return [...(await scan)];
   } finally {
-    skillsCatalogInflight.delete(cacheKey);
+    if (skillsCatalogInflight.get(cacheKey) === scan) skillsCatalogInflight.delete(cacheKey);
   }
 }
 
@@ -717,20 +947,49 @@ export function mergeSkillsIntoCatalog(input: {
   const byName = new Map<string, ProviderSkillDescriptor>();
   for (const skill of [...input.native, ...input.catalog]) {
     const key = skillNameKey(skill.name);
-    if (!byName.has(key)) {
+    const survivor = byName.get(key);
+    if (!survivor) {
       byName.set(key, skill);
+      continue;
+    }
+    // Same rule as collectSkillsFromRoots: a dropped copy of another scope still
+    // counts as a copy of that name existing.
+    if (
+      survivor.scope === "project" &&
+      survivor.hasGlobalCopy !== true &&
+      (skill.scope !== "project" || skill.hasGlobalCopy === true)
+    ) {
+      byName.set(key, { ...survivor, hasGlobalCopy: true });
     }
   }
   return [...byName.values()];
 }
 
-export function filterDisabledSkills(
+/**
+ * The one rule that decides whether a discovered skill is offered: a copy is hidden
+ * by its own scope's list, and a global name only reaches project copies while a
+ * global copy of that name still exists. `skillsInventory.groupCopies` applies the
+ * same rule to on-disk copies, and `isSkillHiddenForPick` is the same rule for an
+ * explicit pick, so Settings, the menu, and invocation cannot disagree.
+ *
+ * `skills` holds one entry per name, so a project copy can stand for a name that
+ * also has a global copy the dedupe dropped; `hasGlobalCopy` is what keeps that
+ * copy from reading as a project-only skill whose global hide went stale.
+ */
+export function filterHiddenSkills(
   skills: ReadonlyArray<ProviderSkillDescriptor>,
-  disabledNames: ReadonlyArray<string>,
+  input: { settings: SkillsServerSettings; cwd: string | null | undefined },
 ): ProviderSkillDescriptor[] {
-  if (disabledNames.length === 0) {
-    return [...skills];
-  }
-  const disabled = new Set(disabledNames.map((name) => skillNameKey(name)));
-  return skills.filter((skill) => !disabled.has(skillNameKey(skill.name)));
+  const { global: globalNames, project: projectNames } = disabledSkillNameSets({
+    global: input.settings.disabled,
+    project: input.cwd ? (input.settings.projectDisabled[input.cwd] ?? []) : [],
+  });
+  if (globalNames.size === 0 && projectNames.size === 0) return [...skills];
+  const namesWithGlobalCopy = new Set(
+    skills.filter((skill) => skillHasGlobalCopy(skill)).map((skill) => skillNameKey(skill.name)),
+  );
+  return skills.filter((skill) => {
+    const key = skillNameKey(skill.name);
+    return !projectNames.has(key) && !(globalNames.has(key) && namesWithGlobalCopy.has(key));
+  });
 }

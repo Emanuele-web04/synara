@@ -426,6 +426,23 @@ import {
   ProviderReadPluginResult,
 } from "./providerDiscovery";
 import {
+  SkillCreateInput,
+  SkillCreateResult,
+  SkillTrashInput,
+  SkillRestoreInput,
+  SkillTrashResult,
+  SkillDeleteInput,
+  SkillDeleteResult,
+  SkillImportInput,
+  SkillImportResult,
+  SkillInventoryInput,
+  SkillInventoryResult,
+  SkillReadInput,
+  SkillReadResult,
+  SkillWriteInput,
+  SkillWriteResult,
+} from "./skills";
+import {
   ProjectCreateLocalFilePreviewGrantInput,
   ProjectCreateLocalFilePreviewGrantResult,
   ProjectDevServerEvent,
@@ -1957,6 +1974,54 @@ export const WsProviderListAgentsRpc = Rpc.make(WS_METHODS.providerListAgents, {
   error: WsRpcError,
 });
 
+export const WsSkillsGetInventoryRpc = Rpc.make(WS_METHODS.skillsGetInventory, {
+  payload: SkillInventoryInput,
+  success: SkillInventoryResult,
+  error: WsRpcError,
+});
+
+export const WsSkillsReadRpc = Rpc.make(WS_METHODS.skillsRead, {
+  payload: SkillReadInput,
+  success: SkillReadResult,
+  error: WsRpcError,
+});
+
+export const WsSkillsWriteRpc = Rpc.make(WS_METHODS.skillsWrite, {
+  payload: SkillWriteInput,
+  success: SkillWriteResult,
+  error: WsRpcError,
+});
+
+export const WsSkillsCreateRpc = Rpc.make(WS_METHODS.skillsCreate, {
+  payload: SkillCreateInput,
+  success: SkillCreateResult,
+  error: WsRpcError,
+});
+
+export const WsSkillsListTrashRpc = Rpc.make(WS_METHODS.skillsListTrash, {
+  payload: SkillTrashInput,
+  success: SkillTrashResult,
+  error: WsRpcError,
+});
+
+export const WsSkillsRestoreRpc = Rpc.make(WS_METHODS.skillsRestore, {
+  payload: SkillRestoreInput,
+  success: SkillCreateResult,
+  error: WsRpcError,
+});
+
+export const WsSkillsDeleteRpc = Rpc.make(WS_METHODS.skillsDelete, {
+  payload: SkillDeleteInput,
+  success: SkillDeleteResult,
+  error: WsRpcError,
+});
+
+export const WsSkillsImportRpc = Rpc.make(WS_METHODS.skillsImport, {
+  payload: SkillImportInput,
+  success: SkillImportResult,
+  error: WsRpcError,
+});
+
 export const WsAccountStatusRpc = Rpc.make(WS_METHODS.accountStatus, {
   payload: Schema.Struct({}),
   success: AccountStatus,
@@ -2814,6 +2879,14 @@ export type WsFeatureRpc =
   | typeof WsProviderReadPluginRpc
   | typeof WsProviderListModelsRpc
   | typeof WsProviderListAgentsRpc
+  | typeof WsSkillsGetInventoryRpc
+  | typeof WsSkillsReadRpc
+  | typeof WsSkillsWriteRpc
+  | typeof WsSkillsCreateRpc
+  | typeof WsSkillsListTrashRpc
+  | typeof WsSkillsRestoreRpc
+  | typeof WsSkillsDeleteRpc
+  | typeof WsSkillsImportRpc
   | typeof WsAccountStatusRpc
   | typeof WsAccountRecordOpeningRpc
   | typeof WsAccountBillingStatusRpc
@@ -3058,6 +3131,14 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsProviderReadPluginRpc,
   WsProviderListModelsRpc,
   WsProviderListAgentsRpc,
+  WsSkillsGetInventoryRpc,
+  WsSkillsReadRpc,
+  WsSkillsWriteRpc,
+  WsSkillsCreateRpc,
+  WsSkillsListTrashRpc,
+  WsSkillsRestoreRpc,
+  WsSkillsDeleteRpc,
+  WsSkillsImportRpc,
   WsAccountStatusRpc,
   WsAccountRecordOpeningRpc,
   WsAccountBillingStatusRpc,

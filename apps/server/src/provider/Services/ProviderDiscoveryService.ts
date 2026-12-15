@@ -37,6 +37,7 @@ export interface ProviderDiscoveryServiceShape {
   ) => Effect.Effect<ProviderListCommandsResult, ProviderDiscoveryError>;
   readonly listSkills: (
     input: ProviderListSkillsInput,
+    context?: { readonly projectCwd?: string | null; readonly includeHidden?: boolean },
   ) => Effect.Effect<ProviderListSkillsResult, ProviderDiscoveryError>;
   readonly listPlugins: (
     input: ProviderListPluginsInput,

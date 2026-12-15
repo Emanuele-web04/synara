@@ -6420,6 +6420,45 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
+  it.effect("proposes a skill only in the calling chat and rejects invalid drafts", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const args = {
+        name: "release-notes",
+        description: "Summarize a release.",
+        instructions: "Group changes by audience.",
+      };
+      const call = { token: "token-parent", name: "synara_propose_skill" };
+      const denied = yield* harness.callTool({ ...call, token: "token-parent-readonly", args });
+      assert.equal(
+        (toolResultJson(denied.result).error as { code: string }).code,
+        "capability_denied",
+      );
+      const invalid = yield* harness.callTool({ ...call, args: { ...args, name: "two words" } });
+      assert.isTrue(isToolError(invalid.result));
+      assert.isEmpty(harness.dispatched);
+      const response = yield* harness.callTool({ ...call, args });
+      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+      assert.lengthOf(harness.dispatched, 1);
+      const command = harness.dispatched[0]!;
+      if (command.type !== "thread.activity.append") assert.fail("Expected a proposed skill.");
+      assert.equal(command.threadId, "thread-parent");
+      assert.equal(command.activity.kind, "skill.proposed");
+      assert.deepEqual(command.activity.payload, args);
+      assert.equal(toolResultJson(response.result).status, "awaiting_user_review");
+      harness.setThreadDetail(
+        makeThreadDetail(makeThreadShell("thread-parent", { latestTurn: null })),
+      );
+      const inactive = yield* harness.callTool({ ...call, args });
+      assert.equal(
+        (toolResultJson(inactive.result).error as { code: string }).code,
+        "caller_turn_inactive",
+      );
+      assert.lengthOf(harness.dispatched, 1);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
   it.effect("persists suggested automations as pending and surfaces a proposal card", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {

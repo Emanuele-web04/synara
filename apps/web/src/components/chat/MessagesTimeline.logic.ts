@@ -1401,6 +1401,7 @@ export function isStandaloneWorkEntry(
   entry: Pick<
     WorkLogEntry,
     | "connectorProposalId"
+    | "skillProposal"
     | "secretRequest"
     | "synaraWorkerNotice"
     | "matesNotice"
@@ -1414,6 +1415,7 @@ export function isStandaloneWorkEntry(
 ): boolean {
   return Boolean(
     entry.connectorProposalId ||
+    entry.skillProposal ||
     entry.secretRequest ||
     entry.synaraWorkerNotice ||
     entry.matesNotice ||

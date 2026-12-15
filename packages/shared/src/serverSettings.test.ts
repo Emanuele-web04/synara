@@ -250,3 +250,25 @@ describe("settingsChangedBeyondNewThreadDefaults", () => {
     ).toBe(true);
   });
 });
+
+describe("skill project visibility patches", () => {
+  it("merges one project's disabled list without dropping another project", () => {
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      skills: {
+        disabled: ["global"],
+        projectDisabled: { "/repo-a": ["local-a"] },
+      },
+    };
+
+    const next = applyServerSettingsPatch(current, {
+      skills: { projectDisabled: { "/repo-b": ["local-b"] } },
+    });
+
+    expect(next.skills.disabled).toEqual(["global"]);
+    expect(next.skills.projectDisabled).toEqual({
+      "/repo-a": ["local-a"],
+      "/repo-b": ["local-b"],
+    });
+  });
+});

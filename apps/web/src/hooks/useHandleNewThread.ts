@@ -62,6 +62,8 @@ import { useTerminalStateStore } from "../terminalStateStore";
 import { useTranslation } from "~/i18n";
 
 export interface NewThreadNavigationOptions {
+  /** Open an independent draft without replacing the project's unsent chat. */
+  skillCreatorScope?: DraftThreadState["skillCreatorScope"];
   /** Cancels staged draft creation before its route commits. */
   signal?: AbortSignal;
   /** Prepare the draft only; the controlling dialog commits the route after checking its lifetime. */
@@ -135,6 +137,8 @@ export function useHandleNewThread() {
     }
 
     const entryPoint = options?.entryPoint ?? "chat";
+    const skillCreatorScope = navigation?.skillCreatorScope;
+    const shouldForceFreshThread = options?.fresh === true || Boolean(skillCreatorScope);
     const defaultEnvMode =
       (entryPoint === "chat"
         ? useProjectEnvironmentStore.getState().envModeByProjectId[projectId]
@@ -160,7 +164,7 @@ export function useHandleNewThread() {
         draftWorktreePath: draftThread?.worktreePath ?? null,
         worktreePath: options?.worktreePath ?? null,
         hasExplicitWorktreePath: options?.worktreePath !== undefined,
-        fresh: options?.fresh === true,
+        fresh: shouldForceFreshThread,
         envMode: options?.envMode ?? draftThread?.envMode ?? defaultEnvMode,
         serverCwd,
         providerStatuses,
@@ -201,7 +205,6 @@ export function useHandleNewThread() {
       setProjectDraftThreadId,
       setModelSelection,
     } = useComposerDraftStore.getState();
-    const shouldForceFreshThread = options?.fresh === true;
 
     const storedDraftThreadCandidate = getDraftThreadByProjectId(projectId, entryPoint);
     const latestActiveDraftThreadCandidate: DraftThreadState | null = focusedThreadId
@@ -459,7 +462,11 @@ export function useHandleNewThread() {
         // Keep the previous routed draft alive while the destination loads. Replacing the
         // project's primary slot earlier makes the route guard redirect the old URL to Home.
         stage: () => {
-          registerDraftThread(threadId, { projectId, ...draftSeed });
+          registerDraftThread(threadId, {
+            projectId,
+            ...draftSeed,
+            ...(skillCreatorScope ? { skillCreatorScope } : {}),
+          });
           activateThreadEntryPoint(threadId);
           // Seed the draft from the sticky (last-used) selection so a new chat
           // reopens with the model and options used most recently.

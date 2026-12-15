@@ -203,6 +203,7 @@ export const createComposerDraftStoreState =
       }
       set((state) => {
         const existingThread = state.draftThreadsByThreadId[threadId];
+        if (existingThread?.skillCreatorScope) return state;
         const nextDraftThread = buildDraftThreadState({
           projectId,
           existingThread,
@@ -254,6 +255,7 @@ export const createComposerDraftStoreState =
         const worktreePath = options.worktreePath ?? null;
         const nextDraftThread: DraftThreadState = {
           projectId: options.projectId,
+          ...(options.skillCreatorScope ? { skillCreatorScope: options.skillCreatorScope } : {}),
           createdAt: options.createdAt ?? new Date().toISOString(),
           runtimeMode: options.runtimeMode ?? DEFAULT_RUNTIME_MODE,
           interactionMode: options.interactionMode ?? DEFAULT_INTERACTION_MODE,
@@ -295,15 +297,18 @@ export const createComposerDraftStoreState =
         if (draftThreadStatesEqual(existing, nextDraftThread)) {
           return state;
         }
+        const draftThreadsByThreadId = {
+          ...state.draftThreadsByThreadId,
+          [threadId]: nextDraftThread,
+        };
+        // A branch or workspace change must not claim the project's ordinary composer.
+        if (existing.skillCreatorScope) return { draftThreadsByThreadId };
         const nextProjectDraftThreadIdByProjectId: Record<string, ThreadId> = {
           ...removeProjectDraftMappingsForThread(state.projectDraftThreadIdByProjectId, threadId),
           [projectDraftThreadMappingKey(nextProjectId, nextDraftThread.entryPoint)]: threadId,
         };
         return {
-          draftThreadsByThreadId: {
-            ...state.draftThreadsByThreadId,
-            [threadId]: nextDraftThread,
-          },
+          draftThreadsByThreadId,
           projectDraftThreadIdByProjectId: nextProjectDraftThreadIdByProjectId,
         };
       });
@@ -311,6 +316,9 @@ export const createComposerDraftStoreState =
     moveDraftThreadToProject: (threadId, projectId, options) => {
       if (threadId.length === 0 || projectId.length === 0) {
         return;
+      }
+      if (get().getDraftThread(threadId)?.skillCreatorScope) {
+        return get().setDraftThreadContext(threadId, { ...options, projectId });
       }
       set((state) => {
         const existing = state.draftThreadsByThreadId[threadId];
@@ -404,6 +412,11 @@ export const createComposerDraftStoreState =
       set((state) => {
         const nextProjectDraftThreadIdByProjectId: Record<string, ThreadId> = {};
         const removedThreadIds = new Set<ThreadId>();
+        for (const [id, thread] of Object.entries(state.draftThreadsByThreadId)) {
+          if (thread.skillCreatorScope && thread.projectId === projectId) {
+            removedThreadIds.add(ThreadId.makeUnsafe(id));
+          }
+        }
         for (const [mappingKey, threadId] of Object.entries(
           state.projectDraftThreadIdByProjectId,
         )) {

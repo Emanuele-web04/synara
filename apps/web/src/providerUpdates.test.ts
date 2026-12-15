@@ -105,7 +105,7 @@ function serverSettings(overrides: Partial<ServerSettings["providers"]> = {}): S
       ...overrides,
     },
     providerInstances: {},
-    skills: { disabled: [] },
+    skills: { disabled: [], projectDisabled: {} },
     newThreadDefaults: { modelSelectionByProvider: {}, activeProvider: null, runtimeMode: null },
   };
 }

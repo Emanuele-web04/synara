@@ -63,6 +63,7 @@ import {
 } from "./agentActivity.logic";
 import { AutomationCreatedCard } from "./AutomationCreatedCard";
 import { McpConnectorProposalCard } from "../settings/McpConnectorProposalCard";
+import { SkillProposalCard } from "../settings/skills/SkillProposalCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { MCP_CONNECTORS_ON } from "~/betaFeatures";
 import { BackgroundTaskRow } from "./BackgroundTaskRow";
@@ -863,6 +864,16 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   const automation = workEntry.automation;
   if (workEntry.secretRequest) {
     return <SecretRequestCard request={workEntry.secretRequest} threadId={threadId} />;
+  }
+  if (workEntry.skillProposal && threadId) {
+    return (
+      <SkillProposalCard
+        key={workEntry.id}
+        id={workEntry.id}
+        proposal={workEntry.skillProposal}
+        threadId={threadId}
+      />
+    );
   }
   if (workEntry.connectorProposalId) {
     return MCP_CONNECTORS_ON ? (
