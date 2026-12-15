@@ -1181,5 +1181,8 @@
   "delegatedThreadStatus_stopped": "Stopped",
   "delegatedThreadStatus_done": "Done",
   "replyingTo": "Replying to {{name}}",
-  "cancelReply": "Cancel reply"
+  "cancelReply": "Cancel reply",
+  "synaraIsPostingAnInboxUpdate": "Synara is posting an Inbox update",
+  "synaraPostedAnInboxUpdate": "Synara posted an Inbox update",
+  "synaraCouldnTPostAnInboxUpdate": "Synara couldn't post an Inbox update"
 }

@@ -60,6 +60,7 @@ export * from "./studio";
 export * from "./artifact";
 export * from "./inlineVisual";
 export * from "./inlineVisualSpec";
+export * from "./inboxUpdate";
 export * from "./filesystem";
 export * from "./device";
 export * from "./computer";

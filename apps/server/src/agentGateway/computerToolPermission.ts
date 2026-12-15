@@ -196,6 +196,8 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_update_todo",
   // Inline visuals (inlineVisualTools.ts; available in all builds)
   "synara_show_visual",
+  // Inbox updates (inboxUpdateTools.ts; pre-release builds)
+  "synara_inbox_update",
   // Private, thread-scoped artifacts. Publishing is exclusively an owner RPC.
   "synara_read_website",
   "synara_read_artifact",

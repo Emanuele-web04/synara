@@ -4,10 +4,17 @@ import { ProjectId, ThreadId, TodoId, type Todo } from "@synara/contracts";
 
 import type { SidebarThreadSummary, ThreadSession } from "../../types";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
-import { toLocalDueDate, type TaskRowModel, type TaskStatusKind } from "../tasks/tasks.logic";
+import {
+  NEEDS_APPROVAL_DETAIL,
+  toLocalDueDate,
+  type TaskRowModel,
+  type TaskStatus,
+  type TaskStatusKind,
+} from "../tasks/tasks.logic";
 import type { StatsGetRecapResult } from "@synara/contracts";
 
 import {
+  buildInboxTriageFeed,
   collectNeedsYouItems,
   compareWithYesterday,
   countNeedsYouActions,
@@ -20,6 +27,8 @@ import {
   sumRecapBefore,
   summarizeInboxSlots,
   type InboxDayRange,
+  type InboxFeedItem,
+  type InboxTasks,
 } from "./inbox.logic";
 
 // Local wall-clock instants, so the expectations hold in any test timezone.
@@ -372,6 +381,141 @@ describe("groupInboxThreads", () => {
     expect(groups.working.map((thread) => thread.id)).toEqual(["working"]);
     expect(groups.finished.map((thread) => thread.id)).toEqual(["unread"]);
     expect(groups.failed).toEqual([]);
+  });
+});
+
+const kinds = (items: readonly InboxFeedItem[]) =>
+  items.map((item) => [item.kind, item.type === "thread" ? item.thread.id : item.task.todo.id]);
+
+describe("buildInboxTriageFeed", () => {
+  const unseen = { lastVisitedAt: "2026-09-30T08:00:00.000Z" };
+  const failedTurn = {
+    turnId: "turn-failed",
+    state: "error",
+    requestedAt: "2026-09-30T08:30:00.000Z",
+    startedAt: "2026-09-30T08:30:00.000Z",
+    completedAt: "2026-09-30T08:45:00.000Z",
+  } as SidebarThreadSummary["latestTurn"];
+  const running = {
+    latestTurn: {
+      turnId: "turn-running",
+      state: "running",
+      requestedAt: "2026-09-30T08:30:00.000Z",
+      startedAt: "2026-09-30T08:30:00.000Z",
+      completedAt: null,
+    } as SidebarThreadSummary["latestTurn"],
+    session: {
+      provider: "codex",
+      status: "running",
+      activeTurnId: "turn-running",
+      createdAt: "2026-09-30T08:00:00.000Z",
+      updatedAt: "2026-09-30T08:30:00.000Z",
+      orchestrationStatus: "running",
+    } as ThreadSession,
+  };
+  it("shows an agent's thread only while it asks; the user's own work keeps every list", () => {
+    const agent = { creationSource: "synara_mcp" as const };
+    const threads = [
+      makeThread("agent-ask", { ...agent, hasPendingApprovals: true }),
+      makeThread("agent-finished", { ...agent, ...unseen }),
+      makeThread("agent-failed", { ...agent, ...unseen, latestTurn: failedTurn }),
+      makeThread("agent-running", { ...agent, ...running }),
+      makeThread("own-input", { hasPendingUserInput: true }),
+      makeThread("own-failed", { ...unseen, latestTurn: failedTurn }),
+      makeThread("own-finished", unseen),
+      makeThread("own-running", running),
+      makeThread("own-returned", {
+        snoozeReminderAt: "2026-09-30T09:30:00.000Z",
+        snoozedUntil: null,
+      }),
+    ];
+
+    const feed = buildInboxTriageFeed({ threads, allThreads: threads, tasks: null });
+
+    expect(kinds(feed.needsYou)).toEqual([
+      ["approval", "agent-ask"],
+      ["input", "own-input"],
+      ["failed", "own-failed"],
+      ["reminder", "own-returned"],
+    ]);
+    expect(kinds(feed.running)).toEqual([["running", "own-running"]]);
+    expect(kinds(feed.done)).toEqual([["unread", "own-finished"]]);
+    // The day view still lists a returned reminder with the finished threads.
+    expect(groupInboxThreads(threads).finished.map((thread) => thread.id)).toContain(
+      "own-returned",
+    );
+  });
+
+  it("lists a subagent only when it asks under a listed thread, until the ask is dismissed", () => {
+    const parent = makeThread("parent");
+    const parentThreadId = parent.id;
+    const asking = makeThread("subagent-ask", { parentThreadId, hasPendingApprovals: true });
+    const all = [
+      parent,
+      asking,
+      makeThread("subagent-finished", { parentThreadId, ...unseen }),
+      makeThread("hub-subagent-ask", {
+        parentThreadId: ThreadId.makeUnsafe("hub-worker"),
+        hasPendingUserInput: true,
+      }),
+    ];
+
+    const feed = buildInboxTriageFeed({ threads: [parent], allThreads: all, tasks: null });
+
+    expect(kinds(feed.needsYou)).toEqual([["approval", "subagent-ask"]]);
+    expect(feed.needsYou[0]).toMatchObject({ dismissalKey: pillKey(asking) });
+    expect(feed.done).toEqual([]);
+    const dismissed = { [asking.id]: pillKey(asking) };
+    expect(
+      buildInboxTriageFeed({ threads: [parent], allThreads: all, tasks: null, dismissed }).needsYou,
+    ).toEqual([]);
+  });
+
+  it("folds today's to-dos in: one item per task, each status in its place", () => {
+    const chat = (id: string) => ThreadId.makeUnsafe(id);
+    const threads = [
+      // Chats that to-dos link: the to-do carries each one's state instead.
+      makeThread("chat-asks", { hasPendingApprovals: true }),
+      makeThread("chat-finished", unseen),
+      makeThread("chat-running", running),
+      // The user's own chats keep their place.
+      makeThread("own-input", { hasPendingUserInput: true }),
+      makeThread("own-finished", unseen),
+    ];
+    const needsApproval: TaskRowModel = {
+      ...row("task-needs", "needs", { threadId: chat("chat-asks") }),
+      status: { kind: "needs", label: "needs", detail: NEEDS_APPROVAL_DETAIL } as TaskStatus,
+    };
+    const tasks: InboxTasks = {
+      open: [
+        row("task-due", "todo", { dueDate: due(9, 30) }),
+        row("task-review", "review", { threadId: chat("chat-finished") }),
+        needsApproval,
+        row("task-stopped", "stopped"),
+        row("task-running", "running", { threadId: chat("chat-running") }),
+        row("task-starting", "starting"),
+      ],
+      doneToday: [row("task-done", "done")],
+      overdue: 0,
+    };
+
+    const feed = buildInboxTriageFeed({ threads, allThreads: threads, tasks });
+
+    expect(kinds(feed.needsYou)).toEqual([
+      ["needs", "task-needs"],
+      ["input", "own-input"],
+      ["stopped", "task-stopped"],
+      ["review", "task-review"],
+      ["todo", "task-due"],
+    ]);
+    expect(kinds(feed.running)).toEqual([
+      ["running", "task-running"],
+      ["starting", "task-starting"],
+    ]);
+    expect(kinds(feed.done)).toEqual([
+      ["unread", "own-finished"],
+      ["done", "task-done"],
+    ]);
   });
 });
 

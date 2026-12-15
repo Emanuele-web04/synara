@@ -9,6 +9,7 @@ import {
   desktopFlavorFromProtocol,
   GROUPS_BETA_FEATURE,
   INBOX_BETA_FEATURE,
+  INBOX_UPDATES_BETA_FEATURE,
   INLINE_VISUALS_BETA_FEATURE,
   isBetaFeatureEnabled,
   MCP_CONNECTORS_BETA_FEATURE,
@@ -48,6 +49,11 @@ export const MATES_ON = isBetaFeatureOn(MATES_BETA_FEATURE);
  * Inbox is available in all builds. Tasks within it retain their separate gate.
  */
 export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
+/**
+ * Inbox updates (pre-release only): agents' `synara_inbox_update` cards in the Inbox feed. The
+ * server offers the tool only where this is on.
+ */
+export const INBOX_UPDATES_ON = isBetaFeatureOn(INBOX_UPDATES_BETA_FEATURE);
 
 /**
  * Inbox chat recaps are available with a Beta label: the short recap the

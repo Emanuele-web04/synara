@@ -492,6 +492,8 @@ export const AppSettingsSchema = Schema.Struct({
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
   // Inbox chat recaps (Beta): the server writes a short recap when a chat finishes.
   inboxChatRecapsEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Local-only (Beta): the Inbox opens as a triage feed of what needs the user.
+  inboxTriageFeed: Schema.Boolean.pipe(withDefaults(() => false)),
   // Server-backed: how long an idle side chat stays usable before it expires.
   sidechatExpiry: SidechatExpiry.pipe(withDefaults(() => "1h" as const satisfies SidechatExpiry)),
   // Server-backed: the word cap for auto-generated thread titles.

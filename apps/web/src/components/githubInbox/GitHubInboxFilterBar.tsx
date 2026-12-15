@@ -6,7 +6,6 @@
 // Layer: GitHub inbox presentation
 // Exports: GitHubInboxFilterBar
 
-import { COARSE_HIT_AREA_TALL_CLASS_NAME, FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import type { GitHubInboxSort, ProjectId } from "@synara/contracts";
 import type { ReactNode } from "react";
 
@@ -16,17 +15,13 @@ import type {
   GitHubInboxStateFilter,
 } from "~/appSettings";
 import {
-  CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
-  CHAT_SURFACE_CONTROL_HOVER_CLASS_NAME,
-  CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME,
-} from "~/components/chat/chatHeaderControls";
-import {
   ComposerPickerMenuPopup,
   ComposerPickerMenuSubPopup,
 } from "~/components/chat/ComposerPickerMenuPopup";
 import { MENU_ICON_CLASS_NAME } from "~/components/chat/composerPickerStyles";
 import type { ProjectMenuPickerOption } from "~/components/ProjectMenuPicker";
 import { GitHubLabelDot } from "~/components/pullRequest/GitHubLabelChips";
+import { CountTabs } from "~/components/CountTabs";
 import { SidebarPanelTitle } from "~/components/SidebarPanelTitle";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -44,7 +39,6 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { SearchInput } from "~/components/ui/search-input";
-import { useRadioGroupKeyboardNav } from "~/hooks/useRadioGroupKeyboardNav";
 import {
   EllipsisIcon,
   FilterIcon,
@@ -103,68 +97,6 @@ const KIND_TABS: ReadonlyArray<{
   { value: "pullRequest", labelKey: "git:pullRequests", shortKey: "git:pullRequestsShort" },
   { value: "issue", labelKey: "git:issues", shortKey: "git:issues" },
 ];
-const KIND_VALUES = KIND_TABS.map((tab) => tab.value);
-
-/** Kind as quiet text tabs, in the same fill and ink as the detail's tabs, at list size. */
-function KindTabs({
-  value,
-  counts,
-  onChange,
-}: {
-  value: GitHubInboxKindFilter;
-  counts: GitHubInboxKindCounts | null;
-  onChange: (kind: GitHubInboxKindFilter) => void;
-}) {
-  const { t } = useTranslation();
-
-  const radioItemProps = useRadioGroupKeyboardNav({
-    values: KIND_VALUES,
-    value,
-    onValueChange: onChange,
-  });
-  return (
-    <div role="radiogroup" aria-label={t("git:kind")} className="flex items-center gap-0.5">
-      {KIND_TABS.map((tab) => {
-        const active = tab.value === value;
-        const count = counts?.[tab.value];
-        return (
-          <button
-            key={tab.value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            aria-label={
-              count === undefined
-                ? t(tab.labelKey)
-                : t("workspace:symbol2", { value0: t(tab.labelKey), value1: count })
-            }
-            className={cn(
-              "flex h-5 items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors",
-              FOCUS_RING_CLASS_NAME,
-              COARSE_HIT_AREA_TALL_CLASS_NAME,
-              active
-                ? CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME
-                : cn(
-                    CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME,
-                    CHAT_SURFACE_CONTROL_HOVER_CLASS_NAME,
-                  ),
-            )}
-            onClick={() => onChange(tab.value)}
-            {...radioItemProps(tab.value)}
-          >
-            {t(tab.shortKey)}
-            {count === undefined ? null : (
-              <span className="text-ui-xs font-normal tabular-nums text-muted-foreground">
-                {count}
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 /** One active filter, named in full, with its own remove button. */
 function ActiveFilterChip({
   label,
@@ -457,7 +389,17 @@ export function GitHubInboxFilterBar({
             if (onPasteReference(event.clipboardData.getData("text"))) event.preventDefault();
           }}
         />
-        <KindTabs value={filters.kind} counts={kindCounts} onChange={onKindChange} />
+        <CountTabs
+          value={filters.kind}
+          ariaLabel={t("git:kind")}
+          options={KIND_TABS.map((tab) => ({
+            value: tab.value,
+            label: t(tab.labelKey),
+            shortLabel: t(tab.shortKey),
+            count: kindCounts?.[tab.value],
+          }))}
+          onChange={onKindChange}
+        />
         {menuFilterCount > 0 ? (
           <div className="flex flex-wrap items-center gap-1" aria-label={t("git:activeFilters")}>
             {filters.state !== "open" ? (
