@@ -69,14 +69,23 @@ export class SurfaceWindows implements ChildWindowKind {
   readonly #windows = new Map<string, BrowserWindow>();
   readonly #workAreas: () => readonly DesktopWindowBounds[];
   readonly #onZoom: (surfaceId: string, action: DesktopZoomShortcutAction) => void;
+  readonly #onClosedByUser: (surfaceId: string) => void;
+  readonly #appLeaving: () => boolean;
+  #closingAll = false;
 
   constructor(options: {
     readonly workAreas: () => readonly DesktopWindowBounds[];
     /** A zoom shortcut pressed in a surface: the renderer zooms that surface (CSS), not the page. */
     readonly onZoom: (surfaceId: string, action: DesktopZoomShortcutAction) => void;
+    /** The user closed a surface's window (⌘W, the window menu): it is gone for good. */
+    readonly onClosedByUser: (surfaceId: string) => void;
+    /** Quitting closes every window too, but the surfaces must come back on the next launch. */
+    readonly appLeaving: () => boolean;
   }) {
     this.#workAreas = options.workAreas;
     this.#onZoom = options.onZoom;
+    this.#onClosedByUser = options.onClosedByUser;
+    this.#appLeaving = options.appLeaving;
   }
 
   accepts(frameName: string): boolean {
@@ -113,6 +122,11 @@ export class SurfaceWindows implements ChildWindowKind {
       event.preventDefault();
       this.#onZoom(id, action);
     });
+    window.on("close", () => {
+      if (!this.#closingAll && !this.#appLeaving() && this.#windows.get(id) === window) {
+        this.#onClosedByUser(id);
+      }
+    });
     window.once("closed", () => {
       if (this.#windows.get(id) === window) this.#windows.delete(id);
     });
@@ -133,9 +147,15 @@ export class SurfaceWindows implements ChildWindowKind {
     });
   }
 
-  /** The renderer that drew them reloaded or died: their documents are gone, so are they. */
+  /** The renderer that drew them reloaded, died or closed: their documents are gone, so are
+   *  they. Their surfaces stay saved and reopen with the renderer. */
   closeAll(): void {
-    for (const window of this.#windows.values()) if (!window.isDestroyed()) window.destroy();
+    this.#closingAll = true;
+    try {
+      for (const window of this.#windows.values()) if (!window.isDestroyed()) window.destroy();
+    } finally {
+      this.#closingAll = false;
+    }
     this.#windows.clear();
   }
 }

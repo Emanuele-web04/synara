@@ -1395,6 +1395,8 @@ export interface DesktopBridge {
     onZoomShortcut: (
       listener: (surfaceId: string, action: DesktopSurfaceZoomAction) => void,
     ) => () => void;
+    /** The user closed a surface's window itself; quitting or a reload never reports one. */
+    onClosed: (listener: (surfaceId: string) => void) => () => void;
   };
   storageMigration: {
     readSnapshot: () => SynaraStorageSnapshot | null;

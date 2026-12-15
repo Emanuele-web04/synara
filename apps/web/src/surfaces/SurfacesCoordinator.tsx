@@ -54,8 +54,6 @@ import {
 
 type SurfacesBridge = NonNullable<NonNullable<typeof window.desktopBridge>["surfaces"]>;
 
-/** How long after its window closes a surface waits to see whether the whole app is leaving. */
-const CLOSED_WINDOW_GRACE_MS = 300;
 const RECENT_CHATS = 10;
 const SWITCHER_PROJECTS = 8;
 
@@ -71,15 +69,6 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
   const focusRequest = useSurfaceStore((store) => store.focusRequest);
   const live = useRef(new Map<string, DetachedWindow>());
   const [views, setViews] = useState<ReadonlyMap<string, DetachedWindow>>(new Map());
-  const leaving = useRef(false);
-
-  useEffect(() => {
-    const onLeave = () => {
-      leaving.current = true;
-    };
-    window.addEventListener("beforeunload", onLeave);
-    return () => window.removeEventListener("beforeunload", onLeave);
-  }, []);
 
   // One window per surface: open the missing ones, close the ones whose surface is gone. Windows
   // are opened and closed here, never by an effect cleanup that may re-run.
@@ -105,16 +94,6 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
         store.close(surface.id);
         continue;
       }
-      // Closed from outside (⌘W, the window menu): the surface goes too, unless the whole app is
-      // leaving, when it must come back on the next launch.
-      view.window.addEventListener("pagehide", () => {
-        window.setTimeout(() => {
-          if (leaving.current || live.current.get(surface.id) !== view) return;
-          live.current.delete(surface.id);
-          setViews(new Map(live.current));
-          useSurfaceStore.getState().close(surface.id);
-        }, CLOSED_WINDOW_GRACE_MS);
-      });
       live.current.set(surface.id, view);
       changed = true;
     }
@@ -133,6 +112,18 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
   useEffect(() => {
     if (focusRequest) live.current.get(focusRequest.id)?.window.focus();
   }, [focusRequest, views]);
+
+  // Closed from outside (⌘W, the window menu): the surface goes too. The desktop app reports
+  // only these, never the windows that close because the app quits or reloads.
+  useEffect(
+    () =>
+      bridge.onClosed((id) => {
+        if (!live.current.delete(id)) return;
+        setViews(new Map(live.current));
+        useSurfaceStore.getState().close(id);
+      }),
+    [bridge],
+  );
 
   useEffect(
     () =>

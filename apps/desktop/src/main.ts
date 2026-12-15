@@ -741,6 +741,12 @@ const surfaceWindows = new SurfaceWindows({
       mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.surfaces.zoom, surfaceId, action);
     }
   },
+  onClosedByUser: (surfaceId) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.surfaces.closed, surfaceId);
+    }
+  },
+  appLeaving: () => isQuitting || desktopShutdownComplete,
 });
 /** Renderer-drawn child windows, one allowlist: Point and ask's panel, then surfaces. */
 const childWindowKinds: readonly ChildWindowKind[] = [
@@ -6877,6 +6883,8 @@ function createWindow(): BrowserWindow {
 
   window.on("closed", () => {
     runningChatsQuitGuard.cancelPending();
+    // Surfaces are drawn by this window's renderer; they cannot outlive it.
+    surfaceWindows.closeAll();
     if (mainWindow === window) {
       mainWindow = null;
     }

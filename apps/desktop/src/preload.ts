@@ -507,6 +507,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IPC.surfaces.zoom, wrappedListener);
       return () => ipcRenderer.removeListener(IPC.surfaces.zoom, wrappedListener);
     },
+    onClosed: (listener: (surfaceId: string) => void) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, id: unknown) => {
+        if (typeof id === "string") listener(id);
+      };
+      ipcRenderer.on(IPC.surfaces.closed, wrappedListener);
+      return () => ipcRenderer.removeListener(IPC.surfaces.closed, wrappedListener);
+    },
   },
   notifications: {
     isSupported: () => ipcRenderer.invoke(IPC.notificationsIsSupported),

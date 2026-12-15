@@ -10,7 +10,12 @@ describe("childWindowKindFor", () => {
     attach: () => undefined,
     reloaded: () => undefined,
   };
-  const surfaces = new SurfaceWindows({ workAreas: () => [], onZoom: () => undefined });
+  const surfaces = new SurfaceWindows({
+    workAreas: () => [],
+    onZoom: () => undefined,
+    onClosedByUser: () => undefined,
+    appLeaving: () => false,
+  });
   const kinds = [panel, surfaces];
 
   it("gives each renderer-drawn window to the kind that owns its name", () => {
