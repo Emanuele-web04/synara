@@ -142,7 +142,6 @@ function section(
         gitCwd={cwd}
         enabled={options.enabled ?? true}
         activeThreadId={threadId}
-        // Link-only tests omit a project; status tests exercise the real mutation.
         projectId={options.projectId ?? null}
         configuredRepositories={[{ nameWithOwner: "example/synara" }]}
         onOpenUrl={vi.fn()}
@@ -458,7 +457,6 @@ describe("EnvironmentPullRequestSection", () => {
       .poll(() => document.body.textContent?.includes("Finding 0"), { timeout: 5000 })
       .toBe(true);
 
-    // Bot metadata markers are display noise and must never reach the popup.
     expect(document.body.textContent).not.toContain("DESCRIPTION START");
 
     const avatars = document.querySelectorAll('img[src*="avatars.githubusercontent.com"]');
@@ -492,7 +490,6 @@ describe("EnvironmentPullRequestSection thread links", () => {
     }));
   }
 
-  // The checkout sits on a branch without a PR; only the thread's links can name one.
   function createLinkedQueryClient() {
     const queryClient = new QueryClient();
     queryClients.add(queryClient);

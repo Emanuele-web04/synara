@@ -304,8 +304,6 @@ describe("pullRequestSetPinnedMutationOptions", () => {
     }
 
     const context = await Reflect.apply(options.onMutate, undefined, [input, undefined]);
-    // Simulate a cache source replacing the owned field before this mutation fails. Because
-    // the current value is no longer this mutation's optimistic value, it must be left alone.
     queryClient.setQueryData(listKey, {
       items: [{ ...identity, isPinned: false }],
     });

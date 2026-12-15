@@ -65,7 +65,6 @@ interface TurnState {
   readonly activeTurnStartedAt?: string;
 }
 
-/** The transcript as ChatView wires it: the real follow hook drives the list. */
 function Transcript({ turn = { timelineEntries: baseEntries } }: { turn?: TurnState }) {
   const listRef = useRef<LegendListRef | null>(null);
   const working = turn.activeTurnId !== undefined;
@@ -192,11 +191,8 @@ it("releases follow when the reader scrolls up over a visual", async () => {
   await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
   expect(followState()).toBe("following");
 
-  // Trusted wheel input over the iframe exercises actual browser ancestor scroll chaining.
   await userEvent.wheel(frame, { delta: { y: -120 } });
   await expect.poll(distanceFromEnd).toBeGreaterThan(60);
-  // Detached exactly as a wheel on the transcript would leave it, so the
-  // next message cannot snap the reader back.
   await expect.poll(followState).toBe("detached");
   const readingTop = list.scrollTop;
 
@@ -339,7 +335,6 @@ it("keeps a placed visual's page inside the answer when the turn settles", async
     element.textContent?.trim().startsWith("Worked for"),
   )!;
 
-  // Same frame and page, never reloaded: the value the reader set survives.
   expect(document.querySelector("iframe[data-inline-visual-frame]")).toBe(frame);
   frame.contentWindow!.postMessage({ ask: true }, "*");
   await expect.poll(() => probes.find((entry) => entry.probe === "value")?.value).toBe(7);
@@ -383,7 +378,6 @@ it("shows a visual the answer never placed only once the turn settles, under its
     client.clear();
   };
   await vi.waitUntil(() => document.body.textContent?.includes(ANSWER_LEAD));
-  // While the answer streams the visual waits rather than sitting above it.
   expect(document.querySelector("iframe[data-inline-visual-frame]")).toBeNull();
 
   await screen.rerender(view({ timelineEntries: turnEntries(true, false) }));

@@ -322,8 +322,6 @@ describe("TraitsPicker (Claude)", () => {
     await page.getByRole("button").click();
     await page.getByRole("menuitemradio", { name: "1M" }).click();
 
-    // A 1M thread can grow far beyond the normal compaction point: keep the explicit
-    // thread choice, but never leak it into sticky defaults for future threads.
     const sticky = useComposerDraftStore.getState().stickyModelSelectionByProvider.claudeAgent;
     expect(sticky?.provider === "claudeAgent" ? sticky.options?.autoCompactWindow : undefined).toBe(
       undefined,
@@ -449,9 +447,6 @@ describe("TraitsPicker (Codex)", () => {
       options: { fastMode: true },
     });
 
-    // The toggle flips in place: the menu stays open. (This harness passes
-    // `modelOptions` as a static prop, so the pressed state itself only
-    // re-renders in store-backed mounts like the Claude harness above.)
     await vi.waitFor(() => {
       expect(document.body.textContent ?? "").toContain("Effort");
     });

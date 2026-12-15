@@ -53,7 +53,6 @@ describe("mascotEyePath", () => {
       const [near, far] = MASCOT_FACES[shape].eyes;
       const ahead = mascotEyePath(far, 1);
       const aside = mascotEyePath(far, 1, IDLE_GLANCE);
-      // CSS moves between the two poses, so both must have the same commands.
       expect(aside.replace(/[-\d. ]+/g, "")).toBe(ahead.replace(/[-\d. ]+/g, ""));
       const farBefore = horizontalExtent(facePoints(far, ahead));
       const farAfter = horizontalExtent(facePoints(far, aside));

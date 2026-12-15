@@ -117,8 +117,6 @@ it("waits for the last edits before switching files", async () => {
     }),
   );
   await page.getByTitle("a.ts", { exact: true }).click();
-  // The saved document is now small, so reopening uses the intelligent editor.
-  // Its accessible input is not the document; inspect the real model and rows.
   await expect.element(page.getByRole("textbox", { name: "Edit a.ts" })).toBeInTheDocument();
   await expect.poll(() => reopened()?.getValue()).toBe("newest edit");
   // Monaco renders ordinary spaces as NBSPs; the model assertion above must

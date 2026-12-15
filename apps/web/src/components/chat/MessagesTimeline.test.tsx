@@ -70,8 +70,6 @@ vi.mock("@legendapp/list/react", async () => {
   return { LegendList };
 });
 
-// Baseline MessagesTimeline props shared across render tests; spread the
-// result and override individual props (or pass them as JSX after the spread).
 function makeTimelineBaseProps(nowIso: string | null = "2026-03-17T19:12:30.000Z") {
   return {
     hasMessages: true,
@@ -138,11 +136,7 @@ beforeAll(() => {
   });
 });
 
-// Warm the component module once: the first dynamic import pays the whole
-// component-graph transform, which exceeds the 5s per-test timeout on slow CI
-// runners (observed >10s under a full parallel suite). beforeAll keeps that
-// cost off any single test's clock; the explicit timeout keeps it off the
-// default 10s hook clock too.
+// Warm the module once: the first dynamic import exceeds the per-test timeout on slow CI runners.
 beforeAll(async () => {
   await import("./MessagesTimeline");
 }, 120_000);
@@ -839,7 +833,6 @@ describe("MessagesTimeline", () => {
 
   it("keeps a Claude agent task to one plain line without rendering its Markdown", async () => {
     const { MessagesTimeline } = await import("./MessagesTimeline");
-    // No working row: the task stays a transcript row instead of the indicator's claim.
     const markup = renderToStaticMarkup(
       <MessagesTimeline
         {...makeTimelineBaseProps()}
@@ -1130,8 +1123,6 @@ describe("MessagesTimeline", () => {
 
     expect(markup).toContain("Worked for ");
     expect(markup).toContain(">done</p>");
-    // Trailing work folds into the terminal reply's collapsed disclosure rather
-    // than leaving a detached work row at the end of the transcript.
     expect(markup).not.toContain("Tool 1");
     expect(markup).not.toContain("Tool 2");
     expect(markup).not.toContain('data-timeline-row-kind="work"');
@@ -1278,8 +1269,6 @@ describe("MessagesTimeline", () => {
     expect(claudeMarkup).toContain("Synara is creating a thread");
     expect(claudeMarkup).not.toContain("Synara__synara_create_thread");
 
-    // A provider may misclassify an MCP action containing "create" or "list"
-    // as a file change. Tool identity still wins over that transport category.
     const codexMarkup = renderToStaticMarkup(
       <MessagesTimeline
         {...baseProps}
@@ -1518,8 +1507,6 @@ describe("MessagesTimeline", () => {
         timelineEntries={[...workEntries]}
       />,
     );
-    // Mid-turn the finished call waits in the working row's claim until text
-    // settles it; the created threads already show, live, under it.
     expect(liveMarkup).toContain('data-working-state="thinking"');
     expect(liveMarkup).toContain('data-synara-thread-creation-card="true"');
 
@@ -1551,8 +1538,6 @@ describe("MessagesTimeline", () => {
       />,
     );
 
-    // The original MCP tool call is preserved inside the settled turn's
-    // turn header disclosure; the recap is an additional final artifact.
     expect(markup).toContain(TURN_HEADER_MARKER);
     expect(markup).toContain('data-synara-thread-creation-card="true"');
     expect(markup.split('data-synara-thread-creation-card="true"')).toHaveLength(2);
@@ -1903,7 +1888,6 @@ describe("MessagesTimeline", () => {
     expect(markup).toContain("Beta survey");
     expect(markup).toContain("Gamma page");
     expect(markup).toContain("needs your approval");
-    // Three thread links — no full work-entry chrome around them.
     expect(markup.match(/<button/g)?.length).toBeGreaterThanOrEqual(3);
   });
 });

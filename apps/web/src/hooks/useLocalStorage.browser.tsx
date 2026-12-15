@@ -69,8 +69,6 @@ describe("useLocalStorage cross-window synchronization", () => {
       expect(shared).toEqual({ count: 1 });
       expect(second.result.current[0]).toBe(shared);
 
-      // Re-normalizing to the same stored value is what every settings subscriber does on
-      // mount: it must not hand either subscriber a new object to re-render for.
       flushSync(() => first.result.current[1]((previous) => ({ ...previous })));
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(first.result.current[0]).toBe(shared);

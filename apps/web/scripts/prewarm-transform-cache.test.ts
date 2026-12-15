@@ -13,8 +13,6 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
 });
 
-// A pre-warmed entry that differs in key or bytes from the browser lane's own
-// would be silently ignored or, worse, served in place of the real compile.
 it("writes the entry a browser test's compile writes, at the same key", async () => {
   const directory = await fs.mkdtemp(path.join(tmpdir(), "synara-prewarm-"));
   roots.push(directory);

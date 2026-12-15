@@ -663,7 +663,6 @@ describe("queued composer drain watcher", () => {
     useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("queued-2"));
     holdQueuedComposerTurnsForStop(THREAD_ID);
 
-    // Claude can settle a stopped turn as "completed"; the recorded stop still holds.
     seedThread(
       makeThread({
         id: THREAD_ID,
@@ -1010,8 +1009,6 @@ describe("queued composer drain watcher", () => {
     useComposerDraftStore
       .getState()
       .enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("queued-after-chat-send"));
-    // The open chat sent a message and the server accepted it, but its turn has not
-    // started yet. The user switches chats in that gap.
     updateThreadDispatch(THREAD_ID, (current) => ({
       ...current,
       localDispatch: createLocalDispatchSnapshot(idleThread),

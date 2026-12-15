@@ -127,7 +127,6 @@ describe("canvas editor commands", () => {
         "Next frame",
         "Previous frame",
       ]);
-      // The right-click cleared the selection; the chosen row hid the UI.
       expect(selection()).toEqual([]);
       await vi.waitFor(() => expect(useCanvasEditorStore.getState().uiHidden).toBe(true));
 
@@ -455,7 +454,6 @@ describe("canvas editor commands", () => {
         label("f1").querySelector("[data-canvas-cover-marker]")?.getAttribute("aria-label"),
       ).toBe("Cover");
       expect(label("f2").querySelector("[data-canvas-cover-marker]")).toBeNull();
-      // f3 sits 10 px under f1: its label row would cover f1, so it stays hidden until selected.
       expect(getComputedStyle(label("f3")).display).toBe("none");
       expect(getComputedStyle(label("f2")).display).not.toBe("none");
       select([{ kind: "frame", frameId: "f3" }]);

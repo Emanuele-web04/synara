@@ -88,7 +88,6 @@ it("blocks unlink throughout an in-flight start and restores recovery when its r
           selectedProviderModelOptions: undefined,
           handleProviderModelChange: () => {},
         },
-        // The existing-chat path never uses the new-chat model picker/catalog.
         catalog: {
           modelOptionsByProvider: {},
           runtimeMode: "approval-required",

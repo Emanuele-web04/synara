@@ -118,7 +118,6 @@ it("anchors a remote chat's hover card although its id carries quotes and bracke
     </div>,
   );
   const rect = createThreadHoverCardAnchor(remoteId).getBoundingClientRect();
-  // Found the row: a real vertical position and height, not the empty fallback rect.
   expect(rect.height).toBe(36);
   expect(rect.top).toBeGreaterThan(0);
   await mounted.unmount();

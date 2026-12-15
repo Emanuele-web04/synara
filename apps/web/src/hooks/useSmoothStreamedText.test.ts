@@ -53,8 +53,6 @@ describe("stepSmoothReveal", () => {
   });
 
   it("emits the catch-up commit even when the interval has not elapsed", () => {
-    // Mid-burst, one frame from catching up, with a commit only 4ms ago: the
-    // final characters must not be held hostage to the quantization gate.
     const state: SmoothRevealState = {
       shown: 101.5,
       velocity: 500,

@@ -45,7 +45,6 @@ describe("summarizeProviderAccounts", () => {
     const ids = summary.searchAccounts.map((account) => account.instanceId);
     expect(ids).toContain("codex_work");
     expect(ids).toContain("codex_off");
-    // A disabled agent is not on the Accounts page, so it is neither badged nor searchable.
     expect(ids).not.toContain("grok_work");
   });
 });

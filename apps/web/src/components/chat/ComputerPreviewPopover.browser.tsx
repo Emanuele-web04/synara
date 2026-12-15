@@ -54,7 +54,6 @@ beforeEach(() => {
 
 it("keeps a background session armed until the thread is viewed, then goes live", async () => {
   useComputerPreviewStore.getState().requestPreviewSurface(threadId);
-  // No surface mounted: the session waits armed instead of going live.
   expect(session()?.phase).toBe("armed");
 
   const screen = await render(<ComputerPreviewPopover threadId={threadId} />);

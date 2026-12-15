@@ -510,8 +510,6 @@ describe("wsNativeApi", () => {
       projectId,
     });
 
-    // The dialog's cleanup fires while the panel still holds a subscription —
-    // the transport stream must stay up.
     await api.projectAgent.unsubscribe({ projectId });
     expect(unsubscribeProjectAgentEventsMock).not.toHaveBeenCalled();
 

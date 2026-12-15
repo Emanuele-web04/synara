@@ -97,7 +97,6 @@ it.each([360])(
     });
     const add = page.getByRole("button", { name: "Add another shortcut for Toggle sidebar" });
     await expect.element(change).toBeVisible();
-    // Browser hit-testing must reach the actual edit button, rather than an off-card control.
     await change.click();
     await expect.element(page.getByRole("dialog")).toHaveTextContent("Toggle sidebar");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();

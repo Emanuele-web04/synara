@@ -152,8 +152,6 @@ describe("deriveKanbanColumn", () => {
   });
 
   it("ignores pending approvals/input once the session is dead", () => {
-    // A crashed/closed session can never receive the answer; the request must
-    // not pin the thread to In Progress forever.
     expect(
       deriveKanbanColumn(
         makeSidebarThreadSummary({
@@ -172,7 +170,6 @@ describe("deriveKanbanColumn", () => {
         }),
       ),
     ).toBe("done");
-    // A live (or not-yet-known) session keeps the request actionable.
     expect(
       deriveKanbanColumn(
         makeSidebarThreadSummary({
@@ -454,9 +451,6 @@ describe("buildKanbanBoard optimistic dispatch", () => {
     ...overrides,
   });
 
-  // A dispatched drop renders its thread In Progress ahead of runtime state and
-  // suppresses the draft/done duplicates; a thread that is already naturally
-  // In Progress is left untouched by a stale entry.
   it.each([
     {
       name: "draft thread",
@@ -633,8 +627,6 @@ describe("resolveOptimisticDispatchOutcome", () => {
   });
 
   it("keeps watching through the connecting pre-init window", () => {
-    // The early "starting" status must not settle the entry: provider init can
-    // still fail, and the failure toast depends on the entry being alive.
     expect(
       resolveOptimisticDispatchOutcome(
         entry(null),
@@ -683,7 +675,6 @@ describe("resolveOptimisticDispatchOutcome", () => {
   });
 
   it("fails when the session closes after the drop without a turn", () => {
-    // Manual stop or silent provider shutdown mid-init: the dispatch never ran.
     expect(
       resolveOptimisticDispatchOutcome(
         entry(null),
@@ -714,7 +705,6 @@ describe("resolveOptimisticDispatchOutcome", () => {
   });
 
   it("prefers settled over failed when the turn ran before erroring", () => {
-    // The turn existed (even if it errored): real runtime state owns the card.
     expect(
       resolveOptimisticDispatchOutcome(
         entry(null),
@@ -1011,10 +1001,6 @@ const FROZEN_NOW_MS = Date.parse("2026-03-09T12:00:00.000Z");
 const FROZEN_NOW_ISO = new Date(FROZEN_NOW_MS).toISOString();
 
 describe("deriveKanbanColumnV2 (web adapter)", () => {
-  // The adapter projects the web summary into the shared derivation with the
-  // board clock; a fresh heartbeat keeps live work In Progress (a stale one
-  // ages into stuck/awaitingYou instead), and the adapter reads the shared
-  // `orchestrationStatus` union, not the legacy phase.
   it.each([
     {
       name: "pending approval under a live session",
@@ -1194,9 +1180,6 @@ describe("buildKanbanBoard v2 mode", () => {
         isNeedsReviewActive: true,
       }),
     ).projects[0]!;
-    // Only the live-confirmed review card survives; every unflagged insertion
-    // path — draft column, forced-optimistic In Progress, promotion-gap
-    // synthesis — stays out of the filtered board and the count.
     expect(project.draft).toHaveLength(0);
     expect(project.inProgress).toHaveLength(0);
     expect(project.done.map((card) => card.threadId)).toEqual(["thread-review"]);

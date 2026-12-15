@@ -101,8 +101,6 @@ describe("HostRow", () => {
     expect(renderHostRow({ host: makeHost({ mine: true }) })).not.toContain("workspace");
   });
 
-  // An absent `mine` means the server did not say; claiming ownership would
-  // offer controls the API then refuses.
   it("treats an unset owner flag as not mine", () => {
     const { mine: _mine, ...withoutMine } = makeHost();
     expect(renderHostRow({ host: withoutMine as AccountHost })).toContain(

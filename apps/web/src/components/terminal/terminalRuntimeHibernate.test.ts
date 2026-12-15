@@ -372,14 +372,11 @@ describe("terminalRuntime hibernate and resume", () => {
     detachRuntimeFromContainer(entry);
     expect(term.options.cursorBlink).toBe(false);
 
-    // PTY output arrives while parked/hidden: must NOT write to offscreen xterm DOM,
-    // MUST immediately ACK backend PTY so background commands keep running.
     emitOutput("t1", "default", "bg-line-1\r\n");
     emitOutput("t1", "default", "bg-line-2\r\n");
     expect(term.write).not.toHaveBeenCalled();
     expect(hoisted.ackOutput).toHaveBeenCalledTimes(2);
 
-    // Theme mutations while hidden must not refresh offscreen xterm DOM.
     hoisted.observerInstances[0]?.callback();
     expect(term.refresh).not.toHaveBeenCalled();
 
@@ -514,8 +511,6 @@ describe("terminalRuntime hibernate and resume", () => {
     expect(hoisted.openApi).toHaveBeenCalledTimes(1);
     expect(entry.needsSnapshotReconcileOnShow).toBe(true);
 
-    // Hide & show again with concurrent live output arriving while snapshot #1 is in flight ->
-    // must automatically retry snapshot #2 and only clear recovery flag after replay succeeds.
     let resolveFirst!: (value: unknown) => void;
     hoisted.openApi.mockImplementationOnce(
       () =>

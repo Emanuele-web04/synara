@@ -556,7 +556,6 @@ describe("fills", () => {
         { color: "rgb(0, 0, 255)", position: 100 },
       ],
     });
-    // Missing positions are filled in as CSS does; a double position becomes two stops.
     expect(parseGradient("linear-gradient(to right, red, white, blue)")).toMatchObject({
       angle: 90,
       direction: "to right",

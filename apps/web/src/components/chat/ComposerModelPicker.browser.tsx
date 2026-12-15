@@ -642,16 +642,12 @@ describe("ComposerModelPicker", () => {
       const closedWidth = trigger.element().getBoundingClientRect().width;
       await trigger.click();
 
-      // The covered label keeps sizing the pill; a resize under the cursor would make
-      // Base UI cancel the open on mouseup.
       await expect.element(page.getByText("Select effort")).toBeVisible();
       const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toBeVisible();
       expect(trigger.element().getBoundingClientRect().width).toBeCloseTo(closedWidth, 1);
 
-      // The panel still settles its own focus right after open and can steal it
-      // back mid-typing, so step the thumb directly; each step must commit before
-      // the next, since back-to-back keydowns would read the stale value.
+      // The panel settles its own focus after open and can steal it mid-typing; step the thumb directly, one commit at a time (stale value).
       slider
         .element()
         .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
@@ -841,7 +837,6 @@ describe("ComposerModelPicker with several accounts", () => {
       expect(workTab.element().textContent).toBe("Work");
       expect(defaultTab.element().textContent).toBe("");
       expect(page.getByRole("tab", { name: /Old/u }).elements()).toHaveLength(0);
-      // Claude has a single account, so its icon says it all.
       expect(page.getByRole("tab", { name: "Claude" }).element().textContent).toBe("");
     } finally {
       await screen.unmount();
@@ -875,7 +870,6 @@ describe("ComposerModelPicker with several accounts", () => {
     try {
       const trigger = page.getByRole("button", { name: "Change model and reasoning" });
       const triggerElement = trigger.element();
-      // Only the colored dot stays on screen; the name moves to the title and assistive tech.
       expect(triggerElement.querySelector("[data-accent]")).not.toBeNull();
       expect(trigger.getByText("Work", { exact: true }).elements()).toHaveLength(0);
       await expect
@@ -940,7 +934,6 @@ describe("ComposerModelPicker with several accounts", () => {
         const stripRect = strip.getBoundingClientRect();
         return tabRect.left >= stripRect.left - 1 && tabRect.right <= stripRect.right + 1;
       };
-      // The shortcut to provider settings sits outside the strip and never scrolls away.
       const addProviders = page.getByRole("button", { name: "Add providers" }).element();
       expect(strip.contains(addProviders)).toBe(false);
 
@@ -1067,13 +1060,11 @@ describe("ComposerModelPicker with several accounts", () => {
     });
     try {
       await page.getByRole("tab", { name: "Codex · Work", exact: true }).click();
-      // The picker signs the account in itself instead of sending the user to Settings.
       await expect.element(page.getByText("Sign in to Codex · Work")).toBeVisible();
       await expect
         .element(page.getByRole("button", { name: "Sign in", exact: true }))
         .toBeVisible();
       expect(page.getByRole("button", { name: "Open provider setup" }).elements()).toHaveLength(0);
-      // Its catalog is not offered while it cannot run.
       expect(page.getByRole("menuitem", { name: /GPT-5 Work/u }).elements()).toHaveLength(0);
     } finally {
       await screen.unmount();

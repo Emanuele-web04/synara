@@ -122,7 +122,6 @@ describe("revealing what an agent works on", () => {
       activity("f2");
       await vi.waitFor(() => expect(onScreen(root, "f2")).toBe(true));
       expect(onScreen(root, "f1")).toBe(true);
-      // Animated through the live camera: a render to start and one to save, not one per step.
       await wait(300);
       expect(mounted.commits - commits).toBeLessThanOrEqual(4);
 

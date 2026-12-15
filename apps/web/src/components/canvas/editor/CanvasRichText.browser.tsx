@@ -395,7 +395,6 @@ describe("rich text: styled ranges in a text block", () => {
       await nextFrame();
       click(root, host("f1"), x, y, mod);
       await vi.waitFor(() => expect(selection()).toEqual(["rich"]));
-      // Enter on the block edits it rather than selecting a child.
       root.focus();
       await userEvent.keyboard("{Enter}");
       await vi.waitFor(() => expect(mounted.editor!.editingText?.layerId).toBe("rich"));

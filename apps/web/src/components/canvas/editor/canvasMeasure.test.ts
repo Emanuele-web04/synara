@@ -120,7 +120,6 @@ const frame = (id: string, x: number, y: number) => ({ id, x, y, width: 200, hei
 
 describe("framesWithBlockedLabels", () => {
   it("hides a label that would cover the frame close above it, at the current zoom", () => {
-    // 20 design px apart: the 25 px label row fits at 200%, not at 100% or 50%.
     const stacked = [frame("top", 0, 0), frame("below", 0, 120)];
     expect([...framesWithBlockedLabels(stacked, 1, 25)]).toEqual(["below"]);
     expect([...framesWithBlockedLabels(stacked, 2, 25)]).toEqual([]);

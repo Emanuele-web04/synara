@@ -276,7 +276,6 @@ function ghostParts() {
   return { box, chip, lastTextRow: textRows[textRows.length - 1]! };
 }
 
-/** The chip is fully inside the ghost and sits after the last word, never over it. */
 function expectChipAttachedToText() {
   const { box, chip, lastTextRow } = ghostParts();
   const boxRect = box.getBoundingClientRect();

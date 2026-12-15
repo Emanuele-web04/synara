@@ -216,9 +216,6 @@ describe("computerProvisionOutcome", () => {
 
 describe("computer provision toasts", () => {
   it("names the outstanding grants through the shared ordering", () => {
-    // Not hand-written: a second spelling of "Screen Recording and
-    // Accessibility" here against the card's ordering is exactly the drift
-    // `listComputerPermissions` exists to prevent.
     const toast = computerProvisionStartToast(["screenRecording", "accessibility"]);
     expect(toast.description).toContain("Accessibility and Screen Recording");
     expect(toast.type).toBe("info");

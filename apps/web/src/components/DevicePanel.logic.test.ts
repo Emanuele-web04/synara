@@ -205,11 +205,6 @@ describe("device frame gate", () => {
   });
 });
 
-// Regression: the gate asked the server for a keyframe on every codec config it
-// saw while streaming. The real helper sends a config in front of every
-// keyframe, about every 2 s, and the server answers a resync by tearing down
-// and restarting the helper stream, so a healthy stream kept restarting its
-// encoder.
 describe("device frame gate on the recorded helper cadence", () => {
   function runGate(frames: readonly RecordedDeviceFrameShape[]) {
     let state = createDeviceFrameGateState();
@@ -250,9 +245,6 @@ describe("device frame gate on the recorded helper cadence", () => {
   });
 
   it("still asks for a keyframe when the server re-sends its cached config after dropping a backlog", () => {
-    // The frame transport drops a slow subscriber's backlog, re-queues the
-    // cached codec config (still stamped with its original sequence), and then
-    // withholds every delta until the encoder's next natural keyframe.
     const frames = recordedDeviceStreamShape();
     const run = runGate([
       ...frames.filter((frame) => frame.sequence <= 300),
@@ -310,9 +302,6 @@ describe("coordinate mapping", () => {
 });
 
 describe("device point size", () => {
-  // Regression: the pane shipped sending frame *pixels* as tap coordinates. On a
-  // 3x phone that put every tap ~3x off the right edge of the screen, where the
-  // backend clamps silently — clicks appeared to do nothing at all.
   it("prefers the contract geometry over everything else", () => {
     // The helper's own attachment geometry is what the backend validates input
     // against, so a coordinate derived from it can never be rejected.
@@ -327,8 +316,6 @@ describe("device point size", () => {
   });
 
   it("falls back to the measured size when the descriptor has no geometry", () => {
-    // A server that predates the geometry field, or a device nothing has
-    // attached to yet, still has to produce landable taps.
     expect(
       resolveDevicePointSize({
         framePixelWidth: 1206,
@@ -439,8 +426,6 @@ describe("hardware button shortcuts", () => {
   });
 
   it("leaves Simulator.app's rotate chord unclaimed, since the backend cannot honour it", () => {
-    // Rotation is a window command with no HID usage and no simctl equivalent.
-    // Claiming ⌘→ would swallow the keystroke and then surface an error.
     expect(resolveDeviceHardwareButtonShortcut({ ...base, key: "ArrowRight" })).toBeNull();
   });
 
@@ -600,7 +585,6 @@ describe("availability", () => {
       toolchain: { xcodeVersion: "26.3" },
     });
 
-    // Blocking here would cost streaming and input over a broken tree read.
     expect(view.kind).toBe("degraded");
     if (view.kind !== "degraded") return;
     expect(view.brokenCapabilities).toEqual(["accessibility"]);
@@ -668,8 +652,6 @@ describe("optimistic device selection", () => {
   it("shows the device the user just picked before the server confirms it", () => {
     const picked = device({ udid: OTHER_UDID, name: "iPad Pro 13-inch", state: "shutdown" });
 
-    // A cold boot takes most of a minute; until this, the picker read "Choose a
-    // simulator" and the screen stayed blank for the whole of it.
     expect(
       resolveDisplayedDevice({
         threadState: threadState(),
@@ -682,9 +664,6 @@ describe("optimistic device selection", () => {
     const picked = device({ udid: OTHER_UDID, name: "iPhone SE" });
     const old = device({ name: "iPad Air 13-inch" });
 
-    // The thread still names the device being switched away from, so nothing
-    // has happened yet. Preferring it here is what made a switch show the old
-    // simulator's name and chassis for the length of the new one's boot.
     expect(
       resolveDisplayedDevice({
         threadState: threadState({ attachedDeviceUdid: UDID, devices: [old] }),
@@ -713,8 +692,6 @@ describe("optimistic device selection", () => {
     const picked = device({ udid: OTHER_UDID, name: "iPad Pro 13-inch" });
     const attached = device({ name: "iPhone 16 Pro" });
 
-    // An agent claimed the thread while the pick was in flight: the server has
-    // spoken, so its answer wins over the optimistic one.
     expect(
       resolveDisplayedDevice({
         threadState: threadState({ attachedDeviceUdid: UDID, devices: [attached] }),
@@ -755,8 +732,6 @@ describe("device recording state machine", () => {
 
     state = stepDeviceRecording(state, { kind: "start-requested" });
     expect(state.kind).toBe("starting");
-    // Mid-transition a second click must send nothing: the backend refuses a
-    // concurrent start, so the UI has to swallow it rather than surface an error.
     expect(deviceRecordingClickIntent(state)).toBeNull();
 
     state = stepDeviceRecording(state, {
@@ -770,8 +745,6 @@ describe("device recording state machine", () => {
 
     state = stepDeviceRecording(state, { kind: "stop-requested" });
     expect(state).toEqual({ kind: "stopping", path: "/tmp/sim.mp4" });
-    // Still "active" while stopping: the button must not flip back to an idle
-    // record affordance before the file has actually been finalised.
     expect(isDeviceRecordingActive(state)).toBe(true);
     expect(deviceRecordingClickIntent(state)).toBeNull();
 
@@ -797,7 +770,6 @@ describe("device recording state machine", () => {
 
     expect(stepDeviceRecording(recording, { kind: "failed" })).toEqual({ kind: "idle" });
     expect(stepDeviceRecording(recording, { kind: "device-lost" })).toEqual({ kind: "idle" });
-    // A start that never resolved must clear too, or the toolbar stays stuck.
     const starting = stepDeviceRecording(createDeviceRecordingState(), {
       kind: "start-requested",
     });

@@ -77,7 +77,6 @@ describe("remote mates", () => {
     expect(needsYou.map((entry) => entry.mate.id)).toEqual(["b", "r-2"]);
     expect(rest.map((entry) => entry.mate.id)).toEqual(["a", "c", "r-1"]);
     expect(rows.map((entry) => entry.mate.id)).toEqual(["b", "r-2", "a", "c", "r-1"]);
-    // A pinned mate that waits stays a tile (with its amber dot), never a "Needs you" row.
     expect(tiles.map((entry) => entry.mate.id)).toEqual(["pin"]);
   });
 

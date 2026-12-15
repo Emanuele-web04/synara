@@ -335,7 +335,6 @@ describe("matchCanvasShortcut", () => {
   });
 });
 
-/** Every shortcut id, so a new one cannot be added without a guide entry (the type insists). */
 const SHORTCUT_IDS: Record<CanvasShortcut["id"], true> = {
   "export-files": true,
   "copy-png": true,
@@ -421,7 +420,6 @@ describe("CANVAS_SHORTCUT_GUIDE", () => {
     expect(canvasMenuShortcut({ id: "delete" }, "MacIntel")).toEqual({
       shortcut: { key: "backspace", ...plain, modKey: false },
     });
-    // ⌘V is the browser's paste, not a guide entry; the row names it all the same.
     expect(canvasMenuShortcut({ key: "v", mod: true }, "MacIntel")).toEqual({
       shortcut: { key: "v", ...plain, modKey: true },
     });

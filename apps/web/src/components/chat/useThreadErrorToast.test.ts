@@ -88,8 +88,6 @@ describe("decideThreadErrorToastAction", () => {
   });
 
   it("never toasts a live error while the thread is on screen", () => {
-    // The transcript's inline banner already reports it — a toast would show
-    // the same failure twice.
     expect(
       decideThreadErrorToastAction({
         previous: "an earlier failure",

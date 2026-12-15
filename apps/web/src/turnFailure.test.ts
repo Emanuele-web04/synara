@@ -347,8 +347,6 @@ describe("edit-and-resend after a turn fails before output", () => {
   });
 
   it("takes the request link from a shell update that changes nothing else on the turn", () => {
-    // A client that attached after the turn-start request saw the turn start and
-    // fail live, so its latestTurn has no link until the shell stream brings it.
     const latestTurn = {
       turnId,
       state: "error" as const,

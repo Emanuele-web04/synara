@@ -351,7 +351,6 @@ describe("selectVisibleInboxItems", () => {
   });
 
   it("lists pins first, then every other row in one list by latest activity", () => {
-    // The viewer's own row is the oldest; it must not jump ahead of newer rows by others.
     const ownIsOldest = items.map((item) =>
       item.number === 4
         ? pullRequest(4, { author: actor("viewer"), updatedAt: "2000-01-01T00:00:00.000Z" })
@@ -388,7 +387,6 @@ describe("merged state filter", () => {
         (item) => item.number,
       ),
     ).toEqual([1]);
-    // GitHub's closed totals would overcount, so the tabs count the matching rows.
     expect(
       countInboxItemsByKind(closedList, merged, {
         viewer: "me",
@@ -485,7 +483,6 @@ describe("countInboxItemsByKind", () => {
       pullRequest: 191,
       issue: 151,
     });
-    // A label filter is applied here, not by GitHub, so the count is the rows that match.
     expect(countInboxItemsByKind(items, filters({ labels: ["kind:bug"] }), withTotals)).toEqual({
       all: 2,
       pullRequest: 1,

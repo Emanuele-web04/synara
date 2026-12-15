@@ -53,7 +53,6 @@ describe("transcript follow-tail", () => {
     let state = afterScroll(afterScroll(initialFollow, end()), at(1500 - FAR - 10));
     expect(showsLatest(state, at(1500 - FAR - 10), false)).toBe(true);
     state = afterScroll(state, at(1500 - FAR + 10));
-    // Between TAIL_SLACK and FAR: stays shown once shown, not shown otherwise.
     expect(showsLatest(state, at(1500 - FAR + 10), true)).toBe(true);
     expect(showsLatest(state, at(1500 - FAR + 10), false)).toBe(false);
   });

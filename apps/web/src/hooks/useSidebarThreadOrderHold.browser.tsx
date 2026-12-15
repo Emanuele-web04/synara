@@ -37,8 +37,6 @@ describe("useIsPointerWithin", () => {
       await expect.poll(() => hook.result.current).toBe(true);
       const { left, top } = list.getBoundingClientRect();
       row.remove();
-      // Boundary events from a removed target have no destination node. The
-      // pointer's actual hit target is still the containing list.
       document.dispatchEvent(
         new PointerEvent("pointerout", {
           bubbles: true,
@@ -64,8 +62,6 @@ describe("useIsPointerWithin", () => {
       await expect.poll(() => hook.result.current).toBe(false);
       movePointer(list);
       await expect.poll(() => hook.result.current).toBe(true);
-      // Chromium emits pointerleave on the document root for viewport exit.
-      // This authoritative boundary must win even with last-inside coordinates.
       document.documentElement.dispatchEvent(
         new PointerEvent("pointerleave", {
           relatedTarget: null,

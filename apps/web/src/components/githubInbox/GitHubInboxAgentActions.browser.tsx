@@ -42,7 +42,6 @@ const handleNewThread = vi.fn();
 vi.mock("~/hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({ handleNewThread }),
 }));
-// The dock's embedded chat is a full ChatView; stand it in with the thread it would show.
 vi.mock("~/components/chat/ChatThreadSurfacePrimitives", () => ({
   DeferredChatView: ({ threadId }: { threadId: string }) => (
     <div data-testid="dock-sidechat">{threadId}</div>
@@ -396,7 +395,6 @@ const PULL_REQUEST_SEARCH: GitHubInboxSearch = {
   number: 41,
 };
 
-// The page's Ask is the floating composer; its "+" menu opens the side chat without sending.
 async function openSideChat() {
   await page.getByRole("button", { name: "More ways to use this item" }).click();
   await page.getByRole("menuitem", { name: "Open side chat" }).click();
@@ -809,7 +807,6 @@ describe("Ask", () => {
     const issueSidechatId = createdSidechats[0]!.threadId;
     await expect.poll(shownSidechat).toBe(issueSidechatId);
 
-    // No side chat for the pull request yet: the dock closes and its floating composer returns.
     setSearchFromTest(PULL_REQUEST_SEARCH);
     await expect.poll(() => inboxDock().open).toBe(false);
     expect(shownSidechat()).toBeNull();

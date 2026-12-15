@@ -80,7 +80,6 @@ describe("useHosts", () => {
     expect(remote.enrollment).toBeNull();
   });
 
-  // The single sharing switch (ADR 0002) — one PATCH, one field.
   it("turns discoverability on through updateHost", async () => {
     const queryClient = new QueryClient();
     hostsApiMock.updateHost.mockResolvedValue(makeHost({ discoverable: true }));
@@ -103,13 +102,9 @@ describe("useHosts", () => {
     await remote.setDiscoverable.mutateAsync({ hostId: "host_1", discoverable: true });
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: remoteHostQueryKeys.hosts() });
-    // Enrollment is the same fact seen from the local shell; leaving it stale
-    // would let the consent prompt disagree with the row the user just moved.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: remoteHostQueryKeys.enrollment() });
   });
 
-  // Only the owner may flip the switch; the API answers 403 to anyone else,
-  // so the control must not be offered in the first place.
   it("reports the discoverability switch as owner-only", () => {
     const remote = renderHook(new QueryClient(), () => useHosts({ enabled: true }));
 

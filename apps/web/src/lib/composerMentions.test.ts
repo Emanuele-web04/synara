@@ -130,8 +130,6 @@ describe("formatComposerMentionToken", () => {
   });
 
   it("parses an unclosed quote followed by a backslash run in linear time (no ReDoS)", () => {
-    // Regression guard: with an ambiguous escape alternation this backtracks
-    // exponentially and the test times out instead of finishing instantly.
     const attack = `@"${"\\".repeat(512)}x no closing quote`;
     const matches = [
       ...attack.matchAll(createComposerMentionTokenRegex({ includeTrailingTokenAtEnd: true })),

@@ -97,8 +97,6 @@ describe("splitStreamingMarkdownBlocks", () => {
         const resumed = splitStreamingMarkdownBlocks(prefix, previous);
         const fresh = splitStreamingMarkdownBlocks(prefix);
         expect(resumed.blocks).toEqual(fresh.blocks);
-        // Settled blocks of the shorter prefix stay settled, unchanged, unless
-        // a definition arrived and the whole text falls back to one parse.
         const settled = previous.blocks.slice(0, -1);
         if (resumed.blocks.length > 1 || !/\]:/.test(prefix)) {
           expect(resumed.blocks.slice(0, settled.length)).toEqual(settled);
@@ -172,8 +170,6 @@ describe("splitStreamingMarkdownBlocks", () => {
   });
 
   it("renders random line mixes identically block by block and as a whole", () => {
-    // Seeded so a failure reproduces; each line is a construct the scanner
-    // has to classify (or give up on) correctly.
     const lines = [
       "",
       "",

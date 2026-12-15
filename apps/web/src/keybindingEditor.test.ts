@@ -320,8 +320,6 @@ describe("evaluateRecordedShortcut", () => {
 
     expect(recording.status).toBe("ready");
     if (recording.status !== "ready") return;
-    // Toggle diff (outside the terminal) can still fire from the composer; Split terminal
-    // (inside it) never can.
     expect(recording.conflicts.map((conflict) => conflict.rule.command)).toEqual(["diff.toggle"]);
   });
 

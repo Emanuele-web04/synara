@@ -81,8 +81,6 @@ import TerminalViewport from "../../terminal/TerminalViewport";
 import { terminalRuntimeRegistry } from "../../terminal/terminalRuntimeRegistry";
 import { AccountsSettingsPanel } from "./AccountsSettingsPanel";
 
-// The terminal runtime subscribes once for the whole file and the sign-in window once per
-// attempt; events reach every listener still subscribed.
 const terminalListeners = new Set<(event: TerminalEvent) => void>();
 
 const defaults = AppSettingsSchema.makeUnsafe({});
@@ -285,8 +283,6 @@ it("lists every account of a provider, default included, with a status title and
     .element(page.getByRole("switch", { name: "Enable Old", exact: true }))
     .not.toBeChecked();
 
-  // The default account keeps its own sign-in folder; the binary path and other CLI
-  // options are provider-wide and live under Providers. It cannot be removed.
   await page.getByRole("button", { name: "Select Codex", exact: true }).click();
   const editor = page.getByRole("group", { name: "Codex account", exact: true });
   await expect.element(editor.getByText("CODEX_HOME path")).toBeVisible();
@@ -470,7 +466,6 @@ it("survives StrictMode, waits for account edits, and verifies selected-account 
       ...(event.type === "exited" ? { ...event, exitCode: 0, exitSignal: null } : event),
     });
 
-  // The window reads the login's own output: the link becomes an action, not a wall of text.
   const signInUrlPrefix = "https://auth.openai.com/oauth/authorize?state=abc";
   emit(input.threadId, {
     type: "output",

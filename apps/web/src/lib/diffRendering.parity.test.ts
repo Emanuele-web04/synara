@@ -35,7 +35,6 @@ index 4444444..0000000
 -second
 `;
 
-// `git diff --no-index -- /dev/null <file>`, which is how the server folds untracked files in.
 const UNTRACKED_VIA_NO_INDEX = `diff --git a/dev/null b/notes.md
 new file mode 100644
 index 0000000..5555555
@@ -81,8 +80,6 @@ index aaaaaaa..bbbbbbb 100644
 \\ No newline at end of file
 `;
 
-// Content lines that themselves look like diff syntax. A counter that pattern-matches on
-// `---`/`+++`/`diff --git` without tracking hunk boundaries miscounts every one of these.
 const DIFF_SHAPED_CONTENT = `diff --git a/README.md b/README.md
 index ccccccc..ddddddd 100644
 --- a/README.md

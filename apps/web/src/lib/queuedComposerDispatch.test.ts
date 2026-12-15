@@ -82,7 +82,6 @@ function makeQueuedPlanFollowUp(): QueuedComposerTurn {
 beforeEach(stubComposerDraftBrowserStorage);
 afterEach(() => vi.unstubAllGlobals());
 
-// Placeholder until a test's promise hands over its real resolver.
 const noop = () => undefined;
 
 describe("dispatchQueuedComposerTurnHeadless", () => {
@@ -268,7 +267,6 @@ describe("dispatchQueuedComposerTurnHeadless", () => {
     });
     try {
       await vi.waitFor(() => expect(nativeApiMocks.dispatchCommand).toHaveBeenCalledOnce());
-      // A real event-loop turn exposes an unobserved rejection while the RPC is held.
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       expect(unhandled).not.toHaveBeenCalled();
       expect(settled).toBe(false);
@@ -321,7 +319,6 @@ describe("dispatchQueuedComposerTurnHeadless", () => {
     });
 
     expect(succeeded).toBe(true);
-    // Writing the queued Codex selection back would flip the thread off Claude.
     expect(nativeApiMocks.dispatchCommand).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "thread.meta.update" }),
     );

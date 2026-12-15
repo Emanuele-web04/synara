@@ -97,7 +97,6 @@ it("keeps every declaration the inspector's sections write, and drops app-region
   expect(result.rotate).toBe("45deg");
   expect(result.left).toBe("calc(50% - 20px)");
   expect(result["background-image"]).toContain('url("blob:logo")');
-  // Chrome writes the interpolation after the angle; the inspector reads either order.
   expect(result["background-image"]).toContain("in oklab");
   expect(result["background-blend-mode"]).toBe("multiply, normal");
   expect(result["text-decoration-style"]).toBe("wavy");
@@ -308,7 +307,6 @@ it("keeps checkboxes, radios and sliders enabled-looking but inert: no focus, no
     }
     expect((renderer.element("off") as HTMLInputElement).disabled).toBe(true);
 
-    // Real clicks (on the box, through its label, on the slider's track) change nothing.
     await userEvent.click(check);
     await userEvent.click(shadow.querySelector("label")!, { position: { x: 120, y: 8 } });
     await userEvent.click(radio);
@@ -316,7 +314,6 @@ it("keeps checkboxes, radios and sliders enabled-looking but inert: no focus, no
     expect(check.checked).toBe(false);
     expect(radio.checked).toBe(false);
     expect(range.value).toBe("20");
-    // Nothing takes focus, by pointer or by script, so keys cannot reach them either.
     check.focus();
     range.focus();
     expect(shadow.activeElement).toBeNull();
@@ -447,7 +444,6 @@ it("renders an inline SVG icon with createElementNS: its box, colour and exact a
     const box = svg.getBoundingClientRect();
     expect([box.width, box.height]).toEqual([24, 24]);
     expect(getComputedStyle(path).fill).toBe("rgb(255, 0, 0)");
-    // Only the SVG carries a layer ID: the editor hits and selects it as one layer.
     expect(svg.getAttribute("data-synara-layer-id")).toBe("icon");
     expect(path.hasAttribute("data-synara-layer-id")).toBe(false);
     expect(gradient.id).toBe("sc.icon.g");
@@ -516,7 +512,6 @@ it("keeps refused SVG constructs out of the DOM even when the model holds them",
   expect(path.getAttribute("clip-path")).toBe("url(#sc.svg.c)");
   expect(svg.querySelector("title")!.childNodes).toHaveLength(0);
   expect(svg.textContent).toBe("");
-  // A path outside an svg is never rendered, and an HTML ID can never take a scoped SVG ID.
   expect(root.children).toHaveLength(2);
   expect(root.querySelector("div")!.hasAttribute("id")).toBe(false);
 });
@@ -596,7 +591,6 @@ it("scopes gradient IDs per SVG, so two icons with the same ID keep their own (p
   const paint = canvas.getContext("2d")!;
   paint.drawImage(bitmap, 0, 0);
   const at = (x: number, y: number) => [...paint.getImageData(x, y, 1, 1).data];
-  // The nested SVG survives the foreignObject rasterization, each with its own gradient.
   near(at(5, 5), [255, 0, 0, 255]);
   near(at(25, 5), [0, 0, 255, 255]);
   near(at(15, 5), [255, 255, 255, 255]);

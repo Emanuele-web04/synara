@@ -67,9 +67,6 @@ describe("OMP model options", () => {
   });
 
   it("strips the upstream provider prefix from OMP slugs in display names", () => {
-    // omp sits in the slug-prefix condition alongside pi/opencode/kilo, so the
-    // "anthropic/" prefix must be stripped; regressing omp out of that condition
-    // would leave the slash in the display name.
     const name = formatProviderModelOptionName({
       provider: "omp",
       slug: "anthropic/claude-sonnet-4",
@@ -407,7 +404,6 @@ describe("mergeDynamicModelOptions", () => {
 
     expect(bySlug.get("claude-fable-5-3")?.aliases).toEqual(["fable"]);
     expect(bySlug.get("claude-sonnet-5")?.aliases).toEqual(["sonnet"]);
-    // A context-qualified alias is not recorded: resolving it would drop the window.
     expect(bySlug.get("claude-opus-5-5")?.aliases).toBeUndefined();
     expect(bySlug.get("claude-sonnet-5-5")?.aliases).toBeUndefined();
   });

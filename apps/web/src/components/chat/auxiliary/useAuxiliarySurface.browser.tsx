@@ -74,8 +74,6 @@ describe("useAuxiliarySurface", () => {
     await page.getByTestId("close-panel").click();
     await expect.element(page.getByTestId("surface")).toHaveTextContent("none");
 
-    // The close is persisted — a reload (store rehydrating from localStorage)
-    // keeps the panel closed instead of re-running the first-visit default.
     expect(localStorage.getItem(CLOSED_STORAGE_KEY)).toContain(GROUP_ID);
     await first.unmount();
 

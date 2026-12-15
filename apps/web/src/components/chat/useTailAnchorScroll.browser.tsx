@@ -66,7 +66,6 @@ it("holds a steer while newly received content is still waiting for layout", asy
     const offset = () => anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
     expect(Math.abs(offset())).toBeLessThanOrEqual(1);
 
-    // A new chunk reaches React before deferred Markdown changes the row height.
     flushSync(() =>
       root.render(
         <DelayedLayout contentRevision={1} messageRevision={1} onFinished={onFinished} />,
@@ -172,16 +171,9 @@ it("lands the send glide within ANCHOR_SLIDE_DURATION_MS and only then holds", a
     await vi.advanceTimersByTimeAsync(16);
     expect(offset()).toBeGreaterThan(topInset + 2);
 
-    // Well into the glide the message is still short of its coordinate: it is reached on the
-    // slide's own schedule, not by snapping when the hook's hold expires (450 ms of quiet
-    // after landing) or when its mount-wait fallback gives up (1000 ms), both longer than
-    // ANCHOR_SLIDE_DURATION_MS.
     await vi.advanceTimersByTimeAsync(ANCHOR_SLIDE_DURATION_MS / 2);
     expect(offset()).toBeGreaterThan(topInset + 2);
 
-    // One full glide later (plus the frame the hook may spend confirming the row settled) the
-    // message is at its coordinate, and ownership has not been released: landing and release
-    // are separate events, so a slide that only lands when the hold ends would fail here.
     await vi.advanceTimersByTimeAsync(ANCHOR_SLIDE_DURATION_MS);
     expect(Math.abs(offset() - topInset)).toBeLessThanOrEqual(1);
     expect(onFinished).not.toHaveBeenCalled();
@@ -274,8 +266,6 @@ function SourceMessageLayout({
   work: WorkLogEntry[];
   onFinished: () => void;
 }) {
-  // Match ChatView: the message signal comes from the source array, before
-  // plans and work rows clone or split its presentation entries.
   const entries = deriveTimelineEntries(messages, plans, work);
   return (
     <DelayedLayout contentRevision={entries} messageRevision={messages} onFinished={onFinished} />

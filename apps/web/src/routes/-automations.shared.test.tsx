@@ -838,8 +838,6 @@ describe("automation shared route helpers", () => {
 
 describe("rollbackAutomationDefinitionPatch", () => {
   it("restores only the failed patch's fields, keeping a concurrent edit's merge intact", () => {
-    // The name patch failed while a prompt patch (still in flight) had already merged
-    // optimistically. Rolling back the name must not also revert the prompt.
     const current = {
       definitions: [definitionWith({ name: "Optimistic name", prompt: "Optimistic prompt." })],
       runs: [],

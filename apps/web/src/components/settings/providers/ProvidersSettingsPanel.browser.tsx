@@ -132,7 +132,6 @@ it("shows installation and auth beside activity switches with visible setup guid
   expect(activityRow("Claude").textContent).toContain("Needs sign-in");
   expect(activityRow("Codex").textContent).toContain("Connected");
   for (const descriptor of PROVIDER_DESCRIPTORS) {
-    // Grok is disabled in these props and lives in the recovery list instead.
     if (descriptor.kind === "grok") continue;
     await agentOptions(descriptor.displayName).click();
   }
@@ -256,7 +255,6 @@ it("restores provider options and saved configuration after re-enabling", async 
     .element(page.getByRole("switch", { name: "Show Codex in the provider picker", exact: true }))
     .not.toBeChecked();
   await expect.element(agentOptions("Codex")).toHaveAttribute("aria-expanded", "true");
-  // The binary path is a provider-wide CLI option, so it sits in the Codex row itself.
   const binaryPath = page.getByRole("textbox", { name: /^Codex binary path/u });
   await expect.element(binaryPath).toHaveValue("/custom/codex");
 });

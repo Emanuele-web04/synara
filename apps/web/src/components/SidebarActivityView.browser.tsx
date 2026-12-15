@@ -504,8 +504,6 @@ describe("SidebarActivityView", () => {
     expect(page.getByRole("button", { name: "Pinned" })).toBeVisible();
     const remoteRow = page.getByTestId(`activity-thread-${remote.id}`);
     expect(remoteRow).toHaveAttribute("draggable", "false");
-    // The computer is named by the hover card and the accessible label, not the project line;
-    // the globe follows the title.
     expect(remoteRow).toHaveAttribute("aria-label", expect.stringContaining("Studio Mac"));
     const remoteContent = remoteRow.element().parentElement!;
     expect(remoteContent.textContent).not.toContain("Studio Mac");
@@ -1067,8 +1065,6 @@ describe("SidebarActivityView", () => {
       expect(unreadReply.textContent).toBe(reply);
       expect(activityRowPart(silent, "p")).toBeNull();
 
-      // The PR is plain icon + number in its state's color, yet a button of its own, outside
-      // the row's, named for what it does, with a target reaching past its glyphs.
       const chip = page.getByRole("button", { name: "Open pull request #2186" });
       const chipElement = chip.element() as HTMLElement;
       expect(activityRowButton(unread).contains(chipElement)).toBe(false);
@@ -1628,7 +1624,6 @@ describe("SidebarActivityView", () => {
       await vi.waitFor(() => {
         expect(document.querySelector('[role="menu"]')).toBeNull();
       });
-      // Nothing read yet, so Priority's header offers no eraser.
       expect(
         page.getByRole("button", { name: "Clear read from Priority" }).elements(),
       ).toHaveLength(0);
@@ -1800,7 +1795,6 @@ describe("SidebarActivityView", () => {
       expect(onVisibleThreadIdsChange).toHaveBeenLastCalledWith([recent.id, old.id]),
     );
 
-    // Expanding moves the row into the section instead of rendering it twice.
     await earlier.click();
     await expect.element(earlier).toHaveAttribute("aria-expanded", "true");
     expect(oldRows()).toHaveLength(1);

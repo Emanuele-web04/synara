@@ -70,8 +70,6 @@ describe("resolveInboxDay", () => {
     );
 
     it("gives the fall-back night 25 one-hour bars and the spring-forward night 23", () => {
-      // Clocks go back at 03:00 on Oct 25 and forward at 02:00 on Mar 29, both inside the
-      // working day that started at 04:00 the day before.
       const fallBack = resolveInboxDay(local(10, 24, 20));
       const springForward = resolveInboxDay(local(3, 28, 20));
 

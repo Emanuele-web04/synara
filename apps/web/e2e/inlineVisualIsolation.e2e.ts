@@ -94,8 +94,6 @@ test("a visual cannot create a webview, even with the in-app browser's partition
     );
     const result = await app.probe("webview");
 
-    // Control: the app's own document can still attach a webview, so the
-    // checks below would see one.
     await app.page.evaluate(() =>
       (window as unknown as { showControlWebview: () => void }).showControlWebview(),
     );
@@ -115,8 +113,6 @@ for (const remoteWorkspace of [false, true]) {
   test(`a visual cannot navigate or fetch from ${remoteWorkspace ? "a remote workspace" : "the app window"}`, async () => {
     const app = await launch();
     try {
-      // The recorder is reachable from this machine: a page that got a request
-      // out would show up here.
       expect(
         await fetch(`${app.recorder.origin}/control`).then((response) => response.status),
       ).toBe(200);
@@ -143,7 +139,6 @@ for (const remoteWorkspace of [false, true]) {
           expect.stringContaining("via=refresh"),
         ]),
       );
-      // Fetch: refused by the frame's content security policy, never sent.
       expect(fetched.fetched).toBe("TypeError");
       expect(app.recorder.requests).toEqual(["/control"]);
     } finally {

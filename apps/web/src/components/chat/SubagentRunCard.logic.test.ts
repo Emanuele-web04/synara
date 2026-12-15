@@ -494,7 +494,6 @@ describe("deriveSubagentRunCard", () => {
       };
       expect(derive().rows[0]?.phase).toBe(phase);
       if (phase === "running") {
-        // A linked child with its own runtime retains its actual terminal state.
         expect(
           derive(completeHistory, {
             ...thread,
@@ -530,7 +529,6 @@ describe("deriveSubagentRunCard", () => {
           );
           expect(derive(mismatched).rows[0]?.phase).toBe("stopped");
         }
-        // A reused agent/tool in a later invocation cannot inherit confirmation.
         const nextStart = makeActivity({
           id: "next-launch",
           kind: "task.started",
@@ -861,7 +859,6 @@ describe("deriveSubagentRunCard", () => {
     expect(describeSubagentRunRow(model.rows[0]!, { nowMs: 0, allStopped: false }).word).toBe(
       "Interrupted",
     );
-    // A single launch names its subagent instead of counting it.
     expect(describeSubagentRunHeader(model, 0)).toMatchObject({
       title: "Created subagent",
       subject: model.rows[0]!.item.primaryLabel,
@@ -1038,7 +1035,6 @@ describe("summarizeRunningAgents", () => {
     const summary = summarizeRunningAgents({
       scan,
       tasks: tasks([
-        // Claude reports its card's agent as a task too: counted once.
         { taskId: "task-card", toolUseId: "toolu_card" },
         { taskId: "droid-call", toolUseId: null },
       ]),

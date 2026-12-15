@@ -129,7 +129,6 @@ function completedTurn(completedAt: string): SidebarThreadSummary["latestTurn"] 
   } as SidebarThreadSummary["latestTurn"];
 }
 
-/** The tier the sidebar derives from a row's real status pill. */
 function tierOf(thread: SidebarThreadSummary, dismissedStatusKey?: string) {
   return resolveActivityPriorityTier(
     resolveThreadStatusPill({
@@ -316,8 +315,6 @@ describe("buildActivityViewModel", () => {
         pinnedThreadIdSet: new Set(),
       }).active.map((thread) => thread.id);
 
-    // Whichever thread streamed most recently, the turn each one started still
-    // decides the order — the rows must not swap mid-run.
     expect(order("2026-08-01T09:30:00.000Z", "2026-08-01T09:31:00.000Z")).toEqual([
       "run-a",
       "run-b",
@@ -928,7 +925,6 @@ describe("resolveActivityPriority", () => {
     });
     const candidates = [...model.pinned, ...model.drafts, ...model.active];
     const first = priorityOf(candidates);
-    // Every row is then read in place; the held rows must still land somewhere exactly once.
     const readCandidates = candidates.map(read);
     for (const priority of [first, priorityOf(readCandidates, first.state)]) {
       const rest = excludeActivityPriorityThreads(model, priority.threads);
@@ -1267,7 +1263,6 @@ describe("agent-created child families", () => {
     expect(
       pullRequestNumbers(resolveActivityRowPullRequests(pullRequest(9, "open"), links)),
     ).toEqual([9, 5, 3, 2, 1]);
-    // One PR stays one; a row whose PR was ruled out shows none, links or not.
     expect(
       pullRequestNumbers(resolveActivityRowPullRequests(pullRequest(1, "merged"), [links[0]!])),
     ).toEqual([1]);

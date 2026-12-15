@@ -218,8 +218,6 @@ describe("LibraryPanel", () => {
       expect(harness.listCalls.length).toBeGreaterThanOrEqual(callsBeforeFocus + 3),
     );
 
-    // The root plus every already-loaded directory is re-listed — the deep
-    // listing is replaced in place, never cleared first.
     const refreshCalls = harness.listCalls.slice(callsBeforeFocus);
     expect(refreshCalls).toContain(undefined);
     expect(refreshCalls).toContain("Artifacts");

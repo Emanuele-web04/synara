@@ -46,7 +46,6 @@ const frame: DesignFrame = {
   layers: {
     roots: ["title", "image"],
     nodes: [
-      // Only the work's own family, as agents write it: without the font it falls to serif.
       {
         id: "title",
         type: "element",

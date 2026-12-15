@@ -230,7 +230,6 @@ describe("drill, parent and labels", () => {
         { id: "qt", type: "text", text: "word ".repeat(40) },
       ],
     });
-    // The row truncates it to its width (with an ellipsis); the label is never cut mid-word.
     expect(layerLabel(long, "p")).toBe(sentence);
     const cut = layerLabel(long, "q");
     expect(cut.endsWith("…")).toBe(true);
@@ -319,7 +318,6 @@ describe("marqueeSelection", () => {
     const { picked, measured } = run({ x: 0, y: 0, width: 200, height: 120 }, true);
     expect(picked).toEqual(["title", "button"]);
     expect(new Set(measured).size).toBe(measured.length);
-    // A contained layer's subtree is not walked: text children are never measured.
     expect(measured).not.toContain("t1");
   });
 

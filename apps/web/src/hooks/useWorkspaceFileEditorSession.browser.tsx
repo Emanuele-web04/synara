@@ -246,8 +246,6 @@ it.each([false, true])(
 
 it("keeps the buffer editable when a re-read is rejected on capacity", async () => {
   const { client, view } = await mount();
-  // The transport reports a retryable capacity rejection; the read query keeps
-  // its data and refetches on its own interval, so the editor must stay up.
   api.projects.readFile.mockRejectedValue(
     Object.assign(new Error("WebSocket expensive-read request capacity exceeded."), {
       code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED",

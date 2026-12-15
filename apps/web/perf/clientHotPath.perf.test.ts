@@ -1,8 +1,3 @@
-// Perf probe: client store hot path under N concurrently streaming threads, plus the cost of
-// re-applying a real thread-detail snapshot (the periodic projection reconcile).
-//   SYNARA_PERF=1 bunx vitest run perf/clientHotPath.perf.test.ts
-// Snapshot fixtures come from apps/server/perf/threadDetailSnapshot.perf.test.ts
-// (/tmp/synara-perf/snapshot-{p50,p90,max}.json).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import {
   MessageId,
@@ -24,8 +19,6 @@ const ENABLED = process.env.SYNARA_PERF === "1";
 const FIXTURE_DIR = process.env.SYNARA_PERF_DIR ?? "/tmp/synara-perf";
 const THREAD_COUNTS = [1, 4, 8];
 const FLUSHES = Number(process.env.SYNARA_PERF_FLUSHES ?? 40);
-// Per thread per 100ms flush: a busy Codex/Claude turn interleaves text deltas with tool
-// activity. Real DB averages: ~66 chars per delta, ~1.8KB per tool.updated payload.
 const DELTAS_PER_THREAD_PER_FLUSH = 6;
 const ACTIVITIES_PER_THREAD_PER_FLUSH = 3;
 const DELTA_TEXT = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod ";
@@ -149,8 +142,6 @@ describe.skipIf(!ENABLED)("client hot path perf", () => {
       throw new Error(`No snapshot fixtures in ${FIXTURE_DIR}; run the server probe first.`);
     }
 
-    // 1. Snapshot reconcile cost: JSON.parse + schema decode + merge into a store that already
-    //    holds the identical thread (the steady-state "nothing changed" reconcile).
     const snapshotReport: Record<string, unknown>[] = [];
     for (const { label, json } of snapshots) {
       const parseMs: number[] = [];

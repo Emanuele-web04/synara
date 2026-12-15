@@ -45,8 +45,6 @@ describe("shouldPromptForDiscoverability", () => {
     expect(decision).toEqual({ prompt: true });
   });
 
-  // The whole point of ADR 0002's guard: a solo user must never see a modal
-  // asking them to share a machine with a workspace of one.
   it("never prompts in a personal org", () => {
     const decision = shouldPromptForDiscoverability(makeEnrollment({ organizationMemberCount: 1 }));
 
@@ -77,8 +75,6 @@ describe("shouldPromptForDiscoverability", () => {
     expect(shouldPromptForDiscoverability(undefined)).toEqual({ prompt: false, reason: "no-host" });
   });
 
-  // An identity-provider hiccup must not manufacture a sharing prompt: the
-  // prompt is the affirmative step toward org-wide code execution.
   it("does not prompt when the member count is unavailable", () => {
     expect(
       shouldPromptForDiscoverability(makeEnrollment({ organizationMemberCount: null })),
@@ -94,10 +90,6 @@ describe("normalizeDeviceUserCode", () => {
     expect(normalizeDeviceUserCode("abcdefgh")).toBe("ABCDEFGH");
   });
 
-  // I/O/0/1 are absent from the alphabet exactly because they are the
-  // characters a person mistypes reading a code off another screen. Dropping
-  // them is visible in the field; accepting them would fail server-side and
-  // spend a rate-limited approval attempt.
   it("rejects the ambiguous characters the alphabet excludes", () => {
     expect(normalizeDeviceUserCode("IO01")).toBe("");
     expect(normalizeDeviceUserCode("io01")).toBe("");

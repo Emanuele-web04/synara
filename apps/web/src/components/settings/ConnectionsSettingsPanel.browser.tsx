@@ -828,7 +828,6 @@ describe("Connections settings", () => {
       fixture.state.listGate = null;
       releaseList();
     }
-    // Creating a code would withdraw the waiting request, so it comes first.
     await expect.element(page.getByRole("heading", { name: "Approve this device?" })).toBeVisible();
     await expect.element(page.getByText("Emanuele’s MacBook", { exact: true })).toBeVisible();
     expect(CREATE_CALLS()).toHaveLength(0);

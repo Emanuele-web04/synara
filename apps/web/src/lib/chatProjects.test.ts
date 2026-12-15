@@ -101,8 +101,6 @@ describe("isHomeChatContainerProject", () => {
   });
 
   it("trusts the chat kind before any server workspace path resolves", () => {
-    // Boot window: neither homeDir nor chatWorkspaceRoot known yet — the kind alone decides,
-    // mirroring isGroupContainerProject, so chat rows aren't mis-partitioned during startup.
     expect(
       isHomeChatContainerProject(
         {

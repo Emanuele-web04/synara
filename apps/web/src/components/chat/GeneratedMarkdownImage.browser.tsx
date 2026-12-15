@@ -34,7 +34,6 @@ vi.mock("~/lib/browserDownload", async (importOriginal) => ({
   }),
 }));
 
-// Use screenshot-sized bytes so the owner tests exercise actual preview geometry.
 const canvas = new OffscreenCanvas(1024, 256);
 canvas.getContext("2d")!.fillRect(0, 0, 1024, 256);
 const png = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
@@ -100,7 +99,6 @@ function image(src: string, onImageExpand = vi.fn()) {
   );
 }
 
-// Keep the real viewport/image hook; only the parent capability and remote HTTP receiver are fixtures.
 function configureDesktopResourceFixture() {
   const scope = {
     environmentId: EnvironmentId.makeUnsafe("preview-host"),
@@ -224,7 +222,6 @@ it.each(["expired", "host-restarted"] as const)(
           /^data:image\/svg\+xml,/,
         ),
       );
-      // Exercise actual elapsed expiry; a restart also invalidates an otherwise unexpired token.
       if (reason === "expired") elapsed = 121_000;
       else grants.clear();
       scroll.scrollTop = 0;

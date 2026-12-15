@@ -304,7 +304,6 @@ describe("deriveWorkflowRunState", () => {
       ["One", 2, 2, false],
       ["Two", 0, 1, true],
     ]);
-    // Progress rows are synthetic; only real task ids feed the dedupe list.
     expect(state?.taskIds).toEqual(["wf-1"]);
   });
 

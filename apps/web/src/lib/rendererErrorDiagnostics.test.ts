@@ -78,8 +78,6 @@ it.each([
 ] as const)("drops a PEM block spanning the $event $field IPC limit", ({ event, field, limit }) => {
   const { reports, target, dispose } = installTestDiagnostics();
   try {
-    // Short synthetic key lines evade the generic long-token rule if the PEM
-    // footer is cut off before the shared redactor can recognize the block.
     const details =
       "Renderer failure:\n-----BEGIN PRIVATE KEY-----\n" +
       "SyntheticKeyPart+/12\n".repeat(limit) +

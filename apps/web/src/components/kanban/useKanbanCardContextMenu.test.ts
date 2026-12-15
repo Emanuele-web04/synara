@@ -1,8 +1,6 @@
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// This fixture invokes the hook directly without a mounted React context.
-// Keep translation resources real while adapting its hook to the harness.
 vi.mock("~/i18n", async (importOriginal) => {
   const runtime = await importOriginal<typeof import("~/i18n")>();
   return {

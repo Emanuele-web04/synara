@@ -200,8 +200,6 @@ describe("ProjectPanel configured state", () => {
     await expect.element(page.getByText("Set up your hub")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Hub settings" })).toBeInTheDocument();
 
-    // The panel's stream outlives the dialog's subscription — a later task
-    // upsert still reaches it and re-lists the thread index.
     const threadIndexCalls = harness.api.projectAgent.listThreadIndex.mock.calls.length;
     emitProjectAgentEvent({
       type: "task-upserted",

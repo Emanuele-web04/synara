@@ -173,7 +173,6 @@ describe("buildShortcutSheetSections", () => {
 
     const editorSection = sections.find((section) => section.id === "code-editor");
     expect(editorSection?.title).toBe("Code editor");
-    // Go to symbol, Go to line and Show problems ship unassigned, so they are not listed until bound.
     expect(
       editorSection?.entries.map((entry) => [entry.command, entry.label, entry.shortcutLabel]),
     ).toEqual([

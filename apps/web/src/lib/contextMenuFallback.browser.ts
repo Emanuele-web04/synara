@@ -21,8 +21,6 @@ const ITEMS = [
 ] as const;
 
 describe("showContextMenuFallback submenus", () => {
-  // Park the pointer away from where the menu opens so a leftover hover from the
-  // previous test cannot move the keyboard highlight.
   beforeEach(async () => {
     document.body.style.minHeight = "100vh";
     await userEvent.hover(document.body, { position: { x: 600, y: 500 } });
@@ -95,8 +93,6 @@ describe("showContextMenuFallback submenus", () => {
         .addEventListener(
           "mouseenter",
           () => {
-            // Press in the hover event's turn, before the diagonal-hover grace period
-            // can expire. The flyout is visible but the root row owns keyboard focus.
             hadOpenSubmenu = page.getByText("Path", { exact: true }).query() !== null;
             for (const key of keys) document.dispatchEvent(new KeyboardEvent("keydown", { key }));
           },
@@ -132,7 +128,6 @@ describe("showContextMenuFallback submenus", () => {
         {
           id: "paste",
           label: "Paste",
-          // A parent row shows its chevron, never a key.
           shortcut: { ...shortcut, key: "v", shiftKey: false, modKey: true },
           children: [{ id: "paste-on-top", label: "Paste on top" }],
         },
@@ -146,7 +141,6 @@ describe("showContextMenuFallback submenus", () => {
     const row = page.getByRole("button", { name: "Duplicate" }).element();
     const kbd = row.querySelector<HTMLElement>('[data-slot="kbd"]')!;
     expect(kbd.getAttribute("aria-label")).toBe(label);
-    // Right-aligned after the label, as a React menu's shortcut is.
     expect(kbd.getBoundingClientRect().right).toBeGreaterThan(
       row.querySelector("span")!.getBoundingClientRect().right + 8,
     );

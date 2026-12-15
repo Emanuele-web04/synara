@@ -77,8 +77,6 @@ describe("accountErrorMessage", () => {
     ).toBe("That code didn't work — check it and try again");
   });
 
-  // Raw runtime/transport internals must never become UI copy: this is the
-  // guard that keeps "All fibers interrupted without error" out of a dialog.
   it("falls back for unclassified errors, runtime internals, and non-errors", () => {
     expect(accountErrorMessage(new Error("All fibers interrupted without error"), "fallback")).toBe(
       "fallback",
@@ -120,7 +118,6 @@ describe("isSignInCancellation", () => {
         Object.assign(new Error("interrupted"), { _tag: "InterruptedException" }),
       ),
     ).toBe(true);
-    // The squashed runtime form seen rendered in the live bug.
     expect(isSignInCancellation(new Error("All fibers interrupted without error"))).toBe(true);
   });
 

@@ -72,7 +72,6 @@ const initialWork = (): CanvasWork => ({
   dividers,
 });
 
-/** The store's page list operations, in memory (the real ones are covered on the server). */
 function servePages(initial: CanvasWork) {
   let saved = initial;
   let second = 2;
@@ -177,7 +176,6 @@ function drag(source: HTMLElement, target: HTMLElement, edge: "top" | "bottom") 
   const box = target.getBoundingClientRect();
   const point = { clientX: box.left + 20, clientY: edge === "top" ? box.top + 2 : box.bottom - 2 };
   return {
-    // The list renders the drag before it takes drag-overs, as between real events.
     over: async () => {
       await nextFrame();
       target.dispatchEvent(

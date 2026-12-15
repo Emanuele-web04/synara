@@ -61,8 +61,6 @@ function thread(input: {
   };
 }
 
-// The upgraded-install shape that produced the bug report: every pre-existing project kept
-// `space_id = NULL`, so the user's own Space is genuinely empty while Void holds everything.
 const voidProject = project({ id: "project-void", spaceId: null });
 const homeChatContainer = project({ id: "project-home", kind: "chat" });
 const voidThread = thread({ id: "thread-void", projectId: "project-void" });
@@ -118,9 +116,6 @@ describe("selecting an empty Space", () => {
     ).toEqual({ threadId: homeThread.id });
   });
 
-  // activeSpaceId lives in sessionStorage and is empty on a fresh launch; the remembered route
-  // lives in localStorage and survives. Scoping unconditionally would drop the user out of the
-  // Space they closed the app in, so a landing with no Space intent must not filter.
   it("restores the remembered route unscoped when the landing carries no Space intent", () => {
     expect(
       resolveChatIndexRestoreRoute({

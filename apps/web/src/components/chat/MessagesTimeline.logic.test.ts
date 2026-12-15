@@ -60,7 +60,6 @@ describe("canSubmitUserMessageEdit", () => {
 
 describe("turn header copy", () => {
   it("builds labels while preserving timing and provider text", () => {
-    // Catalog-shaped provider text is data, even when it names a real UI message.
     const resumedBy = [{ description: "settings:accessibility", outcome: "finished" }] as const;
     const header = {
       elapsed: "20s",
@@ -653,10 +652,6 @@ describe("buildTurnDiffSummaryByAssistantMessageId", () => {
   });
 
   it("does not leak a summary to an unrelated message even when ids look similar", () => {
-    // Regression for the "Files changed on wrong thread" bug: before the fix,
-    // the server synthesized `assistant:<turnId>` ids that could collide with
-    // the real message id of a different turn. Anchoring by the matching turn's
-    // response segment prevents the card from attaching to unrelated rows.
     const result = buildTurnDiffSummaryByAssistantMessageId({
       turnDiffSummaries: [makeSummary({ turnId: "turn-files-changed" })],
       messages: [
@@ -737,8 +732,6 @@ describe("deriveTurnDiffSummaryIndex", () => {
       messages: settledMessages(),
       inferredCheckpointTurnCountByTurnId: checkpointCounts,
     });
-    // The store rebuilds the message array per flush; only the streaming message's
-    // text moved, which nothing in the lookup reads.
     const second = derive({
       turnDiffSummaries,
       messages: settledMessages().map((entry) => (entry.id === "a-2" ? { ...entry } : entry)),
@@ -844,16 +837,12 @@ describe("deriveTurnDiffSummaryIndex", () => {
       inferredCheckpointTurnCountByTurnId: inferred(["turn-1"]),
     });
 
-    // The diff for turn-1 anchors on the last assistant row of its user segment, so a
-    // later user message must not move it.
     const after = derive({
       turnDiffSummaries,
       messages: [...settledMessages(), message("u-3", "user", null)],
       inferredCheckpointTurnCountByTurnId: inferred(["turn-1"]),
     });
 
-    // A new user turn with no assistant row yet moves nothing the lookup reads, so the
-    // map survives the flush and the settled turn keeps its undo anchor.
     expect(after).toBe(before);
     expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-1"))?.turnId).toBe(
       TurnId.makeUnsafe("turn-1"),
@@ -1255,12 +1244,9 @@ describe("deriveMessagesTimelineRows", () => {
       assistantTurnInProgress: true,
       assistantCopyStreaming: true,
     });
-    // Before the last request, or tagged with another turn: settled chrome.
     expect(messageRow(live, "earlier")?.assistantTurnInProgress).toBe(false);
     expect(messageRow(live, "other-turn")?.assistantTurnInProgress).toBe(false);
 
-    // Without a turn id yet (revert, reconnect, a follow-up before its turn
-    // exists) nothing changes.
     const noTurnId = deriveMessagesTimelineRows({
       ...baseInput,
       isWorking: true,
@@ -1294,8 +1280,6 @@ describe("deriveMessagesTimelineRows", () => {
       ],
     });
     const row = messageRow(rows, "untagged");
-    // Terminal, so it owns the turn's chrome once the turn ends, but it does not
-    // fold or show that chrome while the turn is still live.
     expect(row?.showAssistantCopyButton).toBe(true);
     expect(row?.assistantTurnInProgress).toBe(true);
     expect(row?.collapsedTurnItems).toBeUndefined();
@@ -1317,8 +1301,6 @@ describe("deriveMessagesTimelineRows", () => {
         }),
       ],
     });
-    // The Environment panel and Subagents dock list them; the transcript keeps
-    // them inside "Worked for", still one row per launch group.
     expect(rows.filter((row) => row.kind === "work")).toEqual([]);
     const done = messageRow(rows, "done")!;
     expect(collapsedSignature(done)).toEqual(["work:a", "narration:narration", "work:c"]);
@@ -1699,8 +1681,6 @@ describe("deriveMessagesTimelineRows", () => {
     });
     expect(liveRows.find((row) => row.kind === "working-header")?.createdAt).toBe(at(10));
 
-    // The stale end lies between the two wakes: validate against the latest
-    // wake first, then extend only the start to include both completed tasks.
     expect(messageRow(rows, "report")?.turnHeader).toMatchObject({
       elapsed: "20s",
       endedAt: at(30),
@@ -1799,10 +1779,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("folds settled message-segments into the collapsed group instead of stranding the turn", () => {
-    // Streaming delivery splits a settled assistant message whose deltas were
-    // interleaved with tool rows into message-segment slices. Those slices must
-    // not stop the fold scan, or everything earlier in the turn renders above
-    // the "Worked for..." disclosure.
     const segmented: ChatMessage = {
       id: MessageId.makeUnsafe("seg-msg"),
       role: "assistant",
@@ -1914,9 +1890,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("times the collapsed disclosure from the turn start, not the last intermediate assistant message", () => {
-    // Mirrors a provider failure + retry: the first attempt's assistant message
-    // completes 22m20s in, the retry answers 40s later. The disclosure folds
-    // the whole run, so the timer must cover it too — not just the retry tail.
     const rows = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -2909,10 +2882,6 @@ describe("deriveMessagesTimelineRows", () => {
       byteLength: 2048,
       sha256: "a".repeat(64),
     };
-    // From the persisted activities, as the transcript receives them: the
-    // provider's own record of the tool call while its arguments still stream
-    // in, the server's record once the visual is stored, and a record whose
-    // payload no client could render (a path, not a visual id).
     const streamingCall: OrchestrationThreadActivity = {
       id: EventId.makeUnsafe("tool-call"),
       tone: "tool",
@@ -2937,7 +2906,6 @@ describe("deriveMessagesTimelineRows", () => {
       ],
       TurnId.makeUnsafe("t1"),
     );
-    // Partial input never renders; only the stored visual does.
     expect(derived.map((entry) => [entry.id, entry.inlineVisual !== undefined])).toEqual([
       ["tool-call", false],
       ["visual-1", true],
@@ -3028,8 +2996,6 @@ describe("deriveMessagesTimelineRows", () => {
         (row): row is Extract<MessagesTimelineRow, { kind: "inline-visual" }> =>
           row.kind === "inline-visual" && row.id === `entry-${id}`,
       )!;
-    // The first visual of each turn renders that turn's header; later visuals
-    // and the answer follow it, and the answer no longer renders it.
     expect(visualRow("chart").turnHeaderSource?.message.id).toBe(MessageId.makeUnsafe("a1"));
     expect(visualRow("table").turnHeaderSource).toBeUndefined();
     expect(messageRow(rows, "a1")).toMatchObject({ turnHeaderRowId: "entry-chart" });
@@ -3046,8 +3012,6 @@ describe("deriveMessagesTimelineRows", () => {
       collapsedNarrationMessageId: MessageId.makeUnsafe("a0"),
     });
 
-    // While a turn runs, a visual its reply has not placed yet waits for that
-    // reply instead of showing above it and then moving into the text.
     const live = deriveMessagesTimelineRows({
       ...baseInput,
       isWorking: true,
@@ -3104,7 +3068,6 @@ describe("deriveMessagesTimelineRows", () => {
     expect(messageRow(rows, "a1")!.turnHeaderRowId).toBeUndefined();
     expect(messageRow(rows, "a1")!.turnHeader?.elapsed).toBeTruthy();
     expect(collectInlineVisuals(entries).get(visualId)?.title).toBe("placed");
-    // A quotation in another turn cannot move or suppress the original figure.
     const quoted = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -3118,7 +3081,6 @@ describe("deriveMessagesTimelineRows", () => {
       ],
     });
     expect(quoted.find((row) => row.kind === "inline-visual")?.id).toBe("entry-placed");
-    // An intermediate narration that will be folded cannot own the visible placement.
     const narrated = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -3220,9 +3182,6 @@ describe("deriveMessagesTimelineRows", () => {
       ],
     });
 
-    // The monitor pill must stay its own work row: merging it into the
-    // assistant's leading/inline work entries (or its collapsed turn) hides it
-    // on conversation-only surfaces.
     const monitorRow = rows.find(
       (row): row is Extract<MessagesTimelineRow, { kind: "work" }> =>
         row.kind === "work" &&

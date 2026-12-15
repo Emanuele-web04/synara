@@ -185,8 +185,6 @@ describe("MessagesTimeline worktree setup card", () => {
       expect(workingRow()).toBeNull();
 
       document.querySelector<HTMLButtonElement>('[data-testid="clear-setup"]')?.click();
-      // The card stays mounted through the disclosure close animation while the
-      // working shimmer takes over immediately.
       expect(setupRow()).not.toBeNull();
       await expect.poll(() => workingRow() !== null).toBe(true);
       await expect.poll(() => setupRow() === null, { timeout: 2000 }).toBe(true);

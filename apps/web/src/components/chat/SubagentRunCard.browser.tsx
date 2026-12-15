@@ -333,9 +333,7 @@ it("shows adjacent live launches as one compact row at the end of the folded tur
 });
 
 it("keeps a long model label from painting over the live status, and the command out of the row", async () => {
-  // A real provider/model id is far wider than the row's identity column at
-  // transcript widths. A model that kept its full intrinsic width overflowed
-  // the flex line and rendered on top of "Running" (SYN-142 follow-up).
+  // A wide model id overflowed the flex line and rendered on top of "Running" (SYN-142 follow-up).
   const command = "cat /home/mohamad/.synara/worktrees/88e6/synara/server/src/connectors.rs";
   const wideEntry: WorkLogEntry = {
     ...entry,
@@ -367,8 +365,6 @@ it("keeps a long model label from painting over the live status, and the command
     <div style={{ width: 760 }}>
       <SubagentRunContext.Provider
         value={context({
-          // Only the launched child: a nested "inner" thread would turn the row
-          // into "Waiting for its subagent" and hide the live command.
           threads: [
             makeThread({
               id: outer,

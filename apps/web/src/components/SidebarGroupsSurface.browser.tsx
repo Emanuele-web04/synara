@@ -606,8 +606,6 @@ describe("SidebarGroupsSurface", () => {
       );
     });
 
-    // The adoption marks the id for the session, so unmounting and remounting the
-    // surface must not re-dispatch the rename.
     await mount({ projects: [legacyStudio], threadsHydrated: true });
 
     const calls = harness.dispatchCommand.mock.calls as ReadonlyArray<[unknown]>;

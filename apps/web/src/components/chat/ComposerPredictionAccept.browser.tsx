@@ -1,7 +1,3 @@
-// Accepting a multi-row composer prediction with Tab (or Right Arrow), in a composer that
-// floats over a transcript following its end: the swap from ghost text to draft must not
-// pass through a collapsed composer, or the reader at the end is left short of it.
-
 import "../../index.css";
 
 import type { LegendListRef } from "@legendapp/list/react";
@@ -233,7 +229,6 @@ describe("accepting a composer prediction with Tab", () => {
       .toBe(LONG_SUGGESTION);
     await waitForFrames(6);
 
-    // Never painted as the collapsed single row on the way from ghost to draft.
     expect(paintedLayouts.stop()).not.toContain("row");
     expect(gapFromEnd()).toBeLessThan(1);
     expect(document.querySelector('[data-testid="composer-prediction"]')).toBeNull();

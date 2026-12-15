@@ -61,7 +61,6 @@ it("remounts a failed remote frame after an unchanged controller response", asyn
   const queryClient = new QueryClient();
   queryClient.setQueryData(accountQueryKeys.status(), account);
   queryClient.setQueryData(serverQueryKeys.config(), { keybindings: [] });
-  // Fake only the clock so React Query can deliver each real cache update.
   vi.useFakeTimers({ toFake: ["Date"] });
   const navigateFrame = vi
     .spyOn(HTMLIFrameElement.prototype, "src", "set")

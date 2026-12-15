@@ -829,8 +829,6 @@ describe("answered approvals", () => {
   });
 
   it("keeps a reply stamped just after the request above the card, and its fold there", () => {
-    // An ACP agent's "I'll run the tests." can be stamped a few milliseconds after the
-    // approval it led to; the card settles where it waited, after it.
     const turn = TurnId.makeUnsafe("t1");
     const ms = (minutes: number, extra: number) =>
       new Date(Date.parse(at(minutes)) + extra).toISOString();

@@ -40,8 +40,6 @@ function renderDialog(overrides: { onSignedIn?: (status: AccountStatus) => void 
   accountApi.status.mockResolvedValue({ state: "signed-out" });
   const onSignedIn = overrides.onSignedIn ?? vi.fn();
   const onOpenChange = vi.fn();
-  // Stateful open, as the app drives it: closing must actually unmount the
-  // dialog content so unmount-path cleanups run.
   function Harness() {
     const [open, setOpen] = useState(true);
     return (
@@ -109,9 +107,6 @@ describe("SignInDialog", () => {
     expect(page.getByLabelText("Sign-in code").elements()).toHaveLength(0);
   });
 
-  // M6: EVERY close path aborts the in-flight completeSso and cancels the
-  // server-side attempt — here the outer "Not now", which unmounts the
-  // dialog content.
   it("aborts and cancels the in-flight sign-in when the dialog is closed", async () => {
     const seenSignals: AbortSignal[] = [];
     accountApi.beginSso.mockResolvedValue({
@@ -165,8 +160,6 @@ describe("SignInDialog", () => {
     );
   });
 
-  // A server-side fiber interruption must never be rendered as UI copy —
-  // this exact runtime wording was observed in the dialog in production.
   it("shows plain copy, not runtime internals, when the RPC fiber is interrupted", async () => {
     accountApi.beginSso.mockResolvedValue({
       ssoId: "sso_1",
@@ -184,8 +177,6 @@ describe("SignInDialog", () => {
     expect(email.getAttribute("aria-invalid")).toBeNull();
   });
 
-  // Timeout regression: a transient completeSso failure while the session
-  // actually landed must advance, never show an error to a signed-in user.
   it("advances instead of showing an error when the status says signed in", async () => {
     const onSignedIn = vi.fn();
     accountApi.beginSso.mockResolvedValue({
@@ -200,8 +191,6 @@ describe("SignInDialog", () => {
     );
 
     renderDialog({ onSignedIn });
-    // The post-error re-check answers signed-in: the grant completed
-    // upstream. Set after renderDialog, which primes status to signed-out.
     accountApi.status.mockResolvedValue({ state: "signed-in", me: makeMe() });
     await page.getByRole("button", { name: "Continue with Google" }).click();
     await vi.waitFor(() =>

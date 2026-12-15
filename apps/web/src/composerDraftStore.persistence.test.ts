@@ -870,7 +870,6 @@ describe("createDeferredPersistStorage", () => {
       partialize: (state) => ({ a: state.a }),
     });
 
-    // zustand passes the full state as value.state at runtime (no config partialize).
     const fullState: FullState = { a: 7, secret: "drop" };
     storage.setItem("key", { state: fullState, version: 5 });
     storage.flush();
@@ -971,9 +970,6 @@ describe("flushStorageBeforePageHide", () => {
   });
 
   it("no-ops on partial DOM stubs without listener APIs", () => {
-    // SSR-style test environments stub `window`/`document` with only the
-    // fields under test (e.g. `{ documentElement }`); wiring must not crash
-    // module evaluation of stores that call this at import time.
     expect(() =>
       flushStorageBeforePageHide(vi.fn(), {
         window: {} as unknown as NonNullable<FlushBeforePageHideEnv["window"]>,

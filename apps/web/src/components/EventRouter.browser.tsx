@@ -97,8 +97,7 @@ import {
   requestEmptyRouteRestoreRefresh,
   requestShellSnapshotRefresh,
 } from "../routeRestoreRefreshCoordinator";
-// Pre-transform the compiler-heavy component before the first hydration deadline.
-// This suite runs on its own CI shard, so ChatView's suite cannot warm it first.
+// This suite runs on its own CI shard, so ChatView's suite cannot warm the compiler-heavy component first.
 import "./ChatView";
 import { toastManager } from "./ui/toast";
 
@@ -333,7 +332,6 @@ function resolveWsRpc(tag: string, body?: unknown): unknown {
   if (tag === WS_METHODS.automationList) {
     return { definitions: [], runs: [] };
   }
-  // The sidebar reads to-dos; the `{}` fallback would fail to decode.
   if (tag === WS_METHODS.todoList) {
     return { todos: [] };
   }
@@ -418,10 +416,7 @@ const worker = setupWorker(
         method === WS_METHODS.subscribeTodoEvents ||
         method === WS_METHODS.subscribeMatesEvents ||
         method === WS_METHODS.subscribeInboxRecapsEvents ||
-        // Left open like the rest: these are infinite subscriptions, and the
-        // default below answers with an Exit, which a stream RPC reads as the
-        // socket dying and answers with a full reconnect. That loops forever
-        // and starves the RPCs these tests are actually asserting on.
+        // These are infinite subscriptions; the default answers with an Exit, read as socket death and a reconnect loop.
         method === DEVICE_WS_METHODS.subscribeEvents ||
         method === COMPUTER_WS_METHODS.subscribeEvents
       ) {
@@ -478,11 +473,6 @@ const worker = setupWorker(
   http.get("*/api/project-favicon", () => new HttpResponse(null, { status: 204 })),
 );
 
-/**
- * `vi.waitFor` for assertions that only turn true after a catch-up poll fires. Under fake
- * Date/setInterval it advances the polling clock between checks instead of sleeping through the
- * real 1.5 s poll interval; transport and render timers stay real so responses still land.
- */
 async function waitForPolling(assertion: () => void, maxPollingMs = 120_000): Promise<void> {
   let advancedMs = 0;
   for (;;) {
@@ -538,8 +528,7 @@ async function mountApp(options?: {
           expect(useStore.getState().threadDetailSyncById?.[expectedThreadId]).toBe("synced");
         }
       },
-      // The first Chromium/MSW mount can spend more than 40 seconds compiling
-      // the full desktop route graph on a cold Windows dev cache.
+      // The first Chromium/MSW mount can spend over 40 s compiling the desktop route graph on a cold Windows dev cache.
       { timeout: 60_000, interval: 16 },
     );
   } catch (cause) {
@@ -938,9 +927,6 @@ describe("EventRouter scoped orchestration sync", () => {
   it.each(["thread", "shell"])(
     "surfaces one %s retry rejection even while the paused notice exits",
     async (scope) => {
-      // Cached detail can satisfy the mount's message check before its live
-      // snapshot arrives. Confirm that snapshot before injecting an exhausted
-      // failure, otherwise recovery legitimately dismisses the paused notice.
       const mounted = await mountApp({ requireSyncedThread: true });
       const api = createWsNativeApi();
       const subscribe = vi
@@ -1116,8 +1102,6 @@ describe("EventRouter scoped orchestration sync", () => {
 
     try {
       expect(subscribeShellRequestCount).toBe(1);
-      // The first welcome must not restart the open chat's stream: that would
-      // interrupt its snapshot and load the whole transcript a second time.
       await new Promise((resolve) => window.setTimeout(resolve, 200));
       expect(subscribeThreadRequestCountById.get(THREAD_ID)).toBe(1);
     } finally {
@@ -1611,7 +1595,6 @@ describe("EventRouter scoped orchestration sync", () => {
         ],
       },
     };
-    // Advance the polling clock while browser rendering and transport timers stay real.
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     const mounted = await mountApp();
 
@@ -1806,8 +1789,6 @@ describe("EventRouter scoped orchestration sync", () => {
         expect(getThreadDetailSnapshotRequestCount).toBe(1);
       }
 
-      // Each replay was empty, but skipped reconciles must not move the real-fetch
-      // deadline to 135 seconds by adding their backoff delays together.
       vi.setSystemTime(lastSnapshotAt + 72_000);
       await waitForPolling(() => expect(getThreadDetailSnapshotRequestCount).toBe(2), 4_000);
     } finally {
@@ -1919,7 +1900,6 @@ describe("EventRouter scoped orchestration sync", () => {
   });
 
   it("does not poll a converged terminal thread projection", async () => {
-    // Advance the polling clock while browser rendering and transport timers stay real.
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     const mounted = await mountApp();
 
@@ -2055,9 +2035,6 @@ describe("EventRouter scoped orchestration sync", () => {
   }, 120_000);
 
   it("keeps the terminal fence until a post-settle snapshot includes the assistant reply", async () => {
-    // Mirrors #548: session-set lands (and a premature detail snapshot is taken)
-    // before buffered assistant finals are projected. Clearing the fence on that
-    // first snapshot left the UI spinning until a full reload.
     const turnId = TurnId.makeUnsafe("turn-fence-premature-snapshot");
     const finalMessageId = MessageId.makeUnsafe("msg-fence-premature-final");
     const startedAt = "2026-03-04T12:00:04.000Z";
@@ -2090,8 +2067,6 @@ describe("EventRouter scoped orchestration sync", () => {
 
     try {
       const currentThread = getThreadDetailFromFixtureSnapshot(THREAD_ID);
-      // Premature authoritative projection: terminal at the session-set sequence,
-      // with an assistantMessageId that has not been projected into messages yet.
       fixture = {
         ...fixture,
         snapshot: {
@@ -2331,10 +2306,6 @@ describe("EventRouter scoped orchestration sync", () => {
         },
       };
 
-      // Deliver only the terminal session transition, not the final message.
-      // The reducer now considers the session and turn terminal, but the stale
-      // streaming message must keep projection repair eligible until the
-      // authoritative detail snapshot closes it.
       sendThreadEventPush({
         sequence: 3,
         eventId: EventId.makeUnsafe("event-missed-completion-session-ready"),
@@ -2467,8 +2438,6 @@ describe("EventRouter scoped orchestration sync", () => {
       });
 
       sendPendingThreadDetailSnapshotResponse();
-      // Let the RPC continuation run before asserting that the older snapshot
-      // did not roll back the just-applied stream event.
       await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
 
       expect(pendingThreadDetailSnapshotResponse).toBeNull();
@@ -2612,8 +2581,6 @@ describe("EventRouter scoped orchestration sync", () => {
         },
       } satisfies Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
 
-      // Per-event delivery would flush the first streaming chunk immediately
-      // and render the intermediate state; the batch must land all at once.
       sendThreadReplayPush(THREAD_ID, [streamingChunk, completedMessage]);
 
       await vi.waitFor(
@@ -2875,8 +2842,6 @@ describe("EventRouter scoped orchestration sync", () => {
         ],
       };
 
-      // Deliberately do not push either a shell upsert or a thread stream item.
-      // The periodic direct projection read must promote the visible draft.
       await waitForPolling(() => {
         expect(getThreadDetailSnapshotRequestCount).toBeGreaterThan(
           detailReadsBeforeMaterialization,
@@ -3293,8 +3258,6 @@ describe("EventRouter scoped orchestration sync", () => {
       await waitForPolling(() => expect(pendingThreadDetailSnapshotResponse).not.toBeNull());
     }
 
-    // Queueing an event advances the resume cursor before the throttled flush
-    // applies it to the store.
     async function waitForQueuedCursor(sequence: number): Promise<void> {
       await vi.waitFor(
         () =>
@@ -3303,8 +3266,6 @@ describe("EventRouter scoped orchestration sync", () => {
       );
     }
 
-    // A throttled flush that just ran makes the next queued event wait for most
-    // of the 100 ms flush window instead of flushing on the next task.
     async function flushThrottledDelta(sequence: number, text: string, expectedText: string) {
       sendThreadEventPush(orderingDelta(sequence, text));
       await vi.waitFor(() => expect(orderingMessageText()).toBe(expectedText), {
@@ -3334,11 +3295,8 @@ describe("EventRouter scoped orchestration sync", () => {
           interval: 16,
         });
         await flushThrottledDelta(3, " big", "Hello big");
-        // Queued behind the throttle: its cursor advanced before the store saw it.
         sendThreadEventPush(orderingDelta(4, " world"));
         await waitForQueuedCursor(4);
-        // The projection read committed after every delta, so it already
-        // contains them; the queued delta must not land on top of it again.
         releaseProjectionRead(4, orderingThreadWithAssistantText("Hello big world"));
 
         await new Promise<void>((resolve) => window.setTimeout(resolve, 300));
@@ -3427,8 +3385,6 @@ describe("EventRouter scoped orchestration sync", () => {
           interval: 16,
         });
 
-        // A slower snapshot taken before event 2 must not move the cursor back,
-        // or a catch-up replay from it re-applies the already-consumed delta.
         sendThreadSnapshotPush(THREAD_ID, 1);
         await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
         expect(buildThreadSubscribeInput(THREAD_ID)).toMatchObject({ afterSequence: 2 });
@@ -3450,8 +3406,6 @@ describe("EventRouter scoped orchestration sync", () => {
         setThreadDetailResumeCursor(THREAD_ID, cachedSequence);
         const mounted = await mountApp();
         try {
-          // The subscription's first snapshot confirms sequence 1. A later older snapshot
-          // is now a race, not the initial snapshot of a reset server journal.
           sendThreadSnapshotPush(THREAD_ID, fixture.snapshot.snapshotSequence - 1);
           await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
           expect(buildThreadSubscribeInput(THREAD_ID)).toMatchObject({
@@ -3467,8 +3421,6 @@ describe("EventRouter scoped orchestration sync", () => {
     it("resyncs instead of applying buffered events after the pre-snapshot buffer overflowed", async () => {
       const mounted = await mountApp();
       try {
-        // A terminal stream fault drops the cursor, so the next events buffer
-        // until a projection read lands. Hold that read while the buffer overflows.
         delayNextThreadDetailSnapshotResponse = true;
         for (const listener of threadSnapshotFailureListeners) {
           listener({ threadId: THREAD_ID, code: null, error: new Error("stream fault") });

@@ -49,8 +49,6 @@ describe("detectComposerTrigger", () => {
   });
 
   it("detects a slash command mid-line after an existing chip token", () => {
-    // Claude skills render as `/skill` chips, so a second command typed after one
-    // must still open the picker even though the line no longer starts with `/`.
     const text = "/refactor-code /ui";
     const trigger = detectComposerTrigger(text, text.length);
 
@@ -82,8 +80,6 @@ describe("detectComposerTrigger", () => {
   });
 
   it("does not treat a slash token containing a second slash as a slash command", () => {
-    // The slash sits after whitespace (so a token is detected), but command names
-    // are `[a-z-]+` — a query like "and/or" can never match one, so no empty picker.
     const text = "decide /and/or";
     const trigger = detectComposerTrigger(text, text.length);
 

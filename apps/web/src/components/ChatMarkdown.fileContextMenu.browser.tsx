@@ -70,7 +70,6 @@ describe("ChatMarkdown file context menu", () => {
       </WorkspaceFileOpenerContext.Provider>,
     );
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    // A regression to a plain link must fail the assertion, not navigate the test runner.
     click.preventDefault();
     screen.getByRole("link", { name: "folder" }).element().dispatchEvent(click);
     expect(openFile).toHaveBeenCalledOnce();

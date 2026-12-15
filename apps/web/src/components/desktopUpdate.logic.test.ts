@@ -355,8 +355,6 @@ describe("isDesktopUpdateInstallInFlight", () => {
         },
       }),
     ).toBe(false);
-    // Both an immediate handoff failure and the watchdog preserve the artifact
-    // as downloaded so Retry can install it without downloading again.
     const failedState: DesktopUpdateState = {
       ...baseState,
       status: "downloaded",

@@ -83,8 +83,6 @@ describe("glass overlay content cutouts", () => {
       return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
     };
     toggle.click();
-    // Check the rule on every frame of the close instead of at a fixed moment: how far the
-    // fade has got after a given number of frames depends on how fast the machine paints.
     for (;;) {
       await frames(1);
       if (Number(getComputedStyle(surface).opacity) < 0.5) break;
@@ -92,7 +90,6 @@ describe("glass overlay content cutouts", () => {
       expect(point()).not.toBe(content);
     }
     await expect.poll(() => content.style.clipPath).toBe("");
-    // The loop keeps running for a few frames after the cutout clears; wait until it stops.
     await expect
       .poll(async () => {
         const scheduled = vi.spyOn(window, "requestAnimationFrame");
@@ -152,8 +149,6 @@ describe("glass overlay content cutouts", () => {
     const openSurface = root.querySelector<HTMLElement>(
       '[aria-hidden="false"] .chat-raised-panel-surface',
     )!;
-    // Make the clipped paint region inspectable by native hit testing. This only removes
-    // the closed host's interaction gate and the foreground card's hit target, not its geometry.
     closed.inert = false;
     openSurface.style.pointerEvents = "none";
     const rect = preview.getBoundingClientRect();

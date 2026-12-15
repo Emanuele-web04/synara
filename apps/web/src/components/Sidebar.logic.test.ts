@@ -1372,7 +1372,6 @@ describe("canSnoozeSidebarThread", () => {
   });
 
   it("withholds snooze from every chat while hubs exist and their member lists have not loaded", () => {
-    // Cold start: the hub rows arrived through the stream, so they carry no member list yet.
     const loading = {
       ...input,
       summariesByProjectId: new Map([
@@ -1403,7 +1402,6 @@ describe("canSnoozeSidebarThread", () => {
   });
 
   it("withholds snooze from a coordinator's new worker that no member list names yet", () => {
-    // It appears before its Hub index row, and a closed Hub never sends that row here.
     const newWorker = makeSidebarThreadSummary({
       id: ThreadId.makeUnsafe("new-worker"),
       projectId: repoId,
@@ -1950,7 +1948,6 @@ describe("deriveSidebarProjectData", () => {
     });
     expect(derive(1)?.visibleEntries).toHaveLength(10);
 
-    // Stale persisted paging beyond the real thread count clamps to the last useful page.
     expect(derive(7)).toMatchObject({
       threadListExtraPages: 2,
       canShowMoreThreads: false,
@@ -2525,7 +2522,6 @@ describe("nestAgentCreatedThreadEntries", () => {
     const threads = [
       mk("p"),
       { ...mk("done", "p"), latestTurn: finished },
-      // A Kanban draft never ran a turn and stays on the board.
       mk("draft", "p"),
       { ...mk("waiting", "p"), latestTurn: finished, hasPendingUserInput: true },
       { ...mk("recovering", "p"), latestTurn: finished, hasUsageLimitRecovery: true },

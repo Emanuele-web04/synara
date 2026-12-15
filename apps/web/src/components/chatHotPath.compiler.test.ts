@@ -165,28 +165,18 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
   },
   {
     relativePath: "chat/MessagesTimeline.tsx",
-    // `useStableRows` deliberately reads and rewrites a previous-state ref inside
-    // its memo to reuse row identities across streaming updates. That pattern is
-    // documented in place and costs memoization only for that one small hook.
     allowedBailoutReasons: ["Cannot access refs during render"],
   },
   { relativePath: "chat/TimelineWorkEntryRow.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/InlineVisualFrame.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/ChatTranscriptPane.tsx", allowedBailoutReasons: [] },
-  // The composer surface: these three render or re-render on keystrokes while a
-  // picker or the slash-command menu is open.
   { relativePath: "chat/ComposerCommandMenu.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/ComposerMenuPanel.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/TraitsPicker.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/ProjectPicker.tsx", allowedBailoutReasons: [] },
   { relativePath: "ui/button.tsx", allowedBailoutReasons: [] },
-  // One per running thread in the sidebar; its ref + layout-effect timeline sync must
-  // not cost it memoization.
   { relativePath: "ThreadRunningSpinner.tsx", allowedBailoutReasons: [] },
   { relativePath: "../lib/animationTimelineSync.ts", allowedBailoutReasons: [] },
-  // Hooks called from the chat and sidebar render paths. A bailing hook does not
-  // stop its caller from compiling, but it does lose its own memoization, and
-  // these run on every composer keystroke and every sidebar action.
   { relativePath: "../hooks/useComposerSlashCommands.ts", allowedBailoutReasons: [] },
   { relativePath: "../hooks/useLocalStorage.ts", allowedBailoutReasons: [] },
   { relativePath: "../hooks/useSidebarThreadActions.ts", allowedBailoutReasons: [] },

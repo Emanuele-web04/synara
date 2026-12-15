@@ -396,9 +396,6 @@ describe("shouldOfferProviderUpdateAction", () => {
 });
 
 describe("shouldPromptProviderUpdate", () => {
-  // Cursor and Antigravity self-update, so Synara has no registry to read a latest
-  // version from and their advisory is pinned to "unknown" forever. Prompting on that
-  // left a permanent "Update" badge on a fully up-to-date CLI.
   const selfManaged = providerStatus("cursor", {
     version: "2026.07.09-c59fd9a",
     versionAdvisory: {

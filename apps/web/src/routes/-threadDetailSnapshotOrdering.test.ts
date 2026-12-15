@@ -33,7 +33,6 @@ describe("shouldApplyThreadStreamSnapshot", () => {
         resumeSeedSequence: undefined,
       }),
     ).toBe(false);
-    // The cursor moved past the resume seed, so the older snapshot is a race.
     expect(
       shouldApplyThreadStreamSnapshot({
         snapshotSequence: 5,
@@ -86,8 +85,6 @@ describe("pre-snapshot thread event buffer", () => {
     for (let sequence = 2; sequence <= 9; sequence += 1) {
       bufferPreSnapshotThreadEvent(buffer, event(sequence), 4);
     }
-    // Events 2..5 were dropped; a snapshot at 3 does not cover 4 and 5, so
-    // applying 6..9 would leave a hole in the thread.
     expect(drainPreSnapshotThreadEvents(buffer, 3)).toEqual({ events: [], lostEvents: true });
   });
 });

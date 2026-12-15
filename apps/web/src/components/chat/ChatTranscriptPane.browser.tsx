@@ -97,9 +97,7 @@ function TranscriptPerfHarness(props: { onTranscriptRender: (actualDuration: num
           hasMessages
           isRevertingCheckpoint={false}
           isWorking={false}
-          // A local draft skips the async imported-history load, whose
-          // post-mount commit would otherwise race the baseline below and
-          // be misattributed to the composer keystroke.
+          // A local draft skips the async imported-history load, whose post-mount commit would race the baseline below.
           isLocalDraft
           worktreeSetup={null}
           followLiveOutput={false}
@@ -160,7 +158,6 @@ describe("ChatTranscriptPane", () => {
       const input = screen.container.querySelector<HTMLInputElement>("#composer-input")!;
       const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
       const baselineCommitCount = transcriptCommitCount;
-      // Commit the real input event in this task; asynchronous list measurements are unrelated.
       flushSync(() => {
         setValue.call(input, "reply follow up");
         input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -248,8 +245,6 @@ describe("ChatTranscriptPane", () => {
       await settleLayout();
       expect(overflowLayoutReads).toBe(0);
       heightSpy.mockRestore();
-      // Collapsing is a visual clamp: the tail stays in the DOM but the clamp
-      // wrapper is overflowing (cut off) until the message is expanded.
       await vi.waitFor(() => {
         const clampWrapper = screen.container.querySelector('[data-user-message-clamp="true"]');
         expect(clampWrapper).not.toBeNull();
@@ -285,8 +280,6 @@ describe("ChatTranscriptPane", () => {
         .poll(() => screen.container.querySelector('[data-user-message-clamp="true"]') !== null)
         .toBe(true);
 
-      // Below the first-paint character hint, but enough words to overflow a
-      // narrow pane. Clear a stale fade on widening and remeasure font changes.
       const wrappingText = "word ".repeat(90);
       await screen.rerender(transcript(wrappingText));
       const overflowToggle = () =>
@@ -312,9 +305,6 @@ describe("ChatTranscriptPane", () => {
   });
 
   it("lets the inline thread error Dismiss and Unblock controls receive clicks", async () => {
-    // The overlay wrapper is pointer-events-none so its margins do not swallow
-    // transcript clicks; the banner must re-enable events itself or the
-    // buttons can never be pressed.
     const host = document.createElement("div");
     host.style.cssText = "display:flex;width:600px;height:520px;";
     document.body.append(host);

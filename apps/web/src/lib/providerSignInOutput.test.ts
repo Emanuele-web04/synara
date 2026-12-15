@@ -54,7 +54,6 @@ describe("parseProviderSignInOutput", () => {
   });
 });
 
-// What `agy login` prints when it cannot open a browser, with its OAuth values shortened.
 const AGY_URL =
   "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=agy.apps.googleusercontent.com&code_challenge=Zr4q&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=openid&state=Qm9x";
 const AGY_OUTPUT = [

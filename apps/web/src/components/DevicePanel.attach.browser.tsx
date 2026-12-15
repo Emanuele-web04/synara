@@ -74,8 +74,6 @@ function state(
   };
 }
 
-// Decode timing is controlled, but paint uses a real VideoFrame and canvas.
-// No native simulator or platform codec is needed to exercise this UI race.
 const decoders: ControlledDecoder[] = [];
 class ControlledDecoder {
   state = "unconfigured";

@@ -388,8 +388,6 @@ describe("parseChatAutomationIntent", () => {
     expect(resolved).toMatchObject({
       source: "deterministic",
       mode: "heartbeat",
-      // The schedule parsed deterministically, but name/prompt are LLM-rewritten, so the
-      // draft must still go through human review even though needsConfirmation was false.
       requiresReview: true,
       intent: {
         name: "Generated",
@@ -522,8 +520,6 @@ describe("parseChatAutomationIntent", () => {
     expect(resolved).toMatchObject({
       source: "generated",
       mode: "heartbeat",
-      // High-confidence (0.93), thread-scoped, no stop policy: must still require human
-      // review rather than silently auto-creating a recurring background automation.
       requiresReview: true,
       intent: {
         name: "Controlla disponibilita",

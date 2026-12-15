@@ -117,7 +117,6 @@ describe("useVoiceRecorder", () => {
       }
       expect(clips).toHaveLength(expectedClipSamples.length);
       for (const [index, clip] of clips.entries()) {
-        // Read the data length from each WAV header so a truncated upload cannot pass on metadata alone.
         const audio = atob(clip.audioBase64);
         const header = Uint8Array.from(audio.slice(0, 44), (byte) => byte.charCodeAt(0));
         const dataBytes = expectedClipSamples[index]! * 2;

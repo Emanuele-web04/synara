@@ -3,8 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from "./pdfEngine";
 import { extractPageLinks } from "./pdfLinks";
 
-// Identity viewport: returns the rect unchanged so the test asserts the
-// min/width/height math without depending on pdf.js matrix internals.
 const viewport = {
   convertToViewportRectangle: (rect: number[]) => rect,
 } as unknown as PageViewport;

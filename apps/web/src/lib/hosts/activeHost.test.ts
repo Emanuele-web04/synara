@@ -1,7 +1,3 @@
-// Legacy selections are migration input only. Each remote runtime captures
-// its own host; the main window always retains local execution. Web unit tests run
-// without a DOM, so `window` is stubbed with an in-memory sessionStorage the
-// same way the storage-migration tests stub localStorage.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readActiveHost, readLegacyActiveHost } from "./activeHost";

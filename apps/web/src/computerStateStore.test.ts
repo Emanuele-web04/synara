@@ -118,9 +118,6 @@ describe("computerStateStore", () => {
     expect(
       selectThreadComputerAction("thread-2" as ThreadId)(useComputerStateStore.getState()),
     ).toBeUndefined();
-    // Unattributed pane input belongs to no thread, so it must not become any
-    // thread's last action — and it leaves the store identity untouched, since
-    // nothing reads a cross-thread "newest action".
     expect(useComputerStateStore.getState().lastActionByThreadId).toEqual({ "thread-1": typed });
     expect(beforePaneClick).toBe(useComputerStateStore.getState());
   });

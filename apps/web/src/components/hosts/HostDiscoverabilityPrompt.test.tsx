@@ -40,9 +40,6 @@ vi.mock("~/nativeApi", () => ({
   readNativeApi: () => ({ account: {}, hosts: hostsApiMock }) as unknown as NativeApi,
 }));
 
-// The Dialog portals to document.body, which React's static renderer has no
-// concept of. Substituting a plain wrapper keeps `open` observable in the
-// markup — the one thing this component decides.
 const capturedDialogOpen: (boolean | undefined)[] = [];
 vi.mock("~/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open?: boolean; children: ReactNode }) => {
@@ -113,9 +110,6 @@ function renderPrompt(input: { enrollment: HostEnrollment | null; organizationNa
 }
 
 describe("HostDiscoverabilityPrompt", () => {
-  // Desktop registers its bundled host automatically and discoverability
-  // defaults on — in a team that default would silently hand every member
-  // code execution on someone's laptop, so it must be asked for once.
   it("opens for a multi-member workspace", () => {
     const { html, open } = renderPrompt({
       enrollment: {

@@ -197,7 +197,6 @@ describe("canvas gestures render nothing while the pointer moves", () => {
         [40, 20],
       ]);
       expect(mounted.commits).toBe(0);
-      // The canvas holds the pointer: the corner's cursor stays on it, off the handle too.
       expect(getComputedStyle(root).cursor).toBe("nwse-resize");
       expect([wrapper.style.width, wrapper.style.height]).toEqual(["440px", "320px"]);
       expect(root.querySelector("[data-canvas-selection-group]")!.textContent).toContain(
@@ -228,7 +227,6 @@ describe("canvas gestures render nothing while the pointer moves", () => {
       ]);
       expect(mounted.commits).toBe(0);
       const layer = root.querySelector<HTMLElement>("[data-canvas-gesture-layer]")!;
-      // The marquee, one box for what it would select, and the count chip.
       expect(layer.children).toHaveLength(3);
       expect(layer.textContent).toMatch(/1/);
       pointer(root, "pointerup", start.x - 330, start.y - 350);
@@ -432,8 +430,6 @@ describe("floating toolbar", () => {
     const { screen, root, layer } = await mountCanvas(work(), { toolbar: true });
     try {
       expect(toolbarOf(root)).toBeTruthy();
-      // The real pointer rests off the bar (a drag starts on a layer, never on the bar), so the
-      // bar giving up the pointer as it fades does not move its tooltips.
       await userEvent.unhover(toolbarOf(root));
       expect(takesPointer(root)).toBe("auto");
       expect(root.querySelector("[data-canvas-zoom-corner]")).toBeNull();

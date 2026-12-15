@@ -335,8 +335,6 @@ describe("transcript tail key", () => {
     };
     const before = buildTranscriptTailKey(settledTail);
 
-    // Projection repair can rewrite a settled message in place; the follow
-    // effect must re-stick because maintainScrollAtEnd is off once settled.
     expect(buildTranscriptTailKey({ ...settledTail, text: "hello, repaired" })).not.toBe(before);
   });
 });
@@ -528,8 +526,6 @@ describe("prompt history navigation", () => {
 
     expect(derivePromptHistoryFromMessages([original])).toEqual(["First draft of the prompt"]);
 
-    // An edit replaces the message object; the cached extraction is keyed on it, so the
-    // history follows the new text rather than the one first seen at that id.
     const edited = { ...original, text: "Edited prompt" };
     expect(derivePromptHistoryFromMessages([edited])).toEqual(["Edited prompt"]);
     expect(derivePromptHistoryFromMessages([original])).toEqual(["First draft of the prompt"]);
@@ -755,10 +751,6 @@ describe("prompt history navigation", () => {
   });
 
   it("does not navigate from lower lines even when the first line is long", () => {
-    // Cursor offsets are expanded (raw string indices). A collapsed cursor —
-    // where an inline chip like "@apps/web/src/components/ChatView.tsx" counts
-    // as one unit — would sit below the first line's raw end and wrongly hijack
-    // ArrowUp from the second line; expanded offsets must be used instead.
     const prompt = "@apps/web/src/components/ChatView.tsx fix this\nplease keep the draft";
     const secondLineCursor = prompt.indexOf("please") + "plea".length;
 
@@ -947,7 +939,6 @@ describe("voice helpers", () => {
         selectedModelSelection: codexSelection,
       }),
     ).toBe(codexSelection);
-    // A thread that has not run yet still adopts the picked provider.
     expect(
       accessModeModelSelectionToPersist({
         thread: { ...codexThreadWithTurn, latestTurn: null },
@@ -1591,7 +1582,6 @@ describe("shouldShowComposerModelBootstrapSkeleton", () => {
     ).toBe(false);
   });
 
-  // #103: Cursor CLI missing must not leave the whole model control in a permanent loading state.
   it("does not keep the Cursor bootstrap skeleton after discovery is no longer loading", () => {
     expect(
       shouldShowComposerModelBootstrapSkeleton({
@@ -2771,7 +2761,6 @@ describe("resolveQueuedSteerGateTransition", () => {
   });
 
   it("keeps holding through the interrupt when the steer was sent before its turn started", () => {
-    // Armed with no turn yet: the idle phase is the wait for the first turn.
     const preStart = { sawInterruptGap: false, gapStartedAt: null, armedActiveTurnId: null };
     const waiting = resolveQueuedSteerGateTransition({
       gate: preStart,
@@ -2899,9 +2888,6 @@ describe("turn dispatch settings", () => {
     envMode: "local",
   } as const satisfies QueuedComposerChatTurn;
 
-  // Every dispatch site spreads one of these projections. The key lists below are
-  // the wire shape: they must stay exactly what the hand-written payloads sent
-  // before the projections existed, in the same order.
   it("projects a thread.turn.start payload", () => {
     const fields = turnStartDispatchFields(LIVE_SETTINGS, "steer");
     expect(Object.keys(fields)).toEqual([
@@ -2944,8 +2930,6 @@ describe("turn dispatch settings", () => {
       "interactionMode",
       "envMode",
     ]);
-    // The workflow-resume site passes no plan; the key must stay absent rather
-    // than land on the persisted draft as `undefined`.
     const withoutPlan = queuedChatTurnDispatchFields(LIVE_SETTINGS, undefined);
     expect(Object.keys(withoutPlan)).toEqual([
       "modelSelection",

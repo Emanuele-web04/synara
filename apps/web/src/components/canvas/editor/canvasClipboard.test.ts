@@ -101,14 +101,11 @@ describe("canvas clipboard", () => {
       '<?xml version="1.0"?>\n<!-- icon -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd">\n<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>\n';
     expect(readPaste(transfer({ "text/plain": svg }))).toEqual({ kind: "svg", svg: svg.trim() });
     expect(isSvgDocument('<svg viewBox="0 0 1 1"/>')).toBe(true);
-    // Not a whole document: HTML around an SVG is HTML source; an unfinished one is text.
     expect(readPaste(transfer({ "text/plain": "<div><svg></svg></div>" }))?.kind).toBe("html");
     expect(isSvgDocument("<svg><path d='M0 0'/>")).toBe(false);
-    // No backtracking blow-up on a long run of comments that never reaches an <svg>.
     const started = performance.now();
     expect(isSvgDocument(`${"<!---->".repeat(20_000)}<div>`)).toBe(false);
     expect(performance.now() - started).toBeLessThan(1000);
-    // The canvas's own copy of an SVG layer still pastes as its embedded tree.
     const tree = canvasClipboardHtml({ frames: [], layers: [frame.layers] }, svg);
     expect(readPaste(transfer({ "text/html": tree, "text/plain": svg }))?.kind).toBe("tree");
     expect(readPaste(transfer({ "text/plain": "  " }))).toBeNull();

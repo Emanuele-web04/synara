@@ -210,8 +210,6 @@ describe("useProjectAgent", () => {
   });
 
   it("derives configured and loads the lists on the first config-upserted", async () => {
-    // After the configure write the server's getOverview reports configured —
-    // the transition load must not regress to a stale unconfigured payload.
     harness.api.projectAgent.getOverview
       .mockResolvedValueOnce(overview())
       .mockResolvedValue(

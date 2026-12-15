@@ -242,7 +242,6 @@ describe("per-client camera", () => {
       wheel("pane", 0, 50);
       await vi.waitFor(() => expectCamera("pane", { x: 10, y: -30, zoom: 1 }));
 
-      // B6: switching pages shows page 2's camera and never stores page 1's camera under it.
       await rerender([{ pageId: "page2", label: "pane" }]);
       await vi.waitFor(() => expectCamera("pane", { x: -40, y: 5, zoom: 2 }));
       await sleep(500);

@@ -52,11 +52,6 @@ const RULES: KeybindingRule[] = [
 ];
 const KEYBINDINGS: ResolvedKeybindingRule[] = RULES.map((rule) => compileKeybindingRule(rule)!);
 
-/**
- * The app's global shortcut listener as `routes/_chat.tsx` installs it: on the window, in the
- * capture phase, so it sees every key before the canvas. A command it resolves is run and the
- * key is stopped there.
- */
 const fired: string[] = [];
 function appShortcuts(event: KeyboardEvent) {
   if (matchesFixedShortcut(event, "navigation.back", "MacIntel")) {

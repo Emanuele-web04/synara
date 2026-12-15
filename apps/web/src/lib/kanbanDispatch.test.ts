@@ -96,7 +96,6 @@ function commandType(command: unknown): string {
 beforeEach(stubComposerDraftBrowserStorage);
 afterEach(() => vi.unstubAllGlobals());
 
-// Placeholder until a test's promise hands over its real resolver.
 const noop = () => undefined;
 
 describe("kanbanDispatch failure preserves the prompt", () => {
@@ -201,9 +200,6 @@ describe("kanbanDispatch board-vs-chat turn guard", () => {
     useComposerDraftStore.getState().setPrompt(threadId, prompt);
     const thread = { id: threadId, projectId } as unknown as SidebarThreadSummary;
 
-    // After a send's turn RPC settles, the watchdog marker stays armed until
-    // stream ack or the age cap — but ownership is already released. A drop in
-    // that window is a valid follow-up, not a duplicate, and must dispatch.
     markPendingTurnDispatch(threadId);
     try {
       const result = await dispatchKanbanDraftThread({
@@ -262,8 +258,6 @@ describe("kanbanDispatch board-vs-chat turn guard", () => {
     await boardPromise;
     const settled = await waiter;
     expect(waiterDone).toBe(true);
-    // The waiter learns the board outcome so it can abort instead of sending a
-    // duplicate turn.
     expect(settled).toEqual({ kind: "dispatched" });
   });
 
@@ -289,8 +283,6 @@ describe("kanbanDispatch board-vs-chat turn guard", () => {
       assistantDeliveryMode: "buffered",
     });
 
-    // The rejected dispatch resolves as its error result — never a rejection —
-    // so the waiting chat send learns the board did not dispatch and proceeds.
     const [boardResult, settled] = await Promise.all([
       boardPromise,
       waitForDraftThreadDispatchToSettle(threadId),
@@ -312,8 +304,6 @@ describe("kanbanDispatch board-vs-chat turn guard", () => {
       assistantDeliveryMode: "buffered",
     });
     expect(result.kind).toBe("dispatched");
-    // The turn may not have streamed yet; the watchdog stays armed until the
-    // stream ack or the age cap, mirroring the composer-send path.
     expect(hasPendingTurnDispatch(threadId)).toBe(true);
     clearPendingTurnDispatch(threadId);
   });
@@ -388,8 +378,6 @@ describe("kanbanDispatch persisted image attachments", () => {
         return;
       }
       expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:saved-capture.png");
-      // The staged turn carries the hydrated image — it is not silently dropped
-      // before the composer clear deletes its persisted blob.
       const stagedImages = nativeApiMocks.stagedUploads.at(-1)?.images as
         | ReadonlyArray<{ id: string; file: File }>
         | undefined;

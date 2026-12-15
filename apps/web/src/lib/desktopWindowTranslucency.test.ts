@@ -79,8 +79,6 @@ describe("readDesktopWindowTranslucency", () => {
   });
 
   it("stays null without a see-through window", () => {
-    // Windows and Linux sessions without a blurring compositor, a window the desktop created
-    // opaque, and a browser tab all leave the bridge without a value.
     stubBridge(undefined);
     expect(readDesktopWindowTranslucency()).toBeNull();
     (globalThis as WindowSlot).window = {};

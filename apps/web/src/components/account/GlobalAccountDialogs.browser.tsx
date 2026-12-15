@@ -51,11 +51,6 @@ const PROFILE: AccountProfile = {
   avatarColor: "#5A8DEE",
 } as AccountProfile;
 
-/**
- * Puts the dialog into its SSO waiting state with a completeSso that never
- * resolves — the exact stuck shape of the live bug: the RPC promise is not
- * coming back, and only the status query can learn the outcome.
- */
 async function enterStuckSsoWait() {
   accountApi.beginSso.mockResolvedValue({
     ssoId: "sso_1",
@@ -95,15 +90,10 @@ describe("GlobalAccountDialogs — status-authoritative dismissal", () => {
     await vi.waitFor(() => expect(useAccountDialogStore.getState().view).toBe("closed"));
   });
 
-  // The live bug: sign-in completed in the browser, status flipped to
-  // signed-in via the query (reconnect/invalidations), but the dialog's own
-  // completeSso never resolved — and the dialog stayed open on the spinner.
   it("closes the stuck waiting dialog when status reports signed-in with a profile", async () => {
     const { queryClient } = renderDialogs();
     await enterStuckSsoWait();
 
-    // Out-of-band: the status query learns the session (as a WS-reconnect
-    // invalidation would deliver it), while completeSso stays pending.
     accountApi.status.mockResolvedValue({ state: "signed-in", me: makeMe(PROFILE) });
     await invalidateAccountStatus(queryClient);
 
@@ -128,8 +118,6 @@ describe("GlobalAccountDialogs — status-authoritative dismissal", () => {
     await expect.element(page.getByText("Set up your profile")).toBeVisible();
   });
 
-  // An explicit close while signed out must stay closed: the authority effect
-  // only fires while the sign-in view is open.
   it("does not reopen after an explicit close while signed out", async () => {
     const { queryClient } = renderDialogs();
     await page.getByRole("button", { name: "Not now" }).click();

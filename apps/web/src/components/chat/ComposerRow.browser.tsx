@@ -220,11 +220,6 @@ it("measures a composer that mounts after the hook without the draft changing", 
     .toHaveTextContent("block");
 });
 
-// The row editor's usable line width is narrower than the border-box width the hook
-// records as the slot (the cell's inset padding): a line that fits inside the recorded
-// slot still wraps in the row, while the wider block editor measures it unwrapped and
-// accepts it — the disagreement behind the row ↔ block oscillation that crashed startup
-// on a restored draft.
 const MARGINAL_LINE = (
   <p style={{ margin: 0 }}>
     <span style={{ display: "inline-block", width: 150, height: 20 }} />
@@ -293,14 +288,8 @@ it("settles in the block when the row rejects a draft line the wider block edito
   };
   const screen = await render(<MarginalLineRow onLayout={onLayout} />);
   await expect.element(page.getByTestId("marginal-form")).toHaveAttribute("data-layout", "block");
-  // The row measures the line as wrapped (Infinity) and the block measures it inside
-  // the recorded row slot, so without the fix the layout flips on every commit until
-  // React throws "Maximum update depth exceeded" — the 1.6.8 startup crash. The row's
-  // rejection must hold: row once, then block.
   expect(layouts).toEqual(["row", "block"]);
 
-  // A different draft has not been rejected by the row, so a short line still returns
-  // the composer to the row.
   await screen.rerender(
     <MarginalLineRow prompt="hi" line={<p style={{ margin: 0 }}>hi</p>} onLayout={onLayout} />,
   );

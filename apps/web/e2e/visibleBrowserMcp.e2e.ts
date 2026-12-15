@@ -46,8 +46,6 @@ async function closeElectronApplication(application: ElectronApplication): Promi
     closeError = error;
   });
   if (!(await waitForSettlement(closing, 5_000))) {
-    // A failed browser command must not obscure its own assertion by leaving a
-    // wedged Electron process in Playwright teardown forever.
     application.process().kill("SIGKILL");
     await waitForSettlement(closing, 2_000);
   }
@@ -328,9 +326,6 @@ test("production MCP controls one persistent Electron page across visibility cha
           'await human.click(page.getByRole("link",{name:"Download fixture",exact:true})); return true;',
         ),
       ).rejects.toThrow(/BrowserDownloadApprovalRequired/);
-      // Give a broken block time to write the file before asserting it never
-      // appeared; an immediate check would pass a regression that downloads
-      // slightly late.
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(existsSync(join(home, "Downloads", "fixture-download.txt"))).toBe(false);
     });
@@ -937,8 +932,6 @@ test("preserves composer keyboard ownership while hovering two background browse
       }),
     ).toEqual({ blurs: 0, focused: true, value: "draft text", selection: [3, 6] });
     if (process.platform === "darwin") {
-      // The same owned background tabs must receive hover while the user is in
-      // another app. Blur only this isolated test window; agent input may not raise it.
       await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.blur());
       await expect
         .poll(() =>
@@ -1065,9 +1058,6 @@ test("preserves composer keyboard ownership during browser navigation", async ()
         };
         const verifyTyping = async (label: string, native: boolean) => {
           await assertComposer(label, native);
-          // Synthetic dispatch, without focus(), click(), or locator typing. Native
-          // views route through the actual focus owner; webview reporting varies by OS,
-          // so that path requires host DOM focus before sending to its existing input.
           const recipient = native ? webContents.getFocusedWebContents()! : host;
           recipient.sendInputEvent({ type: "char", keyCode: "Z" });
           await waitFor(
@@ -1113,8 +1103,6 @@ test("preserves composer keyboard ownership during browser navigation", async ()
         for (const surface of ["preview", "visible", "renderer"] as const) {
           if (surface === "visible") f.setPreviewEnabled(false);
           if (surface === "renderer") {
-            // Agent-owned tabs stay native. Use a separate human browser tab for
-            // the renderer path, as the existing MCP compatibility scenario does.
             const rendererState = manager.newTab({
               threadId: f.threadId,
               url: url("/focus?renderer-initial"),
@@ -1166,8 +1154,6 @@ test("preserves composer keyboard ownership during browser navigation", async ()
                   return;
                 }
                 if (operation === "delayed") {
-                  // The page navigates only after the initiating call has returned.
-                  // A separate page message releases the armed navigation, without focus.
                   await contents.executeJavaScript(
                     `window.addEventListener('message', () => location.assign(${JSON.stringify(target)}), {once:true}); true;`,
                   );
@@ -1206,8 +1192,6 @@ test("preserves composer keyboard ownership during browser navigation", async ()
 
           if (surface === "preview") continue;
           await focusComposer(`${surface}/intentional input`, native);
-          // Deliberately transfer both native and DOM focus into the browser.
-          // The existing MCP scenario separately exercises trusted browser clicks.
           if (!native) await host.executeJavaScript("document.querySelector('webview').focus()");
           contents.focus();
           await contents.executeJavaScript(`(() => {
@@ -1226,9 +1210,6 @@ test("preserves composer keyboard ownership during browser navigation", async ()
           const attached = contents.debugger.isAttached();
           if (!attached) contents.debugger.attach("1.3");
           try {
-            // CDP text insertion exercises the existing focused input without
-            // platform-specific virtual key codes. Native ownership is asserted
-            // separately; the app smoke covers physical keyboard/IME delivery.
             await contents.debugger.sendCommand("Input.insertText", { text: "b" });
             await waitFor(
               async () =>

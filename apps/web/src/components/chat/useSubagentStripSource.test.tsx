@@ -12,15 +12,11 @@ import {
 import type { AppState } from "../../storeState";
 import { useThreadSubagentRoster } from "./useSubagentStripSource";
 
-// Run the real hook's effects at the subscription boundary without a DOM renderer.
-// Store selectors, child enrichment and the retention registry remain real.
 const effects = vi.hoisted(() => [] as Array<() => void | (() => void)>);
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useEffect: (effect: () => void | (() => void)) => effects.push(effect),
 }));
-// SSR normally reads Zustand's initial snapshot; this probe reads the current
-// real store so each rendered snapshot represents a delivered detail update.
 vi.mock("../../store", async (original) => {
   const actual = await original<typeof import("../../store")>();
   return {
@@ -99,8 +95,6 @@ it.each(["closed", "completed"])(
       expect.arrayContaining([parentId, siblingId]),
     );
 
-    // The parent's launch remains running: only the child's own streamed session
-    // confirms that this sibling is done.
     useStore.setState({
       threadSessionById: {
         ...state.threadSessionById,

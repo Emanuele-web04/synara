@@ -11,11 +11,6 @@ interface HarnessHandle {
   setContainerTops: (tops: number[]) => void;
 }
 
-/**
- * Three rows in absolutely positioned containers, tops laid out for the
- * initial heights. State can grow rows or commit stale container positions;
- * only the guard can restore non-overlapping geometry.
- */
 function StaleContainers({ handleRef }: { handleRef: { current: HarnessHandle | null } }) {
   const observeRow = useTimelineRowOverlapGuard();
   const [rowHeights, setRowHeights] = useState([
@@ -101,8 +96,6 @@ describe("useTimelineRowOverlapGuard", () => {
       handleRef.current!.setRowHeight(0, 100);
       await expect.poll(() => containerTop(1)).toBe(100);
 
-      // A deferred virtualizer commit can overwrite the guard's correction
-      // without resizing any content, so no ResizeObserver notification follows.
       handleRef.current!.setContainerTops([0, 60, 100]);
       await nextFrame();
       await nextFrame();
@@ -130,15 +123,11 @@ describe("useTimelineRowOverlapGuard", () => {
       await nextFrame();
       await nextFrame();
 
-      // Pulling rows up is the virtualizer's call (it defers shrink handling
-      // deliberately); the guard must not move anything.
       expect(containerTop(1)).toBe(INITIAL_ROW_HEIGHT_PX);
       expect(containerTop(2)).toBe(INITIAL_ROW_HEIGHT_PX * 2);
 
       handleRef.current!.setRowHeight(0, 100);
       await expect.poll(() => containerTop(1)).toBe(100);
-      // When the virtualizer commits a shrink and its new positions together,
-      // stale cached heights must not push the correctly placed rows back down.
       handleRef.current!.setRowHeight(0, 10);
       handleRef.current!.setContainerTops([0, 10, 50]);
       await nextFrame();

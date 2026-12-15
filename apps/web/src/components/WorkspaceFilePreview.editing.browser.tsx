@@ -87,7 +87,6 @@ async function replaceEditorContents(
 ): Promise<void> {
   editor.focus();
   await userEvent.keyboard(shortcut("a"));
-  // Native keyboard input exercises the real editor and its document session.
   await userEvent.keyboard(
     contents ? contents.replace(/[{[]/g, "$&$&").replace(/\n/g, "{Enter}") : "{Backspace}",
   );
@@ -107,8 +106,7 @@ function pressKeyboardSave(element: Element): void {
 
 afterEach(async () => {
   await cleanup();
-  // Warm workspace models retain their native writer after React unmounts.
-  // Stop them before the next test installs a different nativeApi mock.
+  // Warm workspace models keep their native writer after unmount; stop them before the next test installs a different nativeApi mock.
   for (const model of monaco.editor.getModels()) {
     const entry = editorEntry(model);
     entry?.session?.pause();
@@ -228,8 +226,6 @@ it("refreshes mounted unstaged changes after a save and after watched file event
       scope: "unstaged",
     });
 
-    // An external write to the open file must refresh the pane as well, not
-    // merely mark it stale until the window regains focus.
     subscription.listener?.({ type: "changed", relativePath: FILE_PATH, mtimeMs: Date.now() });
     await vi.waitFor(() => expect(unstagedCalls()).toBe(3));
   } finally {

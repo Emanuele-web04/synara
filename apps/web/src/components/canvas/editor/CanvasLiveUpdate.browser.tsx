@@ -207,7 +207,6 @@ describe("remote single-layer updates", () => {
       handleCanvasChanged(client, remoteRestyle);
 
       await vi.waitFor(() => expect(background(before.b)).toBe("rgb(255, 0, 0)"));
-      // Every element in the frame is the same DOM object; the restyled one was patched in place.
       expect(layer("a")).toBe(before.a);
       expect(layer("b")).toBe(before.b);
       expect(layer("c")).toBe(before.c);
@@ -264,7 +263,6 @@ describe("remote single-layer updates", () => {
           operations: [{ type: "set_styles", nodeId: "a", styles: { left: "50px", top: "40px" } }],
         },
       });
-      // The drop's base is the document with the remote change, not the one before it (B7).
       expect(native.canvas.layout).not.toHaveBeenCalled();
     } finally {
       await screen.unmount();
@@ -321,7 +319,6 @@ describe("back-to-back edits (B7)", () => {
           frameId: "f1",
           operations: [{ type: "set_styles", nodeId: "d", styles: { background } }],
         });
-      // Queued in one tick: the second send runs before React re-renders the first result.
       await Promise.all([restyle("#ff0000"), restyle("#0000ff")]);
       await editorApi!.undo();
       const calls = native.canvas.editLayers.mock.calls.map(

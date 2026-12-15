@@ -87,14 +87,11 @@ it("remembers each file's markdown view mode when switching between files", asyn
       </QueryClientProvider>,
     );
 
-    // File B has no remembered choice yet, so it opens in the source default.
     await expect.element(sourceRadio()).toHaveAttribute("aria-checked", "true");
 
     await previewRadio().click();
     await expect.element(page.getByRole("heading", { name: "Beta" })).toBeVisible();
 
-    // Returning to file A restores its own Preview choice instead of dropping
-    // back to the default.
     await screen.rerender(
       <QueryClientProvider client={queryClient}>
         <WorkspaceFilePreview workspaceRoot={WORKSPACE_ROOT} filePath={FILE_A} />

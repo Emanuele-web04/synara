@@ -1,8 +1,3 @@
-// Regression coverage for the chat/terminal shortcut chord ownership (#1984):
-// mod+w in a regular chat tab closes the active thread tab (not the window), mod+w
-// with a dock-terminal pane focused closes that pane, and ctrl+1/ctrl+2 keep
-// switching the full-width workspace between Terminal and Chat.
-
 import { describe, expect, it, vi } from "vitest";
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 

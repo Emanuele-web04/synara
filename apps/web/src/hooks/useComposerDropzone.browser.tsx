@@ -39,7 +39,6 @@ function Dropzone({ disabled = false }: { disabled?: boolean }) {
   );
 }
 
-// Dispatch through the DOM so cancellation and bubbling come from the real hook.
 function dispatchDrag(target: Element, type: string, dataTransfer: DataTransfer) {
   const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer });
   flushSync(() => target.dispatchEvent(event));

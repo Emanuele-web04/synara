@@ -355,7 +355,6 @@ describe("buildThemeCssVariables", () => {
       expect(codex.variables["--codex-base-accent"]).toBe("#0169cc");
       expect(vercel.variables["--color-text-foreground"]).toBe("#171717");
       expect(codex.variables["--color-text-foreground"]).toBe("#0d0d0d");
-      // These two presets intentionally share a white surface in light mode.
       expect(vercel.variables["--codex-base-surface"]).toBe(
         codex.variables["--codex-base-surface"],
       );
@@ -472,8 +471,6 @@ describe("window translucency", () => {
     });
     expect(dark.material).toBe("translucent");
     expect(dark.translucencyScope).toBe("window");
-    // The body carries the only fill; every surface above it stays clear so nested route
-    // surfaces never stack it.
     expect(dark.variables["--app-window-background"]).toMatch(/80%, black\) 72%, transparent\)$/);
     expect(dark.variables["--app-content-surface"]).toBe("transparent");
     expect(dark.variables["--app-settings-surface"]).toBe("transparent");
@@ -523,7 +520,6 @@ describe("window translucency", () => {
       buildThemeCssVariables(pack, "dark", { windowTranslucency: "native", translucency }),
     );
     expect(compositor.material).toBe("translucent");
-    // A theme that asks for solid windows stays opaque on either backing.
     expect(
       buildThemeCssVariables({ ...pack, theme: { ...pack.theme, opaqueWindows: true } }, "dark", {
         windowTranslucency: "compositor",

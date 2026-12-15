@@ -40,7 +40,6 @@ vi.stubGlobal("localStorage", {
   },
   clear: () => physicalItems.clear(),
 });
-// Each test starts from empty storage; persisted drafts must not leak between tests.
 beforeEach(() => physicalItems.clear());
 const setLocalStorageItem = <T, E>(key: string, value: T, schema: Schema.Codec<T, E>) =>
   executionStorage.setItem(key, Schema.encodeSync(Schema.fromJsonString(schema))(value));
@@ -976,8 +975,6 @@ describe("composerDraftStore syncPersistedAttachments", () => {
       persistedAttachmentFor(secondImage),
     ]);
 
-    // Staging is synchronous even while an earlier sync is still verifying, so
-    // a reload in that window cannot lose the newer attachment metadata.
     expect(
       useComposerDraftStore
         .getState()
@@ -1018,7 +1015,6 @@ describe("composerDraftStore syncPersistedAttachments", () => {
 
     await Promise.all([firstSync, secondSync]);
 
-    // Nothing is left to invalidate once the newest sync settled, so the key must be released.
     expect(pendingComposerAttachmentSyncGenerationCount()).toBe(before);
     expect(
       useComposerDraftStore

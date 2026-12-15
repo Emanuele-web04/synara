@@ -134,11 +134,7 @@ describe("transcript follow after switching threads", () => {
         await screen.rerender(<Harness threadId="second" />);
         await waitForFrames();
         expect(node.scrollHeight - node.clientHeight - node.scrollTop).toBe(0);
-        // A newly measured row can grow before the native scroll guard expires.
-        // The list reports this geometry change without a reader gesture.
         content.style.height = "1600px";
-        // Control only this notification's timestamp so a stalled test runner
-        // cannot accidentally put it outside the native-scroll protection window.
         const notifyLayoutChange = () => {
           const clock = vi.spyOn(performance, "now").mockReturnValue(lastEndScrollTime);
           try {
@@ -193,8 +189,6 @@ describe("transcript follow after switching threads", () => {
       await waitForFrames();
       scrollToEnd.mockClear();
 
-      // Sending owns the scroll before the optimistic row appears. Provider text
-      // can arrive while the 320ms anchor slide is still moving that row.
       controls!.tailAnchorScrollInFlightRef.current = true;
       await screen.rerender(<Harness threadId="second" streaming />);
       await waitForFrames();
@@ -247,9 +241,7 @@ describe("transcript detach on reader gestures", () => {
     try {
       await waitForFrames();
       expect(committedFollow.current).toBe(true);
-      // Browsers deliver wheel input in the same frame as animation callbacks, so the
-      // list's already queued maintain-at-end callback runs right after the gesture,
-      // before any task React could schedule a deferred render in.
+      // Wheel input arrives in the same frame as animation callbacks, so the queued maintain-at-end callback runs before any deferred React render.
       requestAnimationFrame(() => {
         controls!.onMessagesWheelBase({ ctrlKey: false, deltaY: -120 } as never);
       });

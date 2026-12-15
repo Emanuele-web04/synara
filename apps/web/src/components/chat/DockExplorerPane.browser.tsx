@@ -189,8 +189,6 @@ it("keeps the open file, expanded directories, and search query when the thread 
   await expect.element(page.getByText("No matching files.")).toBeVisible();
   await first.unmount();
 
-  // Another thread's pane mounts in between (the thread switch); its browse
-  // state starts empty and must not see thread one's file.
   const other = await renderExplorer(
     cwd,
     listDirectories,

@@ -143,7 +143,6 @@ const dragFiles = (target: HTMLElement, type: string, files: File[]) => {
   return { prevented: event.defaultPrevented, effect: data.dropEffect };
 };
 
-/** A key pressed in a field (React sees it; the browser does nothing more). */
 const pressKey = (target: Element, value: string) =>
   target.dispatchEvent(
     new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }),
@@ -266,7 +265,6 @@ describe("canvas editor bugs", () => {
       await nextFrame();
       paste(serializeDesignLayers(f1.layers, false));
       await vi.waitFor(() => expect(native.canvas.restoreFrames).toHaveBeenCalledTimes(1));
-      // The paste is the copied frame, not the duplicate: its layers go into the new frame.
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(2));
       const pasted = native.canvas.restoreFrames.mock.calls[0]![0].frames[0].id;
       expect(native.canvas.editLayers.mock.calls[1]![0].edit.frameId).toBe(pasted);
@@ -644,7 +642,6 @@ describe("canvas editor bugs", () => {
       key(root, { key: "!", code: "Digit1", shiftKey: true });
       const fitted = fitDesignCanvas([f1, shown, locked], 600, 400, { maxZoom: 2 });
       await vi.waitFor(() => expect(mounted.editor!.viewport).toEqual(fitted));
-      // A locked frame selected anyway (locked while selected) is never deleted…
       select([{ kind: "frame", frameId: "lk" }]);
       await nextFrame();
       key(root, { key: "Backspace", code: "Backspace" });

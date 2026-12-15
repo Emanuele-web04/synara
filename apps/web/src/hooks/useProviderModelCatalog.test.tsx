@@ -181,7 +181,6 @@ beforeEach(() => {
         if (!combine) {
           return lastInstanceQueryResults;
         }
-        // Like the real hook: the combined value keeps its identity while the results do.
         if (changed || lastCombinedInstanceQueryResults === undefined) {
           lastCombinedInstanceQueryResults = combine(lastInstanceQueryResults);
         }
@@ -418,8 +417,6 @@ describe("useProviderModelCatalog", () => {
   it("keeps the foreground effect dependency stable across unrelated renders", () => {
     readCatalogRenders({ selectedProvider: "cursor", discoveryEnabled: true });
     const [first, second] = mocks.useEffect.mock.calls;
-    // React uses Object.is on each dependency: an equal-but-new query key
-    // would release/reacquire ownership and reorder split-view selections.
     expect(first?.[1][0]).toBe(second?.[1][0]);
     expect(first?.[1][1]).toBe(second?.[1][1]);
     expect(mocks.useEffect).toHaveBeenCalledTimes(2);
@@ -527,8 +524,6 @@ describe("useProviderModelCatalog", () => {
     }).at(-1)!;
 
     expect(catalog.runtimeModelsByProvider.claudeAgent[0]?.supportsAutoMode).toBe(true);
-    // Consumers may fall back to their provider catalog only for an unknown account;
-    // a configured account without discovery has no known runtime capabilities yet.
     expect(catalog.runtimeModelsByProviderInstance.claude_work).toEqual([]);
     expect(
       catalog.modelOptionsByProviderInstance.claude_work?.map((option) => option.slug),
@@ -595,9 +590,6 @@ describe("useProviderModelCatalog", () => {
   });
 
   it("keeps discovering while the server settings are unavailable", () => {
-    // `serverSettings` is undefined until the settings query resolves, and stays
-    // undefined for good if it fails — the query never refetches on its own. Failing
-    // closed here would blank every provider's model list, selected one included.
     mocks.useAppSettings.mockReturnValue({ settings: SETTINGS, serverSettings: undefined });
 
     readCatalogRenders({ selectedProvider: "claudeAgent", discoveryEnabled: true });
@@ -607,8 +599,6 @@ describe("useProviderModelCatalog", () => {
   });
 
   it("keeps discovering the selected provider when the settings omit it", () => {
-    // A client talking to a server whose provider set it does not fully know must not
-    // lose model discovery over the unknown key — and must not throw reading it.
     const { cursor: _cursor, ...providersWithoutCursor } = DEFAULT_SERVER_SETTINGS.providers;
     mocks.useAppSettings.mockReturnValue({
       settings: SETTINGS,
@@ -657,11 +647,6 @@ describe("useProviderModelCatalog", () => {
   });
 
   it("reports OMP as loading during its initial model discovery", () => {
-    // OMP has no static model fallback and (unlike other providers) opts out of
-    // placeholderData, so its first `omp models` fetch reports a genuine
-    // `isLoading` pending state. The catalog must flag OMP as loading in that
-    // window so the picker renders the "Loading models" skeleton — not a false
-    // "No matches" — during the ~3s discovery.
     modelQueries.set("omp", {
       isFetching: true,
       isLoading: true,
@@ -702,8 +687,6 @@ describe("useProviderModelCatalog", () => {
   });
 
   it("retains real OMP models and thinking metadata but ignores legacy discovery roles", () => {
-    // An older server or cached payload may carry roles; only real models
-    // participate in either the provider or account-specific picker catalog.
     const discovery = {
       models: [
         {
@@ -814,13 +797,6 @@ describe("useProviderModelCatalog", () => {
   });
 
   it("clears OMP loading and options on terminal discovery failure", () => {
-    // OMP has no static model fallback. A terminal discovery failure (retries
-    // exhausted) must NOT park the picker on the skeleton (the documented
-    // isInitialModelDiscoveryPending contract: "a failed provider must not park
-    // the model control on a skeleton") NOR collapse to the hint-only static
-    // list (previously-selected model as the sole OMP entry). Instead loading
-    // clears and the options are emptied so the picker surfaces a load-failure
-    // message.
     modelQueries.set("omp", {
       isFetching: false,
       isLoading: false,
@@ -838,9 +814,6 @@ describe("useProviderModelCatalog", () => {
   });
 
   it("keeps user-configured OMP custom models on terminal discovery failure", () => {
-    // The picker renders the discovery error line above whatever options
-    // remain, so a failed `omp models` must not hide the user's own
-    // configured models — only the hint placeholder is dropped.
     mocks.useAppSettings.mockReturnValue({
       settings: { ...SETTINGS, customOmpModels: ["acme/my-omp-model"] },
       serverSettings: DEFAULT_SERVER_SETTINGS,
@@ -862,9 +835,6 @@ describe("useProviderModelCatalog", () => {
   });
 
   it("clears OMP loading on a settled non-catalog result", () => {
-    // A settled {source:"disabled"} answer is not an error and not a real
-    // catalog — it must still end pending or the picker parks on the skeleton
-    // forever (the query never refetches once settled).
     modelQueries.set("omp", {
       data: {
         models: [],

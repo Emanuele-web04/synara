@@ -481,7 +481,6 @@ it("requests fresh reconciliation on a reconnect snapshot after the previous lis
         }),
     );
     test.emit({ type: "snapshot", todos: [test.todo] });
-    // The event may predate deletion; it schedules a read, but cannot clear the guard itself.
     expect(test.client.getQueryData<TodoListResult>(todoQueryKey)?.todos).toEqual([]);
     await vi.waitFor(() => expect(releaseFreshList).toBeDefined());
     releaseFreshList({ todos: [test.todo] });

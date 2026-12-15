@@ -58,7 +58,6 @@ const frames = [
   frameOf("desktop", [], [], { width: 1440, height: 1024 }),
   frameOf("mobile", [], [], { x: 1600, width: 390, height: 844 }),
 ];
-// A page this client has not placed yet (the page's untouched default camera).
 const work = workOf(frames, { viewport: CANVAS_DEFAULT_VIEWPORT });
 
 function Pane({ width }: { width: number }) {

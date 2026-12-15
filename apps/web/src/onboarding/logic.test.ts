@@ -110,7 +110,6 @@ describe("onboarding steps", () => {
       offerImport: true,
     });
     expect(withImport).toEqual(["welcome", "agents", "import", "tasks", "ready"]);
-    // A scan that ends empty while the step is open moves on to the next step.
     expect(
       nextOnboardingStep(
         resolveOnboardingSteps({

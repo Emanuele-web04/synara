@@ -1,8 +1,6 @@
 import { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// These fixtures invoke the hook directly with a slot-based React harness.
-// Keep the real translator without requiring react-i18next's mounted context.
 vi.mock("~/i18n", async (importOriginal) => {
   const runtime = await importOriginal<typeof import("~/i18n")>();
   return {
@@ -1340,7 +1338,6 @@ describe("useSidebarThreadActions", () => {
         makeThread(THREAD_ID),
         createdBy(CHILD_ID, THREAD_ID),
         createdBy(GRANDCHILD_ID, CHILD_ID),
-        // Stays out of the archive: a Kanban draft never ran a turn.
         createdBy(ThreadId.makeUnsafe("thread-kanban-draft"), THREAD_ID, { latestTurn: null }),
         makeThread(FALLBACK_ID),
       ];

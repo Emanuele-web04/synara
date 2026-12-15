@@ -4,8 +4,6 @@ import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-// Windows/Linux desktop without a blurring compositor: the bridge announces no window
-// translucency, so the opaque projection applies.
 vi.mock("~/env", () => ({ isElectron: true }));
 
 import { ThemePackEditor } from "./ThemePackEditor";

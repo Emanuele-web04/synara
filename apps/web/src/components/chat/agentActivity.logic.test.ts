@@ -408,7 +408,6 @@ describe("unmapped provider events", () => {
     });
 
     expect(isUnmappedProviderEventWorkEntry(entry)).toBe(true);
-    // Raw native type/label is the title instead of the generic "Activity".
     expect(formatAgentActivityEntryTitle(entry)).toBe("Item/agentMessage/completed");
     expect(formatAgentActivityEntryPreview(entry)).toBe("Finished the refactor");
     expect(isCodexActivityStatusWorkEntry(entry)).toBe(false);

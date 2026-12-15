@@ -54,8 +54,6 @@ it.each([960, 430])(
       const transcript = document.querySelector<HTMLElement>("[data-chat-scroll-container]")!;
       const codeBlock = transcript.querySelector<HTMLElement>("pre")!;
 
-      // Check the rendered scroll policy: dependency inline styles can override
-      // the transcript's CSS class even when this particular reply fits.
       expect(getComputedStyle(transcript).overflowX).toBe("hidden");
       expect(getComputedStyle(transcript).overflowY).toBe("auto");
       await expect.poll(() => transcript.scrollHeight).toBeGreaterThan(transcript.clientHeight);

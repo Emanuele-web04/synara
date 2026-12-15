@@ -1,11 +1,6 @@
-// Tab or Right Arrow on a composer prediction: the Tab branch runs after the menus and before
-// prompt history and Enter, both re-read the editor at key time, and otherwise leave the key
-// alone. Enter never accepts.
-
 import { ThreadId } from "@synara/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Module-level components in the import graph still need the real React exports.
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   ...(await import("../../test/reactHookHarness")).reactHookHarnessMock,

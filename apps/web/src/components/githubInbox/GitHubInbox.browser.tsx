@@ -391,7 +391,6 @@ describe("GitHubInbox list", () => {
   it("combines kind, project, involvement, and label filters, then clears them", async () => {
     await mount();
     await expectRows([44, 43, 42, 41]);
-    // Each kind segment counts what it would show under the other filters.
     await expect.element(page.getByRole("radio", { name: "All, 4" })).toBeChecked();
     await expect.element(page.getByRole("radio", { name: "Pull requests, 2" })).toBeVisible();
     expect(document.querySelector('[aria-label="Active filters"]')).toBeNull();
@@ -701,7 +700,6 @@ describe("GitHubInbox states", () => {
 describe("GitHubInbox sections", () => {
   it("lists every row by latest activity in one open list, own rows included", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ githubInboxSort: "updated" }));
-    // The viewer's own pull request is the oldest; it sits last, not in a section above the rest.
     api.list.mockResolvedValue(
       listResult({
         items: [
@@ -857,7 +855,6 @@ describe("GitHubInbox detail layout", () => {
   });
 
   it("renames the pull request from the pencil beside the title", async () => {
-    // GitHub keeps the new title, so the detail refetched after the rename carries it.
     api.editTitle.mockImplementation(async (input: { title: string }) => {
       api.pullRequestDetail.mockResolvedValue({ ...PULL_REQUEST_41_DETAIL, title: input.title });
       return {

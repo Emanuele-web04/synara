@@ -76,7 +76,6 @@ describe("terminal runtime memory ownership", () => {
       removeOrphanedTerminalRuntimes(active);
       expect(runtime.create.mock.calls.length - runtime.dispose.mock.calls.length).toBe(2);
     }
-    // Hidden, still-owned terminals reuse their original xterm instances.
     const created = runtime.create.mock.calls.length;
     for (const id of active) attach(id);
     expect(runtime.create).toHaveBeenCalledTimes(created);
@@ -123,8 +122,6 @@ describe("terminal runtime memory ownership", () => {
       "thread-2",
     ]);
 
-    // Switching back to an evicted thread recreates a fresh runtime (server PTY stays alive)
-    // and keeps parked count bounded when detached again.
     vi.advanceTimersByTime(10);
     attach("thread-1");
     expect(terminalRuntimeRegistry.getParkedRuntimeCount()).toBe(2);

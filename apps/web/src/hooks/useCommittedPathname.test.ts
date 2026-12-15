@@ -16,8 +16,6 @@ function describeMatches(matches: ReadonlyArray<{ id: string; params: unknown }>
   return { matchIds: matches.map((match) => match.id), params: matches.at(-1)?.params };
 }
 
-// Folds every router store update through the hook's selector, exactly as a mounted
-// subscriber would see them.
 function createHarness(initialPath: string) {
   const history = createMemoryHistory({ initialEntries: [initialPath] });
   const router = createRouter({
@@ -47,8 +45,6 @@ function createHarness(initialPath: string) {
       history.push(path);
       await router.load();
     },
-    // The committed pathname must always be one that resolves to the rendered matches,
-    // so it can never disagree with what `useParams`/`useSearch` report.
     expectCoherentSnapshots: () => {
       const rendered = snapshots.filter((snapshot) => snapshot.matchIds.length > 0);
       expect(rendered.length).toBeGreaterThan(0);

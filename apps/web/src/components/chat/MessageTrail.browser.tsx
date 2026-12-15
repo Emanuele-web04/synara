@@ -207,8 +207,6 @@ it("keeps the rail settled when a native resize notification repeats unchanged b
     expect(bounds.height).toBeGreaterThan(0);
     const before = commits;
     const notificationsBefore = viewportNotifications;
-    // Re-observation produces a real browser notification for the same box;
-    // no synthetic resize callback or changed layout is supplied by the test.
     viewportObserver!.unobserve(viewport());
     viewportObserver!.observe(viewport());
     await expect.poll(() => viewportNotifications).toBeGreaterThan(notificationsBefore);

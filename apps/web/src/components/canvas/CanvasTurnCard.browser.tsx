@@ -144,7 +144,6 @@ describe("canvas turn card", () => {
       );
       restoreButton()!.click();
       await page.getByRole("button", { name: "Restore", exact: true }).click();
-      // While the restore runs: the app's spinner in place of the icon, and no second press.
       await vi.waitFor(() =>
         expect(restoreButton()!.querySelector('[role="status"]')).toBeTruthy(),
       );

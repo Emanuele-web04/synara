@@ -10,7 +10,6 @@ const fixture = vi.hoisted(() => ({
   me: null as AccountMe | null,
   navigate: vi.fn(),
   openExternalLink: vi.fn(),
-  // What the account service answers for the plan; never settling models "still loading".
   billing: null as Promise<AccountBillingStatus> | null,
 }));
 
@@ -20,7 +19,6 @@ vi.mock("~/hooks/useAccount", () => ({
     status: fixture.me ? { state: "signed-in", me: fixture.me } : { state: "signed-out" },
   }),
 }));
-// A billing build; without billing the plan is never asked for, like a plan still loading.
 vi.mock("~/lib/accountBillingFlag", () => ({ ACCOUNT_BILLING_ENABLED: true }));
 vi.mock("~/lib/accountBilling", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/lib/accountBilling")>()),

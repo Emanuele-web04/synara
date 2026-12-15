@@ -99,7 +99,6 @@ describe("CI unit pre-bundle entries", () => {
 
 const load = (specifier: string) => import(/* @vite-ignore */ specifier);
 
-// Runs only under vitest.unit.ci.config.ts, where the bundle and guard exist.
 describe.runIf(guardActive)("Web Unit pre-bundle guard", () => {
   it("fails an import of contracts source beside the bundle", async () => {
     for (const module of ["uiLocale", "composerSlashCommands"]) {

@@ -283,10 +283,6 @@ interface FoldStep {
   readonly changed: boolean;
 }
 
-/**
- * The pre-optimisation batch fold: one full `normalizeActivities` call per appended activity.
- * Kept here (and only here) as the oracle the accumulator must reproduce exactly.
- */
 function foldWithNormalizeActivities(
   previous: Thread["activities"],
   batch: readonly ThreadActivity[],
@@ -319,8 +315,6 @@ function expectEquivalent(previous: Thread["activities"], batch: readonly Thread
   expect(accumulated.result.map((activity) => activity.id)).toEqual(
     oracle.result.map((activity) => activity.id),
   );
-  // Reference-identity contract: both must fall back to `previous` when nothing changed, because
-  // the reducer uses `next === thread.activities` to decide whether to write the thread at all.
   expect(accumulated.result === previous).toBe(oracle.result === previous);
 }
 

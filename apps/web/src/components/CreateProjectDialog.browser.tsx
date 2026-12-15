@@ -559,7 +559,6 @@ describe("CreateProjectDialog multi-folder projects", () => {
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
       workspaceRoot: "/repos/api",
       additionalFolders: ["/repos/web"],
-      // The new primary was already checked when it was added, so it is never created.
       createIfMissing: false,
     });
   });

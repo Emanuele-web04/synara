@@ -20,8 +20,6 @@ describe("the hosts settings pane", () => {
     expect(SETTINGS_NAV_GROUPS.map((group) => group.id)).toContain(item.group);
   });
 
-  // Panels render null while inactive, so the sidebar cannot discover rows at
-  // runtime — the index is the only way this pane is searchable.
   it("is searchable", () => {
     const entries = SETTINGS_SEARCH_ENTRIES.filter((entry) => entry.section === "connections");
 

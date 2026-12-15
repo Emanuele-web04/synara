@@ -216,8 +216,6 @@ describe("providerModelsPrefetchQueryOptions", () => {
       settings,
       cwd: "/tmp/project",
     });
-    // OMP's catalog is global, so cwd is forced to null — the prefetch must land on the
-    // same cwd-agnostic key the composer reads and the startup warmer (ProviderModelDiscoveryWarmer) writes.
     expect(ompOptions.queryKey).toEqual(
       providerDiscoveryQueryKeys.models(
         "omp",
@@ -384,8 +382,6 @@ describe("prefetchModelsForNewThread", () => {
     const modelKeys = prefetchQuery.mock.calls
       .map((call) => call[0].queryKey)
       .filter((key) => key[0] === "provider-discovery" && key[1] === "models");
-    // Other providers start their CLIs (and one `opencode serve` per folder)
-    // only when their picker tab is opened.
     expect(modelKeys).toEqual([
       providerDiscoveryQueryKeys.models("opencode", null, null, null, "/tmp/project"),
     ]);
@@ -493,8 +489,6 @@ describe("prefetchModelsForNewThread", () => {
 
 describe("prefetchModelsForNewThread — new-thread options key parity", () => {
   it("warms the prepared worktree cwd for the PR-handoff shape (worktreePath + fresh + local)", async () => {
-    // PullRequestDetailPanel passes { worktreePath, envMode, fresh: true }; the
-    // prepared worktree must win over the stored draft and envMode "local" clearing.
     const queryClient = new QueryClient();
     const prefetchQuery = vi.spyOn(queryClient, "prefetchQuery").mockResolvedValue(undefined);
 
@@ -594,7 +588,6 @@ describe("prefetchModelsForNewThread — availability parity (#652)", () => {
       providerDiscoveryQueryKeys.models("cursor", null, null, null, null),
     ]);
 
-    // Preferred provider unavailable → warm only ChatView's swap target (codex).
     prefetchQuery.mockClear();
     prefetchModelsForNewThread(queryClient, {
       settings: makeSettings(),
@@ -718,7 +711,6 @@ describe("prefetchModelsForNewThread — warm-option invariants", () => {
       providerDiscoveryQueryKeys.composerCapabilities("droid", null),
     );
 
-    // Droid warms only on explicit intent, capabilities riding along exactly once.
     prefetchQuery.mockClear();
     prefetchModelsForNewThread(queryClient, {
       settings: makeSettings({ droidBinaryPath: "/bin/droid" }),

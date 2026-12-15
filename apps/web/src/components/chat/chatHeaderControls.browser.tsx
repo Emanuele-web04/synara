@@ -88,12 +88,10 @@ describe("SurfaceTabStrip", () => {
     );
     const strip = page.getByTestId("strip").element() as HTMLElement;
 
-    // Native input exercises the browser's scrolling, rather than implementing it in a mock.
     await userEvent.wheel(strip, { delta: { x: 120, y: 0 } });
     await vi.waitFor(() => expect(strip.scrollLeft).toBe(120));
 
-    // A trackpad can briefly report no horizontal movement while the fingers stay down.
-    // These samples must not become programmatic scrolls in the opposite direction.
+    // A trackpad can briefly report no horizontal movement while fingers stay down; those samples must not scroll the opposite way.
     for (const deltaY of [-24, 16, -8]) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       strip.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true }));

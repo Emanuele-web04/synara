@@ -206,10 +206,6 @@ const withTiming = (id: string, timing: TurnTiming): InputOverrides => ({
 });
 const referenceRows = (entries: TimelineEntry[], overrides: InputOverrides = {}) =>
   deriveMessagesTimelineRows({ ...baseInput, ...overrides, timelineEntries: entries });
-/**
- * Feeds one transcript through the incremental derivation, asserting at every
- * flush that it reproduces the full derivation row for row.
- */
 function harness(scopeKey = "thread-1") {
   let cache: MessagesTimelineRowsCache | null = null;
   let hits = 0;

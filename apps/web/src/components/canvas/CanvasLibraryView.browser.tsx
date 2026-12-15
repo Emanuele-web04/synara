@@ -24,7 +24,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("./useCanvasLibrary", () => ({
   useCanvasLibrary: () => ({ supported: true, negotiating: false, disconnected: false }),
 }));
-// The route chrome (window controls, sidebar toggles, computer picker) is not under test.
 vi.mock("../RouteSurface", () => ({
   RouteSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   RouteSurfaceHeader: ({ children }: { children: ReactNode }) => <header>{children}</header>,
@@ -261,7 +260,6 @@ describe("canvas library", () => {
       await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
       await page.getByRole("button", { name: "Actions for LOOSE" }).click();
       await page.getByRole("menuitem", { name: "Move to" }).click();
-      // A work cannot move to where it already is.
       await expect
         .element(page.getByRole("menuitem", { name: "Files" }))
         .toHaveAttribute("aria-disabled", "true");
@@ -290,7 +288,6 @@ describe("canvas library", () => {
         ),
       );
 
-      // A folder cannot move into itself or anything inside it.
       await page.getByRole("radio", { name: "Files" }).click();
       await page.getByRole("button", { name: "Actions for Folder outer" }).click();
       await page.getByRole("menuitem", { name: "Move to" }).click();

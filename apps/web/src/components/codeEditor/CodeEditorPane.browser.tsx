@@ -5,7 +5,6 @@ import { createRef, useState } from "react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, expect, it, vi } from "vitest";
 
-// Resolve the real feature policy as a packaged Stable host, independent of HTTP test hosting.
 vi.mock("@synara/shared/betaFeatures", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synara/shared/betaFeatures")>()),
   desktopFlavorFromProtocol: () => "production",
@@ -118,15 +117,11 @@ async function ready() {
   return editor;
 }
 const buffer = () => page.getByTestId("buffer").element().textContent ?? "";
-// Inline diffs include an original-lines view zone before the editable lines.
-// Inspect all rendered rows, not the first (potentially original) view-lines node.
 const rendered = () =>
   Array.from(activeEditor().getDomNode()?.querySelectorAll(".view-lines") ?? [])
     .map((lines) => lines.textContent ?? "")
     .join("\n");
 
-// Close (the editor-edge button, both editor modes) and the Find textbox (its own label branch)
-// cover the shared Monaco hover path; Previous/Next Match reuse Close's button tooltip path.
 it.each([
   { diff: false, name: "Close" },
   { diff: true, name: "Close" },
@@ -174,7 +169,6 @@ it.each([
             ? undefined
             : `Tooltip overlaps trigger: ${JSON.stringify({ tooltip: bounds, trigger: target })}`,
         ).toBe(true);
-        // A DOM-visible tooltip can still be clipped by the editor or covered by its header.
         for (const [x, y] of [
           [bounds.left + 8, bounds.top + bounds.height / 2],
           [bounds.right - 8, bounds.top + bounds.height / 2],

@@ -92,8 +92,7 @@ async function handoff(
 ) {
   if (move === "moveBefore") {
     await screen.rerender(<Harness surface="parked" />);
-    // Give Chromium a paint to apply inert before adoption. Vitest's polling
-    // matchers advance fake timers, so wait for these real frames directly.
+    // Chromium needs a paint to apply inert before adoption; polling matchers advance fake timers, so wait for real frames.
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     });
@@ -181,8 +180,6 @@ describe("chat pane keep-alive", () => {
         load = resolve;
       });
       await screen.rerender(<Harness surface="split" splitReady={splitReady} />);
-      // Well past the grace a released pane gets without a hold. The parked pane is
-      // aria-hidden, so look it up in the DOM rather than by its accessible label.
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(document.querySelector('[aria-label="chat"]')).toBe(before);
       load();

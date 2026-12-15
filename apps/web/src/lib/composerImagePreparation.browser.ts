@@ -34,7 +34,6 @@ async function highDetailPng(name: string, transparent: boolean): Promise<File> 
   return new File([await canvasBlob(canvas, "image/png")], name, { type: "image/png" });
 }
 
-/** A Retina-sized capture with text, panels and a gradient, like a real screenshot. */
 async function screenshotLikePng(width: number, height: number): Promise<File> {
   const canvas = document.createElement("canvas");
   canvas.width = width;

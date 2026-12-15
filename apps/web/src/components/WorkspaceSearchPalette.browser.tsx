@@ -53,9 +53,7 @@ async function renderPalette(mode: WorkspaceSearchPaletteMode) {
   return handlers;
 }
 
-// No manual DOM cleanup: the palette renders through a Base UI portal, and
-// wiping document.body would pull the portal out from under React before
-// vitest-browser-react's automatic unmount runs (removeChild crashes).
+// No manual DOM cleanup: wiping document.body pulls the Base UI portal out from under React before auto-unmount, and removeChild crashes.
 
 it("prewarms the search index on open and shows the prompt outside the listbox", async () => {
   const prewarmSearchIndex = vi.fn().mockResolvedValue({ started: true });
@@ -71,8 +69,6 @@ it("prewarms the search index on open and shows the prompt outside the listbox",
       expect(prewarmSearchIndex).toHaveBeenCalledWith({ cwd: WORKSPACE_ROOT }),
     );
     await expect.element(page.getByText("Type to search for files")).toBeVisible();
-    // The status copy must never live inside role="listbox" — assistive tech
-    // treats listbox children as options.
     const listbox = document.querySelector('[role="listbox"]');
     expect(listbox?.textContent ?? "").not.toContain("Type to search for files");
     expect(searchEntries).not.toHaveBeenCalled();

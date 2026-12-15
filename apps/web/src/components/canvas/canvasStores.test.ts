@@ -34,7 +34,6 @@ afterEach(() => vi.useRealTimers());
 
 it("keeps the frame outline for writes only and holds every kind per layer", () => {
   store().record(activity({ kind: "read", layerIds: { home: ["title", "button"] } }));
-  // A read never lights the outline, so the canvas shows exactly what it did before.
   expect(store().frames[canvasActivityKey("work", "page")]).toEqual({});
   expect([...layers().entries()]).toEqual([
     ["title", { threadId: agent, kind: "read", at: NOW, expiresAt: NOW + 40_000 }],
@@ -89,8 +88,6 @@ it("asks for the canvas pane beside the chat once per work and turn, never for a
     workId: "work",
     pageId: "page",
   });
-  // Later edits and deletes on that work in the same turn do not ask again: a pane the user
-  // closed stays closed.
   expect(step(activity({ kind: "edit", pageId: "page2" }))).toBeNull();
   expect(step(activity({ kind: "delete" }))).toBeNull();
   expect(step(activity({ workId: "work2" }))).toMatchObject({ workId: "work2" });

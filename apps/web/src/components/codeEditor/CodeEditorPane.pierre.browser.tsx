@@ -66,7 +66,6 @@ it.each([false, true])(
         <Harness diff={diff} onHistoryChange={historyChanged} />
       </QueryClientProvider>,
     );
-    // Pierre renders a web component; the native engine would render .monaco-editor.
     await expect.poll(() => document.querySelector("diffs-container")).not.toBeNull();
     expect(document.querySelector(".monaco-editor")).toBeNull();
     const textbox = page.getByRole("textbox");

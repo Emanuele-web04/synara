@@ -304,8 +304,6 @@ describe("deriveComposerSubagentStripItems", () => {
   describe("settled subagent status", () => {
     const parentThreadId = ThreadId.makeUnsafe("thread-main");
 
-    // A finished subagent's thread parks in an idle session state; the row must
-    // surface the work log's terminal status instead of "Idle".
     function settledSubagentThread(providerThreadId: string): Thread {
       return {
         id: localSubagentThreadId(parentThreadId, providerThreadId),

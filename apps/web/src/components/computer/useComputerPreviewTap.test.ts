@@ -136,7 +136,6 @@ function feed(bridge: BridgeHarness, seq: number): void {
   bridge.listener?.({ windowId: 7, seq, jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) });
 }
 
-/** The JPEG decode awaits a mocked createImageBitmap; a few microtask turns settle it. */
 async function flushDecode(): Promise<void> {
   for (let index = 0; index < 10; index += 1) await Promise.resolve();
 }
@@ -252,7 +251,6 @@ describe("useComputerPreviewTap", () => {
 
     render({ enabled: true, canvasRef, threadId: THREAD_ID });
     feed(bridge, 1);
-    // Frames arriving mid-decode must be dropped, never queued for later.
     feed(bridge, 2);
     feed(bridge, 3);
     deferred.resolve({ width: 320, height: 200, close: vi.fn() });
@@ -350,8 +348,6 @@ describe("useComputerPreviewTap", () => {
       height: 200,
     });
 
-    // Quiet only ends tap activity: the canvas still shows the stale frame,
-    // so its dimensions must stay put instead of snapping the aspect.
     vi.advanceTimersByTime(COMPUTER_PREVIEW_TAP_QUIET_MS + 1);
     const quiet = render({ enabled: true, canvasRef, threadId: THREAD_ID });
     expect(quiet.active).toBe(false);
@@ -374,11 +370,7 @@ describe("useComputerPreviewTap", () => {
 
     const disabled = render({ enabled: false, canvasRef, threadId: THREAD_ID });
     expect(bridge.unsubscribe).toHaveBeenCalledOnce();
-    // The pixels stay — a teardown never blanks the canvas — but the tap no
-    // longer claims a frame worth holding, so the stills fallback may resume.
     expect(context.clearRect).not.toHaveBeenCalled();
-    // Effects run after the render that triggered them, so read the settled
-    // state one render later, like the disable test above.
     const settled = render({ enabled: false, canvasRef, threadId: THREAD_ID });
     expect(settled.active).toBe(false);
     expect(settled.frameSize).toBeNull();
@@ -398,8 +390,6 @@ describe("useComputerPreviewTap", () => {
     const output = render({ enabled: true, canvasRef, threadId: THREAD_ID });
     expect(output.active).toBe(false);
     expect(output.frameSize).toBeNull();
-    // Not the driving thread, so the host-wide tap is never even subscribed:
-    // a split leaf must not draw its sibling's frames.
     expect(bridge.onFrame).not.toHaveBeenCalled();
 
     feed(bridge, 1);

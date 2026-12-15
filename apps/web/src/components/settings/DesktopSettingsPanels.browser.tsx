@@ -172,8 +172,6 @@ describe("AppSnapSettingsPanel", () => {
     await expect
       .element(mounted.getByText("Listening — press ⌥ left + ⌥ right to snap"))
       .not.toBeInTheDocument();
-    // Passive-effect cleanup lags the commit by a task; the focus below must
-    // land after the window-return listener has actually detached.
     await new Promise((resolve) => setTimeout(resolve, 0));
     window.dispatchEvent(new Event("focus"));
     await Promise.resolve();

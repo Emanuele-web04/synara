@@ -15,8 +15,6 @@ function createFileDiff(path: string): FileDiffMetadata {
 
 describe("ReviewFileTreePanel", () => {
   it("renders a same-named file and directory replacement as distinct rows", () => {
-    // Deleting `foo` while adding `foo/bar.ts` produces sibling nodes that share
-    // the path "foo"; the panel must render both without colliding React keys.
     const markup = renderToStaticMarkup(
       <ReviewFileTreePanel
         files={[createFileDiff("foo"), createFileDiff("foo/bar.ts")]}

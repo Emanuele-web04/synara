@@ -20,7 +20,6 @@ vi.mock("~/wsNativeApi", async (importOriginal) => ({
   readWsServerCapabilities: () => ["canvas.library"],
   onWsServerCapabilitiesChange: () => () => {},
 }));
-// The route chrome (window controls, sidebar toggles, computer picker) is not under test.
 vi.mock("../RouteSurface", () => ({
   RouteSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   RouteSurfaceHeader: ({ children }: { children: ReactNode }) => <header>{children}</header>,

@@ -816,8 +816,6 @@ describe("comments tool, agent activity, camera and live inspector", () => {
         expect(found).toBeTruthy();
         return found!;
       });
-      // The overlay reads the frame's radius on its next measurement pass, which can land a
-      // frame after the outline first renders.
       await vi.waitFor(() =>
         expect((outline.firstElementChild as HTMLElement).style.borderRadius).toContain("16px"),
       );
@@ -921,7 +919,6 @@ describe("comments tool, agent activity, camera and live inspector", () => {
       // The synthetic shortcut does not release Ctrl on Windows/Linux the way a user does.
       window.dispatchEvent(new KeyboardEvent("keyup", { key: isMac ? "Meta" : "Control" }));
       await nextFrame();
-      // Mid-animation: the world moves, nothing renders, nothing is saved yet.
       const world = root.firstElementChild as HTMLElement;
       expect(world.style.transform).not.toBe("translate(0px, 0px) scale(1)");
       expect(mounted.commits).toBe(0);
@@ -934,7 +931,6 @@ describe("comments tool, agent activity, camera and live inspector", () => {
       let before = liveZoom();
       wheel({ deltaY: -10, ctrlKey: true });
       expect(liveZoom() / before).toBeCloseTo(Math.exp(0.1), 5);
-      // …a mouse wheel with Ctrl held 0.002, so one 100px notch is a step, not a jump.
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control", ctrlKey: true }));
       before = liveZoom();
       wheel({ deltaY: -100, ctrlKey: true });

@@ -148,7 +148,6 @@ describe("flattenLibraryRows", () => {
       expandedDirectories: new Set<string>(),
       typeFilter: "images",
     });
-    // Artifacts only holds a .pdf (documents), so the folder drops too.
     expect(filtered.map((row) => row.entry.relativePath)).toEqual([]);
 
     const withImage = new Map<string, readonly LibraryEntry[]>(entriesByDir);

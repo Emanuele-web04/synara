@@ -171,8 +171,6 @@ describe("pullRequestsForceRefreshMutationOptions", () => {
       throw new Error("Mutation hooks are missing.");
     }
 
-    // Regression order: pin starts, refresh starts, pin succeeds/settles, then the refresh's
-    // older response arrives. The refresh may update other fields but cannot undo the pin.
     const pinContext = await Reflect.apply(pinOptions.onMutate, undefined, [pinInput, undefined]);
     const refreshContext = await Reflect.apply(refreshOptions.onMutate, undefined, [
       input,
@@ -273,8 +271,6 @@ describe("pullRequestsForceRefreshMutationOptions", () => {
       pinContext,
       undefined,
     ]);
-    // The pin's targeted refetch has already established that this recovered-only row no longer
-    // belongs in the list. The older manual refresh must preserve that absence.
     queryClient.setQueryData(refreshedKey, { items: [] });
 
     await Reflect.apply(refreshOptions.onSuccess, undefined, [

@@ -174,8 +174,6 @@ describe("MessagesTimeline streaming render scope", () => {
       const extraDataBefore = listProbe.extraData.at(-1);
       listProbe.renderedRowIds.length = 0;
 
-      // A streamed delta replaces only the live message; every other entry keeps
-      // its identity, exactly as the store's text-only flush delivers it.
       await screen.rerender(
         timeline(
           [...entries, messageEntry(streamingMessage("Working on it"))],

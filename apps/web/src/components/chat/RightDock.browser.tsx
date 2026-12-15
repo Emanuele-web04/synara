@@ -155,7 +155,6 @@ it.each(["browser", "terminal"] as const)(
   },
 );
 
-// Saved sizes must still leave room for the host's real composer after a window change.
 it("restores a saved width only while the narrower shell can fit its composer", async () => {
   await page.viewport(1200, 800);
   const { canComposerHandlePanelWidth } = await import("../../lib/panelResize");
@@ -689,7 +688,6 @@ it("shows its panes as content tabs that close, keep their width, and reorder", 
   const screen = await renderDock(<Harness />);
   await expect.poll(dockTabLabels).toEqual(["a.md", "b.md", "c.md", "d.md"]);
 
-  // Four tabs do not fit at their basis, so they shrink together rather than hug their labels.
   const widths = dockTabs().map((tab) => Math.round(tab.getBoundingClientRect().width));
   expect(new Set(widths).size).toBe(1);
 
@@ -713,9 +711,7 @@ it("shows its panes as content tabs that close, keep their width, and reorder", 
   document.dispatchEvent(mousePointerEvent("pointermove", from.left + from.width / 2 + 8, y));
   await nextFrame();
   document.dispatchEvent(mousePointerEvent("pointermove", targetX, y));
-  // Release only after the drag has taken the neighbour's slot, which slides it out of the
-  // way. React renders these moves later than a frame on a busy runner, and releasing
-  // first drops the tab back where it started.
+  // Release only after the drag has taken the neighbour's slot; on a busy runner React renders late and an early release snaps the tab back.
   await expect.poll(() => dockTabs()[1]!.getBoundingClientRect().left).toBeLessThan(to.left - 1);
   document.dispatchEvent(mousePointerEvent("pointerup", targetX, y));
   await expect.poll(dockTabLabels).toEqual(["c.md", "b.md"]);

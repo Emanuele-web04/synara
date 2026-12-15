@@ -125,7 +125,6 @@ describe("layout-aware matching", () => {
   });
 
   it("falls back to the physical key when the layout types something else", () => {
-    // Option on macOS and Shift on the number row change the character, not the key.
     const optionS = event({ key: "ß", code: "KeyS", metaKey: true, shiftKey: true });
     const shiftOne = event({ key: "!", code: "Digit1", metaKey: true, shiftKey: true });
 
@@ -264,7 +263,6 @@ const DEFAULT_BINDINGS = compile([
     command: "sidebar.toggle",
     whenAst: whenNot(whenIdentifier("terminalFocus")),
   },
-  // Mirror server defaults: Cmd+K everywhere; Ctrl+K only off macOS.
   { shortcut: modShortcut("k", { metaKey: true, modKey: false }), command: "sidebar.search" },
   {
     shortcut: ctrlShortcut("k"),
@@ -741,7 +739,6 @@ describe("thread tab jump shortcuts", () => {
       resolveShortcutCommand(press, userBindings, { platform: "MacIntel" }),
       "threadTab.jump.4",
     );
-    // The rule is Mac-only, so the same chord stays with its other owners on Windows.
     assert.notStrictEqual(
       resolveShortcutCommand(press, userBindings, { platform: "Win32" }),
       "threadTab.jump.4",
@@ -820,8 +817,6 @@ describe("workspace terminal tab shortcuts", () => {
       }),
       "terminal.workspace.closeActive",
     );
-    // With no terminal focused and no workspace open the chord closes the active
-    // open-thread tab instead of reaching the native window-close role.
     assert.strictEqual(
       resolveShortcutCommand(event({ key: "w", metaKey: true }), DEFAULT_BINDINGS, {
         platform: "MacIntel",
@@ -997,7 +992,6 @@ describe("chat/editor shortcuts", () => {
   });
 
   it("leaves the save chord to a focused terminal on Windows and Linux only", () => {
-    // Ctrl+S is real shell input (flow control, a pager, an editor inside the PTY).
     assert.isNull(
       resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
         platform: "Win32",
@@ -1010,7 +1004,6 @@ describe("chat/editor shortcuts", () => {
         context: { editorFocus: false, terminalFocus: true },
       }),
     );
-    // Cmd chords never reach the PTY on macOS, so the sidebar still gets it there.
     assert.equal(
       resolveShortcutCommand(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
         platform: "MacIntel",
@@ -1047,8 +1040,6 @@ describe("chat/editor shortcuts", () => {
         { ...CODE_EDITOR_SHORTCUT_CONTEXT, platform: "MacIntel" },
       ),
     );
-    // Without that context the same call is honestly false: the helper assumes nothing
-    // about which surface asked.
     assert.isFalse(
       isEditorFileSaveShortcut(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
         platform: "MacIntel",

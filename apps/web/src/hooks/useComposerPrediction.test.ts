@@ -181,8 +181,6 @@ describe("useComposerPrediction", () => {
     expect(shown.ghost).toBe("Ship it");
     shown.controller.accept({ key: "key-turn-1", suggestion: "Ship it" });
 
-    // The draft is on its way into the editor: the text stays the ghost so the composer
-    // never empties in between, but there is nothing left to accept.
     const accepting = hook.render({ prompt: "Ship it", canShow: false });
     expect(accepting.suggestion).toBeNull();
     expect(accepting.ghost).toBe("Ship it");

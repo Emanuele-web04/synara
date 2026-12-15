@@ -139,8 +139,6 @@ describe("EditedFileRow", () => {
     expect(onReview).toHaveBeenCalledTimes(1);
 
     await openButton.click();
-    // The primary action opens the preferred editor, never the in-app viewer.
-    // With no stored preference the first catalog editor available wins (Cursor).
     expect(openInEditor).toHaveBeenCalledExactlyOnceWith(
       "/workspace/synara/apps/web/src/components/chat/EditedFileRow.tsx",
       "cursor",

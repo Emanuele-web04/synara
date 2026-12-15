@@ -141,7 +141,6 @@ describe("the pull request question", () => {
     const group = page.getByRole("group", { name: "Answers" });
     await expect.element(group.getByRole("button", { name: "Not now" })).toBeVisible();
     await expect.element(group.getByRole("button", { name: "Yes now" })).toBeVisible();
-    // Not now is a button beside Yes now, not a lone ×, and no lettered "Yes, open PR" row.
     expect(document.querySelector(".choice__close")).toBeNull();
     expect(document.querySelector(".choice__rows")).toBeNull();
   });

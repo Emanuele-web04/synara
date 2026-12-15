@@ -150,7 +150,6 @@ it("offers the recent projects found on this Mac and imports them with progress 
   ).toBe(true);
   expect(onBusyChange).toHaveBeenCalledWith(true);
   expect(onBusyChange).toHaveBeenLastCalledWith(false);
-  // The step stays put after the batch rescans, even though fewer projects are left.
   await vi.waitFor(() => expect(api.listProjectImports).toHaveBeenCalledTimes(2));
 });
 

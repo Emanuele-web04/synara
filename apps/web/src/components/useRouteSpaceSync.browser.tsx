@@ -40,8 +40,6 @@ describe("route Space synchronization", () => {
     const screen = await render(<RouteSpaceSyncFixture />);
 
     await page.getByRole("button").click();
-    // A route sync that reran on the selection would revert it in the next commit's
-    // passive effects. Nothing in this path is timer-driven, so two frames cover it.
     for (let frame = 0; frame < 2; frame += 1) {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }

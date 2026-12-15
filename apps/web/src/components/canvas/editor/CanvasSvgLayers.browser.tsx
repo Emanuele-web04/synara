@@ -123,7 +123,6 @@ describe("inline SVG layers in the editor", () => {
     try {
       click(root, host("f1"), 46, 46);
       await vi.waitFor(() => expect(selection()).toEqual(["icon"]));
-      // On its unpainted part: still inside the SVG's box.
       select([]);
       await nextFrame();
       click(root, host("f1"), 80, 80);
@@ -136,11 +135,9 @@ describe("inline SVG layers in the editor", () => {
       click(root, host("f1"), 46, 46);
       await nextFrame();
       expect(selection()).toEqual(["icon"]);
-      // Enter selects children: an SVG has none to offer.
       key(root, { key: "Enter", code: "Enter" });
       await nextFrame();
       expect(selection()).toEqual(["icon"]);
-      // The layers panel lists the SVG as one leaf row, and nothing inside it.
       const row = document.querySelector('[data-layer-row="layer:f1:icon"]');
       expect(row).toBeTruthy();
       expect(row!.textContent).toContain("Star");
@@ -203,7 +200,6 @@ describe("inline SVG layers in the editor", () => {
       const copyId = copy!.getAttribute("data-synara-layer-id")!;
       await vi.waitFor(() => expect(selection()).toEqual([copyId]));
       expect(copy!.querySelectorAll("path")).toHaveLength(1);
-      // Each SVG renders its gradient under its own layer ID, so neither can reach the other's.
       expect(original!.querySelector("linearGradient")!.id).toBe("sc.icon.g");
       expect(copy!.querySelector("linearGradient")!.id).toBe(`sc.${copyId}.g`);
     } finally {
@@ -229,7 +225,6 @@ describe("inline SVG layers in the editor", () => {
       const pasted = svgsIn(host("f1"))[1]!;
       expect(pasted.namespaceURI).toBe("http://www.w3.org/2000/svg");
       expect(pasted.querySelector("circle")!.getAttribute("fill")).toBe("#0000ff");
-      // Pasting with the SVG selected lands beside it, never inside it.
       select([{ kind: "layer", frameId: "f1", layerId: "icon" }]);
       await nextFrame();
       paste(document);

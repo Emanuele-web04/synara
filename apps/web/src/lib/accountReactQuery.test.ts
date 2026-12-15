@@ -60,11 +60,7 @@ describe("accountStatusQueryOptions polling", () => {
 });
 
 describe("accountStatusQueryOptions resilience", () => {
-  // A launch, a wake from sleep, or a network blip can leave the account
-  // service unreachable for longer than one retry covers. The hook presents
-  // an unanswered read as "unknown", but the query must still get there on
-  // its own, or the app would sit on that unknown state until the next
-  // scheduled read.
+  // The query must reach an answer on its own after a launch, wake or blip outlasts one retry, or the app sits on unknown until the next read.
   it("retries a read that failed during a boot-time blip until it answers", async () => {
     const status = vi
       .fn<() => Promise<AccountStatus>>()
@@ -75,8 +71,6 @@ describe("accountStatusQueryOptions resilience", () => {
     const resolved = await client.fetchQuery({
       ...accountStatusQueryOptions(),
       queryFn: () => status(),
-      // The policy under test is how many attempts happen; the waits are only
-      // shortened so the test does not sleep out the 1s/2s backoff.
       retryDelay: 0,
     });
 

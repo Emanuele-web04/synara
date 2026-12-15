@@ -19,8 +19,6 @@ function iconButtonTags(source: string): string[] {
 }
 
 describe("inspector icon buttons", () => {
-  // An icon says nothing until it is named: every icon-only button in the inspector shows
-  // its label as a tooltip, as Rotate 90°, Resize to fill and Formatting always did.
   it("all show their label as a tooltip", () => {
     const dir = import.meta.dirname;
     const missing = readdirSync(dir)

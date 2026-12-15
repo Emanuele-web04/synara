@@ -190,11 +190,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
       width: number;
       height: number;
     };
-    /**
-     * Runs a script inside the annotated guest page. MCP browser tools refuse to
-     * act while an annotation session holds the page, so page-side setup and
-     * inspection has to go through the runtime the main process already owns.
-     */
     const runInGuest = async (script: string): Promise<unknown> =>
       electronApp.evaluate(
         (_electron, input) => {
@@ -215,10 +210,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
         },
         { threadId, tabId, script },
       );
-    /**
-     * Calls a method on the main-process browser manager. Rejects when the call
-     * throws, so a caller that expects a not-ready failure has to say so.
-     */
     const callBrowserManager = async (
       method: "startAnnotation" | "cancelAnnotation" | "syncAnnotationMarkers",
       payload: unknown,
@@ -236,7 +227,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
         },
         { method, payload },
       );
-    /** Every annotation event the host has observed, oldest first. */
     const annotationEvents = async (): Promise<BrowserAnnotationEvent[]> =>
       electronApp.evaluate(() => {
         const fixture = (
@@ -259,8 +249,7 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
     await expect
       .poll(
         () =>
-          // The guest keeps refusing until its preload has attached, so a throw
-          // here is a retry signal rather than a failure.
+          // The guest refuses until its preload has attached, so a throw here is a retry signal.
           callBrowserManager("startAnnotation", {
             threadId,
             tabId,
@@ -270,11 +259,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
       )
       .not.toBeNull();
 
-    // The overlay host is discoverable in the page's DOM, so a hostile page can
-    // aim synthetic events at it. None of them may steer the picker: the
-    // session hides the native cursor, so a page that could drive the bubble
-    // would highlight one element while the real pointer sat on another, and a
-    // synthetic Enter would publish a half-typed comment.
     const spoofingReachedOverlayHost = await runInGuest(
       "(() => { const host = document.querySelector('[data-synara-browser-annotations]'); document.dispatchEvent(new PointerEvent('pointermove', { clientX: 3, clientY: 3, bubbles: true })); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); host?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return host !== null; })()",
     );
@@ -283,10 +267,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
     expect(kindsAfterSpoofing).not.toContain("cancelled");
     expect(kindsAfterSpoofing).not.toContain("committed");
 
-    // An element buried too deep to address within the selector bound can never
-    // be committed. The picker has to refuse it up front instead of opening a
-    // composer whose save would silently turn into a cancel and throw the typed
-    // comment away.
     const unanchorableRect = (await runInGuest(
       "(() => { const root = document.createElement('div'); root.setAttribute('data-unanchorable', ''); root.style.cssText = 'position:fixed;left:8px;top:8px;z-index:999;background:rgb(230,230,230)'; let node = root; for (let index = 0; index < 90; index += 1) { const child = document.createElement('div'); node.append(child); node = child; } node.style.cssText = 'padding:14px'; node.textContent = 'deep'; document.body.append(root); const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }; })()",
     )) as { x: number; y: number; width: number; height: number };
@@ -349,9 +329,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
       "Private draft must not be captured",
     );
 
-    // A target can stop being addressable between selection and save. That must
-    // not end the session as a cancel: the comment the user already typed has to
-    // survive so they can re-pick and save it.
     const staleRect = (await runInGuest(
       "(() => { const root = document.createElement('div'); root.setAttribute('data-stale-chain', ''); root.style.cssText = 'position:fixed;left:8px;top:8px;z-index:999;background:rgb(230,230,230)'; let node = root; for (let index = 0; index < 90; index += 1) { const child = document.createElement('div'); node.append(child); node = child; } node.id = 'stale-leaf'; node.style.cssText = 'padding:14px'; node.textContent = 'stale'; document.body.append(root); const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }; })()",
     )) as { x: number; y: number; width: number; height: number };
@@ -360,8 +337,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
     };
     await clickStaleTarget();
     await insertNativeText("Kept through a stale target");
-    // Dropping the id leaves only the structural selector, which this chain is
-    // far too deep to fit inside the contract's bound.
     await runInGuest(
       "(() => { document.getElementById('stale-leaf')?.removeAttribute('id'); return true; })()",
     );
@@ -390,9 +365,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
       "(() => { document.querySelector('[data-stale-chain]')?.remove(); return true; })()",
     );
 
-    // If a selected element collapses without disconnecting, the hidden
-    // composer must release it without allowing Enter to publish an invisible
-    // annotation. The typed comment still carries into the next valid pick.
     const collapsingRect = (await runInGuest(
       "(() => { const target = document.createElement('button'); target.id = 'collapsing-target'; target.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:999;padding:14px'; target.textContent = 'collapse'; document.body.append(target); const rect = target.getBoundingClientRect(); return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }; })()",
     )) as { x: number; y: number; width: number; height: number };
@@ -427,9 +399,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
       "(() => { document.getElementById('collapsing-target')?.remove(); return true; })()",
     );
 
-    // A long unique ancestor id can make its anchored selector exceed the
-    // contract even though the ordinary structural path remains short. Keep
-    // walking in that case, and preserve the existing Cmd/Ctrl+Enter shortcut.
     const fallbackSelectorRect = (await runInGuest(
       "(() => { const root = document.createElement('div'); root.id = `anchor-${'x'.repeat(490)}`; root.setAttribute('data-long-anchor', ''); root.style.cssText = 'position:fixed;right:8px;top:8px;z-index:999;background:rgb(230,230,230)'; const target = document.createElement('button'); target.style.cssText = 'padding:14px'; target.textContent = 'fallback'; root.append(target); document.body.append(root); const rect = target.getBoundingClientRect(); return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }; })()",
     )) as { x: number; y: number; width: number; height: number };

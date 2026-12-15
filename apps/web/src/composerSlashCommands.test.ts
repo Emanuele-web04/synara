@@ -373,7 +373,6 @@ describe("composerSlashCommands", () => {
     expect(shouldHideProviderNativeCommandFromComposerMenu("codex", "status")).toBe(false);
   });
 
-  // #218: OpenCode lists native /review but does not honor bare `/review` text turns.
   it("keeps app-level /review for opencode and does not treat review as text-native", () => {
     const availableCommands = getAvailableComposerSlashCommands({
       provider: "opencode",

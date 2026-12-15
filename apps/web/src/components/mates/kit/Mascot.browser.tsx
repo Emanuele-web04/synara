@@ -11,8 +11,6 @@ function middle(eye: SVGPathElement) {
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 }
 
-/** Holds `mate`'s motion `progress` of the way through its loop: its CSS animations, and its
- * eyes' SMIL ones where the engine cannot animate CSS `d` (WebKit). */
 function pauseAt(mate: HTMLElement, progress: number) {
   for (const motion of mate.getAnimations({ subtree: true })) {
     motion.pause();
@@ -64,7 +62,6 @@ describe("MateMascot", () => {
       const work = near!.getAnimations()[0]!;
       expect((work as CSSAnimation).animationName).toBe("hb-mate-work");
     } else {
-      // WebKit: the same reading through SMIL, on the moving mate's eyes only.
       expect(motions).toEqual([]);
       expect(smil.length).toBe(4);
       expect(smil.every((animation) => eyes.contains(animation))).toBe(true);

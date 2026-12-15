@@ -58,10 +58,6 @@ describe("buildFileDiffTree", () => {
   });
 
   it("keeps a same-named file and directory as distinct sibling nodes", () => {
-    // A diff that deletes file `foo` while adding `foo/bar.ts` yields a directory
-    // and a file that share the path "foo"; both must survive as siblings so the
-    // replacement renders faithfully (the panel disambiguates their React keys
-    // by node kind).
     const tree = buildFileDiffTree([createFileDiff("foo"), createFileDiff("foo/bar.ts")]);
     expect(tree).toHaveLength(2);
 

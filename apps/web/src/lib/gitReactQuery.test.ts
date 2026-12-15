@@ -251,9 +251,6 @@ describe("git query invalidation", () => {
     const first = refreshGitActionAvailability(queryClient, cwd);
     await vi.waitFor(() => expect(statusCalls).toBe(1));
 
-    // A mutation (e.g. checkout or pull) settles while the first refresh is mid-read:
-    // its in-flight fetch observed the pre-mutation repository, so the follow-up refresh
-    // must issue new reads instead of joining it.
     branch = "feature";
     const second = refreshGitActionAvailability(queryClient, cwd);
     expect(second).not.toBe(first);
@@ -502,8 +499,6 @@ describe("activity-driven git refresh", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(fetchedCwds).toEqual(["/repo/a"]);
 
-      // A burst of tool completions inside the window queues one trailing pass per
-      // checkout instead of one refresh per event.
       for (let index = 0; index < 4; index += 1) {
         refreshGitQueriesForCwdsAfterActivity(queryClient, ["/repo/a", "/repo/b"]);
         await vi.advanceTimersByTimeAsync(300);

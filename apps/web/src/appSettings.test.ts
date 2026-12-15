@@ -310,8 +310,6 @@ describe("resolveFollowUpDispatchMode", () => {
   });
 
   it("treats a turn that is about to start as live", () => {
-    // Between a send (or a steer that restarts the turn) and the turn's start,
-    // the phase is not running yet; steer must still steer, not fall back to queue.
     expect(
       resolveFollowUpDispatchMode({
         behavior: "steer",
@@ -1875,9 +1873,6 @@ describe("AppSettingsSchema", () => {
       }),
     );
 
-    // Single-value settings fall back to the runtime that hosted Kilo sessions;
-    // list entries (hidden/disabled/order) are dropped so Kilo preferences do
-    // not transfer onto the separate OpenCode subscription.
     expect(decoded).toMatchObject({
       textGenerationProvider: "opencode",
       defaultProvider: "opencode",

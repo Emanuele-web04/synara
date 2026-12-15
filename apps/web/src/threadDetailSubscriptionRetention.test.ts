@@ -480,8 +480,6 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(isThreadDetailRetained(evicted)).toBe(false);
     expect(useStore.getState().messageByThreadId?.[evicted]).toBeUndefined();
 
-    // Reopening re-leases the thread; nothing stale is served from the old detail, and
-    // the next snapshot lands into an empty slice.
     const releaseReopened = retainThreadDetailSubscription(evicted);
     expect(isThreadDetailRetained(evicted)).toBe(true);
     expect(useStore.getState().messageByThreadId?.[evicted]).toBeUndefined();
@@ -644,7 +642,6 @@ describe("threadDetailSubscriptionRetention", () => {
         [awaitingApproval]: { ...summaries[awaitingApproval]!, hasPendingApprovals: true },
       },
     });
-    // Insertion order would hand every remaining slot to idle threads first.
     const retained = [...idle, running, awaitingApproval];
 
     expect(
@@ -662,9 +659,7 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("leases a mate chat on the Mates page only when it is named visible", () => {
-    // The Mates page shows a mate's chat without a $threadId route. Counted only as retained,
-    // it loses every slot to running threads, so its detail never loads: the chat shows only
-    // the task cards that come from the mates store.
+    // The Mates page shows a mate chat without a thread route; counted only as retained it loses every slot to running threads.
     const running = Array.from({ length: WS_STREAM_LIMITS.threadPerClient }, (_, index) =>
       ThreadId.makeUnsafe(`running-${index}`),
     );
@@ -714,9 +709,6 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("leases background work ahead of sessions that are only alive", () => {
-    // Every live session reads as eviction-unsafe, so without a narrower tier a
-    // thread whose tasks still run competes with idle ready sessions on
-    // insertion order and freezes its "In Background" status.
     const ready = Array.from({ length: WS_STREAM_LIMITS.threadPerClient }, (_, index) =>
       ThreadId.makeUnsafe(`ready-${index}`),
     );
@@ -827,10 +819,6 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("stops owning an evicted thread whose detail a raced snapshot restored", () => {
-    // Regression: eviction wipes detail and notifies lease owners, which refresh the
-    // thread. When that snapshot lands before the lease drops, the restored slices
-    // belong to no retention entry — and eviction only ever runs from a retention
-    // entry, so the lease owner must be able to see that nothing owns them.
     vi.useFakeTimers();
     const threadId = ThreadId.makeUnsafe("thread-raced-snapshot");
 
@@ -848,7 +836,6 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(isThreadDetailRetained(threadId)).toBe(false);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeDefined();
 
-    // The lease owner evicts on lease drop precisely because retention disclaims it.
     useStore.getState().evictThreadDetail(threadId);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
   });

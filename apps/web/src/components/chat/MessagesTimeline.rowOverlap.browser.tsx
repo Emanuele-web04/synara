@@ -10,13 +10,7 @@ import { MessagesTimeline } from "./MessagesTimeline";
 import type { TimelineEntry } from "../../session-logic";
 
 const VIEWPORT_HEIGHT_PX = 480;
-// Entry transforms (`chat-message-send-enter`) and sub-pixel rounding shift a
-// row's rect by a few pixels without any layout fault; only deeper intrusions
-// count as overlap.
 const OVERLAP_SLACK_PX = 4;
-// A stale measurement that self-corrects on the next layout pass is the
-// virtualizer working as designed. The user-visible bug is overlap that
-// persists across frames.
 const MAX_TOLERATED_OVERLAP_STREAK_FRAMES = 4;
 
 function messageEntry(
@@ -165,12 +159,6 @@ type OverlapSample = {
   pair: string;
 };
 
-/**
- * Measures every timeline row's border box and returns the deepest intrusion of
- * one row into the next (sorted by top). Rows are absolutely positioned by
- * LegendList, so any intrusion beyond the slack means the container `top`s were
- * computed from stale sizes.
- */
 function deepestRowOverlap(): { overlapPx: number; pair: string } {
   const rows = [...document.querySelectorAll<HTMLElement>("[data-timeline-row-kind]")]
     .map((row) => ({ row, rect: row.getBoundingClientRect() }))
@@ -289,10 +277,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
       void handle().listRef.current?.scrollToEnd?.({ animated: false });
       await nextFrame();
 
-      // A real turn: anchored send, then narration + tool calls streaming in.
-      // The user is reading rather than following the live tail, so once the
-      // anchor releases the list runs with maintainVisibleContentPosition on —
-      // the mode where anchor-locked size updates defer position recalcs.
       handle().send("overlap-sent-message");
       handle().setFollowLiveOutput(false);
 
@@ -303,14 +287,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
       let overlapStreakFrames = 0;
       let worstOverlapStreakFrames = 0;
 
-      // Painted-state sampler. Rendered frames are only observable between the
-      // frame's ResizeObserver phase and its paint: rAF-time sampling would see
-      // React's between-frames commit (row already grown) without the same
-      // frame's pre-paint corrections, a state that never reaches the screen.
-      // A ResizeObserver created after the timeline mounted is delivered after
-      // the timeline's own observers, and resizing the probe every rAF forces
-      // it to fire every frame — so its callback sees exactly what this frame
-      // paints.
       const probe = document.createElement("div");
       probe.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;";
       document.body.append(probe);
@@ -376,21 +352,12 @@ describe("MessagesTimeline row overlap under streaming", () => {
 
       for (let frame = 0; frame < 170; frame += 1) {
         applyStreamStep(frame);
-        // Mid-stream the tail anchor releases (the real hand-off once the
-        // response grows past the reserve), turning maintainVisibleContentPosition
-        // back on while data keeps changing — the mode where LegendList's
-        // anchor lock defers size-driven position recalcs past the paint.
         if (frame === 40) {
           handle().clearAnchor();
         }
-        // The reader has scrolled to the live tail; the frame-100 disclosure
-        // now animates above the viewport, so MVCP keeps compensating scroll
-        // while sizes change — the anchor-locked mode that defers recalcs.
         if (frame === 95) {
           void handle().listRef.current?.scrollToEnd?.({ animated: false });
         }
-        // Toggle a summary disclosure while content still streams, so the
-        // 220ms height animation overlaps live growth.
         if (frame === 100) {
           findSummaryTrigger()?.click();
         }

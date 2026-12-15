@@ -126,8 +126,6 @@ function copyButtonOpacity(messageId: string): string | null {
 }
 
 function isVisibleOutsideClosedDisclosure(text: string): boolean {
-  // The innermost element containing the text (command labels may span nested
-  // spans, so a leaf-only check would miss them).
   const match = [...document.querySelectorAll<HTMLElement>("*")].findLast((element) =>
     (element.textContent ?? "").includes(text),
   );
@@ -142,9 +140,6 @@ function workingToolCallText(): string | null | undefined {
   return workingIndicator()?.querySelector("[data-working-tool-call='true']")?.textContent;
 }
 
-// With the indicator showing, only its own call leaves the transcript. The rest
-// of the run stays reachable: the earlier call renders as its row (or sits behind
-// the run's summary), so work stays inspectable while it runs.
 async function expectIndicatorWearingNewestCall(): Promise<void> {
   const [earlierCommand, newestCommand] = LIVE_COMMANDS as [string, string];
   await expect.poll(workingToolCallText).toContain(newestCommand);
@@ -153,8 +148,6 @@ async function expectIndicatorWearingNewestCall(): Promise<void> {
   expect(isVisibleOutsideClosedDisclosure(earlierCommand)).toBe(true);
 }
 
-// Without a working row nothing is live: the tail run folds to its summary like
-// any other run, and its calls stay unmounted until the summary is opened.
 async function expectTailRunSettled(label = "Ran 2 commands"): Promise<HTMLButtonElement> {
   await expect.poll(() => findSummaryTrigger(label) !== null).toBe(true);
   const trigger = findSummaryTrigger(label)!;
@@ -335,8 +328,6 @@ describe("MessagesTimeline tool group collapse", () => {
       container: createTimelineHost(),
     });
     try {
-      // No row stays pinned under the launching turn while the follow-up streams;
-      // live task state lives in the Environment panel.
       await expect.poll(() => findSummaryTrigger("Worked for") !== null).toBe(true);
       expect(isVisibleOutsideClosedDisclosure("node scripts/rebuild.mjs")).toBe(false);
       await screen.rerender(<ToolGroupCollapseTimeline timelineEntries={entries(true)} settled />);
@@ -406,8 +397,6 @@ describe("MessagesTimeline tool group collapse", () => {
         .element(screen.getByText("The suite is running.", { exact: true }))
         .toBeVisible();
       await expect.element(screen.getByText(/^Resumed: “Full suite” finished/)).toBeVisible();
-      // Only the reply's last answer shows its actions at rest; the earlier
-      // answer keeps them in place, revealed on hover.
       await expect.poll(() => copyButtonOpacity("follow-up")).toBe("1");
       await expect.poll(() => copyButtonOpacity("first-answer")).toBe("0");
       await screen.getByText("The suite is running.", { exact: true }).hover();
@@ -743,8 +732,6 @@ describe("MessagesTimeline tool group collapse", () => {
       const trigger = findSummaryTrigger("Ran 4 commands")!;
       expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
-      // Closed groups do not mount every tool row; this keeps large settled
-      // transcripts cheap until the user asks to inspect the details.
       for (const command of SETTLED_COMMANDS) {
         expect(document.body.textContent ?? "").not.toContain(command);
       }
@@ -772,9 +759,6 @@ describe("MessagesTimeline tool group collapse", () => {
 
   it("collapses mid-turn as soon as a thinking block splits the live group", async () => {
     const host = createTimelineHost();
-    // One live inline group: settled commands, then a thinking boundary, then
-    // the live tail. The run before the boundary must collapse while the turn
-    // is still in progress — not only once it finishes.
     const screen = await render(
       <ToolGroupCollapseTimeline
         timelineEntries={[
@@ -797,8 +781,6 @@ describe("MessagesTimeline tool group collapse", () => {
         expect(document.body.textContent ?? "").not.toContain(command);
       }
 
-      // The run after the thinking boundary stays in the transcript while the
-      // indicator wears only its newest running call.
       await expectIndicatorWearingNewestCall();
     } finally {
       await screen.unmount();
@@ -823,9 +805,6 @@ describe("MessagesTimeline tool group collapse", () => {
       await expectIndicatorWearingNewestCall();
       const toolLineHeight = workingIndicator()!.getBoundingClientRect().height;
 
-      // Every call finished: the run folds into its closed summary while the
-      // indicator reads a plain "Thinking". The work never pops in and out of
-      // history between calls.
       await screen.rerender(
         <ToolGroupCollapseTimeline timelineEntries={entries("completed")} isWorking />,
       );
@@ -833,8 +812,6 @@ describe("MessagesTimeline tool group collapse", () => {
       await expect.poll(() => findSummaryTrigger("Ran 2 commands") !== null).toBe(true);
       expect(findSummaryTrigger("Ran 2 commands")!.getAttribute("aria-expanded")).toBe("false");
 
-      // New text keeps the run behind the same summary; the indicator keeps
-      // reading a plain "Thinking", without an icon.
       await screen.rerender(
         <ToolGroupCollapseTimeline
           timelineEntries={[

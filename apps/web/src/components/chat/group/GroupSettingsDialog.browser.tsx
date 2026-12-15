@@ -413,7 +413,6 @@ describe("GroupSettingsDialog", () => {
 
     await page.getByRole("button", { name: "Keep hub" }).click();
     await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    // The setup dialog itself must close too — a re-open would re-prompt.
     await vi.waitFor(() => expect(document.body.textContent).not.toContain("Discard this hub?"));
     expect(api.projectAgent.deleteGroup).not.toHaveBeenCalled();
   });

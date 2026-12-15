@@ -1,7 +1,6 @@
 import { render } from "vitest-browser-react";
 import { describe, expect, it, vi } from "vitest";
 
-// Records every markdown parse while keeping the real renderer.
 const parsedTexts = vi.hoisted((): string[] => []);
 vi.mock("react-markdown", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-markdown")>();

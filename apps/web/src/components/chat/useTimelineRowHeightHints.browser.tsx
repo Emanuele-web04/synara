@@ -41,8 +41,6 @@ describe("useTimelineRowHeightHints", () => {
     result.current.onItemSizeChanged({ itemKey: removed.id, itemData: removed, size: 222 });
     expect(result.current.getEstimatedItemSize(removed)).toBe(222);
 
-    // A measurement after the row left `data` arrives with no row, or with the row now at
-    // its old index; neither may throw or replace the row's remembered height.
     expect(() =>
       result.current.onItemSizeChanged({ itemKey: removed.id, itemData: undefined, size: 0 }),
     ).not.toThrow();

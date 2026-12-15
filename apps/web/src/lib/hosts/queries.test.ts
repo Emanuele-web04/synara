@@ -52,8 +52,6 @@ describe("query options", () => {
     expect(remoteHostEnrollmentQueryOptions({ enabled: false }).enabled).toBe(false);
   });
 
-  // ADR 0010: there is no live state to poll for. A refetch interval here
-  // would be a presence system built by accident.
   it("does not poll", () => {
     for (const options of [
       hostsQueryOptions(),
@@ -118,8 +116,6 @@ describe("query options", () => {
     ).resolves.toEqual(enrollment);
   });
 
-  // A namespace missing even one method is a partial implementation, and
-  // calling into it fails deep inside a query instead of at the boundary.
   it("treats an incomplete hosts namespace as unsupported", async () => {
     nativeApiMock.current = { hosts: { listHosts: vi.fn() } };
 

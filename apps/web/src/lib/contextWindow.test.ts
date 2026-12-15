@@ -406,8 +406,6 @@ describe("observed Claude context budget", () => {
   });
 
   it("holds across session restarts and compaction under the same configuration", () => {
-    // Recorded: a restarted session reconfigures Auto again, reports cache-only usage,
-    // then the provisional 200k before its 1M correction.
     expect(
       deriveObservedClaudeContextBudget([
         ...turnActivities,

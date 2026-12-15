@@ -99,7 +99,6 @@ describe("layers panel hover from the canvas", () => {
       let before = new Map(rowRenders);
       await move(60, 60);
       await vi.waitFor(() => expect(hoveredRows()).toEqual(["layer:f1:card"]));
-      // The row takes the sidebar's hover fill, as a pointer over it would.
       expect(row("layer:f1:card")!.className).toContain("bg-[var(--sidebar-accent)]");
       expect(rendersSince(before)).toEqual({ "layer:f1:card": 1 });
 

@@ -78,9 +78,6 @@ describe("describeComputerToolCall", () => {
   });
 
   it("names the agent cursor, not the user's cursor, for move_cursor", () => {
-    // The tool moves the agent's overlay cursor only — the hardware pointer
-    // never moves and no application hover is delivered, so the approval and
-    // transcript card must not read as though the user's own pointer moved.
     const described = describeComputerToolCall({
       toolName: "computer_move_cursor",
       args: { x: 10, y: 20 },
@@ -108,9 +105,6 @@ describe("describeComputerToolCall", () => {
   });
 
   it("keeps typed and clipboard values out of transcript summaries", () => {
-    // `computer_write_clipboard` used to be classified a *file change* by a
-    // substring match on "write"; naming its payload "Text" would leave the same
-    // impression, that something is being typed into whatever has focus.
     expect(
       describeComputerToolCall({ toolName: "computer_type_text", args: { text: "hello" } })
         ?.summary,
@@ -189,8 +183,6 @@ describe("describeComputerToolCall", () => {
     expect(describeComputerToolCall({ toolName: "computer_list_apps", args: {} })?.summary).toBe(
       "List apps",
     );
-    // The menu path is the payload: the approving human reads which command
-    // fires, not which pixel was aimed at.
     const menu = describeComputerToolCall({
       toolName: "computer_invoke_menu",
       args: { window_id: "win-7", path: ["File", "Export As…"] },
@@ -210,8 +202,6 @@ describe("describeComputerToolCall", () => {
       { name: "Size", value: "900×700" },
       { name: "Window", value: "Safari — Google" },
     ]);
-    // Kill and verify resolve their window to the owning app the same way —
-    // and keep the opaque id out when it cannot be resolved.
     expect(
       describeComputerToolCall({
         toolName: "computer_kill_app",
@@ -226,8 +216,6 @@ describe("describeComputerToolCall", () => {
         windows: [SAFARI],
       })?.summary,
     ).toBe("Force-quit an app");
-    // The visibility pair names the direction the flag asks for, not a generic
-    // either/or — an approval must say which half is being requested.
     expect(
       describeComputerToolCall({
         toolName: "computer_set_window_minimized",
@@ -256,8 +244,6 @@ describe("describeComputerToolCall", () => {
         windows: [SAFARI],
       })?.summary,
     ).toBe("Unhide an app");
-    // A hidden launch keeps its verb but flags the off-screen posture as a
-    // row, so "Open an app" cannot read as ordinary.
     const hiddenLaunch = describeComputerToolCall({
       toolName: "computer_launch_app",
       args: { app: "TextEdit", hidden: true },

@@ -183,8 +183,6 @@ describe("automationApprovalGaps", () => {
   });
 
   it("shows local-checkout approval for heartbeat updates without blocking the run", () => {
-    // Heartbeat reuses the target thread (no local env), so local-checkout never blocks
-    // dispatch. It is still surfaced so automation.update accepts a local heartbeat.
     const gaps = automationApprovalGaps({
       ...base,
       runtimeMode: "full-access",
@@ -239,9 +237,6 @@ describe("automationApprovalGaps", () => {
   });
 
   it("surfaces and persists the fast-loop risk when approving for another blocker", () => {
-    // fast-interval never blocks a run on its own, but when the banner is already shown for a
-    // run blocker, approving also persists fast-interval (or automation.update would reject
-    // the sub-minute schedule). It is therefore surfaced too, so consent is transparent.
     const gaps = automationApprovalGaps({
       ...base,
       schedule: { type: "interval", everySeconds: 15 },

@@ -135,8 +135,6 @@ describe("useProjectAgentSummaries store", () => {
         useProjectAgentSummariesStore.getState().summariesByProjectId.get(groupId)?.hasGoal,
       ).toBe(false);
 
-      // The debounced re-list lands the authoritative union (authorized goal OR
-      // config.goal text) — here the config still carries a goal, so it re-arms.
       await vi.advanceTimersByTimeAsync(500);
       expect(listSummaries).toHaveBeenCalled();
       expect(
@@ -255,7 +253,6 @@ describe("useProjectAgentSummaries store", () => {
       disabledAt: null,
     };
     state().applyEvent({ type: "config-upserted", config });
-    // `loaded` flips on the first row, so it cannot stand in for "members known".
     expect(state().loaded).toBe(true);
     expect(state().membersLoaded).toBe(false);
     state().applyOverview({

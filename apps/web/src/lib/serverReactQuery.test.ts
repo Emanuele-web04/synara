@@ -49,7 +49,6 @@ vi.mock("~/wsNativeApi", () => streamSnapshotMocks);
 
 beforeEach(() => {
   nativeApiMocks.ensureNativeApiCalls.count = 0;
-  // No transport by default, as in the suites below that never open one.
   streamSnapshotMocks.readLatestServerConfigSnapshot.mockReset().mockReturnValue(null);
   streamSnapshotMocks.waitForInitialServerConfigSnapshot.mockReset().mockReturnValue(null);
   streamSnapshotMocks.readLatestServerSettingsSnapshot.mockReset().mockReturnValue(null);
@@ -82,7 +81,6 @@ function makeServerConfig(providers: readonly ServerProviderStatus[]): ServerCon
   };
 }
 
-// Placeholder until a test's promise hands over its real resolver.
 const noop = () => undefined;
 
 describe("server provider status reconciliation", () => {
@@ -156,8 +154,6 @@ describe("server provider status reconciliation", () => {
     const olderRefresh = refreshServerConfigAfterTransportOpen(queryClient);
     await reconcileServerProviderStatuses(queryClient, []);
     const newerRefresh = refreshServerConfigAfterTransportOpen(queryClient);
-    // Let a fresh request commit first, while releasing the older one even if
-    // the cache coalesced it with the new reconnect.
     await new Promise((resolve) => setTimeout(resolve, 0));
     resolveOlderConfig(makeServerConfig([READY_CODEX_STATUS]));
     await Promise.all([olderRefresh, newerRefresh]);
@@ -570,8 +566,6 @@ describe("server config and settings boot snapshots", () => {
     const queryClient = new QueryClient();
     await queryClient.fetchQuery(serverConfigQueryOptions());
 
-    // The snapshot is the server's state at subscribe time; the refetch must
-    // not write it back over whatever changed since.
     await queryClient.invalidateQueries({ queryKey: serverQueryKeys.config() });
     const refreshed = await queryClient.fetchQuery(serverConfigQueryOptions());
 
@@ -610,8 +604,6 @@ describe("server config and settings boot snapshots", () => {
   });
 
   it("does not resolve the native API again after waiting for the boot snapshot", async () => {
-    // Resolving it again would open a new connection for a query whose
-    // transport was disposed while it waited.
     let releaseWait: (config: ServerConfig | null) => void = noop;
     streamSnapshotMocks.waitForInitialServerConfigSnapshot.mockReturnValue(
       new Promise<ServerConfig | null>((resolve) => {

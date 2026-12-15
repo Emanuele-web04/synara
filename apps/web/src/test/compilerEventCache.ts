@@ -65,20 +65,14 @@ export function compilerToolchainFingerprint(
       .update(fs.readFileSync(entry))
       .update("\0");
   }
-  // Babel reads these when it resolves options; the guard passes none, but an
-  // entry must never answer for a run that could have resolved differently.
+  // Babel reads these when resolving options; an entry must never answer for a run that could have resolved differently.
   hash.update(JSON.stringify([process.env.BABEL_ENV ?? null, process.env.NODE_ENV ?? null]));
   return hash.digest("hex");
 }
 
 let defaultToolchain: string | undefined;
 
-/**
- * Only what the guard reads from an event, read through the same property
- * accesses (the compiler's `detail` is a class with getters, which JSON alone
- * would drop). Fresh and cached results both pass through this projection and
- * a JSON round trip, so a hit can never differ from the compile it replays.
- */
+/** The compiler's detail is a class with getters, which JSON would drop; project through the same accesses so a hit equals a fresh compile. */
 export function recordCompilerEvents(events: readonly CompilerEvent[]): CompilerEvent[] {
   const recorded = events.map((event) => ({
     kind: event.kind,
@@ -110,8 +104,6 @@ function isRecordedEvent(value: unknown): value is CompilerEvent {
 function readEntry(entryPath: string, key: string): CompilerEvent[] | undefined {
   try {
     const entry = JSON.parse(fs.readFileSync(entryPath, "utf8")) as Record<string, unknown>;
-    // The stored key must match the file name it was read from: a renamed,
-    // copied or truncated entry is recompiled, never trusted.
     if (entry.format !== FORMAT || entry.key !== key || !Array.isArray(entry.events)) return;
     if (!entry.events.every(isRecordedEvent)) return;
     return entry.events;
@@ -127,17 +119,10 @@ function writeEntry(entryPath: string, key: string, events: CompilerEvent[]): vo
     fs.writeFileSync(temporaryPath, JSON.stringify({ format: FORMAT, key, events }));
     fs.renameSync(temporaryPath, entryPath);
   } catch {
-    // The guard still asserts on the fresh compile when the cache cannot be written.
     fs.rmSync(temporaryPath, { force: true });
   }
 }
 
-/**
- * Returns the recorded events of compiling `source` at `filePath`. An entry is
- * keyed by the toolchain fingerprint, the absolute path and the exact source,
- * so any edit, dependency, patch or harness change compiles for real. Without
- * a directory every call compiles.
- */
 export function cachedCompilerEvents(input: {
   readonly filePath: string;
   readonly source: string;

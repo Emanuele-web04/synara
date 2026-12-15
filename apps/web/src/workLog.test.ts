@@ -196,9 +196,7 @@ const read = (id: string, data: Record<string, Schema.Json>, itemTitle = "Read")
     payload: { itemType: "dynamic_tool_call", title: itemTitle, data },
   });
 
-// ACP providers (Grok, Devin, Droid, OMP) restart their tool-call ids every
-// turn; the server scopes the runtime item id and marks the raw id as
-// `providerToolCallId`, but activity data still carries the raw `toolCallId`.
+// ACP providers restart tool-call ids every turn; activity data still carries the raw toolCallId.
 const call = (id: string, turnId: string, sequence: number, kind: string, command: string) =>
   makeActivity({
     id,
@@ -294,8 +292,6 @@ const taskStarted = (taskId: string, toolUseId: string, at: string) =>
     payload: { taskId, taskType: "local_bash", toolUseId, detail: `Run ${taskId}` },
   });
 
-// Shapes recorded from a real Claude session: the Bash call that launches
-// the task, the "Moved to background" notice, and the task lifecycle.
 const launchCall = (id: string, toolUseId: string, command: string, at: string) =>
   makeActivity({
     id,
@@ -1300,8 +1296,6 @@ describe("deriveWorkLogEntries", () => {
       ]);
     });
 
-    // The Environment panel and the right-dock list read the thread's tasks
-    // without transcript rows; they must describe the same tasks the same way.
     it("lists the thread's tasks with their launch commands, matching the transcript rows", () => {
       const activities = [
         launchCall("launch-a", "toolu_a", "sleep 4 && echo a", "2026-10-10T00:15:20.000Z"),
@@ -1382,9 +1376,6 @@ describe("deriveWorkLogEntries", () => {
         ["failed", 1, "2026-10-10T00:15:21.302Z"],
         ["stopped", null, "2026-10-10T00:16:14.403Z"],
       ]);
-      // No "Moved to background" notice and no launch command row remain; the
-      // completions, which arrive after the turn ended, stay only as the
-      // boundary of the response they wake.
       expect(entries.some((entry) => entry.nativeEventType === "background_tasks_changed")).toBe(
         false,
       );
@@ -2457,8 +2448,6 @@ describe("deriveWorkLogEntries", () => {
 
   it("exposes deterministic worker monitor notices for coordinator rows", () => {
     const activities: OrchestrationThreadActivity[] = [
-      // Monitor rows are posted with no turn id and must survive the
-      // visible-turn filter a coordinator conversation always applies.
       makeActivity({
         id: "worker-settled",
         createdAt: "2026-02-23T00:00:05.000Z",
@@ -3049,8 +3038,6 @@ describe("deriveWorkLogEntries", () => {
       }),
     ];
 
-    // Without id-based collapse this is 4 rows (a started, b started, a completed,
-    // b completed); each tool call must merge to one row, kept at its start position.
     const entries = deriveWorkLogEntries(activities, undefined);
     expect(entries.map((entry) => entry.id)).toEqual(["a-started", "b-started"]);
     expect(entries.map((entry) => entry.createdAt)).toEqual([
@@ -4974,8 +4961,6 @@ describe("deriveWorkLogEntries", () => {
     expect(entries[0]?.toolDeclined).toBe(true);
   });
 
-  // ACP agents (Grok, Cursor…) report a declined call as failed; the approval
-  // names the call through `toolCallId`.
   it("marks a failed ACP call whose approval was declined as declined", () => {
     const turnId = "turn-acp-decline";
     const entries = deriveWorkLogEntries(
@@ -5169,8 +5154,6 @@ describe("deriveWorkLogEntries", () => {
       elapsedSeconds: 3,
     });
     expect(entries[0]?.toolStatus).toBe("failed");
-    // Reconciliation belongs to the current thread projection, not the retained
-    // activity: recovering the running projection must not keep a cached failure.
     expect(deriveWorkLogEntries([activity], turnId, { activeTurnId: turnId })).toEqual(running);
     const replacement = {
       ...activity,
@@ -5501,8 +5484,6 @@ describe("deriveWorkLogEntries", () => {
       detail: 'Read: {"file_path":"/tmp/app.ts"}',
       itemType: "dynamic_tool_call",
       toolTitle: "Read",
-      // toolName must survive derivation so the timeline can pick the file-read
-      // (search) icon instead of the generic wrench fallback.
       toolName: "Read",
     });
   });
@@ -5510,9 +5491,7 @@ describe("deriveWorkLogEntries", () => {
   it.each(["_toolName", "toolName", "tool_name"] as const)(
     "surfaces the ACP native tool name from rawInput.%s",
     (nameKey) => {
-      // Grok/ACP read calls arrive with the native name only in rawInput —
-      // data.toolName is reserved for Computer tools — so reads stayed
-      // indistinguishable from generic tool calls.
+      // Grok/ACP read calls carry the native name only in rawInput; data.toolName is reserved for Computer tools.
       const activities: OrchestrationThreadActivity[] = [
         makeActivity({
           id: "acp-read",
@@ -5750,8 +5729,6 @@ describe("deriveWorkLogEntries", () => {
     expect(omitRoutedSubagentWorkEntries(entries)).toEqual([]);
   });
 
-  // Providers stream the agent tool call before its receivers, so the routed
-  // entry only becomes recognizable once the later update merges into it.
   it("omits routed collab entries that gain their receivers from a merged update", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
@@ -6197,8 +6174,6 @@ describe("deriveWorkLogEntries", () => {
       }),
     ];
 
-    // The task update + completion share a tool-call id and merge into one row even
-    // though a runtime error arrived between them; the runtime error stays separate.
     const entries = deriveWorkLogEntries(activities, undefined);
     expect(entries).toHaveLength(2);
     expect(entries.find((entry) => entry.itemType === "collab_agent_tool_call")).toEqual(
@@ -6663,8 +6638,6 @@ describe("deriveTimelineEntries", () => {
   });
 
   it("groups each answer and its tools under the request whose turn produced them", () => {
-    // Shape of a live thread: the 2nd and 3rd requests were sent (and queued)
-    // while the previous turn was still running.
     const turn1 = TurnId.makeUnsafe("turn-1");
     const turn2 = TurnId.makeUnsafe("turn-2");
     const turn3 = TurnId.makeUnsafe("turn-3");

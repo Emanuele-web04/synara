@@ -177,7 +177,6 @@ describe("stepWords", () => {
     expect(stepWords({ toolTitle: "synara_list_projects", detail: "{}" })).toBe(
       "Checking the projects",
     );
-    // Grok's call as the work log keeps it: the title reworded, the identifier as its detail.
     expect(
       stepWords({
         itemType: "dynamic_tool_call",

@@ -29,7 +29,6 @@ describe("root event invalidation", () => {
     const turnDiffEvent = event("thread.turn-diff-completed", { threadId });
 
     expect(shouldInvalidateGitQueriesForEvent(turnDiffEvent)).toBe(true);
-    // Full Git refresh (pull requests included), not the local tool-activity one.
     expect(isLocalGitActivityInvalidationEvent(turnDiffEvent)).toBe(false);
     expect(shouldInvalidateProviderQueriesForEvent(turnDiffEvent)).toBe(false);
     expect(getTurnDiffInvalidationThreadIdForEvent(turnDiffEvent)).toBe(threadId);

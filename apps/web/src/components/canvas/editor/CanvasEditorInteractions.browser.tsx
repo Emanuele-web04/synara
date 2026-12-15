@@ -493,7 +493,6 @@ describe("drag", () => {
         new WheelEvent("wheel", { deltaX: 30, deltaY: 0, bubbles: true, cancelable: true }),
       );
       await nextFrame();
-      // The world moved 30px left under a still pointer: the layer moved 30px right in it.
       expect(layer("badge")!.style.left).toBe("290px");
       pointer(layer("badge")!, "pointerup", start.x + 10, start.y);
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(1));
