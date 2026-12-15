@@ -296,13 +296,14 @@ describe("AppSnapSettingsPanel", () => {
       current: null,
     };
     const openPermissionSettings = vi.fn().mockResolvedValue(true);
+    const getState = vi.fn().mockResolvedValue(DENIED_STATE);
     const restartApp = vi.fn();
     const showPermissionGuide = vi.fn().mockResolvedValue(undefined);
     const hidePermissionGuide = vi.fn().mockResolvedValue(undefined);
     setDesktopBridge({
       systemVersion: "27.0.1",
       appSnap: {
-        getState: vi.fn().mockResolvedValue(DENIED_STATE),
+        getState,
         requestPermissions: vi.fn().mockResolvedValue(DENIED_STATE),
         setEnabled: vi.fn().mockResolvedValue(DENIED_STATE),
         checkShortcut: vi.fn().mockResolvedValue({ available: true, reason: null }),
@@ -323,9 +324,9 @@ describe("AppSnapSettingsPanel", () => {
     });
 
     const mounted = await render(<AppSnapActivityHarness />);
-    await expect.element(mounted.getByText("Denied").first()).toBeVisible();
+    await expect.element(mounted.getByText("Denied", { exact: true }).first()).toBeVisible();
 
-    await mounted.getByRole("button", { name: "Grant" }).first().click();
+    await mounted.getByLabelText("Enable AppSnap").click();
     await expect
       .element(mounted.getByRole("button", { name: "Open Input Monitoring settings" }))
       .toBeVisible();
@@ -394,6 +395,30 @@ describe("AppSnapSettingsPanel", () => {
       );
     });
 
+    // A recheck can finish after the native guide has already published a grant.
+    getState.mockImplementationOnce(async () => {
+      pushedStateRef.current?.(READY_STATE);
+      return DENIED_STATE;
+    });
+    await mounted.getByRole("button", { name: "Recheck permissions" }).click();
+    await expect
+      .element(mounted.getByRole("button", { name: "Recheck permissions" }))
+      .toBeEnabled();
+    await expect
+      .element(mounted.getByText("Denied", { exact: true }).first())
+      .not.toBeInTheDocument();
+
+    getState.mockResolvedValueOnce({
+      ...DENIED_STATE,
+      status: "error",
+      message: "Helper unavailable",
+    });
+    await mounted.getByRole("button", { name: "Recheck permissions" }).click();
+    await vi.waitFor(() =>
+      expect(harness.toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", description: "Helper unavailable" }),
+      ),
+    );
     await mounted.unmount();
   });
 
@@ -430,7 +455,7 @@ describe("AppSnapSettingsPanel", () => {
     });
 
     const mounted = await render(<AppSnapActivityHarness />);
-    await expect.element(mounted.getByText("Denied").first()).toBeVisible();
+    await expect.element(mounted.getByText("Denied", { exact: true }).first()).toBeVisible();
 
     await mounted.getByRole("button", { name: "Grant" }).first().click();
     await expect

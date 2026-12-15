@@ -463,7 +463,6 @@ function LocalAppSnapSettingsPanel({
           panes={APP_SNAP_PERMISSION_PANES}
           feature="AppSnap"
           state={appSnapState}
-          onStateChange={setAppSnapState}
           guidePane={openGuidePane}
           onGuidePaneChange={setOpenGuidePane}
         />

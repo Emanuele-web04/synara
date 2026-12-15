@@ -600,9 +600,7 @@ export class DesktopAppSnapManager {
   #guideSessionKinds: readonly DesktopAppSnapPermissionKind[] = [];
   #guideSessionGeneration = 0;
   #lastEmittedStateJson: string | null = null;
-  // Whether this session opened System Settings at least once. Only then may
-  // a successful drain close it again; a renderer-driven guide or a session
-  // that never reached a pane leaves the user's Settings alone.
+  // A failed or pending link must never close Settings after a manual grant.
   #guideSessionOpenedSettings = false;
 
   constructor(options: DesktopAppSnapManagerOptions) {
@@ -978,21 +976,33 @@ export class DesktopAppSnapManager {
       this.#finishGuideSession(true);
       return;
     }
-    void this.#openGuideSettings(pane);
     this.#spawnPermissionGuide(pane);
+    if (this.#guideProcess) void this.#openGuideSettings(pane);
   }
 
   async #openGuideSettings(pane: DesktopAppSnapSettingsPane): Promise<void> {
+    const child = this.#guideProcess;
+    this.#guideSessionOpenedSettings = false;
     if (!this.#options.openSettingsPane) return;
-    const generation = this.#guideSessionGeneration;
     try {
       const opened = await this.#options.openSettingsPane(pane);
-      if (opened !== false && generation === this.#guideSessionGeneration) {
-        this.#guideSessionOpenedSettings = true;
-      }
+      if (child !== this.#guideProcess) return;
+      this.#guideSessionOpenedSettings = opened !== false;
+      if (this.#guideSessionOpenedSettings) return;
     } catch {
-      // Keep following Settings if the user opens it manually.
+      if (child !== this.#guideProcess) return;
     }
+    // The guide stays hidden until Settings is frontmost. Give the user a manual route.
+    const page = listComputerPermissionPages(
+      [computerPermissionForPane(pane)],
+      process.getSystemVersion?.(),
+    );
+    this.#emitError(
+      "permission-settings-open-failed",
+      `Could not open System Settings. Open Privacy & Security${page ? " → " + page : ""} to continue.`,
+      undefined,
+      true,
+    );
   }
 
   // Cleanup from an old settings row must not cancel a newer setup session.
@@ -1145,14 +1155,7 @@ export class DesktopAppSnapManager {
     this.#lastGuideState = "closed";
     this.#options.onPermissionGuideState("closed");
     this.#setState("error", message.message);
-    this.#options.onError(
-      {
-        code: message.code,
-        message: message.message,
-        capturedAt: this.#options.now().toISOString(),
-      },
-      true,
-    );
+    this.#emitError(code, message.message, undefined, true);
   }
 
   #requireWatchProcess(): AppSnapHelperProcess {
@@ -1554,7 +1557,7 @@ export class DesktopAppSnapManager {
       await this.#deletePendingCaptureFiles(discardedRecord).catch((error) =>
         console.warn("[desktop-appsnap] Could not delete an overflow pending capture", error),
       );
-      this.#emitCaptureError(
+      this.#emitError(
         "pending-capture-overflow",
         `Synara could retain only the latest ${MAX_PENDING_CAPTURES} AppSnaps while the composer was unavailable. The oldest capture was discarded.`,
         discardedRecord.capture.capturedAt,
@@ -1572,10 +1575,9 @@ export class DesktopAppSnapManager {
   }
 
   #setState(status: DesktopAppSnapState["status"], message: string | null): void {
-    const changed = this.#status !== status || this.#message !== message;
     this.#status = status;
     this.#message = message;
-    if (changed) this.#emitState();
+    this.#emitState();
   }
 
   async #reconcileWatchProcess(): Promise<void> {
@@ -1698,7 +1700,7 @@ export class DesktopAppSnapManager {
       this.#releaseShortcutReservation();
       const message = `Could not start AppSnap: ${error.message}`;
       this.#setState("error", message);
-      this.#emitCaptureError("helper-stopped", message, undefined, false);
+      this.#emitError("helper-stopped", message, undefined, false);
     });
     child.once("exit", (code, signal) => {
       if (this.#watchProcess !== child) return;
@@ -1710,7 +1712,7 @@ export class DesktopAppSnapManager {
       this.#releaseShortcutReservation();
       const message = `The AppSnap helper stopped unexpectedly (${signal ?? `exit ${code ?? "unknown"}`}).`;
       this.#setState("error", message);
-      this.#emitCaptureError("helper-stopped", message, undefined, false);
+      this.#emitError("helper-stopped", message, undefined, false);
     });
   }
 
@@ -2071,7 +2073,7 @@ export class DesktopAppSnapManager {
       this.#captureReadQueue = this.#captureReadQueue
         .then(() => this.#consumeCapture(message))
         .catch((error) => {
-          this.#emitCaptureError(
+          this.#emitError(
             "capture-read-failed",
             error instanceof Error ? error.message : "Could not read the captured AppSnap.",
             message.capturedAt,
@@ -2140,7 +2142,7 @@ export class DesktopAppSnapManager {
     }
     // Benign overlap errors surface as a toast without yanking Synara to the
     // foreground while the user is still working in the captured app.
-    this.#emitCaptureError(
+    this.#emitError(
       message.code,
       message.message,
       message.capturedAt,
@@ -2223,7 +2225,7 @@ export class DesktopAppSnapManager {
     }
   }
 
-  #emitCaptureError(
+  #emitError(
     code: string,
     message: string,
     capturedAt: string | undefined,

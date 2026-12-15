@@ -38,7 +38,6 @@ final class GrantCoach: NSObject {
     private let appName: String
     private let appPath: String
     private let pane: String
-    private var isPresented = false
     private var panel: NSPanel?
     private var followTimer: Timer?
     private var escapeMonitor: Any?
@@ -52,49 +51,27 @@ final class GrantCoach: NSObject {
     }
     func present(onDismissed: @escaping () -> Void) {
         self.onDismissed = onDismissed
-        if panel == nil { build() }
-        isPresented = true
-        lastFollow = .null
-        installEscapeMonitor()
+        build()
         follow()
-        followTimer?.invalidate()
-        followTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        followTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.follow() }
         }
-    }
-    func dismiss() {
-        guard isPresented else { return }
-        isPresented = false
-        followTimer?.invalidate()
-        followTimer = nil
-        removeEscapeMonitor()
-        panel?.orderOut(nil)
-    }
-    func dismissFromEscape() {
-        guard isPresented else { return }
-        dismiss()
-        onDismissed?()
-    }
-    @objc private func closeGuide() {
-        dismissFromEscape()
-    }
-    private func installEscapeMonitor() {
-        guard escapeMonitor == nil else { return }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let strongSelf = self else { return event }
-            if event.keyCode == 53 {
-                Task { @MainActor in strongSelf.dismissFromEscape() }
-                return nil
-            }
-            return event
+            guard event.keyCode == 53, let self else { return event }
+            Task { @MainActor in self.dismiss() }
+            return nil
         }
     }
-    private func removeEscapeMonitor() {
-        if let monitor = escapeMonitor {
-            NSEvent.removeMonitor(monitor)
-            escapeMonitor = nil
-        }
+
+    @objc func dismiss() {
+        guard let onDismissed else { return }
+        self.onDismissed = nil
+        followTimer?.invalidate()
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        panel?.orderOut(nil)
+        onDismissed()
     }
+
     private func build() {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         let modern = (version.majorVersion, version.minorVersion) >= (27, 3)
@@ -156,7 +133,7 @@ final class GrantCoach: NSObject {
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .stationary]
         panel.isMovableByWindowBackground = true
         panel.contentView = card
-        let close = NSButton(title: "", target: self, action: #selector(closeGuide))
+        let close = NSButton(title: "", target: self, action: #selector(dismiss))
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
         close.setAccessibilityLabel("Close permission guide")
         close.frame = NSRect(x: width - pad - 20, y: pad, width: 20, height: 20)
@@ -167,7 +144,7 @@ final class GrantCoach: NSObject {
         self.panel = panel
     }
     private func follow() {
-        guard isPresented, let panel else { return }
+        guard onDismissed != nil, let panel else { return }
         // A status-level panel must not float over another app or Space.
         guard let settings = settingsCocoaFrame() else {
             if panel.isVisible { panel.orderOut(nil) }

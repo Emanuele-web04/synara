@@ -599,10 +599,8 @@ function LocalComputerSettingsPanel({
               // panel's one check action.
               <AppSnapPermissionSection
                 panes={COMPUTER_PERMISSION_PANES}
-                permissionKinds={COMPUTER_PERMISSION_KINDS}
                 feature="Computer control"
                 state={appSnapState}
-                onStateChange={setAppSnapState}
                 guidePane={guidePane}
                 onGuidePaneChange={setGuidePane}
                 showRecheck={false}

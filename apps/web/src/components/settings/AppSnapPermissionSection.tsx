@@ -7,7 +7,6 @@
 
 import {
   type DesktopAppSnapPermission,
-  type DesktopAppSnapPermissionKind,
   type DesktopAppSnapSettingsPane,
   type DesktopAppSnapState,
 } from "@synara/contracts";
@@ -16,9 +15,8 @@ import {
   computerPermissionGrantMessageKey,
   computerPermissionPaneMessageKey,
 } from "@synara/shared/computerGrants";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
-import { createLatestAppSnapRequestGuard } from "~/appSnap.logic";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
@@ -27,7 +25,7 @@ import { toastManager } from "~/components/ui/toast";
 import { AppSnapPermissionGuide } from "./AppSnapPermissionGuide";
 import { SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
-import { settleAfter } from "~/lib/settle";
+import { settleAttempt } from "~/lib/settle";
 
 export interface AppSnapPermissionPaneDescriptor {
   readonly pane: DesktopAppSnapSettingsPane;
@@ -93,7 +91,7 @@ function AppSnapPermissionBadge({ permission }: { permission: DesktopAppSnapPerm
   );
 }
 
-export function appSnapPanePermission(
+function appSnapPanePermission(
   state: DesktopAppSnapState,
   pane: DesktopAppSnapSettingsPane,
 ): DesktopAppSnapPermission {
@@ -118,20 +116,16 @@ export function useAppSnapPermissionGuide(active: boolean) {
 
 export function AppSnapPermissionSection({
   panes,
-  permissionKinds,
   feature,
   state,
-  onStateChange,
   guidePane,
   onGuidePaneChange,
   showRecheck = true,
 }: {
   readonly panes: readonly AppSnapPermissionPaneDescriptor[];
-  readonly permissionKinds?: readonly DesktopAppSnapPermissionKind[];
   /** Feature name used in the granted toast, e.g. "AppSnap" or "Computer control". */
   readonly feature: string;
   readonly state: DesktopAppSnapState;
-  readonly onStateChange: (state: DesktopAppSnapState) => void;
   readonly guidePane: DesktopAppSnapSettingsPane | null;
   readonly onGuidePaneChange: (pane: DesktopAppSnapSettingsPane | null) => void;
   /**
@@ -145,11 +139,13 @@ export function AppSnapPermissionSection({
 
   const osVersion = globalThis.window?.desktopBridge?.systemVersion;
   const [recheckPending, setRecheckPending] = useState(false);
-  const [requestGuard] = useState(createLatestAppSnapRequestGuard);
+  const openGuideSettings = useEffectEvent(openSettings);
+
   // Only close the coach this section opened. Setup can also own a separate session.
   useEffect(() => {
     const bridge = window.desktopBridge?.appSnap;
     if (!bridge || !guidePane) return;
+    void openGuideSettings(guidePane);
     void bridge.showPermissionGuide(guidePane).catch(() => undefined);
     return () => {
       void bridge.hidePermissionGuide?.()?.catch(() => undefined);
@@ -182,37 +178,25 @@ export function AppSnapPermissionSection({
   async function recheckPermissions() {
     const bridge = window.desktopBridge?.appSnap;
     if (!bridge || recheckPending) return;
-    const requestId = requestGuard.begin();
     setRecheckPending(true);
-    await settleAfter(
+    // The parent already receives native changes through onState. Replaying
+    // this reply could undo a grant that arrived while the request was pending.
+    const failure = await settleAttempt(
       async () => {
-        try {
-          // getState runs the helper's preflight only: a recheck must re-read TCC,
-          // not raise the macOS permission prompts again.
-          const next = await bridge.getState(permissionKinds);
-          if (!requestGuard.isCurrent(requestId)) return;
-          onStateChange(next);
-          if (next.status === "permission-required") {
-            toastManager.add({
-              type: "info",
-              title: t("settings:permissionsUnchanged"),
-              description: t("settings:useGrantNextToAPermissionToWalkThrough"),
-            });
-          }
-        } catch (error) {
-          if (!requestGuard.isCurrent(requestId)) return;
-          toastManager.add({
-            type: "error",
-            title: t("settings:couldNotCheckPermissions"),
-            description:
-              error instanceof Error ? error.message : t("settings:permissionCheckFailed"),
-          });
-        }
+        const next = await bridge.getState();
+        return next.status === "error"
+          ? (next.message ?? t("settings:permissionCheckFailed"))
+          : null;
       },
-      () => {
-        if (requestGuard.isCurrent(requestId)) setRecheckPending(false);
-      },
+      (error) => (error instanceof Error ? error.message : t("settings:permissionCheckFailed")),
+      () => setRecheckPending(false),
     );
+    if (failure)
+      toastManager.add({
+        type: "error",
+        title: t("settings:couldNotCheckPermissions"),
+        description: failure,
+      });
   }
 
   return (
@@ -239,11 +223,7 @@ export function AppSnapPermissionSection({
                     variant="outline"
                     aria-expanded={guideOpen}
                     aria-description={title}
-                    onClick={() => {
-                      const nextPane = guideOpen ? null : pane;
-                      onGuidePaneChange(nextPane);
-                      if (nextPane) void openSettings(nextPane);
-                    }}
+                    onClick={() => onGuidePaneChange(guideOpen ? null : pane)}
                   >
                     {guideOpen ? t("settings:hideSteps") : t("settings:grant")}
                   </Button>
