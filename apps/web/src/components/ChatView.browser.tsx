@@ -16673,6 +16673,8 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it("Cmd/Ctrl+W yields to the editor surface and keeps its commands working", async () => {
+    // Keep cold Monaco module loading outside the DOM readiness timeout.
+    await import("./codeEditor/MonacoEditorSurface");
     const previousNativeApi = window.nativeApi;
     const api = readNativeApi()!;
     Object.defineProperty(window, "nativeApi", {
