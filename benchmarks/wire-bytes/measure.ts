@@ -1,6 +1,6 @@
 // FILE: measure.ts
 // Purpose: Measure real wire bytes (sent + received) across Synara's WS, Remote TLS, SSH, and Electron IPC channels.
-// Usage: bun benchmarks/wire-bytes/measure.ts [--out=benchmarks/wire-bytes/baseline.json] [--compare=benchmarks/wire-bytes/baseline.json]
+// Usage: bun benchmarks/wire-bytes/measure.ts [--out=benchmarks/wire-bytes/after.json] [--compare=benchmarks/wire-bytes/baseline.json]
 
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -955,14 +955,15 @@ async function measureOverRemoteTls(
         REMOTE_INNER_RPC_PATH,
       );
     } else {
-      // iOS URLSessionWebSocketTask negotiates RFC 7692 permessage-deflate by default
+      // Match RemoteTLSSocket.swift’s inner SwiftNIO handshake. Neither peer
+      // reuses the compression dictionary across messages.
       const secure = await connectRemoteTls(outer, remoteTlsAnchor(identity));
       innerClient = new WebSocket(
         `ws://host-wire-bench-host.synara.invalid${REMOTE_INNER_RPC_PATH}`,
         {
           createConnection: () => secure,
           maxPayload: 32 * 1024 * 1024,
-          perMessageDeflate: true,
+          perMessageDeflate: { clientNoContextTakeover: true, serverNoContextTakeover: true },
         },
       );
       await once(innerClient, "open");
@@ -1098,8 +1099,7 @@ function buildIdleFrames(
     frames.push(rpcChunk("3", [{ settings }]));
     frames.push(rpcAck("3"));
 
-    // iOS already supports shell cursor resume via WS_SHELL_RESUME_CAPABILITY,
-    // and older builds without it re-download shell snapshot over context-takeover deflate.
+    // Keep the recorded legacy workload, including its full shell snapshot.
     frames.push(rpcRequest("4", "orchestration.subscribeShell", {}));
     frames.push(rpcChunk("4", [{ kind: "snapshot", snapshot: shellSnapshot }]));
     frames.push(rpcAck("4"));

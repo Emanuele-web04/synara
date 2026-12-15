@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "recordedAt": "2026-12-15T14:29:22.863Z",
+  "recordedAt": "2026-12-15T15:43:35.304Z",
   "channels": {
     "idle": {
       "localWs": {
@@ -14,9 +14,9 @@
         "totalBytes": 2489
       },
       "remoteIos": {
-        "sentBytes": 990,
-        "receivedBytes": 20527,
-        "totalBytes": 21517
+        "sentBytes": 1707,
+        "receivedBytes": 24281,
+        "totalBytes": 25988
       },
       "sshHost": {
         "sentBytes": 311,
@@ -36,9 +36,9 @@
         "totalBytes": 22390
       },
       "remoteIos": {
-        "sentBytes": 6687,
-        "receivedBytes": 135820,
-        "totalBytes": 142507
+        "sentBytes": 11510,
+        "receivedBytes": 276972,
+        "totalBytes": 288482
       },
       "sshHost": {
         "sentBytes": 1723,
@@ -58,9 +58,9 @@
         "totalBytes": 84801
       },
       "remoteIos": {
-        "sentBytes": 202,
+        "sentBytes": 232,
         "receivedBytes": 91096,
-        "totalBytes": 91298
+        "totalBytes": 91328
       },
       "sshHost": {
         "sentBytes": 153,
@@ -80,9 +80,9 @@
         "totalBytes": 14909
       },
       "remoteIos": {
-        "sentBytes": 740,
-        "receivedBytes": 19018,
-        "totalBytes": 19758
+        "sentBytes": 1165,
+        "receivedBytes": 32689,
+        "totalBytes": 33854
       },
       "sshHost": {
         "sentBytes": 275,
@@ -103,9 +103,9 @@
   "totals": {
     "localWs": 831745,
     "remotePairedDesktop": 124589,
-    "remoteIos": 275080,
+    "remoteIos": 439652,
     "sshHost": 114171,
     "electronIpc": 3400853,
-    "grandTotal": 4746438
+    "grandTotal": 4911010
   }
 }

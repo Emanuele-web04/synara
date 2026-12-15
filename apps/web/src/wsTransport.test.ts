@@ -25,6 +25,7 @@ import {
   WS_PROJECT_FILE_WATCH_CAPABILITY,
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
+  WS_SHELL_RESUME_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_MATES_CAPABILITY,
   WsCompatibilityError,
@@ -1628,6 +1629,58 @@ describe("WsTransport", () => {
         expect(restart).not.toHaveBeenCalled();
         stop();
       } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    { code: "ORCHESTRATION_STREAM_OVERFLOW", exhausted: false, resume: true },
+    { code: "ORCHESTRATION_STREAM_OVERFLOW", exhausted: true, resume: false },
+    { code: "ORCHESTRATION_RESNAPSHOT_REQUIRED", exhausted: false, resume: false },
+  ])(
+    "shell recovery for $code (exhausted=$exhausted) requests the right fence",
+    async ({ code, exhausted, resume }) => {
+      vi.useFakeTimers();
+      bindWindowTimersToCurrentGlobals();
+      const { transport, internals } = makeBareTransport();
+      const key = "orchestration.shell";
+      const subscribe = vi.fn(() => Stream.never);
+      const client = { [ORCHESTRATION_WS_METHODS.subscribeShell]: subscribe };
+      Object.assign(internals, {
+        compatibility: { capabilities: [WS_SHELL_RESUME_CAPABILITY] },
+        lastShellSequence: 20,
+        shellSubscribed: true,
+        shellSnapshotDelivered: true,
+        getClient: async () => client,
+      });
+      if (exhausted) internals.streamOverflowRetries.set(key, 8);
+      const failure = vi.fn();
+      const unsubscribe = transport.onShellStreamFailure(failure);
+      try {
+        internals.startStream(
+          client,
+          key,
+          Stream.fail({ code, retryable: true }),
+          () => undefined,
+          () => {
+            void transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+          },
+        );
+        await vi.advanceTimersByTimeAsync(250);
+        if (exhausted) {
+          expect(failure).toHaveBeenCalledOnce();
+          expect(subscribe).not.toHaveBeenCalled();
+          // Retry updates resets the router's snapshot sequence before resubscribing.
+          await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+        }
+        expect(subscribe).toHaveBeenCalledExactlyOnceWith(
+          resume ? { afterSequence: 20, batchReplay: true } : {},
+        );
+        expect(internals.reconnect).not.toHaveBeenCalled();
+      } finally {
+        unsubscribe();
+        await internals.stopStream(key);
         vi.useRealTimers();
       }
     },

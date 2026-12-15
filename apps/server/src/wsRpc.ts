@@ -29,10 +29,7 @@ import { QueuedTurnPromotionRepository } from "./persistence/Services/QueuedTurn
 import { AutomationRepository } from "./persistence/Services/AutomationRepository";
 import { ALTO_ACCESS_ERROR_CODES, RemoteAgentResult } from "@synara/contracts";
 import { parseComputerInvocation } from "@synara/shared/computerInvocation";
-import {
-  createCompactShellStreamEncoder,
-  createCompactThreadStreamEncoder,
-} from "@synara/shared/wsCompactWire";
+import { createCompactThreadStreamEncoder } from "@synara/shared/wsCompactWire";
 import { superviseHostConnections } from "./hostConnections/supervisor";
 import { remoteConnectionsUnavailableReason } from "./remoteFeaturePolicy";
 import { accountStateDirectory } from "./accountAuth";
@@ -94,8 +91,6 @@ import {
   type ProjectDevServerEvent,
   type ProviderPrewarmDraft,
   type ProviderStartOptions,
-  type OrchestrationShellStreamEvent,
-  type OrchestrationShellStreamItem,
   type OrchestrationShellWireStreamItem,
   type ProjectId,
   type OrchestrationThreadDetailSnapshot,
@@ -265,6 +260,7 @@ import { OrchestrationEngineService } from "./orchestration/Services/Orchestrati
 import { ProviderCommandReactor } from "./orchestration/Services/ProviderCommandReactor";
 import { SidechatExpiryReactor } from "./orchestration/Services/SidechatExpiryReactor";
 import { ProjectionStateIncompleteError } from "./persistence/Errors";
+import { makeShellStreamProjector } from "./wsShellStream";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery";
 import { shouldPublishThreadShellForEvent } from "./orchestration/threadShellEvents";
 import { draftSessionStartInput } from "./provider/draftSessionPrewarm";
@@ -1466,86 +1462,6 @@ const makeWsRpcHandlersLayer = () =>
         ),
       );
 
-      const toShellStreamEvent = (
-        event: OrchestrationEvent,
-      ): Effect.Effect<Option.Option<OrchestrationShellStreamEvent>, never> => {
-        switch (event.type) {
-          case "space.created":
-          case "space.meta-updated":
-            return projectionReadModelQuery.getSpaceShellById(event.payload.spaceId).pipe(
-              Effect.map((space) =>
-                Option.map(space, (nextSpace) => ({
-                  kind: "space-upserted" as const,
-                  sequence: event.sequence,
-                  space: nextSpace,
-                })),
-              ),
-              Effect.catch(() => Effect.succeed(Option.none())),
-            );
-          case "space.order-updated":
-            return Effect.succeed(
-              Option.some({
-                kind: "space-order-updated" as const,
-                sequence: event.sequence,
-                orderedSpaceIds: event.payload.orderedSpaceIds,
-              }),
-            );
-          case "space.deleted":
-            return Effect.succeed(
-              Option.some({
-                kind: "space-removed" as const,
-                sequence: event.sequence,
-                spaceId: event.payload.spaceId,
-                updatedAt: event.payload.deletedAt,
-              }),
-            );
-          case "project.created":
-          case "project.meta-updated":
-            return projectionReadModelQuery.getProjectShellById(event.payload.projectId).pipe(
-              Effect.map((project) =>
-                Option.map(project, (nextProject) => ({
-                  kind: "project-upserted" as const,
-                  sequence: event.sequence,
-                  project: nextProject,
-                })),
-              ),
-              Effect.catch(() => Effect.succeed(Option.none())),
-            );
-          case "project.deleted":
-            return Effect.succeed(
-              Option.some({
-                kind: "project-removed" as const,
-                sequence: event.sequence,
-                projectId: event.payload.projectId,
-              }),
-            );
-          case "thread.deleted":
-            return Effect.succeed(
-              Option.some({
-                kind: "thread-removed" as const,
-                sequence: event.sequence,
-                threadId: event.payload.threadId,
-              }),
-            );
-          default:
-            if (event.aggregateKind !== "thread") return Effect.succeed(Option.none());
-            return projectionReadModelQuery
-              .getThreadShellById(ThreadId.makeUnsafe(String(event.aggregateId)), {
-                includeLatestReplyPreview: true,
-              })
-              .pipe(
-                Effect.map((thread) =>
-                  Option.map(thread, (nextThread) => ({
-                    kind: "thread-upserted" as const,
-                    sequence: event.sequence,
-                    thread: nextThread,
-                  })),
-                ),
-                Effect.catch(() => Effect.succeed(Option.none())),
-              );
-        }
-      };
-
       const rpcEffect = <A, E, R>(effect: Effect.Effect<A, E, R>, fallbackMessage: string) =>
         effect.pipe(Effect.mapError((cause) => toWsRpcError(cause, fallbackMessage)));
       // Every canvas RPC and its event stream refuse without Synara Pro; see wsCanvasRpc.ts.
@@ -2164,7 +2080,10 @@ const makeWsRpcHandlersLayer = () =>
             "Failed to reconcile provider delivery",
           ),
         [ORCHESTRATION_WS_METHODS.subscribeShell]: (input, { clientId }) => {
-          const compactEncoder = input.compact === true ? createCompactShellStreamEncoder() : null;
+          const projectShellItem = makeShellStreamProjector(
+            projectionReadModelQuery,
+            input.compact === true,
+          );
           return streamAdmission.guard(
             clientId,
             { key: "orchestration.shell" },
@@ -2212,44 +2131,7 @@ const makeWsRpcHandlersLayer = () =>
             }).pipe(
               // Preserve Effect chunk batching so bursts of shell events share one RPC Chunk + Ack.
               Stream.mapArrayEffect((items) =>
-                Effect.forEach(items, (item) => {
-                  if (item.kind === "snapshot") {
-                    const snapItem: OrchestrationShellStreamItem = {
-                      kind: "snapshot",
-                      snapshot: item.snapshot,
-                    };
-                    return Effect.succeed(
-                      Option.some<OrchestrationShellWireStreamItem>(
-                        compactEncoder ? compactEncoder.encode(snapItem) : snapItem,
-                      ),
-                    );
-                  }
-                  if (item.kind === "event") {
-                    return toShellStreamEvent(item.event).pipe(
-                      Effect.map(
-                        Option.map(
-                          (event): OrchestrationShellWireStreamItem =>
-                            compactEncoder ? compactEncoder.encode(event) : event,
-                        ),
-                      ),
-                    );
-                  }
-                  if (item.kind === "replay") {
-                    return Effect.forEach(item.events, toShellStreamEvent).pipe(
-                      Effect.map((resolved) => {
-                        const replayItem: OrchestrationShellStreamItem = {
-                          kind: "replay",
-                          events: resolved.filter(Option.isSome).map((entry) => entry.value),
-                          highWaterSequence: item.highWaterSequence,
-                        };
-                        return Option.some<OrchestrationShellWireStreamItem>(
-                          compactEncoder ? compactEncoder.encode(replayItem) : replayItem,
-                        );
-                      }),
-                    );
-                  }
-                  return Effect.succeed(Option.none<OrchestrationShellWireStreamItem>());
-                }).pipe(
+                Effect.forEach(items, projectShellItem).pipe(
                   Effect.map(
                     (resolved) =>
                       resolved as Arr.NonEmptyReadonlyArray<

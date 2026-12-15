@@ -3625,12 +3625,9 @@ export class WsTransport {
                       : this.streamResnapshotRetries;
               retries.set(key, admissionRetry.attempt);
               if (admissionRetry.kind === "resnapshot") {
-                // The server refused the stream because its snapshot trails the
-                // journal beyond the replay limit. A resume cursor makes the
-                // retry ask for the same gap replay again; dropping it makes
-                // the restart request a full fresh snapshot instead. The store
-                // discards its cached detail when the new snapshot arrives, so
-                // the cursor's coherence invariant is preserved.
+                // A failed projection read or an oversized gap needs a fresh
+                // snapshot. Reset only the cursor for the affected stream.
+                if (key === "orchestration.shell") this.lastShellSequence = null;
                 const threadId = threadIdFromStreamKey(key);
                 if (threadId !== null) {
                   clearThreadDetailResumeCursor(ThreadId.makeUnsafe(threadId));
@@ -3751,6 +3748,9 @@ export class WsTransport {
               key === "orchestration.shell" &&
               getStreamFailureCode(exit.cause) === ORCHESTRATION_STREAM_OVERFLOW_CODE
             ) {
+              // Retry updates resets the router's shell sequence. A replay
+              // cannot initialize that empty state, so request a snapshot.
+              this.lastShellSequence = null;
               this.emitShellStreamFailure({ code: ORCHESTRATION_STREAM_OVERFLOW_CODE, error });
             }
             // Server-diagnosed snapshot faults clear only when the server
