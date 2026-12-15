@@ -10,9 +10,7 @@ export interface ComputerProgressScope {
 
 export interface ComputerProgressAction {
   readonly scope: ComputerProgressScope;
-  /** Stable resolved target identity, excluding observation/screenshot IDs. */
   readonly targetKey: string;
-  /** Stable semantic action identity, excluding observation/screenshot IDs. */
   readonly actionKey: string;
 }
 

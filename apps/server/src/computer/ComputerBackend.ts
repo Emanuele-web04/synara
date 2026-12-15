@@ -58,7 +58,6 @@ export const COMPUTER_AGENT_IMAGE_MAX_DIMENSION = MODEL_SCREEN_IMAGE_MAX_DIMENSI
  * read by the same eyes and pointed at through the same frame registry.
  */
 export const DEFAULT_COMPUTER_CAPTURE_MAX_DIMENSION = COMPUTER_AGENT_IMAGE_MAX_DIMENSION;
-/** The budget a post-action observation spends. See the constant above. */
 export const COMPUTER_ACTION_OBSERVATION_MAX_DIMENSION = COMPUTER_AGENT_IMAGE_MAX_DIMENSION;
 /** Native per-side image limit enforced by the KWin capture path. */
 export const MAX_COMPUTER_CAPTURE_MAX_DIMENSION = 16_384;
@@ -69,7 +68,6 @@ export const MAX_COMPUTER_CAPTURE_MAX_DIMENSION = 16_384;
  */
 export const MAX_COMPUTER_CLIPBOARD_BYTES = 1024 * 1024;
 
-/** Files are canonicalized inside the caller's workspace by the tool gateway. */
 export type ComputerClipboardPayload =
   | { readonly text: string }
   | { readonly imagePath: string }
@@ -122,9 +120,7 @@ export interface ComputerResolvedTarget {
 }
 
 export type ComputerBackendState = ComputerState & {
-  /** Only internal target resolution requests may receive a cached tree. */
   readonly reusedTree?: true;
-  /** Non-actionable Accessibility labels from a scoped window read. */
   readonly readOnlyText?: readonly string[];
 };
 
@@ -320,7 +316,6 @@ export class ComputerBackendError extends Error {
    * card raised for a window that merely moved would be noise.
    */
   readonly setupRequired: boolean;
-  /** A recoverable input refusal; observation remains available. */
   readonly inputPause: ComputerInputPause | undefined;
   /**
    * The call was refused because the thread's computer control was disabled —
@@ -387,7 +382,6 @@ export const NO_COMPUTER_CAPABILITIES: ComputerCapabilities = {
  */
 export type ComputerAgentDialect = "linux" | "macos";
 
-/** Provider-side contract shared by real display backends and the CI fake. */
 export interface ComputerBackend {
   readonly supportsForegroundAppMenu?: boolean;
   /**
@@ -536,7 +530,6 @@ export interface ComputerBackend {
    * `region` + `scale` mapping so pixels still convert to desktop coordinates.
    */
   captureScreenshot(request: ComputerCaptureRequest): Promise<ComputerScreenshot>;
-  /** Pin or release the plugin's per-seat target window when supported. */
   focusWindow?(windowId: string): Promise<void>;
   /**
    * Restack a window above the ones covering it, without moving the user's
@@ -762,7 +755,6 @@ export interface ComputerBackend {
    * writing replaces it for the human too.
    */
   readClipboard?(): Promise<string>;
-  /** Writes the same shared system clipboard `readClipboard` reads. */
   writeClipboard?(text: string): Promise<void>;
   /**
    * Preserve all clipboard representations and write paste content with native
@@ -816,7 +808,6 @@ export interface ComputerBackend {
   releaseShield?(shieldId: string): Promise<void>;
   releaseAllShields?(): Promise<void>;
   stopInput?(task?: { readonly threadId: string; readonly turnId?: string }): Promise<void>;
-  /** Release task-owned observation resources, including read-only turns. */
   endTask?(threadId: string, turnId?: string): Promise<void>;
   /**
    * The CDP browser surface this backend exposes, if any. Absent means the

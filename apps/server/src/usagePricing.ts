@@ -1,9 +1,7 @@
-// FILE: usagePricing.ts
-// Purpose: API list prices per model, to estimate what Synara usage would cost
+// API list prices per model, to estimate what Synara usage would cost
 // for providers that report no cost of their own (Codex). Rates come from
 // LiteLLM's public model price table; it is downloaded
 // at most once a day and kept in the state folder so prices still load offline.
-// Layer: server usage pricing (pure pricing plus a small file-cached loader).
 
 import fs from "node:fs/promises";
 import nodePath from "node:path";
@@ -21,10 +19,8 @@ const REFRESH_AFTER_MS = 24 * 60 * 60 * 1000;
 const RETRY_AFTER_MS = 15 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
-// A real table has thousands of models; fewer means a broken download.
 const MIN_PRICED_MODELS = 100;
 
-/** USD per token. */
 export interface Rates {
   readonly input: number;
   readonly output: number;
@@ -35,7 +31,6 @@ export interface Rates {
 }
 
 export interface ModelRate extends Rates {
-  /** Higher rates for prompts above `aboveTokens`, smallest threshold first. */
   readonly tiers: ReadonlyArray<{ readonly aboveTokens: number; readonly rates: Rates }>;
   /** Multiple of the rates billed in fast mode; 1 when the model has none. */
   readonly fastMultiplier: number;
@@ -43,7 +38,6 @@ export interface ModelRate extends Rates {
 
 export type RateTable = ReadonlyMap<string, ModelRate>;
 
-/** Tokens of one model. The four parts are disjoint. */
 export interface PricedTokens {
   readonly inputTokens: number;
   readonly cacheReadTokens: number;
@@ -66,7 +60,6 @@ function sameRate(left: ModelRate, right: ModelRate): boolean {
 
 const TIER_KEY = /^(.+)_above_(\d+)k_tokens$/u;
 
-/** One rate set from LiteLLM field names, falling back to `base` where a tier omits one. */
 function readRates(
   key: string,
   field: (name: string) => number | null,
@@ -149,7 +142,6 @@ export function parseRateTable(document: unknown): RateTable {
 const UNPRICEABLE = new Set(["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"]);
 
 export function lookupRate(table: RateTable, model: string): ModelRate | null {
-  // `claude-sonnet-5[1m]` is a context variant of the same model.
   let key = model.trim().toLowerCase();
   const bracket = key.indexOf("[");
   if (bracket !== -1) key = key.slice(0, bracket);
@@ -214,8 +206,6 @@ export function priceTranscriptUsage(
     tokens.outputTokens * rates.output;
   return cost * (usage.fast ? rate.fastMultiplier : 1);
 }
-
-// ── Loader ───────────────────────────────────────────────────────────────
 
 export interface PriceTable {
   readonly table: RateTable;
@@ -303,7 +293,6 @@ export function makeUsagePricingSource(options: {
         // Not saving only means downloading again after a restart.
         .catch(() => undefined);
     } catch {
-      // Offline or the table moved: keep the last good prices, marked as cached.
       if (current) current = { ...current, status: "cached" };
     }
     return current ?? UNAVAILABLE;

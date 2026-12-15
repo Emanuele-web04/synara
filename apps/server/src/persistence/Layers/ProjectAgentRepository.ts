@@ -1162,8 +1162,6 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         .withTransaction(
           Effect.forEach(
             [
-              // Referencing tables first: goals FK to configs, tasks FK to
-              // goals, attempts FK to tasks — parents are deleted last.
               "project_agent_task_dependencies",
               "project_agent_task_attempts",
               "project_agent_evidence",

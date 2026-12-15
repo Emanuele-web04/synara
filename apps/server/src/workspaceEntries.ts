@@ -79,7 +79,6 @@ interface WorkspaceIndex {
 interface SearchableWorkspaceEntry extends ProjectEntry {
   normalizedPath: string;
   normalizedName: string;
-  /** Number of path segments; used to break score ties towards shallower entries. */
   depth: number;
 }
 
@@ -959,7 +958,6 @@ const CONTENT_SEARCH_TIME_BUDGET_MS = 4_000;
 const CONTENT_SEARCH_LINE_READ_CONCURRENCY = 24;
 const CONTENT_SEARCH_MAX_LINE_LENGTH = PROJECT_SEARCH_CONTENT_MAX_LINE_LENGTH;
 
-// A file is treated as binary when its first 8 KiB contains a null byte.
 const CONTENT_SEARCH_BINARY_SNIFF_BYTES = 8 * 1024;
 
 interface ContentSearchMatch {

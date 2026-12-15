@@ -62,7 +62,6 @@ const DYNAMIC_PSEUDOS = new Set([
   "host-context",
   "state",
 ]);
-// `app-region` turns an area into an Electron window-drag handle that swallows pointer input.
 const BLOCKED_PROPERTIES = new Set([
   "behavior",
   "-moz-binding",
@@ -142,7 +141,6 @@ function unsupportedReason(selector: readonly Selector[]): string | null {
   return null;
 }
 
-/** Media queries are evaluated against the frame, which has a fixed width and height. */
 function evaluateMedia(params: string, width: number, height: number): boolean | null {
   const length = (value: string) => {
     const match = /^(-?\d*\.?\d+)(px|em|rem)?$/.exec(value.trim());
@@ -246,7 +244,6 @@ function serialize(declarations: readonly CascadedDeclaration[]): string {
     .join(";");
 }
 
-/** rem follows the root element's font-size, which html or :root rules may change. */
 function rootFontSize(nodes: readonly ChildNode[], width: number, height: number): number | null {
   let size: number | null = null;
   for (const node of nodes) {
@@ -270,15 +267,10 @@ function rootFontSize(nodes: readonly ChildNode[], width: number, height: number
 
 export type InlinedDesign = {
   layers: DesignLayerTree;
-  /** Declarations matched by html, body and :root, applied to the frame itself. */
   frameDeclarations: string;
   dropped: string[];
 };
 
-/**
- * Resolve the cascade for the given forest. Normal inline declarations beat stylesheet rules,
- * important rules beat normal inline declarations, and important inline declarations win.
- */
 export function inlineDesignStyles(input: {
   layers: DesignLayerTree;
   css: string;

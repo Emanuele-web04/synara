@@ -1,10 +1,3 @@
-// FILE: trustedOrigins.ts
-// Purpose: Shared origin checks for browser-facing HTTP/WS routes that expose
-//          local machine data only to Synara's own app surfaces.
-// Layer: Server HTTP/security utility
-// Exports: normalizeCorsOrigin, isTrustedAppOrigin,
-//          shouldRejectUntrustedRequestOrigin
-
 import {
   SYNARA_CANARY_DESKTOP_ORIGIN,
   SYNARA_CUA_DESKTOP_ORIGIN,

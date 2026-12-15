@@ -21,8 +21,6 @@ export interface ConnectorMentionProjection {
   readonly contextBlocks: readonly string[];
 }
 
-// Display names come from the user (custom URLs); keep them on one line and
-// out of the tag syntax around them.
 function sanitizeConnectorName(name: string): string {
   return name
     .replace(/[\r\n<>]+/gu, " ")

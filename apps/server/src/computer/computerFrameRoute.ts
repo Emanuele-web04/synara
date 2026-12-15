@@ -1,4 +1,3 @@
-/** Still-image computer frame WebSocket route. */
 import {
   COMPUTER_FRAME_RESYNC_MESSAGE,
   COMPUTER_FRAME_WS_COMPUTER_ID_PARAM,
@@ -35,7 +34,6 @@ export function makeComputerFrameRouteLayer<R = never, E = never>(options: {
   readonly authorizeUpgrade: (
     request: HttpServerRequest.HttpServerRequest,
   ) => Effect.Effect<boolean, never, R>;
-  /** Owns authorization and cancellation for the complete upgraded stream. */
   readonly runAuthorizedConnection?: <E2, R2>(
     request: HttpServerRequest.HttpServerRequest,
     connection: Effect.Effect<HttpServerResponse.HttpServerResponse, E2, R2>,

@@ -3,15 +3,6 @@ import {
   decodeRemoteResourceReference,
   REMOTE_RESOURCE_LOCAL_PREFIX,
 } from "@synara/shared/remoteResources";
-// FILE: httpRoute.ts
-// Purpose: The local `/ws/remote/:hostId` upgrade a renderer uses to reach a
-//          host this shell has dialed, plus the negotiate answer the renderer's
-//          transport asks for before upgrading.
-// Layer: server host connections
-//
-// Owner-only: the socket is a full-privilege bridge onto another machine, so
-// only a connection the shell itself trusts as its console (the same rule the
-// local `/ws` applies for the desktop bridge and loopback) may take it.
 
 import { upgradeNativeWebSocket } from "../nodeHttpServer";
 

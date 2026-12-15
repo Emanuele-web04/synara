@@ -1,9 +1,3 @@
-// FILE: threadSearch.ts
-// Purpose: Message-content search over persisted chat history for the sidebar palette.
-// The web client only keeps message bodies for recently opened threads, so this
-// read covers every live thread regardless of what a client has hydrated.
-// Layer: server read query service (SqlClient). Available in all builds.
-
 import {
   ORCHESTRATION_SEARCH_THREADS_MAX_EXCERPT_LENGTH,
   ORCHESTRATION_SEARCH_THREADS_MAX_LIMIT,
@@ -102,7 +96,6 @@ export const makeThreadSearchQuery = Effect.gen(function* () {
             sql`instr(lower(COALESCE(json_extract(messages.text_json, '$'), messages.text)), ${token}) > 0`,
         ),
       );
-      // One row per thread: its best user hit (else assistant), newest first.
       const rows = yield* sql<SearchRow>`
         WITH hits AS (
           SELECT

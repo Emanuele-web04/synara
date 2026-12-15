@@ -17,7 +17,6 @@ import {
   withDesktopOperationSignal,
 } from "../computer/DesktopOperationQueue.ts";
 import { setTimeout as waitForComputer } from "node:timers/promises";
-/** Agent-facing desktop perception and control tools. */
 import { Effect } from "effect";
 
 import {
@@ -123,7 +122,6 @@ import {
 } from "./toolRuntime.ts";
 import { ToolGuidanceCadence } from "./toolGuidanceCadence.ts";
 
-/** Compact only Computer result JSON; preserve every value and other tool families. */
 function mcpToolResultJson(value: unknown): McpToolCallResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
@@ -192,8 +190,6 @@ export const COMPUTER_APPROVAL_REQUIRED_TOOLS = new Set([
   "computer_write_clipboard",
   "computer_set_value",
   "computer_perform_action",
-  // An exact selection writes the target's state too — same mutating class
-  // as set_value, approved the same way.
   "computer_select_text",
   "computer_paste",
   // A run is the same actions it contains, approved once for the list the
@@ -256,7 +252,6 @@ function computerAuditTarget(
   };
 }
 
-/** The window id a successful call resolved, when the result reports one. */
 function computerAuditResultWindowId(value: unknown): string | undefined {
   if (isToolResult(value)) return computerAuditResultWindowId(toolResultPayload(value));
   if (value === null || typeof value !== "object") return undefined;
@@ -390,7 +385,6 @@ export interface AgentGatewayComputerToolsOptions {
   readonly manager: ComputerManager;
   /** Already registered Computer tools from another family, for on-demand help only. */
   readonly relatedTools?: readonly ToolEntry[];
-  /** Workspace boundary for local image/file clipboard payloads. */
   readonly resolveWorkspaceRoot?: (context: ToolContext) => Effect.Effect<string | null>;
   readonly resolveSpaceDesignation?: (context: ToolContext) => Promise<readonly number[]>;
   readonly authorizeAction?: (
@@ -464,7 +458,6 @@ function callNeedsForeground(
   dialect: string,
 ): boolean {
   if (args.delivery_mode === "foreground") return true;
-  // Standalone tools and run steps share names once the prefix is dropped.
   const raises = (type: unknown, step: Record<string, unknown>): boolean =>
     type === "activate_window" ||
     type === "invoke_menu" ||
@@ -513,7 +506,6 @@ const SCREENSHOT_FRAME_NOTE =
 const SHARED_CLIPBOARD_NOTE =
   "The desktop has a single clipboard shared with the human user, not a private one for the agent.";
 
-/** The coordinate rule each pointer tool carries, self-contained. */
 const POINTER_COORDINATE_HINT =
   "x/y are pixels in the received screenshot, never desktop coordinates.";
 
@@ -535,15 +527,12 @@ const INCLUDE_ACTION_SCREENSHOT_PROPERTY = {
 const WINDOW_FOCUS_NOTE =
   "focused: agent target; keyboardFocused: app keyboard window; active: native activation. Absent fields mean unknown.";
 
-/** The short form the keyboard tools carry. */
 const KEYBOARD_TARGET_HINT =
   "Pass window_id or use the last aimed window. Hover does not aim keys.";
 
-/** The short form the input tools carry. */
 const DELIVERY_HINT =
   "Read delivery.verified and delivery.effect; never replay an uncertain action.";
 
-/** Longest step list one computer_run accepts. */
 const COMPUTER_RUN_MAX_STEPS = 25;
 
 /** Bounded perception routes whose results do not fit a run's JSON steps. */
@@ -720,7 +709,6 @@ const TARGET_PROPERTIES = {
   },
 } as const;
 
-/** Pointer targeting reveals the same window the input will reach. */
 function targetProperties(): Record<string, unknown> {
   return {
     ...TARGET_PROPERTIES,
@@ -860,7 +848,6 @@ function readMenuTargetArg(args: Record<string, unknown>): ComputerMenuTarget {
   throw new ToolInputError('"pid" must be a positive integer.');
 }
 
-/** The one-to-six-title menu path both the tool and a run step accept. */
 function readMenuPathArg(args: Record<string, unknown>, subject: string): readonly string[] {
   const path = readStringArrayArg(args, "path");
   if (!path?.length || path.length > 6 || path.some((title) => title.trim().length === 0)) {
@@ -1236,7 +1223,6 @@ function resultAvailability(value: unknown): ComputerAvailability | undefined {
   return availability as ComputerAvailability;
 }
 
-/** The decoded JSON payload of a tool result's text part, when it has one. */
 function toolResultPayload(result: McpToolCallResult): Record<string, unknown> | undefined {
   const part = result.content.find((entry) => entry.type === "text");
   if (part?.type !== "text") return undefined;
@@ -1496,10 +1482,6 @@ export function makeAgentGatewayComputerTools(
   const elementRefTables = new Map<string, ElementRefTable>();
   const MAX_ELEMENT_REFS = 512;
 
-  /**
-   * Stamp a digest's items with the thread's stable refs, minting new numbers
-   * for first-seen identities. Returns a new digest; the input is untouched.
-   */
   const syncElementRefs = (
     threadId: string,
     elements: ComputerActionableElements,
@@ -1570,7 +1552,6 @@ export function makeAgentGatewayComputerTools(
     labelContains: string | undefined,
   ): string => JSON.stringify([threadId, windowId ?? null, labelContains ?? null]);
 
-  /** One diff and wire format for explicit reads and best-effort action observations. */
   const elementChangeFields = (
     before: ComputerActionableElements | undefined,
     stable: ComputerActionableElements,
@@ -1935,7 +1916,6 @@ export function makeAgentGatewayComputerTools(
     return result;
   };
 
-  /** Deterministic key for one call: tool name + args with volatile fields out. */
   const repeatedActionKey = (toolName: string, args: Record<string, unknown>): string => {
     const stable = (value: unknown): string =>
       value === null || typeof value !== "object"
@@ -2118,9 +2098,6 @@ export function makeAgentGatewayComputerTools(
                 name === "computer_get_state" ||
                 name === "computer_screenshot" ||
                 name === "computer_wait" ||
-                // A run's internal reads — the wait-step polls and the closing
-                // state — are the model's observations, with the same authority
-                // to satisfy a pending observation requirement.
                 name === "computer_run"
                   ? withModelDesktopObservation(() => run(args, context))
                   : run(args, context),
@@ -2605,7 +2582,6 @@ export function makeAgentGatewayComputerTools(
           result.delivery?.path === "cua-accessibility-background" &&
           result.delivery.verified === "confirmed" &&
           result.delivery.effect === "verified";
-        // Keep the receipt's next step consistent with the driver's readback.
         const receipt = confirmedFieldEdit
           ? {
               ...observed,
@@ -2767,7 +2743,6 @@ export function makeAgentGatewayComputerTools(
 
   interface PreparedRunStep {
     readonly type: string;
-    /** The step object as declared — the inner record's redaction input. */
     readonly step: Record<string, unknown>;
     readonly ifElement: ComputerTarget | undefined;
     readonly unlessElement: ComputerTarget | undefined;
@@ -3388,7 +3363,6 @@ export function makeAgentGatewayComputerTools(
     const steps: Record<string, unknown>[] = [];
     let stopped = false;
     let stoppedReason: "no_usable_window" | undefined;
-    // The window the last step touched scopes the closing state read.
     let lastWindowId = form?.windowId;
     let menuObservationBundle: string | undefined;
     for (const [index, preparedStep] of prepared.entries()) {
@@ -3849,9 +3823,6 @@ export function makeAgentGatewayComputerTools(
                       ? {}
                       : { elementWindowId: wire.elementWindowId }),
                     ...(stable.sourceIncomplete ? { elementsSourceIncomplete: true } : {}),
-                    // Both halves together: "there is more" is only actionable
-                    // alongside how much more, which is what decides between
-                    // looking again and narrowing the query.
                     ...(stable.complete
                       ? {}
                       : {
@@ -4445,8 +4416,6 @@ export function makeAgentGatewayComputerTools(
                 }),
           };
         }
-        // The tools chapter's static intro gains the generated catalog index
-        // on the way out — same text for "tools" alone and inside "all".
         const sectionText = (name: string): string | undefined => {
           const text = COMPUTER_HELP_SECTIONS[name as ComputerHelpTopic];
           return name === "tools" && text !== undefined

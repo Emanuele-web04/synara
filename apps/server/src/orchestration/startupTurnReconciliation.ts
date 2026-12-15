@@ -73,7 +73,6 @@ import { reportReliabilityIssue } from "../reliability";
 
 const TASK_DISCOVERY_THREAD_BATCH_SIZE = 100;
 
-/** The `thread.session.set` variant of the internal orchestration command union. */
 type ThreadSessionSetCommand = Extract<
   OrchestrationCommand,
   { readonly type: "thread.session.set" }
@@ -93,7 +92,6 @@ export type ReconcilablePendingInteraction = Pick<
   "threadId" | "interactionKind" | "requestId" | "status"
 >;
 
-/** Minimal persisted thread shape the planner inspects (a superset is fine). */
 export interface ReconcilableThread {
   readonly id: ThreadId;
   readonly runtimeMode: RuntimeMode;

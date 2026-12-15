@@ -1,7 +1,3 @@
-// FILE: 121_ClearAutomationDefinitionProviderOptions.ts
-// Purpose: Migrate automation account identity before removing legacy launch snapshots.
-// Layer: SQLite data migration for automation persistence.
-
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";

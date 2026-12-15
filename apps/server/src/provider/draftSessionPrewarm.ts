@@ -1,7 +1,5 @@
-// FILE: draftSessionPrewarm.ts
-// Purpose: Derives the provider start a local draft's first turn would make, so that
-//          runtime can be launched while the person is still typing.
-// Layer: Server provider runtime
+// Derives the provider start a local draft's first turn would make, so that
+// runtime can be launched while the person is still typing.
 
 import type {
   OrchestrationProjectShell,
@@ -72,7 +70,6 @@ export function draftSessionStartInput(input: {
       providerStartOptionsFromServerSettings(settings),
       providerStartOptionsFromInstance(instance),
     ),
-    // An ordinary first turn leaves the computer tools off.
     enableComputerControl: false,
     runtimeMode: draft.runtimeMode,
   };

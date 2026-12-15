@@ -76,7 +76,6 @@ interface SshCopyProgress {
   totalBytes?: number | undefined;
 }
 
-/** The release channel this installation pairs and connects as. */
 export function remotePairingChannel(): RemotePairingBundle["channel"] {
   const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
   return flavor === "canary" ? "canary" : flavor === "production" ? "stable" : "dev";
@@ -151,7 +150,6 @@ export function makeRemoteAccessManagement(
       if (request.hostId !== sshHostId(request.environmentId))
         throw new WsRpcError({ message: "This is not an SSH host on this computer." });
       await options.sshHosts.requireEntitlement(binding);
-      // The restart drops the current connection; the caller reconnects.
       options.connections.remove(request.hostId);
       await options.sshHosts.restart(request.hostId, signal);
       return { kind: "done" };

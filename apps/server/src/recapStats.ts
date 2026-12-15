@@ -1,9 +1,3 @@
-// FILE: recapStats.ts
-// Purpose: Time-window recap for the Inbox from Synara's local projection DB:
-// prompts, chats, turns, agent run time and token deltas per slot, plus the
-// window's top projects and models. Shares the token SQL with profileStats.ts.
-// Layer: server stats query service (SqlClient). Available in all builds.
-
 import {
   type ProviderKind,
   STATS_RECAP_MAX_WINDOW_MS,
@@ -77,8 +71,6 @@ interface TurnRow {
   readonly provider: string | null;
   readonly model: string | null;
 }
-
-// ── Pure helpers ───────────────────────────────────────────────────────
 
 function recapRange(fromMs: number, toMs: number): RecapRange {
   return {
@@ -187,7 +179,6 @@ function emptySlot(range: RecapRange): MutableRecapSlot {
   };
 }
 
-/** SQL bucket 0 is the whole window; bucket `i` is slot `i - 1`. */
 function sqlBuckets(ranges: RecapRanges): ReadonlyArray<RecapRange> {
   return [ranges.window, ...ranges.slots];
 }
@@ -200,7 +191,6 @@ export function buildRecap(input: {
   readonly nowMs: number;
 }): StatsGetRecapResult {
   const { ranges } = input;
-  // Same order as sqlBuckets, so a row's bucket number indexes this list.
   const buckets = sqlBuckets(ranges).map((range) => ({ range, slot: emptySlot(range) }));
   const [totals = emptySlot(ranges.window), ...slots] = buckets.map((bucket) => bucket.slot);
   const slotForBucket = (bucket: unknown) => buckets[num(bucket)]?.slot;
@@ -317,8 +307,6 @@ export function buildRecap(input: {
       .toSorted(),
   };
 }
-
-// ── Service ────────────────────────────────────────────────────────────
 
 export interface RecapStatsQueryShape {
   readonly getRecap: (input: StatsGetRecapInput) => Effect.Effect<StatsGetRecapResult, unknown>;

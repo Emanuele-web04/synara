@@ -63,15 +63,12 @@ const COMPUTER_DENYLIST_APP_NAMES: ReadonlySet<string> = new Set([
 
 /** What an identity matched, so the refusal can say which rule refused it. */
 export interface ComputerDenylistMatch {
-  /** The displayable identity that matched — the app name the caller sees. */
   readonly app: string;
-  /** Which rule matched, e.g. `bundle id com.1password.1password`. */
   readonly matched: string;
 }
 
 function normalizeComputerAppName(raw: string): string {
   let name = raw.trim();
-  // A path names the executable or the .app bundle; both reduce to the app.
   if (name.includes("/")) name = basename(name);
   if (name.toLowerCase().endsWith(".app")) name = name.slice(0, -4);
   return name.toLowerCase().replace(/\s+/g, " ");
@@ -82,9 +79,6 @@ function matchesComputerDenylistString(raw: string): string | undefined {
   for (const denied of COMPUTER_DENYLIST_APP_NAMES) {
     if (name === denied || name.startsWith(`${denied} `)) return `app name ${denied}`;
   }
-  // The same string is also tried as a bundle id: launch targets and reported
-  // identities arrive in both spellings, and a name like
-  // `com.dashlane.dashlanephonefinal` is only caught this way.
   const bundleId = name.replace(/\s+/g, "");
   if (COMPUTER_DENYLIST_BUNDLE_IDS.has(bundleId)) return `bundle id ${bundleId}`;
   for (const prefix of COMPUTER_DENYLIST_BUNDLE_PREFIXES) {
@@ -122,7 +116,6 @@ export function computerDenylistMatch(identity: {
  * and the message without the caller re-deriving it.
  */
 export class ComputerDenylistError extends ComputerTargetError {
-  /** The displayable identity that was refused — name or bundle id. */
   readonly app: string;
 
   constructor(app: string, matched: string) {

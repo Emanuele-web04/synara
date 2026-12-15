@@ -1,11 +1,3 @@
-/**
- * CodexAdapterLive - Scoped live implementation for the Codex provider adapter.
- *
- * Wraps `CodexAppServerManager` behind the `CodexAdapter` service contract and
- * maps manager failures into the shared `ProviderAdapterError` algebra.
- *
- * @module CodexAdapterLive
- */
 import {
   AsyncUserInputQuestions,
   type ChatAttachment,
@@ -1179,7 +1171,6 @@ function mapCodexHookEvent(
   };
 }
 
-// Internal metadata and configuration/lifecycle bookkeeping stay in native diagnostics.
 const DIAGNOSTIC_ONLY_CODEX_METHODS = new Set([
   "turn/moderationMetadata",
   "item/autoApprovalReview/started",
@@ -1893,7 +1884,6 @@ function mapToRuntimeEvents(
     ];
   }
 
-  // The manager consolidates this issue as configWarning; history consumes runtime.warning.
   const isMultiAgentConfigWarning =
     event.method === "configWarning" &&
     isCodexMultiAgentDeprecationWarning(asTrimmedString(payload?.summary) ?? "");
@@ -2950,8 +2940,6 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
             }
           }
           if (result === "terminal-overflow") {
-            // This means the reserved terminal budget itself was exhausted.
-            // The runtime reconciler remains the final recovery fence.
             void Effect.runPromise(
               Effect.logError("Codex callback ingress exhausted terminal reserve", {
                 threadId: stampedEvent.threadId,

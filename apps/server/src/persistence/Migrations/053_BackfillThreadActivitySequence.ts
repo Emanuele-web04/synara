@@ -1,8 +1,3 @@
-// FILE: 053_BackfillThreadActivitySequence.ts
-// Purpose: Restores deterministic ordering for legacy thread activities.
-// Layer: SQLite migration
-// Depends on: orchestration_events as the authoritative append order.
-
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

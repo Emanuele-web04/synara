@@ -1,4 +1,3 @@
-// Exercises the real compiler worker and standard libraries inside the packaged app.
 import { strict as assert } from "node:assert";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

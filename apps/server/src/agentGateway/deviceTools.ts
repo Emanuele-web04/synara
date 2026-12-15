@@ -106,7 +106,6 @@ function isViewerFacingDeviceError(error: unknown): boolean {
   return !AGENT_RECOVERABLE_ERROR_PATTERNS.some((pattern) => pattern.test(message));
 }
 
-/** Input plus `device_open_url`: anything that changes what the device does. */
 const DEVICE_APPROVAL_REQUIRED_TOOLS = new Set([
   "device_boot",
   "device_install",
@@ -119,7 +118,6 @@ const DEVICE_APPROVAL_REQUIRED_TOOLS = new Set([
   "device_scroll_to_element",
   "device_type",
   "device_press_button",
-  // Permissions, location, and appearance are device state the user owns.
   "device_configure",
 ]);
 
@@ -185,7 +183,6 @@ const DEVICE_EDGE_GESTURE_POINTS = 4;
 /** Long-press bounds: past a few seconds it is a hold, not a gesture. */
 const DEVICE_HOLD_MAX_MS = 5_000;
 
-/** Launching paints a first screen later than a tap changes one. */
 const DEVICE_LAUNCH_SETTLE_TIMEOUT_MS = 6_000;
 
 const DEVICE_WAIT_DEFAULT_MS = 5_000;
@@ -246,7 +243,6 @@ function approvalUnavailableResult(name: string): McpToolCallResult {
   };
 }
 
-/** Results a handler built itself (text plus a screen), passed through as-is. */
 const PREBUILT_RESULTS = new WeakSet<object>();
 
 function prebuilt(result: McpToolCallResult): McpToolCallResult {
@@ -324,7 +320,6 @@ function readEnumArg<const T extends string>(
   return value as T;
 }
 
-/** label, identifier and role, read the way targeting expects them. */
 function readTarget(args: Record<string, unknown>): DeviceUiTarget {
   return {
     label: readStringArg(args, "label") ?? undefined,
@@ -333,7 +328,6 @@ function readTarget(args: Record<string, unknown>): DeviceUiTarget {
   };
 }
 
-/** The edge a swipe starts on, when it starts within the edge-gesture margin. */
 export function edgeForSwipeStart(
   point: { readonly x: number; readonly y: number },
   screen: { readonly width: number; readonly height: number } | null,
@@ -422,7 +416,6 @@ export interface AgentGatewayDeviceToolsOptions {
     context: ToolContext,
     signal: AbortSignal,
   ) => Promise<boolean>;
-  /** Where proof screenshots land; tests substitute a temp directory. */
   readonly saveProof?: (threadId: string, pngBase64: string) => Promise<string>;
 }
 

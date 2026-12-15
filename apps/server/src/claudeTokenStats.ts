@@ -56,7 +56,6 @@ function jsonCount(sql: SqlClient.SqlClient, column: string, path: string): Stat
   );
 }
 
-// Tokens in one modelUsage entry (`entry` holds an object).
 function modelUsageTokens(sql: SqlClient.SqlClient, entry: string): Statement.Fragment {
   const count = (field: string) =>
     `CASE WHEN json_type(${entry}, '$.${field}') IN ('integer', 'real')

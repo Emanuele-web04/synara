@@ -85,7 +85,6 @@ export interface AgentGatewayComputerBrowserToolsOptions {
   readonly resolveForegroundAuthorization?: (
     context: ToolContext,
   ) => Promise<ComputerForegroundAuthorization>;
-  /** Same visible-use approval card the desktop tools show; see computerTools. */
   readonly requestForegroundConsent?: AgentGatewayComputerToolsOptions["requestForegroundConsent"];
   /**
    * The caller thread's canonical workspace root, for bounding upload and
@@ -227,7 +226,6 @@ interface BrowserTabRecord {
   readonly url?: string;
 }
 
-/** The tab an omitted `tab_id` resolves to: the only one, or the only active one. */
 function resolvableTab(tabs: readonly BrowserTabRecord[]): BrowserTabRecord | undefined {
   if (tabs.length === 1) return tabs[0];
   const active = tabs.filter((tab) => tab.active === true);
@@ -548,8 +546,6 @@ export function makeAgentGatewayComputerBrowserTools(
       // The resolved form is what dispatch, approval, and audit all see: an
       // omitted tab_id is never a different call, just a less explicit one.
       let effectiveArgs: Record<string, unknown> = args;
-      // Mutating browser calls audit exactly like the desktop family; the
-      // read-only state snapshot and the dialog inspect stay out.
       const audited = computerBrowserToolRequiresApproval(name, args);
       const audit = (outcome: {
         readonly effect: ComputerAuditEffect;
@@ -665,8 +661,6 @@ export function makeAgentGatewayComputerBrowserTools(
               COMPUTER_BROWSER_DRIVER_NAMES[name],
               boundedArgs,
               abortSignal,
-              // Approval and the browser queue can both outlive visible-use
-              // intent. Check the shared resolver at actual queue admission.
               visibleLaunch ? () => assertVisibleBrowserAllowed(context) : undefined,
             );
           const result = await (name === "computer_browser_state"

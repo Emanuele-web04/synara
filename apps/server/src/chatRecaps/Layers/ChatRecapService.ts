@@ -1,14 +1,12 @@
-// FILE: ChatRecapService.ts (layer)
-// Purpose: Inbox chat recaps (Stable and Beta, Beta label). Listens for chats whose turn ended, waits until the chat has
-//          been quiet a few seconds, then writes one short recap of that turn with the text model
-//          chosen in Settings (the same `generateThreadRecap` the chat's side panel uses): a new
-//          message in the Inbox chat. Serves the recaps, their read marks and a live stream.
-// Layer: Server domain service + reactor
+// Inbox chat recaps (Stable and Beta, Beta label). Listens for chats whose turn ended, waits until the chat has
+// been quiet a few seconds, then writes one short recap of that turn with the text model
+// chosen in Settings (the same `generateThreadRecap` the chat's side panel uses): a new
+// message in the Inbox chat. Serves the recaps, their read marks and a live stream.
 // Notes: CHAT_RECAPS_BETA_FEATURE is not Beta-only; a host where it is off listens to nothing,
-//        writes nothing and refuses every RPC. Like Mates, Stable requires Synara Alto (the same
-//        gate, apps/server/src/mates/matesGate.ts, on the shared Pro decision): without it no
-//        recap is written, every RPC is refused with `subscription-required` and open streams end. The `inboxChatRecapsEnabled` setting turns the writing off; reading
-//        and marking stay available so the Inbox can still be read.
+// writes nothing and refuses every RPC. Like Mates, Stable requires Synara Alto (the same
+// gate, apps/server/src/mates/matesGate.ts, on the shared Pro decision): without it no
+// recap is written, every RPC is refused with `subscription-required` and open streams end. The `inboxChatRecapsEnabled` setting turns the writing off; reading
+// and marking stay available so the Inbox can still be read.
 
 import {
   CHAT_RECAP_MAX_LENGTH,
@@ -71,7 +69,6 @@ import {
   type ChatRecapServiceShape,
 } from "../Services/ChatRecapService.ts";
 
-/** Recaps written at once; more chats ending together wait their turn. */
 const GENERATION_CONCURRENCY = 2;
 /** Live events a slow Inbox may fall behind by before its stream drops the oldest. */
 const STREAM_QUEUE_CAPACITY = 256;
@@ -115,7 +112,6 @@ export function clipChatRecap(text: string): string {
     : `${single.slice(0, CHAT_RECAP_MAX_LENGTH - 1).trimEnd()}…`;
 }
 
-/** The thread a domain event says ended a turn, removed, or touched files in a finished turn. */
 export function chatRecapSignalOf(event: OrchestrationEvent):
   | {
       readonly type: "ended";
@@ -164,7 +160,6 @@ export const makeChatRecapService = (options?: {
     const layerScope = yield* Effect.scope;
     const events = yield* PubSub.unbounded<ChatRecapStreamEvent>();
     const generationPermits = yield* Semaphore.make(GENERATION_CONCURRENCY);
-    /** The armed recap per chat; a newer turn end replaces it. */
     const armed = new Map<ThreadId, Fiber.Fiber<void>>();
     /** Paths the latest diffed turn of each chat touched, until its recap is written. */
     const pendingFiles = new Map<
@@ -191,15 +186,12 @@ export const makeChatRecapService = (options?: {
     const publish = (event: ChatRecapStreamEvent) =>
       PubSub.publish(events, event).pipe(Effect.asVoid);
 
-    // ── Storage ──────────────────────────────────────────────────────
-
     const selectColumns = sql`
       recap_id AS "id", thread_id AS "threadId", project_id AS "projectId", turn_id AS "turnId",
       outcome, recap, needs_you AS "needsYou", files_changed AS "filesChanged",
       duration_ms AS "durationMs", created_at AS "createdAt", read_at AS "readAt"
     `;
 
-    /** The chat's newest recap. */
     const readLatest = (threadId: ThreadId) =>
       sql<ChatRecapRow>`
         SELECT ${selectColumns} FROM inbox_chat_recaps WHERE thread_id = ${threadId}
@@ -255,9 +247,6 @@ export const makeChatRecapService = (options?: {
         Effect.mapError(storageError),
       );
 
-    // ── Writing a recap ──────────────────────────────────────────────
-
-    /** The Settings text model, or null when its provider is turned off. */
     const resolveRouting = serverSettings.getSettings.pipe(
       Effect.map(resolveSettingsTextGenerationInput),
     );
@@ -409,8 +398,6 @@ export const makeChatRecapService = (options?: {
         ),
       );
 
-    // ── Reads and read marks ─────────────────────────────────────────
-
     const list: ChatRecapServiceShape["list"] = (input) =>
       requireEnabled.pipe(
         Effect.andThen(readPage(input.before, input.limit ?? CHAT_RECAPS_PAGE_DEFAULT)),
@@ -499,11 +486,9 @@ export const makeChatRecapService = (options?: {
     } satisfies ChatRecapServiceShape;
   });
 
-/** The service plus its listener on the orchestration events (hosts with the feature on). */
 export const ChatRecapServiceLive = Layer.effect(
   ChatRecapService,
   Effect.gen(function* () {
-    // Use the same Alto gate and flavor exceptions as Mates.
     const service = yield* makeChatRecapService({
       access: Effect.suspend(() =>
         requiresServerAlto()

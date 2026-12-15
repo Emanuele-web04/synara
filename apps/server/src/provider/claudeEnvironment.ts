@@ -1,8 +1,3 @@
-// FILE: claudeEnvironment.ts
-// Purpose: Builds Claude CLI environments for account-isolated provider instances.
-// Layer: Provider runtime utility
-// Exports: claudeHomeEnvironment, buildClaudeInstanceProcessEnv
-
 import * as NodePath from "node:path";
 import { homedir } from "node:os";
 
@@ -93,7 +88,6 @@ export function buildClaudeInstanceProcessEnv(
     readonly isolationRootDir?: string;
     readonly providerInstanceId?: string;
     readonly platform?: NodeJS.Platform;
-    /** Deterministic test seam; production callers inherit process.env. */
     readonly baseEnvironment?: NodeJS.ProcessEnv;
   },
 ): NodeJS.ProcessEnv {
@@ -157,7 +151,6 @@ export function buildClaudeInstanceProcessEnv(
     Object.assign(env, selectedEnvironment);
   }
   if (macOSConfigHomePath) {
-    // Keep the system Keychain reachable, retaining existing account files in place.
     env.HOME = systemHomePath;
     env.CLAUDE_CONFIG_DIR =
       selectedEnvironment?.CLAUDE_CONFIG_DIR?.trim() ||

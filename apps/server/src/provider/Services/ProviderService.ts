@@ -88,7 +88,6 @@ export interface ProviderSessionStartOutcomeOptions {
    * driver stays protected: another home or account still cannot take it over.
    */
   readonly abandonOtherProviderContinuation?: boolean;
-  /** An explicit handoff to another account of this driver starts a fresh session. */
   readonly startFreshForAccountHandoff?: true;
 }
 
@@ -101,7 +100,6 @@ export interface ProviderRuntimeStopControlReceipt {
   readonly retiredLifecycleGeneration?: string;
 }
 
-/** Internal Stop observation, captured with the runtime under its lifecycle lock. */
 export interface ProviderRuntimeSessionStopTarget {
   readonly session: ProviderSession | null;
   readonly lifecycleGeneration: string | null;
@@ -117,9 +115,6 @@ export interface PersistedProviderSessionProfile {
   readonly enableComputerControl: boolean;
 }
 
-/**
- * ProviderServiceShape - Service API for provider session and turn orchestration.
- */
 export interface ProviderServiceShape {
   readonly startClaudeCompaction?: (input: {
     readonly threadId: ThreadId;
@@ -133,9 +128,6 @@ export interface ProviderServiceShape {
   readonly getClaudeCacheObservation?: (
     threadId: ThreadId,
   ) => Effect.Effect<ClaudeCacheObservation | undefined, ProviderServiceError>;
-  /**
-   * Start a provider session.
-   */
   readonly startSession: (
     threadId: ThreadId,
     input: ProviderSessionStartInput,
@@ -151,7 +143,6 @@ export interface ProviderServiceShape {
     options?: ProviderSessionStartOutcomeOptions,
   ) => Effect.Effect<ProviderSessionStartOutcome, ProviderServiceError>;
 
-  /** Mark a persisted prior-transcript bootstrap as accepted by the provider. */
   readonly completePriorTranscriptBootstrap?: (input: {
     readonly threadId: ThreadId;
     /**
@@ -161,9 +152,6 @@ export interface ProviderServiceShape {
     readonly expectedLifecycleGeneration?: string;
   }) => Effect.Effect<void, ProviderServiceError>;
 
-  /**
-   * Send a provider turn.
-   */
   readonly sendTurn: (
     input: ProviderSendTurnInput,
     options?: ProviderTurnDispatchOptions,
@@ -217,15 +205,11 @@ export interface ProviderServiceShape {
     ProviderServiceError
   >;
 
-  /**
-   * Interrupt a running provider turn.
-   */
   readonly interruptTurn: (
     input: ProviderInterruptTurnInput & {
       /** Internal conditional Stop authority; never part of the wire input. */
       readonly expectedLifecycleGeneration?: string | null;
       readonly controlRequestId?: string;
-      /** Refuse a different active turn even inside the same runtime generation. */
       readonly exactTurnId?: boolean;
     },
   ) => Effect.Effect<void, ProviderServiceError>;
@@ -244,30 +228,18 @@ export interface ProviderServiceShape {
     input: ProviderBackgroundTaskInput,
   ) => Effect.Effect<void, ProviderServiceError>;
 
-  /**
-   * Deliver a mid-task user message to a running subagent of an active session.
-   */
   readonly steerSubagent: (
     input: ProviderSteerSubagentInput,
   ) => Effect.Effect<void, ProviderServiceError>;
 
-  /**
-   * Respond to a provider approval request.
-   */
   readonly respondToRequest: (
     input: ProviderRespondToRequestInput,
   ) => Effect.Effect<void, ProviderServiceError>;
 
-  /**
-   * Respond to a provider structured user-input request.
-   */
   readonly respondToUserInput: (
     input: ProviderRespondToUserInputInput,
   ) => Effect.Effect<void, ProviderServiceError>;
 
-  /**
-   * Stop a provider session.
-   */
   readonly stopSession: (
     input: ProviderStopSessionInput,
   ) => Effect.Effect<void, ProviderServiceError>;
@@ -280,7 +252,6 @@ export interface ProviderServiceShape {
     readonly threadId: ThreadId;
     /** Idle reapers must revalidate activity and live ownership under the lifecycle lock. */
     readonly onlyIfIdleSince?: string;
-    /** Internal recovery authority: refuse a new foreground turn under the lifecycle fence. */
     readonly onlyIfNoActiveTurn?: true;
     /** A conditional Stop must not tear down a replacement lifecycle epoch. */
     readonly expectedLifecycleGeneration?: string | null;
@@ -330,11 +301,6 @@ export interface ProviderServiceShape {
     readonly priorTranscriptBootstrapPending?: boolean;
   }) => Effect.Effect<void, ProviderServiceError>;
 
-  /**
-   * List active provider sessions.
-   *
-   * Aggregates runtime session lists from all registered adapters.
-   */
   readonly listSessions: () => Effect.Effect<ReadonlyArray<ProviderSession>>;
 
   /**
@@ -350,16 +316,10 @@ export interface ProviderServiceShape {
     threadId: ThreadId,
   ) => Effect.Effect<PersistedProviderSessionProfile | undefined, ProviderServiceError>;
 
-  /**
-   * Read static capabilities for a provider adapter.
-   */
   readonly getCapabilities: (
     provider: ProviderKind,
   ) => Effect.Effect<ProviderAdapterCapabilities, ProviderServiceError>;
 
-  /**
-   * Roll back provider conversation state by a number of turns.
-   */
   readonly rollbackConversation: (input: {
     readonly threadId: ThreadId;
     readonly numTurns: number;
@@ -388,12 +348,8 @@ export interface ProviderServiceShape {
     input: ProviderSessionStartInput,
   ) => Effect.Effect<boolean, ProviderServiceError>;
 
-  /** Tear down the runtime `prewarmDraftSession` holds for this draft, if any. */
   readonly releaseDraftPrewarm?: (threadId: ThreadId) => Effect.Effect<void>;
 
-  /**
-   * Trigger provider-native context compaction for a thread.
-   */
   readonly compactThread: (input: {
     readonly threadId: ThreadId;
   }) => Effect.Effect<void, ProviderServiceError>;
@@ -429,9 +385,6 @@ export interface ProviderServiceShape {
   readonly streamPersistedEvents?: Stream.Stream<PersistedProviderRuntimeEvent>;
 }
 
-/**
- * ProviderService - Service tag for provider orchestration.
- */
 export class ProviderService extends ServiceMap.Service<ProviderService, ProviderServiceShape>()(
   "synara/provider/Services/ProviderService",
 ) {}

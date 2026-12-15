@@ -24,7 +24,6 @@ export function networkFingerprint(): string {
   );
 }
 
-/** Reports once on startup and again whenever the machine's network topology changes. */
 export function startEndpointReporter(options: EndpointReporterOptions): () => void {
   const fingerprint = options.fingerprint ?? networkFingerprint;
   let previous = fingerprint();

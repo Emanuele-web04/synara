@@ -1,15 +1,9 @@
-// FILE: 148_SynMate.ts
-// Purpose: Mates (Stable with Alto, Beta label) storage: mate profiles on top of Hubs, delegations between mates,
-//          and the Mates settings row. Purely additive, so Stable ignores it safely.
-// Layer: Persistence migration
-
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // One row per mate. The mate itself is the Hub keyed by `project_id`.
   yield* sql`
     CREATE TABLE IF NOT EXISTS mate_profiles (
       project_id TEXT PRIMARY KEY,

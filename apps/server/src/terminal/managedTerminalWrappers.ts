@@ -1,7 +1,3 @@
-// FILE: managedTerminalWrappers.ts
-// Purpose: Create Superset-style managed command wrappers so terminal agent identity is canonical
-// and survives zsh startup that rewrites PATH.
-
 import fs from "node:fs";
 import path from "node:path";
 
@@ -383,7 +379,6 @@ function synchronizeProviderProfileWrappers(
   );
 }
 
-// Restore the user's parameter, including the unset state that makes zsh use HOME.
 function restoreZshDotDir(variable: "SYNARA_ORIGINAL_ZDOTDIR" | "_synara_user_zdotdir"): string {
   return `if [[ -v ${variable} ]]; then
   ZDOTDIR="\${${variable}}"

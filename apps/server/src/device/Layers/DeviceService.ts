@@ -65,8 +65,6 @@ export function makeDeviceServiceLayer(options: DeviceServiceLiveOptions = {}) {
         });
       }
 
-      // App quit shuts down every simulator Synara booted and leaves the
-      // user's own devices running.
       yield* Effect.addFinalizer(() => Effect.promise(() => manager.dispose()));
       return { supported: platform === "darwin", manager } satisfies DeviceServiceShape;
     }),

@@ -38,9 +38,7 @@ export interface GitHubInboxSnapshotEntry {
   readonly snapshot: GitHubRepositoryInboxSnapshot;
   /** ETag of the change probe taken just before `snapshot` was read; null if unavailable. */
   readonly etag: string | null;
-  /** Last full GraphQL read. */
   readonly fetchedAt: number;
-  /** Last time a read or a 304 probe confirmed the snapshot current. */
   readonly validatedAt: number;
   /** The involvement search failed, so `snapshot` holds the lists alone. Such an entry is served
    * as `stale` and read in full again after the failure backoff. */

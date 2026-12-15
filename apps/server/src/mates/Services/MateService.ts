@@ -1,10 +1,3 @@
-// FILE: MateService.ts (service)
-// Purpose: SynMate's server API: mates (Hubs with a mate profile), the main SynMate, settings,
-//          delegations between mates with provenance and settlement, cards, merge proof and the
-//          global Stop. Built on ProjectAgentService (the Hub engine).
-// Layer: Server domain service
-// See: docs/mates.md
-
 import type {
   ApprovalRequestId,
   Mate,
@@ -65,24 +58,18 @@ export class MateServiceError extends Schema.TaggedErrorClass<MateServiceError>(
   },
 ) {}
 
-/** A mate chat calling a SynMate tool, resolved from its thread. */
 export interface MateCaller {
   readonly mate: Mate;
   /** The caller's running turn, when it has one. */
   readonly turnId: string | null;
-  /** The delegation this turn works on, when another mate asked for it. */
   readonly delegationId: string | null;
-  /** Mate ids from the root requester to the caller (the caller last). */
   readonly chain: readonly ProjectId[];
   readonly depth: number;
-  /** The turn traces back to a human message (directly, or through every delegation). */
   readonly humanRooted: boolean;
-  /** Human messages that authorize work started from this turn. */
   readonly sourceMessages: readonly HubWorkSourceMessage[];
 }
 
 export interface MateServiceShape {
-  // ── Client API (user principal) ──────────────────────────────────
   readonly snapshot: () => Effect.Effect<MatesSnapshot, MateServiceError>;
   readonly ensureMain: (input: MatesEnsureMainInput) => Effect.Effect<Mate, MateServiceError>;
   readonly create: (input: MatesCreateInput) => Effect.Effect<Mate, MateServiceError>;
@@ -110,13 +97,10 @@ export interface MateServiceShape {
   readonly applyLocal: (
     input: MatesApplyLocalInput,
   ) => Effect.Effect<MatesApplyLocalResult, MateServiceError>;
-  /** Stops every mate, or with `mateId` only that mate (its turn, tasks and the work handed to it). */
   readonly stopAll: (
     input?: MatesStopAllInput,
   ) => Effect.Effect<MatesStopAllResult, MateServiceError>;
-  /** Adds or takes back the user's emoji on a message of a mate chat; returns its reactions. */
   readonly react: (input: MatesReactInput) => Effect.Effect<MateMessageReactions, MateServiceError>;
-  /** Marks a mate's chat read now, or unread with `unread`; returns the updated mate. */
   readonly markRead: (input: MatesMarkReadInput) => Effect.Effect<Mate, MateServiceError>;
   /**
    * "Always allow for <mate>" on a pending command approval of a mate's chat or task thread: the
@@ -124,11 +108,9 @@ export interface MateServiceShape {
    * with its rules. Does not answer the request; the client approves it as usual.
    */
   readonly addRule: (input: MatesAddRuleInput) => Effect.Effect<Mate, MateServiceError>;
-  /** Removes a mate's rule (its requests ask again); returns the mate with the rules it has left. */
   readonly removeRule: (input: MatesRemoveRuleInput) => Effect.Effect<Mate, MateServiceError>;
   readonly streamEvents: () => Stream.Stream<MateStreamEvent, MateServiceError>;
 
-  // ── Gateway API (mate chats) ──────────────────────────────────────
   /** The mate whose chat is `threadId`, with its turn's delegation context; null otherwise. */
   readonly resolveCaller: (input: {
     readonly threadId: ThreadId;
@@ -150,7 +132,6 @@ export interface MateServiceShape {
     MateServiceError
   >;
   readonly roster: () => Effect.Effect<readonly Mate[], MateServiceError>;
-  /** Inspect the registered checkout of one linked project using local metadata only. */
   readonly workspaceForCaller: (input: {
     readonly caller: MateCaller;
     readonly projectId: ProjectId;
@@ -259,7 +240,6 @@ export interface MateServiceShape {
     readonly sourceMessageIds: readonly string[];
   }) => Effect.Effect<string | null, never>;
 
-  // ── Reactor API ──────────────────────────────────────────────────
   /** Whether this host has at least one mate profile and active Mates access for periodic sweeps. */
   readonly hasActiveProfiles: () => Effect.Effect<boolean, never>;
   readonly evaluateDelegations: (reason: {
@@ -293,14 +273,12 @@ export interface MateServiceShape {
     readonly requestType: string;
     readonly args: unknown;
   }) => Effect.Effect<void, never>;
-  /** A command approval request reached the thread (its `approval.requested` activity). */
   readonly noteApprovalRequested: (input: {
     readonly threadId: ThreadId;
     readonly requestId: ApprovalRequestId;
     readonly turnId: TurnId | null;
     readonly lifecycleGeneration?: string;
   }) => Effect.Effect<void, never>;
-  /** An approval request was answered or went away; it is forgotten. */
   readonly noteApprovalResolved: (input: {
     readonly declinedTurnId?: TurnId;
     readonly threadId: ThreadId;

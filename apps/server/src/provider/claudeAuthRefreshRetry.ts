@@ -1,12 +1,3 @@
-// FILE: claudeAuthRefreshRetry.ts
-// Purpose: Decide when a Claude turn that failed on an expired login is retried once in place.
-// Layer: Provider utility used by the Claude adapter.
-//
-// The Claude OAuth access token lasts a few hours and its refresh token is single-use. When
-// several Claude processes share one account, one of them can lose the refresh and send the
-// next request with the expired token: the API answers HTTP 401 and Claude Code reports
-// `authentication_failed`. Claude Code re-reads the stored token after a 401, so once
-// `claude auth status` has refreshed it, re-prompting the same CLI continues the turn.
 import type { SDKAssistantMessageError } from "@anthropic-ai/claude-agent-sdk";
 
 import { CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS } from "./claudeProcessEnv.ts";

@@ -95,7 +95,6 @@ export interface FakeDeviceBackendOptions {
   readonly now?: () => number;
 }
 
-/** iPhone 17 Pro geometry: the shape that exposed the pixel-vs-point bug. */
 export const DEFAULT_FAKE_GEOMETRY: DeviceGeometry = {
   pointWidth: 402,
   pointHeight: 874,
@@ -127,7 +126,6 @@ export class FakeDeviceBackend implements DeviceBackend {
   readonly platform = "ios-simulator" as const;
 
   readonly calls: FakeDeviceCall[] = [];
-  /** Set by tests to make the next call of a given kind reject. */
   readonly failures = new Map<FakeDeviceCall["kind"], DeviceBackendError>();
   disposed = false;
 
@@ -142,11 +140,8 @@ export class FakeDeviceBackend implements DeviceBackend {
   private readonly sequences = new Map<string, number>();
   private readonly installedBundles = new Map<string, string>();
   private readonly attachedGeometry = new Set<string>();
-  /** Reads left during which the tree keeps changing, like a running animation. */
   private animatingReads = 0;
-  /** Text in the fake's focused field, as typing or setting a value leaves it. */
   private fieldValue = "";
-  /** What `usesUsKeyboardLayout` answers; tests flip it to exercise the value path. */
   usKeyboardLayout = true;
   private readonly recordings = new Map<
     string,
@@ -168,13 +163,10 @@ export class FakeDeviceBackend implements DeviceBackend {
     }
   }
 
-  // ── Test controls ──────────────────────────────────────────────────
-
   setAvailability(availability: DeviceAvailability): void {
     this.availabilityValue = availability;
   }
 
-  /** Make the next `reads` describes return a different tree each time. */
   animateFor(reads: number): void {
     this.animatingReads = reads;
   }
@@ -231,8 +223,6 @@ export class FakeDeviceBackend implements DeviceBackend {
       (call): call is Extract<FakeDeviceCall, { kind: K }> => call.kind === kind,
     );
   }
-
-  // ── DeviceBackend ──────────────────────────────────────────────────
 
   availability(): Promise<DeviceAvailability> {
     return Promise.resolve(this.availabilityValue);
@@ -320,7 +310,6 @@ export class FakeDeviceBackend implements DeviceBackend {
     this.scrollOffset = Math.max(0, Math.min(FAKE_MAX_SCROLL_OFFSET, this.scrollOffset - delta));
   }
 
-  /** Where the deep row currently sits, given how far the list has scrolled. */
   private deepRowY(): number {
     return FAKE_DEEP_ROW_START_Y - this.scrollOffset;
   }
@@ -328,7 +317,6 @@ export class FakeDeviceBackend implements DeviceBackend {
   async typeText(udid: string, text: string): Promise<DeviceTypeTextOutcome> {
     this.record({ kind: "typeText", udid, text });
     this.requireBooted(udid);
-    // Mirrors the helper: only printable ASCII (and newline/tab) has a key.
     const typed = [...text].filter((character) => /^[\x20-\x7e\n\t]$/u.test(character));
     this.fieldValue += typed.join("").replace(/\n/gu, "");
     return { skipped: [...text].length - typed.length };
@@ -522,7 +510,6 @@ export class FakeDeviceBackend implements DeviceBackend {
   }
 
   geometry(udid: string): DeviceGeometry | null {
-    // Mirrors the real backend: geometry only exists once something attached.
     return this.attachedGeometry.has(udid) ? DEFAULT_FAKE_GEOMETRY : null;
   }
 
@@ -594,8 +581,6 @@ export class FakeDeviceBackend implements DeviceBackend {
     this.disposed = true;
     this.listeners.clear();
   }
-
-  // ── Internals ──────────────────────────────────────────────────────
 
   private record(call: FakeDeviceCall): void {
     const failure = this.failures.get(call.kind);

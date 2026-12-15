@@ -1,9 +1,3 @@
-// FILE: designCanvasRead.ts
-// Purpose: Cheap agent reads of a frame's layer forest: a compact indented tree and a
-//          bounded search by text, layer name or tag.
-// Layer: Canvas server, pure (no I/O); sizes come from an open window when it measured them.
-// Exports: planDesignLayerTree, formatDesignLayerTree, findDesignLayers
-
 import type { DesignFrame, DesignLayer } from "@synara/contracts";
 import {
   designTextBlockKind,
@@ -36,7 +30,6 @@ function indexFrame(frame: Pick<DesignFrame, "layers">) {
   return { nodes, parents };
 }
 
-/** The children a reader cares about: everything but whitespace between elements. */
 function visibleChildren(node: ElementLayer, nodes: ReadonlyMap<string, DesignLayer>) {
   return node.children.flatMap((id) => {
     const child = nodes.get(id);
@@ -49,13 +42,9 @@ type TreeLine =
       kind: "element";
       level: number;
       node: ElementLayer;
-      /** The element's only content is this text layer: shown on the element's line. */
       text: TextLayer | null;
-      /** Children beyond the depth limit. */
       hidden: number;
-      /** An inline SVG shown as one line: the layers inside it (read it by layerId to list them). */
       svgLayers?: number;
-      /** A rich text block shown as one line: its text and how many styled spans it holds. */
       richText?: { text: string; spans: number };
     }
   | { kind: "text"; level: number; node: TextLayer };
@@ -68,14 +57,9 @@ export type DesignLayerTreePlan = {
   lines: TreeLine[];
   /** Layers below the start that the line limit left out. */
   omitted: number;
-  /** Element layers on the lines, which an open window can measure. */
   elementIds: string[];
 };
 
-/**
- * The lines a tree read shows: from the frame's roots (or one layer) down `depth` levels,
- * at most `maxLines`. Throws when `layerId` is not in the frame.
- */
 export function planDesignLayerTree(
   frame: DesignLayerTreePlan["frame"],
   options: { layerId?: string | undefined; depth?: number | undefined; maxLines?: number } = {},
@@ -119,8 +103,6 @@ export function planDesignLayerTree(
       });
       return;
     }
-    // A text block with styled spans is one text layer, as on the canvas; reading it by
-    // layerId lists its spans and their text layers.
     const spans = id === rootLayerId ? [] : designTextRangeSpans(nodes, id);
     if (spans.length > 0) {
       lines.push({
@@ -217,7 +199,6 @@ export type DesignLayerQuery = {
   tag?: string | undefined;
 };
 
-/** Case-insensitive; with `*` the pattern is anchored to the whole value, else a substring. */
 function matcher(pattern: string): (value: string) => boolean {
   const needle = pattern.trim().toLocaleLowerCase();
   if (!needle.includes("*")) return (value) => value.toLocaleLowerCase().includes(needle);
@@ -230,7 +211,6 @@ function matcher(pattern: string): (value: string) => boolean {
     if (!text.startsWith(prefix) || !text.endsWith(suffix)) return false;
     const end = text.length - suffix.length;
     let offset = prefix.length;
-    // Each literal's earliest match leaves the most space for those that follow.
     for (const literal of middle) {
       const index = text.indexOf(literal, offset);
       if (index === -1 || index + literal.length > end) return false;
@@ -245,15 +225,9 @@ export type DesignLayerMatch = {
   layerId: string;
   tag: string;
   name?: string;
-  /**
-   * The layer set_text edits: the text layer an element holds directly, or a rich text block's
-   * own ID (set_text there makes the whole block plain text).
-   */
   textLayerId?: string;
   text?: string;
-  /** A rich text block: the styled spans it holds. */
   styledSpans?: number;
-  /** Ancestors from the frame root, nearest last. */
   path: string;
 };
 
@@ -293,7 +267,6 @@ export function findDesignLayers(
         const layer = nodes.get(child);
         return layer?.type === "text" && layer.text.trim() ? [layer] : [];
       });
-      // A rich text block holds its spans' text too, and is found as one layer.
       const spans = designTextRangeSpans(nodes, id);
       const ownText =
         spans.length > 0

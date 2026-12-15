@@ -1,5 +1,4 @@
-// FILE: providerUsage/providers/codex.ts
-// Purpose: Live Codex (ChatGPT/OpenAI) usage fetcher. Reads usage through the installed Codex
+// Live Codex (ChatGPT/OpenAI) usage fetcher. Reads usage through the installed Codex
 // CLI's app-server (`account/read` + `account/rateLimits/read`), mapping rate-limit windows,
 // credit balance and banked reset credits into the shared snapshot shape.
 //

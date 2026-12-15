@@ -1,13 +1,8 @@
-// FILE: libraryGit.ts
-// Purpose: Git operations for the per-group Library — one in-flight queue per
-//          library root serializes init/mutate/push so parallel uploads cannot
-//          interleave add/commit. Commits are authored as the Synara Library
-//          identity; remote pushes are best-effort, non-interactive, and never
-//          block a write.
-// Layer: Server domain helper
-// Exports: withLibraryQueue, withLibraryQueues, withLibraryRootLock, initLibraryRepo, commitLibraryChange,
-//          libraryHistory, restoreLibraryEntry, pushLibraryIfConfigured,
-//          readLibraryPushStatus, redactLibraryRemoteUrl
+// Git operations for the per-group Library — one in-flight queue per
+// library root serializes init/mutate/push so parallel uploads cannot
+// interleave add/commit. Commits are authored as the Synara Library
+// identity; remote pushes are best-effort, non-interactive, and never
+// block a write.
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -303,8 +298,6 @@ function resolveLibraryPathAtCommit(
         const exists = yield* libraryPathExistsAtCommit(git, root, current, sha);
         return exists ? current : null;
       }
-      // `-z` separates records with NUL but keeps a leading newline on the
-      // status field: the rename marker reads "\nR100".
       if (/^R\d*$/.test(token.startsWith("\n") ? token.slice(1) : token)) {
         const from = tokens[index + 1];
         const to = tokens[index + 2];
@@ -367,7 +360,6 @@ export function restoreLibraryEntry(
     }
     yield* runGit(git, "library.restoreCheckout", root, ["checkout", sha, "--", pathAtSha]);
     if (pathAtSha !== relativePath) {
-      // `--` keeps names starting with a dash from parsing as options.
       yield* runGit(git, "library.restoreMove", root, ["mv", "-f", "--", pathAtSha, relativePath]);
     }
     return yield* commitLibraryChange(git, root, `Restore ${relativePath} from ${sha.slice(0, 7)}`);

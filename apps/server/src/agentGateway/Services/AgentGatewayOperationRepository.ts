@@ -23,7 +23,6 @@ export type AgentGatewayOperationStatus =
   | "failed"
   | "compensating";
 
-/** Every status an operation may move to from the keyed status. */
 export const AGENT_GATEWAY_OPERATION_TRANSITIONS = {
   reserved: ["dispatching", "compensating", "failed"],
   dispatching: ["completed", "compensating", "failed"],

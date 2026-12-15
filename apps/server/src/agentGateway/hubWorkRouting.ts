@@ -44,7 +44,6 @@ export function hubWorkWorkItemId(input: {
   )}`;
 }
 
-/** Digest of the frozen per-task decision: its original messages and its plan. */
 export function hubWorkTaskFingerprint(input: {
   readonly sourceMessages: readonly unknown[];
   readonly spec: unknown;

@@ -1,17 +1,14 @@
-// FILE: mateRouting.ts
-// Purpose: Fixed owner rules for work (HoloBot's bots/route.rs): which mate owns work in a project,
-//          optionally naming the files or folders it touches. SynMate's routing, a hand-off without
-//          a mateId and the "owns <project>" marks in SynMate's roster all use it, so the same work
-//          always goes to the same mate.
-// Layer: Pure domain logic (no I/O)
-// Exports: resolveMateOwner, mateGlobSpecificity, projectsOwnedBy
+// Fixed owner rules for work (HoloBot's bots/route.rs): which mate owns work in a project,
+// optionally naming the files or folders it touches. SynMate's routing, a hand-off without
+// a mateId and the "owns <project>" marks in SynMate's roster all use it, so the same work
+// always goes to the same mate.
 //
 // A mate fits work in project `projectId` when:
 // - the work names paths and one of its globs covers one of them, its scope holding the project
-//   ("all" or named);
+// ("all" or named);
 // - or its scope names the project and it has no globs (the whole repository). A scope of "all"
-//   fits everywhere alike, so it owns no project as a whole; a mate that works on some paths only
-//   does not own what may be anywhere in the repository.
+// fits everywhere alike, so it owns no project as a whole; a mate that works on some paths only
+// does not own what may be anywhere in the repository.
 // The most specific fit wins: a glob that covers a named path (the glob with more literal folders
 // first, then a scope that names the project before "all") before the whole repository. Mates
 // have no Lead setting, so a scope that names the project is the strongest project-level claim.
@@ -33,14 +30,12 @@ export interface MateOwner {
   readonly ownerId: string | null;
   /** Why: a covering glob, a scope that names the project, a tie, or no fit. */
   readonly reason: "path" | "project" | "tie" | "none";
-  /** The mates that fit equally well on a tie. */
   readonly tied: readonly string[];
 }
 
 interface Fit {
   /** 0: the whole repository; 1 + literal folders of the best covering glob otherwise. */
   readonly paths: number;
-  /** 2: the scope names the project; 1: "all". */
   readonly projects: number;
 }
 
@@ -61,7 +56,6 @@ export function mateGlobSpecificity(glob: string): number {
   return count;
 }
 
-/** Whether `glob` covers `path`, a file or a folder (a folder counts when its contents do). */
 function covers(glob: string, path: string): boolean {
   const normalized = path.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
   if (!normalized) return false;

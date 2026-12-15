@@ -173,8 +173,6 @@ const PROVIDER = "antigravity" as const;
 const ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS = 30_000;
 const ANTIGRAVITY_STARTUP_CONFIG_MAX_WAIT_MS = 3_000;
 const ANTIGRAVITY_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
-// Thinking levels of every model, read together; a model whose reply crossed with another is
-// read again on its own. The whole read stays within one bound.
 const ANTIGRAVITY_MODEL_LEVELS_CONCURRENCY = 8;
 const ANTIGRAVITY_MODEL_LEVELS_TOGETHER_TIMEOUT_MS = 3_000;
 const ANTIGRAVITY_MODEL_LEVELS_SINGLE_TIMEOUT_MS = 1_000;
@@ -257,7 +255,6 @@ interface AntigravitySessionContext {
   >;
   /** Non-daemon tool calls of the active turn that have not settled yet. */
   readonly runningToolCallIds: Set<string>;
-  /** Folders the session works in; edit diffs only read files inside them. */
   readonly workspaceRoots: ReadonlyArray<string>;
   readonly subagentCalls: Map<
     string,
@@ -269,7 +266,6 @@ interface AntigravitySessionContext {
   subagentChildren: ReadonlyMap<string, ReadonlyArray<AntigravityChildWork>>;
   /** Set while a turn whose prompt returned waits for background commands. */
   backgroundWaitTurnId: TurnId | undefined;
-  /** Resolves once the requested model is applied; turns wait on it. */
   sessionConfigReady: Deferred.Deferred<void> | undefined;
   readonly teardownComplete: Deferred.Deferred<void>;
   latestSessionCostUsd: number | undefined;
@@ -356,8 +352,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           catch: homeError,
         });
         if (environment !== undefined && baseEnvironment.HOME) {
-          // Configured homes bypass the synthetic-home preparation above.
-          // Recursive creation also verifies an existing home is a directory.
           yield* fileSystem
             .makeDirectory(baseEnvironment.HOME, { recursive: true, mode: 0o700 })
             .pipe(Effect.mapError(homeError));
@@ -591,7 +585,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 ? configOptions
                 : (yield* setConfig(modelConfig.id, modelId)).configOptions;
             if (!effort || (bareOrchestrator && variant === modelId)) return;
-            // A model switch replaces the thought-level choices. Validate the new model's menu.
             const thoughtLevel = antigravityThoughtLevelConfig(selectedConfig);
             const levelOptions = thoughtLevel ? flattenConfigOptions(thoughtLevel.options) : [];
             const byLabel = levelOptions.filter(
@@ -943,8 +936,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             clientInfo: { name: "Synara", version: "0.0.0" },
             ...(agentGatewayCredentials && gatewaySessionLease
               ? {
-                  // The Synara gateway plus every connector granted to this
-                  // session (Notion, Linear, ...) attach per session over ACP.
                   buildMcpServers: (initializeResult: Acp.InitializeResponse) =>
                     buildAcpSynaraMcpServers({
                       connection: gatewaySessionLease.connection,
@@ -1511,7 +1502,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         });
       });
 
-    // Both fresh prompts and steers use the same attachment and reference projection.
     const buildPromptParts = (input: Parameters<AntigravityAdapterShape["sendTurn"]>[0]) =>
       Effect.gen(function* () {
         const text = appendFileAttachmentsPromptBlock({
@@ -1557,8 +1547,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             threadId: input.threadId,
           });
         }
-        // A new prompt ends the wait for an earlier turn's background commands;
-        // agy keeps running them and reports their output into the conversation.
         const waitingTurnId = ctx.backgroundWaitTurnId;
         if (waitingTurnId !== undefined) {
           yield* settleTurn(ctx, waitingTurnId, {
@@ -1946,8 +1934,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
               });
               return;
             }
-            // session/cancel ends the running prompt with its tool calls,
-            // background tasks, and subagents.
             const result = yield* cancelTurnAndWait({
               cancel: ctx.acp.cancel,
               promptFiber: ctx.activePromptFiber,

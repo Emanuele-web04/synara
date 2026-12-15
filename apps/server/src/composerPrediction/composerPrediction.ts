@@ -1,13 +1,3 @@
-// FILE: composerPrediction.ts
-// Purpose: The pure decisions behind composer predictions: which turn may be predicted,
-//          which conversation text the model reads, and which provider instance, model,
-//          and effort generate it.
-// Layer: Server domain logic (no IO)
-// Exports: resolveComposerPredictionTurnBlocker, isComposerPredictionTurnCurrent,
-//          buildComposerPredictionConversation,
-//          resolveComposerPredictionRouting, lowestSupportedEffort,
-//          resolveComposerPredictionHedgeDelayMs
-
 import {
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
   type GitTextGenerationProvider,
@@ -202,7 +192,6 @@ export function buildComposerPredictionConversation(input: {
   // A background update does not replace the latest user request in the budget.
   const requestedIndex = exchanges.findLastIndex((exchange) => exchange.requests.length > 0);
   const requested = exchanges[requestedIndex]!;
-  // The latest request (newest message first) gets its own share of the budget.
   const requestLines: string[] = [];
   for (const request of requested.requests.toReversed()) {
     const line =
@@ -232,7 +221,6 @@ export function buildComposerPredictionConversation(input: {
     finalStatus = [`${ASSISTANT_LABEL}${keepTail(latest.reply, statusBudget)}`];
   }
 
-  // Other exchanges fill what is left, newest first, and only whole.
   const earlierBlocks: string[][] = [];
   const interimBlocks: string[][] = [];
   let used = joinedLength([...requestBlock, ...finalStatus]);
@@ -260,7 +248,6 @@ export function buildComposerPredictionConversation(input: {
   );
 }
 
-/** Option key each dedicated text-generation provider reads its effort from. */
 const EFFORT_OPTION_KEY: Readonly<Record<GitTextGenerationProvider, string>> = {
   claudeAgent: "effort",
   codex: "reasoningEffort",
@@ -298,7 +285,6 @@ function withLowestEffort(selection: ModelSelection, provider: GitTextGeneration
   if (lowest === null) return selection;
   const key = EFFORT_OPTION_KEY[provider];
   const options: unknown = selection.options;
-  // Options travel either as a record or as a list of `{ id, value }` selections.
   if (Array.isArray(options)) {
     return {
       ...selection,
@@ -314,7 +300,6 @@ function withLowestEffort(selection: ModelSelection, provider: GitTextGeneration
   } as ModelSelection;
 }
 
-/** Earliest a second attempt may start, once a route has shown how fast it usually is. */
 export const COMPOSER_PREDICTION_MIN_HEDGE_DELAY_MS = 6_000;
 /** Second-attempt delay for a route that has not completed a generation yet. */
 export const COMPOSER_PREDICTION_DEFAULT_HEDGE_DELAY_MS = 10_000;

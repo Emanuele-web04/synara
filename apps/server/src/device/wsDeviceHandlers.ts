@@ -47,7 +47,6 @@ import { Effect } from "effect";
 import type { DeviceServiceShape } from "./Services/DeviceService.ts";
 import { readTapRequest } from "./uiTreeTargeting.ts";
 
-/** Shared by the pane (always a point) and agents (usually a label). */
 async function tapFromInput(
   manager: DeviceServiceShape["manager"],
   input: DeviceTapInput,

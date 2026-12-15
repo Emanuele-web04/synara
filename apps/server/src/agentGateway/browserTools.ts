@@ -44,7 +44,6 @@ const TARGET_ALIAS_KEYS = ["locator", "selector"] as const;
 const TARGET_ALIAS_TOOL_NAMES = new Set<BrowserToolName>(["browser_upload"]);
 
 export interface AgentGatewayBrowserToolsOptions {
-  /** Resolve the authenticated caller thread's canonical cwd outside public MCP arguments. */
   readonly resolveWorkspaceRoot?: (context: ToolContext) => Effect.Effect<string | null>;
   readonly saveProof?: typeof saveBrowserProof;
 }

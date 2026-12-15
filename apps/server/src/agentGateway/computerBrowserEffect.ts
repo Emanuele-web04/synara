@@ -65,8 +65,6 @@ export function computerBrowserEffect(
     Number.isSafeInteger(structured.bytes) &&
     structured.bytes >= 0
   ) {
-    // The driver waits for the matching download-completed event, then proves
-    // a canonical regular file exists directly inside the approved directory.
     return { effect: "verified" };
   }
   const verification = record(structured?.verification);

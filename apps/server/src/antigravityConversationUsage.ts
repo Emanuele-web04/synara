@@ -22,12 +22,9 @@ import {
 } from "./providerUsage/sqlite";
 import type { TranscriptRecord, TranscriptTokenCounts } from "./transcriptUsageParsers";
 
-/** Where agy keeps its conversations under a home folder. */
 export function antigravityConversationsDirectory(homeDir: string): string {
   return nodePath.join(homeDir, ".gemini", "antigravity-cli", "conversations");
 }
-
-// ── Protobuf ─────────────────────────────────────────────────────────────
 
 type FieldValue = number | Uint8Array;
 type Fields = ReadonlyMap<number, ReadonlyArray<FieldValue>>;
@@ -106,8 +103,6 @@ const timestampMs = (message: Fields): number | null => {
   return seconds > 0 ? seconds * 1000 + Math.floor(numberAt(message, 2) / 1_000_000) : null;
 };
 
-// ── Models ───────────────────────────────────────────────────────────────
-
 // Names for model IDs, for records whose conversation never names its model.
 // From t3code, which cross-checked them against ccusage and agent-cost-dashboard.
 const MODEL_IDS: Readonly<Record<number, string>> = {
@@ -169,7 +164,6 @@ const MODEL_IDS: Readonly<Record<number, string>> = {
   1681: "gemini-pro-orchestrator-argon",
 };
 
-/** The model whose API price a record takes: effort and routing variants share it. */
 export function antigravityRateModel(model: string): string {
   const base = model.replace(
     /(?:-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r))+$/u,
@@ -189,7 +183,6 @@ export function antigravityRateModel(model: string): string {
 
 const CONCRETE_MODEL = /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/u;
 
-/** `Gemini 4 Neon (High)` → `gemini-4-neon-high`. */
 export function antigravityUsageModel(name: string): string {
   const slug = name
     .trim()
@@ -199,7 +192,6 @@ export function antigravityUsageModel(name: string): string {
   return CONCRETE_MODEL.test(slug) ? slug : name;
 }
 
-/** The model a generation names: its ID when concrete, else its display name. */
 function generationModel(generation: Fields): string {
   const id = textAt(generation, 19);
   if (CONCRETE_MODEL.test(id)) return id;
@@ -207,15 +199,10 @@ function generationModel(generation: Fields): string {
   return CONCRETE_MODEL.test(display) ? display : "";
 }
 
-// ── Records ──────────────────────────────────────────────────────────────
-
-// agy's step types (Windsurf's CortexStepType): a message the user sent, and one model
-// response. Other steps are tool calls and their results.
 const USER_INPUT_STEP = 14;
 const STEP_PAGE_ROWS = 256;
 // Generation rows can hold megabytes of context, so they are read one at a time.
 const GENERATION_PAGE_ROWS = 1;
-// Generations read to name the models a conversation used, newest first.
 const MAX_GENERATIONS_FOR_NAMES = 32;
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -247,7 +234,6 @@ function readUsage(message: Fields): Usage | null {
   };
 }
 
-/** The request's usage, then a usage per retry. */
 function usagesOf(message: Fields, usageField: number, retryField: number): Usage[] {
   const usages: Usage[] = [];
   const primary = bytesAt(message, usageField);
@@ -285,7 +271,6 @@ function asRow(value: unknown): Row | null {
   };
 }
 
-/** Every row of a query paged by rowid, yielding between pages. */
 async function* pagedRows(
   database: ReadonlyDatabase,
   query: string,
@@ -307,7 +292,6 @@ async function* pagedRows(
   }
 }
 
-/** The folder the conversation worked in, from its first workspace. */
 function workspaceOf(database: ReadonlyDatabase): {
   readonly cwd: string;
   readonly startedAtMs: number | null;
@@ -504,7 +488,6 @@ async function readConversationDatabase(
     }
     const recorded = new Set<string>();
     for (const entry of usages) {
-      // agy sometimes lists one response under two steps.
       if (recorded.has(entry.key)) continue;
       recorded.add(entry.key);
       const model = modelOf(entry.usage.modelId);

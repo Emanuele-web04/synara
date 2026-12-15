@@ -1,9 +1,3 @@
-// FILE: localImageFiles.ts
-// Purpose: Resolves local preview-file (image/video/PDF) requests without exposing arbitrary files.
-// Layer: Server HTTP utility
-// Exports: local image route constants and allowlisted path resolver
-// Depends on: fs realpath/stat, Codex generated image roots, safe preview extensions
-
 import crypto from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
@@ -187,7 +181,6 @@ export async function resolveAllowedLocalPreviewFile(input: {
   readonly requestedPath: string | null;
   readonly cwd: string | null;
   readonly codexHomePath?: CodexGeneratedImageHomeCandidate;
-  /** Additional configured Codex homes (per-instance dedicated homes). */
   readonly codexHomePaths?: readonly CodexGeneratedImageHomeCandidate[];
   readonly scratchWorkspacesRoot?: string;
   readonly allowAbsoluteLocalPreviewFile?: boolean;
@@ -310,7 +303,6 @@ export async function createLocalPreviewGrant(input: {
 
   let realFilePath: string | null;
   if (path.isAbsolute(requestedPath)) {
-    // Preserve explicit absolute grants used by existing clients and file panels.
     realFilePath = await realpathOrNull(path.resolve(requestedPath));
   } else {
     const realCwd =

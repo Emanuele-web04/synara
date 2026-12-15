@@ -44,7 +44,6 @@ export interface AcpToolCallState {
   readonly status?: "pending" | "inProgress" | "completed" | "failed";
   readonly command?: string;
   readonly detail?: string;
-  /** ACP extension metadata is kept separate from the provider-visible tool data. */
   readonly metadata?: Record<string, unknown>;
   readonly data: Record<string, unknown>;
 }
@@ -210,7 +209,6 @@ function normalizeToolCallStatus(
   }
 }
 
-// Converts ACP's unstable usage updates into Synara's context-window snapshot shape.
 function tokenUsageSnapshotFromAcpUsageUpdate(input: {
   readonly size: unknown;
   readonly used: unknown;
@@ -501,7 +499,6 @@ function makeToolCallState(
     data.kind = kind;
   }
   if (subagent) {
-    // Shape read by the web collab-action extractor (`item.tool` / `item.prompt`).
     data.tool = "task";
     if (subagent.prompt) {
       data.prompt = subagent.prompt;

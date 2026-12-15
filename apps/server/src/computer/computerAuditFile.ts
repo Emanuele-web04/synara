@@ -60,7 +60,6 @@ export async function readComputerAuditFileTail(
   }
 }
 
-/** Complete newline-terminated records, newest first, preserving their file positions. */
 export function* computerAuditTailLines(tail: ComputerAuditFileTail): Generator<{
   readonly line: Buffer;
   readonly offset: number;

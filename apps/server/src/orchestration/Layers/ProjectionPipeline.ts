@@ -466,7 +466,6 @@ const runAttachmentSideEffects = Effect.fn(function* (sideEffects: AttachmentSid
           ? fileSystem.remove(path.join(attachmentsRootDir, relativePath), { force: true })
           : Effect.void;
       });
-      // Inline visuals live in their own per-thread folder, outside the scan above.
       const visualsDirectory = inlineVisualThreadDirectory({
         attachmentsDir: attachmentsRootDir,
         threadId,
@@ -1711,13 +1710,10 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
         }
 
         case "thread.task-stop-requested": {
-          // Same as interrupts: intent only. Task state settles via the
-          // provider's task lifecycle events.
           return;
         }
 
         case "thread.task-background-requested": {
-          // Intent only: the provider confirms via a task_updated backgrounded patch.
           return;
         }
 
@@ -2479,8 +2475,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
             lastAppliedSequence: lastEvent.sequence,
             updatedAt: lastEvent.occurredAt,
           });
-          // Mirror runProjectorsForEventCore: cleanup markers commit with the
-          // rows that made the attachments unreferenced.
           for (const threadId of attachmentSideEffects.deletedThreadIds) {
             yield* managedAttachments.markCleanupByThread({
               ownerThreadId: threadId,

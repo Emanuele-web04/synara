@@ -41,7 +41,6 @@ export class CodexAppServerTransportError extends JsonRpcStdioTransportError {
 export const isFatalCodexLineError = (error: JsonRpcStdioTransportError): boolean =>
   error.reason === "frame-too-large";
 
-/** Codex-compatible name for the shared raw-byte JSONL framer. */
 export class CodexJsonlFramer extends JsonRpcStdioFramer {
   constructor(maxFrameBytes = CODEX_APP_SERVER_MAX_FRAME_BYTES) {
     super(maxFrameBytes, (error) => {

@@ -1,11 +1,3 @@
-// FILE: studioOutputs.ts
-// Purpose: Resolve the files a single Studio chat produced anywhere under the Studio
-//          workspace root, from checkpoint summaries (Git roots), persisted file-change
-//          activities, and captured per-turn output activities (non-Git roots). Also owns
-//          the bounded workspace tree scan the HubOutputReactor diffs per turn.
-// Layer: Server workspace helper
-// Exports: Pure attribution/scan-diff helpers + listStudioThreadOutputs (Effect I/O).
-
 import type { StudioOutputEntry } from "@synara/contracts";
 import { Effect, FileSystem, Path } from "effect";
 
@@ -75,7 +67,6 @@ function isSafeVisibleSegments(segments: readonly string[]): boolean {
   );
 }
 
-/** Whether a workspace-root-relative POSIX path counts as produced Studio output. */
 export function isStudioOutputRelativePath(relativePath: string): boolean {
   const segments = relativePath.split("/");
   const first = segments[0];
@@ -178,13 +169,11 @@ export function collectThreadOutputRelativePaths(
   return relativePaths;
 }
 
-/** One scanned file's identity for turn-boundary diffing. */
 export interface StudioWorkspaceFileStat {
   readonly mtimeMs: number;
   readonly size: number;
 }
 
-/** Workspace-root-relative POSIX path -> file identity, for one scan pass. */
 export type StudioWorkspaceScan = ReadonlyMap<string, StudioWorkspaceFileStat>;
 
 /**

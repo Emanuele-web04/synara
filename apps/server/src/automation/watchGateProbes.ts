@@ -1,10 +1,7 @@
-// FILE: watchGateProbes.ts
-// Purpose: Reads a heartbeat watch gate's current value: a PR through the pull request service,
-//          a branch head through the git layer, a public HTTPS URL through the outbound HTTP
-//          client. Nothing here runs a command the gate's author chose: git gets fixed argument
-//          lists with a validated branch and a configured remote's name, never a URL or option.
-// Layer: Automation (I/O behind injected dependencies, so each probe is tested with fakes)
-// Exports: makeWatchGateEvaluator, WatchGateEvaluator, WatchGateProbeDependencies
+// Reads a heartbeat watch gate's current value: a PR through the pull request service,
+// a branch head through the git layer, a public HTTPS URL through the outbound HTTP
+// client. Nothing here runs a command the gate's author chose: git gets fixed argument
+// lists with a validated branch and a configured remote's name, never a URL or option.
 
 import { createHash } from "node:crypto";
 
@@ -37,7 +34,6 @@ export interface WatchGateProject {
 }
 
 export interface WatchGateProbeDependencies {
-  /** The automation's project first, then the projects linked to it (a Hub's repositories). */
   readonly projectsFor: (
     projectId: ProjectId,
   ) => Effect.Effect<ReadonlyArray<WatchGateProject>, unknown>;
@@ -106,7 +102,6 @@ export function makeWatchGateEvaluator(deps: WatchGateProbeDependencies): WatchG
       if (!readPullRequest) return fail("Pull requests are unavailable.");
       const projects = yield* deps.projectsFor(definition.projectId);
       let lastError = "No project of this automation owns that repository.";
-      // The first project whose repositories include it; the service checks ownership.
       for (const project of projects) {
         const detail = yield* readPullRequest({
           projectId: project.id,

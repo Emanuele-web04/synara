@@ -1,7 +1,3 @@
-// FILE: supervisedProcessTeardown.ts
-// Purpose: Owns graceful, forced, and verified teardown for provider/runtime process trees.
-// Layer: Server platform runtime
-
 import { Effect } from "effect";
 import { didProcessFailToSpawn } from "@synara/shared/processRuntime";
 
@@ -230,7 +226,6 @@ export async function forceTeardownEffectProcessTree(
     rootExited = true;
   });
 
-  // A shell blocked in `wait` can now reap its killed child and exit itself.
   const reapDeadline = Date.now() + Math.min(100, forceExitMs);
   while (!rootExited && Date.now() < reapDeadline) {
     await new Promise<void>((resolve) => setTimeout(resolve, DEFAULT_POLL_MS));

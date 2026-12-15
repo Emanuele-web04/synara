@@ -1,7 +1,3 @@
-// FILE: codexPathIdentity.ts
-// Purpose: Canonicalizes Codex home paths for account-boundary comparisons.
-// Layer: Server filesystem utility.
-
 import { codexAuthFs, runCodexAuthIoSync, type CodexAuthIo } from "./codexAuthIo.ts";
 import path from "node:path";
 

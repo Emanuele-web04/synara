@@ -1,8 +1,3 @@
-// FILE: projectImportLookup.ts
-// Purpose: Pure paging and placement helpers for project import catalogs and
-//          single-conversation lookups.
-// Layer: Server orchestration (project import)
-
 import { isWorkspaceRootWithin, workspaceRootsEqual } from "@synara/shared/threadWorkspace";
 
 import { compareImportThreads } from "./projectImportCatalog";
@@ -42,7 +37,6 @@ export function pageProjectImportThreads<
   };
 }
 
-/** Where a conversation ran relative to the folder of the project it joins. */
 export async function projectImportLocation(
   cwd: string,
   workspaceRoot: string,

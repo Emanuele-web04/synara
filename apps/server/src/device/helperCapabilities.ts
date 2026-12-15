@@ -187,7 +187,6 @@ export const describeToolchain = (toolchain: DeviceToolchain | undefined): strin
   return "";
 };
 
-/** A one-line summary of what is broken, for logs and error messages. */
 export const describeBrokenCapabilities = (
   broken: readonly DeviceCapabilityStatus[],
   toolchain: DeviceToolchain | undefined,

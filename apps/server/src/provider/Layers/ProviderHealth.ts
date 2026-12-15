@@ -156,7 +156,6 @@ const PI_PROVIDER = "pi" as const;
 const OMP_PROVIDER = "omp" as const;
 type ProviderStatuses = ReadonlyArray<ServerProviderStatus>;
 const DISABLED_PROVIDER_STATUS_MESSAGE = "Provider is disabled in Synara settings.";
-// `agy acp`, which Synara drives Antigravity through, shipped in 1.5.0.
 const MINIMUM_ANTIGRAVITY_CLI_VERSION = "1.5.0";
 
 const PROVIDERS = [
@@ -190,7 +189,6 @@ export const prependPathEntry = (
   entry: string,
   platform: NodeJS.Platform = OS.platform(),
 ): NodeJS.ProcessEnv => {
-  // Read own keys: `in` on Windows' process.env reports every casing as present.
   const pathKeys = Object.keys(env).filter((key) =>
     platform === "win32" ? isPathName(key) : key === "PATH",
   );
@@ -469,8 +467,6 @@ function extractClaudeAuthMethodFromOutput(result: CommandResult): string | unde
   if (Result.isFailure(parsed)) return undefined;
   return Option.getOrUndefined(findAuthMethodDeep(parsed.success));
 }
-
-// ── Codex subscription label ────────────────────────────────────────
 
 type CodexPlanTypeLiteral =
   | "free"
@@ -774,8 +770,6 @@ export function parseAuthStatusFromOutput(result: CommandResult): {
   };
 }
 
-// ── Codex CLI config detection ──────────────────────────────────────
-
 /**
  * Providers that use OpenAI-native authentication via `codex login`.
  * When the configured `model_provider` is one of these, the `codex login
@@ -784,8 +778,6 @@ export function parseAuthStatusFromOutput(result: CommandResult): {
  * environment variables like `PORTKEY_API_KEY` or `AZURE_API_KEY`).
  */
 const OPENAI_AUTH_PROVIDERS = new Set(["openai"]);
-
-// ── Effect-native command execution ─────────────────────────────────
 
 const collectStreamAsString = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> =>
   Stream.runFold(
@@ -1104,8 +1096,6 @@ const runAntigravityCommand = (
     ),
   );
 
-// ── Health check ────────────────────────────────────────────────────
-
 async function makeCodexProbeEnv(
   homePath?: string,
   shadowHomePath?: string,
@@ -1162,7 +1152,6 @@ export const readCodexConfigModelProviderForEnv = (env: NodeJS.ProcessEnv) =>
     content === undefined ? undefined : parseCodexConfigModelProvider(content),
   );
 
-// A non-file credentials store can leave an old auth.json in the same home.
 const readCodexAccountIdentity = (env: NodeJS.ProcessEnv) =>
   Effect.gen(function* () {
     const config = yield* readCodexHomeFile(env, "config.toml");
@@ -1413,8 +1402,6 @@ export const makeCheckCodexProviderStatus = (
 
 export const checkCodexProviderStatus = makeCheckCodexProviderStatus();
 
-// ── Claude Agent health check ───────────────────────────────────────
-
 const CLAUDE_AUTH_FALSE_NEGATIVE_RETRY_DELAY_MS = 1_000;
 
 export const makeCheckClaudeProviderStatus = (
@@ -1641,8 +1628,6 @@ export const makeCheckClaudeProviderStatus = (
 
 export const checkClaudeProviderStatus = makeCheckClaudeProviderStatus();
 
-// ── Grok health check ───────────────────────────────────────────────
-
 export const makeCheckGrokProviderStatus = (
   binaryPath?: string,
   environment?: Readonly<Record<string, string>>,
@@ -1742,8 +1727,6 @@ export const makeCheckGrokProviderStatus = (
 
 export const checkGrokProviderStatus = makeCheckGrokProviderStatus();
 
-// ── Droid health check ─────────────────────────────────────────────
-
 const runDroidCommand = (
   args: ReadonlyArray<string>,
   executable = "droid",
@@ -1832,8 +1815,6 @@ export const makeCheckDroidProviderStatus = (
           }),
     } satisfies ServerProviderStatus;
   });
-
-// ── OpenCode health check ───────────────────────────────────────────
 
 function openCodeExternalServerStatus(input: {
   readonly checkedAt: string;
@@ -1975,8 +1956,6 @@ export const makeCheckOpenCodeProviderStatus = (
   });
 
 export const checkOpenCodeProviderStatus = makeCheckOpenCodeProviderStatus();
-
-// ── Pi health check ─────────────────────────────────────────────
 
 export const checkPiProviderStatus = (
   agentDir?: string,
@@ -2170,8 +2149,6 @@ export const checkOmpProviderStatus = (
     } satisfies ServerProviderStatus;
   });
 
-// ── Antigravity CLI health check ──────────────────────────────────
-
 export const checkAntigravityProviderStatus = (
   binaryPath?: string,
   environment?: Readonly<Record<string, string>>,
@@ -2184,7 +2161,6 @@ export const checkAntigravityProviderStatus = (
     const prepared = tryMakeProviderProbeEnv(ANTIGRAVITY_PROVIDER, environment, instanceId, paths);
     if (!prepared.ok)
       return providerHomePreparationFailure(ANTIGRAVITY_PROVIDER, checkedAt, prepared.cause);
-    // An account on agy's file store is checked as if over SSH, like its sign-in and chats.
     const probeEnv = withAntigravityFileTokenStore({
       ...prepared.env,
       NO_BROWSER: "true",
@@ -2303,8 +2279,6 @@ ${models.success.value.stderr}`
         : "Antigravity CLI is installed, but Synara could not verify login by listing models.",
     } satisfies ServerProviderStatus;
   });
-
-// ── Cursor health check ─────────────────────────────────────────────
 
 export const makeCheckCursorProviderStatus = (
   binaryPath?: string,
@@ -2543,8 +2517,6 @@ export const makeCheckCursorProviderStatus = (
 
 export const checkCursorProviderStatus = makeCheckCursorProviderStatus();
 
-// ── Devin health check ───────────────────────────────────────────────
-
 export const makeCheckDevinProviderStatus = (
   binaryPath?: string,
   readStoredCredentials: typeof readDevinStoredCredentials = readDevinStoredCredentials,
@@ -2634,8 +2606,6 @@ export const makeCheckDevinProviderStatus = (
   });
 
 export const checkDevinProviderStatus = makeCheckDevinProviderStatus();
-
-// ── Snapshot helpers ────────────────────────────────────────────────
 
 function comparableProviderVersionAdvisory(
   advisory: ServerProviderStatus["versionAdvisory"] | undefined,
@@ -3011,8 +2981,6 @@ export function projectProviderStatusesForSettings(
   return orderProviderStatuses(projected);
 }
 
-// ── Layer ───────────────────────────────────────────────────────────
-
 export function makeProviderHealthLive(options?: { readonly providerUpdateTimeoutMs?: number }) {
   const providerUpdateTimeoutMs = options?.providerUpdateTimeoutMs ?? PROVIDER_UPDATE_TIMEOUT_MS;
   return Layer.effect(
@@ -3027,8 +2995,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         PubSub.unbounded<ReadonlyArray<ServerProviderStatus>>(),
         PubSub.shutdown,
       );
-      // A settings watcher can be joining the probe it shares with a request.
-      // Interrupt the waiters and the probe together, then join all of them.
       const refreshScope = yield* Scope.make("parallel");
       yield* Effect.addFinalizer(() => Scope.close(refreshScope, Exit.void));
 
@@ -3677,8 +3643,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       ).pipe(
         Stream.runForEach((settings) =>
           Effect.gen(function* () {
-            // Publish settings-only projection changes immediately from the
-            // cached raw probes; a CLI refresh can finish in the background.
             yield* publishProjectedStatusesForSettings(settings).pipe(Effect.asVoid);
             // If this settings change lands during a CLI probe, make the shared
             // refresh fiber run (or schedule) one more pass after the current

@@ -140,7 +140,6 @@ export const makeWsRequestAdmission = Effect.gen(function* () {
       let rejectionLogs = ledger.rejectionLogs;
       if (nextClientLeases.size === 0) {
         nextClients.delete(lease.clientId);
-        // A drained client starts its next saturation with a fresh log line.
         const prefix = `${lease.clientId}:`;
         if (Array.from(rejectionLogs.keys()).some((key) => key.startsWith(prefix))) {
           rejectionLogs = new Map(

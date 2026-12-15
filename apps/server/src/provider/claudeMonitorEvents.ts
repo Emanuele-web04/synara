@@ -25,7 +25,6 @@ export interface ClaudeMonitorNotification {
 }
 
 export interface ClaudeMonitorEvent extends ClaudeMonitorNotification {
-  // Transcript entry uuid of the notification.
   readonly id: string;
   readonly createdAt: string;
   readonly taskId: string;
@@ -57,7 +56,6 @@ export function parseClaudeMonitorEventNotification(
   const taskId = body ? tagText(body, "task-id")?.trim() : undefined;
   const event = body ? tagText(body, "event") : undefined;
   if (!body || !taskId || event === undefined) return undefined;
-  // `Monitor event: "<name>"` per batch, `Monitor "<name>" stream ended` at the end.
   const name = (tagText(body, "summary") ?? "")
     .trim()
     .replace(/^Monitor event:\s*/i, "")

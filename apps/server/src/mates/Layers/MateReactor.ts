@@ -1,10 +1,8 @@
-// FILE: MateReactor.ts (layer)
-// Purpose: Drives SynMate from orchestration events: settles delegations and delivers reports when
-//          a mate's turns or tasks move, refreshes mate status, offers mates for new projects,
-//          sweeps every few seconds as a restart-safe backstop, runs the background memory
-//          capture of mate chats, and feeds command approval requests to the mates' approval
-//          rules (the provider's request and its activity).
-// Layer: Server reactor
+// Drives SynMate from orchestration events: settles delegations and delivers reports when
+// a mate's turns or tasks move, refreshes mate status, offers mates for new projects,
+// sweeps every few seconds as a restart-safe backstop, runs the background memory
+// capture of mate chats, and feeds command approval requests to the mates' approval
+// rules (the provider's request and its activity).
 // Notes: All work is idempotent (deterministic ids), so a missed or repeated event is harmless.
 
 import type {
@@ -25,9 +23,7 @@ import { MateReactor } from "../Services/MateReactor.ts";
 import { MateService } from "../Services/MateService.ts";
 import { isServerMatesEnabled } from "../matesGate.ts";
 
-/** Backstop for missed events and the settle grace window. */
 const SWEEP_INTERVAL_MS = 10_000;
-/** How often mate chats are checked for a due memory review (the review waits 2 quiet minutes). */
 const MEMORY_SWEEP_INTERVAL_MS = 30_000;
 /** Backoff cadence when the host has no mate profiles or no active Alto access. */
 export const IDLE_SWEEP_INTERVAL_MS = 120_000;
@@ -79,7 +75,6 @@ type RuleEvent =
 const nonEmptyString = (value: unknown) =>
   typeof value === "string" && value.trim().length > 0 ? value : undefined;
 
-/** The approval-rule event a domain event carries: a command request reaching a thread, or an answer. */
 export const ruleEventOf = (event: OrchestrationEvent): RuleEvent | null => {
   if (event.type !== "thread.activity-appended") return null;
   const { activity, threadId } = event.payload;

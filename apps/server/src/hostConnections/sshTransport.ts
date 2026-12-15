@@ -40,7 +40,6 @@ async function readConfigFile(file: string): Promise<string | undefined> {
   }
 }
 
-/** OpenSSH resolves relative `Include` paths against ~/.ssh and expands `*`/`?` globs. */
 async function expandInclude(token: string): Promise<readonly string[]> {
   const unquoted = token.replace(/^"(.*)"$/, "$1");
   const path = unquoted.startsWith("~/")
@@ -64,7 +63,6 @@ async function expandInclude(token: string): Promise<readonly string[]> {
     .map((entry) => join(dirname(path), entry));
 }
 
-/** Concrete `Host` aliases from ~/.ssh/config and the files it includes, in config order. */
 export async function listSshAliases(): Promise<readonly string[]> {
   const aliases = new Set<string>();
   const seen = new Set<string>();
@@ -203,7 +201,6 @@ export function spawnSsh(alias: string, args: readonly string[], command?: strin
   });
 }
 
-/** OpenSSH carries a single connection to the authenticated Remote v2 ingress. */
 export function openSshStream(route: SshRoute): Duplex {
   const child = spawnSsh(route.alias, ["-W", `127.0.0.1:${route.port}`]);
   // OpenSSH diagnostics can contain local paths. Never forward them to the renderer or logs.

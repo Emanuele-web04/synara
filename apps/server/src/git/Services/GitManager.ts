@@ -1,11 +1,3 @@
-/**
- * GitManager - Effect service contract for stacked Git workflows.
- *
- * Orchestrates status inspection and commit/push/PR flows by composing
- * lower-level Git and external tool services.
- *
- * @module GitManager
- */
 import {
   GitActionProgressEvent,
   GitBlameLineInput,
@@ -44,9 +36,6 @@ export interface GitRunStackedActionOptions {
   readonly progressReporter?: GitActionProgressReporter;
 }
 
-/**
- * GitManagerShape - Service API for high-level Git workflow actions.
- */
 export interface GitManagerShape {
   /**
    * Read current repository Git status plus open PR metadata when available.
@@ -66,9 +55,6 @@ export interface GitManagerShape {
     readonly upstreamRef: string | null;
   }) => Effect.Effect<GitResolvedPullRequest | null, GitManagerServiceError>;
 
-  /**
-   * Read a unified patch for the current repository working tree.
-   */
   readonly readWorkingTreeDiff: (
     input: GitReadWorkingTreeDiffInput,
   ) => Effect.Effect<GitReadWorkingTreeDiffResult, GitManagerServiceError>;
@@ -88,32 +74,19 @@ export interface GitManagerShape {
     input: GitReadWorkingTreeDiffInput,
   ) => Effect.Effect<GitWorkingTreeDiffStatsResult, GitManagerServiceError>;
 
-  /**
-   * Generate a read-only markdown summary for an existing diff patch.
-   */
   readonly summarizeDiff: (
     input: GitSummarizeDiffInput,
   ) => Effect.Effect<GitSummarizeDiffResult, GitManagerServiceError>;
 
-  /**
-   * Resolve a pull request by URL/number against the current repository.
-   */
   readonly resolvePullRequest: (
     input: GitPullRequestRefInput,
-    /** Only polling callers opt into the background read gate. */
     options?: { readonly background?: boolean },
   ) => Effect.Effect<GitResolvePullRequestResult, GitManagerServiceError>;
 
-  /**
-   * Load live CI checks and top-level review comments for a pull request.
-   */
   readonly pullRequestSnapshot: (
     input: GitPullRequestSnapshotInput,
   ) => Effect.Effect<GitPullRequestSnapshotResult, GitManagerServiceError>;
 
-  /**
-   * Prepare a new thread workspace from a pull request in local or worktree mode.
-   */
   readonly preparePullRequestThread: (
     input: GitPreparePullRequestThreadInput,
   ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
@@ -135,9 +108,6 @@ export interface GitManagerShape {
   ) => Effect.Effect<GitRunStackedActionResult, GitManagerServiceError>;
 }
 
-/**
- * GitManager - Service tag for stacked Git workflow orchestration.
- */
 export class GitManager extends ServiceMap.Service<GitManager, GitManagerShape>()(
   "synara/git/Services/GitManager",
 ) {}

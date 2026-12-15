@@ -1,6 +1,4 @@
-// FILE: accountRpcErrors.ts
-// Purpose: Map account-session failures to WsRpcError for the account RPC handlers.
-// Layer: server RPC error mapping
+// Map account-session failures to WsRpcError for the account RPC handlers.
 // Why: `Effect.tryPromise` wraps every rejection in `Cause.UnknownError`, so without
 // unwrapping the AccountApiError underneath, the client would only ever see the
 // generic fallback message — and never the `AccountErrorCode` the UI branches on
@@ -12,16 +10,10 @@ import { Cause, Schema } from "effect";
 
 import { PairingVerificationError } from "./hostSecrets/coordinator";
 
-/** The original rejection from an `Effect.tryPromise`d account-session call. */
 export function unwrapTryPromiseError(cause: unknown): unknown {
   return Cause.isUnknownError(cause) && cause.cause !== undefined ? cause.cause : cause;
 }
 
-/**
- * The mapping for ordinary account RPCs. An `AccountApiError` keeps its message
- * and carries its `AccountErrorCode` on `code`; anything else keeps the
- * pre-existing `toWsRpcError` shape via the caller's fallback.
- */
 export function toAccountWsRpcError(rawCause: unknown, fallbackMessage: string): WsRpcError {
   const cause = unwrapTryPromiseError(rawCause);
   if (Schema.is(WsRpcError)(cause)) return cause;

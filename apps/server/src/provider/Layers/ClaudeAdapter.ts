@@ -326,7 +326,6 @@ interface ClaudeTurnState {
   readonly assistantTextBlockOrder: Array<AssistantTextBlockState>;
   readonly capturedProposedPlanKeys: Set<string>;
   readonly sawFileChange: boolean;
-  // The last plan the gateway accepted from synara_update_plan this turn.
   synaraPlanTasks?: ReadonlyArray<RuntimeTaskListItem>;
   usageLimitWindows?: UsageLimitWindows;
   readonly assistantError?: {
@@ -344,7 +343,6 @@ interface ClaudeTurnState {
     readonly lastResult: SDKResultMessage;
   };
   readonly edgeBlockRetryAttempts?: number;
-  // An expired login is refreshed and retried once per turn.
   readonly authRefreshRetried?: true;
   nextSyntheticAssistantBlockIndex: number;
   // Offset into assistantTextBlockOrder where the current assistant API
@@ -449,7 +447,6 @@ interface ClaudeSubagentRun {
   // The launcher's turn when this run started. Late lifecycle corrections for
   // the launching tool call stay on that turn instead of the next one.
   launchTurnId: TurnId | undefined;
-  // The launching Task tool call (final input once its tool_result arrived).
   launchTool: ToolInFlight | undefined;
   title: string | undefined;
   // The last brief surfaced on the child thread. A foreground spawn forwards
@@ -474,7 +471,6 @@ interface ClaudeSessionContext {
   readonly cacheProcessId: string;
   readonly promptQueue: Queue.Queue<PromptQueueItem>;
   readonly query: ClaudeQueryRuntime;
-  // Spawn-fixed: the Artifact opt-in is an environment variable of this process.
   readonly artifactsEnabled: boolean;
   // Tool names from Claude's `init` message, once the first turn has produced it.
   initToolNames?: ReadonlySet<string>;
@@ -572,7 +568,6 @@ interface ClaudeSessionContext {
   // `currentFastMode` is only what was requested; the account can still refuse it.
   lastFastModeSignature: string | undefined;
   lastAssistantUuid: string | undefined;
-  // Completed-turn native boundaries, oldest first (see ClaudeTurnBoundary).
   turnBoundaries: Array<ClaudeTurnBoundary>;
   lastThreadStartedId: string | undefined;
   // Original API model id the runtime rerouted away from (safeguard refusal
@@ -589,8 +584,6 @@ interface ClaudeSessionContext {
   // Live Task tool spawns keyed by tool_use_id. Each run owns a scoped context
   // whose events carry `subagentRefs`, so ingestion routes them to the child thread.
   readonly subagentRuns: Map<string, ClaudeSubagentRun>;
-  // Mid-task user messages queued per subagent tool_use_id, drained by the
-  // PreToolUse hook on the subagent's next tool call.
   readonly pendingSubagentSteers: Map<string, Array<string>>;
   // Stop requests that arrived before task_started mapped the tool_use_id to an
   // SDK task id; fired via query.stopTask the moment the mapping lands.
@@ -639,12 +632,8 @@ interface ClaudeSessionContext {
   // Root only. Live/pinned owners and a bounded window of settled runs: work a
   // subagent left behind (a background Bash) can still report after it settles.
   readonly subagentRunHistory: Map<string, ClaudeSubagentRun>;
-  // Root only. Task id -> its launching tool_use_id, and resume tool ids
-  // (SendMessage to an existing agent) -> the original Task tool_use_id.
   readonly subagentToolUseIdByTaskId: Map<string, string>;
   readonly subagentToolUseIdAliases: Map<string, string>;
-  // Root only. Non-subagent task id (Bash, Monitor) -> owning subagent's
-  // Task tool_use_id; root tasks use the root thread id as owner.
   readonly subagentTaskOwners: Map<string, string>;
   // Live workflow runs (task_type "local_workflow") by task id. The SDK carries no
   // parent-task linkage, so agent tasks that start while exactly one workflow is
@@ -667,14 +656,10 @@ interface ClaudeSessionContext {
   // read position for Monitor events the SDK stream does not forward.
   readonly claudeConfigDir?: string;
   readonly monitorEventCursor?: ClaudeMonitorEventCursor;
-  // Set on subagent-scoped contexts only: stamps providerThreadId (the Task
-  // tool_use_id) + providerParentThreadId on every runtime event this context emits.
   readonly subagentRefs?: {
     readonly providerThreadId: string;
     readonly providerParentThreadId: string;
   };
-  // Set on subagent-scoped contexts only: the main conversation's context,
-  // which owns every subagent run and the task routing maps.
   readonly subagentRoot?: ClaudeSessionContext;
 }
 
@@ -850,7 +835,6 @@ export interface ClaudeAdapterLiveOptions {
   ) => Promise<ReadonlyArray<SessionMessage>>;
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
-  // Interval for polling a live workflow's transcript directory. Tests shrink it.
   readonly workflowRuntimePollIntervalMs?: number;
   // Waits before each automatic retry of an edge-blocked turn. Tests shrink them.
   readonly edgeBlockRetryDelaysMs?: ReadonlyArray<number>;
@@ -1161,7 +1145,6 @@ function hasPendingUserInterrupt(context: ClaudeSessionContext): boolean {
   return activeTurnId !== undefined && context.interruptRequestedTurnId === activeTurnId;
 }
 
-// An expired login this session can refresh and has not yet retried this turn.
 function canRetryExpiredLogin(
   context: ClaudeSessionContext,
   error: ClaudeTurnErrorCode,
@@ -1180,8 +1163,6 @@ function asRuntimeItemId(value: string): RuntimeItemId {
   return RuntimeItemId.makeUnsafe(value);
 }
 
-// What one SDK result reports for its main loop: the normalized usage, its
-// processed tokens (undefined when unknown) and its cache reads.
 function claudeResultLegUsage(context: ClaudeSessionContext, result: SDKResultMessage | undefined) {
   const snapshot = normalizeClaudeTokenUsage(result?.usage, claudeEffectiveContextBudget(context));
   const reportedZeroUsage =
@@ -1706,9 +1687,6 @@ function toolLifecycleEventData(
   };
 }
 
-// Receiver identity for the shared subagent-thread machinery: ingestion spawns a
-// child thread per receiverThreadId on collab_agent_tool_call items and titles it
-// from these hints (see extractSubagentIdentityHints in @synara/shared/subagents).
 function subagentReceiverData(
   tool: Pick<ToolInFlight, "itemId" | "input">,
 ): Record<string, unknown> {
@@ -2032,8 +2010,6 @@ function hasPendingSteer(context: ClaudeSessionContext): boolean {
   return false;
 }
 
-// The CLI reports a queued command's progress by the uuid it was sent with.
-// Once it leaves "queued" the model has the steer (or the CLI dropped it).
 function handleCommandLifecycleMessage(
   context: ClaudeSessionContext,
   message: { readonly command_uuid?: unknown; readonly state?: unknown },
@@ -2454,8 +2430,6 @@ function parentToolUseId(message: SDKMessage): string | undefined {
     : undefined;
 }
 
-// The root (main conversation) context owns every subagent run; subagent
-// contexts point back at it.
 function subagentRootContext(context: ClaudeSessionContext): ClaudeSessionContext {
   return context.subagentRoot ?? context;
 }
@@ -2489,7 +2463,6 @@ function isRecognizedSubagentToolUseId(context: ClaudeSessionContext, toolUseId:
   if (isInFlightCollabTool(context, toolUseId)) {
     return true;
   }
-  // A nested spawn opens its Task tool inside a live subagent's conversation.
   for (const run of context.subagentRuns.values()) {
     if (isInFlightCollabTool(run.context, toolUseId)) {
       return true;
@@ -2589,9 +2562,6 @@ function subagentUserMessageText(message: SDKMessage): string | undefined {
   return nonEmptyTrimmed(texts.join("\n\n"));
 }
 
-// The context that launched a subagent: the main conversation, or the
-// subagent whose conversation spawned it. A subagent's own lifecycle
-// (started, progress, finished) is reported there.
 function subagentLauncherContext(
   root: ClaudeSessionContext,
   run: ClaudeSubagentRun,
@@ -2712,7 +2682,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const failedDiscoveryProcessOwners = new Set<ClaudeProcessOwner>();
     const sessionLifecycleLock = makeKeyedLock<ThreadId>();
     const cachedAgentsByKey = new Map<string, ProviderListAgentsResult>();
-    // Latest native catalog observed by discovery, isolated by CLI/account identity.
     const discoveredModelsByKey = new Map<string, ReadonlyArray<ModelInfo>>();
     const verifyClaudeAutoModelSupport = (input: {
       readonly queryRuntime: ClaudeQueryRuntime;
@@ -3538,7 +3507,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         });
       });
 
-    // Emits a whole-list plan (TodoWrite, synara_update_plan) as the shared runtime task-list event.
     const emitTodoTasksUpdated = (
       context: ClaudeSessionContext,
       input: {
@@ -3781,7 +3749,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         for (const [taskId, toolUseId] of Array.from(root.foregroundTasks)) {
           root.foregroundTasks.delete(taskId);
           const run = toolUseId !== undefined ? root.subagentRunHistory.get(toolUseId) : undefined;
-          // Background work settles through its own task_notification.
           if (run?.background === true || root.knownBackgroundTaskIds.has(taskId)) {
             continue;
           }
@@ -3873,7 +3840,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           processedTokens: resultProcessedTokens,
           cacheReadTokens: resultCacheReadTokens,
         } = claudeResultLegUsage(context, result);
-        // Legs retried in place (edge block, expired login) left their results unsettled.
         const retriedLegs = context.turnState?.retriedLegs;
         // Settling the retained failed result: the carry already holds its tokens.
         const resultCarried = result !== undefined && result === retriedLegs?.lastResult;
@@ -4150,7 +4116,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
         }
 
-        // Feed Claude edits into the same placeholder checkpoint flow used by Codex.
         if (status === "completed" && turnState.sawFileChange) {
           const diffStamp = yield* makeEventStamp();
           yield* offerRuntimeEvent(context, {
@@ -4270,7 +4235,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       if (existing) {
         return existing;
       }
-      // A resumed subagent continues on its existing run and child thread.
       const previous = context.subagentRunHistory.get(toolUseId);
       if (previous) {
         context.subagentRunHistory.delete(toolUseId);
@@ -4546,7 +4510,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // A turn contains several API messages, each of which reuses block indices.
     const emitReasoning = (
       context: ClaudeSessionContext,
       index: number,
@@ -4824,8 +4787,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return;
         }
 
-        // A subagent conversation's user turns are what its launcher sent it:
-        // the brief, or a later message on resume.
         const subagentRoot = subagentRootContext(context);
         const subagentBrief = context.subagentRefs ? subagentUserMessageText(message) : undefined;
         const briefRun = context.subagentRefs
@@ -4938,9 +4899,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             });
           }
 
-          // The Workflow tool returns async_launched with the persisted script
-          // path and runId; surfacing them on task.updated is what lets the
-          // panel offer stop-then-resume.
           const workflowLaunch =
             tool.toolName === "Workflow"
               ? (parseClaudeWorkflowLaunch(toolResult.structuredResult) ??
@@ -5056,8 +5014,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }
       });
 
-    // Surfaces what a subagent was told (its brief, or a resume message) on its
-    // child thread; ingestion records it as a message from the launching agent.
     const emitSubagentBrief = (
       run: ClaudeSubagentRun,
       text: string,
@@ -5207,7 +5163,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               type: "runtime.warning",
               eventId: stamp.eventId,
               provider: PROVIDER,
-              // The notification time places the row above the reply it prompted.
               createdAt: event.createdAt,
               threadId: context.session.threadId,
               turnId,
@@ -5483,9 +5438,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }
         }
 
-        // Capture per-API-call usage from the assistant response for accurate
-        // context window tracking. Unlike task_progress (accumulated per-task),
-        // this reflects the actual prompt + output size for this single API call.
         const perCallUsage = (message.message as { usage?: unknown } | undefined)?.usage;
         if (perCallUsage) {
           const messageId = message.message.id ?? message.request_id ?? message.uuid;
@@ -5623,7 +5575,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               if (context.pendingTurnRetry !== pending || hasPendingUserInterrupt(context)) return;
               context.pendingTurnRetry = undefined;
               if (context.stopped || context.turnState?.turnId !== pending.turnId) return;
-              // Real user input resumes the refreshed turn in place of the synthetic prompt.
               if (pending.steersWaitingForRefresh?.length) {
                 for (const message of pending.steersWaitingForRefresh) {
                   Queue.offerUnsafe(context.promptQueue, { type: "message", message });
@@ -6079,8 +6030,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }
           const isTerminalStatus =
             status === "completed" || status === "failed" || status === "killed";
-          // Terminal evidence wins over queued progress/status patches. Only
-          // task_started can reopen the same native id for a resumed run.
           if (!isTerminalStatus && context.terminalTaskIds.has(message.task_id)) {
             return;
           }
@@ -6110,7 +6059,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             run.background = isBackgrounded;
           }
           const owner = resolveTaskEventOwner(context, message.task_id);
-          // A task brought back to the foreground once again ends with its root turn.
           if (
             isBackgrounded === false &&
             !context.terminalTaskIds.has(message.task_id) &&
@@ -6199,8 +6147,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             payload: message,
           },
         };
-        // Task lifecycle events land on the context that owns the task (see
-        // resolveTaskEventOwner), stamped with that context's thread and turn.
         const baseFor = (target: ClaudeSessionContext) =>
           target === context
             ? base
@@ -6483,7 +6429,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   yield* emitSubagentBrief(run, brief, message);
                 }
               }
-              // A stop that raced the spawn window fires now that the task id exists.
               if (context.pendingSubagentStops.delete(startedToolUseId)) {
                 yield* Effect.tryPromise(() => context.query.stopTask(message.task_id)).pipe(
                   Effect.catch((cause) =>
@@ -6496,8 +6441,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 );
               }
             } else if (startedToolUseId) {
-              // Work a subagent started itself (a background Bash, a Monitor):
-              // its lifecycle belongs on that subagent's child thread.
               const ownerToolUseId = context.subagentToolOwners.get(startedToolUseId);
               context.subagentTaskOwners.set(
                 message.task_id,
@@ -6595,9 +6538,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               return;
             }
             yield* emitTaskUsageSnapshot(context, message);
-            // Workflow progress descriptions arrive as "<phase>: <label>" in agent
-            // start order; the label list is what the transcript poller zips
-            // against journal starts to attach labels to live snapshots.
             if (context.liveWorkflowTaskIds.has(message.task_id)) {
               const separator = message.description.indexOf(": ");
               const label = (
@@ -6734,9 +6674,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             });
             return;
           case "background_tasks_changed": {
-            // REPLACE semantics: the payload is the full live background set.
-            // Announce only newly backgrounded work with a one-line notice;
-            // removals settle through their own task lifecycle events.
             const tasks = Array.isArray(message.tasks)
               ? message.tasks.filter((task) => !context.terminalTaskIds.has(task.task_id))
               : [];
@@ -7188,7 +7125,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             toolUseId: owner.run?.toolUseId ?? context.foregroundTasks.get(taskId),
           });
         }
-        // Their launching items carry the state the strip, roster and dock read.
         const retiredBackgroundRuns = Array.from(context.subagentRuns.values())
           .filter((run) => run.background && run.launchTool !== undefined)
           .map((run) => ({ run, launcher: subagentLauncherContext(context, run) }));
@@ -7224,7 +7160,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           yield* Fiber.interrupt(streamFiber);
         }
 
-        // @effect-diagnostics-next-line tryCatchInEffectGen:off
         try {
           context.query.close();
         } catch (cause) {
@@ -7449,8 +7384,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
     type ClaudePreflight = Effect.Success<ReturnType<typeof resolveClaudeStartPreflight>>;
 
-    // Recheck the effective route at first send. A draft can outlive a change
-    // to the project's auth settings, and a different caller may send first.
     const resolveChatLaunch = (
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
       preflight?: ClaudePreflight,
@@ -7501,7 +7434,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 }),
             ),
           );
-          // Work can arrive during the asynchronous version probe. Check last.
           yield* assertSessionReplaceable(input.threadId);
           const session = context.session;
           // The service keeps this generation current until retirement succeeds.
@@ -7531,7 +7463,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const discardLaunch = (threadId: ThreadId, launch: ClaudeLaunch) =>
       launch.discard.pipe(
         Effect.tapError((error) =>
-          // The owner stays in failedStartupProcessOwners; the next start or stopAll proves its exit.
           Effect.logWarning("claude.session.warm_launch_teardown_unproven", {
             threadId,
             detail: error.message,
@@ -7572,7 +7503,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         retiringWarmProcesses.add(entry);
         yield* proveRetiringWarmProcess(entry).pipe(
           Effect.catch((error) =>
-            // The entry stays owned; the thread's next start or stopAll proves its exit.
             Effect.logWarning("claude.session.warm_launch_teardown_unproven", {
               threadId,
               detail: error.message,
@@ -7638,8 +7568,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       withSessionLifecycleLock(
         input.threadId,
         Effect.gen(function* () {
-          // Only a draft's first launch is prewarmed. Auto mode keeps its version
-          // preflight and model verification on the turn path.
           if (
             (input.provider !== undefined && input.provider !== PROVIDER) ||
             input.resumeCursor !== undefined ||
@@ -7836,10 +7764,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return {};
         };
 
-        /**
-         * Handle AskUserQuestion tool calls by emitting a `user-input.requested`
-         * runtime event and waiting for the user to respond via `respondToUserInput`.
-         */
         const handleAskUserQuestion = (
           context: ClaudeSessionContext,
           toolInput: Record<string, unknown>,
@@ -7862,7 +7786,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               context.turnState?.turnId ??
               (callbackOptions.agentID !== undefined ? context.lastTurnId : undefined);
 
-            // Parse questions from the SDK's AskUserQuestion input.
             const rawQuestions = Array.isArray(toolInput.questions) ? toolInput.questions : [];
             const questions: Array<UserInputQuestion> = rawQuestions.map(
               (q: Record<string, unknown>, idx: number) => ({
@@ -7958,8 +7881,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               } satisfies PermissionResult;
             }
 
-            // Return the answers to the SDK in the expected format:
-            // { questions: [...], answers: { questionText: selectedLabel } }
             return {
               behavior: "allow",
               updatedInput: {
@@ -8098,7 +8019,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               // calls still reach the user instead of becoming unrestricted.
               const requestId = ApprovalRequestId.makeUnsafe(yield* Random.nextUUIDv4);
               const requestType = classifyRequestType(toolName);
-              // The approval detail is persisted with the card; keep credentials out.
               const detail = summarizeToolRequest(
                 toolName,
                 toolInput,
@@ -8144,7 +8064,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                       callbackOptions.suggestions.length > 0,
                     ...(callbackOptions.toolUseID ? { toolUseId: callbackOptions.toolUseID } : {}),
                   },
-                  // The gated tool_use id is the tool row's `toolCallId`.
                   ...(callbackOptions.toolUseID?.trim()
                     ? { toolCallId: callbackOptions.toolUseID.trim() }
                     : {}),
@@ -8293,8 +8212,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           // SDK entrypoints never run background memory consolidation. Keep
           // it off so the identity adds no requests the user did not send.
           ...(synaraChatIdentity ? { autoDreamEnabled: false } : {}),
-          // Pass an explicit window override when selected, and leave the
-          // auto-compact switch and defaults to the native Claude profile.
           ...(requestedAutoCompactWindowTokens !== undefined
             ? { autoCompactWindow: requestedAutoCompactWindowTokens }
             : {}),
@@ -8339,7 +8256,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
         const queryOptions: ClaudeQueryOptions = {
           ...(input.cwd ? { cwd: input.cwd } : {}),
-          // Model identity and the spawn-fixed compaction override are separate settings.
           ...(apiModelId ? { model: apiModelId } : {}),
           pathToClaudeCodeExecutable: claudeExecutable(providerOptions?.binaryPath),
           settingSources: [...CLAUDE_SETTING_SOURCES],
@@ -8484,7 +8400,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             });
           }
 
-          // Populate agent cache in background from first session
           if (!cachedAgentsByKey.has(accountDiscoveryKey)) {
             queryRuntime
               .supportedAgents()
@@ -9439,7 +9354,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 : requireOriginalTurn.pipe(Effect.andThen(Effect.failCause(cause))),
             ),
           );
-          // The uuid makes the CLI report when the model reads the steer.
           const commandUuid = yield* Random.nextUUIDv4;
           const steerMessage = { ...message, uuid: commandUuid } as SDKUserMessage;
           // The queue is unbounded. Keep ownership validation and admission in
@@ -9611,9 +9525,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         });
       });
 
-    // Moves one in-flight foreground Task call to the background (the CLI's
-    // Ctrl+B): the blocking Task tool_result returns immediately, the parent
-    // turn continues, and the task settles later via task_notification.
     const backgroundTask: ClaudeAdapterShape["backgroundTask"] = (threadId, toolUseId) =>
       Effect.gen(function* () {
         const context = yield* requireSession(threadId);
@@ -9623,8 +9534,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         });
       });
 
-    // Queues a mid-task user message for one running subagent; the PreToolUse
-    // hook injects it as additionalContext on the subagent's next tool call.
     const steerSubagent: ClaudeAdapterShape["steerSubagent"] = (
       threadId,
       providerThreadId,
@@ -9639,9 +9548,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             issue: `Subagent '${providerThreadId}' already finished; the message was not delivered.`,
           });
         }
-        // The PreToolUse hook channel is text-only: project every attachment
-        // (images included) as a disk-path reference the subagent can read
-        // with its own tools.
         const attachmentsBlock = buildFileAttachmentsPromptBlock({
           attachments: input.attachments,
           attachmentsDir: serverConfig.attachmentsDir,
@@ -9690,8 +9596,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               "The source Claude session has a turn in flight; Synara will rebuild the fork from its retained transcript.",
           });
         }
-        // An import that continues with another account copies inside the store
-        // holding the original; the caller then moves the copy to its account.
         const importSource = input.requireCompletedSource ? input.importSource : undefined;
         const claudeOptions = importSource
           ? importSource.providerOptions?.claudeAgent
@@ -10045,7 +9949,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         void (async () => {
           for await (const message of queryRuntime) {
             void message;
-            /* consume until closed */
           }
         })().catch(() => undefined);
 
@@ -10163,7 +10066,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return { ...commandsCache.result, cached: true } satisfies ProviderListCommandsResult;
         }
 
-        // 3. Spawn a temporary process for discovery (deduplicating concurrent requests).
         const claudeSdkEnv = yield* resolveClaudeSdkEnv(
           input.homePath,
           input.environment,

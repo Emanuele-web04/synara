@@ -16,9 +16,6 @@ export type HubBaselinePreparation =
   | { readonly status: "completed" | "not-applicable" }
   | { readonly status: "failed"; readonly detail: string };
 
-/**
- * HubOutputReactorShape - Service API for Hub output capture lifecycle.
- */
 export interface HubOutputReactorShape {
   /**
    * Capture a non-Git Hub workspace baseline before provider execution begins.
@@ -29,9 +26,6 @@ export interface HubOutputReactorShape {
    */
   readonly captureBaselineBeforeTurn: (threadId: ThreadId) => Effect.Effect<HubBaselinePreparation>;
 
-  /**
-   * Drop a prepared baseline when provider dispatch fails before a turn starts.
-   */
   readonly cancelPendingTurnBaseline: (threadId: ThreadId) => Effect.Effect<void>;
 
   /**
@@ -53,9 +47,6 @@ export interface HubOutputReactorShape {
   readonly drain: Effect.Effect<void>;
 }
 
-/**
- * HubOutputReactor - Service tag for the Hub output capture worker.
- */
 export class HubOutputReactor extends ServiceMap.Service<HubOutputReactor, HubOutputReactorShape>()(
   "synara/orchestration/Services/HubOutputReactor",
 ) {}

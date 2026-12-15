@@ -13,9 +13,7 @@ import type { ComputerBackend } from "../ComputerBackend.ts";
 import { resolveBrowserHostCapability } from "../../browserAutomation/browserHostRpcClient.ts";
 
 export interface ComputerServiceLiveOptions {
-  /** Inject a real or fake backend. */
   readonly backend?: ComputerBackend;
-  /** Test/embedding override for the final availability decision. */
   readonly supported?: boolean;
   /** Test override for the host platform; defaults to `process.platform`. */
   readonly platform?: NodeJS.Platform;

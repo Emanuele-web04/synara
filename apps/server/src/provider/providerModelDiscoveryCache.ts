@@ -1,13 +1,9 @@
-// FILE: providerModelDiscoveryCache.ts
-// Purpose: Provider-agnostic model catalog cache shared by every adapter's
-//          listModels dispatch. Serves fresh entries instantly, serves stale
-//          entries immediately while revalidating in the background, single-
-//          flights concurrent discovery per key, applies a hard timeout ceiling,
-//          and short-circuits repeated failures so UI retries cannot fan out
-//          into CLI/ACP spawn storms.
-// Layer: Server provider runtime
-// Exports: makeProviderModelDiscoveryCache, ProviderModelDiscoveryCache,
-//          providerModelDiscoveryCacheKey, PROVIDER_MODEL_DISCOVERY_* defaults
+// Provider-agnostic model catalog cache shared by every adapter's
+// listModels dispatch. Serves fresh entries instantly, serves stale
+// entries immediately while revalidating in the background, single-
+// flights concurrent discovery per key, applies a hard timeout ceiling,
+// and short-circuits repeated failures so UI retries cannot fan out
+// into CLI/ACP spawn storms.
 
 import type { ProviderListModelsInput, ProviderListModelsResult } from "@synara/contracts";
 import { Cause, Deferred, Effect, Exit, Option, type Scope } from "effect";
@@ -95,9 +91,7 @@ export interface ProviderModelDiscoveryCache<E> {
     discover: Effect.Effect<ProviderListModelsResult, E>,
     refresh?: ProviderListModelsInput["refresh"],
   ) => Effect.Effect<ProviderListModelsResult, E | ProviderAdapterRequestError>;
-  /** Forget every entry (settings changes, tests). */
   readonly clear: () => void;
-  /** Number of catalog entries currently retained (tests/diagnostics). */
   readonly size: () => number;
 }
 
@@ -170,7 +164,6 @@ const isUsableCatalog = (result: ProviderListModelsResult): boolean =>
   result.models.length > 0 && result.error === undefined && result.degraded !== true;
 
 export interface PersistedModelCatalogEntryInput {
-  /** Serialized ProviderModelDiscoveryCacheKey — the map key. */
   readonly key: string;
   readonly result: ProviderListModelsResult;
   readonly storedAt: number;

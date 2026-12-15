@@ -1,4 +1,3 @@
-// Chooses how a pre-migration snapshot copies the database file on this platform.
 import { runProcess } from "../processRunner.ts";
 import type { MigrationSnapshotCopier } from "./MigrationBackup.ts";
 

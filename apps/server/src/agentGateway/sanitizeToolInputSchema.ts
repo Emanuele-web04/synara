@@ -26,7 +26,6 @@ const defNameOf = (ref: string): string | undefined => {
 const cloneJsonRecord = (value: Record<string, unknown>): Record<string, unknown> =>
   JSON.parse(JSON.stringify(value));
 
-/** Every `#/$defs/<Name>` target reachable inside a subtree. */
 const collectRefTargets = (node: unknown, into: Set<string>): void => {
   if (Array.isArray(node)) {
     for (const child of node) collectRefTargets(child, into);
@@ -40,7 +39,6 @@ const collectRefTargets = (node: unknown, into: Set<string>): void => {
   for (const value of Object.values(node)) collectRefTargets(value, into);
 };
 
-/** `$defs` entries that can reach themselves through local references. */
 const findRecursiveDefNames = (defs: Record<string, unknown>): ReadonlySet<string> => {
   const edges = new Map<string, ReadonlySet<string>>();
   for (const [name, body] of Object.entries(defs)) {

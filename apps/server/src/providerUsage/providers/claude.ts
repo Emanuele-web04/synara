@@ -1,5 +1,4 @@
-// FILE: providerUsage/providers/claude.ts
-// Purpose: Live Claude (Anthropic) usage fetcher. Reads the Claude Code OAuth token from
+// Live Claude (Anthropic) usage fetcher. Reads the Claude Code OAuth token from
 // ~/.claude/.credentials.json or the macOS keychain ("Claude Code-credentials", possibly
 // hex-encoded) read-only, and calls the OAuth usage endpoint, mapping the 5h/weekly windows,
 // the per-model weekly windows (Fable, Sonnet, Opus) + extra-usage credits.
@@ -510,7 +509,6 @@ async function nudgeClaudeCliAuthRefresh(ctx: ProviderUsageContext): Promise<boo
   }
 }
 
-/** Test-only: replace the CLI nudge (lock + exec) and clear its cooldown memory. */
 export function __setClaudeAuthNudgeDepsForTests(deps: Partial<ClaudeAuthNudgeDeps> | null): void {
   authNudgeDeps = { ...defaultAuthNudgeDeps, ...(deps ?? {}) };
   authNudgeNotBeforeMs.clear();

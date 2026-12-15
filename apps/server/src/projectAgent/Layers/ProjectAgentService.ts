@@ -241,8 +241,6 @@ const disconnectedWorkerEventId = (threadId: ThreadId, sessionUpdatedAt: string)
 const isLiveWorkerSession = (session: ProviderSession) =>
   session.status !== "error" && session.status !== "closed";
 
-// A wake claim stays fresh long enough to cover crash-vs-slow dispatch; an
-// expired claim means the earlier runNow threw and the range is re-dispatched.
 const WAKE_CLAIM_TTL_MS = 10 * 60_000;
 // A busy marker younger than this while the coordinator thread is mid-turn
 // (or awaiting approvals) is live work, not a crash: recovery must not
@@ -658,8 +656,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
         .pipe(Effect.mapError(toServiceError("Failed to update managed worker.")));
       let persistedWorker = updated;
       if (!saved.applied) {
-        // CAS miss: a concurrent write moved the row. Re-read once and apply
-        // the settle facts on top — losing a settle is worse than retrying.
         const fresh = yield* repository
           .findManagedWorkerByThread(worker.threadId)
           .pipe(Effect.mapError(toServiceError("Failed to re-read managed worker.")));
@@ -691,10 +687,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
       return persistedWorker;
     });
 
-  // Apply one settle/stuck event to a managed worker: post the compact system
-  // row into the coordinator thread, update the durable worker row, then post
-  // the all-workers roll-up once every worker in the creation batch has
-  // settled. Each creation batch gets one summary across all follow-up turns.
   const recordWorkerMonitorEvent = (input: {
     readonly worker: ProjectManagedWorker;
     readonly eventType: string;
@@ -851,8 +843,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
       const batch = yield* repository
         .listManagedWorkersByBatch({ projectId: worker.projectId, batchId: worker.batchId })
         .pipe(Effect.mapError(toServiceError("Failed to load worker batch.")));
-      // The just-written row is freshest; swap it into the batch listing in
-      // case a concurrent ingest left the read behind.
       const peers = input.replayDelivery
         ? batch
         : batch.map((row) => (row.threadId === worker.threadId ? worker : row));
@@ -2077,9 +2067,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
           alreadyCovered ||
           (!excluded && assignedCoverage < PROJECT_AGENT_INITIAL_SUMMARY_THREAD_COUNT);
         if (covered && !alreadyCovered && !excluded) assignedCoverage += 1;
-        // Only write when something actually changed: this runs inside every
-        // digest refresh, and unconditional upserts reset lastSummarizedAt and
-        // churn the row for every indexed thread each time.
         const next = {
           projectId,
           threadId: thread.threadId,
@@ -2496,11 +2483,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
       Effect.asVoid,
     );
 
-  // ===== Groups: memory, library, threads, and lifecycle helpers =====
-
-  // The library root is the group's writable artifact store. Resolution
-  // mirrors the WS `resolveGroupLibrary` gate: the (optional) config supplies
-  // libraryPath, and the root is re-validated against workspace/state roots.
   const resolveGroupLibraryRoot = (projectId: ProjectId) =>
     Effect.gen(function* () {
       const agentConfig = yield* repository
@@ -3470,8 +3452,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
             coordinatorThreadId,
             coordinatorName,
             coordinatorModelSelection: input.coordinatorModelSelection,
-            // Omitted fields keep their stored values; `null` clears (handled
-            // per-field below for the clearable ones).
             ...(input.coordinatorProviderOptions
               ? { coordinatorProviderOptions: input.coordinatorProviderOptions }
               : existingConfig?.coordinatorProviderOptions
@@ -3499,7 +3479,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
               : existingConfig?.goal
                 ? { goal: existingConfig.goal }
                 : {}),
-            // `null` clears the field; absent keeps the stored value.
             ...(input.icon === null
               ? {}
               : input.icon !== undefined
@@ -4532,9 +4511,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 projectId: input.projectId,
                 coordinatorThreadId: agentConfig?.coordinatorThreadId ?? null,
               });
-              // Only threads living IN the group project are deleted —
-              // linked-repo workers are detached (their task rows die with the
-              // group's data) and left running.
               const groupShells = shells.filter((shell) => shell.projectId === input.projectId);
               const root = yield* resolveLibraryRoot({
                 stateDir: serverConfig.stateDir,
@@ -4675,9 +4651,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 const moved = yield* moveLibraryToTrash(root);
                 if (!moved) libraryLeftOnDiskPath = root;
               }
-              // The context mirror directory is app-owned state (documents +
-              // the managed default library root when it lived under
-              // project-context).
               yield* Effect.tryPromise({
                 try: () =>
                   fs.rm(projectContextRoot(serverConfig.stateDir, input.projectId), {
@@ -5599,8 +5572,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const isCoordinator = role === "coordinator";
         // A mate's chat follows the Mates rules, not the coordinator intro, playbook and watch.
         const isMate = isCoordinator && (yield* isMateHub(principal.projectId));
-        // A direct turn can bypass the Mates page. Its Hub records belong to the
-        // same access decision as the Mate instructions and tools.
         if (isMate && requiresServerAlto() && !(yield* Effect.promise(checkServerAltoAccess))) {
           return "";
         }
@@ -6527,8 +6498,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const interruptedAt =
             confirmedInterruption?.updatedAt ??
             (session?.status === "interrupted" ? session.updatedAt : undefined);
-          // Stop can clear the session's turn id. Only borrow the projected turn
-          // when it was finalized by this exact interruption.
           const replyTurnId =
             deliveryTurnId ??
             (interrupted &&
@@ -7316,10 +7285,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
             worker.settleOutcome !== recovery.worker.settleOutcome)
         )
           return;
-        // Turn ownership: "user" requests belong to the person at the
-        // keyboard; ladder-originated commands carry the recovery prefix;
-        // everything else (coordinator dispatch, automation wake) monitors
-        // as "coordinator".
         const origin =
           input.dispatchOrigin === "user"
             ? ("user" as const)
@@ -7456,7 +7421,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
           yield* persistWorkerResolve({ needsYou: false, needsYouAt: null });
           return { resolved: true };
         }
-        // retry — re-dispatch the recorded task prompt as a queued turn.
         const prompt = worker.taskPrompt;
         if (prompt === null || prompt.trim().length === 0) {
           return yield* Effect.fail(
@@ -7921,7 +7885,6 @@ export const makeProjectAgentService = Effect.gen(function* () {
   return impl satisfies ProjectAgentServiceShape;
 });
 
-// A disabled feature gets the inert face; every build currently gets the service.
 export const ProjectAgentServiceLive = Layer.effect(
   ProjectAgentService,
   makeProjectAgentService.pipe(

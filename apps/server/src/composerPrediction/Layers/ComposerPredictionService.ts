@@ -1,11 +1,3 @@
-// FILE: ComposerPredictionService.ts (layer)
-// Purpose: Composer predictions. Reads the thread from the projection, checks that the
-//          expected turn is still the settled latest one, builds a bounded transcript, and
-//          asks the chat's own provider instance for one predicted next user message
-//          through the isolated text-generation path. Decisions live in
-//          `composerPrediction.ts`.
-// Layer: Server service
-
 import type { ComposerPredictionOutcome, ThreadId, TurnId } from "@synara/contracts";
 import { Cause, Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Schema } from "effect";
 
@@ -38,10 +30,8 @@ export const COMPOSER_PREDICTION_TIMEOUT = Duration.seconds(20);
  */
 export const COMPOSER_PREDICTION_START_DELAY = Duration.seconds(1);
 
-/** Answers kept so another window or device asking for the same turn starts no second CLI. */
 const ANSWER_CACHE_LIMIT = 64;
 
-/** Completed generation times kept per route to decide when a second attempt is worth it. */
 const RECENT_DURATION_SAMPLES = 5;
 
 interface ComposerPredictionAnswer {
@@ -69,7 +59,6 @@ const FAILURE_REASONS: ReadonlySet<ComposerPredictionUnavailableReason> = new Se
   "unexpected-failure",
 ]);
 
-/** The model's own answer: a suggestion, or its decision that there is none. */
 const modelAnswer = (suggestion: string | null): ComposerPredictionAnswer =>
   suggestion ? { suggestion, outcome: "suggested" } : { suggestion: null, outcome: "none" };
 
@@ -85,7 +74,6 @@ const make = Effect.fnUntraced(function* (options: { readonly startDelay: Durati
   const textGeneration = yield* TextGeneration;
   const layerScope = yield* Effect.scope;
   const pending = new Map<string, SharedPrediction>();
-  // Keyed by provider instance and model: how long this route's generations usually take.
   const recentDurationsMs = new Map<string, ReadonlyArray<number>>();
   // Keyed by thread, turn and route, oldest first: the model's answer, including "none".
   const answers = new Map<string, string | null>();

@@ -1,8 +1,3 @@
-// FILE: AcpSdk.ts
-// Purpose: Single memoized loader for the Agent Client Protocol SDK runtime values.
-// Layer: Provider ACP runtime helper
-// Exports: AcpSdkModule, loadAcpSdk
-
 import { lazyModule } from "../../lazyModule.ts";
 
 export type AcpSdkModule = typeof import("@agentclientprotocol/sdk");

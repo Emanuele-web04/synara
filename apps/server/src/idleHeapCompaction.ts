@@ -1,8 +1,3 @@
-// FILE: idleHeapCompaction.ts
-// Purpose: Returns unused V8 heap to the OS once the desktop backend goes quiet.
-// Layer: Server runtime memory helper
-// Exports: the pure trigger decision and the desktop timer setup.
-
 import { performance, type EventLoopUtilization } from "node:perf_hooks";
 import * as V8 from "node:v8";
 import * as VM from "node:vm";
@@ -114,7 +109,6 @@ function isIdleHeapCompactionDisabled(): boolean {
   return value !== undefined && DISABLE_VALUES.has(value);
 }
 
-// Starts the quiet-loop heap compaction for the desktop backend.
 export function startIdleHeapCompaction(input: {
   readonly mode: RuntimeMode;
   readonly hasActiveWork: () => boolean;

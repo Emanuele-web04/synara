@@ -1,11 +1,7 @@
-// FILE: sshHostRecords.ts
-// Purpose: The desktop's own record of each SSH host it manages. SSH hosts have no account row
-//          (ADR 0017), so this file per host is their identity on this desktop: alias and
-//          route, the host's environment id, label, and whether to reconnect on startup.
-//          Records are scoped to the signed-in account so another account never sees them.
-// Layer: Desktop-managed SSH hosts (controller side)
-// Exports: SshHostRecord, sshHostId, isSshHostId, listSshHostRecords, readSshHostRecord,
-//          writeSshHostRecord, mutateSshHostRecord, sshHostAsAccountHost
+// The desktop's own record of each SSH host it manages. SSH hosts have no account row
+// (ADR 0017), so this file per host is their identity on this desktop: alias and
+// route, the host's environment id, label, and whether to reconnect on startup.
+// Records are scoped to the signed-in account so another account never sees them.
 
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -104,7 +100,6 @@ export function writeSshHostRecord(baseDir: string, record: SshHostRecord): Prom
   );
 }
 
-/** Merge against the latest record under the same lock used by setup, disconnect and forget. */
 export function mutateSshHostRecord(
   baseDir: string,
   binding: RemoteAccountBinding,

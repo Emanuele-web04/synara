@@ -163,7 +163,6 @@ const APP_CHANGE_TIMEOUT_MS = 10_000;
 /** Upper bound for an explicit wait, so a typo cannot hang a turn. */
 export const DEVICE_WAIT_MAX_MS = 30_000;
 
-/** USB HID keyboard usages used for editing chords. */
 const HID_USAGE = { a: 0x04, returnKey: 0x28, deleteKey: 0x2a } as const;
 
 export interface DeviceSettleOutcome {
@@ -182,7 +181,6 @@ export interface DeviceObservation extends DeviceSettleOutcome {
 export type DeviceTextMethod = "auto" | "keys" | "value";
 
 export interface DeviceTextEntryOutcome {
-  /** How the text went in: keystrokes, or the field's value set directly. */
   readonly method: "keys" | "value";
   readonly submitted: boolean;
 }
@@ -248,12 +246,10 @@ export class DeviceManager {
   private readonly now: () => number;
 
   private readonly threads = new Map<string, ThreadAttachment>();
-  /** Availability + device list from the most recent discovery; see `snapshot`. */
   private lastDiscovery: {
     readonly availability: DeviceAvailability;
     readonly devices: readonly DeviceDescriptor[];
   } | null = null;
-  /** Devices this manager booted, and therefore may shut down again. */
   private readonly synaraBooted = new Set<string>();
   /**
    * Boots still running. A device being booted can still read as shut down in
@@ -348,14 +344,10 @@ export class DeviceManager {
     });
   }
 
-  // ── Events ─────────────────────────────────────────────────────────
-
   onEvent(listener: DeviceEventListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-
-  // ── Queries ────────────────────────────────────────────────────────
 
   async availability(): Promise<DeviceAvailability> {
     return await this.backend.availability();
@@ -430,8 +422,6 @@ export class DeviceManager {
       this.clearIdleTimer(udid);
     }
   }
-
-  // ── Boot / shutdown ────────────────────────────────────────────────
 
   async boot(udid: string, signal?: AbortSignal): Promise<DeviceBootResult> {
     this.assertNotDisposed();
@@ -526,7 +516,6 @@ export class DeviceManager {
   async shutdown(udid: string, onlyIfIdle = false): Promise<void> {
     await this.stopRecordingIfActive(udid).catch(() => undefined);
     await this.stopStream(udid, onlyIfIdle ? this.disposal.signal : undefined);
-    // Stream teardown yields: a new tool, user attachment or viewer may arrive meanwhile.
     if (onlyIfIdle && (this.disposed || this.isDeviceBusy(udid))) return;
     const attachedTokens = onlyIfIdle
       ? new Map(
@@ -552,8 +541,6 @@ export class DeviceManager {
     }
     await this.publishAllThreads();
   }
-
-  // ── Attachment ─────────────────────────────────────────────────────
 
   /**
    * Point a thread at a device and bring its stream up.
@@ -613,7 +600,6 @@ export class DeviceManager {
 
     while (!this.disposed) {
       const attachment = this.threads.get(threadId);
-      // Superseded or gone: another attach owns this thread's state now.
       if (!attachment || attachment.attachToken !== token) return;
 
       if (
@@ -706,7 +692,6 @@ export class DeviceManager {
     return await this.publish(threadId);
   }
 
-  /** Thread archive or deletion is terminal for its attachment; treat it as a detach. */
   async handleThreadRemoved(threadId: string): Promise<void> {
     if (!this.threads.has(threadId)) return;
     await this.detach(threadId);
@@ -716,8 +701,6 @@ export class DeviceManager {
     this.threads.delete(threadId);
     for (const device of devices) this.updateIdleTimer(device);
   }
-
-  // ── Streaming ──────────────────────────────────────────────────────
 
   /**
    * Register a WebSocket sink for a device's video. The backend stream is
@@ -759,8 +742,6 @@ export class DeviceManager {
       }
     };
   }
-
-  // ── Control plane ──────────────────────────────────────────────────
 
   async tap(udid: string, x: number, y: number, options: DeviceTapOptions = {}): Promise<void> {
     await this.withDeviceAction(udid, () => this.backend.tap(udid, x, y, options));
@@ -901,7 +882,6 @@ export class DeviceManager {
     };
   }
 
-  /** What is on screen right now, to tell a moving list from a stuck one. */
   private treeFingerprint(root: DeviceUiNode): string {
     return visibleLabels(root).join("|");
   }
@@ -914,7 +894,6 @@ export class DeviceManager {
     await this.withDeviceAction(udid, () => this.backend.swipe(udid, gesture, options));
   }
 
-  /** A stationary frame alone can also be an off-screen or keyboard-covered control. */
   private isFixedChrome(root: DeviceUiNode, target: DeviceUiNode, chrome = false): boolean {
     const ownsChrome =
       chrome ||
@@ -1012,7 +991,6 @@ export class DeviceManager {
     return { method, submitted: submit };
   }
 
-  /** Select all, then delete: the hardware-keyboard way to empty a field. */
   private async clearFocusedField(udid: string, signal?: AbortSignal): Promise<void> {
     await this.pressKey(udid, HID_USAGE.a, ["command"], signal);
     await this.pressKey(udid, HID_USAGE.deleteKey, [], signal);
@@ -1036,8 +1014,6 @@ export class DeviceManager {
       this.backend.keyEvent(udid, { keyCode, modifiers, direction: "up" }),
     );
   }
-
-  // ── Observation ────────────────────────────────────────────────────
 
   /**
    * Wait until the screen stops changing, or the deadline passes.
@@ -1150,7 +1126,6 @@ export class DeviceManager {
             changed: false,
           };
         }
-        // The unchanged grace window can replace settling when it covers the quiet period.
         if (
           change.lastRoot !== null &&
           (options.quietMs ?? DEVICE_SETTLE_DEFAULTS.quietMs) <=
@@ -1369,12 +1344,10 @@ export class DeviceManager {
     return await this.withDeviceAction(udid, () => this.backend.describeUi(udid));
   }
 
-  /** Native screen size and scale for clients receiving resized video. */
   frameGeometry(udid: string): DeviceGeometry | null {
     return this.backend.geometry(udid);
   }
 
-  /** The screen in points: helper geometry when attached, else the tree's root. */
   async pointSize(
     udid: string,
   ): Promise<{ readonly width: number; readonly height: number } | null> {
@@ -1384,8 +1357,6 @@ export class DeviceManager {
     if (tree === null || tree.root.frame.width <= 0 || tree.root.frame.height <= 0) return null;
     return { width: tree.root.frame.width, height: tree.root.frame.height };
   }
-
-  // ── Agent integration ──────────────────────────────────────────────
 
   /**
    * Wrap one agent-driven action so the pane can show its "agent is using this
@@ -1456,7 +1427,6 @@ export class DeviceManager {
     for (const udid of devices) this.updateIdleTimer(udid);
   }
 
-  /** Auto-open the pane when an agent puts an app on a device. */
   requestOpenPane(threadId: string, udid: string, reason: DeviceOpenPaneReason): void {
     this.threadState(threadId).paneSurfacedUdid = udid;
     this.emit({
@@ -1497,12 +1467,6 @@ export class DeviceManager {
     await this.publish(threadId, { reuseDiscovery: true });
   }
 
-  // ── Lifecycle ──────────────────────────────────────────────────────
-
-  /**
-   * App quit: shut down everything Synara booted, leave the user's devices
-   * alone, and release the backend.
-   */
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposal.abort();
@@ -1515,7 +1479,6 @@ export class DeviceManager {
     for (const [, timer] of this.idleTimers) this.cancel(timer);
     this.idleTimers.clear();
     await Promise.allSettled(this.idleShutdowns.values());
-    // Snapshotted: both loops mutate the set they are walking.
     const recording = Array.from(this.recording);
     const booted = Array.from(this.synaraBooted);
     // Terminal backend cleanup closes the streams. A normal stream stop can
@@ -1530,8 +1493,6 @@ export class DeviceManager {
     this.listeners.clear();
     await this.backend.dispose().catch(() => undefined);
   }
-
-  // ── Internals ──────────────────────────────────────────────────────
 
   private threadState(threadId: string): ThreadAttachment {
     let attachment = this.threads.get(threadId);
@@ -1590,7 +1551,6 @@ export class DeviceManager {
     return false;
   }
 
-  /** Reuse the existing grace period whenever the last real consumer goes away. */
   private updateIdleTimer(udid: string): void {
     if (this.disposed || !this.synaraBooted.has(udid)) return;
     if (this.isDeviceBusy(udid)) {
@@ -1827,7 +1787,6 @@ export class DeviceManager {
 
   private async shutdownIfStillIdle(udid: string): Promise<void> {
     if (this.disposed) return;
-    // Re-checked at fire time: a thread may have re-attached during the wait.
     if (this.isDeviceBusy(udid) || !this.synaraBooted.has(udid)) return;
     await this.shutdown(udid, true).catch(() => undefined);
   }
@@ -1935,7 +1894,6 @@ export class DeviceManager {
     return state;
   }
 
-  /** A boot or shutdown changes the device list every open pane is showing. */
   private async publishAllThreads(): Promise<void> {
     for (const [threadId] of this.threads) await this.publish(threadId);
   }

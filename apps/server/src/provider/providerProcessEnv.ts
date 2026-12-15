@@ -1,8 +1,3 @@
-// FILE: providerProcessEnv.ts
-// Purpose: Builds account-isolated environments for provider runtimes and probes.
-// Layer: Provider runtime utility
-// Exports: provider environment driver types, key mappings, and buildProviderProcessEnv
-
 import { defaultInstanceIdForDriver, type ProviderInstanceId } from "@synara/contracts";
 import { expandProviderAccountHomePath } from "../providerAccountHomePath.ts";
 import { chmodSync, mkdirSync } from "node:fs";
@@ -56,7 +51,6 @@ export const MODEL_PROVIDER_API_KEY_ENV_MAPPINGS: ReadonlyArray<{
 
 const MODEL_PROVIDER_ACCOUNT_ENV_KEYS = new Set<string>([
   ...MODEL_PROVIDER_API_KEY_ENV_MAPPINGS.flatMap(({ envKeys }) => envKeys),
-  // Provider routing and alternate direct credentials used by Pi/OpenCode-compatible drivers.
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
   "OPENAI_API_BASE",
@@ -165,7 +159,6 @@ const GROK_ACCOUNT_ENV_KEYS = new Set<string>([
 
 const CURSOR_ACCOUNT_ENV_KEYS = new Set<string>(["CURSOR_API_KEY"]);
 
-/** Preserve the platform's environment-key semantics when copying a process environment. */
 export function normalizeProviderProcessEnvironment(
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = process.platform,
@@ -382,7 +375,6 @@ function isProviderAccountEnvKey(driver: ProviderProcessEnvDriver, rawKey: strin
     case "pi":
       return isModelProviderAccountEnvKey(key) || key.startsWith("PI_");
     case "omp":
-      // Oh My Pi is a Pi fork: PI_CODING_AGENT_DIR/PI_CONFIG_DIR select its profile.
       return isModelProviderAccountEnvKey(key) || key.startsWith("PI_") || key.startsWith("OMP_");
   }
 }

@@ -43,7 +43,6 @@ import {
  */
 export type RejectedSvgPart = (part: { what: string; reason: string }) => void;
 
-/** Editor imports are strict: an SVG part the subset refuses refuses the whole import. */
 export const refuseSvgPart: RejectedSvgPart = ({ what, reason }) => {
   throw new Error(`Unsupported SVG: ${what} (${reason}).`);
 };
@@ -115,7 +114,6 @@ export const DESIGN_MAPPED_TAG_CSS = [
   "nobr{white-space:nowrap}",
 ].join("\n");
 
-/** Parents whose content model the HTML parser enforces: a rewritten tag here is unwrapped. */
 const STRUCTURED_PARENTS = new Set([
   "table",
   "thead",
@@ -126,11 +124,9 @@ const STRUCTURED_PARENTS = new Set([
   "select",
   "optgroup",
 ]);
-/** Inline boxes whose content flows with the text around them. */
 const INLINE_FLOW_TAGS = new Set(
   "span a b i u s em strong small sub sup mark code label".split(" "),
 );
-/** Inline-level by default: inline flow boxes plus replaced and control elements. */
 const INLINE_LEVEL_TAGS = new Set([
   ...INLINE_FLOW_TAGS,
   ..."button input textarea select img br progress meter svg".split(" "),
@@ -145,14 +141,12 @@ const preservesWhitespace = (tag: string, style: string) => {
     /preserve|break-spaces/i.test(declared.get("white-space-collapse") ?? "")
   );
 };
-/** Whether an element sits in a line with the text around it (unknown displays count as inline). */
 function isInlineLevel(tag: string, style: string): boolean {
   const display = displayOf(style);
   if (display) return !/^(?:block|flex|grid|table|list-item|flow-root)\b/.test(display);
   return INLINE_LEVEL_TAGS.has(tag);
 }
 
-/** A parent element, as the import sees it: the tag it stores and its own inline style. */
 export type DesignImportAncestor = { tag: string; style: string };
 
 export type DesignImportOptions = {
@@ -162,17 +156,13 @@ export type DesignImportOptions = {
    * silently.
    */
   note?: (message: string) => void;
-  /** Filled with the tag the HTML used for each layer stored under a neutral tag. */
   sourceTags?: Map<string, string>;
-  /** Where the forest goes, nearest first, ending with the frame root (a `div`). */
   ancestors?: readonly DesignImportAncestor[];
 };
 
-/** The first 10 items, then a count of the rest. */
 const listOf = (items: ReadonlySet<string>) =>
   [...items].slice(0, 10).join(", ") + (items.size > 10 ? `, and ${items.size - 10} more` : "");
 
-/** One line per kind of change, each listing what it changed. */
 function importNotes() {
   const kinds = {
     replaced: new Set<string>(),
@@ -279,7 +269,6 @@ function countSubtree(node: DefaultTreeAdapterTypes.ChildNode, limit: number): n
 const styleOf = (node: DefaultTreeAdapterTypes.Element) =>
   node.attrs.find((attr) => !attr.namespace && attr.name === "style")?.value ?? "";
 
-/** A parsed child as its parent's whitespace rule sees it. */
 type ChildKind = "blank" | "inline" | "block" | "none";
 
 /**
@@ -299,7 +288,6 @@ export function importDesignLayers(
   rejected: RejectedSvgPart = refuseSvgPart,
   options: DesignImportOptions = {},
 ): DesignLayerTree {
-  // Content inserted into an SVG element is parsed as SVG, as a browser parses it there.
   const svgParent = parentTag !== undefined && DESIGN_SVG_TAGS.has(parentTag);
   const context = parentTag
     ? defaultTreeAdapter.createElement(
@@ -397,13 +385,11 @@ export function importDesignLayers(
     return id;
   };
   const notes = importNotes();
-  /** The stored parent, whether a paragraph encloses it, and whether white space is kept. */
   type Context = { parent: DesignImportAncestor; inParagraph: boolean; preserve: boolean };
   type Fate =
     | { kind: "keep"; tag: string; style: string }
     | { kind: "unwrap" }
     | { kind: "remove"; reason: string };
-  /** What a parsed HTML element becomes under `context`; the same answer on every call. */
   const fateOf = (node: ParsedElement, context: Context): Fate => {
     const source = node.tagName;
     if (DESIGN_HTML_TAGS.has(source)) return { kind: "keep", tag: source, style: "" };
@@ -605,7 +591,6 @@ const styleEntries = (style: string) =>
     `${item.value}${item.important ? " !important" : ""}`,
   ]);
 
-/** `key: value` as exactly one declaration of that property, or a refusal. */
 function singleDeclaration(property: string, key: string, value: string): postcss.Declaration {
   const candidate = postcss.parse(`a{${key}:${value}}`);
   const rule = candidate.first;
@@ -725,7 +710,6 @@ export type DesignLayerEditResult = {
 
 type FrameContext = { style: string; width: number; height: number };
 
-/** "operations[2] (set_styles on layer x)": how a refusal names the operation it stopped at. */
 function describeOperation(index: number, operation: DesignLayerEdit): string {
   const target =
     "nodeId" in operation
@@ -766,7 +750,6 @@ function applyDesignLayerOperations(
     (tree.nodes.find((node) => node.type === "element" && node.children.includes(id)) as
       | MutableElement
       | undefined) ?? null;
-  /** A text layer has no style, attributes or children: the refusal names its element. */
   const requireElement = (id: string) => {
     const node = requireNode(id);
     if (node.type === "element") return node;
@@ -777,7 +760,6 @@ function applyDesignLayerOperations(
         : "This operation requires an element layer.",
     );
   };
-  /** The text layers an element holds, as a refused set_text names them (the first five). */
   const textLayersInside = (element: MutableElement) => {
     const found: string[] = [];
     const visit = (id: string) => {
@@ -839,7 +821,6 @@ function applyDesignLayerOperations(
     }
     return [...chain, { tag: "div", style: frameStyle }];
   };
-  /** Parsed once, stylesheets inlined; what the import changed and the inliner dropped is reported. */
   const importHtml = (html: string, css: string | undefined, parentId: string | null) => {
     const sheets = css ? [css] : [];
     const sourceTags = new Map<string, string>();
@@ -887,8 +868,6 @@ function applyDesignLayerOperations(
             applied.push({ type: "set_text", nodeId: node.id, text });
             break;
           }
-          // A text block's element: all of its content becomes this one plain text, its
-          // styled spans included.
           if (designTextBlockKind(nodes, node.id) === null)
             throw new Error(
               `set_text requires a text-layer ID, or the ID of an element that holds only text and styled spans. ${textLayersInside(node)}`,
@@ -943,7 +922,6 @@ function applyDesignLayerOperations(
               );
             if (value === null) delete node.attributes[key];
             else if (key === "style") {
-              // Same value checks as set_styles; an empty result removes the attribute.
               const style = patchStyles("", Object.fromEntries(styleEntries(value)), rejected);
               if (style) node.attributes.style = style;
               else delete node.attributes.style;
@@ -1136,7 +1114,6 @@ export function editDesignLayers(
     assertRenderable(result.layers);
   } catch (error) {
     if (!options.agent) throw error;
-    // Only on refusal: replay growing prefixes to find the operation that broke the nesting.
     for (let index = 0; index < operations.length - 1; index++) {
       if (!STRUCTURAL.has(operations[index]!.type)) continue;
       const prefix = applyDesignLayerOperations(

@@ -1,11 +1,8 @@
-// FILE: gitlabInboxIssues.ts
-// Purpose: Read-only GitLab issues for the code review inbox. A project whose preferred GitLab
-//          remote resolves lists that project's issues through `glab`, as inbox issue rows with
-//          a `host/namespace/project` repository reference. Projects without a GitLab remote add
-//          nothing, and a missing or signed-out `glab` becomes a per-project note, never a
-//          failure of the GitHub list.
-// Layer: GitHub inbox service (GitLab source)
-// Exports: resolveGitLabProject, buildGitLabInboxRows, makeGitLabInboxIssues
+// Read-only GitLab issues for the code review inbox. A project whose preferred GitLab
+// remote resolves lists that project's issues through `glab`, as inbox issue rows with
+// a `host/namespace/project` repository reference. Projects without a GitLab remote add
+// nothing, and a missing or signed-out `glab` becomes a per-project note, never a
+// failure of the GitHub list.
 
 import type {
   GitHubInboxItem,
@@ -64,7 +61,6 @@ export function resolveGitLabProject(input: {
   });
 }
 
-/** One row per GitLab issue, carrying every local project that has the same GitLab remote. */
 export function buildGitLabInboxRows(input: {
   readonly repository: string;
   readonly projects: ReadonlyArray<OrchestrationProject>;
@@ -78,7 +74,6 @@ export function buildGitLabInboxRows(input: {
           repository: input.repository,
           issue: { ...issue, stateReason: null },
           viewerInvolvement: NOT_INVOLVED,
-          // Pins are keyed to GitHub repositories and cleaned up against them.
           isPinned: false,
         }),
       ),

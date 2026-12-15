@@ -1,11 +1,5 @@
-// FILE: accountSignInTiming.ts
-// Purpose: One server log line per sign-in with how long each step took, so a
-//          report of a slow sign-in says which account request was slow.
-// Layer: Server account session (logging only)
-
 import { logAccountSession } from "./accountAuth";
 
-/** The requests a sign-in waits on, in the order they normally run. */
 export type SignInStep =
   | "instance"
   /** SSO only: the browser leg, from the authorize URL to the loopback callback. */
@@ -21,14 +15,9 @@ export type SignInStep =
 export type SignInOutcome = "signed_in" | "signed_out" | "failed";
 
 export interface SignInTiming {
-  /** Runs `run`, recording its duration under `step` whether it resolves or throws. */
   measure<A>(step: SignInStep, run: () => Promise<A>): Promise<A>;
   /** Holds the log line until `work` settles, for steps that run after the answer. */
   waitFor(work: Promise<unknown>): void;
-  /**
-   * Passes `result` through unchanged and writes the log line once it has
-   * settled and every measured step has finished.
-   */
   settle<A extends { readonly state: string }>(result: Promise<A>): Promise<A>;
 }
 

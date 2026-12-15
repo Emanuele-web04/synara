@@ -1,8 +1,3 @@
-// FILE: gitActionPullRequest.ts
-// Purpose: Convert successful GitHub actions to durable thread-link observations.
-// Layer: Server git helpers
-// Exports: pullRequestFromGitActionResult, refreshReopenedThreadPullRequest
-
 import {
   CommandId,
   type GitRunStackedActionResult,
@@ -33,7 +28,6 @@ export function pullRequestFromGitActionResult(
   };
 }
 
-/** A successful reopen refreshes an existing link. The serialized sync also honors later unlinks. */
 export function refreshReopenedThreadPullRequest<A, E, R>(input: {
   thread: Pick<OrchestrationThreadShell, "id" | "pullRequests">;
   repository: string;

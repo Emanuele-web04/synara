@@ -209,7 +209,6 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
           ),
         );
       env.PWD = isolatedCwd;
-      // Titles, commits and recaps follow the same identity rules as chat.
       const synaraIdentity = isDefaultClaudeIdentityRoute({
         instanceId: modelSelection.instanceId,
         options: providerOptions?.claudeAgent,

@@ -1,8 +1,3 @@
-// FILE: AcpSessionRuntime.ts
-// Purpose: Owns one authenticated ACP process, session setup, configuration, and event stream.
-// Layer: Provider ACP runtime
-// Exports: AcpSessionRuntime and its typed runtime factory contracts.
-
 import { randomUUID } from "node:crypto";
 import type * as Acp from "@agentclientprotocol/sdk";
 import { resolveExecutionWorkingDirectory } from "@synara/shared/wslBridge";
@@ -379,7 +374,6 @@ export function runAcpFreshSessionSetup<A>(
 }
 
 export interface AcpSessionRuntimeOptions {
-  /** Adapter-owned identity for separating concurrent assistant streams. */
   readonly assistantItemScope?: (
     metadata: Record<string, unknown> | undefined,
   ) => string | undefined;
@@ -398,10 +392,6 @@ export interface AcpSessionRuntimeOptions {
   readonly validateInitializeResult?: (
     initializeResult: Acp.InitializeResponse,
   ) => Effect.Effect<void, AcpErrors.AcpError>;
-  /**
-   * Provider-specific metadata attached as `_meta` to session/new, session/load,
-   * and session/resume requests. Grok registers client hooks through it.
-   */
   readonly sessionMeta?: Record<string, unknown>;
   /**
    * Retries one fresh `session/new` when the failure matches the policy (e.g.
@@ -409,11 +399,6 @@ export interface AcpSessionRuntimeOptions {
    * resume/load, where repeating the request would make delivery ambiguous.
    */
   readonly freshSessionRetry?: AcpFreshSessionRetryPolicy;
-  /**
-   * Per-step startup budgets. Adapters with slow-but-healthy handshakes
-   * (Keychain prompts, enterprise proxies) override individual entries; the
-   * rest fall back to DEFAULT_ACP_SESSION_STARTUP_TIMEOUTS.
-   */
   readonly startupTimeouts?: Partial<AcpSessionStartupTimeouts>;
   /**
    * When to send the ACP `authenticate` request during start.
@@ -441,7 +426,6 @@ export interface AcpSessionRuntimeOptions {
    */
   readonly buildMcpServers?: (initializeResult: Acp.InitializeResponse) => Array<Acp.McpServer>;
   readonly authenticateMeta?: Record<string, unknown>;
-  /** Test/provider policy overrides for session/load transcript replay suppression. */
   readonly loadReplayPolicy?: {
     readonly quietMs?: number;
     readonly hardTimeoutMs?: number;
@@ -1328,8 +1312,6 @@ const makeAcpSessionRuntime = (
         const replay = epochOptions.replay ?? "all";
         const resetState = epochOptions.resetState ?? false;
 
-        // Atomically capture and clear pending state for the new session. Notifications
-        // belonging to other (e.g. discarded probe) sessions are discarded.
         const pending = yield* Ref.getAndSet(pendingSessionStateRef, new Map());
         const sessionPending = pending.get(sessionId) ?? { notifications: [] };
 
@@ -1554,8 +1536,6 @@ const makeAcpSessionRuntime = (
     // prompt/fork waiter before waiting for the child process to exit.
     yield* Effect.addFinalizer(() => loadReplayGate?.release ?? Effect.void);
 
-    // Always drain the child's stderr (an unread pipe eventually fills and
-    // blocks the child's writes) and forward lines to the provider tap.
     yield* runAcpChildStderrTap(child.stderr, options.onChildStderrLine).pipe(
       Effect.forkIn(runtimeScope),
     );
@@ -2224,7 +2204,6 @@ const makeAcpSessionRuntime = (
                   sessionId: started.sessionId,
                   ...payload,
                 } satisfies Acp.PromptRequest;
-                // A live steer is another prompt request within the current assistant stream.
                 const closeSegment = closeActiveAssistantSegment({
                   getSessionEpoch,
                   offer,

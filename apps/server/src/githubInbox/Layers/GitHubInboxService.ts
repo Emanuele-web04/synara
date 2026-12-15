@@ -91,7 +91,6 @@ export interface GitHubInboxServiceDependencies {
   readonly resolveRepositories: (
     project: OrchestrationProject,
   ) => Effect.Effect<GitHubRepositoryInventory, unknown>;
-  /** Server setting `githubInboxIncludeUpstreams`. */
   readonly includeUpstreams: () => Effect.Effect<boolean>;
   /** Injectable for tests; defaults to `Date.now`. */
   readonly now?: () => number;

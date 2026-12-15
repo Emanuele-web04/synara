@@ -24,27 +24,13 @@ export const GetProjectionStateInput = Schema.Struct({
 });
 export type GetProjectionStateInput = typeof GetProjectionStateInput.Type;
 
-/**
- * ProjectionStateRepositoryShape - Service API for projector state records.
- */
 export interface ProjectionStateRepositoryShape {
-  /**
-   * Insert or replace a projection cursor row.
-   *
-   * Upserts by projector name.
-   */
   readonly upsert: (row: ProjectionState) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Read projection cursor state for a projector key.
-   */
   readonly getByProjector: (
     input: GetProjectionStateInput,
   ) => Effect.Effect<Option.Option<ProjectionState>, ProjectionRepositoryError>;
 
-  /**
-   * List all projector cursor rows.
-   */
   readonly listAll: () => Effect.Effect<ReadonlyArray<ProjectionState>, ProjectionRepositoryError>;
 
   /**
@@ -55,9 +41,6 @@ export interface ProjectionStateRepositoryShape {
   readonly minLastAppliedSequence: () => Effect.Effect<number | null, ProjectionRepositoryError>;
 }
 
-/**
- * ProjectionStateRepository - Service tag for projection cursor persistence.
- */
 export class ProjectionStateRepository extends ServiceMap.Service<
   ProjectionStateRepository,
   ProjectionStateRepositoryShape

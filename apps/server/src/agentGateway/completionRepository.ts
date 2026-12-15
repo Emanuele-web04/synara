@@ -25,13 +25,11 @@ export interface GatewayCompletionWake {
   readonly createdAt: string;
   /** 1 when the creator already holds every result of the wave. */
   readonly allConsumed: number;
-  /** The turn that created the wave; waves of one turn resume the creator together. */
   readonly callerTurnId: string | null;
   /** Children of that turn's other armed waves whose initial runs are still unfinished. */
   readonly unfinishedSiblingChildIdsJson: string;
 }
 
-/** Durable outbox and provider-send assignments, sharing the command ledger's transaction. */
 export const makeCompletionRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const isOutputSettled = (childThreadId: string) =>
@@ -106,7 +104,6 @@ export const makeCompletionRepository = Effect.gen(function* () {
     UPDATE agent_gateway_completions SET delivery_state = ${available ? "delivered" : "unavailable"}
     WHERE child_thread_id = ${childThreadId}`.pipe(Effect.asVoid);
 
-  // Only waves whose initial runs all have durable receipts can resume the creator.
   const pendingWakes = () =>
     sql<GatewayCompletionWake>`
     SELECT op.operation_id AS "operationId", op.caller_thread_id AS "threadId",
@@ -194,7 +191,6 @@ export const makeCompletionRepository = Effect.gen(function* () {
             AND NOT EXISTS (SELECT 1 FROM agent_gateway_completions AS assigned
               WHERE assigned.context_event_sequence = ${eventSequence})))
         ORDER BY created_at, child_thread_id`;
-        // Results beyond one send's capacity wait for the next one.
         const taken = rows.slice(0, delegatedResultCapacity(maxChars));
         const blocks = renderDelegatedResults(
           taken.map((row) => row.resultJson ?? ""),

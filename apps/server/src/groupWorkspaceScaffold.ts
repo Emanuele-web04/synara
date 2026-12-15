@@ -1,12 +1,8 @@
-// FILE: groupWorkspaceScaffold.ts
-// Purpose: Owns the managed Group workspace layout — mkdir of the group folder and the
-//          agent-facing instruction files (AGENTS.md/CLAUDE.md). Instructions are only
-//          written when missing so user edits are never clobbered. Also owns the
-//          delete-time cleanup: a group folder is removed only when everything left
-//          inside is something Synara generated.
-// Layer: Server workspace helper
-// Exports: slugifyGroupTitle, ensureGroupWorkspaceInstructionsFiles, prepareGroupWorkspaceRoot,
-//          cleanupGroupWorkspaceRoot
+// Owns the managed Group workspace layout — mkdir of the group folder and the
+// agent-facing instruction files (AGENTS.md/CLAUDE.md). Instructions are only
+// written when missing so user edits are never clobbered. Also owns the
+// delete-time cleanup: a group folder is removed only when everything left
+// inside is something Synara generated.
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -63,7 +59,6 @@ export const prepareGroupWorkspaceRoot = Effect.fnUntraced(function* (workspaceR
 });
 
 export interface GroupWorkspaceCleanupResult {
-  /** removed: folder deleted; kept: folder left on disk (has user files); skipped: untouched. */
   readonly status: "removed" | "kept" | "skipped";
   readonly workspaceRoot: string;
 }

@@ -24,7 +24,6 @@ export const withHubPausePermission = (overview: ProjectAgentOverview) =>
     return { ...overview, canPauseHub: role === "owner" };
   });
 
-/** Provider session files can include activity outside the paired Synara workspace. */
 export function requireUsageAnalyticsAccess(scope: StatsUsageAnalyticsScope | undefined) {
   return scope === "mac" ? requireWsOwnerSession : Effect.succeed(undefined);
 }

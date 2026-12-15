@@ -1,9 +1,3 @@
-// FILE: localServerMonitor.ts
-// Purpose: Finds local development servers listening on localhost/private ports and
-//          stops a selected server process after re-validating it is still a dev listener.
-// Layer: Server runtime utility used by the WebSocket RPC layer.
-// Depends on: node child_process lsof/ps output and shared server contract shapes.
-
 import { execFile } from "node:child_process";
 import path from "node:path";
 
@@ -43,7 +37,6 @@ export interface ParsedLsofListener {
 export interface LocalServerProcessInfo {
   readonly ppid: number;
   readonly commandLine: string;
-  /** Unredacted process-table text retained only for internal classification. */
   readonly rawCommandLine?: string;
 }
 
@@ -184,7 +177,6 @@ function parseLsofEndpoint(
   };
 }
 
-// Parses `lsof -F pcftPn` listener records into one row per listening address.
 export function parseLsofTcpListenOutput(output: string): ParsedLsofListener[] {
   const listeners: ParsedLsofListener[] = [];
   let currentPid: number | null = null;
@@ -237,8 +229,6 @@ export function parseLsofTcpListenOutput(output: string): ParsedLsofListener[] {
   return listeners;
 }
 
-// Parses `lsof -d cwd -Fn` records into a pid -> working-directory map. Each
-// process appears as a `p<pid>` line followed by an `n<path>` line for its cwd.
 export function parseLsofCwdOutput(output: string): Map<number, string> {
   const cwdByPid = new Map<number, string>();
   let currentPid: number | null = null;
@@ -924,8 +914,6 @@ async function readProcessInfoBatch(
   return parseProcessInfo(output);
 }
 
-// Resolves each pid's working directory via `lsof -d cwd`. Only user-owned
-// processes are reported (which dev servers are); others are silently absent.
 async function readProcessCwdBatch(pids: readonly number[]): Promise<Map<number, string>> {
   if (pids.length === 0 || process.platform === "win32") {
     return new Map();
@@ -957,7 +945,6 @@ async function readProcessInfoWithAncestors(
   return allProcessInfo;
 }
 
-// Builds UI-ready process rows from raw listener rows; exported for focused parser tests.
 export function buildLocalServerProcesses(
   listeners: readonly ParsedLsofListener[],
   processInfoByPid: ReadonlyMap<number, LocalServerProcessInfo> = new Map(),

@@ -1,8 +1,3 @@
-// FILE: claudeAgentSdk.ts
-// Purpose: Single memoized loader for the Claude Agent SDK runtime values.
-// Layer: Provider shared helper
-// Exports: ClaudeAgentSdkModule, loadClaudeAgentSdk
-
 import { lazyModule } from "../lazyModule.ts";
 
 export type ClaudeAgentSdkModule = typeof import("@anthropic-ai/claude-agent-sdk");

@@ -1,7 +1,3 @@
-// FILE: effectProcessRuntime.ts
-// Purpose: Builds Effect child-process commands from the shared platform planner.
-// Layer: Server platform runtime
-
 import {
   lowerProcessPriority,
   prepareProcess,
@@ -11,7 +7,6 @@ import { Effect, PlatformError } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import { providerProcessPriorityEnabled } from "../providerProcessPriority";
 
-/** Keep agent CPU scheduling in the same boundary as process launch planning. */
 export function spawnProviderProcess(
   spawner: Pick<ChildProcessSpawner.ChildProcessSpawner["Service"], "spawn">,
   command: string,

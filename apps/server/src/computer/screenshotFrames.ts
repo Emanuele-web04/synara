@@ -25,7 +25,6 @@ import type { ComputerPoint, ComputerRect, ComputerScreenshot } from "@synara/co
 import { ComputerTargetError } from "./uiTreeTargeting.ts";
 
 export interface ScreenshotFrame {
-  /** Id handed to the model as `screenshotId`, unique for the registry's lifetime. */
   readonly id: string;
   /** Image size in screenshot pixels: the space the model's x/y live in. */
   readonly width: number;
@@ -51,7 +50,6 @@ export type ScreenshotFrameSource = Pick<
  */
 export const SCREENSHOT_FRAMES_PER_THREAD = 8;
 
-/** Threads remembered at once; the least recently pointed-into one goes first. */
 const SCREENSHOT_FRAME_THREADS = 256;
 
 export class ScreenshotFrameRegistry {
@@ -227,10 +225,6 @@ export function screenshotPointToDesktop(
   };
 }
 
-/**
- * Desktop rect for a rect of frame pixels, clipped to what the frame covers.
- * A rect entirely outside the image is refused for the same reason a point is.
- */
 export function screenshotRectToDesktop(frame: ScreenshotFrame, rect: ComputerRect): ComputerRect {
   const left = Math.max(0, rect.x);
   const top = Math.max(0, rect.y);
@@ -250,7 +244,6 @@ export function screenshotRectToDesktop(frame: ScreenshotFrame, rect: ComputerRe
   return { x, y, width: Math.max(1, farX - x), height: Math.max(1, farY - y) };
 }
 
-/** Scroll distances given in frame pixels, as desktop logical pixels. */
 export function screenshotDeltaToDesktop(
   frame: ScreenshotFrame,
   deltaX: number,

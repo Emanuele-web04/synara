@@ -56,7 +56,6 @@ export type { ComputerAuditEffect } from "@synara/contracts";
 export interface ComputerAuditEntry {
   /** ISO timestamp; written by the log, not the caller. */
   readonly ts: string;
-  /** The tool name as the model sees it, e.g. `computer_click`. */
   readonly tool: string;
   readonly threadId?: string;
   readonly turnId?: string;
@@ -69,10 +68,6 @@ export interface ComputerAuditEntry {
     readonly app?: string;
     readonly bundleId?: string;
   };
-  /**
-   * Argument summary produced by {@link summarizeComputerAuditArgs} — keys and
-   * sizes only for payload-bearing fields.
-   */
   readonly args?: Record<string, unknown>;
   readonly effect: ComputerAuditEffect;
   /** The typed refusal or error code when `effect` is `refused`/`error`. */
@@ -100,7 +95,6 @@ const COMPUTER_AUDIT_SENSITIVE_ARGS: ReadonlySet<string> = new Set([
   "payload",
 ]);
 
-/** Longest logged string field; a label or path longer than this is cut. */
 const COMPUTER_AUDIT_MAX_STRING = 256;
 
 /** Keep a bounded transport identity without inventing a provider call ID. */
@@ -140,8 +134,6 @@ function summarizeComputerAuditValue(key: string, value: unknown): unknown {
   }
   if (Array.isArray(value)) {
     if (key === "steps") {
-      // A computer_run's step list is its declaration: the count and the step
-      // types are the useful record; the payloads stay out.
       return {
         count: value.length,
         types: value
@@ -220,7 +212,6 @@ export class ComputerAuditLog {
     }
   }
 
-  /** Settles once every queued append — and any compaction — has finished. */
   async flush(): Promise<void> {
     await this.chain;
   }

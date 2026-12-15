@@ -43,7 +43,6 @@ function forwardableCloseCode(code: number): number {
   return code >= 1000 && code <= 4999 ? code : 1001;
 }
 
-/** Proxies an authenticated remote socket through the ordinary local `/ws` admission path. */
 export async function bridgeRemoteSocketToLocalRpc(
   external: RelaySocket,
   peer: {

@@ -1,7 +1,3 @@
-// FILE: threadMentionContext.ts
-// Purpose: Resolve thread:// composer references into bounded transcript prompt context.
-// Layer: Provider prompt compatibility
-
 import { ThreadId, type ProviderMentionReference } from "@synara/contracts";
 import {
   isMateMentionPath,

@@ -1,8 +1,3 @@
-// FILE: terminalThreadTitleTracker.ts
-// Purpose: Tracks per-terminal input buffers and emits safe one-shot thread title updates.
-// Layer: Server terminal metadata helper
-// Exports: TerminalThreadTitleTracker
-
 import {
   consumeTerminalThreadTitleInput,
   isGenericTerminalThreadTitle,

@@ -53,7 +53,6 @@ export class OpenCodePartIndex<Part extends { readonly messageID: string }> exte
     this.partIdsByMessageId.clear();
   }
 
-  /** `[partId, part]` pairs of one message, in insertion order (as a map scan yields). */
   entriesForMessage(messageId: string): Array<[string, Part]> {
     const partIds = this.partIdsByMessageId.get(messageId);
     if (partIds === undefined) {
@@ -69,7 +68,6 @@ export class OpenCodePartIndex<Part extends { readonly messageID: string }> exte
     return entries;
   }
 
-  /** Parts of one message, in insertion order. */
   partsForMessage(messageId: string): Part[] {
     return this.entriesForMessage(messageId).map(([, part]) => part);
   }

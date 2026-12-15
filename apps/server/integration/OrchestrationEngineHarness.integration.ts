@@ -342,7 +342,6 @@ export const makeOrchestrationIntegrationHarness = (
       updateProvider: () => Effect.die("updateProvider unsupported in harness"),
       streamChanges: Stream.empty,
     } as unknown as ProviderHealthShape);
-    // Match the application graph: discovery uses the same adapter and settings as turn dispatch.
     const providerDiscoveryLayer = ProviderDiscoveryServiceLive.pipe(
       Layer.provide(providerRegistryLayer),
       Layer.provide(providerHealthLayer),

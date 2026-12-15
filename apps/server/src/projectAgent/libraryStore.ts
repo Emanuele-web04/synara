@@ -1,14 +1,3 @@
-// FILE: libraryStore.ts
-// Purpose: Filesystem surface of the per-group Library — a plain directory under
-//          the state dir (or `config.libraryPath`) versioned as a git repo. This
-//          module owns path resolution/containment and entry listing; git history
-//          operations live in libraryGit.ts.
-// Layer: Server domain helper
-// Exports: resolveLibraryRoot, normalizeLibraryRelativePath, resolveLibraryDir,
-//          resolveLibraryTarget, resolveLibraryCreateTarget, resolveLibraryWriteTarget,
-//          createLibraryDirectory, deleteLibraryEntry, renameLibraryEntry,
-//          listLibraryEntries, ensureLibraryRepo, moveLibraryRoot, assertLibraryRootLocation
-
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
@@ -184,7 +173,6 @@ export function resolveLibraryDir(
   });
 }
 
-// Existing entry (file or directory) inside the root.
 export function resolveLibraryTarget(
   root: string,
   relativePath: string,
@@ -224,7 +212,6 @@ export function resolveLibraryCreateTarget(
   });
 }
 
-// Write target variant that materializes missing parent directories.
 export function resolveLibraryWriteTarget(
   root: string,
   relativePath: string,
@@ -681,8 +668,6 @@ export function assertLibraryRootLocation(input: {
       return;
     }
     if (yield* pathExists(path.join(realRoot, GIT_DIR_SEGMENT))) {
-      // At the Synara-owned default root a markerless repo is a pre-marker
-      // library; ensureLibraryRepo adopts it once by writing the marker.
       if (!input.isCustomPath) return;
       return yield* fail(
         `Library path "${input.root}" is a git repository that was not created by Synara.`,

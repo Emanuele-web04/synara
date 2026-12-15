@@ -1,4 +1,3 @@
-// Runs read-only glab commands for repository issues using host-scoped saved authentication.
 import { delimiter, dirname } from "node:path";
 import type { PullRequestActor, PullRequestLabel } from "@synara/contracts";
 import { gitlabProjectWebUrl, type GitLabProjectRef } from "@synara/shared/gitlabRepository";
@@ -58,8 +57,6 @@ const GLAB_ENV_OVERRIDES = new Set([
   "REFRESH_TOKEN",
   "SKIP_TLS_VERIFY",
 ]);
-
-// ── Parsing untrusted `glab` JSON ────────────────────────────────────
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -194,8 +191,6 @@ export function parseGlabIssueList(stdout: string, project: GitLabProjectRef): G
   };
 }
 
-// ── Errors ───────────────────────────────────────────────────────────
-
 /** The stderr of a failed `glab` run, without the command line `runProcess` puts first. */
 function failureOutput(message: string): { readonly stderr: string; readonly timedOut: boolean } {
   const exit = /(failed \(code=[^)]*\)|timed out)\.\s*([\s\S]*)$/.exec(message);
@@ -269,8 +264,6 @@ export function normalizeGitLabCliError(
     cause: error,
   });
 }
-
-// ── Layer ────────────────────────────────────────────────────────────
 
 function glabProcessOptions(
   cwd: string,

@@ -24,7 +24,6 @@ export function nextTodoUpdatedAt(previousUpdatedAt: string): string {
 
 const CHAT_OWNED_ELSEWHERE_MESSAGE = "That chat is already working on another task.";
 
-// The unique index on open to-dos' thread_id rejected a save: a concurrent claim won.
 function isChatOwnershipConflict(cause: unknown): boolean {
   for (let current = cause, depth = 0; current && depth < 6; depth += 1) {
     if (current instanceof Error && current.message.includes("idx_todos_open_thread")) {
@@ -132,7 +131,6 @@ export const TodoServiceLive = Layer.effect(
             if (ownedElsewhere && linksNewly) {
               return yield* new TodoServiceError({ message: CHAT_OWNED_ELSEWHERE_MESSAGE });
             }
-            // Reopening keeps the to-do but gives up a chat another to-do now works in.
             if (ownedElsewhere) {
               next = { ...patched, threadId: null, delegationBaseTurnId: null, linkedAt: null };
             }

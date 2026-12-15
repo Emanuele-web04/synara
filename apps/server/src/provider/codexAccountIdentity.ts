@@ -1,8 +1,6 @@
-// FILE: codexAccountIdentity.ts
-// Purpose: Read who a Codex account is from the CLI's own auth record. The
-//   email and plan come from the unverified ChatGPT id token, so they label the
-//   account and never decide authorization.
-// Layer: Provider utility (no IO, no Effect dependencies)
+// Read who a Codex account is from the CLI's own auth record. The
+// email and plan come from the unverified ChatGPT id token, so they label the
+// account and never decide authorization.
 
 import { decodeJwtClaims } from "../jwtClaims";
 import { asRecord, asString } from "../providerUsage/parse";

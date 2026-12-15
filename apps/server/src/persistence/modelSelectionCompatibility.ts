@@ -1,8 +1,3 @@
-// FILE: modelSelectionCompatibility.ts
-// Purpose: Normalizes persisted model-selection JSON from older/newer app builds.
-// Layer: Persistence compatibility helper
-// Exports: normalizeLegacyModelSelection, normalizePersistedModelSelection
-
 import {
   MODEL_OPTIONS_BY_PROVIDER,
   ProviderInstanceId,
@@ -286,8 +281,6 @@ export function normalizePersistedModelSelection(
     return input;
   }
 
-  // Newer Synara writes provider-less selections as { instanceId, model } and
-  // option rows as [{ id, value }]; Synara stores canonical provider/options objects.
   const instanceId = readTrimmedString(input, "instanceId");
   const providerFromSettings = resolveProviderFromSettings(settings, instanceId);
   if (

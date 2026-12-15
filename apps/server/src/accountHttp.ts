@@ -1,8 +1,3 @@
-// FILE: accountHttp.ts
-// Purpose: The fetch every account-API call from this server goes through, so
-//          polls 10-60 s apart reuse one TLS connection instead of opening one each.
-// Layer: Server account transport
-
 import {
   accountTransportUrl,
   createAccountClient,
@@ -40,7 +35,6 @@ export const ACCOUNT_KEEP_ALIVE_MS = 65_000;
  */
 const loadAccountDispatcher: () => Promise<object | undefined> = lazyModule(async () => {
   const undiciModule = await import("undici");
-  // undici is CommonJS: under Node its exports sit on the namespace and on `default`.
   const undici =
     (undiciModule as unknown as { default?: typeof undiciModule }).default ?? undiciModule;
   if (typeof undici.Dispatcher1Wrapper !== "function") return undefined;
@@ -52,8 +46,6 @@ const loadAccountDispatcher: () => Promise<object | undefined> = lazyModule(asyn
   );
 });
 
-// `RequestInit.dispatcher` is typed against Node's bundled undici types, a
-// different copy from the package's, hence the cast.
 export const accountFetch: typeof fetch = (async (
   input: Parameters<typeof fetch>[0],
   init?: Parameters<typeof fetch>[1],
@@ -64,10 +56,6 @@ export const accountFetch: typeof fetch = (async (
     : fetch(input, init);
 }) as typeof fetch;
 
-/**
- * The account client every server path uses, on the kept-alive transport.
- * `accountUrl` is the stored identity; requests go to its configured address.
- */
 export function createServerAccountClient(accountUrl: string): AccountClient {
   return createAccountClient({ baseUrl: accountTransportUrl(accountUrl), fetch: accountFetch });
 }

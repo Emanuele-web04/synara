@@ -56,7 +56,6 @@ export type ComputerHelpTopic = keyof typeof COMPUTER_HELP_SECTIONS;
 
 export const COMPUTER_HELP_TOPICS = Object.keys(COMPUTER_HELP_SECTIONS) as ComputerHelpTopic[];
 
-/** One line per chapter — what a bare computer_help call returns. */
 export const COMPUTER_HELP_INDEX = [
   "browser — driving a separate driver-owned browser profile over CDP (computer_browser_*)",
   "menus — app inventory, menu-bar titles, window frames, zoom, cursor position, state checks, force-quit (list_apps, invoke_menu, set_window_frame, kill_app, zoom, get_accessibility_tree, get_cursor_position, verify_state)",

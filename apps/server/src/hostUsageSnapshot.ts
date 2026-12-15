@@ -1,5 +1,3 @@
-// Product-consent host execution snapshots, frozen once per completed UTC day.
-// Reuses the former Beta turn grouping; health diagnostics remain a separate owner.
 import {
   HOST_USAGE_MAX_COUNTER,
   HOST_USAGE_MAX_ROWS,
@@ -295,7 +293,6 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
         filePath: file,
         contents: `${JSON.stringify(snapshot)}\n`,
       });
-      // Opt-out can also clear the spool during the atomic write; remove only this generation.
       if (!(yield* hasCurrentConsent)) {
         yield* fs.remove(file, { force: true });
         return;

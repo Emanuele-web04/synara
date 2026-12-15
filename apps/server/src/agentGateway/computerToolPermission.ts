@@ -4,7 +4,6 @@ import {
   type RuntimeMode,
 } from "@synara/contracts";
 
-/** Exact tool names owned by Synara's capability-gated Computer gateway. */
 export const SYNARA_COMPUTER_TOOL_NAMES = [
   "computer_activate_window",
   "computer_click",
@@ -174,14 +173,12 @@ export function computerToolNameFromProviderPermission(input: {
  * auto-approve path the reserved `synara` server gets.
  */
 const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
-  // Thread read tools (threadReadTools.ts)
   "synara_context",
   "synara_capabilities",
   "synara_list_projects",
   "synara_list_threads",
   "synara_read_thread",
   "synara_wait_for_threads",
-  // Kanban tools (kanbanTools.ts)
   "synara_read_kanban_board",
   "synara_read_kanban_card",
   "synara_create_kanban_task",
@@ -190,17 +187,13 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_update_kanban_card",
   "synara_set_kanban_goal",
   "synara_delete_kanban_card",
-  // To-do tools (todoTools.ts)
   "synara_create_todo",
   "synara_list_todos",
   "synara_update_todo",
-  // Inline visuals (inlineVisualTools.ts; available in all builds)
   "synara_show_visual",
-  // Private, thread-scoped artifacts. Publishing is exclusively an owner RPC.
   "synara_read_website",
   "synara_read_artifact",
   "synara_write_artifact",
-  // Canvas (canvasLibraryTools.ts; Stable and Beta with Synara Pro)
   "synara_canvas_guide",
   "synara_list_canvases",
   "synara_create_canvas",
@@ -225,7 +218,6 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_reply_canvas_comment",
   // Turn plan (turnPlanTools.ts; Claude sessions only)
   "synara_update_plan",
-  // Thread write tools (Layers/AgentGateway.ts)
   "synara_create_threads",
   "synara_create_thread",
   "synara_send_message",
@@ -235,14 +227,11 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_unlink_thread_pull_request",
   "synara_set_thread_archived",
   "synara_set_thread_goal",
-  // Secret requests (secretTools.ts)
   "synara_request_secret",
-  // Thread diagnostics (threadDiagnosticTools.ts)
   "synara_read_thread_activity",
   "synara_diagnose_thread",
   "synara_read_thread_events",
   "synara_read_thread_runtime_events",
-  // Automations (automationTools.ts)
   "synara_create_automation",
   "synara_list_automations",
   "synara_view_automation",
@@ -250,7 +239,6 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_update_automation_memory",
   "synara_cancel_automation",
   "synara_report_automation_result",
-  // Project agent tools (projectAgentTools.ts)
   "synara_project_context",
   "synara_project_forget",
   "synara_project_get_overview",
@@ -263,11 +251,9 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_project_remember",
   "synara_project_report_result",
   "synara_project_write_document",
-  // Hub work tools (hubWorkGateway.ts): a coordinator's own queue, scoped server-side
   "synara_hub_list_work",
   "synara_hub_update_progress",
   "synara_hub_cancel_work",
-  // SynMate tools (mateTools.ts; Beta, mate chats only)
   "synara_mates_list",
   "synara_mate_workspace",
   "synara_mate_request_pr",
@@ -276,7 +262,6 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_mate_propose",
   "synara_mate_suggest",
   "synara_mate_add_project",
-  // Browser review tool (browserTools.ts)
   "synara_e2e_review",
   // Capability-gated device tools (deviceTools.ts — not in contracts)
   "device_boot",
@@ -296,7 +281,6 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "device_wait",
 ] as const;
 
-/** Every tool name the agent gateway serves, from the shared catalogs. */
 const SYNARA_GATEWAY_TOOL_NAME_SET: ReadonlySet<string> = new Set<string>([
   ...SYNARA_GATEWAY_OWNED_TOOL_NAMES,
   ...SYNARA_COMPUTER_TOOL_NAMES,

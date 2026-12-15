@@ -81,9 +81,7 @@ const WATERMARK_SAFETY_LAP_MS = 2 * 60_000;
 const LOCAL_WORK_PACING_MULTIPLE = 10;
 /** Upper bound on that wait, so usage still reaches the account eventually. */
 const MAX_PACED_FLUSH_GAP_MS = 10 * 60_000;
-/** Local work at least this long is reported in the server log. */
 const SLOW_LOCAL_WORK_MS = 1_000;
-/** At most one slow-flush line per this interval. */
 const SLOW_LOCAL_WORK_LOG_INTERVAL_MS = 10 * 60_000;
 
 // Domain events whose effects can change a usage bucket: turn starts (turns +
@@ -112,7 +110,6 @@ export interface AccountUsageReporter {
    * exactly as a scheduled flush records them.
    */
   flushNow(): Promise<void>;
-  /** Cancels any pending flush timer and stops scheduling new ones. */
   stop(): void;
 }
 
@@ -122,7 +119,6 @@ export interface AccountUsageReporterDeps {
   readonly devUrl?: URL | undefined;
   /** Configured account URL; the stored credential file's URL wins over it. */
   readonly accountUrl?: string | undefined;
-  /** Injectable account client (tests); production builds one per flush. */
   readonly client?: AccountClient;
   /** Full auth+push seam for tests; default is withFreshAccessToken + pushUsage. */
   readonly push?: (request: PushUsageRequest) => Promise<void>;
@@ -149,9 +145,6 @@ export interface AccountUsageReporterDeps {
   readonly log?: (message: string, data?: Record<string, unknown>) => void;
 }
 
-// ── Minute helpers ─────────────────────────────────────────────────────
-
-/** Floors a Unix-ms timestamp to its UTC minute as `YYYY-MM-DDTHH:MM:00Z`. */
 export function minuteStartIso(ms: number): string {
   return `${new Date(ms - (ms % 60_000)).toISOString().slice(0, 17)}00Z`;
 }
@@ -187,8 +180,6 @@ export function rawTimestampLowerBound(fromMinute: string): string {
   return year >= 0 && year <= 9999 ? bound.toISOString().slice(0, 10) : "";
 }
 
-// ── Row shapes ─────────────────────────────────────────────────────────
-
 interface MinuteModelRow {
   readonly minute: string | null;
   readonly provider: string | null;
@@ -217,8 +208,6 @@ interface MinuteSkillRow {
   readonly kind: string | null;
   readonly count: number | bigint;
 }
-
-// ── Pure helpers ───────────────────────────────────────────────────────
 
 function toCount(value: number | bigint): number {
   const numeric = typeof value === "bigint" ? Number(value) : value;
@@ -275,9 +264,7 @@ function chunkByMinute<T extends { readonly minute: string }>(
   maxBuckets: number,
   maxBytes: number = USAGE_PUSH_MAX_STREAM_BYTES,
 ): T[][] {
-  const bucketBytes = (bucket: T): number =>
-    // +1 for the comma/bracket a serialized array spends per element.
-    Buffer.byteLength(JSON.stringify(bucket)) + 1;
+  const bucketBytes = (bucket: T): number => Buffer.byteLength(JSON.stringify(bucket)) + 1;
 
   const chunks: T[][] = [];
   let currentChunk: T[] = [];
@@ -315,8 +302,6 @@ function chunkByMinute<T extends { readonly minute: string }>(
 
 /** Exported for direct chunking tests; not part of the reporter's surface. */
 export const chunkingForTesting = { chunkByMinute, USAGE_PUSH_MAX_STREAM_BYTES };
-
-// ── Bucket derivation ──────────────────────────────────────────────────
 
 /**
  * The per-minute bucket queries for UTC minutes >= `fromMinute`. Every time
@@ -658,7 +643,6 @@ export function collectUsageBuckets(
     const archivedTurnRows = yield* queries.archivedTurns;
     const archivedSkillRows = yield* queries.archivedSkills;
 
-    // Merge tokens, turns, and prompts onto one bucket key.
     const modelBuckets = new Map<
       string,
       { minute: string; provider: string; model: string; reasoning: string | null } & {
@@ -706,7 +690,6 @@ export function collectUsageBuckets(
         prompts: bucket.prompts,
       }));
 
-    // Group skill message rows per minute, then reuse the canonical aggregator.
     const skillRowsByMinute = new Map<string, MinuteSkillMessageRow[]>();
     for (const row of skillMessageRows) {
       if (!row.minute) continue;
@@ -714,8 +697,6 @@ export function collectUsageBuckets(
       rows.push(row);
       skillRowsByMinute.set(row.minute, rows);
     }
-    // Live and archived skill runs merge on the same (minute, name, kind)
-    // key; a purged thread's aggregate lands on its synthetic minute.
     const skillBuckets = new Map<
       string,
       { minute: string; name: string; kind: "skill" | "agent"; runs: number }
@@ -750,8 +731,6 @@ export function collectUsageBuckets(
     return { models, skills };
   });
 }
-
-// ── Reporter ───────────────────────────────────────────────────────────
 
 export function createAccountUsageReporter(deps: AccountUsageReporterDeps): AccountUsageReporter {
   const { sql, baseDir } = deps;
@@ -860,8 +839,6 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
     | undefined;
   let failureStreak = 0;
   let cachedEnvironmentId: string | undefined;
-  // Pacing state: when the running flush's local work started, and how long
-  // the last one took and when it ended (all on the injectable clock).
   let localWorkStartedAtMs: number | undefined;
   let lastLocalWorkMs = 0;
   let lastLocalWorkEndedAtMs: number | undefined;
@@ -887,7 +864,6 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
     }
   }
 
-  /** Delay for the next debounced flush: the debounce, or the pacing gap left. */
   function nextFlushDelayMs(): number {
     if (lastLocalWorkEndedAtMs === undefined) return debounceMs;
     const gapMs = Math.min(LOCAL_WORK_PACING_MULTIPLE * lastLocalWorkMs, MAX_PACED_FLUSH_GAP_MS);

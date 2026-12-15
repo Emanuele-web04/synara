@@ -206,7 +206,6 @@ const EXIT_MESSAGES: Readonly<Record<number, string>> = {
   255: "Could not connect with OpenSSH. Check the alias, authentication and known host key in your terminal.",
 };
 
-/** Stream this desktop's runtime archive to the host and install it for the SSH user. */
 export async function uploadSshRuntime(
   route: SshRoute,
   scopeKey: string,
@@ -325,7 +324,6 @@ function runStartScript(
   );
 }
 
-/** Stop the host's server and start `preferredVersion`. Running agents on the host stop. */
 export function restartSshHost(
   route: SshRoute,
   scopeKey: string,
@@ -370,7 +368,6 @@ exit 0
 
 const PROBE_LINE =
   /^SYNARA_SSH_PROBE (system|arch|libc|os|tar|gzip|flock|lockf|mktemp|installed)=(.*)$/;
-/** The runtime's node-pty is built against Debian 11's glibc. */
 const MIN_GLIBC: readonly [number, number] = [2, 31];
 
 /** `getconf GNU_LIBC_VERSION` prints "glibc 2.36"; musl and others print nothing. */
@@ -391,7 +388,6 @@ export function classifySshFailure(stderr: string): SshProbeProblem {
   return "unreachable";
 }
 
-/** Read-only check that the host is reachable and can run the bundled Synara runtime. */
 export async function probeSshHost(
   route: SshRoute,
   scopeKey: string,
@@ -401,7 +397,6 @@ export async function probeSshHost(
     .map(quoteExternalMcpShellArgument)
     .join(" ");
   const result = await collectSsh(route.alias, [], command, { signal, timeoutMs: 20_000 });
-  // OpenSSH reserves 255 for its own failures; anything else came from the host's shell.
   if (result.code === 255) return { kind: "ssh-probe", problem: classifySshFailure(result.stderr) };
   const values = new Map<string, string>();
   for (const line of result.stdout.split(/\r?\n/)) {
@@ -500,7 +495,6 @@ file="$HOME/.synara-ssh/$1/ssh-capability"
 printf 'SYNARA_SSH_V1 "%s"\n' "$(head -n 1 "$file")"
 `;
 
-/** Read the host's SSH capability over the verified SSH connection. Kept in memory only. */
 export async function readSshCapability(
   route: SshRoute,
   scopeKey: string,

@@ -1,11 +1,3 @@
-// FILE: openCodeConfigPaths.ts
-// Purpose: Fingerprint OpenCode's local configuration for model discovery.
-// Layer: Server provider runtime utility
-// Exports: resolveOpenCodeCompatibleConfigPaths, openCodeCompatibleConfigFingerprint
-//
-// The CLI merges configuration from the account, overrides and project.
-// File metadata lets discovery notice edits without reading config contents.
-
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import nodePath from "node:path";
@@ -25,9 +17,6 @@ const relativeTo = (directory: string, file: string) =>
     ? file
     : `${directory}${directory.endsWith(nodePath.sep) ? "" : nodePath.sep}${file}`;
 
-/**
- * Enumerate config files using the same account environment and working directory as the CLI.
- */
 export function resolveOpenCodeCompatibleConfigPaths(input: OpenCodeConfigPathInput): string[] {
   const env = input.env ?? {};
   const paths = new Set<string>();

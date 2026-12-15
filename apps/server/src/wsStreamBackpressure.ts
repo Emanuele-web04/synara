@@ -2,12 +2,6 @@ import { ORCHESTRATION_STREAM_OVERFLOW_CODE, WsRpcError } from "@synara/contract
 import * as Arr from "effect/Array";
 import { Cause, Deferred, Effect, Exit, Queue, Scope, Semaphore, Stream } from "effect";
 
-// FILE: wsStreamBackpressure.ts
-// Purpose: Bound UI-facing websocket stream backlogs without weakening durable event processing.
-// Layer: Server websocket transport
-// Exports: bufferLiveUiStream, normalizeLiveUiStreamBufferCapacity, recordLiveUiStreamIngress
-// Depends on: Effect Stream
-
 export const DEFAULT_LIVE_UI_STREAM_BUFFER_CAPACITY = 1_024;
 export const DEFAULT_LIVE_UI_STREAM_MAX_SERIALIZED_BYTES = 8 * 1024 * 1024;
 const DROP_REPORT_GROWTH_STEP = 500;
@@ -72,10 +66,8 @@ export interface BufferLiveUiStreamOptions<E2 = never, R2 = never, A = unknown> 
   readonly maxSerializedBytes?: number;
   /** Finite bootstrap snapshots can be excluded from the live-event byte budget. */
   readonly serializedBytes?: (value: A) => number;
-  /** Internal stage transfer: a subscription shares one budget by event identity. */
   readonly sharedBudget?: LiveUiStreamBudget<E2, R2>;
   readonly retentionKey?: (value: A) => object;
-  /** Identifies the stream in dropped-event warnings. */
   readonly label?: string;
   /** Optional recovery hook. Snapshot-backed streams use this to restart/resubscribe. */
   readonly onDroppedEvents?: (report: LiveUiStreamDropReport) => Effect.Effect<void, E2, R2>;
@@ -153,7 +145,6 @@ export interface LiveUiStreamBudget<E = never, R = never> {
   readonly overflow: Effect.Effect<never, E | WsRpcError>;
 }
 
-/** One subscription owns this budget; stage transfers share a reference-counted charge. */
 export function makeLiveUiStreamBudget<E = never, R = never>(
   options: Pick<
     BufferLiveUiStreamOptions<E, R>,
@@ -339,7 +330,6 @@ export function makeFailingLiveUiStream<A, E, R, E2 = never, R2 = never>(
       Effect.flatMap((exit) =>
         Effect.gen(function* () {
           if (Exit.isFailure(exit)) {
-            // Overflow's canonical failure wins over producer cancellation.
             const checked = yield* Effect.exit(budget.check);
             const cause = Exit.isFailure(checked) ? checked.cause : exit.cause;
             yield* Deferred.succeed(failed, Exit.failCause(cause));

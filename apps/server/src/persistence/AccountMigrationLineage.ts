@@ -15,7 +15,6 @@ export const ACCOUNT_MIGRATION_LINEAGES = [
     ],
   },
   {
-    // Private remote builds that followed ProjectSourceFolders at 132–136.
     prefix: 131,
     tail: [
       "AccountUsageSync",

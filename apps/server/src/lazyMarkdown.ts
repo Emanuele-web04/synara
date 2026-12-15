@@ -1,8 +1,3 @@
-// FILE: lazyMarkdown.ts
-// Purpose: Single memoized loader for `mdast-util-from-markdown`.
-// Layer: Server shared helper
-// Exports: loadFromMarkdown
-
 import { lazyModule } from "./lazyModule.ts";
 
 type MdastModule = typeof import("mdast-util-from-markdown");

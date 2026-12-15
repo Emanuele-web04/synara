@@ -1,5 +1,3 @@
-// Purpose: Admits owner shells and approved remote devices to desktop updater RPCs.
-// Layer: Server transport; resource leases and provider credentials cannot grant this authority.
 import { randomUUID } from "node:crypto";
 
 import {
@@ -33,8 +31,6 @@ type DesktopUpdateThreadWork = Pick<
   readonly claudeCacheReview?: Pick<PendingClaudeCacheReview, "status"> | null | undefined;
 };
 
-// ProviderService projects idle ready providers as running too; only turn/start evidence blocks.
-// Live provider sessions are checked separately; this preserves projected intent and pending work.
 export function hasDesktopUpdateThreadWork(thread: DesktopUpdateThreadWork): boolean {
   return (
     !thread.deletedAt &&
@@ -48,7 +44,6 @@ export function hasDesktopUpdateThreadWork(thread: DesktopUpdateThreadWork): boo
   );
 }
 
-// Provider background tasks may outlive the foreground turn and an adapter's session-list entry.
 export function hasDesktopUpdateProviderWork(
   sessions: ReadonlyArray<Pick<ProviderSession, "threadId" | "status" | "activeTurnId">>,
   knownThreadIds: ReadonlyArray<ThreadId>,

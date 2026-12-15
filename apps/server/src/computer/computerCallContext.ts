@@ -47,7 +47,6 @@ function envFlagDisabled(value: string | undefined): boolean {
   );
 }
 
-/** `SYNARA_CUA_TIMING_LOG=1` emits one `[computer-timing]` line per computer call. */
 export function cuaTimingLogEnabled(): boolean {
   return envFlagEnabled(process.env.SYNARA_CUA_TIMING_LOG);
 }
@@ -62,11 +61,6 @@ export function cuaConditionalSettleEnabled(): boolean {
   return !envFlagDisabled(process.env.SYNARA_CUA_CONDITIONAL_SETTLE);
 }
 
-/**
- * `SYNARA_CUA_ACTION_SETTLE_MS` overrides the fixed post-action settle.
- * Unset or unparsable means the compiled-in default; an explicit 0 removes
- * the wait entirely.
- */
 export function cuaActionSettleMsOverride(): number | undefined {
   const raw = process.env.SYNARA_CUA_ACTION_SETTLE_MS;
   if (raw === undefined || raw.trim() === "") return undefined;
@@ -127,7 +121,6 @@ export class ComputerCallTiming {
     this.startedAt = now();
   }
 
-  /** First writer wins: the outermost instrumented method names the call. */
   setOperation(operation: string): void {
     this.operation ??= operation;
   }
@@ -136,7 +129,6 @@ export class ComputerCallTiming {
     this.failed = true;
   }
 
-  /** Milliseconds spent in one named leg; repeated spans accumulate. */
   record(leg: string, ms: number): void {
     this.legs.set(leg, (this.legs.get(leg) ?? 0) + ms);
   }
@@ -179,12 +171,10 @@ export class ComputerCallContext {
     this.timing = options.timing;
   }
 
-  /** The latest action's delivery verdict replaces the previous one's. */
   recordActionProof(result: ComputerBackendActionResult | void): void {
     this.proof = { effect: result?.effect, verified: result?.verified };
   }
 
-  /** Read once by the post-action observer, then cleared. */
   takeActionProof(): ComputerActionProof | undefined {
     const proof = this.proof;
     this.proof = undefined;
@@ -216,7 +206,6 @@ export function createComputerCallContext(): ComputerCallContext | undefined {
   return new ComputerCallContext(timing === undefined ? {} : { timing });
 }
 
-/** Records `leg`'s duration on the active call's timing record, when one exists. */
 export async function timedComputerLeg<A>(leg: string, run: () => Promise<A>): Promise<A> {
   const timing = currentComputerCall()?.timing;
   return timing === undefined ? run() : timing.span(leg, run);

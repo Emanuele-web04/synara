@@ -126,9 +126,6 @@ export class GitLabCliError extends Schema.TaggedErrorClass<GitLabCliError>()("G
   }
 }
 
-/**
- * TextGenerationError - Commit or PR text generation failed.
- */
 export class TextGenerationError extends Schema.TaggedErrorClass<TextGenerationError>()(
   "TextGenerationError",
   {
@@ -156,9 +153,6 @@ export class GitManagerError extends Schema.TaggedErrorClass<GitManagerError>()(
   }
 }
 
-/**
- * GitManagerServiceError - Errors emitted by stacked Git workflow orchestration.
- */
 export type GitManagerServiceError =
   | GitManagerError
   | GitCommandError

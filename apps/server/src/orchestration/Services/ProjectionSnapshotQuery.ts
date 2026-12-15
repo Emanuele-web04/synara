@@ -1,11 +1,3 @@
-/**
- * ProjectionSnapshotQuery - Read-model snapshot query service interface.
- *
- * Exposes the current orchestration projection snapshot for read-only API
- * access.
- *
- * @module ProjectionSnapshotQuery
- */
 import type {
   OrchestrationCheckpointSummary,
   OrchestrationLatestTurn,
@@ -38,7 +30,6 @@ export interface OrchestrationThreadMentionContext {
   readonly id: ThreadId;
   readonly title: OrchestrationThread["title"];
   readonly modelSelection: OrchestrationThread["modelSelection"];
-  /** The newest `messageLimit` messages, oldest first. */
   readonly messages: OrchestrationThread["messages"];
   /**
    * How many messages the thread holds in total (capped at the transcript
@@ -88,9 +79,7 @@ export interface ProjectionThreadCheckpointContext {
 }
 
 export interface ProjectionThreadCheckpointContextOptions {
-  /** Include in-progress provider placeholders only for read-only live diff queries. */
   readonly includeLiveCheckpoints?: boolean;
-  /** Include the narrow activity payload set used to attribute files in non-Git workspaces. */
   readonly includeFileChangeActivityPayloads?: boolean;
 }
 
@@ -152,17 +141,12 @@ export interface ProjectionManagedWorktreeThread {
   readonly associatedWorktreePath: string | null;
 }
 
-/** Opt-in extras for thread shell reads; internal callers leave both off. */
 export interface ProjectionThreadShellReadOptions {
   /**
    * Runtime reconciliation uses the latest projected message timestamp as its activity clock
    * without changing the persisted sidebar shell.
    */
   readonly includeLatestMessageActivity?: boolean;
-  /**
-   * Shells sent to clients carry `latestReplyPreview`, which reads the newest settled assistant
-   * reply of each thread.
-   */
   readonly includeLatestReplyPreview?: boolean;
 }
 
@@ -186,9 +170,6 @@ export interface ProjectionActiveUsageLimitRecoveryThreadsSnapshot {
   readonly threads: ReadonlyArray<ProjectionActiveUsageLimitRecoveryThread>;
 }
 
-/**
- * ProjectionSnapshotQueryShape - Service API for read-model snapshots.
- */
 export interface ProjectionSnapshotQueryShape {
   /**
    * Read the lightweight command snapshot used to bootstrap the in-memory
@@ -199,12 +180,6 @@ export interface ProjectionSnapshotQueryShape {
     ProjectionRepositoryError
   >;
 
-  /**
-   * Read the latest orchestration projection snapshot.
-   *
-   * Rehydrates from projection tables and derives snapshot sequence from
-   * projector cursor state.
-   */
   readonly getSnapshot: () => Effect.Effect<OrchestrationReadModel, ProjectionRepositoryError>;
 
   /**
@@ -284,7 +259,6 @@ export interface ProjectionSnapshotQueryShape {
    */
   readonly getShellSnapshot: (options?: {
     readonly verifyEmptyThreads?: boolean;
-    /** Client-facing snapshots: see ProjectionThreadShellReadOptions. */
     readonly includeLatestReplyPreview?: boolean;
   }) => Effect.Effect<OrchestrationShellSnapshot, ProjectionRepositoryError>;
 
@@ -305,16 +279,10 @@ export interface ProjectionSnapshotQueryShape {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E, R>;
 
-  /**
-   * Read the active project for an exact workspace root match.
-   */
   readonly getActiveProjectByWorkspaceRoot: (
     workspaceRoot: string,
   ) => Effect.Effect<Option.Option<OrchestrationProject>, ProjectionRepositoryError>;
 
-  /**
-   * Read a single active project shell row by id.
-   */
   readonly getProjectShellById: (
     projectId: ProjectId,
   ) => Effect.Effect<Option.Option<OrchestrationProjectShell>, ProjectionRepositoryError>;
@@ -327,14 +295,10 @@ export interface ProjectionSnapshotQueryShape {
     projectIds: ReadonlyArray<ProjectId>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectionRepositoryError>;
 
-  /** Read a single active custom space shell row by id. */
   readonly getSpaceShellById: (
     spaceId: SpaceId,
   ) => Effect.Effect<Option.Option<OrchestrationSpaceShell>, ProjectionRepositoryError>;
 
-  /**
-   * Read the earliest active thread for a project.
-   */
   readonly getFirstActiveThreadIdByProjectId: (
     projectId: ProjectId,
   ) => Effect.Effect<Option.Option<ThreadId>, ProjectionRepositoryError>;
@@ -394,7 +358,6 @@ export interface ProjectionSnapshotQueryShape {
     toTurnCount: number,
   ) => Effect.Effect<Option.Option<ProjectionFullThreadDiffContext>, ProjectionRepositoryError>;
 
-  /** Read a single active thread shell row by id. */
   readonly getThreadShellById: (
     threadId: ThreadId,
     options?: ProjectionThreadShellReadOptions,
@@ -432,9 +395,6 @@ export interface ProjectionSnapshotQueryShape {
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThreadShell>, ProjectionRepositoryError>;
 
-  /**
-   * Read a single active thread detail snapshot by id.
-   */
   readonly getThreadDetailById: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
@@ -445,11 +405,6 @@ export interface ProjectionSnapshotQueryShape {
     activityId?: EventId,
   ) => Effect.Effect<readonly OrchestrationThreadActivity[], ProjectionRepositoryError>;
 
-  /**
-   * Read restart state under the provider lease in one transaction. Includes
-   * only streaming assistant messages, unwindowed task and checkpoint revert
-   * transitions, and the last provider activity for sequence allocation.
-   */
   readonly getThreadRestartContextById: (
     threadId: ThreadId,
   ) => Effect.Effect<
@@ -494,21 +449,14 @@ export interface ProjectionSnapshotQueryShape {
     options: { readonly messageLimit: number },
   ) => Effect.Effect<Option.Option<OrchestrationThreadMentionContext>, ProjectionRepositoryError>;
 
-  /**
-   * Read a single active thread detail snapshot by id with the full message history.
-   */
   readonly getThreadDetailForExportById: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
 
-  /** Read an entire portable transcript with its settlement checks in the same SQL snapshot. */
   readonly readThreadForRemoteHandoff: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectionThreadHandoffRead, ProjectionRepositoryError>;
 
-  /**
-   * Read a single active thread detail snapshot and its projection cursor in one transaction.
-   */
   readonly getThreadDetailSnapshotById: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThreadDetailSnapshot>, ProjectionRepositoryError>;
@@ -529,9 +477,6 @@ export interface ProjectionSnapshotQueryShape {
   ) => Effect.Effect<Option.Option<OrchestrationThreadDetailSnapshot>, ProjectionRepositoryError>;
 }
 
-/**
- * ProjectionSnapshotQuery - Service tag for projection snapshot queries.
- */
 export class ProjectionSnapshotQuery extends ServiceMap.Service<
   ProjectionSnapshotQuery,
   ProjectionSnapshotQueryShape

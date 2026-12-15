@@ -1,8 +1,3 @@
-// FILE: providerOptionsSecurity.ts
-// Purpose: Prevent provider launch credentials from entering durable orchestration events.
-// Layer: Server orchestration security boundary.
-// Exports: persistence patches and event-level defensive sanitization.
-
 import type { ProviderStartOptions } from "@synara/contracts";
 
 const PROVIDER_OPTION_KEYS = [
@@ -44,8 +39,6 @@ function sanitizeProviderOptionsUnknown(value: unknown): unknown {
     let sanitizedOptions: Record<string, unknown> | undefined;
     const mutableOptions = () => (sanitizedOptions ??= { ...rawOptions });
     if (Object.prototype.hasOwnProperty.call(rawOptions, "environment")) {
-      // Preserve an explicit empty environment as an isolation marker. Dropping
-      // the field entirely makes replay inherit the server's ambient account.
       mutableOptions().environment = {};
     }
     if (

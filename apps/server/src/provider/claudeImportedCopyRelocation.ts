@@ -1,9 +1,3 @@
-// FILE: claudeImportedCopyRelocation.ts
-// Purpose: Moves a Claude import copy from the store it was forked in to the store of
-//          the account it continues with, under the same project folder name.
-// Layer: Provider runtime utility
-// Exports: relocateClaudeImportedCopy
-
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import {
@@ -60,7 +54,6 @@ async function fileDigest(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
-/** A comparable fingerprint of a file or a directory tree (paths, link targets, contents). */
 async function entryDigest(target: string): Promise<string> {
   const info = await lstat(target);
   if (info.isSymbolicLink()) return `link:${await readlink(target)}`;
@@ -73,10 +66,6 @@ async function entryDigest(target: string): Promise<string> {
   return `dir:${children.join("\n")}`;
 }
 
-/**
- * Whether everything at `from` is also at `to`, unchanged. `to` may hold more: a
- * removal that stopped partway leaves only part of a directory at its origin.
- */
 async function entryContainedIn(from: string, to: string): Promise<boolean> {
   const kind = await entryKind(from);
   if (kind !== "directory") {

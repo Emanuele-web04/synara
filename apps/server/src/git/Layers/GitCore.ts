@@ -1,7 +1,3 @@
-// FILE: GitCore.ts
-// Purpose: Implements low-level Git operations used by server orchestration and UI status.
-// Layer: Server Git service
-// Exports: GitCoreLive plus makeGitCore test factory.
 import {
   Cache,
   Data,
@@ -151,9 +147,7 @@ const UNCOMMITTED_BLAME_RESULT: GitBlameLineResult = {
 const WORKING_TREE_DIFF_TIMEOUT_MS = 15_000;
 const BLAME_LINE_TIMEOUT_MS = 10_000;
 const MAX_UNTRACKED_DIFF_CONCURRENCY = 4;
-// Git's `buffer_is_binary` sniffs this many leading bytes for a NUL.
 const GIT_BINARY_SNIFF_BYTES = 8000;
-// Default `core.bigFileThreshold`: Git diffs larger blobs as binary.
 const GIT_BIG_FILE_THRESHOLD_BYTES = 512 * 1024 * 1024;
 const UNTRACKED_NUMSTAT_READ_CHUNK_BYTES = 64 * 1024;
 // Budget for paths passed on one `check-attr` command line (Windows caps at 32K chars).
@@ -369,8 +363,6 @@ function parseBranchLine(line: string): { name: string; current: boolean } | nul
   if (trimmed.length === 0) return null;
 
   const name = trimmed.replace(/^[*+]\s+/, "");
-  // Exclude symbolic refs like: "origin/HEAD -> origin/main".
-  // Exclude detached HEAD pseudo-refs like: "(HEAD detached at origin/main)".
   if (name.includes(" -> ") || name.startsWith("(")) return null;
 
   return {
@@ -1753,7 +1745,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         const isInsideWorkTree = yield* executeGit(operation, cwd, args, {
           allowNonZeroExit: true,
           timeoutMs: 5_000,
-          // Matched against Git's English fatal line below.
           env: GIT_ENGLISH_MESSAGES_ENV,
         }).pipe(
           Effect.flatMap((result) => {
@@ -2247,7 +2238,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ["check-attr", "-z", "diff", "--", ...paths],
             { timeoutMs: WORKING_TREE_DIFF_TIMEOUT_MS },
           );
-          // `-z` output is `<path>\0<attribute>\0<value>\0` per path.
           const fields = result.stdout.split("\0");
           for (let index = 0; index + 2 < fields.length; index += 3) {
             if (fields[index + 2] !== "unspecified") {
@@ -3342,7 +3332,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           {
             timeoutMs: 10_000,
             allowNonZeroExit: true,
-            // Matched against Git's English fatal line below.
             env: GIT_ENGLISH_MESSAGES_ENV,
           },
         ).pipe(

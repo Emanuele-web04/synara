@@ -1,12 +1,3 @@
-// FILE: MateService.ts (layer)
-// Purpose: SynMate on top of Hubs. A mate is a Hub (project kind "group") plus a mate profile; this
-//          layer creates and edits them through ProjectAgentService, routes delegations between
-//          mate chats with server-resolved provenance, settles them from the target's turns and
-//          Hub work, reports back once, posts cards, pushes finished tasks and opens their pull
-//          requests (then asks to merge them), computes the merge proof and runs Stop all.
-// Layer: Server domain service
-// See: docs/mates.md, ../Services/MateService.ts
-
 import * as nodePath from "node:path";
 
 import {
@@ -196,8 +187,6 @@ const PENDING_TURN_START_MAX_POLLS = 100;
 const STREAM_ALTO_RECHECK_MS = 5 * 60_000;
 /** The answers that turn a card down without doing anything. */
 const DISMISS_OPTION_IDS = new Set(["dismiss", "not-now"]);
-/** A task whose worker these states hold is stopped by interrupting that worker's turn; a
- * worker waiting on the user (an approval or a question) is mid-turn too. */
 const INTERRUPTIBLE_ITEM_STATES = new Set(["starting", "working", "waiting"]);
 /** The user stopped the run its worker's chat shows last: the task's `recapSettledAt` is set and
  * no turn was asked of its worker after it. */
@@ -207,10 +196,8 @@ const isStoppedRun = (
 ) =>
   item.recapSettledAt !== undefined &&
   (!latestTurn || !(Date.parse(latestTurn.requestedAt) > Date.parse(item.recapSettledAt)));
-/** How many interrupted turns' Stop answers a server remembers; the oldest unused goes first. */
 const SETTLED_TURN_STOPS_MAX = 1_000;
 /** Saved but never delivered: sent without a start, or still waiting for the user's Start. */
-/** The delegations a thread's event concerns: those to or from it; all of them for a sweep. */
 const relevantTo = (records: readonly MateDelegationRecord[], threadId: ThreadId | undefined) =>
   threadId
     ? records.filter((record) => record.toThreadId === threadId || record.fromThreadId === threadId)
@@ -265,7 +252,6 @@ const toDelegation = (record: MateDelegationRecord): MateDelegation => ({
   settledAt: record.settledAt,
 });
 
-/** The source messages behind `records`, one per message id (a later record's copy wins). */
 const mergeSourceMessages = (records: readonly MateDelegationRecord[]) => {
   const sources = new Map<string, HubWorkSourceMessage>();
   for (const record of records)
@@ -273,7 +259,6 @@ const mergeSourceMessages = (records: readonly MateDelegationRecord[]) => {
   return [...sources.values()];
 };
 
-/** "synara" is SynMate's own shape; any other mate asking for it gets a circle. */
 const nonMainMascot = (mascot: MateMascot): MateMascot =>
   mascot.shape === "synara" ? { ...mascot, shape: "circle" } : mascot;
 
@@ -281,7 +266,6 @@ const nonMainMascot = (mascot: MateMascot): MateMascot =>
 const statusSignature = (mate: Mate) =>
   `${mate.status}:${mate.revision}:${mate.updatedAt}:${mate.lastSpokeAt ?? ""}`;
 
-/** Reaction rows (sorted by thread, message, then time) as one entry per message. */
 const groupReactions = (records: readonly MateReactionRecord[]): MateMessageReactions[] => {
   const grouped = new Map<string, { threadId: ThreadId; messageId: string; emoji: string[] }>();
   for (const record of records) {
@@ -359,7 +343,6 @@ const make = Effect.gen(function* () {
       ? Effect.void
       : Effect.fail(fail(MATES_UNAVAILABLE_MESSAGE, "unavailable")),
   );
-  /** SynMate exists and this host's entitlement allows starting or accepting work. */
   const requireEnabled = Effect.gen(function* () {
     yield* requireAvailable;
     if (requiresServerAlto()) {
@@ -373,8 +356,6 @@ const make = Effect.gen(function* () {
   });
 
   const publish = (event: MateStreamEvent) => PubSub.publish(events, event).pipe(Effect.asVoid);
-
-  // ── Reads ──────────────────────────────────────────────────────────
 
   const threadShellOption = (threadId: ThreadId) =>
     snapshotQuery
@@ -459,7 +440,6 @@ const make = Effect.gen(function* () {
   const listItems = (projectId: ProjectId) =>
     hubWorkRepository.list(projectId).pipe(Effect.orElseSucceed(() => [] as HubWorkRecord[]));
 
-  // Shared project notes and the background memory capture (mateMemory.ts).
   const mateMemory = makeMateMemory({
     repository,
     projectAgent,
@@ -660,8 +640,6 @@ const make = Effect.gen(function* () {
       .getSettings()
       .pipe(Effect.mapError(toServiceError("Could not load Mates settings.")));
 
-  // ── Thread writes ──────────────────────────────────────────────────
-
   const appendActivity = (input: {
     readonly threadId: ThreadId;
     readonly id: string;
@@ -770,7 +748,6 @@ const make = Effect.gen(function* () {
       } as OrchestrationCommand)
       .pipe(Effect.asVoid, Effect.mapError(toServiceError("Could not stop the thread.")));
 
-  /** Posts a card; its title and body are clipped to the card schema, which the answer decodes. */
   const postCard = (input: {
     readonly threadId: ThreadId;
     readonly card: MateCard;
@@ -790,8 +767,6 @@ const make = Effect.gen(function* () {
       } satisfies MateCard,
       tone: "approval",
     });
-
-  // ── Projects and folders ───────────────────────────────────────────
 
   const shellSnapshot = () =>
     snapshotQuery
@@ -835,7 +810,6 @@ const make = Effect.gen(function* () {
       }
     });
 
-  /** Keeps the Hub's linked projects equal to the mate's scope ("all": every ordinary project). */
   const syncScopeLinks = (projectId: ProjectId, scope: MateScope) =>
     Effect.gen(function* () {
       const wanted = new Set<ProjectId>(
@@ -882,8 +856,6 @@ const make = Effect.gen(function* () {
       }
     });
 
-  // ── Engines ────────────────────────────────────────────────────────
-
   const availableProviders = () =>
     Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -918,8 +890,6 @@ const make = Effect.gen(function* () {
         slugs[0];
       return decodeModelSelection({ provider, model });
     });
-
-  // ── Create / update / remove ───────────────────────────────────────
 
   const createMate = (spec: {
     readonly requestId: string;
@@ -1280,7 +1250,6 @@ const make = Effect.gen(function* () {
       forgetRuleRequestsOf(input.id);
       lastPublishedStatus.delete(input.id);
       yield* publish({ type: "mate-removed", mateId: input.id });
-      // Report the hand-offs that failed with it.
       yield* evaluateDelegations({});
     });
 
@@ -1340,15 +1309,12 @@ const make = Effect.gen(function* () {
       };
     });
 
-  // ── Callers and delegation ─────────────────────────────────────────
-
   const threadMessages = (threadId: ThreadId) =>
     snapshotQuery.getThreadDetailWithoutActivitiesById(threadId).pipe(
       Effect.map((detail) => (Option.isSome(detail) ? detail.value.messages : [])),
       Effect.orElseSucceed(() => [] as readonly OrchestrationMessage[]),
     );
 
-  /** The delegation context of a turn, from the message that started it. */
   const callerFromMessage = (mate: Mate, turnId: string | null, pendingMessageId: string | null) =>
     Effect.gen(function* () {
       const base: MateCaller = {
@@ -1379,7 +1345,6 @@ const make = Effect.gen(function* () {
       }
       const ownRecapSource = ownRecapSourceMessageId(pendingMessageId);
       if (pendingMessageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) {
-        // A recap of the mate's own tasks stands for the user message that asked for them.
         const source = ownRecapSource
           ? (yield* threadMessages(mate.threadId)).find((entry) => entry.id === ownRecapSource)
           : undefined;
@@ -1557,7 +1522,6 @@ const make = Effect.gen(function* () {
       let dirty = false;
       let hasRemote = false;
       if (isRepo) {
-        // The richer Git status APIs schedule a background upstream fetch. This lookup is local.
         const status = yield* git
           .execute({
             operation: "MateService.workspaceStatus",
@@ -1610,10 +1574,6 @@ const make = Effect.gen(function* () {
       };
     });
 
-  /**
-   * The projects each mate owns as a whole (mateRouting), by name, out of `projectIds` (default:
-   * every project some mate's scope names).
-   */
   const ownedProjectNames = (mates: readonly Mate[], projectIds?: readonly ProjectId[]) =>
     Effect.gen(function* () {
       const ids = projectIds ?? [
@@ -1679,7 +1639,6 @@ const make = Effect.gen(function* () {
           : undefined;
       const scopeProjectNames = projects.map((project) => project.title);
       const names = new Map(mates.map((entry) => [entry.id, entry.name]));
-      // SynMate's roster marks each mate's own projects, by the same rules its hand-offs use.
       const owns = mate.kind === "main" ? yield* ownedProjectNames(mates) : new Map();
       const roster = yield* Effect.forEach(mates, (entry) =>
         Effect.gen(function* () {
@@ -1700,7 +1659,6 @@ const make = Effect.gen(function* () {
             scopeLabel,
             busy: entry.status === "working",
             ...(owns.has(entry.id) ? { owns: owns.get(entry.id) } : {}),
-            // SynMate reads every mate's memory to route well; mates see each other's roles only.
             memoryIndex:
               mate.kind === "main" && entry.id !== mate.id ? yield* readMemoryIndex(entry.id) : "",
           };
@@ -1727,14 +1685,12 @@ const make = Effect.gen(function* () {
           humanRooted: caller.humanRooted,
         },
         controlWithoutAsking: settings.controlWithoutAsking,
-        // A recap turn's own message already lists them.
         finishedWork: input.messageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX)
           ? []
           : (yield* ownTaskRecaps(mate, Date.now(), {
               checksTimeoutMs: TURN_CONTEXT_CHECKS_TIMEOUT_MS,
             }).pipe(Effect.orElseSucceed(() => [] as const))).map((entry) => entry.note),
         projectNotes: yield* mateMemory.projectNotesFor(mate, mates, Date.now()),
-        // SynMate's memory is the user's global memory: every other mate reads it.
         globalMemoryIndex: main && main.id !== mate.id ? yield* readMemoryIndex(main.id) : "",
       });
     }).pipe(Effect.orElseSucceed(() => ""));
@@ -1846,7 +1802,6 @@ const make = Effect.gen(function* () {
       );
     });
 
-  /** The hand-off line in the asker's chat and its copy in the target's. */
   const noteHandoff = (record: MateDelegationRecord, from: Mate, target: Mate) =>
     Effect.gen(function* () {
       const notice: MateDelegationNotice = {
@@ -2042,12 +1997,9 @@ const make = Effect.gen(function* () {
       Effect.mapError(toServiceError("Could not load delegations.")),
     );
 
-  // ── Settlement and reports ─────────────────────────────────────────
-
   const workerShell = (item: HubWorkRecord) =>
     item.workerThreadId ? threadShellOrNull(item.workerThreadId) : Effect.succeed(null);
 
-  /** What a task did: its filed result, else its worker's last reply. */
   const taskOutcome = (item: HubWorkRecord) =>
     Effect.gen(function* () {
       if (item.resultSummary?.trim()) return item.resultSummary.trim();
@@ -2061,7 +2013,6 @@ const make = Effect.gen(function* () {
   /** Why Synara did not push a finished task or open its pull request, per task thread. */
   const shipNotes = new Map<string, string>();
 
-  /** What Synara itself saw on a task's thread: PR, branch, last turn, last error. */
   /** An open PR's checks from GitHub (the PR service caches them); null when unknown. */
   const checksFor = (
     shell: OrchestrationThreadShell | null,
@@ -2091,13 +2042,9 @@ const make = Effect.gen(function* () {
         })
       : null;
 
-  /** What Synara saw of a task: its PR (with checks), branch, last turn and error. */
   const observedFor = (shell: OrchestrationThreadShell | null) =>
     checksFor(shell).pipe(Effect.map((checks) => observedOf(shell, checks)));
 
-  // ── Own tasks: the word owed when they end, and the steps a mate starts on its own ──
-
-  /** The user message in the mate's own chat that a task answers; null for delegated work. */
   const ownSourceOf = (mate: Mate, item: HubWorkRecord) =>
     item.sourceMessages.find((source) => source.threadId === mate.threadId) ?? null;
 
@@ -2329,10 +2276,6 @@ const make = Effect.gen(function* () {
       return stopped;
     });
 
-  /**
-   * The mate's own tasks per user request, as `evaluateOwnTaskRecap` sees them. Tasks the user
-   * stopped are left out, and a group whose recap turn the user stopped comes back `declined`.
-   */
   const evaluateOwnRecapGroups = (mate: Mate, nowMs: number) =>
     Effect.gen(function* () {
       const items = (yield* listItems(mate.id)).filter(
@@ -2459,7 +2402,6 @@ const make = Effect.gen(function* () {
     mate: Mate,
     nowMs: number,
     options?: {
-      /** Build notes only for groups the server acts on now (the sweep). */
       readonly actionableOnly?: boolean;
       readonly checksTimeoutMs?: number;
     },
@@ -2664,8 +2606,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // ── Finished tasks: Synara asks to push and open the PR, then asks to merge it ──
-
   /** Task threads Synara already checked and asked about (once per task). */
   const shipTried = new Set<string>();
   /** Merge cards already posted (or found posted), so a sweep reads each thread once. */
@@ -2687,8 +2627,6 @@ const make = Effect.gen(function* () {
       }
       const cwd = shell.worktreePath;
       const details = yield* git.statusDetails(cwd);
-      // Any configured remote will do (`upstream`, a fork): the push resolves a non-origin one
-      // itself. `hasOriginRemote` only says whether the primary remote is named origin.
       const hasRemote =
         details.hasOriginRemote ||
         (yield* git
@@ -2927,7 +2865,6 @@ const make = Effect.gen(function* () {
       });
     });
 
-  /** Posts "Merge PR #N into <base>?" in the owning mate's chat, once per task pull request. */
   const postMergeCard = (
     mate: Mate,
     taskThreadId: ThreadId,
@@ -2950,7 +2887,6 @@ const make = Effect.gen(function* () {
       }
       const repository = repositoryFromPrUrl(pr.url);
       if (!repository) return;
-      // The head the question is about: Yes refuses once the pull request moved past it.
       const detail = yield* pullRequests.value.detail({
         projectId,
         repository,
@@ -3082,7 +3018,6 @@ const make = Effect.gen(function* () {
    * stay silent (or no wake ran), start one recap turn, at most twice per set of ended tasks.
    * Run by the reactor's sweep; one turn per mate per sweep, never over a running turn.
    */
-  /** Saves what the user stated in each mate's chat once it is due (see memoryCapture.ts). */
   const captureMemory: MateServiceShape["captureMemory"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled() || Option.isNone(textGeneration)) return;
@@ -3295,7 +3230,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Where a delegation stands in the target mate's thread; `null` when that thread is gone. */
   const assessDelegation = (record: MateDelegationRecord, nowMs: number) =>
     Effect.gen(function* () {
       const shell = yield* threadShellOption(record.toThreadId);
@@ -3691,8 +3625,6 @@ const make = Effect.gen(function* () {
       );
     });
 
-  // ── Cards ──────────────────────────────────────────────────────────
-
   const resolveCardSilently = (
     threadId: ThreadId,
     cardId: string,
@@ -3763,7 +3695,6 @@ const make = Effect.gen(function* () {
       });
     });
 
-  /** Ship and merge cards whose Yes is running now. */
   const mergingCards = new Set<string>();
 
   /**
@@ -3793,7 +3724,6 @@ const make = Effect.gen(function* () {
       if (!candidate.ship) {
         return yield* Effect.fail(fail(`Synara did not push it: ${candidate.reason}.`, "conflict"));
       }
-      // The "waiting for the user's OK" note is answered now; a refusal below names its own reason.
       shipNotes.delete(shell.id);
       const readiness = yield* shipGitReadiness(mate, shell);
       if (!readiness.ready) {
@@ -3914,8 +3844,6 @@ const make = Effect.gen(function* () {
         ...(outcome ? { outcome } : {}),
       };
     });
-
-  // ── Suggestions, proposals and projects ────────────────────────────
 
   const scanProject = (projectId: ProjectId) =>
     Effect.gen(function* () {
@@ -4176,8 +4104,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // ── Control over other chats ───────────────────────────────────────
-
   const fullControlFor: MateServiceShape["fullControlFor"] = (input) =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return null;
@@ -4195,7 +4121,6 @@ const make = Effect.gen(function* () {
         return null;
       }
       const turnId = shell.value.session?.activeTurnId ?? shell.value.latestTurn?.turnId ?? null;
-      // Only a mate's own chat reaches the Alto check, inside resolveCaller.
       const caller = yield* resolveCaller({ threadId: input.callerThreadId, turnId }).pipe(
         Effect.orElseSucceed(() => null),
       );
@@ -4235,7 +4160,6 @@ const make = Effect.gen(function* () {
         return record ? record.sourceMessages : null;
       }
       if (messageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) {
-        // A recap of a mate's own tasks stands for the user message those tasks answer.
         const sourceId = ownRecapSourceMessageId(messageId);
         if (!sourceId) return null;
         const profiles = yield* repository
@@ -4265,8 +4189,6 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  // ── Merge proof & local apply ──────────────────────────────────────
-
   const { mergeProof, mergeWithProof, merge, updateBranch, applyLocal } = makeMateMergeAndApply({
     git,
     pullRequests,
@@ -4281,8 +4203,6 @@ const make = Effect.gen(function* () {
     fail,
     toServiceError,
   });
-
-  // ── Stop all ───────────────────────────────────────────────────────
 
   const stopAll: MateServiceShape["stopAll"] = (input) =>
     Effect.gen(function* () {
@@ -4352,7 +4272,6 @@ const make = Effect.gen(function* () {
                 }
                 return;
               }
-              // One mate stops work it received. Global Stop can also follow the delegation chain.
               if (!stopsTarget || MATE_DELEGATION_TERMINAL_STATES.has(latest.state)) return;
               yield* endDelegation(latest, { state: "cancelled" }, ended, {
                 cascade: only === null,
@@ -4411,8 +4330,6 @@ const make = Effect.gen(function* () {
       };
     });
 
-  // ── Reactions and read marks ───────────────────────────────────────
-
   /** The mate whose chat is `threadId`, without the entitlement check of `mateForThread`. */
   const requireMateThread = (threadId: ThreadId) =>
     Effect.gen(function* () {
@@ -4468,7 +4385,6 @@ const make = Effect.gen(function* () {
       return reactions;
     });
 
-  /** Runs `write`, then reads the mate back, publishes it and returns it. */
   const writeThenPublishMate = <E>(mateId: ProjectId, write: Effect.Effect<void, E>) =>
     Effect.gen(function* () {
       yield* write;
@@ -4488,8 +4404,6 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(toServiceError("Could not save the read mark."))),
       );
     });
-
-  // ── Approval rules ─────────────────────────────────────────────────
 
   const {
     forgetRuleRequestsOf,
@@ -4516,8 +4430,6 @@ const make = Effect.gen(function* () {
     fail,
     toServiceError,
   });
-
-  // ── Stream ─────────────────────────────────────────────────────────
 
   /**
    * The live SynMate stream. On a host that requires Alto it ends with `subscription-required`
@@ -4574,7 +4486,6 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.forkScoped);
   }
 
-  // Hub task updates of mate Hubs become mate task events (and may change a mate's status).
   if (isServerMatesEnabled()) {
     yield* projectAgent.streamWorkItemEvents().pipe(
       Stream.runForEach((event) =>

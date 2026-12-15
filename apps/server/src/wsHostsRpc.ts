@@ -1,15 +1,5 @@
 import type { RemoteAccessManagement } from "./remotePairing/management";
 import { requireRemoteConnections, requireHostSecretsSync } from "./remoteFeaturePolicy";
-// FILE: wsHostsRpc.ts
-// Purpose: The remote-host RPC handlers, as one owner-guarded unit.
-// Layer: server RPC handlers
-//
-// Kept separate for the same enumerable owner boundary as wsAccountRpc.ts:
-// every handler built here runs behind `requireOwnerRole`, and the tests
-// iterate this module's keys. Hosts, registered devices, grants, and local
-// enrollment are all machine account state; a paired client-role session must
-// neither read nor mutate any of them. The guard runs before the handler
-// effect is built, so a refused session touches no account or credential state.
 
 import { WS_METHODS } from "@synara/contracts";
 import { Effect } from "effect";

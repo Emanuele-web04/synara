@@ -1,11 +1,3 @@
-/**
- * ProjectionThreadSessionRepository - Repository interface for thread sessions.
- *
- * Owns persistence operations for projected provider-session linkage and
- * runtime status for each thread.
- *
- * @module ProjectionThreadSessionRepository
- */
 import {
   RuntimeMode,
   IsoDateTime,
@@ -28,9 +20,6 @@ export const ProjectionThreadSession = Schema.Struct({
   runtimeMode: RuntimeMode,
   activeTurnId: Schema.NullOr(TurnId),
   lastError: Schema.NullOr(Schema.String),
-  /** Durable last-runtime-activity timestamp of ANY kind (streamed output,
-   * tool lifecycle, messages, requests) — fed throttled by provider ingestion.
-   * Separate from `updatedAt`, which moves only on session lifecycle events. */
   lastActivityAt: Schema.NullOr(IsoDateTime),
   /** Durable last-PROGRESS timestamp: only work-producing events (agent
    * output, tool lifecycle, turn boundaries) — a steer/nudge echo does not
@@ -95,27 +84,13 @@ export const ToolInFlight = Schema.Struct({
 });
 export type ToolInFlight = typeof ToolInFlight.Type;
 
-/**
- * ProjectionThreadSessionRepositoryShape - Service API for projected thread sessions.
- */
 export interface ProjectionThreadSessionRepositoryShape {
-  /**
-   * Insert or replace a projected thread-session row.
-   *
-   * Upserts by `threadId`.
-   */
   readonly upsert: (row: ProjectionThreadSession) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Read projected thread-session state by thread id.
-   */
   readonly getByThreadId: (
     input: GetProjectionThreadSessionInput,
   ) => Effect.Effect<Option.Option<ProjectionThreadSession>, ProjectionRepositoryError>;
 
-  /**
-   * Delete projected thread-session state by thread id.
-   */
   readonly deleteByThreadId: (
     input: DeleteProjectionThreadSessionInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
@@ -136,9 +111,6 @@ export interface ProjectionThreadSessionRepositoryShape {
     input: MarkToolStartedInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Record a tool call finishing.
-   */
   readonly markToolFinished: (
     input: MarkToolFinishedInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
@@ -151,17 +123,11 @@ export interface ProjectionThreadSessionRepositoryShape {
     input: ClearActiveToolsInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * In-flight tool rows for a thread, oldest first.
-   */
   readonly getToolInFlight: (
     input: GetToolInFlightInput,
   ) => Effect.Effect<ReadonlyArray<ToolInFlight>, ProjectionRepositoryError>;
 }
 
-/**
- * ProjectionThreadSessionRepository - Service tag for thread-session persistence.
- */
 export class ProjectionThreadSessionRepository extends ServiceMap.Service<
   ProjectionThreadSessionRepository,
   ProjectionThreadSessionRepositoryShape

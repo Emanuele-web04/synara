@@ -56,7 +56,6 @@ export { ACCOUNT_URL_ENV_NAME };
 
 const CREDENTIALS_FILE_NAME = "account-credentials.json";
 
-/** Exact Slice A issuer/audience derived from the root URL used by AccountClient. */
 export function accountApiIssuer(accountUrl: string): string {
   return `${accountUrl.replace(/\/+$/, "")}/api/v1`;
 }
@@ -97,9 +96,7 @@ export interface StoredAccountFile {
    * load, but nothing writes or reads it any more; the next rotation drops it.
    */
   readonly refreshPendingTokenHash?: string | undefined;
-  /** The active account row for this shell's device signing key. */
   readonly deviceId?: string;
-  /** RFC 7638 thumbprint of the device key retained in the private secrets directory. */
   readonly deviceJkt?: string;
   readonly hostId?: string;
   readonly hostOwnerUserId?: string;
@@ -119,7 +116,6 @@ export interface StoredAccountFile {
   readonly discoverabilityAcknowledgedByHostId?: Readonly<Record<string, true>>;
 }
 
-/** A {@link StoredAccountFile} that carries a usable user session. */
 export interface AccountCredentials extends StoredAccountFile {
   readonly accessToken: string;
   readonly refreshToken: string;
@@ -373,7 +369,6 @@ export async function unlinkLocalAccountHost(
   });
 }
 
-/** Deletes the credentials file, reporting whether there was one to delete. */
 async function deleteAccountCredentialsIfPresent(baseDir: string): Promise<boolean> {
   try {
     await fs.rm(accountCredentialsPath(baseDir));
@@ -542,7 +537,6 @@ function isUnauthorized(error: unknown): boolean {
   );
 }
 
-/** The refresh endpoint reserves this pair for WorkOS's terminal invalid_grant. */
 function isGrantRejected(error: unknown): boolean {
   return error instanceof AccountApiError && error.status === 401 && error.code === "unauthorized";
 }
@@ -552,11 +546,8 @@ function isGrantRejected(error: unknown): boolean {
  * session — or how long each step of a sign-in took.
  */
 export type AccountSessionLogReason =
-  /** The refresh endpoint's terminal `401 unauthorized`; the session was cleared. */
   | "refresh_rejected"
-  /** The account answered `organization_required`; the session was cleared. */
   | "workspace_refused"
-  /** An account, workspace or user fence refused the stored session. */
   | "identity_fence"
   /** `/me` still answered 401 after renewal; status reports signed out. */
   | "status_unauthorized"
@@ -564,7 +555,6 @@ export type AccountSessionLogReason =
   | "credentials_unreadable"
   /** A renewal series ended without a new pair; the session is kept. */
   | "refresh_failed"
-  /** One sign-in's per-step durations (step names and milliseconds only). */
   | "sign_in_timing";
 
 type AccountSessionLogDetail = Readonly<Record<string, string | number | boolean>>;
@@ -607,7 +597,6 @@ type IdentityFields = Readonly<
   Partial<Record<(typeof IDENTITY_FIELDS)[number], string | undefined>>
 >;
 
-/** Logs which identity fence refused the session, naming the first differing field. */
 function identityFenceRefused(
   baseDir: string,
   fence: string,
@@ -622,7 +611,6 @@ function identityFenceRefused(
 export interface WithFreshAccessTokenOptions {
   readonly baseDir: string;
   readonly client: AccountClient;
-  /** Pass the snapshot used to choose client, or bind that choice with expectedIdentity below. */
   readonly credentials?: AccountCredentials;
   /** Pin an operation to its captured authority/user/workspace/host before sending a token. */
   readonly expectedIdentity?: Pick<
@@ -631,7 +619,6 @@ export interface WithFreshAccessTokenOptions {
   >;
 }
 
-/** Strips the session half of a stored file, keeping the host registration. */
 function withoutSession(credentials: StoredAccountFile): StoredAccountFile {
   const {
     accessToken: _accessToken,
@@ -859,7 +846,6 @@ async function renewSession(
           userId: consumed.userId,
         },
       );
-    // Someone else rotated first — their stored pair is the live one.
     if (current.refreshToken !== consumed.refreshToken) {
       return current.accessToken
         ? {
@@ -1399,7 +1385,6 @@ export async function runAuthLogin(options: AccountFlowOptions): Promise<void> {
   await linkThisHost(options, client, stdout);
 }
 
-/** Links a headless host through the account service's device-code approval flow. */
 export async function runDeviceCodeHostLink(options: AccountFlowOptions): Promise<void> {
   const stdout = options.stdout ?? defaultStdout;
   const client = clientFor(options.accountUrl, options.client);
@@ -1467,12 +1452,10 @@ export async function runDeviceCodeHostLink(options: AccountFlowOptions): Promis
   stdout(`Linked this host as "${linked.host.name}" (${linked.host.id}).\n`);
 }
 
-/** A scoped session: tokens that name a workspace, which one, and whose. */
 export interface ScopedSessionTokens {
   readonly accessToken: string;
   readonly refreshToken: string;
   readonly organizationId: string;
-  /** The signed-in user's id, persisted alongside the session. */
   readonly userId: string;
 }
 
@@ -1490,7 +1473,6 @@ export interface ScopeTokenToWorkspaceOptions {
   ) => Promise<OrganizationSummary>;
   /** Told which workspace was chosen, once, after the scoped token is minted. */
   readonly onOrganizationChosen?: (organization: OrganizationSummary) => void;
-  /** Times each request this makes, for the sign-in step log. */
   readonly measure?: <A>(
     step: "workspace_probe" | "workspace_refresh",
     run: () => Promise<A>,

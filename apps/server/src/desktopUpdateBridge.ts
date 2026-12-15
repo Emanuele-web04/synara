@@ -1,5 +1,3 @@
-// Purpose: Correlates updater requests over the backend's private parent IPC channel.
-// Layer: Server desktop bridge; the capability marker is consumed before provider launches.
 import { randomUUID } from "node:crypto";
 
 import {

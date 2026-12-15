@@ -116,7 +116,6 @@ const COMPRESSED_UPGRADE_PATH = WS_FEATURE_PATH;
  */
 function normalizeUpgradePath(requestUrl: string | undefined): string {
   const target = requestUrl ?? "";
-  // Absolute-form request targets (RFC 9112 §3.2.2) are legal on upgrades.
   const afterAuthority = /^[a-z][a-z0-9+.-]*:\/\//i.test(target)
     ? target.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "") || "/"
     : target;

@@ -20,17 +20,13 @@ import { constants as fsConstants } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 
-/** Set to skip confinement entirely. Logged loudly wherever it is honoured. */
 export const SANDBOX_OPT_OUT_ENV = "SYNARA_DEVICE_HELPER_NO_SANDBOX";
 
 export const SANDBOX_PROFILE_NAME = "device-helper.sb";
 
 export interface HelperSandboxContext {
-  /** The helper binary about to be run. */
   readonly binaryPath: string;
-  /** Absolute path to `apps/server/native/device-helper`. */
   readonly helperSourceDir: string;
-  /** `DEVELOPER_DIR` for this run, resolved the way the helper resolves it. */
   readonly developerDir: string | null;
   readonly env?: NodeJS.ProcessEnv;
 }
@@ -68,7 +64,6 @@ async function resolved(target: string): Promise<string> {
   return await realpath(target).catch(() => target);
 }
 
-/** Whether the opt-out is set in the environment governing this run. */
 export function sandboxDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const value = env[SANDBOX_OPT_OUT_ENV]?.trim();
   return value !== undefined && value.length > 0 && value !== "0" && value !== "false";

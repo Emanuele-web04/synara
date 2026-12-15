@@ -24,7 +24,6 @@ export interface ComputerForegroundConsentOptions {
   /** The caller thread's messages, or undefined when the thread is gone. */
   readonly loadMessages: (threadId: string) => Promise<readonly OrchestrationMessage[] | undefined>;
   readonly knownAppNames: () => readonly string[];
-  /** Publishes the approval card for one prompt and later its resolution. */
   readonly publish: (
     name: string,
     args: Record<string, unknown>,

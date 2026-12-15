@@ -336,8 +336,6 @@ export function computerTargetCandidates(root: ComputerUiNode): readonly Compute
   return candidateDescriptions(flattenUiTree(root, childrenOf));
 }
 
-// ── Actionable-element digest ───────────────────────────────────────
-
 /**
  * The roles that can be acted on semantically, across the two vocabularies the
  * desktop family speaks (AT-SPI's lowercase role names and macOS AX spellings).
@@ -361,16 +359,13 @@ const ACTIONABLE_ROLES = new Set([
   "AXIncrementor",
   "AXTab",
   "AXSwitch",
-  // Buttons.
   "push button",
   "button",
   "toggle button",
-  // Text entry.
   "entry",
   "text field",
   "text-field",
   "search field",
-  // Stateful controls.
   "check box",
   "radio button",
   "combo box",
@@ -378,7 +373,6 @@ const ACTIONABLE_ROLES = new Set([
   "switch",
   "slider",
   "spin button",
-  // Navigation.
   "link",
   "page tab",
   "menu item",
@@ -388,7 +382,6 @@ const ACTIONABLE_ROLES = new Set([
 
 /** Longest element list one digest may carry before it reports incompleteness. */
 const ELEMENT_DIGEST_MAX_LENGTH = 60;
-/** Longest label or value one element may carry. */
 const ELEMENT_TEXT_MAX_LENGTH = 80;
 
 export interface ComputerActionableElement {
@@ -452,9 +445,7 @@ export interface ComputerActionableElements {
 
 /** Narrows the digest before the length cap applies, never after it. */
 export interface ComputerActionableElementFilter {
-  /** Only controls owned by this window. */
   readonly windowId?: string | undefined;
-  /** Only controls whose label contains this text, case-insensitively. */
   readonly labelContains?: string | undefined;
 }
 

@@ -1,10 +1,5 @@
 import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
-/**
- * DroidAdapterLive - Factory Droid CLI (`droid exec --output-format acp`) via ACP.
- *
- * @module DroidAdapterLive
- */
 import {
   ApprovalRequestId,
   type ProviderComposerCapabilities,
@@ -515,8 +510,6 @@ export function makeDroidAdapter(
         // in this caller fiber closes the scheduler window where the prompt
         // could settle before a forked child executed its first instruction.
         yield* Effect.gen(function* () {
-          // The expected rejected-tool update normally starts this immediately.
-          // The delayed capture path is a fallback for providers that omit it.
           if (delayMs > 0) {
             yield* Effect.sleep(delayMs);
           }
@@ -903,7 +896,6 @@ export function makeDroidAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      // Content deltas open the visible message; empty starts only add noise.
                     }
                     return;
                   case "AssistantItemCompleted":

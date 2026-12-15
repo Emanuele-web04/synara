@@ -51,7 +51,6 @@ export interface ProviderLifecycleCoordinator {
   readonly currentGeneration: (threadId: ThreadId) => string | undefined;
 }
 
-/** How long an urgent control-plane operation waits for the per-thread lock. */
 const URGENT_LOCK_WAIT = Duration.seconds(5);
 const URGENT_LOCK_POLL = Duration.millis(25);
 

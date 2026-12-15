@@ -1,10 +1,3 @@
-// FILE: importThreadRoute.ts
-// Purpose: Imports provider-native sessions and binds them to Synara thread projections.
-//          Serves Cursor, Droid, OpenCode and Oh My Pi; Codex and Claude Code go
-//          through project import (projectImportRoute.ts).
-// Layer: Orchestration command handler
-// Exports: makeImportThreadHandler.
-
 import {
   CommandId,
   OMP_THINKING_LEVEL_OPTIONS,

@@ -12,15 +12,14 @@ const eventSizes = new WeakMap<OrchestrationEvent, number>();
 // Computes exact UTF-8 JSON byte length of a string (including quotes and
 // JSON escapes) without allocating a JSON-serialized copy.
 function jsonStringUtf8Bytes(value: string): number {
-  let bytes = 2; // surrounding quotes
+  let bytes = 2;
   const length = value.length;
   for (let i = 0; i < length; i += 1) {
     const code = value.charCodeAt(i);
     if (code < 0x80) {
       if (code === 0x22 || code === 0x5c) {
-        bytes += 2; // \" or \\
+        bytes += 2;
       } else if (code < 0x20) {
-        // \b \f \n \r \t take 2 bytes; other control chars take \u00XX (6 bytes)
         bytes +=
           code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d ? 2 : 6;
       } else {
@@ -34,10 +33,10 @@ function jsonStringUtf8Bytes(value: string): number {
         bytes += 4;
         i += 1;
       } else {
-        bytes += 6; // lone high surrogate -> \uXXXX
+        bytes += 6;
       }
     } else if (code >= 0xdc00 && code <= 0xdfff) {
-      bytes += 6; // lone low surrogate -> \uXXXX
+      bytes += 6;
     } else {
       bytes += 3;
     }
@@ -102,7 +101,6 @@ function exactJsonUtf8Bytes(value: unknown, depth = 0): number {
 const eventBytes = (event: OrchestrationEvent) => {
   const cached = eventSizes.get(event);
   if (cached !== undefined) return cached;
-  // Envelope `{"kind":"event","event":...}` adds 25 bytes around the event JSON.
   const bytes = 25 + exactJsonUtf8Bytes(event);
   eventSizes.set(event, bytes);
   return bytes;

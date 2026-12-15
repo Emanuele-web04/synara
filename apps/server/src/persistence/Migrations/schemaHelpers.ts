@@ -1,8 +1,3 @@
-// FILE: schemaHelpers.ts
-// Purpose: Shared SQLite schema-introspection helpers for idempotent migrations.
-// Layer: Server persistence migrations
-// Exports: columnExists, tableExists, primaryKeyColumns
-
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -27,8 +22,6 @@ export const tableExists = (sql: SqlClient.SqlClient, tableName: string) =>
     ) AS "exists"
   `.pipe(Effect.map(([row]) => row?.exists === 1));
 
-// Primary-key columns in key order. Table rebuilds that only change the key
-// shape use this to recognize their own post-state and skip a destructive replay.
 export const primaryKeyColumns = (sql: SqlClient.SqlClient, tableName: string) =>
   sql<{ readonly name: string }>`
     SELECT name

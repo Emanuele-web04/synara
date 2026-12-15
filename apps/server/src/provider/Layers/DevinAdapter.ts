@@ -212,11 +212,8 @@ export interface DevinWedgeRecoveryOptions {
   readonly stallFuseMs: number;
   /** How long a command spawn may stay un-ready before recovering. */
   readonly spawnStallTimeoutMs: number;
-  /** How often the wedge supervisor re-evaluates. */
   readonly checkIntervalMs: number;
-  /** Automatic recoveries allowed per thread inside the window. */
   readonly maxPerThread: number;
-  /** Rolling window for the per-thread recovery budget. */
   readonly windowMs: number;
 }
 
@@ -292,7 +289,6 @@ export function evaluateDevinWedgeSignal(input: {
   return undefined;
 }
 
-/** Rolling per-thread budget for automatic wedge recoveries. */
 export function canRecoverDevinWedge(input: {
   readonly recoveryAt: ReadonlyArray<number>;
   readonly now: number;
@@ -325,8 +321,6 @@ const DEVIN_RESUME_REPLAY_HARD_TIMEOUT_MS = 30_000;
 // activity for this long, force-fail it instead of showing "Working" forever.
 const DEVIN_TURN_SETTLE_DRAIN_MAX_WAIT_MS = 1_000;
 const DEVIN_TURN_SETTLE_DRAIN_POLL_MS = 25;
-// Reuses the turn idle timeout value as a generous ceiling (compactions stream
-// activity well under it); override it with SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS.
 const DEVIN_COMPACT_TIMEOUT_MS = DEVIN_TURN_IDLE_TIMEOUT_MS;
 // After a timed-out /compact the cancel is only best-effort: the child may
 // still stream stale compaction updates for a moment. Hold new turns for this
@@ -479,11 +473,8 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // child permission must never inherit a newer parent policy; null is ambiguous.
   readonly devinToolCallOwners: Map<string, string | null>;
   readonly devinToolCallLifecycleById: Map<string, "active" | "terminal">;
-  /** Native Devin child agents keyed by provider thread/agent id. */
   readonly devinSubagents: Map<string, DevinSubagentState>;
-  /** Tool-call id to child agent id, for sparse subsequent tool updates. */
   readonly devinSubagentIdByToolCallId: Map<string, string>;
-  /** Native background shell jobs keyed by Devin shell id. */
   readonly devinBackgroundShells: Map<string, DevinBackgroundShellState>;
   /** Locally stopped tasks awaiting a provider terminal update, including after resume. */
   readonly pendingTaskReconciliations: Map<string, ProviderTaskReconciliation>;
@@ -1593,8 +1584,6 @@ export function summarizeDevinPermissionToolCall(toolCall: AcpToolCallState | un
   readonly toolName?: string;
   readonly input?: unknown;
 } {
-  // The tracked/merged state synthesizes a generic "Tool" presentation title
-  // for sparse toolCalls; only a provider-supplied name is a useful label.
   const meaningfulTitle =
     toolCall !== undefined && !isProviderGenericToolTitle(toolCall.title, toolCall.kind)
       ? toolCall.title
@@ -2986,7 +2975,6 @@ export function makeDevinAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      // Content deltas open the visible message; empty starts only add noise.
                     }
                     return;
 
@@ -3177,9 +3165,6 @@ export function makeDevinAdapter(
                             shell.status === "running"
                           ) {
                             shell.status = replayShell.exitCode === 0 ? "completed" : "failed";
-                            // Resume replay is normally silent. Emit one
-                            // corrective completion only for a locally
-                            // stopped task recorded by the reactor.
                             if (ctx.pendingTaskReconciliations.delete(shell.shellId)) {
                               yield* emitDevinBackgroundShellCompleted(
                                 ctx,

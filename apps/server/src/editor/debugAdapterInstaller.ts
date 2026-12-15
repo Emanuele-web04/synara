@@ -133,7 +133,6 @@ export function ensureDebugAdapter(stateDir: string, signal?: AbortSignal): Prom
       try {
         await rename(staging, destination);
       } catch (error) {
-        // Another server process sharing this state directory may have finished first.
         if (!(await isInstalled(destination, entry))) throw error;
       }
       return entry;

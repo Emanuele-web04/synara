@@ -26,8 +26,6 @@ export async function waitForControl(
     const state = await read();
     signal?.throwIfAborted();
     if (target.windowId && !state.windows.some((window) => window.id === target.windowId)) {
-      // The window going away removes its controls with it — "gone" for an
-      // absent wait, "closed" for a presence wait.
       return result(absent ? "ready" : "closed");
     }
     if (

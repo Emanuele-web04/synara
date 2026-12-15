@@ -1,5 +1,3 @@
-// Owns the lifetime of a private answer and hands it directly to the approved host operation.
-
 import { randomUUID } from "node:crypto";
 
 import type { SecretRequestAnswerInput, SecretRequestStatus } from "@synara/contracts";

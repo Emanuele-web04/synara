@@ -1,7 +1,3 @@
-// FILE: 123_ScrubOrchestrationEventProviderOptions.ts
-// Purpose: Remove provider credentials from historical orchestration event payloads.
-// Layer: SQLite data migration for the append-only event journal.
-
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

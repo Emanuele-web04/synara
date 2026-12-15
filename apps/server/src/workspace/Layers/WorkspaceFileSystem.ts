@@ -1,5 +1,3 @@
-// Reads confined workspace text and performs version-checked atomic saves.
-// File identity and regular-file checks stay on the opened descriptor.
 import { createHash, randomUUID } from "node:crypto";
 import { constants as NodeFsConstants, type BigIntStats } from "node:fs";
 import * as NodeFs from "node:fs/promises";

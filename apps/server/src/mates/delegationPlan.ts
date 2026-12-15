@@ -1,9 +1,3 @@
-// FILE: delegationPlan.ts
-// Purpose: The brief a hand-off between mates carries to the target's chat, with the project and
-//          branch the asking mate named.
-// Layer: Pure domain logic (no I/O)
-// Exports: briefWithPlacement
-
 function withParts(text: string, parts: readonly string[]): string {
   return parts.length > 0 ? `${text.trimEnd()}\n\n${parts.join(" ")}` : text;
 }

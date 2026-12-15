@@ -1,9 +1,3 @@
-// FILE: nativeEditorGate.ts
-// Purpose: Apply the shared native-editor availability policy to server RPCs.
-//          Every build exposes the language service and debugger.
-// Layer: Server runtime gate
-// Exports: NATIVE_EDITOR_UNAVAILABLE_CODE, nativeEditorUnavailableError, requireNativeEditor
-
 import { Effect } from "effect";
 import { WsRpcError } from "@synara/contracts";
 import { isBetaFeatureEnabled, NATIVE_EDITOR_BETA_FEATURE } from "@synara/shared/betaFeatures";

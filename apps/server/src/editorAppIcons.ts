@@ -1,10 +1,3 @@
-// FILE: editorAppIcons.ts
-// Purpose: Extract native installed-app icons for editor integrations and cache
-//          the normalized image files on disk for cheap repeat HTTP requests.
-// Layer: Server HTTP utility
-// Exports: editor icon route constant plus cached icon resolver.
-// Depends on: editor metadata, platform app discovery, filesystem, and OS icon tools.
-
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";

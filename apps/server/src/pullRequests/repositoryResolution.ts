@@ -138,7 +138,6 @@ function readExpandedRemoteUrl(git: GitCoreShape, cwd: string, remoteName: strin
     .execute({
       operation,
       cwd,
-      // Unlike the batched config read, this applies Git's url.*.insteadOf aliases.
       args: ["remote", "get-url", remoteName],
       allowNonZeroExit: true,
       maxOutputBytes: 64 * 1024,
@@ -204,7 +203,6 @@ export function resolvePreferredRemotes(git: GitCoreShape, cwd: string) {
   });
 }
 
-/** Resolve every unique GitHub repository configured by a workspace, in remote preference order. */
 export function resolveGitHubRepositories(git: GitCoreShape, cwd: string) {
   return Effect.gen(function* () {
     const candidates = yield* resolvePreferredRemotes(git, cwd);

@@ -145,12 +145,10 @@ export interface KanbanGatewayHelpers {
     caller: OrchestrationThreadShell,
     target: OrchestrationThreadShell,
   ) => Effect.Effect<void, unknown, never>;
-  /** Exactly-once creation saga for one or more threads (creationCoordinator). */
   readonly runCreateThreads: (
     input: typeof SynaraCreateThreadsInput.Type,
     context: GatewayCreationContext,
   ) => Effect.Effect<McpToolCallResult, never, never>;
-  /** Start (or restart) a turn on an existing thread — mirrors sendMessage. */
   readonly startTurn: (input: {
     threadId: string;
     message: string;
@@ -158,7 +156,6 @@ export interface KanbanGatewayHelpers {
     runtimeMode: OrchestrationThreadShell["runtimeMode"];
     interactionMode: OrchestrationThreadShell["interactionMode"];
   }) => Effect.Effect<unknown, unknown, never>;
-  /** Request interruption of a running turn — mirrors interruptThread. */
   readonly interruptTurn: (input: {
     threadId: string;
   }) => Effect.Effect<{ sequence: number }, unknown>;
@@ -219,7 +216,6 @@ function checkTextLength(name: string, value: string, maxLength: number) {
   return Effect.void;
 }
 
-/** Trimmed string arg for the audit log; undefined when absent/non-string. */
 const auditArg = (args: Record<string, unknown>, key: string): string | undefined => {
   const value = args[key];
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -248,13 +244,11 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
   const inFlightThreadWriteKeys = new Set<string>();
   const inFlightRequestWriteKeys = new Map<string, Set<string>>();
 
-  /** In-flight key from a raw threadId arg, null when the arg is absent. */
   const threadInFlightKey = (args: Record<string, unknown>): string | null => {
     const value = args.threadId;
     return typeof value === "string" && value.trim().length > 0 ? `thread:${value.trim()}` : null;
   };
 
-  /** In-flight key from a raw requestId arg, null when the arg is absent. */
   const requestInFlightKey = (args: Record<string, unknown>): string | null => {
     const value = args.requestId;
     return typeof value === "string" && value.trim().length > 0 ? `request:${value.trim()}` : null;
@@ -713,7 +707,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
               const callerShell = yield* requireThreadShell(caller).pipe(
                 Effect.mapError((error) => new ToolInputError(errorText(error))),
               );
-              // Provider sessions may only create drafts in their own project.
               if (projectId !== undefined && projectId !== String(callerShell.projectId)) {
                 return yield* Effect.fail(
                   new ToolInputError(
@@ -946,7 +939,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                   card: cardPayload("inProgress"),
                 });
               }
-              // target === "done"
               if (currentColumn === "awaitingYou") {
                 return yield* Effect.fail(
                   new ToolInputError(
@@ -1072,7 +1064,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                   ),
                 );
               }
-              // Provider sessions may only create drafts in their own project.
               if (projectId !== undefined && projectId !== String(callerShell.projectId)) {
                 return yield* Effect.fail(
                   new ToolInputError(

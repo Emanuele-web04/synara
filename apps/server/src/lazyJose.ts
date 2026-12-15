@@ -1,8 +1,3 @@
-// FILE: lazyJose.ts
-// Purpose: Single memoized loader for `jose` plus zero-dependency unverified JWT payload decode.
-// Layer: Server shared helper
-// Exports: loadJose, decodeJwtPayloadUnsafe
-
 import { lazyModule } from "./lazyModule.ts";
 
 export type JoseModule = typeof import("jose");

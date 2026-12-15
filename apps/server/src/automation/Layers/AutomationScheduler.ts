@@ -38,8 +38,6 @@ export const makeAutomationSchedulerLive = (options?: AutomationSchedulerLiveOpt
         options?.intervalMs ?? DEFAULT_AUTOMATION_SCHEDULER_INTERVAL_MS,
       );
 
-      // Each pass first reconciles in-flight runs against their thread state (a backstop for
-      // any completion the event reactor missed), then starts newly-due runs.
       const runPassSafely = automationService.reconcileActiveRuns().pipe(
         Effect.flatMap(() =>
           automationService.runDueOnce({ evaluateWatchGate: watchGates.evaluate }),

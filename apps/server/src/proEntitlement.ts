@@ -52,7 +52,6 @@ export const PRO_OFFLINE_GRACE_MS = 72 * 60 * 60 * 1000;
  * read reconciles with the billing provider on the account service, so it stays unhurried.
  */
 export const PRO_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
-/** A confirmation dated further ahead of the clock than this means the clock moved back. */
 const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 const RECORD_VERSION = 1;
 
@@ -72,7 +71,6 @@ export type ProBillingRead =
   /** The account service answered but refused the read (an older service, a revoked grant). */
   | { readonly kind: "refused"; readonly identity: ProAccountIdentity };
 
-/** The last confirmed status for one account, persisted per account authority. */
 export interface ProEntitlementRecord {
   readonly version: typeof RECORD_VERSION;
   readonly apiIssuer: string;
@@ -100,7 +98,6 @@ const sameDecision = (left: ProEntitlement, right: ProEntitlement) =>
 
 const UNVERIFIED: ProEntitlement = { pro: false, reason: "unverified", validUntil: null };
 
-/** The whole policy, pure: who is signed in, what was confirmed for them, and when. */
 export function decideProEntitlement(input: {
   readonly identity: ProAccountIdentity | null;
   readonly record: ProEntitlementRecord | null;
@@ -121,7 +118,6 @@ export function decideProEntitlement(input: {
   return { pro: true, reason: "pro", validUntil: record.validUntil };
 }
 
-/** Whether a billing answer, taken alone, says this account has paid access. */
 export function billingStatusGrantsPro(status: AccountBillingStatus): boolean {
   return (
     status.available === true &&
@@ -189,7 +185,6 @@ export function parseProEntitlementRecord(raw: string): ProEntitlementRecord | n
 }
 
 export interface ProEntitlementMonitorOptions {
-  /** Where the per-authority records live (the account state directory in production). */
   readonly stateDir: string;
   /** The signed-in identity from local state only; never touches the network. */
   readonly readIdentity: () => Promise<ProAccountIdentity | null>;
@@ -203,7 +198,6 @@ export interface ProEntitlementMonitorOptions {
 }
 
 export interface ProEntitlementMonitor extends ProEntitlementSource {
-  /** Restores the persisted record for the signed-in identity (local only), then refreshes. */
   start(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -316,8 +310,6 @@ export function createProEntitlementMonitor(
       record = read.kind === "refused" ? null : next;
       await persist(next);
     } catch {
-      // Offline or the account service unreachable: keep the last confirmation for this
-      // account, but follow a local sign-in, sign-out or account switch.
       await unavailable(startedGeneration);
     }
   };
@@ -362,7 +354,6 @@ export function createProEntitlementMonitor(
       settle();
     },
     observe(status) {
-      // Settings read the subscription: refresh (with identity checks) when it disagrees.
       if (!status.available) return;
       const decision = decide();
       if (

@@ -52,10 +52,6 @@ export function humanMessageSteeredIntoTurn(
   );
 }
 
-/**
- * SynMate provenance: the human messages a delegation or report message stands for; null for
- * ordinary messages.
- */
 export type HubWorkDelegatedSources = (
   messageId: string,
 ) => Effect.Effect<readonly HubWorkSourceMessage[] | null, unknown>;
@@ -105,8 +101,6 @@ export function resolveHubWorkSource(input: {
       turn.value.turnId === input.callerTurnId
         ? turn.value.pendingMessageId
         : null;
-    // A turn something else started (a check-in, a report) that the user then wrote into stands
-    // for what the user wrote.
     const pending = messages.find((message) => message.id === pendingMessageId);
     const steered =
       pending && !isHumanMessage(pending) && Option.isSome(turn)

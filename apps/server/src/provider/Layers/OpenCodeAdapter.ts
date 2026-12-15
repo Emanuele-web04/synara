@@ -306,8 +306,6 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
   // its own context with `subagentRefs`/`subagentRoot` and per-child turn and
   // message state, while sharing the root's registries (see ensureSubagentSession).
   readonly subagentSessions: Map<string, OpenCodeSessionContext>;
-  // Set only on a child context: the provider refs ingestion turns into a child
-  // thread, and the root context the child is attached to.
   readonly subagentRefs?: {
     readonly providerThreadId: string;
     readonly providerParentThreadId: string;
@@ -330,7 +328,6 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
   activeAgent: string | undefined;
   activeVariant: string | undefined;
   readonly stopped: Ref.Ref<boolean>;
-  /** Local teardown result: event reader, session scope, and gateway lease. */
   readonly stopOutcome: Deferred.Deferred<void>;
   /** Shared with child contexts so a later stop retries the whole tree. */
   readonly nativeAbort: OpenCodeNativeAbortState;
@@ -414,7 +411,6 @@ const installOpenCodeGatewayMcp = Effect.fn("installOpenCodeGatewayMcp")(functio
                   detail: `status: ${connectorStatus ?? "missing"}`,
                 });
           }),
-          // Log the summarized detail only: the raw cause can echo request headers.
           Effect.catch((error) =>
             Effect.logWarning("OpenCode connector MCP install failed", {
               connector: connector.name,
@@ -1401,8 +1397,6 @@ function shouldHandleSubscribedEvent(
   if (sessionId !== undefined) {
     return (
       sessionId === context.openCodeSessionId ||
-      // A native subagent session is routed like the root's own session: every
-      // event type is admitted, then handleSubscribedEvent resolves the child context.
       context.subagentSessions.has(sessionId) ||
       (context.relatedSessionIds.has(sessionId) &&
         shouldHandleRelatedOpenCodeSessionEvent(event)) ||
@@ -1651,8 +1645,6 @@ function openCodeServerAddressKey(rawUrl: string): string {
   }
 }
 
-// Transport errors can name the server address. Keep it out of the detail
-// that Stop, Stop all, and shutdown report.
 function redactOpenCodeServerAddress(detail: string, serverUrl: string): string {
   let redacted = detail;
   try {
@@ -1790,7 +1782,6 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   const deadlineMs = deadline ?? (yield* openCodeNativeAbortDeadline(context.nativeAbort));
   const children: ReadonlyArray<OpenCodeNativeAbortTarget> = [...context.subagentSessions.values()];
   if (context.ownsServerProcess) {
-    // Closing the private process scope stops its native work; abort is best effort.
     const abort = (target: OpenCodeNativeAbortTarget) =>
       abortOpenCodeNativeSession(target, deadlineMs).pipe(Effect.ignore({ log: true }));
     yield* retireOpenCodeContext(
@@ -2037,8 +2028,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       const emit = (context: OpenCodeSessionContext, event: ProviderRuntimeEvent) =>
         Queue.offer(runtimeEvents, {
           ...event,
-          // A child context routes its events to the child thread by stamping the
-          // provider refs ingestion keys on; the threadId stays the root thread.
           ...(context.subagentRefs
             ? {
                 providerRefs: {
@@ -2119,7 +2108,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               errorMessage,
             });
           } else if (childTurnId !== undefined) {
-            // Correct the settled turn and explain why its outcome changed.
             yield* emit(childContext, {
               ...buildEventBase({
                 threadId: childContext.session.threadId,
@@ -3126,9 +3114,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         });
       });
 
-      // Registers (or returns) the child context for a native subagent session.
-      // The child shares the root's provider connection and shared registries but
-      // owns its turn, message and related-session state.
       const ensureSubagentSession = (
         rootContext: OpenCodeSessionContext,
         childSessionId: string,
@@ -3225,8 +3210,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       ) {
         if (event.type === "synara.opencode.shell.ended") {
           const { shellId, status, summary } = event.properties;
-          // The server emits shell events for every session. Accept only shells
-          // this adapter registered from one of its own tool results.
           if (rootContext.backgroundTasks.get(shellId)?.shell === true) {
             yield* settleOpenCodeBackgroundTask(rootContext, {
               taskId: shellId,
@@ -3666,8 +3649,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 // Ingestion needs the launch item before the first child event
                 // to record the launching thread and turn.
                 const childContext = ensureSubagentSession(context, subagentSpawn.childSessionId);
-                // An explicit launch clears any stop fence left by an earlier
-                // targeted interrupt of the same child.
                 childContext.allowNativeContinuation = true;
                 yield* ensureSubagentTurn(childContext);
                 if (subagentSpawn.prompt !== undefined) {
@@ -3900,7 +3881,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 }),
                 type: "runtime.warning",
                 payload: {
-                  // Constant text (the attempt counter lives in detail) lets repeats merge.
                   message: `${adapterConfig.displayName} is retrying the request.`,
                   willRetry: true,
                   detail: event.properties.status,
@@ -4932,7 +4912,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     `${adapterConfig.displayName} could not prove the previous session stopped before restart`,
                     {
                       threadId: input.threadId,
-                      // Abort transport errors can name the server address.
                       cause: isOpenCodeServerTeardownError(failure)
                         ? failure.detail
                         : "The provider did not confirm the native abort.",
@@ -5568,7 +5547,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   (request) => request.sessionID === providerThreadId,
                 );
           context.allowNativeContinuation = false;
-          // Child work shares the parent's MCP lease and gateway turn.
           const interrupted = yield* withAgentGatewayTurnCancellation(
             rootContext.gatewaySessionLease,
             rootContext.activeTurnId,
@@ -6225,8 +6203,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 ? { experimentalWebSockets: input.experimentalWebSockets }
                 : {}),
               ...(input.environment !== undefined ? { environment: input.environment } : {}),
-              // A running session can retain the previous model catalog. Read
-              // this revision from a discovery-only server on a cache miss.
               ...(input.localConfigRevision !== undefined
                 ? { poolIsolationKey: `model-catalog:${input.localConfigRevision}` }
                 : {}),

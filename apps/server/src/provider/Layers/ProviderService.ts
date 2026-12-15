@@ -150,11 +150,9 @@ export interface ProviderServiceLiveOptions {
   readonly canonicalEventLogPath?: string;
   readonly canonicalEventLogger?: EventNdjsonLogger;
   readonly runtimeIdleStopMs?: number;
-  /** Maximum number of idle, resumable provider CLI processes retained warm concurrently. */
   readonly maxIdleRuntimes?: number;
   /** How long a runtime that just started, and has not run a turn yet, is exempt from that cap. */
   readonly runtimeIdleStartupGraceMs?: number;
-  /** Test/embedding override for the lossless runtime-event fan-out budget. */
   readonly runtimeEventBufferCapacity?: number;
   /** Production journal hook. The event must be durable before this effect returns. */
   readonly persistRuntimeEvent?: (
@@ -165,7 +163,6 @@ export interface ProviderServiceLiveOptions {
     event: ProviderRuntimeEvent,
     cause: string,
   ) => Effect.Effect<void, unknown>;
-  /** Test override for supervised event retry timing. */
   readonly runtimeEventRetryBaseDelayMs?: number;
   readonly runtimeEventRetryMaxDelayMs?: number;
   /** Server-authoritative start gate. Omit only in isolated tests and embedded callers. */
@@ -291,7 +288,6 @@ type InteractionResponse =
  */
 const PROVIDER_START_SESSION_TIMEOUT = Duration.seconds(60);
 const PROVIDER_STOP_SESSION_TIMEOUT = Duration.seconds(10);
-// Leave the rest of the desktop watchdog budget for provider teardown and finalizers.
 const PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT = Duration.seconds(1);
 const PROVIDER_SHUTDOWN_FANOUT_STALL_TIMEOUT = Duration.millis(500);
 const PRIOR_TRANSCRIPT_BOOTSTRAP_PENDING = "priorTranscriptBootstrapPending";
@@ -932,8 +928,6 @@ function isStaleSettlingRuntimeEvent(event: ProviderRuntimeEvent): boolean {
   return isTerminalRuntimeEvent(event) || isInteractionResolutionRuntimeEvent(event);
 }
 
-// Subagent-scoped events name the parent thread but belong to a child thread
-// (the child identity rides in providerRefs).
 function isSubagentChildRuntimeEvent(event: ProviderRuntimeEvent): boolean {
   const providerThreadId = event.providerRefs?.providerThreadId;
   const providerParentThreadId = event.providerRefs?.providerParentThreadId;
@@ -1999,7 +1993,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       readonly providerInstanceId?: ProviderRuntimeBinding["providerInstanceId"];
       readonly turnId: string;
       readonly generation: number;
-      /** Lifecycle generation that owned the dispatch; persisted atomically. */
       readonly lifecycleGeneration?: string;
       readonly resumeCursor?: unknown;
       readonly modelSelection?: unknown;
@@ -2737,7 +2730,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               !codexImportHome &&
               (yield* isMateCoordinator(threadId, input.operation))
             ) {
-              // Only a full start can replay the transcript into a new private session.
               return yield* toValidationError(
                 input.operation,
                 "Start the Mate chat before resuming it privately.",
@@ -3048,8 +3040,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         return matches.find((match) => match !== null) ?? null;
       });
 
-    // Only adapters with a separate retained probe keep a context that
-    // hasSession reports inactive; the others are found by findLiveSession.
     const findRetainedAdapter = (threadId: ThreadId) =>
       Effect.gen(function* () {
         const matches = yield* Effect.forEach(
@@ -3458,8 +3448,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   providerOptions: resolved.providerOptions,
                   credentialsFingerprintKey,
                 });
-              // A pre-isolation cursor points into the user's Codex history. Leave it intact
-              // and let the reactor seed a new private thread from Synara's transcript once.
               const freshContinuation =
                 freshAccountHandoff || (startPrivateMate && exactPersistedLaunchMatch);
               const hasExplicitResumeCursor = input.resumeCursor !== undefined;
@@ -4063,7 +4051,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           return null;
         }
         const effectiveProviderOptions = resolvedSource.providerOptions;
-        // A native fork inherits the source store. Keep ordinary forks on the transcript path.
         if (
           sourceBinding.provider === "codex" &&
           ((yield* isMateCoordinator(input.sourceThreadId, "ProviderService.forkThread")) ||
@@ -4392,9 +4379,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             // An earlier interrupted import may still own a subprocess even when
             // it never managed to persist a directory binding.
             yield* adapter.stopSession(input.threadId);
-            // A first external import may establish the account's shared
-            // continuation generation; persisted resume paths keep the stricter
-            // prepared-source requirement.
             const importContinuationIdentity = yield* Effect.tryPromise({
               try: () =>
                 prepareProviderContinuationIdentityForImport(
@@ -5654,8 +5638,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 )
                   return;
               }
-              // An inactive runtime can retain an unreaped process tree. Keep
-              // its generation current through both exit proof and text drain.
               if (!isExpectedIdleStopCurrent()) return;
               yield* settleConcurrentTeardowns(
                 [adapter.stopSession(input.threadId), flushRuntimeText(input.threadId)],
@@ -6225,7 +6207,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 threadId: input.threadId,
                 operation: "ProviderService.prewarmSession",
                 allowRecovery: true,
-                // The turn that adopts this process sends the same origin.
                 interactiveChat: input.projectRoot ? { projectRoot: input.projectRoot } : {},
               });
               return true;
@@ -6280,9 +6261,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             .map(({ adapter, session }) => [session.threadId, { adapter, session }] as const),
         );
         if (options?.persistRuntimeEvent && activeSessionByThreadId.size > 0) {
-          // In the durable runtime, even a native-ready session can have a
-          // completion queued behind another journal write. Its exit is the
-          // barrier for earlier events from that session.
           const pending = new Map(shutdownSessionExits?.pending);
           for (const { session } of activeSessionByThreadId.values()) {
             pending.set(session.threadId, {
@@ -6399,8 +6377,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       if (Option.isNone(drained)) {
         yield* Effect.logWarning("provider event fanout did not drain during shutdown");
       }
-      // Closing live fanout wakes any backpressured publisher. The journal
-      // remains available for the downstream consumers' final catch-up.
       yield* PubSub.shutdown(runtimeEventPubSub);
       yield* Fiber.join(producers);
     });

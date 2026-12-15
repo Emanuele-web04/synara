@@ -87,7 +87,6 @@ const DEVICE_LIST_CACHE_MS = 1_500;
 /** How long the machine-wide `xcode-select -p` answer is reused; see xcodeSelectPath. */
 const XCODE_SELECT_CACHE_MS = 15_000;
 const BOOT_TIMEOUT_MS = 120_000;
-/** Keep a recently used input client warm between agent calls. */
 const HELPER_IDLE_MS = 2 * 60_000;
 /** Allow cold-boot attach retries to reuse the process without retaining failed attachments. */
 const HELPER_UNATTACHED_IDLE_MS = 5_000;
@@ -137,7 +136,6 @@ export type SpawnRecordingProcess = (
 export interface IosSimulatorBackendOptions {
   /** Overridden in tests; defaults to `process.platform`. */
   readonly platform?: NodeJS.Platform;
-  /** Absolute path to `apps/server/native/device-helper`. */
   readonly helperSourceDir?: string;
   readonly helperCacheRoot?: string;
   readonly run?: typeof runProcess;
@@ -156,7 +154,6 @@ export interface IosSimulatorBackendOptions {
   readonly processEnv?: NodeJS.ProcessEnv;
   /** Overridden in tests to simulate `/Applications` without touching the disk. */
   readonly listApplications?: () => Promise<readonly string[]>;
-  /** Overridden alongside listApplications to control which bundles look real. */
   readonly xcodeBundleUsable?: (developerDir: string) => Promise<boolean>;
 }
 
@@ -188,7 +185,6 @@ function mapSimctlState(raw: unknown): DeviceDescriptor["state"] {
   }
 }
 
-/** `com.apple.CoreSimulator.SimRuntime.iOS-26-0` -> `iOS 26.0`. */
 function formatRuntimeIdentifier(identifier: string): string {
   const tail = identifier.split(".").pop() ?? identifier;
   const match = /^([A-Za-z]+)-(.+)$/u.exec(tail);
@@ -293,7 +289,6 @@ interface SimulatorHelperSession {
   client: HelperClient | null;
   interruptCompile: ((error: DeviceBackendError) => void) | null;
   pending: Promise<void> | null;
-  /** Pane touches sent straight to an attached helper, outside `pending`. */
   inputPending: Promise<void> | null;
   shutdown: Promise<void> | null;
   streamingUdid: string | null;
@@ -327,7 +322,6 @@ export class IosSimulatorBackend implements DeviceBackend {
   private readonly listApplications: () => Promise<readonly string[]>;
   private readonly xcodeBundleUsable: (developerDir: string) => Promise<boolean>;
 
-  /** Geometry learned from helper attachments, keyed by udid. */
   private readonly deviceGeometry = new Map<string, DeviceGeometry>();
   /**
    * Screen geometry and product family per device type, read from the installed
@@ -336,7 +330,6 @@ export class IosSimulatorBackend implements DeviceBackend {
    * every listing would spawn a hundred processes per picker open.
    */
   private deviceTypes: Promise<DeviceTypeCatalogue> | null = null;
-  /** One `/Applications` scan per process; see discoverXcodeDeveloperDir. */
   private xcodeDiscovery: Promise<string | null> | null = null;
   private xcodeSelectCache: {
     readonly resolvedAtMs: number;
@@ -356,9 +349,7 @@ export class IosSimulatorBackend implements DeviceBackend {
   /** Keyed on the binary so a rebuilt helper is re-probed rather than assumed. */
   private helperProbe: { binaryPath: string; result: HelperProbeResult } | null = null;
   private readonly recordings = new Map<string, ActiveRecording>();
-  /** Per-device answer to `usesUsKeyboardLayout`; dropped on boot and shutdown. */
   private readonly keyboardLayouts = new Map<string, Promise<boolean>>();
-  /** `CFBundleExecutable` per udid+bundle, for log predicates and crash reports. */
   private readonly executables = new Map<string, Promise<string | null>>();
   private readonly recordingStarts = new Map<string, Promise<DeviceStartRecordingResult>>();
   private readonly recordingStops = new Map<string, Promise<DeviceStopRecordingResult>>();
@@ -397,8 +388,6 @@ export class IosSimulatorBackend implements DeviceBackend {
           () => false,
         ));
   }
-
-  // ── Availability ───────────────────────────────────────────────────
 
   async availability(): Promise<DeviceAvailability> {
     if (this.osPlatform !== "darwin") {
@@ -518,8 +507,6 @@ export class IosSimulatorBackend implements DeviceBackend {
     throw new DeviceBackendError(capabilityUnavailableMessage(status, probe.toolchain));
   }
 
-  // ── Discovery and lifecycle ────────────────────────────────────────
-
   async listDevices(options: DeviceListOptions = {}): Promise<readonly DeviceDescriptor[]> {
     const devices = await this.listDevicesUnchecked();
     return options.includeShutdown === true
@@ -591,7 +578,6 @@ export class IosSimulatorBackend implements DeviceBackend {
       { env: environment },
     );
     if (result.code !== 0) throw this.simctlError("launch", result);
-    // `simctl launch` prints `<bundleId>: <pid>`.
     const match = /:\s*(\d+)\s*$/u.exec(result.stdout.trim());
     return { udid, bundleId, pid: match ? Number.parseInt(match[1]!, 10) : null };
   }
@@ -1052,8 +1038,6 @@ export class IosSimulatorBackend implements DeviceBackend {
     return await cached;
   }
 
-  // ── Environment and diagnostics ────────────────────────────────────
-
   async configure(udid: string, configuration: DeviceConfiguration): Promise<void> {
     const args = ((): readonly string[] => {
       switch (configuration.kind) {
@@ -1157,7 +1141,6 @@ export class IosSimulatorBackend implements DeviceBackend {
         () => ({ usage, phase: event.direction }),
         admissionSignal,
       );
-      // Finish a chord once its first event has been delivered.
       admissionSignal = undefined;
     }
     await this.injectInput(
@@ -1449,7 +1432,6 @@ export class IosSimulatorBackend implements DeviceBackend {
     await this.stopRecording(udid).catch(() => undefined);
   }
 
-  /** Unique path for a capture, shared by recordings (mp4) and screenshots (png). */
   private async nextCapturePath(
     deviceName: string,
     startedAt: string,
@@ -1486,8 +1468,6 @@ export class IosSimulatorBackend implements DeviceBackend {
       tmpdir(),
     );
   }
-
-  // ── simctl plumbing ────────────────────────────────────────────────
 
   private async simctl(
     args: readonly string[],
@@ -1679,8 +1659,6 @@ export class IosSimulatorBackend implements DeviceBackend {
     }
     return bundleId;
   }
-
-  // ── Helper lifecycle ───────────────────────────────────────────────
 
   private async helperRequest(
     helper: HelperClient,
@@ -2142,7 +2120,6 @@ export function isStaleDescriptorError(error: unknown): boolean {
   return /framebuffer surface|display has no|not attached/iu.test(message);
 }
 
-/** USB HID keyboard usage codes for the modifiers the contract exposes. */
 const HID_MODIFIER_USAGES: Partial<Record<DeviceKeyModifier, number>> = {
   control: 0xe0,
   shift: 0xe1,

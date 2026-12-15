@@ -290,7 +290,6 @@ function providerDefaultModel(provider: ProviderKind): string | null {
   return provider === "pi" || provider === "omp" ? null : DEFAULT_MODEL_BY_PROVIDER[provider];
 }
 
-// The gateway create tools accept the two explicit modes. Auto stays a caller setting.
 function gatewayRuntimeModes(provider: ProviderKind, callerMode?: RuntimeMode) {
   return (["approval-required", "full-access"] as const).filter(
     (mode) =>

@@ -1,9 +1,3 @@
-// FILE: oauth.ts
-// Purpose: OAuth 2.1 for connectors through the MCP SDK (discovery, dynamic client
-//   registration, PKCE, token exchange and refresh), with every request sent through
-//   the origin-pinned outbound HTTP client.
-// Layer: Connectors runtime (promise-based; driven by the McpConnectors layer)
-
 import type {
   OAuthClientProvider,
   OAuthDiscoveryState,

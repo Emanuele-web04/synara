@@ -1,8 +1,3 @@
-// FILE: OmpSessionHistory.ts
-// Purpose: Reads user-visible messages from Oh My Pi's local JSONL session store.
-// Layer: Provider persistence compatibility
-// Exports: readOmpSessionHistory and OmpSessionMessage.
-
 import * as fs from "node:fs/promises";
 import * as nodePath from "node:path";
 
@@ -62,7 +57,6 @@ async function findOmpSessionPath(sessionsDir: string, sessionId: string): Promi
       continue;
     }
     for (const entry of entries) {
-      // Session files are named `<iso-timestamp>_<sessionId>.jsonl`.
       if (entry.isFile() && entry.name.endsWith(`_${sessionId}.jsonl`)) {
         return nodePath.join(dirPath, entry.name);
       }

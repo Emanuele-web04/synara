@@ -1,7 +1,3 @@
-// FILE: providerUsage/providers/cursorSafeStorage.ts
-// Purpose: Recognize Cursor's safeStorage envelopes and unseal macOS v10 tokens with a
-// bounded keychain read through the shared process runtime. Unsupported cells stay inert.
-
 import { createDecipheriv, pbkdf2Sync } from "node:crypto";
 import nodePath from "node:path";
 
@@ -11,7 +7,6 @@ import type { ProviderUsageContext } from "../types";
 
 const SEALED_MARK = "cursor-safe-storage:";
 const SEALED_V1_PREFIX = "cursor-safe-storage:v1:";
-// Chromium os_crypt macOS parameters (shared by every Electron safeStorage consumer).
 const OS_CRYPT_SALT = "saltysalt";
 const OS_CRYPT_ITERATIONS = 1003;
 const OS_CRYPT_IV = Buffer.alloc(16, 0x20);
@@ -94,7 +89,6 @@ function cursorSafeStorageCiphertext(stored: string): Buffer | null {
   return ciphertext;
 }
 
-// Chromium's macOS v10 scheme: PBKDF2-HMAC-SHA1, then AES-128-CBC with a space-filled IV.
 function decryptCursorSafeStorageToken(ciphertext: Buffer, password: string): string | null {
   const key = pbkdf2Sync(password, OS_CRYPT_SALT, OS_CRYPT_ITERATIONS, 16, "sha1");
   try {

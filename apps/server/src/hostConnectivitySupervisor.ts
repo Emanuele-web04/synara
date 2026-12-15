@@ -1,8 +1,6 @@
-// FILE: hostConnectivitySupervisor.ts
-// Purpose: Keep host connectivity (connector, mint gateway, ssh-forward
-//          listener) in step with the account credentials file for the
-//          lifetime of the server, instead of reading the file once at boot.
-// Layer: server host connectivity
+// Keep host connectivity (connector, mint gateway, ssh-forward
+// listener) in step with the account credentials file for the
+// lifetime of the server, instead of reading the file once at boot.
 //
 // Why: sign-in links this machine as a host and writes the host fields to the
 // credentials file while the server is already running. Reading the file only
@@ -22,7 +20,6 @@ import { exponentialBackoffMs, jitterMs } from "./backoff";
 /** Retries after repeated account refusals to start back off up to this. */
 const REFUSED_START_RETRY_MAX_MS = 5 * 60_000;
 
-/** The fields whose change means "a different host link": restart on any of them. */
 export function hostLinkKey(file: StoredAccountFile | undefined): string | undefined {
   // A changed session owner invalidates stale host fields just like an unlink.
   if (
@@ -44,14 +41,10 @@ export function hostLinkKey(file: StoredAccountFile | undefined): string | undef
 
 export interface HostConnectivitySupervisorOptions {
   readonly baseDir: string;
-  /** A new root restarts the listener; leaf renewal preserves existing streams. */
   readonly tlsIdentityPath?: string;
-  /** Starts connectivity for the link currently on disk; resolves to its stop. */
   readonly start: () => Promise<() => void | Promise<void>>;
   readonly log?: (message: string, detail?: Record<string, unknown>) => void;
-  /** Coalesces the burst of events an atomic rename produces. */
   readonly debounceMs?: number;
-  /** Safety net for platforms where fs.watch drops events. */
   readonly pollIntervalMs?: number;
 }
 
@@ -184,7 +177,6 @@ export async function superviseHostConnectivity(
       return inFlight;
     }
     inFlight = (async () => {
-      // `pending` and `stopped` flip from outside this loop, across awaits.
       while (true) {
         pending = false;
         await reconcileOnce();

@@ -1,8 +1,3 @@
-// FILE: auth/installIdentity.ts
-// Purpose: The stable, non-secret name of the desktop installation a request
-//          reached, used to scope the browser session cookie to one app.
-// Layer: Server auth (pure helper; env read at call time so tests can stub it).
-
 import { SYNARA_DESKTOP_BUNDLE_ID_ENV } from "@synara/shared/desktopIdentity";
 
 /**

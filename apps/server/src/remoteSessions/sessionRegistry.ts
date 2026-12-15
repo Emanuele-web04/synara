@@ -41,7 +41,6 @@ export class RemoteSessionRegistry {
   #admissionGuard: AdmissionGuard | undefined;
   #controllerAttested = 0;
 
-  /** Only authenticated account snapshots/refusals establish this policy. */
   setRemoteBillingEnforced(enforced: boolean): void {
     // New proof must fence older responses even when its boolean value is unchanged.
     this.#billingPolicyRevision += 1;
@@ -230,7 +229,6 @@ export class RemoteSessionRegistry {
   }
 }
 
-/** One registry per server process, shared by host connectivity and owner RPCs. */
 export class RemoteSessionRegistryService extends ServiceMap.Service<
   RemoteSessionRegistryService,
   RemoteSessionRegistry

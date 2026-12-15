@@ -1,10 +1,3 @@
-// FILE: transcriptUsageParsers.ts
-// Purpose: Pure line parsers for the usage Claude Code and Codex write to their own
-// session files, so Usage → Analytics can count sessions run anywhere on this Mac
-// (the "This Mac" scope), not only Synara's chats. Antigravity's records come from its
-// conversation databases instead (antigravityConversationUsage.ts).
-// Layer: server usage parsing (pure, no filesystem).
-
 /** Token counts for one model response. The five parts are disjoint. */
 export interface TranscriptTokenCounts {
   /** Input that was neither read from nor written to the prompt cache. */
@@ -14,13 +7,11 @@ export interface TranscriptTokenCounts {
   readonly cacheWrite5mTokens: number;
   /** Cache writes kept for 1 hour, billed at a higher rate than 5-minute ones. */
   readonly cacheWrite1hTokens: number;
-  /** Output, reasoning included. */
   readonly outputTokens: number;
 }
 
 export type TranscriptProvider = "claudeAgent" | "codex" | "antigravity";
 
-/** One model response with usage, or one turn the user started. */
 export type TranscriptRecord =
   | {
       readonly kind: "usage";
@@ -30,12 +21,10 @@ export type TranscriptRecord =
       readonly model: string;
       /** The model whose API price applies, when it differs from `model`. */
       readonly priceModel?: string;
-      /** Working directory of the session, for project attribution. */
       readonly cwd: string;
       readonly tokens: TranscriptTokenCounts;
       /** A cost written in the session file itself; null when there is none. */
       readonly reportedCostUsd: number | null;
-      /** Claude fast mode, billed at a model-specific multiple. */
       readonly fast: boolean;
       /** True for a request that ended in an API error instead of a response. */
       readonly failed: boolean;
@@ -52,7 +41,6 @@ export type TranscriptRecord =
       readonly timestampMs: number;
       readonly model: string;
       readonly cwd: string;
-      /** Resumed and forked sessions copy earlier turns; one key is one turn. */
       readonly dedupeKey: string;
     };
 
@@ -101,8 +89,6 @@ function parseJson(line: string): unknown {
   }
 }
 
-// ── Claude Code ──────────────────────────────────────────────────────────
-
 /**
  * Byte-level gate run before decoding a line. Session files are mostly tool
  * output: only assistant lines carry usage, and only user lines without a tool
@@ -113,7 +99,6 @@ export function claudeLineMightMatter(line: Buffer): boolean {
   return line.includes('"type":"user"') && !line.includes('"tool_use_id"');
 }
 
-/** A prompt the user typed: text content, not a tool result, meta line or subagent. */
 function isClaudePrompt(parsed: Record<string, unknown>): boolean {
   if (parsed.isMeta === true || parsed.isSidechain === true || parsed.isCompactSummary === true) {
     return false;
@@ -160,8 +145,6 @@ export function parseClaudeTranscriptLine(line: string): TranscriptRecord | null
   const dedupeKey =
     messageId || requestId ? `${messageId}:${requestId}` : failed && uuid ? `error:${uuid}` : null;
 
-  // `cache_creation_input_tokens` covers both lifetimes. When the split is
-  // present, the 1-hour part is billed at its own rate.
   const cacheWrite = count(usage.cache_creation_input_tokens);
   const cacheWrite1h = Math.min(
     cacheWrite,
@@ -188,8 +171,6 @@ export function parseClaudeTranscriptLine(line: string): TranscriptRecord | null
   };
 }
 
-// ── Codex ────────────────────────────────────────────────────────────────
-
 /**
  * Running state for one Codex session file. Legacy snapshots inherit the
  * model and directory from turn_context. Newer requests can name their model.
@@ -199,7 +180,6 @@ export interface CodexTranscriptState {
   cwd: string;
   lastUsageSignature: string | null;
   sessionId: string;
-  // Identified requests supersede token_count snapshots for the same turn.
   ledgerTurn: boolean;
   turnId: string;
   sawSessionMeta: boolean;
@@ -335,7 +315,6 @@ export function parseCodexTranscriptLine(
     state.ledgerTurn = true;
   }
   const tokens: TranscriptTokenCounts = {
-    // Codex's input count includes the cached part.
     inputTokens: input - cacheRead - cacheWrite,
     cacheReadTokens: cacheRead,
     cacheWrite5mTokens: cacheWrite,

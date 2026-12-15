@@ -1,9 +1,3 @@
-// FILE: pullRequestAutoFixDecision.ts
-// Purpose: The Auto-fix CI watcher's per-poll decision for one watched PR of a chat, as a
-//          pure function (given the stored state, the chat, its checkout, and the PR's checks,
-//          what to do next), and the message that starts a fix turn.
-// Layer: Server domain logic (no Effect, no I/O)
-
 import {
   PULL_REQUEST_AUTO_FIX_MAX_ATTEMPTS,
   type GitPullRequestCheck,
@@ -23,9 +17,7 @@ export interface PullRequestAutoFixObservation {
 }
 
 export type PullRequestAutoFixDecision =
-  /** Nothing to do this poll. */
   | { readonly type: "wait" }
-  /** Stop watching for good and delete the row. */
   | { readonly type: "disable"; readonly reason: "pull-request-closed" | "thread-unavailable" }
   | { readonly type: "pause"; readonly reason: PullRequestAutoFixPauseReason }
   /** Persist a bookkeeping change without starting a turn. */
@@ -34,11 +26,6 @@ export type PullRequestAutoFixDecision =
       readonly status: "watching";
       readonly attempts: number;
     }
-  /**
-   * Start fix turn number `attempt` for the failing checks on `headSha`. `switchBranch` is set
-   * when the chat sits on another branch: the turn switches to the PR's branch first and back
-   * to `returnBranch` (null for a detached HEAD) afterwards.
-   */
   | {
       readonly type: "fix";
       readonly headSha: string;
@@ -157,7 +144,6 @@ export function decidePullRequestAutoFix(input: {
   };
 }
 
-// Branch names land inside code spans; keep them on one line and free of backticks.
 const inlineCode = (value: string) => `\`${value.replace(/[`\s]+/g, "")}\``;
 
 // A one-line notice, like Claude Code's CI event: the agent reads the failures itself with

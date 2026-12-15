@@ -139,7 +139,6 @@ export type QuitResumeRecordableThread = Pick<
   | "usageLimitRecoveryCancelledTurnId"
 >;
 
-/** Read-model thread fields the boot-time planner inspects (a superset is fine). */
 export type QuitResumeThread = Pick<
   OrchestrationThread,
   | "id"
@@ -257,12 +256,10 @@ export const captureCrashResumeRecord = Effect.gen(function* () {
           const { thread } = detail.value;
           const turnId = thread.latestTurn?.turnId;
           if (turnId === undefined) return undefined;
-          // The detail projection links ordinary user messages to their provider turns.
           const message = thread.messages.findLast(
             (message) => message.role === "user" && message.turnId === turnId,
           );
           if (message !== undefined) {
-            // Previously shipped quit resumes used a visible automation-origin row.
             const recoverable =
               message.dispatchOrigin !== "agent" &&
               (message.dispatchOrigin !== "automation" || message.id.startsWith("quit-resume:"));
@@ -778,8 +775,6 @@ export const resumeQuitInterruptedChats = (
             }),
           ),
           Effect.as(true),
-          // The decider re-checks the resume precondition atomically; a rejection
-          // here means the thread moved on between the plan and the dispatch.
           Effect.catchTag("OrchestrationCommandInvariantError", (error) =>
             Effect.logInfo("quit-resume turn was not accepted", {
               threadId: command.threadId,

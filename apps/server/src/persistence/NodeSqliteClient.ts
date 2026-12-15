@@ -1,9 +1,3 @@
-/**
- * Port of `@effect/sql-sqlite-node` that uses the native `node:sqlite`
- * bindings over the shared high-performance `sqliteEngine`.
- *
- * @module SqliteClient
- */
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
 import * as Config from "effect/Config";
@@ -23,9 +17,6 @@ export const TypeId: TypeId = "~local/sqlite-node/SqliteClient";
 
 export type TypeId = "~local/sqlite-node/SqliteClient";
 
-/**
- * SqliteClient - Effect service tag for the sqlite SQL client.
- */
 export const SqliteClient = ServiceMap.Service<Client.SqlClient>(
   "synara/persistence/NodeSqliteClient",
 );

@@ -41,7 +41,6 @@ export interface TodoToolsInput {
  * read reports `truncated: true` so the caller narrows by project instead.
  */
 const MAX_LISTED_TODOS = 200;
-/** A list row carries a notes preview; selecting one to-do by id returns its notes whole. */
 const LISTED_NOTES_PREVIEW_CHARS = 500;
 
 const TODO_FIELD_PROPERTIES = {
@@ -68,7 +67,6 @@ function todoIdForRequest(callerThreadId: string, requestId: string): TodoId {
   return TodoId.makeUnsafe(`todo:${digest.slice(0, 32)}`);
 }
 
-/** Copies the listed args that were sent; null counts as sent only for `nullable` keys. */
 function pickSentArgs(
   args: Record<string, unknown>,
   keys: ReadonlyArray<string>,
@@ -119,7 +117,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
 
   const toToolError = (error: unknown) => new ToolInputError(errorText(error));
 
-  /** The project when it is one the Tasks view lists; null for a container or a missing row. */
   const findOrdinaryProject = (projectId: ProjectId) =>
     snapshotQuery.getProjectShellById(projectId).pipe(
       Effect.mapError(toToolError),
@@ -316,8 +313,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
     handler: (args) =>
       Effect.gen(function* () {
         const todoId = yield* readArgs(() => readStringArg(args, "todoId", { required: true })!);
-        // Only these fields are the agent's to change: the chat link and its delegation
-        // state are set by the user handing the to-do over in the Tasks view.
         const changes = pickSentArgs(
           args,
           ["title", "notes", "priority", "dueDate", "projectId", "completed"],

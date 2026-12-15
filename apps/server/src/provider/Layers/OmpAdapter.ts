@@ -1,8 +1,3 @@
-/**
- * OmpAdapterLive - Oh My Pi (OMP) CLI (`omp acp`) via ACP.
- *
- * @module OmpAdapterLive
- */
 import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import {
   ApprovalRequestId,
@@ -336,8 +331,6 @@ export function makeOmpAdapter(
         cwd: input.cwd,
         clientInfo: { name: input.clientName, version: "0.0.0" },
       });
-    // One OMP account per provider instance: a selected environment or a
-    // non-default instance runs under its own synthetic HOME.
     const ompAccount = (input: {
       readonly instanceId?: string | undefined;
       readonly environment?: Readonly<Record<string, string>> | undefined;
@@ -956,7 +949,6 @@ export function makeOmpAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      // Content deltas open the visible message; empty starts only add noise.
                     }
                     return;
                   case "AssistantItemCompleted":
@@ -1767,8 +1759,6 @@ export function makeOmpAdapter(
 
     const readExternalThread: NonNullable<OmpAdapterShape["readExternalThread"]> = (input) =>
       Effect.tryPromise({
-        // Resolve the agent dir with the same precedence OMP uses for its
-        // session store: provider override, ambient env, then ~/.omp/agent.
         try: async () => {
           const configuredAgentDir =
             input.providerOptions?.omp?.agentDir?.trim() || ompSettings.agentDir?.trim();

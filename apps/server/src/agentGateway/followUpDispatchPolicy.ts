@@ -61,9 +61,7 @@ export function resolveFollowUpDispatchMode(input: {
     : "queue";
 }
 
-/** Catalog description for the `mode` argument. */
 export const FOLLOW_UP_MODE_DESCRIPTION =
   'Dispatch mode: "auto" (default) never interrupts — it steers a live turn where the provider supports that natively and otherwise runs after it; "queue" always runs after the live turn; "steer" interrupts — natively where the provider supports it, otherwise Synara queues the message first and stops the running turn so it runs next. Use "steer" only when the change must land before the current turn finishes even at the cost of stopping it.';
 
-/** Catalog description for `synara_send_message`. */
 export const FOLLOW_UP_DISPATCH_DESCRIPTION = `Send a Synara follow-up message to an existing thread. Mode "auto" (default) delivers as early as it can without interrupting: it starts an idle thread, steers a live turn where the provider supports that natively, and otherwise waits for the current turn. Use mode "queue" when the follow-up must wait for the current turn. Use mode "steer" when it must take effect immediately — it steers the live turn where the provider supports that natively, and otherwise queues the message at the head and interrupts the running turn. With no live turn all modes start normally. The result's "dispatched" is the mode Synara resolved; a turn that settled in the meantime simply starts normally.`;

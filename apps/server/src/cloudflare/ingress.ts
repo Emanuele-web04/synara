@@ -35,7 +35,6 @@ export async function startCloudflareIngress(
     perMessageDeflate: false,
   });
   server.on("upgrade", (request, socket, head) => {
-    // Node removes its HTTP socket error listener when handing off an upgrade.
     const onError = () => {
       reportReliabilityIssue("remote.ingress_socket_error");
       socket.destroy();

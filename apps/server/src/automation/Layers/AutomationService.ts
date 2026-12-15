@@ -803,7 +803,6 @@ function mergeDefinitionUpdate(
     iterationCount: userRestartedExhaustedLoop ? 0 : current.iterationCount,
     updatedAt: now,
   };
-  // Omitted keeps the gate and what it saw; a different gate starts from a new baseline.
   const { watchGate: _gate, watchGateState: _gateState, ...ungated } = nextDefinition;
   const watchGate = hasOwn(input, "watchGate")
     ? (input.watchGate ?? null)

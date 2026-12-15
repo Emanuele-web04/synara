@@ -87,7 +87,6 @@ function tryBuildFastAssistantDeltaCanonicalJson(command: Command): string | nul
   ) {
     return null;
   }
-  // Exact same sorted-key JSON as `canonicalizeJson({ version, command: intent })`.
   let json = `{"command":{"createdAt":${JSON.stringify(createdAt)},"delta":${JSON.stringify(delta)},"messageId":${JSON.stringify(messageId)}`;
   if (segmentSequence !== undefined) {
     json += `,"segmentSequence":${segmentSequence}`;

@@ -113,7 +113,6 @@ export function computerSetupSignal(input: {
   readonly error?: unknown;
   /** Availability carried by a successful result, when it carries one. */
   readonly availability?: ComputerAvailability | undefined;
-  /** Grants the backend currently lacks, freshly established. */
   readonly missing?: readonly ComputerPermission[] | undefined;
   /**
    * How the backend's build is signed, when it has an answer. Used only when the

@@ -115,10 +115,6 @@ const applyDevelopmentIconOverrides = Effect.fn("applyDevelopmentIconOverrides")
   yield* Effect.log("[cli] Applied development icon overrides to dist/client");
 });
 
-// ---------------------------------------------------------------------------
-// build subcommand
-// ---------------------------------------------------------------------------
-
 const buildCmd = Command.make(
   "build",
   {
@@ -165,10 +161,6 @@ const buildCmd = Command.make(
     }),
 ).pipe(Command.withDescription("Build the server package (tsdown + bundle web client)."));
 
-// ---------------------------------------------------------------------------
-// distribution staging (shared by publish and pack)
-// ---------------------------------------------------------------------------
-
 const stageDistributionPackage = Effect.fn("stageDistributionPackage")(function* (
   appVersion: Option.Option<string>,
 ) {
@@ -177,7 +169,6 @@ const stageDistributionPackage = Effect.fn("stageDistributionPackage")(function*
   const repoRoot = yield* RepoRoot;
   const serverDir = path.join(repoRoot, "apps/server");
 
-  // Assert build assets exist
   for (const relPath of [
     "dist/index.mjs",
     "dist/restoreMigrationBackup.mjs",
@@ -250,10 +241,6 @@ const stageDistributionPackage = Effect.fn("stageDistributionPackage")(function*
   return { stagedPackageDir, version };
 });
 
-// ---------------------------------------------------------------------------
-// publish subcommand
-// ---------------------------------------------------------------------------
-
 const publishCmd = Command.make(
   "publish",
   {
@@ -284,10 +271,6 @@ const publishCmd = Command.make(
       );
     }),
 ).pipe(Command.withDescription("Publish the server package to npm."));
-
-// ---------------------------------------------------------------------------
-// pack subcommand
-// ---------------------------------------------------------------------------
 
 const packCmd = Command.make(
   "pack",
@@ -323,10 +306,6 @@ const packCmd = Command.make(
 ).pipe(
   Command.withDescription("Produce a synara-server-<version>.tar.gz from the staged package."),
 );
-
-// ---------------------------------------------------------------------------
-// root command
-// ---------------------------------------------------------------------------
 
 const cli = Command.make("cli").pipe(
   Command.withDescription("Synara server build & publish CLI."),

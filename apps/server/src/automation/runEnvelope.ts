@@ -1,6 +1,3 @@
-// FILE: runEnvelope.ts
-// Purpose: Builds the single canonical synthetic message sent to automation runs.
-
 import type { AutomationDefinition, AutomationRun } from "@synara/contracts";
 import { automationContinuesThread, automationOwnsItsThread } from "@synara/shared/automationMode";
 

@@ -1,9 +1,3 @@
-// FILE: projectImportSources.ts
-// Purpose: Resolve every Codex/Claude account (provider instance) into the local
-//          storage project import scans, using the same account environment the
-//          runtime launches that account with.
-// Layer: Server orchestration (project import)
-
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
@@ -35,15 +29,11 @@ export interface ProjectImportSource {
   readonly isDefault: boolean;
   /** Disabled non-default accounts are listed but never scanned or imported from. */
   readonly enabled: boolean;
-  /** Display name of a non-default account. */
   readonly accountLabel?: string;
-  /** Display name of every account, default included. */
   readonly displayName: string;
-  /** Settings-derived launch options for this account. */
   readonly providerOptions: ProviderStartOptions | undefined;
   /** Codex account home override; history lives in this (base) home. */
   readonly codexHomePath?: string;
-  /** Environment the account's Codex/Claude runtime is launched with. */
   readonly environment: NodeJS.ProcessEnv;
   /**
    * Claude accounts whose config dir differs from the server process's own must
@@ -77,7 +67,6 @@ export function resolveProjectImportSources(
   return instances.map(projectImportSourceFor(paths));
 }
 
-/** Accounts whose store may be read: every enabled account and each default. */
 export function isScannableProjectImportSource(source: ProjectImportSource): boolean {
   return source.enabled || source.isDefault;
 }
@@ -161,7 +150,6 @@ export function projectImportDestinations(
   ];
 }
 
-/** Every account with its store, resolved concurrently; an unreadable store is null. */
 export function resolveProjectImportAccountStores(
   sources: ReadonlyArray<ProjectImportSource>,
 ): Promise<ReadonlyArray<ProjectImportAccountStore>> {
@@ -173,7 +161,6 @@ export function resolveProjectImportAccountStores(
   );
 }
 
-/** The storage identity a source was discovered from; import revalidates it. */
 export function resolveProjectImportSourceHome(source: ProjectImportSource): Promise<string> {
   return source.provider === "codex"
     ? resolveCodexProjectImportHome({
@@ -183,7 +170,6 @@ export function resolveProjectImportSourceHome(source: ProjectImportSource): Pro
     : canonicalImportPath(source.claudeConfigDir ?? ambientClaudeConfigDir());
 }
 
-/** A store path in display form, with the user's home directory shown as `~`. */
 export function displayProjectImportPath(value: string, homeDir: string = homedir()): string {
   if (!homeDir || !isWorkspaceRootWithin(value, homeDir, { platform: process.platform })) {
     return value;

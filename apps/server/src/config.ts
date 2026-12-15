@@ -1,11 +1,3 @@
-/**
- * ServerConfig - Runtime configuration services.
- *
- * Defines process-level server configuration and networking helpers used by
- * startup and runtime layers.
- *
- * @module ServerConfig
- */
 import { Effect, FileSystem, Layer, Path, ServiceMap } from "effect";
 import { existsSync } from "node:fs";
 import OS from "node:os";
@@ -66,9 +58,6 @@ export function remoteAccessPolicyError(
   return null;
 }
 
-/**
- * ServerDerivedPaths - Derived paths from the base directory.
- */
 export interface ServerDerivedPaths {
   readonly stateDir: string;
   readonly secretsDir: string;
@@ -88,9 +77,6 @@ export interface ServerDerivedPaths {
   readonly hostIdentityPath: string;
 }
 
-/**
- * ServerConfigShape - Process/runtime configuration required by the server.
- */
 export interface ServerConfigShape extends ServerDerivedPaths {
   readonly mode: RuntimeMode;
   readonly port: number;
@@ -242,9 +228,6 @@ export const resolveCanonicalWorkspaceRoots = Effect.fn(function* (input: {
   return { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot };
 });
 
-/**
- * ServerConfig - Service tag for server runtime configuration.
- */
 export class ServerConfig extends ServiceMap.Service<ServerConfig, ServerConfigShape>()(
   "synara/config/ServerConfig",
 ) {

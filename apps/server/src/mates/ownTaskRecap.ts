@@ -1,16 +1,11 @@
-// FILE: ownTaskRecap.ts
-// Purpose: Decides whether a mate still owes the user a word about tasks it started itself
-//          (HoloBot's "task finished" message). Tasks are grouped by the user message that asked
-//          for them: a group whose tasks ended and that the mate has not mentioned since must be
-//          spoken about, and once the Hub's own wake had its chance and stayed silent, the server
-//          starts a recap turn (at most twice per set of ended tasks). When both stayed silent,
-//          Synara writes the message itself from what it observed. A task the user stopped is
-//          never recapped, and a recap turn the user stopped ends the recap for its tasks. Pure,
-//          so the reactor can re-run it on every sweep and after restarts without bookkeeping.
-// Layer: Pure domain logic (no I/O)
-// Exports: evaluateOwnTaskRecap, ownRecapMessageId, ownRecapSourceMessageId,
-//          ownRecapFallbackMessageId, OWN_RECAP_MESSAGE_PREFIX, OWN_RECAP_FALLBACK_MESSAGE_PREFIX,
-//          OWN_TASK_RECAP_MAX_ATTEMPTS, OWN_TASK_RECAP_MAX_AGE_MS
+// Decides whether a mate still owes the user a word about tasks it started itself
+// (HoloBot's "task finished" message). Tasks are grouped by the user message that asked
+// for them: a group whose tasks ended and that the mate has not mentioned since must be
+// spoken about, and once the Hub's own wake had its chance and stayed silent, the server
+// starts a recap turn (at most twice per set of ended tasks). When both stayed silent,
+// Synara writes the message itself from what it observed. A task the user stopped is
+// never recapped, and a recap turn the user stopped ends the recap for its tasks. Pure,
+// so the reactor can re-run it on every sweep and after restarts without bookkeeping.
 
 import { MATE_REPORT_MESSAGE_PREFIX, type HubWorkState } from "@synara/contracts";
 import { isSilentCoordinatorCheckinReply } from "@synara/shared/coordinatorCheckin";
@@ -42,7 +37,6 @@ export interface OwnRecapItem {
   readonly id: string;
   readonly title: string;
   readonly state: HubWorkState;
-  /** The mate's turn that started the task. */
   readonly delegationTurnId: string | null;
   readonly updatedAt: string;
   /** The user's message in the mate's chat that asked for it; null when none is known. */
@@ -51,7 +45,6 @@ export interface OwnRecapItem {
   readonly admittedAt?: string | null;
   /** The worker's terminal turn survives the Hub clearing its admission fields. */
   readonly workerCompletion?: { readonly turnId: string; readonly at: string } | null;
-  /** Durable links that can identify this work in an ordinary chat reply. */
   readonly outcomeLinks?: readonly string[];
   /** The user stopped the run this record describes (Stop or Stop all): it did not finish, so
    * it is never reported as an ended task. */
@@ -63,14 +56,11 @@ export interface OwnRecapTurn {
   readonly pendingMessageId: string | null;
   readonly state: "pending" | "running" | "interrupted" | "completed" | "error";
   readonly requestedAt: string;
-  /** The user pressed Stop on this turn. */
   readonly stoppedByUser?: boolean;
-  /** This turn was dispatched by the mate's Hub wake. */
   readonly hubWake?: boolean;
 }
 
 export interface OwnRecapMessage {
-  /** The message id; recognizes the messages Synara writes itself for one group. */
   readonly id?: string;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
@@ -84,7 +74,6 @@ export interface OwnRecapGroup {
   readonly sourceMessageId: string | null;
   readonly ended: readonly OwnRecapItem[];
   readonly open: readonly OwnRecapItem[];
-  /** A visible reply acknowledged this completion, or Synara wrote its fallback. */
   readonly spoken: boolean;
   /** The mate must say something this turn: nothing else for the request is still running, or
    * a task failed. Otherwise it may stay silent until the rest ends. */
@@ -99,7 +88,6 @@ export interface OwnRecapGroup {
   readonly due: boolean;
   /** Every recap turn ran and stayed silent: the server should write the message itself now. */
   readonly fallbackDue: boolean;
-  /** The message id the next recap turn uses. */
   readonly nextMessageId: string;
   /** The id of the message the server writes when the recap turns stayed silent. */
   readonly fallbackMessageId: string;
@@ -114,7 +102,6 @@ function isVisibleReply(message: OwnRecapMessage): boolean {
   return !isSilentCoordinatorCheckinReply(message.text);
 }
 
-/** A message Synara wrote itself for one group: it settles that group only. */
 const isFallbackMessage = (message: OwnRecapMessage) =>
   message.id?.startsWith(OWN_RECAP_FALLBACK_MESSAGE_PREFIX) === true;
 
@@ -122,7 +109,6 @@ function setDigest(sourceMessageId: string | null, endedIds: readonly string[]):
   return stableGatewayDigest({ sourceMessageId, endedIds: endedIds.toSorted() }, 16);
 }
 
-/** `mates:report:own:<source message id or "-">:<digest of the ended tasks>:<attempt>`. */
 export function ownRecapMessageId(input: {
   readonly sourceMessageId: string | null;
   readonly endedIds: readonly string[];
@@ -131,7 +117,6 @@ export function ownRecapMessageId(input: {
   return `${OWN_RECAP_MESSAGE_PREFIX}${input.sourceMessageId ?? "-"}:${setDigest(input.sourceMessageId, input.endedIds)}:${input.attempt}`;
 }
 
-/** `mates:recap:<source message id or "-">:<digest of the ended tasks>`: one per set. */
 export function ownRecapFallbackMessageId(input: {
   readonly sourceMessageId: string | null;
   readonly endedIds: readonly string[];
@@ -139,7 +124,6 @@ export function ownRecapFallbackMessageId(input: {
   return `${OWN_RECAP_FALLBACK_MESSAGE_PREFIX}${input.sourceMessageId ?? "-"}:${setDigest(input.sourceMessageId, input.endedIds)}`;
 }
 
-/** The user message a recap turn's message id names; null for other ids or when none. */
 export function ownRecapSourceMessageId(messageId: string): string | null {
   if (!messageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) return null;
   const rest = messageId.slice(OWN_RECAP_MESSAGE_PREFIX.length);
@@ -151,12 +135,9 @@ export function ownRecapSourceMessageId(messageId: string): string | null {
 }
 
 export function evaluateOwnTaskRecap(input: {
-  /** Tasks the mate started from its own chat. */
   readonly items: readonly OwnRecapItem[];
   readonly turns: readonly OwnRecapTurn[];
-  /** The mate chat's messages. */
   readonly messages: readonly OwnRecapMessage[];
-  /** Turns that belong to a delegation from another mate: their tasks are reported to it. */
   readonly delegatedTurnIds: ReadonlySet<string>;
   readonly recapMode: "request" | "task";
   readonly sessionActiveTurnId: string | null;
@@ -179,7 +160,6 @@ export function evaluateOwnTaskRecap(input: {
   const turnsById = new Map(
     input.turns.flatMap((turn) => (turn.turnId === null ? [] : [[turn.turnId, turn] as const])),
   );
-  // A fallback message describes only its own group too.
   const visibleReplies = input.messages
     .filter((message) => isVisibleReply(message) && !isFallbackMessage(message))
     .map((message) => {

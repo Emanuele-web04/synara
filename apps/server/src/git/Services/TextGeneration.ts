@@ -1,11 +1,3 @@
-/**
- * TextGeneration - Effect service contract for AI-generated Git content.
- *
- * Generates commit messages and pull request titles/bodies from repository
- * context prepared by Git services.
- *
- * @module TextGeneration
- */
 import { ServiceMap } from "effect";
 import type { Effect } from "effect";
 import type {
@@ -150,7 +142,6 @@ export interface ComposerPredictionGenerationInput {
   /** Recent visible user/assistant text, oldest first; untrusted transcript data. */
   conversation: string;
   codexHomePath?: string;
-  /** Model to use for generation. The caller always routes to the chat's own provider instance. */
   model?: string;
   /** Optional provider-aware selection for providers that need more than a raw model slug. */
   modelSelection?: ModelSelection;
@@ -256,55 +247,31 @@ export type TextGenerationOperation =
   | "evaluateAutomationCompletion"
   | "extractMemoryNotes";
 
-/**
- * TextGenerationShape - Service API for AI-generated Git and thread text.
- */
 export interface TextGenerationShape {
-  /**
-   * Generate a commit message from staged change context.
-   */
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,
   ) => Effect.Effect<CommitMessageGenerationResult, TextGenerationError>;
 
-  /**
-   * Generate pull request title/body from branch and diff context.
-   */
   readonly generatePrContent: (
     input: PrContentGenerationInput,
   ) => Effect.Effect<PrContentGenerationResult, TextGenerationError>;
 
-  /**
-   * Generate a GitHub-style markdown summary for an existing diff patch.
-   */
   readonly generateDiffSummary: (
     input: DiffSummaryGenerationInput,
   ) => Effect.Effect<DiffSummaryGenerationResult, TextGenerationError>;
 
-  /**
-   * Generate a concise branch name from a user message.
-   */
   readonly generateBranchName: (
     input: BranchNameGenerationInput,
   ) => Effect.Effect<BranchNameGenerationResult, TextGenerationError>;
 
-  /**
-   * Generate a concise chat-thread title from the first user message.
-   */
   readonly generateThreadTitle: (
     input: ThreadTitleGenerationInput,
   ) => Effect.Effect<ThreadTitleGenerationResult, TextGenerationError>;
 
-  /**
-   * Generate a compact chat recap for the UI side panel.
-   */
   readonly generateThreadRecap: (
     input: ThreadRecapGenerationInput,
   ) => Effect.Effect<ThreadRecapGenerationResult, TextGenerationError>;
 
-  /**
-   * Predict the user's next chat message from recent conversation text.
-   */
   readonly generateComposerPrediction: (
     input: ComposerPredictionGenerationInput,
   ) => Effect.Effect<ComposerPredictionGenerationResult, TextGenerationError>;
@@ -312,9 +279,6 @@ export interface TextGenerationShape {
     input: ProjectDigestGenerationInput,
   ) => Effect.Effect<ProjectDigestGenerationResult, TextGenerationError>;
 
-  /**
-   * Convert a composer automation invocation into a structured creation intent.
-   */
   readonly generateAutomationIntent: (
     input: AutomationIntentGenerationInput,
   ) => Effect.Effect<AutomationIntentGenerationResult, TextGenerationError>;
@@ -326,57 +290,36 @@ export interface TextGenerationShape {
     input: AutomationCompletionEvaluationInput,
   ) => Effect.Effect<AutomationCompletionEvaluationResult, TextGenerationError>;
 
-  /**
-   * Pick the conventions, preferences and facts worth remembering from a user's messages.
-   */
   readonly extractMemoryNotes: (
     input: MemoryNotesExtractionInput,
   ) => Effect.Effect<MemoryNotesExtractionResult, TextGenerationError>;
 }
 
-/**
- * CodexTextGeneration - Provider-specific Codex implementation for git text generation.
- */
 export class CodexTextGeneration extends ServiceMap.Service<
   CodexTextGeneration,
   TextGenerationShape
 >()("synara/git/Services/TextGeneration/CodexTextGeneration") {}
 
-/**
- * ClaudeTextGeneration - Provider-specific Claude implementation for git text generation.
- */
 export class ClaudeTextGeneration extends ServiceMap.Service<
   ClaudeTextGeneration,
   TextGenerationShape
 >()("synara/git/Services/TextGeneration/ClaudeTextGeneration") {}
 
-/**
- * OpenCodeTextGeneration - Provider-specific OpenCode implementation for git text generation.
- */
 export class OpenCodeTextGeneration extends ServiceMap.Service<
   OpenCodeTextGeneration,
   TextGenerationShape
 >()("synara/git/Services/TextGeneration/OpenCodeTextGeneration") {}
 
-/**
- * CursorTextGeneration - Provider-specific Cursor implementation for git text generation.
- */
 export class CursorTextGeneration extends ServiceMap.Service<
   CursorTextGeneration,
   TextGenerationShape
 >()("synara/git/Services/TextGeneration/CursorTextGeneration") {}
 
-/**
- * DroidTextGeneration - Provider-specific Droid implementation for git text generation.
- */
 export class DroidTextGeneration extends ServiceMap.Service<
   DroidTextGeneration,
   TextGenerationShape
 >()("synara/git/Services/TextGeneration/DroidTextGeneration") {}
 
-/**
- * TextGeneration - Service tag for commit and PR text generation.
- */
 export class TextGeneration extends ServiceMap.Service<TextGeneration, TextGenerationShape>()(
   "synara/git/Services/TextGeneration",
 ) {}

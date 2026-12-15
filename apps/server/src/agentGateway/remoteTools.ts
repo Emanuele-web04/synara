@@ -72,7 +72,6 @@ function qualifyGatewayResult(result: McpToolCallResult, environmentId: string):
   });
 }
 
-/** A forwarded creation as a batch result, or null when nothing was created. */
 function forwardedCreationResult(
   toolName: string,
   result: McpToolCallResult,
@@ -85,7 +84,6 @@ function forwardedCreationResult(
   )
     return null;
   const value = JSON.parse(result.content[0].text);
-  // synara_create_thread flattens its single thread into the result.
   const batch =
     toolName === "synara_create_threads"
       ? value

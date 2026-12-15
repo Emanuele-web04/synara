@@ -1,15 +1,3 @@
-// FILE: matesGate.ts
-// Purpose: The server's authoritative gate for Mates and Inbox chat recaps. Every host requires
-//          Synara Alto (Pro) except the Canary and Dev desktop flavors, which name
-//          themselves explicitly. A host with no desktop flavor (the npx CLI, a headless server)
-//          or any other flavor requires Alto. Alto is the shared Synara Pro decision
-//          (proEntitlement.ts, the one the design canvas reads): a confirmed subscription stays
-//          through an Account API outage until its paid period ends plus the offline grace, and
-//          signing out locks at once.
-// Layer: Runtime gate
-// Exports: MATES_UNAVAILABLE_MESSAGE, MATES_SUBSCRIPTION_REQUIRED_MESSAGE, isServerMatesEnabled,
-//          requiresServerAlto, checkServerAltoAccess, onServerAltoAccessRevoked
-
 import { MATES_BETA_FEATURE } from "@synara/shared/betaFeatures";
 
 import { SERVER_DESKTOP_FLAVOR, isServerBetaFeatureEnabled } from "../betaFeatureGate";

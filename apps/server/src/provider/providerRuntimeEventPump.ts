@@ -158,7 +158,6 @@ export function runProviderRuntimeEventPump<R>(
   let lastQuarantinedEventId: string | undefined;
   let lastQuarantinedAt: string | undefined;
 
-  /** Returns true when this success flipped the pump from degraded to healed. */
   const noteSuccessAndMaybeHeal = (): boolean => {
     if (quarantinedEvents === 0) return false;
     successesSinceQuarantine += 1;

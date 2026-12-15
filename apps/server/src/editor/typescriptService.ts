@@ -520,7 +520,6 @@ export function createTypeScriptService(workspaceRoot: string) {
             formatting,
             preferences,
           )) {
-            // Commands may invoke external tools. Only purely textual changes are offered.
             if (fix.commands?.length) continue;
             try {
               actions.push({

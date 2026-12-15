@@ -235,8 +235,6 @@ function buildImportedMessagesBootstrap(input: {
 
   const joined = sections.join("\n\n").trim();
   const text = truncateText(joined, maxChars);
-  // The final input budget can also cut the recent-message section. Count
-  // only excerpts that actually reached the provider, including partial ones.
   const retainedChars = text === joined ? text.length : Math.max(0, text.length - 3);
   const includedExcerpts = excerpts.filter((excerpt) => excerpt.start < retainedChars);
   return {

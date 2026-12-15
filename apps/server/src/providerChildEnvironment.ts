@@ -1,7 +1,3 @@
-// FILE: providerChildEnvironment.ts
-// Purpose: Builds provider child environments without Synara control-plane authority.
-// Layer: Server provider process security
-
 export type ProviderChildKind =
   | "acp"
   | "antigravity"

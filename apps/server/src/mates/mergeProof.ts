@@ -1,9 +1,6 @@
-// FILE: mergeProof.ts
-// Purpose: The SynMate merge proof (HoloBot's rule): Merge is enabled only when the PR's checks
-//          are green on its current head and the PR is up to date with its base; red flags from
-//          the diff are always shown, never trusted away. An agent's own claims are never read.
-// Layer: Pure domain logic (no I/O)
-// Exports: evaluateMergeProof, findMergeRedFlags, summarizeChecks
+// The SynMate merge proof (HoloBot's rule): Merge is enabled only when the PR's checks
+// are green on its current head and the PR is up to date with its base; red flags from
+// the diff are always shown, never trusted away. An agent's own claims are never read.
 
 import type {
   MateMergeProof,
@@ -122,7 +119,6 @@ export function findMergeRedFlags(
 
 const FAILING_CHECK_STATES = new Set(["failure", "cancelled"]);
 
-/** A PR's checks in one word, with the names of the failing ones. */
 export function summarizeChecks(checks: PullRequestDetail["checks"]): {
   readonly state: MateMergeProof["checks"];
   readonly failing: string[];

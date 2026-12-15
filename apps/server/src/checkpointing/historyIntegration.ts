@@ -1,11 +1,5 @@
-// FILE: historyIntegration.ts
-// Purpose: Pure helpers that separate a turn's own edits from history it only checked out.
-// Layer: Checkpointing utilities.
-// Exports: checkpoint HEAD trailer helpers and `git diff -z` parsers used by CheckpointStore.
-
 import { createHash } from "node:crypto";
 
-/** Checkpoints record the HEAD and its reflog anchor at capture time. */
 export const CHECKPOINT_HEAD_TRAILER = "Synara-Head";
 const CHECKPOINT_REFLOG_TRAILER = "Synara-Head-Reflog";
 const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -28,7 +22,6 @@ export interface CheckpointCommitMetadata {
   readonly reflogAnchor?: string;
 }
 
-/** Reads the HEAD and reflog anchor from the checkpoint commit message. */
 export function parseCheckpointCommit(raw: string): CheckpointCommitMetadata {
   const separator = raw.indexOf("\n\n");
   const message = separator === -1 ? "" : raw.slice(separator + 2);
@@ -48,7 +41,6 @@ export function parseCheckpointCommit(raw: string): CheckpointCommitMetadata {
   return reflogAnchor === undefined ? { head } : { head, reflogAnchor };
 }
 
-/** A reflog operation attesting how existing history entered the working branch. */
 export interface IntegratedHistoryTip {
   readonly commit: string;
   readonly kind: "direct" | "incoming";

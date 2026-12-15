@@ -57,15 +57,12 @@ export function findProjectDevServerForLocalServer(input: {
 }
 
 export interface DevServerManagerShape {
-  /** Start (or restart) the dev server for a project and return its descriptor. */
   readonly run: (
     input: ProjectRunDevServerInput,
   ) => Effect.Effect<ProjectRunDevServerResult, TerminalError>;
   /** Stop the dev server for a project. Resolves with whether one was running. */
   readonly stop: (input: ProjectStopDevServerInput) => Effect.Effect<ProjectStopDevServerResult>;
-  /** Snapshot of all currently tracked dev servers. */
   readonly list: Effect.Effect<ProjectListDevServersResult>;
-  /** Live stream of dev-server lifecycle events (excludes the initial snapshot). */
   readonly stream: Stream.Stream<ProjectDevServerEvent>;
 }
 

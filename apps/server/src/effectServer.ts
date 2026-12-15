@@ -162,8 +162,6 @@ export function closeServerRuntimePipeline(input: {
     const beforeCloseLimitMs = 1_000;
     const drainProviderCommands = (phase: "before-close" | "after-close", timeLimitMs: number) =>
       input.orchestrationReactor.drainProviderCommands.pipe(
-        // Scope finalizers run uninterruptibly. The barrier is a cancellable
-        // wait on durable workers, which remain owned by subscriptionsScope.
         Effect.interruptible,
         Effect.timeoutOrElse({
           duration: timeLimitMs,
@@ -362,7 +360,6 @@ export const createEffectServer = Effect.fn(function* (
       if (previousResumeRecord.kind === "absent") {
         const crashResumeRecord = yield* captureCrashResumeRecord;
         if (crashResumeRecord.kind === "record") {
-          // Keep the captured intent if this startup dies during reconciliation.
           inMemoryCrashResume = yield* persistCrashResumeRecord({
             path: config.quitResumeStatePath,
             record: crashResumeRecord.record,

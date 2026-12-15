@@ -1,10 +1,3 @@
-// FILE: proxy.ts
-// Purpose: Forwards one MCP Streamable HTTP exchange from a provider session to a
-//   connector's upstream server and returns a plain JSON answer.
-// Layer: Connectors runtime (promise-based; driven by the McpConnectors layer)
-// Exports: forwardMcpConnectorRequest, SseJsonRpcCollector, jsonRpcRequestIds,
-//   jsonRpcErrorResult
-
 import {
   OutboundHttpError,
   outboundHttp,
@@ -110,7 +103,6 @@ export class SseJsonRpcCollector {
     this.pending = new Set(expectedIds);
   }
 
-  /** Feeds one chunk; true once all expected responses were seen. */
   push(chunk: Uint8Array): boolean {
     let text = this.decoder.decode(chunk, { stream: true });
     if (this.carriageReturn) text = `\r${text}`;
@@ -138,7 +130,6 @@ export class SseJsonRpcCollector {
     return this.expectedIds.length > 0 && this.pending.size === 0;
   }
 
-  /** Responses to the expected ids, in request order. */
   responses(): unknown[] {
     const byId = new Map<string, unknown>();
     for (const message of this.messages) {
@@ -346,7 +337,6 @@ export async function probeMcpConnector(
     };
   }
   if (response.status >= 200 && response.status < 300) {
-    // Close the anonymous session the probe opened, if the server keeps one.
     const sessionId = response.headers.get("mcp-session-id");
     if (sessionId) {
       void forwardMcpConnectorRequest({ url, method: "DELETE", sessionId }, displayName);

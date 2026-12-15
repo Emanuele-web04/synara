@@ -10,7 +10,6 @@ import { readFile } from "node:fs/promises";
 const MACHINE_ID_SALT = "synara-machine-id-v1:";
 const READ_TIMEOUT_MS = 3_000;
 
-/** The salted SHA-256 of a raw hardware id, 32 hex characters, or undefined for an empty one. */
 export function hashMachineId(raw: string): string | undefined {
   const normalized = raw.trim().toLowerCase();
   if (normalized.length === 0) return undefined;
@@ -20,12 +19,10 @@ export function hashMachineId(raw: string): string | undefined {
     .slice(0, 32);
 }
 
-/** `IOPlatformUUID` out of `ioreg -rd1 -c IOPlatformExpertDevice`. */
 export function parseIoregPlatformUuid(output: string): string | undefined {
   return /"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]{36})"/u.exec(output)?.[1];
 }
 
-/** `MachineGuid` out of `reg query HKLM\SOFTWARE\Microsoft\Cryptography /v MachineGuid`. */
 export function parseWindowsMachineGuid(output: string): string | undefined {
   return /MachineGuid\s+REG_SZ\s+([0-9A-Fa-f-]{36})/u.exec(output)?.[1];
 }

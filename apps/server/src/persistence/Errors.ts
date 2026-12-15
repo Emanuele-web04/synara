@@ -1,9 +1,5 @@
 import { Schema, SchemaIssue } from "effect";
 
-// ===============================
-// Core Persistence Errors
-// ===============================
-
 export class PersistenceSqlError extends Schema.TaggedErrorClass<PersistenceSqlError>()(
   "PersistenceSqlError",
   {
@@ -141,10 +137,6 @@ export class MigrationSchemaTooNewError extends Schema.TaggedErrorClass<Migratio
     );
   }
 }
-
-// ===============================
-// Provider Session Repository Errors
-// ===============================
 
 export class ProviderSessionRepositoryValidationError extends Schema.TaggedErrorClass<ProviderSessionRepositoryValidationError>()(
   "ProviderSessionRepositoryValidationError",

@@ -1,10 +1,3 @@
-// FILE: 150_SynMateApprovalRules.ts
-// Purpose: Mates (Stable with Alto, Beta label) approval rules: the user's "Always allow for <mate>" on a command
-//          approval. One row per mate and exact command (trimmed, nothing else); a later request
-//          of the same command in that mate's chat or task threads is approved once without
-//          asking. Purely additive, so Stable ignores it safely.
-// Layer: Persistence migration
-
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

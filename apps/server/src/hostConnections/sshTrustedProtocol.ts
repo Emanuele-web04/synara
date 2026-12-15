@@ -1,12 +1,3 @@
-// FILE: sshTrustedProtocol.ts
-// Purpose: The wire contract between a desktop and a desktop-managed SSH host (ADR 0017).
-//          The desktop reaches the host's loopback ingress through `ssh -W` and presents the
-//          SSH capability it read over the same verified SSH connection.
-// Layer: Desktop-managed SSH hosts
-// Exports: SSH_TRUSTED_RPC_PATH, SSH_CAPABILITY_SCHEME, sshCapabilityHeader,
-//          readSshCapabilityHeader, sshCapabilityMatches, sshCapabilityDigest,
-//          SSH_TRUSTED_SESSION_SECONDS
-
 import { createHash, timingSafeEqual } from "node:crypto";
 
 export const SSH_TRUSTED_RPC_PATH = "/ssh/v1/rpc";

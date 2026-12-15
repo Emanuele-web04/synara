@@ -1,10 +1,5 @@
-// FILE: backendCompileCache.ts
-// Purpose: Keeps the desktop's backend-only Node compile cache out of child processes.
-// Layer: Server process startup
-
 import * as Module from "node:module";
 
-/** Set by the desktop with NODE_COMPILE_CACHE; see apps/desktop/src/backendCompileCache.ts. */
 const BACKEND_COMPILE_CACHE_ENV = "SYNARA_BACKEND_COMPILE_CACHE";
 
 /**
@@ -25,7 +20,6 @@ export function releaseBackendCompileCacheEnvironment(env: NodeJS.ProcessEnv): b
   return false;
 }
 
-/** Long enough for startup to finish, short enough that most sessions reach it. */
 export const BACKEND_COMPILE_CACHE_FLUSH_DELAY_MS = 10_000;
 
 interface CompileCacheFlushDependencies {

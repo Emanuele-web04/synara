@@ -30,7 +30,6 @@ export interface StaticEncodingCandidate {
   readonly sidecarExtension: ".br" | ".gz";
 }
 
-// Server preference order: brotli beats gzip when both are accepted.
 const STATIC_ENCODING_CANDIDATES: readonly StaticEncodingCandidate[] = [
   { encoding: "br", sidecarExtension: ".br" },
   { encoding: "gzip", sidecarExtension: ".gz" },
@@ -92,7 +91,6 @@ export function negotiateStaticEncodingPreference(
     if (!name) continue;
     const weight = parseQValue(rawParams);
     if (weight === null) continue;
-    // First occurrence wins; a repeated name is a malformed header.
     if (!explicit.has(name)) explicit.set(name, weight);
   }
   const wildcard = explicit.get("*");

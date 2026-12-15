@@ -74,7 +74,6 @@ export interface ServerSettingsShape {
   readonly getSnapshot: Effect.Effect<ServerSettingsSnapshot, ServerSettingsError>;
   readonly updateSettings: (
     patch: ServerSettingsPatch,
-    // Server-owned preparation may derive its patch inside the write lock.
     derivePatch?: (current: ServerSettings) => ServerSettingsPatch,
   ) => Effect.Effect<ServerSettings, ServerSettingsError>;
   readonly updateSettingsView: (

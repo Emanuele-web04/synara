@@ -20,9 +20,6 @@ export interface ClaudeWorkflowLaunch {
 
 const QUOTES = new Set(['"', "'", "`"]);
 
-// Reads one literal value (string/number/boolean/null/array/object) starting at
-// `index`. Returns undefined on anything computed - identifiers, calls, template
-// interpolation - which is exactly the "pure literal" contract for meta.
 function parseLiteral(source: string, index: number): { value: unknown; end: number } | undefined {
   // Consumes whitespace plus `//` line comments and `/* ... */` block
   // comments so inline comments inside the meta literal don't derail the
@@ -317,7 +314,6 @@ function readOptionStringLiteral(callText: string, key: string): string | undefi
 
 const WORKFLOW_RUN_ID_PATTERN = /\bwf_[a-z0-9-]{6,}\b/;
 
-// Enough of a prompt to render a two-line preview with an expand affordance.
 export const WORKFLOW_PROMPT_PREVIEW_CHARS = 400;
 
 // Launch identifiers from the Workflow tool result. taskType was added after
@@ -368,8 +364,6 @@ export function parseClaudeWorkflowLaunchFromText(text: string): ClaudeWorkflowL
   };
 }
 
-// Final per-agent snapshots from the workflow's output_file JSON
-// (`workflowProgress` array with workflow_agent entries).
 export function parseClaudeWorkflowProgressAgents(
   content: string,
 ): ReadonlyArray<WorkflowAgentSnapshot> | undefined {

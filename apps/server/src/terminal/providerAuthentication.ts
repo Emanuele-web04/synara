@@ -1,7 +1,3 @@
-// FILE: providerAuthentication.ts
-// Purpose: Resolve authentication in the same account environment used by managed sessions.
-// Layer: Provider/terminal runtime boundary
-
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -72,7 +68,6 @@ async function writeBrowserOpeners(directory: string, script: string): Promise<v
   await chmod(directory, 0o700);
   for (const command of BROWSER_OPENER_COMMANDS) {
     const target = path.join(directory, command);
-    // Another login may be running one of these openers: replace them whole.
     const staged = `${target}.${randomUUID()}.tmp`;
     await writeFile(staged, script, { mode: 0o700 });
     await chmod(staged, 0o700);
@@ -166,8 +161,6 @@ export function prepareProviderAuthenticationSettings(input: {
   const defaults = {
     ...providerHomeEnvironment(expandProviderAccountHomePath(home, input.homeDir), platform),
     ...(instance.driver === "antigravity" ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" } : {}),
-    // Block ambient API credentials in the native adapters as well as in the
-    // terminal. Explicitly configured credentials continue to take precedence.
     ...Object.fromEntries(providerCredentialKeysFor(nativeDriver).map((name) => [name, ""])),
     ...(nativeDriver === "devin" && platform !== "win32" ? { windsurf_api_key: "" } : {}),
   };
@@ -224,7 +217,6 @@ export async function resolveProviderAuthenticationLaunch(input: {
       provider: instance.driver === "claudeAgent" ? "claude" : instance.driver,
       baseEnv: buildProviderProfileProcessEnv(profile, input.baseEnv),
     }),
-    // Interactive agy starts a detached updater that can replace the executable mid-sign-in.
     ...(instance.driver === "antigravity" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } : {}),
   };
   let args: readonly string[] = PROVIDER_AUTHENTICATION[instance.driver].args;

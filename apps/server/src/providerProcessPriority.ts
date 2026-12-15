@@ -1,7 +1,3 @@
-// FILE: providerProcessPriority.ts
-// Purpose: Reads server-owned CPU scheduling policy at agent process launch.
-// Layer: Server provider runtime
-
 import { Effect, Option } from "effect";
 import { ServerSettingsService } from "./serverSettings";
 

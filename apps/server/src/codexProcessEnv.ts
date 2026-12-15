@@ -1,9 +1,3 @@
-// FILE: codexProcessEnv.ts
-// Purpose: Builds the exact environment used when Synara launches Codex subprocesses.
-// Layer: Server runtime utility
-// Exports: Codex process env builder and browser-plugin overlay helpers.
-// Depends on: Codex home path helpers, shared Codex config parsing, login-shell env reader.
-
 import * as fs from "node:fs/promises";
 import { constants, lstatSync, readFileSync, readlinkSync, type BigIntStats } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -144,7 +138,6 @@ export interface CodexAuthTrackingPreparationHooks {
 
 export interface CodexProcessEnvInput {
   readonly env?: NodeJS.ProcessEnv;
-  /** Account-scoped launches may use only credentials supplied by their instance. */
   readonly isolateProviderCredentials?: boolean;
   readonly explicitProviderEnvironment?: Readonly<Record<string, string>>;
   readonly homePath?: string;
@@ -2273,8 +2266,6 @@ function splitConfigLines(config: string): ConfigLines {
   return { lines, structural };
 }
 
-// Only complete, non-nested pairs identify an owned block. If another begin
-// appears first, the preceding begin is unmatched and its user content stays.
 function findManagedConfigBlock(
   config: ConfigLines,
   from = 0,
@@ -2990,7 +2981,6 @@ async function preparePrivateCodexImportOverlay(
         ? { sourceRequirements: { expectedGeneration: input.expectedSharedContinuationGeneration } }
         : {}),
     });
-    // Share account authentication only. History, global state and caches are private.
     const authPath = path.join(overlay, "auth.json");
     if (await lstatIfExists(account.authoritativeAuthFilePath)) {
       await ensureCodexOverlaySymlink({
@@ -3099,8 +3089,6 @@ export async function buildCodexProcessEnv(
     ...(overlayHomePath || directAccountHomePath
       ? { CODEX_HOME: overlayHomePath ?? directAccountHomePath }
       : {}),
-    // Keep databases and their sidecars together. The app-server command also
-    // sets sqlite_home explicitly, over any account or project configuration.
     [CODEX_SQLITE_HOME_ENV_NAME]: path.resolve(continuationHome),
   };
   const platform = input.platform ?? process.platform;

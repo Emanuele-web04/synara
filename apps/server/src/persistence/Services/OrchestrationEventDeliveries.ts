@@ -36,7 +36,6 @@ export const BLOCKED_ORCHESTRATION_EVENT_DELIVERY_STATES = [
 export type BlockedOrchestrationEventDeliveryState =
   (typeof BLOCKED_ORCHESTRATION_EVENT_DELIVERY_STATES)[number];
 
-/** Every state a delivery may move to from the keyed state. */
 export const ORCHESTRATION_EVENT_DELIVERY_TRANSITIONS = {
   inflight: ["retry", "succeeded", "dead", "uncertain"],
   retry: ["inflight", "succeeded"],

@@ -1,8 +1,3 @@
-// FILE: codexDiscoveryCatalog.ts
-// Purpose: Normalize Codex app-server discovery responses into provider contracts.
-// Layer: Server provider domain
-// Exports: Pure skills, plugin, and model discovery response parsers.
-
 import type {
   ProviderListModelsResult,
   ProviderListPluginsResult,
@@ -386,7 +381,6 @@ export function parseCodexModelListResponse(response: unknown): ProviderListMode
     const serviceTiers = readArray(model, "serviceTiers") ?? readArray(model, "service_tiers");
     const legacyTiers =
       readArray(model, "additionalSpeedTiers") ?? readArray(model, "additional_speed_tiers") ?? [];
-    // A modern catalog's tier list reflects the current account's access.
     const speedTiers = (serviceTiers ?? legacyTiers).map((tier) => {
       const id = typeof tier === "string" ? tier : readString(tier, "id");
       return {

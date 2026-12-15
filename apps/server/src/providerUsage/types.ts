@@ -1,5 +1,4 @@
-// FILE: providerUsage/types.ts
-// Purpose: Shared contract for the server-side live provider-usage fetchers. Each provider
+// Shared contract for the server-side live provider-usage fetchers. Each provider
 // implements ProviderUsageFetcher; the registry maps ProviderKind -> fetcher. Fetchers must
 // never throw — they resolve to a snapshot whose `status` describes the outcome. Token
 // freshness is the owning CLI's job where possible (Claude delegates to `claude auth status`);
@@ -13,9 +12,7 @@ import type {
 } from "@synara/contracts";
 
 export interface ProviderUsageContext {
-  /** Resolved user home directory (ServerConfig.homeDir). */
   readonly homeDir: string;
-  /** Process environment (lets fetchers honor CODEX_HOME, CLAUDE_CONFIG_DIR, etc.). */
   readonly env: NodeJS.ProcessEnv;
   /** Host platform; keychain reads only run on darwin. */
   readonly platform: NodeJS.Platform;
@@ -29,7 +26,6 @@ export interface ProviderUsageContext {
   readonly antigravityBinaryPath?: string;
   /** Stable account route; omitted by legacy provider-only callers. */
   readonly instanceId?: ProviderInstanceId;
-  /** Recovery-only: owning task cwd used to exclude project authentication overrides. */
   readonly workingDirectory?: string;
   /** Authoritative source project root, including shared local settings for linked worktrees. */
   readonly projectRoot?: string;

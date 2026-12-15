@@ -1,4 +1,3 @@
-/** Credential refresh uses the same dead-owner/reaper protocol as database recovery. */
 import fs from "node:fs/promises";
 import { Effect } from "effect";
 import {

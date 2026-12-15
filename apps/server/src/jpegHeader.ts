@@ -1,12 +1,3 @@
-// FILE: jpegHeader.ts
-// Purpose: Read a JPEG's pixel dimensions out of its own headers.
-// Layer: Server utility
-// Exports: jpegDimensions
-//
-// Capture backends derive frame dimensions from encoded pixels rather than
-// assuming the requested size matches the image returned by macOS — the same
-// contract pngHeader.ts keeps for PNG captures.
-
 export interface JpegDimensions {
   readonly width: number;
   readonly height: number;
@@ -17,10 +8,6 @@ const JPEG_SOI = [0xff, 0xd8] as const;
 /** Markers that carry no length field: SOI, EOI, RST0-7, TEM. */
 const isStandaloneMarker = (marker: number) =>
   marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9);
-/**
- * Start-of-frame markers carry the image's dimensions. Excluded: DHT (0xc4),
- * JPG (0xc8), DAC (0xcc) — same range, different payloads.
- */
 const isStartOfFrame = (marker: number) =>
   (marker >= 0xc0 && marker <= 0xc3) ||
   (marker >= 0xc5 && marker <= 0xc7) ||
@@ -54,7 +41,6 @@ export function jpegDimensions(bytes: Uint8Array): JpegDimensions | null {
     const length = view.getUint16(offset + 2);
     if (length < 2) return null;
     if (isStartOfFrame(marker)) {
-      // Segment payload: precision byte, then height, then width.
       if (offset + 9 > bytes.byteLength) return null;
       const height = view.getUint16(offset + 5);
       const width = view.getUint16(offset + 7);

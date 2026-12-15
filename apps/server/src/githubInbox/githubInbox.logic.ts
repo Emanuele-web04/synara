@@ -36,7 +36,6 @@ export const GITHUB_INBOX_RATE_LIMIT_FLOOR = 200;
 export const GITHUB_INBOX_RATE_LIMIT_FALLBACK_PAUSE_MS = 60_000;
 /** A manual refresh this soon after a full read reuses that read instead of repeating it. */
 export const GITHUB_INBOX_FORCE_REFRESH_COOLDOWN_MS = 10_000;
-/** Pull request and issue detail are cached this long on the server; mutations drop them. */
 export const GITHUB_ITEM_DETAIL_CACHE_TTL_MS = 60_000;
 export const GITHUB_INBOX_FAILURE_BACKOFF_BASE_MS = 30_000;
 export const GITHUB_INBOX_FAILURE_BACKOFF_MAX_MS = 10 * 60_000;
@@ -50,7 +49,6 @@ export function githubInboxFailureBackoffMs(consecutiveFailures: number): number
   );
 }
 
-/** The inbox has two lists: open, and closed (which holds merged pull requests too). */
 export function githubInboxRemoteItemState(item: GitHubInboxRemoteItem): GitHubInboxState {
   return item.item.state === "open" ? "open" : "closed";
 }
@@ -64,7 +62,6 @@ export function githubViewerInvolvement(input: {
   author: PullRequestActor | null;
   assignees: ReadonlyArray<PullRequestActor>;
   viewer: string;
-  /** Matched GitHub's `involves:@me` search. */
   matchedInvolvesSearch: boolean;
 }): GitHubViewerInvolvement {
   const authored = sameLogin(input.author, input.viewer);
@@ -119,7 +116,6 @@ function isPinnedFor(context: GitHubInboxRowContext, projectId: string, number: 
   );
 }
 
-/** One row per remote item, carrying every local project that owns the repository. */
 export function buildGitHubInboxItem(
   context: GitHubInboxRowContext,
   remote: GitHubInboxRemoteItem,
@@ -174,8 +170,6 @@ export function buildGitHubInboxItem(
   return { kind: "issue", ...entry! };
 }
 
-/** Server cache key for one pull request or issue; a `${repository}\u0000` prefix matches the
- * whole repository. */
 export function githubItemCacheKey(repository: string, number: number): string {
   return `${repository.trim().toLowerCase()}\u0000${number}`;
 }

@@ -188,7 +188,6 @@ export function makeEventLoopMonitor(
             lastIdleLog = sampledAt;
           }
         }
-        // Ambiguous gaps contaminate native percentiles. Start a fresh window.
         aggregate.reset();
         windowMaxMs = 0;
         windowStart = sampledAt;

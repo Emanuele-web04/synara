@@ -90,8 +90,6 @@ const makeCheckpointStore = Effect.gen(function* () {
         }),
       );
 
-  // HEAD's reflog is worktree-local. The same byte format anchors capture
-  // and diff, including when a later branch switch has moved the current HEAD.
   const readHeadReflog = (cwd: string, limit: number) =>
     git.execute({
       operation: "CheckpointStore.readHeadReflog",
@@ -698,7 +696,6 @@ const makeCheckpointStore = Effect.gen(function* () {
       return input.toCommitOid;
     });
 
-  // Only filter clean paths whose final content matches proven incoming history.
   const resolveAuthoredDiffTarget = (input: {
     readonly cwd: string;
     readonly fromCommitOid: string;

@@ -1,4 +1,3 @@
-/** Codex app-server projection of the gateway's most common desktop tools. */
 import { listAgentGatewayMcpTools, SYNARA_MCP_SERVER_NAME } from "../agentGateway/mcpInjection.ts";
 import type { AgentGatewayMcpConnection } from "../agentGateway/Services/AgentGatewayCredentials.ts";
 
@@ -49,7 +48,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Preserve the gateway's refusal and image receipts on the app-server transport. */
 export function codexComputerToolResult(result: unknown) {
   const contentItems =
     isRecord(result) && Array.isArray(result.content)

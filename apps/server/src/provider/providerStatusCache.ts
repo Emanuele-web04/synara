@@ -47,7 +47,6 @@ export const orderProviderStatuses = (
     return (left.instanceId ?? left.provider).localeCompare(right.instanceId ?? right.provider);
   });
 
-/** Account labels are available only from a fresh provider probe. */
 export function withoutProviderAccountIdentity(status: ServerProviderStatus): ServerProviderStatus {
   const { accountEmail: _email, accountOrganization: _organization, ...readiness } = status;
   return readiness;

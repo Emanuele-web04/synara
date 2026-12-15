@@ -1,7 +1,3 @@
-// FILE: piSdkImports.ts
-// Purpose: Loads the SDK from the Pi CLI selected for a provider instance.
-// Layer: Provider runtime support
-
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -57,7 +53,6 @@ async function readBunShimTarget(binaryPath: string): Promise<string | undefined
   const data = await readFile(sidecar);
   if (data.length !== info.size) return;
   const flags = data.readUInt16LE(data.length - 2);
-  // Bun's v5 .bunx format stores a UTF-16LE path followed by a quoted terminator.
   if (flags >>> 4 !== 2739) return;
   const hasShebang = (flags & 4) !== 0;
   if (hasShebang && data.length < 16) return;
@@ -112,7 +107,6 @@ async function findManagedPiPackageDir(launcher: string): Promise<string | undef
 
 async function findPiPackageDir(binaryPath: string): Promise<string | undefined> {
   const realBinaryPath = await realpath(binaryPath);
-  // npm and Bun on Unix normally link directly to the package's declared bin.
   if (/\.exe$/iu.test(realBinaryPath)) {
     const target = await readBunShimTarget(realBinaryPath);
     const resolvedTarget = target && (await realpath(target).catch(() => undefined));
@@ -134,7 +128,6 @@ async function findPiPackageDir(binaryPath: string): Promise<string | undefined>
     return findManagedPiPackageDir(realBinaryPath);
   }
 
-  // npm's Windows .cmd and text shims refer to their target relative to the bin directory.
   const shim = script.replaceAll("\\", "/");
   const binaryDir = dirname(realBinaryPath);
   for (const root of [

@@ -184,7 +184,6 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
       `,
   });
 
-  // Served by idx_projection_thread_messages_turn_activity (thread_id, turn_id).
   const getNewestProjectionThreadMessageIdByTurnRow = SqlSchema.findOneOption({
     Request: GetNewestProjectionThreadMessageIdByTurnInput,
     Result: MessageIdRowSchema,
@@ -219,8 +218,6 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
     `,
   });
 
-  // Mirrors `isSilentCoordinatorCheckinReply`: trim, drop trailing whitespace, `.`, `!` and `…`,
-  // then compare case-insensitively. A finished message's `text` column holds its whole text.
   const getLatestSpokenAssistantMessageAtRow = SqlSchema.findOneOption({
     Request: ListProjectionThreadMessagesInput,
     Result: MessageTimestampRowSchema,

@@ -312,7 +312,6 @@ export const makeGitHubProjectProvisioner = Effect.fn(function* (
       allowNonZeroExit: true,
       timeoutMs: 15_000,
       maxOutputBytes: 64 * 1_024,
-      // Absence is recognised by Git's English messages below.
       env: GIT_ENGLISH_MESSAGES_ENV,
     });
     if (result.code !== 0) {

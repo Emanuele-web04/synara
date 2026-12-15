@@ -299,10 +299,6 @@ const WITH_FIBER_SAMPLE = Effect.withFiber(() => Effect.void);
 const EFFECT_PROTO = Object.getPrototypeOf(WITH_FIBER_SAMPLE) as Record<string, unknown>;
 const SUPPORTS_DIRECT_EVALUATE = typeof EFFECT_PROTO[EFFECT_EVALUATE_KEY] === "function";
 
-/**
- * Single monomorphic connection/transaction object allocated once per outer
- * transaction (zero per-transaction method closures) or reservation.
- */
 class SqliteConnectionHandle<S> implements Connection {
   readonly _owner: SqliteRuntime<S>;
   readonly _isTransaction: boolean;
@@ -860,7 +856,6 @@ class SqliteRuntime<S> {
               }
             }
           }
-          // Preserve a failing body's own cause, including interruptions.
           return Exit.isSuccess(exit) && tx.failure !== undefined
             ? Effect.fail(tx.failure)
             : undefined;
@@ -1007,10 +1002,6 @@ if (SUPPORTS_DIRECT_EVALUATE) {
   Object.setPrototypeOf(FastTransactionEffect.prototype, EFFECT_PROTO);
 }
 
-/**
- * Monomorphic fast statement class. Uses fixed in-object slots for 0–3 bind
- * arguments (zero params array allocation) and evaluates in 1 Effect fiber step.
- */
 class FastSqliteStatement<S> {
   readonly _rt: SqliteRuntime<S>;
   readonly _tpl: CompiledTemplate<S> | undefined;
@@ -1350,7 +1341,6 @@ function makeFastConstructor<S>(
         }
         return base(strings, p0 as any, p1 as any, p2 as any);
       }
-      // Read 4+ template interpolations from `arguments` to keep 0–3 param calls allocation-free.
       const args: Array<any> = [];
       let allSimple = true;
       for (let i = 0; i < argc; i++) {

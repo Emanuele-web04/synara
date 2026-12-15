@@ -34,9 +34,7 @@ import { frameSocketByteStream } from "../frameSocketByteStream.ts";
 import { DeviceService } from "./Services/DeviceService.ts";
 import type { DeviceFrameSink } from "./deviceFrameTransport.ts";
 
-/** Client control messages on the frame socket are tiny JSON envelopes. */
 const MAX_CLIENT_MESSAGE_BYTES = 1_024;
-/** Mirrors DeviceCoordinate upper bound in `@synara/contracts`. */
 const MAX_TOUCH_COORDINATE = 20_000;
 
 export type DeviceFrameClientMessage =
@@ -93,10 +91,6 @@ export function decodeDeviceFrameClientMessage(
   return null;
 }
 
-/**
- * Parse a client resync request on the frame socket. Returns "resync", or
- * null for anything else.
- */
 export function decodeResyncRequest(message: string | Uint8Array): "resync" | null {
   const decoded = decodeDeviceFrameClientMessage(message);
   return decoded?.kind === "resync" ? "resync" : null;
@@ -221,7 +215,6 @@ export function makeDeviceFrameRouteLayer<R = never, E = never>(options: {
   readonly authorizeUpgrade: (
     request: HttpServerRequest.HttpServerRequest,
   ) => Effect.Effect<boolean, never, R>;
-  /** Owns authorization and cancellation for the complete upgraded stream. */
   readonly runAuthorizedConnection?: <E2, R2>(
     request: HttpServerRequest.HttpServerRequest,
     connection: Effect.Effect<HttpServerResponse.HttpServerResponse, E2, R2>,

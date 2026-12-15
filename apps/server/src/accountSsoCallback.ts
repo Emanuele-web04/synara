@@ -21,7 +21,6 @@ import type { AddressInfo } from "node:net";
 export interface PkcePair {
   /** Stays with the server until the code exchange; never travels earlier. */
   readonly codeVerifier: string;
-  /** S256(verifier), base64url — safe to put in the authorize URL. */
   readonly codeChallenge: string;
 }
 
@@ -35,12 +34,10 @@ export function createPkcePair(): PkcePair {
   return { codeVerifier, codeChallenge };
 }
 
-/** A random `state` value binding the authorize redirect to this attempt. */
 export function createSsoState(): string {
   return randomBytes(16).toString("base64url");
 }
 
-/** The path the redirect URI uses; registered as part of the loopback URI. */
 const CALLBACK_PATH = "/callback";
 
 /**
@@ -76,7 +73,6 @@ export interface SsoCallbackListener {
 export interface StartSsoCallbackListenerOptions {
   /** The `state` the authorize URL carries; a callback without it is refused. */
   readonly state: string;
-  /** Hard deadline on the whole attempt; the listener dies with it. */
   readonly timeoutMs: number;
 }
 

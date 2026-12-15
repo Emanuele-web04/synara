@@ -12,7 +12,6 @@ export function consumeDesktopParentInput(
   return enabled ? input() : undefined;
 }
 
-/** The desktop holds stdin open for exactly its own lifetime, including crashes. */
 export function withDesktopParentLifetime<A, E, R>(
   program: Effect.Effect<A, E, R>,
   input: Readable | undefined,

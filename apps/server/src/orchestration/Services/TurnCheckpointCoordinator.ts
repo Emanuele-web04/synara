@@ -17,7 +17,6 @@ export interface TurnCheckpointCoordinatorShape {
     cwd: string,
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E, R>;
-  /** Shared provider admission; concurrent starts exclude destructive workspace mutations. */
   readonly withWorkspaceActivationLease: <A, E, R>(
     cwd: string,
     effect: Effect.Effect<A, E, R>,

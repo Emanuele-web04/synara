@@ -56,7 +56,6 @@ export const antigravityModelConfig = (options: ReadonlyArray<Acp.SessionConfigO
 export const antigravityThoughtLevelConfig = (options: ReadonlyArray<Acp.SessionConfigOption>) =>
   findSelectConfig(options, { id: "thought_level", category: "thought_level" });
 
-/** The config option is authoritative whenever the agent advertises it. */
 export function readAntigravityConfigModels(
   config: NonNullable<ReturnType<typeof antigravityModelConfig>>,
 ) {
@@ -134,7 +133,6 @@ function stringField(record: Record<string, unknown>, key: string): string | und
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-/** Agy sends native questions through request_permission even in full-access mode. */
 export function antigravityInteractionQuestion(
   request: Acp.RequestPermissionRequest,
 ): UserInputQuestion | undefined {
@@ -252,7 +250,6 @@ export function withAntigravityToolSummary<T extends AcpToolCallState>(toolCall:
   return { ...toolCall, detail: summary };
 }
 
-/** The native tool name `normalizeAntigravityToolCallUpdate` keeps in `rawInput._toolName`. */
 function antigravityToolName(toolCall: AcpToolCallState): string | undefined {
   const rawInput = toolCall.data.rawInput;
   return isRecord(rawInput) ? stringField(rawInput, "_toolName") : undefined;
@@ -260,7 +257,6 @@ function antigravityToolName(toolCall: AcpToolCallState): string | undefined {
 
 const COMMAND_EXIT_LINE = /^\s*Command exited with code (-?\d+)\b/u;
 
-/** The exit code of a finished `run_command`, from its result text or a structured field. */
 function antigravityCommandExitCode(rawOutput: unknown): number | undefined {
   if (!isRecord(rawOutput)) return undefined;
   for (const key of ["exitCode", "exit_code"]) {
@@ -419,7 +415,6 @@ export const makeAntigravityAcpRuntime = (
     return ServiceMap.getUnsafe(acpContext, AcpSessionRuntime);
   });
 
-/** Reads the `models` block `agy acp` attaches to session/new, load, and resume. */
 export function readAntigravityAcpModels(setupResult: unknown): {
   readonly currentModelId?: string;
   readonly availableModels: ReadonlyArray<AntigravityAcpModel>;
@@ -457,7 +452,6 @@ export function resolveAntigravityAcpModelId(
 }
 
 export type AntigravityAcpModelChoice =
-  /** An exact model (model + thinking level), applied with `session/set_model`. */
   | { readonly kind: "model"; readonly modelId: string }
   /** Only the base model is known; agy applies its default thinking level. */
   | { readonly kind: "base"; readonly baseName: string }
@@ -499,7 +493,6 @@ export function chooseAntigravityAcpModel(
   return { kind: "base", baseName: baseModelName(sameBase[0]!.name) };
 }
 
-/** Switches the session model with ACP's `session/set_model`, which `agy acp` implements. */
 export function setAntigravityAcpModel(
   runtime: Pick<AcpSessionRuntimeShape, "request">,
   sessionId: string,

@@ -1,7 +1,6 @@
 // Provider-owned quota evidence. Unknown or stale reset times stay manual.
 export interface UsageLimitWindows {
   readonly windows: Readonly<Record<string, string | null>>;
-  // Codex notifications are patches, including credit/overage permissions.
   readonly codexCredits?: { readonly hasCredits?: boolean; readonly unlimited?: boolean };
   readonly codexAllowed?: boolean;
 }
@@ -47,7 +46,6 @@ export function usageLimitResetAt(
 export function codexErrorCode(value: unknown): string | undefined {
   const error = record(value);
   const info = error?.codexErrorInfo ?? error?.codex_error_info;
-  // Codex serializes unit variants as strings and data variants as one-key objects.
   const object = record(info);
   const code =
     typeof info === "string"

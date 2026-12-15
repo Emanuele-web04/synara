@@ -65,7 +65,6 @@ import {
 const ACTIVITY_TTL_MS = 40_000;
 const FIND_DEFAULT_LIMIT = 30;
 
-/** Default frame sizes by device: the first screenful, grown later by measuring. */
 export const CANVAS_DEVICE_SIZES = {
   desktop: { width: 1440, height: 900 },
   tablet: { width: 768, height: 1024 },
@@ -75,7 +74,6 @@ const size = (device: keyof typeof CANVAS_DEVICE_SIZES) =>
   `${CANVAS_DEVICE_SIZES[device].width}x${CANVAS_DEVICE_SIZES[device].height}`;
 const DEVICE_SIZES_TEXT = `desktop ${size("desktop")}, tablet ${size("tablet")}, mobile ${size("mobile")}`;
 
-/** A repeated row from the guide: fixed-width lanes, reset margins, an inline SVG icon. */
 export const CANVAS_GUIDE_ROW_EXAMPLE =
   '<div data-name="File row" style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #EAEAEA">' +
   '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" style="flex-shrink:0;color:#6B6B6B"><path d="M5 7h14M5 12h14M5 17h9"/></svg>' +
@@ -83,7 +81,6 @@ export const CANVAS_GUIDE_ROW_EXAMPLE =
   '<p style="width:72px;flex-shrink:0;margin:0;text-align:right;font-size:14px;line-height:20px;color:#5C5C5C">2.4 MB</p>' +
   '<div style="width:24px;flex-shrink:0"></div></div>';
 
-/** A text with one styled range, as the guide shows it. */
 export const CANVAS_GUIDE_SPAN_EXAMPLE =
   '<p style="margin:0;font-size:18px;line-height:28px">Ship <span style="font-weight:700;color:#2F6F4E">twice as fast</span> today</p>';
 
@@ -205,7 +202,6 @@ Fix with targeted edits: restyle, retext, move, or replace the one broken group.
 export const CANVAS_SCREENSHOT_REVIEW =
   'Review it before your next write: judge it against the checklist (spacing, type, contrast, colour, lanes, fit, sameness), send one line, "Verdict: <what passes>; fixing <what fails>", as verdict on that write, then fix what fails.';
 
-/** Paste-ready markup for the top of a mobile frame, served as a guide topic. */
 export const CANVAS_MOBILE_STATUS_BAR_GUIDE = `# Mobile status bar
 
 Paste this as the first child of every ${size("mobile")} mobile frame, with no padding on the frame (pad the sections below it instead), in an insert_html with parentId null and beforeId the frame's first root layer, or as the first write. It is 54px tall and spans the frame's width, so it also fits 375, 393 and 430 wide frames.
@@ -293,9 +289,7 @@ const FontInput = Schema.Struct({
 const Verdict = Schema.optional(Schema.String.check(Schema.isMaxLength(1000)));
 const PutInput = Schema.Struct({ ...CanvasPutFrameInput.fields, verdict: Verdict });
 const EditInput = Schema.Struct({ ...CanvasEditLayersInput.fields, verdict: Verdict });
-/** Chats kept waiting for a verdict; the oldest are forgotten past this many. */
 const VERDICT_CHATS_MAX = 1000;
-/** Leads a write's result when a screenshot since the chat's last write got no verdict. */
 export const CANVAS_VERDICT_MISSING =
   'Review verdict missing: you took a screenshot since your last write and sent no verdict. Judge it against the checklist and pass verdict: "Verdict: <what passes>; fixing <what fails>" with your next write.';
 /** A copy's text layers with their text, so the agent can retext the copy straight away. */
@@ -305,7 +299,6 @@ const GuideInput = Schema.Struct({
   topic: Schema.optional(Schema.Literals(["guide", "mobile-status-bar"])),
 });
 
-/** The parts of an Effect schema AST that tell where the decoder takes null. */
 type InputAst = {
   readonly _tag: string;
   readonly literal?: unknown;
@@ -318,7 +311,6 @@ type InputAst = {
 };
 const resolved = (ast: InputAst): InputAst =>
   ast._tag === "Suspend" && ast.thunk ? resolved(ast.thunk()) : ast;
-/** A union's members, nested unions flattened. */
 const membersOf = (ast: InputAst): InputAst[] => {
   const node = resolved(ast);
   return node._tag === "Union" ? (node.types ?? []).flatMap(membersOf) : [node];
@@ -344,7 +336,6 @@ export function omitRefusedNulls(value: unknown, ast: InputAst): unknown {
     Array.isArray(value)
       ? node._tag === "Arrays"
       : node._tag === "Objects" &&
-        // A union of objects is told apart by its literal fields, such as an operation's type.
         (node.propertySignatures ?? []).every(
           (property) =>
             resolved(property.type)._tag !== "Literal" ||
@@ -424,7 +415,6 @@ const parentMap = (frame: Pick<DesignFrame, "layers">) => {
   return parents;
 };
 
-/** Readable for agents: HTML with element layer IDs, plus the text layers set_text targets. */
 const frameDetail = (frame: DesignFrame, layerId: string | undefined) => {
   const parents = parentMap(frame);
   const layers = layerId === undefined ? frame.layers : designLayerSubtree(frame.layers, layerId);
@@ -449,7 +439,6 @@ const requireLayer = (frame: DesignFrame, layerId: string) => {
   return layer;
 };
 
-/** Layer IDs per frame of one activity event; an empty list stands for the whole frame. */
 type ActivityFrames = Readonly<Record<string, readonly string[]>>;
 type Activity = {
   workId: string;
@@ -486,7 +475,6 @@ const outlined = (frame: Pick<DesignFrame, "layers">, ids: Iterable<string>) => 
   return [...result];
 };
 
-/** What one layer batch did, by kind: new layers, changed ones, removed ones. */
 function editActivity(
   frame: DesignFrame,
   operations: readonly DesignLayerEdit[],
@@ -534,7 +522,6 @@ const text = (result: unknown): McpToolCallResult => ({
   content: [{ type: "text", text: String(result) }],
 });
 
-/** The thread whose turn this orchestration event ends, if it ends one. */
 export function canvasTurnEndedThread(event: OrchestrationEvent): ThreadId | null {
   if (event.type !== "thread.session-set") return null;
   return settleTurnStateFromSession(event.payload.session, "running") === null
@@ -551,7 +538,6 @@ export const designCanvasToolRefusal = (): GatewayToolError | null =>
     ? null
     : new GatewayToolError("pro_required", DESIGN_CANVAS_PRO_REQUIRED_MESSAGE);
 
-/** Clears the activity a thread's agent left on canvases once its turn has ended. */
 export const endCanvasAgentTurn = (stateDir: string, threadId: ThreadId): number =>
   makeCanvasLibraryStore(stateDir).endAgentActivity(threadId);
 
@@ -921,7 +907,6 @@ export function makeCanvasLibraryTools(input: {
             ? {
                 duplicates: result.duplicates.map((copy) => ({
                   ...copy,
-                  // In document order, the idMap's; blank text between elements is left out.
                   textLayers: Object.values(copy.idMap)
                     .flatMap((id) => {
                       const node = layers.get(id);

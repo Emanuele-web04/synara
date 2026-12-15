@@ -1,8 +1,3 @@
-// FILE: tsdown.config.ts
-// Purpose: Builds the Synara server CLI and controls diagnostic source maps.
-// Layer: Server build config
-// Depends on: tsdown.
-
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";

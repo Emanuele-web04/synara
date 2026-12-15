@@ -148,7 +148,6 @@ export function makeAgentGatewayMcpTransport(input: {
       ...tool.definition,
       inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
     };
-  // Both discovery methods honor caller visibility and current host entitlements.
   const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
     Effect.filter(
       filterToolsByCapability(input.tools, context.callerCapabilities).filter(
@@ -210,7 +209,6 @@ export function makeAgentGatewayMcpTransport(input: {
             // is built from the unfiltered catalog — but do not advertise.
             tools: [
               ...(yield* listableDefinitions(context)),
-              // Clients that drop large tools get the find-and-call fallback.
               ...(advertisesToolFallback(context.callerProvider) ? TOOL_FALLBACK_DEFINITIONS : []),
             ],
           });
@@ -271,8 +269,6 @@ export function makeAgentGatewayMcpTransport(input: {
               context,
             );
             const dispatchError = asRecord(dispatched.error);
-            // An unknown name is a JSON-RPC error on direct calls; through the
-            // fallback the model gets it as a tool result it can act on.
             return dispatchError
               ? jsonRpcResult(
                   request.id,

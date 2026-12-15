@@ -2,7 +2,6 @@ import type { ProviderRuntimeEvent, RuntimeEventRawSource } from "@synara/contra
 import { Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 
-// Only continuation batches wait. The first ready chunk flushes immediately.
 export const PROVIDER_RUNTIME_TEXT_BATCH_WINDOW_MS = 40;
 export const PROVIDER_RUNTIME_TEXT_BATCH_MAX_BYTES = 32 * 1024;
 export const PROVIDER_RUNTIME_TEXT_BATCH_MAX_EVENTS = 256;

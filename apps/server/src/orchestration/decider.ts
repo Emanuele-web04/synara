@@ -132,8 +132,6 @@ const nowIso = () => new Date().toISOString();
 // buffer that withholds the whole assistant message until turn completion.
 const DEFAULT_ASSISTANT_DELIVERY_MODE = "streaming" as const;
 const GROUP_CONTAINER_PROJECT_KIND_SET = new Set<ProjectKind>(["studio", "group"]);
-// Kinds that claim exclusive ownership of a workspace root. Chat containers are excluded: they
-// use placeholder roots (e.g. the home dir) that legitimately coexist with real projects.
 const WORKSPACE_OWNING_PROJECT_KIND_SET = new Set<ProjectKind>(["project", "studio", "group"]);
 
 function validateSidechatExecutionAvailable(
@@ -1532,7 +1530,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           subagentNickname: command.subagentNickname,
           subagentRole: command.subagentRole,
           forkSourceThreadId: null,
-          // A standalone sidechat starts its inactivity clock at creation, like a forked one.
           ...(sidechatContext !== null
             ? {
                 sidechatContext,
@@ -1732,8 +1729,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           subagentNickname: null,
           subagentRole: null,
           forkSourceThreadId: command.sourceThreadId,
-          // Resolved against the source lazily, at the provider fork: an
-          // unknown or mid-turn point falls back to the imported transcript.
           ...(command.throughMessageId !== undefined
             ? { forkSourceMessageId: command.throughMessageId }
             : {}),
@@ -2471,8 +2466,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
             detail: "This asynchronous question is unavailable in this Codex thread.",
           });
         }
-        // Serialized command admission makes concurrent answers from multiple
-        // clients a single durable submission, even with different command ids.
         if (questionMessage.asyncUserInput.response) {
           return yield* new OrchestrationCommandInvariantError({
             commandType: command.type,

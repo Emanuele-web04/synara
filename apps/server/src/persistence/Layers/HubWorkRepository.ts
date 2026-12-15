@@ -27,7 +27,6 @@ const storageError = (cause: unknown) =>
       });
 const conflict = (message: string) => new HubWorkRepositoryError({ message, code: "conflict" });
 
-// Ordinary Hubs keep their hard ceiling; mates may go up to the Parallel tasks ceiling.
 const HUB_MAX_CONCURRENT_WORKERS = DEFAULT_PROJECT_AGENT_LIMITS.maxConcurrentWorkers;
 
 export const makeHubWorkRepository = Effect.gen(function* () {
@@ -119,8 +118,6 @@ export const makeHubWorkRepository = Effect.gen(function* () {
             }
             const existing = yield* readScope(input.projectId, input.scopeKey);
             const frozen = new Map(existing.map((record) => [record.id, record]));
-            // Recheck the decision under the write transaction: the service's
-            // earlier scope read may have raced another coordinator submission.
             for (const record of input.records) {
               const previous = frozen.get(record.id);
               if (

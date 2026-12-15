@@ -1,7 +1,3 @@
-// FILE: providerBinaryResolution.ts
-// Purpose: Resolves provider CLI binaries from PATH and vendor-owned install folders.
-// Layer: Server provider runtime
-
 import { existsSync, readdirSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
 
@@ -250,10 +246,6 @@ export function buildOpenCodeServerProcessEnv(input: {
   return appendDirectoriesToPathEnv(env, searchDirectories, { env });
 }
 
-/**
- * Filters `directories` down to those containing a `command` executable, using
- * the platform's executable name candidates (`.exe`/`.cmd` on Windows).
- */
 export function directoriesContainingCommand(
   command: string,
   directories: ReadonlyArray<string>,

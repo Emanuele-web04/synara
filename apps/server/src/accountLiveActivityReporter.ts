@@ -159,7 +159,6 @@ function readWatchedTurn(
   });
 }
 
-/** Watched turns are read and reported on this cadence. */
 const WATCHED_POLL_MS = 5_000;
 /** An unchanged snapshot is still sent this often; the account stops a run after 90 s without one. */
 const HEARTBEAT_MS = 30_000;
@@ -173,7 +172,6 @@ const DISCONNECTED_GRACE_MS = 10 * 60_000;
  * account's 90 s first-report window.
  */
 const DISCONNECTED_POLL_MS = 60_000;
-/** A refused host's reads double from one minute up to this. */
 const FORBIDDEN_POLL_MAX_MS = 10 * 60_000;
 
 /** Turn states and preview recipients, without the per-report sequence and ciphertext. */
@@ -324,7 +322,6 @@ export function createAccountLiveActivityReporter(options: {
       current.organizationId !== account.organizationId
     )
       return 60000;
-    // Send only a changed report, plus a heartbeat well inside the account's staleness window.
     const fingerprint = reportFingerprint(snapshot);
     if (lastReport?.fingerprint === fingerprint && performance.now() - lastReport.at < HEARTBEAT_MS)
       return WATCHED_POLL_MS;

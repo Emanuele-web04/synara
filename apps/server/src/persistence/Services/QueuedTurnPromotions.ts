@@ -25,7 +25,6 @@ export type QueuedTurnPromotionState =
   | (typeof PENDING_QUEUED_TURN_PROMOTION_STATES)[number]
   | (typeof TERMINAL_QUEUED_TURN_PROMOTION_STATES)[number];
 
-/** Every state a promotion row may move to from the keyed state. */
 export const QUEUED_TURN_PROMOTION_TRANSITIONS = {
   queued: ["promoting", "cancelled"],
   promoting: ["queued", "promoted", "cancelled"],

@@ -410,8 +410,6 @@ function decodeProjectionProjectRow(
   );
 }
 
-// Keep the hot batch path synchronous. Each distinct selection is decoded once
-// per snapshot, with the same structured errors as single-row reads.
 function decodeProjectionThreadRows<Row extends ProjectionThreadShellDbRowRaw>(
   rows: ReadonlyArray<Row>,
   operation: string,
@@ -486,14 +484,12 @@ interface ShellSnapshotMemoEntry {
 }
 
 interface ShellSnapshotMemoState {
-  /** Bumped by every invalidation; an entry is kept and served only under its own. */
   readonly generation: number;
   /** Open `withShellSnapshotMemoSuspended` scopes; nothing is served or kept while > 0. */
   readonly suspensions: number;
   readonly slots: Readonly<Record<ShellSnapshotMemoVariant, ShellSnapshotMemoEntry | null>>;
 }
 
-/** Entries may be kept or served only outside repair and under the generation they were loaded in. */
 const isServableShellSnapshotMemo = (state: ShellSnapshotMemoState, generation: number) =>
   state.suspensions === 0 && state.generation === generation;
 
@@ -1093,7 +1089,6 @@ function toProjectedThread(input: {
       ? { claudeCacheReview: threadRow.claudeCacheReview }
       : {}),
     latestUserMessageAt: summary.latestUserMessageAt,
-    // The retained message window may contain only agent output.
     latestHumanMessageAt: threadRow.latestHumanMessageAt ?? null,
     hasPendingApprovals: summary.hasPendingApprovals,
     hasPendingUserInput: summary.hasPendingUserInput,
@@ -1521,8 +1516,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Fetch only segments belonging to the retained message window, including
-  // both identity columns: provider message ids may repeat across threads.
   const loadMessageSegments = (
     messages: ReadonlyArray<ProjectionThreadMessageDbRow>,
     tracePrefix: string,
@@ -2186,8 +2179,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Server-created activities store the sequence of their own append event.
-  // Provider activities keep a separate runtime counter, even on a collision.
   const isOrchestrationSequence = sql.literal(`EXISTS (
     SELECT 1
     FROM orchestration_events AS appended
@@ -3467,7 +3458,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     );
   };
 
-  // Null ids read every live, unarchived thread (the shell snapshot).
   const loadLatestReplyPreviews = (
     threadIds: ReadonlyArray<ThreadId> | null,
     tracePrefix: string,
@@ -3630,11 +3620,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           return snapshot;
         }),
       )
-      .pipe(
-        // Every space, project, thread, session, turn, and modelSelection row was
-        // schema-validated on read above, avoiding a redundant full-graph re-decode.
-        Effect.mapError(toShellSnapshotError),
-      );
+      .pipe(Effect.mapError(toShellSnapshotError));
 
   // Shell snapshots are retained per process, one per payload shape, keyed on a
   // projection revision.
@@ -4389,7 +4375,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       readonly messageLimit: number | null;
       readonly activityLimit?: number;
       readonly tracePrefix: string;
-      // Client transcripts only: server commands keep the stored message rows.
       readonly linkTurnRequests?: boolean;
       // Server reads can avoid ranking the entire timeline of a long thread.
       readonly detailScope?: "without-activities" | "restart";

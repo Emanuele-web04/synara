@@ -43,7 +43,6 @@ export async function canvasTurnContext(
     lines.push(
       `This chat is linked to Synara Design workId=${JSON.stringify(binding.workId)}, pageId=${JSON.stringify(binding.pageId)}. ${CANVAS_GUIDE_FIRST} Then read the page with synara_read_canvas, orient in a frame with synara_read_design_layers (a compact layer tree) and change it by layer ID with synara_edit_design_layers, one visual group per write, so layer IDs, user edits and comments survive. The user sees your changes on the canvas beside this chat.`,
     );
-    // Only whether the title is a placeholder: the title itself is design content.
     const work = await store.get(binding.workId).catch(() => null);
     if (work && CANVAS_PLACEHOLDER_TITLE.test(work.title.trim()))
       lines.push(

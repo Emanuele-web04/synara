@@ -1,9 +1,3 @@
-/**
- * Durable storage for the Tasks view's personal to-dos.
- *
- * The repository only persists rows; the service owns ids, timestamps, patch
- * semantics, and change events.
- */
 import { Todo, TodoId } from "@synara/contracts";
 import { Schema, ServiceMap } from "effect";
 import type { Effect, Option } from "effect";
@@ -23,7 +17,6 @@ export const SaveTodoInput = Schema.Struct({
 export type SaveTodoInput = typeof SaveTodoInput.Type;
 
 export interface TodoRepositoryShape {
-  /** Every to-do, oldest first. */
   readonly list: () => Effect.Effect<ReadonlyArray<Todo>, TodoRepositoryError>;
   readonly getById: (
     input: TodoByIdInput,

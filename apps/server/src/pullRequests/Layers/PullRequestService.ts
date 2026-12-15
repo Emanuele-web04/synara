@@ -26,9 +26,7 @@ const PULL_REQUEST_DETAIL_CACHE_MAX_ENTRIES = 64;
 export interface PullRequestServiceDependencies {
   readonly github: GitHubCliShape;
   readonly pins: ProjectPullRequestPinsShape;
-  /** Live (non-soft-deleted) projects; see `GitHubInboxServiceDependencies.listProjects`. */
   readonly listProjects: () => Effect.Effect<ReadonlyArray<OrchestrationProject>, unknown>;
-  /** Repository inventory, read queue, and snapshot invalidation shared with the inbox. */
   readonly inbox: GitHubInboxSharedReads;
 }
 

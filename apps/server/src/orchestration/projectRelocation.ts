@@ -1,7 +1,3 @@
-// FILE: projectRelocation.ts
-// Purpose: Relinks imported project paths atomically without replacing conversation identities.
-// Layer: Server orchestration
-
 import {
   EventId,
   type OrchestrationEvent,

@@ -1,11 +1,3 @@
-// FILE: providerUsage/rateLimitResilience.ts
-// Purpose: Shared "keep last-good + back off" resilience for live usage fetchers. When a provider's
-// usage endpoint throttles (HTTP 429) or blips, blanking the panel is worse than showing slightly
-// stale numbers — so we remember the last clean snapshot per account and keep serving it (with a
-// staleness note) during a cooldown that honors Retry-After, while skipping live calls so we don't
-// pile on more 429s. Any fetcher can opt in via createRateLimitResilience; keeping the state
-// here avoids duplicating the bookkeeping per provider.
-
 import type { ProviderKind, ServerProviderUsageSnapshot } from "@synara/contracts";
 
 import { errorSnapshot } from "./parse";
@@ -32,7 +24,6 @@ interface ResilienceEntry {
 export interface RateLimitResilience {
   /** Snapshot to serve while `key` is throttled, or null when no cooldown is active for it. */
   serveDuringCooldown(key: string, nowMs: number): ServerProviderUsageSnapshot | null;
-  /** Record a clean fetch and clear any cooldown for `key`. */
   rememberLastGood(key: string, snapshot: ServerProviderUsageSnapshot, nowMs: number): void;
   /**
    * Begin a cooldown for `key` honoring Retry-After (clamped), then return the snapshot to serve.
@@ -44,7 +35,6 @@ export interface RateLimitResilience {
     retryAfterMs: number | undefined,
     detail?: (retryMins: number) => string,
   ): ServerProviderUsageSnapshot;
-  /** Test-only: drop all remembered state. */
   reset(): void;
 }
 

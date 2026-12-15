@@ -1,8 +1,3 @@
-/**
- * OMP ACP support - builds the Oh My Pi `omp acp` command and resolves auth.
- *
- * @module OmpAcpSupport
- */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import * as nodeOs from "node:os";
@@ -76,7 +71,6 @@ function expandOmpAgentDir(agentDir: string | undefined, boundary: OmpAccountBou
   return trimmed ? expandProviderAccountHomePath(trimmed, boundary.homeDir) : undefined;
 }
 
-/** Environment for every `omp` child (ACP runtime and CLI) of one account. */
 export function buildOmpProcessEnv(
   settings: Pick<OmpAcpRuntimeSettings, "agentDir"> & OmpAccountBoundary,
 ): NodeJS.ProcessEnv {
@@ -84,8 +78,6 @@ export function buildOmpProcessEnv(
   return buildProviderChildEnvironment({
     provider: "omp",
     baseEnv: ompAccountProcessEnv(settings),
-    // omp is pi-lineage: PI_CODING_AGENT_DIR selects the profile directory
-    // (auth, sessions, skills, models) for every child invocation.
     ...(agentDir ? { overrides: { PI_CODING_AGENT_DIR: agentDir } } : undefined),
   });
 }
@@ -109,13 +101,11 @@ export function resolveOmpAgentDir(
   );
 }
 
-/** Stable discovery-cache scope for one OMP account. */
 export function ompAccountCacheScope(boundary: OmpAccountBoundary): string {
   if (!ompIsolatesAccount(boundary)) return "";
   const environment = Object.entries(boundary.environment ?? {}).toSorted(([left], [right]) =>
     left.localeCompare(right),
   );
-  // Hashed: selected environments can carry credentials and cache keys are logged.
   return createHash("sha256")
     .update(JSON.stringify([boundary.instanceId?.trim() ?? "omp", environment]))
     .digest("hex");

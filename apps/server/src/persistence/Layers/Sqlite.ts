@@ -128,7 +128,6 @@ const restoreMigratedSchema = (sql: SqlClient.SqlClient, snapshot: MigratedSchem
       Effect.gen(function* () {
         for (const statement of snapshot.tables) yield* sql.unsafe(statement);
         for (const { table, rows } of snapshot.rows) {
-          // Inserting seed data can advance counters. Copy the original counters exactly.
           if (table === "sqlite_sequence") yield* sql.unsafe("DELETE FROM sqlite_sequence");
           for (const row of rows) {
             const columns = Object.keys(row);
@@ -324,8 +323,6 @@ export const makeSqlitePersistenceLive = (
         yield* Effect.sync(() => ensurePrivateFileSync(dbPath));
         yield* repairSqliteFilePermissions(dbPath);
 
-        // Finalizers unwind in reverse acquisition order: SQL closes first,
-        // maintenance exits second, and only then is the lifecycle lock released.
         let legacyRebuildNeeded = false;
         yield* Effect.addFinalizer(() =>
           legacyRebuildNeeded ? reclaimLegacySqliteDatabase(dbPath) : Effect.void,

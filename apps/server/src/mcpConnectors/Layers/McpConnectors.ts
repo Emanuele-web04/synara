@@ -27,7 +27,6 @@ export const MCP_CONNECTORS_SECRET_NAME = "mcp-connectors";
 const log = createLogger("mcp-connectors");
 export const MCP_CONNECTOR_OAUTH_CALLBACK_PATH = "/oauth/mcp/callback";
 
-/** The redirect URL on the port this server listens on (the gateway's origin). */
 export function mcpConnectorRedirectUrl(mcpEndpointUrl: string): string {
   return `${new URL(mcpEndpointUrl).origin}${MCP_CONNECTOR_OAUTH_CALLBACK_PATH}`;
 }
@@ -62,7 +61,6 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
       clientVersion: version,
       logWarning: (message, fields) => log.warn(message, fields),
     });
-    // Restore only this app's connector document; each flavor has its own home.
     if (enabled) {
       yield* Effect.promise(() => runtime.init());
       yield* Effect.addFinalizer(() => Effect.promise(() => runtime.dispose()));

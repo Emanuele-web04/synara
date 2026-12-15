@@ -65,7 +65,6 @@ interface PendingRecipientPairing {
  */
 const MAX_PAIRING_CONFIRMATION_ATTEMPTS = 3;
 
-/** Distinguishes "try again" from "start over" for the caller and the UI. */
 export class PairingVerificationError extends Error {
   constructor(
     readonly remainingAttempts: number,
@@ -124,7 +123,6 @@ export class HostSecretsCoordinator {
     );
   }
 
-  /** New-device half: create the single-use ECDH request handed to an existing device. */
   async beginPairing(): Promise<SyncKeyPairingRequest> {
     if (await this.#readSyncKey()) {
       throw new Error("This device already has the Host Secrets Sync Key");
@@ -137,7 +135,6 @@ export class HostSecretsCoordinator {
     };
   }
 
-  /** Existing-device half: wrap and upload, then show this returned code. */
   async offerSyncKey(request: SyncKeyPairingRequest): Promise<SyncKeyPairingCode> {
     let syncKey = await this.#readSyncKey();
     if (!syncKey) {

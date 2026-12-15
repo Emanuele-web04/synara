@@ -81,7 +81,6 @@ export function parseClaudeAuthStatusFromOutput(result: CommandResult): {
     };
   }
 
-  // `claude auth status` returns JSON with a `loggedIn` boolean.
   const parsedAuth = readClaudeAuthStatusJsonMarker(result);
 
   if (parsedAuth.auth === true) {
@@ -138,7 +137,6 @@ const CLAUDE_SUBSCRIPTION_LABELS: Record<ClaudeSubscriptionPlan, string> = {
   free: "Free",
 };
 
-/** The plan behind a CLI subscription type, whichever way the CLI spells it. */
 export function claudeSubscriptionPlan(
   subscriptionType: string | undefined,
 ): ClaudeSubscriptionPlan | undefined {
@@ -192,9 +190,7 @@ export function claudeAuthMetadata(input: {
 }
 
 export interface ClaudeAccountIdentity {
-  /** Email of the claude.ai account, when `claude auth status` reports one. */
   readonly email?: string;
-  /** Organization the account signs in to, as the CLI names it. */
   readonly organization?: string;
 }
 

@@ -1,16 +1,6 @@
-// FILE: hostConnectivitySignals.ts
-// Purpose: Let account reads in the RPC layer nudge host connectivity, which the
-//          server program owns, without threading one through the other's layers
-//          (the same seam as accountUsageReporterRegistry).
-// Layer: server host connectivity
-//
-// Nothing here authorizes anything. A signal only lets host connectivity run its
-// normal check sooner; that check still needs its own fresh account answer.
-
 let remoteAccessGranted: (() => void) | undefined;
 let hostAuthorizationNudge: (() => void) | undefined;
 
-/** The server program points this at its live supervisor's `wakeAfterRefusal`. */
 export function registerRemoteAccessGrantedWake(wake: (() => void) | undefined): void {
   remoteAccessGranted = wake;
 }
@@ -24,7 +14,6 @@ export function noteRemoteAccessGranted(): void {
   }
 }
 
-/** Running host connectivity registers its authorization check; returns the unregister. */
 export function registerHostAuthorizationNudge(nudge: () => void): () => void {
   hostAuthorizationNudge = nudge;
   return () => {

@@ -1,9 +1,7 @@
-// FILE: fakeProjectionSnapshotQuery.ts
-// Purpose: Shared test fake for the ProjectionSnapshotQuery service — every read dies
-//          unless the test opts into it, so a test only declares the reads it exercises.
-// Layer: Server test utility (imported by *.test.ts only; never by production code)
+// Shared test fake for the ProjectionSnapshotQuery service — every read dies
+// unless the test opts into it, so a test only declares the reads it exercises.
 // Note: centralizing the shape keeps unrelated suites from breaking whenever the
-//       service grows a new read.
+// service grows a new read.
 
 import { Effect } from "effect";
 

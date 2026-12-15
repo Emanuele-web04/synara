@@ -1,9 +1,3 @@
-// FILE: projectImportRoute.ts
-// Purpose: The one engine through which Codex and Claude Code conversations enter
-//          Synara: catalog discovery, single-conversation lookup, and durable
-//          independent copies.
-// Layer: Server orchestration (project import)
-
 import { resolveCodexImportHome } from "../codexHomePaths";
 import { homedir } from "node:os";
 import nodePath from "node:path";
@@ -109,12 +103,9 @@ interface ProjectImportRouteOptions {
     externalId: string,
   ) => Promise<NativeProjectImportCatalog>;
   readonly readHistory?: ReturnType<typeof makeProjectImportHistoryReader>;
-  /** Moves a Claude copy into the store of the account it continues with. */
   readonly relocateClaudeCopy?: typeof relocateClaudeImportedCopy;
-  /** Server paths used to derive isolated account homes, matching the runtime. */
   readonly homeDir?: string;
   readonly stateDir?: string;
-  /** Clock for the recommended-project window. */
   readonly now?: () => number;
 }
 
@@ -127,7 +118,6 @@ interface SourceResult {
   readonly source: ProjectImportSource;
   /** Canonical store path; null when it could not be resolved. */
   readonly home: string | null;
-  /** The first account reading the same store; it lists the shared conversations. */
   readonly sharedOwner: ProjectImportSource | null;
   readonly catalog: NativeProjectImportCatalog | null;
   readonly error: string | null;
@@ -149,7 +139,6 @@ function sessionMatchesRef(session: ResolvedImportSession, ref: ProjectImportSes
   );
 }
 
-/** Drops Synara's own import copies (`provider:nativeId`) from what each account read. */
 function withoutImportCopies(
   results: ReadonlyArray<SourceResult>,
   copies: ReadonlySet<string>,
@@ -205,8 +194,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         readonly expiresAt: number;
       }
     | undefined;
-  // One native copy at a time bounds subprocesses, and serializes project creation
-  // and origin reservations across browser clients sharing this server.
   const imports = makeKeyedLock<string>();
   const now = options.now ?? Date.now;
   const codexImportHome = options.stateDir ? resolveCodexImportHome(options.stateDir) : undefined;
@@ -462,10 +449,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
       };
     };
 
-  /**
-   * Reads each account's store once. Accounts sharing a store are read through
-   * the first (default) one; a disabled non-default account is listed unread.
-   */
   const readSources = Effect.fn(function* (
     sources: ReadonlyArray<ProjectImportSource>,
     read: (source: ProjectImportSource) => Promise<NativeProjectImportCatalog>,
@@ -649,7 +632,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     } satisfies ListProjectImportsResult;
   });
 
-  /** The cached project, rescanning the last provider selection once when it expired. */
   const cachedProject = Effect.fn(function* (projectKey: string) {
     const entry = projects.get(projectKey);
     if (entry && entry.expiresAt >= now()) return entry.project;
@@ -843,7 +825,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     } satisfies FindProjectImportSessionsResult;
   });
 
-  /** The import account behind a session, refusing disabled or removed accounts by name. */
   const requireImportAccount = Effect.fn(function* (
     provider: ProjectImportProvider,
     providerInstanceId: string,
@@ -1213,7 +1194,6 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         const copyAccount = continuationAccount!;
         const accountInstance = copyAccount.isDefault ? {} : { instanceId: copyAccount.instanceId };
         const projectDefault = project.defaultModelSelection;
-        // The copy continues with one account, so only that account's default applies.
         const modelSelection: ModelSelection =
           projectDefault?.provider === source.provider &&
           (projectDefault.instanceId ?? projectDefault.provider) === copyAccount.instanceId
@@ -1223,11 +1203,8 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
                 ...accountInstance,
                 model: DEFAULT_MODEL_BY_PROVIDER[source.provider],
               } as ModelSelection);
-        // A Claude copy made for another account is forked in the source store and
-        // then moved, under the same project folder name, into that account's store.
         const movesCopy =
           source.provider === "claudeAgent" && copyAccount.instanceId !== sourceAccount.instanceId;
-        // The store the copy lives in once imported; history paging reads it there.
         const copyHome =
           copyAccount.instanceId === sourceAccount.instanceId
             ? source.sourceHome

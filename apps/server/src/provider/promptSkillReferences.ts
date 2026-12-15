@@ -1,11 +1,3 @@
-// FILE: promptSkillReferences.ts
-// Purpose: Resolves the skills a turn references, whether picked from the composer menu
-//          or typed as `/name` / `$name`, against the shared skills catalog, so every
-//          provider receives the same skill set wherever the skill file lives.
-// Layer: Server provider helper
-// Exports: extractPromptSkillTokenNames, resolvePromptSkillReferences, leadingSlashTokenName,
-//          leadingPromptSkillTokenName
-
 import type { ProviderSkillDescriptor, ProviderSkillReference } from "@synara/contracts";
 import { isBuiltInComposerSlashCommandName } from "@synara/shared/composerSlashCommands";
 
@@ -65,7 +57,6 @@ export function resolvePromptSkillReferences(input: {
   return resolved;
 }
 
-/** The command name when the text starts with `/name`, as Claude Code's dispatch reads it. */
 export function leadingSlashTokenName(text: string): string | null {
   return LEADING_SLASH_TOKEN_REGEX.exec(text.trimStart())?.[1] ?? null;
 }

@@ -1,5 +1,3 @@
-// FILE: worktreeDependencyClone.ts
-// Purpose: Plan and safely publish APFS dependency snapshots for new Git worktrees.
 import { constants as fsConstants } from "node:fs";
 import * as nodeFs from "node:fs/promises";
 import { availableParallelism } from "node:os";
@@ -38,7 +36,6 @@ export const DEPENDENCY_LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "yarn.lock",
 ]);
 
-/** Git pathspecs that list the manifests and lockfiles this module reads. */
 export const DEPENDENCY_CLONE_PATHSPECS: ReadonlyArray<string> = [
   ":(glob)**/package.json",
   ...[...DEPENDENCY_LOCKFILE_NAMES].map((name) => `:(glob)**/${name}`),
@@ -55,10 +52,7 @@ const MAX_TOTAL_LOCKFILE_BYTES = 32 * 1024 * 1024;
 const MAX_WORKTREE_INCLUDE_BYTES = 64 * 1024;
 // Subprocesses share one deadline so seeding cannot delay a normal install indefinitely.
 const SEED_TIMEOUT_MS = 30_000;
-// Walking a large staged tree for links is single-threaded per `find`; a few in
-// parallel over disjoint subtrees cut the walk roughly in half on the Synara repo.
 const MAX_LINK_SCAN_PROCESSES = 8;
-// Bound per-directory expansion and the combined argv of each worker.
 const MAX_LINK_SCAN_EXPANSION = 4096;
 const MAX_LINK_SCAN_ARG_BYTES = 64 * 1024;
 // The unexpanded roots have filesystem-bounded paths and there are at most 256.
@@ -93,7 +87,6 @@ async function hasPhysicalParent(filePath: string): Promise<boolean> {
   return (await nodeFs.realpath(parent).catch(() => null)) === parent;
 }
 
-// Read from a checked descriptor with a fixed upper bound, including if the file grows.
 async function readBoundedFile(filePath: string, maxBytes: number): Promise<Buffer | null> {
   if (!(await hasPhysicalParent(filePath)) || !(await lstatOrNull(filePath))?.isFile()) return null;
   try {
@@ -121,11 +114,6 @@ async function readBoundedFile(filePath: string, maxBytes: number): Promise<Buff
   }
 }
 
-/**
- * Decide which dependency directories to clone. `trackedPaths` are the
- * worktree's tracked manifests and lockfiles, relative and `/`-separated, as
- * listed by `git ls-files` with {@link DEPENDENCY_CLONE_PATHSPECS}.
- */
 export async function planDependencyClones(input: {
   readonly sourceRoot: string;
   readonly worktreeRoot: string;
@@ -187,7 +175,6 @@ export async function planDependencyClones(input: {
   return pairs.length > 0 ? { kind: "clone", pairs } : { kind: "skip", reason: "nothing-to-clone" };
 }
 
-// Batch each native operation. clonefile preserves links inside the tree.
 const JXA_FILE_OPERATIONS = `
 function run(argv) {
   var operation = argv[0];
@@ -340,7 +327,6 @@ async function listSymbolicLinks(
   return results.flatMap((result) => result.stdout.split("\0").filter(Boolean));
 }
 
-// Inspect the snapshot, but compare each link at its original and final location.
 async function inspectStagedLinks(
   roots: { sourceRoot: string; worktreeRoot: string; stagingRoot: string },
   trees: ReadonlyArray<StagedClone>,
@@ -536,7 +522,6 @@ export async function cloneWorktreeDependencies(input: {
     const publish = complete
       .filter((tree) => !unsafe.has(tree.stagingPath))
       .map((tree) => ({ source: tree.stagingPath, target: tree.target }));
-    // Drop path-keyed caches in staging, where cleanup can only touch our own clone.
     await Promise.all(
       publish.flatMap((pair) =>
         CLONED_CACHE_DIRECTORIES.map((cache) =>

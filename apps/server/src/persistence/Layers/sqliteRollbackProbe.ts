@@ -11,7 +11,6 @@ export function runSqliteRollbackProbe(dbPath: string) {
   return Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      // Sweep yield boundaries around acquiring the mutex, BEGIN and entering the body.
       for (let budget = 3; budget <= 10; budget++) {
         const child = yield* Effect.forkChild(
           sql
@@ -127,7 +126,6 @@ export function runSqliteRollbackProbe(dbPath: string) {
       const rollback = yield* sql`ROLLBACK`.unprepared.pipe(Effect.flip);
       assert.match(String(rollback.cause), /no transaction is active/);
 
-      // Force sibling fibers to yield between checking and stepping a statement.
       const concurrent = yield* sql
         .withTransaction(
           Effect.all(

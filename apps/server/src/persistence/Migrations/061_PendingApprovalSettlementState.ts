@@ -3,7 +3,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { columnExists, tableExists } from "./schemaHelpers.ts";
 
-/** Persist the exact command that owns an in-flight approval response. */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Migration 62 retires this table; on a replay of the 54.. range the settled

@@ -1,8 +1,3 @@
-// FILE: AcpAdapterSessionSupport.ts
-// Purpose: Shares ACP adapter bookkeeping that is independent of a provider's transport details.
-// Layer: Provider ACP adapter support
-// Exports: provider-independent ACP session bookkeeping and turn-local item scoping helpers.
-
 import * as nodePath from "node:path";
 import { isObject } from "effect/Predicate";
 

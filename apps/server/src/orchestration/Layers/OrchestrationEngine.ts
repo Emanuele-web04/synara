@@ -104,7 +104,6 @@ import {
 const ORCHESTRATION_DISPATCH_TIMEOUT_MS = 45_000;
 const ORCHESTRATION_COMMAND_CONCURRENCY = 4;
 const PROJECTION_RECOVERY_RETRY_DELAYS_MS = [100, 500, 2_000, 10_000, 30_000] as const;
-/** Coalesce/skip full projection rebuilds when large state DBs make repair multi-minute. */
 const PROJECTION_REPAIR_COOLDOWN_MS = 120_000;
 const REQUIRED_REPAIR_PROJECTORS = Object.values(ORCHESTRATION_PROJECTOR_NAMES);
 const CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
@@ -154,8 +153,6 @@ function estimatePayloadChars(value: Schema.Json, budget: number, depth = 0): nu
   return chars;
 }
 
-// Only idle activities enter this cache. Weak keys follow the lifetime of the
-// projected activity, including replacement of a progress row with the same id.
 const idleActivityChars = new WeakMap<OrchestrationThreadActivity, number>();
 
 function estimateThreadDetailChars(thread: OrchestrationReadModel["threads"][number]): number {
@@ -196,7 +193,6 @@ type CommandExecutionState = "queued" | "in-flight" | "abandoned";
 type DispatchTimeoutDecision = { kind: "abandon" } | { kind: "wait" };
 type OrchestrationEnginePhase = "running" | "quiescing" | "draining" | "stopped";
 
-// Finalization claims server-staged snapshots at the same transaction boundary as its message.
 function commandAttachmentClaim(command: OrchestrationCommand): {
   attachments: ReadonlyArray<ChatAttachment>;
   threadId: ThreadId;
@@ -303,8 +299,6 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   } as const;
 
   let commandReadModel = createEmptyReadModel(new Date().toISOString());
-  // Insertion-ordered LRU of idle threads carrying compactable detail in
-  // `commandReadModel` mapped to their estimated detail size in characters.
   const detailThreadOrder = new Map<ThreadId, number>();
 
   const compactIdleCommandReadModelDetail = (
@@ -369,8 +363,6 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     model: OrchestrationReadModel,
     threadIds: ReadonlyArray<ThreadId>,
   ) {
-    // The command cache can lack the checkpoints or messages a rewind uses to
-    // find its new latest turn. The hot projection owns the surviving turns.
     const latestTurns = new Map(
       yield* Effect.forEach(threadIds, (threadId) =>
         projectionSnapshotQuery
@@ -463,8 +455,6 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   const projectionLastFailure = yield* Ref.make<string | null>(null);
   const projectionRecoveryScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(projectionRecoveryScope, Exit.void));
-  // Full projection repair is multi-minute on large state DBs. Coalesce concurrent
-  // callers onto one rebuild and skip thrash when a repair just completed.
   type ProjectionRepairError = OrchestrationDispatchError | OrchestrationEventStoreError;
   const projectionRepairInFlight = yield* Ref.make<Deferred.Deferred<
     OrchestrationReadModel,
@@ -1523,8 +1513,6 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           }
           let backgroundTaskThreadIds: ReadonlySet<ThreadId> | undefined;
           if (command.type === "thread.archive" && command.includeAgentCreatedChildren) {
-            // Compacted command state omits task activities; read the same persisted
-            // thread-wide counts the client receives in its sidebar shells.
             const candidates = collectArchivedWithThread(
               deciderReadModel.threads,
               command.threadId,
@@ -2018,8 +2006,6 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       return `${aggregate.aggregateKind}:${aggregate.aggregateId}`;
     },
     concurrency: ORCHESTRATION_COMMAND_CONCURRENCY,
-    // Released engine reservations can overlap the closing worker finalizers.
-    // Admission is owned solely by engineAdmissionState, including its reserve.
     capacity: ORCHESTRATION_COMMAND_QUEUE_CAPACITY + ORCHESTRATION_COMMAND_CONCURRENCY,
     priority: commandPriority,
   });

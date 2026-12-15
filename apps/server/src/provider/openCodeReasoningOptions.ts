@@ -1,7 +1,3 @@
-// FILE: openCodeReasoningOptions.ts
-// Purpose: Normalize models.dev/OpenCode reasoning option metadata.
-// Layer: Server provider discovery utility
-
 export interface OpenCodeReasoningDescriptor {
   readonly value: string;
   readonly label?: string;

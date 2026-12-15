@@ -49,7 +49,6 @@ export function renderDelegatedResults(
   let remainingChars = maxChars;
   let remainingBlocks = blocks.length;
   if (blocks.reduce((total, entry) => total + entry.length, 0) <= maxChars) return blocks;
-  // Shortest first: what a short result leaves unused goes to the longer ones.
   for (const index of blocks
     .map((_, position) => position)
     .toSorted((a, b) => blocks[a]!.length - blocks[b]!.length)) {

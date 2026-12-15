@@ -8,9 +8,6 @@ import { AgentGatewaySessionRegistry } from "../../agentGateway/Services/AgentGa
 import { ComputerService } from "../../computer/Services/ComputerService";
 import { providerWorkspaceChanged } from "../projectRelocationPaths.ts";
 import { resolveForkSourceCutoff } from "../forkSourceCutoff.ts";
-// FILE: ProviderCommandReactor.ts
-// Purpose: Routes orchestration intents into provider sessions and maintains replay-safe context.
-// Layer: Orchestration provider reactor
 
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -367,7 +364,6 @@ const reduceProviderCallExit = <E>(
           const outcome = classifyProviderAttemptOutcome(exit);
           return {
             _tag: "failed",
-            // Only a success exit can classify as accepted.
             outcome:
               outcome._tag === "accepted"
                 ? { _tag: "uncertain", detail: Cause.pretty(exit.cause) }
@@ -414,7 +410,6 @@ export function isSafeLegacyProviderBlocker(lastError: string | null): boolean {
   return normalized.includes("stdin closed before the frame was written");
 }
 
-/** Recorded on an external provider command whose claim expired before it settled. */
 export const PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL =
   "External provider command claim expired without a durable acceptance result; execution was not replayed.";
 
@@ -839,7 +834,6 @@ const PROVIDER_COMMAND_LEASE_ACQUIRE_TIMEOUT = Duration.seconds(30);
 const PRE_TURN_BASELINE_TIMEOUT = Duration.seconds(5);
 const GATEWAY_OPERATION_COMPLETION_NEGATIVE_CACHE_TTL = Duration.seconds(30);
 
-/** Operator override stays finite; test/factory options take precedence. */
 export function resolvePreTurnBaselineTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const parsed = Number(env.SYNARA_PRE_TURN_BASELINE_TIMEOUT_MS?.trim());
   const timeoutMs =
@@ -950,7 +944,6 @@ function providerPromptOverflowIssue(goalPromptOverheadChars: number): string {
     : "The latest message is too long to include Synara Debug mode instructions. Shorten the message and retry.";
 }
 
-// First visible turns and later continuations share the same pursuit fence.
 function canContinueGoalPursuit(
   thread: (OrchestrationThreadShell & { readonly deletedAt?: string | null }) | undefined,
   goalStartedAt: string | null,
@@ -1202,7 +1195,6 @@ const make = Effect.gen(function* () {
   // layer environment, so per-turn serviceOption lookups would see an empty
   // context.
   const projectAgentService = yield* Effect.serviceOption(ProjectAgentService);
-  // Mates (Beta): a mate chat's turn also gets its `<mates_mate>` section.
   const mateService = yield* Effect.serviceOption(MateService);
   const providerHealth = yield* ProviderHealth;
   const pendingInteractions = yield* ProjectionPendingInteractionRepository;
@@ -1340,8 +1332,6 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // The origin of a launch the user asked for outside an ordinary send. A
-  // worktree thread also names its project's main checkout.
   const interactiveChatForThread = Effect.fnUntraced(function* (
     thread: Pick<OrchestrationThread, "projectId" | "envMode" | "worktreePath">,
   ): Effect.fn.Return<ProviderInteractiveChat> {
@@ -2809,7 +2799,6 @@ const make = Effect.gen(function* () {
       readonly interactiveChat?: ProviderInteractiveChat | undefined;
       readonly runtimeMode?: RuntimeMode;
       readonly registerPriorTranscriptBootstrapOnFreshStart?: boolean;
-      /** The user explicitly requested a same-thread handoff. */
       readonly providerHandoff?: boolean;
     },
   ) {
@@ -2931,8 +2920,6 @@ const make = Effect.gen(function* () {
     const preferredProvider: ProviderKind = providerRebindRequested
       ? thread.modelSelection.provider
       : (boundProvider ?? desiredProvider);
-    // Only Hand off may move a started thread to another account of its
-    // provider: the replacement starts fresh from the transcript.
     if (
       establishedProvider !== undefined &&
       requestedProviderInstanceChanged &&
@@ -3358,8 +3345,6 @@ const make = Effect.gen(function* () {
           shouldRestartForModelChange) &&
           shouldRegisterContextBootstrap,
       ).pipe(
-        // Busy adapters preserve the live runtime and its catalog for ordinary chat.
-        // Surface other preparation failures and explicit requests for new tools.
         Effect.catchIf(
           (error): error is ProviderAdapterValidationError =>
             computerControlOnlyChange &&
@@ -3632,7 +3617,6 @@ const make = Effect.gen(function* () {
     reviewId: string,
     status: "responding" | "compacting",
   ) {
-    // A soft-deleted thread reads as missing.
     const thread = yield* resolveThreadShell(threadId);
     const review = thread?.claudeCacheReview;
     if (
@@ -3896,7 +3880,6 @@ const make = Effect.gen(function* () {
                   resolveExecutionWorkingDirectory(path),
                 )
               : (threadProject.additionalFolders ?? []),
-            // Keep provenance outside the grants and only translate paths in the launch distro.
             worktreeOf:
               guestSource &&
               guestSource.distribution.toLowerCase() === guestWorkspace?.distribution.toLowerCase()
@@ -4070,8 +4053,6 @@ const make = Effect.gen(function* () {
       });
       return;
     }
-    // A user-originated command can also start a goal or a review. A compaction
-    // the user asked for keeps the origin: later turns reuse the process it starts.
     const interactiveChat =
       input.dispatchOrigin === "user" &&
       input.turnKind !== "goal-continuation" &&
@@ -4646,8 +4627,6 @@ const make = Effect.gen(function* () {
             providerWorkspaceCwd,
           )
         : effect;
-    // The provider may have to recover an idle process between ensureSessionForThread
-    // and delivery. Keep the dispatch origin server-side through that second launch.
     const claudeDispatchOptions =
       input.claudeCompactionCancellation || (interactiveChat && selectedProvider === "claudeAgent")
         ? {
@@ -5299,7 +5278,6 @@ const make = Effect.gen(function* () {
       Option.isNone(first) ||
       first.value.type !== "thread.message-sent" ||
       first.value.payload.messageId !== messageId ||
-      // A queued promotion is newer than its message; manual naming is fenced at the send.
       (titleSequence !== undefined && titleSequence > first.value.sequence)
     )
       return null;
@@ -5369,8 +5347,6 @@ const make = Effect.gen(function* () {
         (persistedProfile?.provider === "claudeAgent" ? persistedProfile.runtimeMode : undefined);
       return yield* dispatchTurnForThreadCore({
         ...input,
-        // Native controls operate on the established session. Spawn-fixed
-        // choices carried by this message apply to the next ordinary prompt.
         ...(establishedSelection?.provider === "claudeAgent"
           ? { modelSelection: establishedSelection }
           : {}),
@@ -5581,7 +5557,6 @@ const make = Effect.gen(function* () {
       Effect.map((generated) => generated.title),
       Effect.catch((error) => {
         if (error.reason === "codex-workspace-config-unverified") {
-          // Use the task text locally when managed configuration precludes an isolated model call.
           const task = titleSeed
             .replace(/^(?:(?:can|could|would)\s+you\s+(?:please\s+)?|please\s+)?help\s+me\s+/iu, "")
             .replace(/^(?:figure\s+out|find\s+out|understand)\s+(?:why|how)\s+/iu, "");
@@ -5884,9 +5859,6 @@ const make = Effect.gen(function* () {
             : {}),
         }).pipe(Effect.forkScoped);
       }
-      // Only a native steer against a genuinely live turn keeps steer
-      // semantics; anything else that reaches direct dispatch runs as a
-      // normal queued turn (with its turn-start checkpoint).
       const immediateDispatchMode =
         event.payload.dispatchMode === "steer" && !isNativeSteer
           ? "queue"
@@ -6436,8 +6408,6 @@ const make = Effect.gen(function* () {
       );
       return;
     }
-    // A terminal result is the only authority for automatic release. The
-    // internal command has a stable receipt, making duplicate events harmless.
     yield* orchestrationEngine
       .dispatch({
         type: "thread.claude-cache.compacted",
@@ -6490,7 +6460,6 @@ const make = Effect.gen(function* () {
         event.payload.threadId,
         Effect.gen(function* () {
           const { threadId, review, decision } = event.payload;
-          // A soft-deleted thread reads as missing.
           const thread = yield* resolveThreadShell(threadId);
           if (
             !thread ||
@@ -6566,7 +6535,6 @@ const make = Effect.gen(function* () {
             }
             yield* awaitClaudeCompactionPreparation(
               ensureSessionForThread(threadId, event.payload.createdAt, {
-                // The user chose to resume their own message from a summary.
                 ...((source.payload.dispatchOrigin ?? "user") === "user"
                   ? { interactiveChat: yield* interactiveChatForThread(thread) }
                   : {}),
@@ -6923,7 +6891,6 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    // A soft-deleted thread reads as missing.
     const thread = yield* resolveThreadShell(threadId);
     if (!canContinueGoalPursuit(thread, pending.goalStartedAt)) {
       blockedGoalContinuations.delete(threadId);
@@ -7302,7 +7269,6 @@ const make = Effect.gen(function* () {
     ) {
       return;
     }
-    // Queued user work always wins over a continuation.
     yield* drainQueuedTurnsForSession(threadId);
     if (yield* hasPendingQueuedTurnForSession(threadId)) {
       return;
@@ -7467,7 +7433,6 @@ const make = Effect.gen(function* () {
           yield* processManualResume(event);
           return;
         }
-        // A soft-deleted thread reads as missing.
         const thread = yield* resolveThreadShell(event.payload.threadId);
         if (
           !canContinueGoalPursuit(thread, event.payload.goalStartedAt) ||
@@ -9000,9 +8965,6 @@ const make = Effect.gen(function* () {
       yield* clearEditResendTurnStartKeysForThread(queuedThreadId);
       drainingQueuedTurns.delete(queuedThreadId);
     }
-    // Reservations are keyed by session-owning thread but may belong to a
-    // stopping child's queued message. A provider-session stop clears every
-    // reservation for that session; a child-only interrupt clears its own.
     for (const [sessionThreadId, reservation] of pendingQueuedDispatchBySessionThread) {
       if (
         (stopsProviderSession && sessionThreadId === stoppedSessionThreadId) ||
@@ -9184,7 +9146,6 @@ const make = Effect.gen(function* () {
       Effect.as(true),
       Effect.catchTag("OrchestrationCommandInternalError", (error) => {
         const cause = error.cause;
-        // A repeat dispatch may receive the same refusal from its durable receipt.
         const changed =
           (cause instanceof OrchestrationCommandInvariantError &&
             cause.detail === selectionChanged.detail) ||
@@ -9287,7 +9248,6 @@ const make = Effect.gen(function* () {
           sourceContinuationReset = true;
         }
         yield* ensureSessionForThread(input.threadId, input.occurredAt, {
-          // A handoff is the user's own request, and their next turns reuse this process.
           interactiveChat: yield* interactiveChatForThread(thread),
           modelSelection: input.targetModelSelection,
           registerPriorTranscriptBootstrapOnFreshStart: true,
@@ -9843,7 +9803,6 @@ const make = Effect.gen(function* () {
       priority: number;
       reschedule: boolean;
     };
-    // The slot budget counts logical ranges, including children sharing an owner.
     const sourceLanes = new Map<string, ProviderSourceRange>();
     const ownerLanes = new Map<string, ProviderSourceLane>();
     const ownerAliases = new Map<string, { readonly ownerThreadId: string; users: number }>();
@@ -11685,7 +11644,6 @@ const make = Effect.gen(function* () {
             Effect.raceFirst(Deferred.await(stoppingLanes).pipe(Effect.andThen(Effect.interrupt))),
             Effect.catchCause((cause) =>
               Effect.gen(function* () {
-                // Unfinished ranges stay behind the durable cursor for restart.
                 if (Cause.hasInterruptsOnly(cause) && (yield* Deferred.isDone(stoppingLanes)))
                   return;
                 yield* Deferred.fail(sourceFailure, cause);

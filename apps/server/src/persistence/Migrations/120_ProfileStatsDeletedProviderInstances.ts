@@ -1,7 +1,3 @@
-// FILE: 120_ProfileStatsDeletedProviderInstances.ts
-// Purpose: Preserve provider-instance attribution for archived turn and token usage.
-// Layer: SQLite schema migration for archived profile statistics.
-
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

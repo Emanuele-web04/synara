@@ -1,9 +1,6 @@
-// FILE: sshRuntime.ts
-// Purpose: Gets the host runtime archive that matches this desktop's version, checked against
-//          the SHA-256 published with the same GitHub release, and caches it so each version
-//          downloads once. The archive is then copied to SSH hosts, which never download it.
-// Layer: Desktop-managed SSH hosts
-// Exports: ensureLocalSshRuntime, readPublishedSha256, SshRuntimeProgress
+// Gets the host runtime archive that matches this desktop's version, checked against
+// the SHA-256 published with the same GitHub release, and caches it so each version
+// downloads once. The archive is then copied to SSH hosts, which never download it.
 
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";

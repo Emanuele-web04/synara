@@ -1,6 +1,4 @@
-// FILE: betaUsageSnapshot.ts
-// Purpose: Computes the anonymous last-24h usage snapshot for Synara Remote.
-// Layer: Server maintenance task — runs only on Remote desktop builds.
+// Computes the anonymous last-24h usage snapshot for Synara Remote.
 //
 // The desktop main process cannot reach the projection database, so the server
 // writes counts to <home>/diagnostics/usage-snapshot.json and the main

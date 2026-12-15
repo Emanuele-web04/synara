@@ -1,7 +1,3 @@
-// FILE: Manager.ts
-// Purpose: Implements server-side terminal sessions, cleanup orchestration, history persistence, and PTY output flow control.
-// Layer: Terminal infrastructure
-// Depends on: PTY adapters, process-tree cleanup helpers, shared terminal contracts, and server config.
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -99,13 +95,9 @@ const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const SUBPROCESS_IDLE_POLL_MULTIPLIER = 8;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
-/** Flush batched PTY output at ~60 fps to reduce WebSocket message volume. */
 const OUTPUT_BATCH_INTERVAL_MS = 16;
-/** Flush immediately when the batched output exceeds this byte count. */
-const OUTPUT_BATCH_SIZE_LIMIT = 131_072; // 128 KB
-/** Pause PTY reads when the pending output buffer exceeds this size. */
-const OUTPUT_BUFFER_HIGH_WATERMARK = 1_048_576; // 1 MB
-/** Pause once renderer-unacked output grows past this byte count. */
+const OUTPUT_BATCH_SIZE_LIMIT = 131_072;
+const OUTPUT_BUFFER_HIGH_WATERMARK = 1_048_576;
 const OUTPUT_ACK_HIGH_WATERMARK = 100_000;
 /** Resume after parsed-output ACKs drain below this byte count. */
 const OUTPUT_ACK_LOW_WATERMARK = 5_000;
@@ -469,7 +461,6 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
  */
 const MAX_PENDING_CONTROL_SEQUENCE_LENGTH = 65_536;
 
-/** ESC + backslash: the 7-bit String Terminator that closes an OSC/DCS/PM/APC sequence. */
 const STRING_TERMINATOR = "\u001b\\";
 
 function sanitizeTerminalHistoryChunk(
@@ -1092,7 +1083,6 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       this.emitActivityEvent(session);
     }
     session.lastInputAt = Date.now();
-    // Typing may spawn a subprocess; restore fast subprocess polling promptly.
     this.bumpSubprocessPolling();
     session.process.write(input.data);
   }
@@ -1107,8 +1097,6 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     if (session.outputUnackedBytes <= OUTPUT_ACK_LOW_WATERMARK) {
       session.outputAckPauseRequested = false;
     }
-    // An ACK proves the renderer is alive: reset the resume watchdog window and
-    // re-sync pause state (which re-arms the watchdog if reads stay paused).
     this.clearOutputAckResumeTimer(session);
     this.syncOutputReadPause(session);
   }
@@ -1612,7 +1600,6 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         // this heuristic only matters for unmanaged terminals.
         session.lastOutputAt = Date.now();
         session.lastOutputSignature = normalizedSignature;
-        // Fresh output can mean a subprocess started; recover fast polling.
         this.bumpSubprocessPolling();
       }
     }
@@ -1921,7 +1908,6 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     };
 
     signalTree("SIGTERM");
-    // Also signal the PTY handle directly for adapter compatibility and test doubles.
     signalProcess("SIGTERM");
 
     const unsubscribeExit = ptyProcess.onExit(() => {
@@ -2202,7 +2188,6 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
 
   private ensureSubprocessPolling(): void {
     if (this.subprocessPollTimer || this.subprocessPollInFlight) return;
-    // Kick an immediate poll, then self-schedule the next one adaptively.
     void this.runSubprocessPollCycle();
   }
 
@@ -2349,8 +2334,6 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
               (providerDescendantObserved || !isProviderSessionBusy(session, Date.now()));
             session.providerDescendantObserved = providerDescendantObserved;
             if (session.managedAgentObserved) {
-              // Hooks have fired — trust them as the sole source of truth (superset model).
-              // Only override with non-provider subprocesses (e.g. user spawned a build).
               hasRunningSubprocess =
                 session.managedAgentRunning || subprocessActivity.hasNonProviderSubprocess;
             } else {

@@ -101,7 +101,6 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
   refresh(): Promise<void>;
 }> {
   const apiIssuer = accountApiIssuer(options.accountUrl);
-  // Separate authorities retain their own hints across switching and signing out.
   const policyPath = policyFilePath(options.stateDir, options.accountUrl);
   const now = options.now ?? Date.now;
   let hint: PolicyHint | undefined;
@@ -158,11 +157,9 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
   let inFlight: Promise<void> | undefined;
   let requestAbort: AbortController | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-  // Monotonic start of the newest attempt, and of the newest settled one.
   let attemptStartedAt: number | undefined;
   let settledAttemptStartedAt: number | undefined;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
-  // Jittered only downwards: the interval also bounds how old a decision's policy may be.
   let nextPollAfterMs = pollIntervalMs;
   // A false answer requested before the newest true one is stale.
   let newestTrueRequestedAt = Number.NEGATIVE_INFINITY;
@@ -204,7 +201,6 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
     enforced,
     ensureFresh,
   });
-  // Covers a connection admitted just as the idle timer lapsed.
   const stopWatchingConnections = options.remoteSessions.onRemoteConnectionOpened(armPoll);
   const enforceAdmission = () => {
     if (stopped) return;
@@ -340,7 +336,6 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
   };
   livePolicies.set(policyPath, adopt);
 
-  // Only disk restoration precedes startup; the first public read is asynchronous.
   void refresh();
   return {
     refresh,

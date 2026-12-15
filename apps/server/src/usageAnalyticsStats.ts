@@ -1,5 +1,4 @@
-// FILE: usageAnalyticsStats.ts
-// Purpose: Usage analytics for Settings → Usage → Analytics from Synara's local
+// Usage analytics for Settings → Usage → Analytics from Synara's local
 // projection DB: token deltas, turns, and cost at API rates as UTC-hour rows by
 // provider, model, project, and origin. Cost is the provider's own figure when it
 // reports one (Claude's SDK, Cursor, OpenCode); otherwise (Codex) the tokens are
@@ -11,7 +10,6 @@
 // machine has it. The client buckets the rows into its own local days and hours.
 // Shares the token SQL with profileStats.ts and the model naming with recapStats.ts.
 // Available in all builds.
-// Layer: server stats query service (SqlClient).
 
 import {
   type ProviderKind,
@@ -85,7 +83,6 @@ interface TokenHourRow {
   readonly splitCacheTokens: number;
   readonly outputTokens: number;
   readonly cacheWriteTokens: number;
-  /** The agy conversation of an Antigravity thread, from its resume cursor. */
   readonly conversationId?: string | null;
   readonly archivedAntigravityDigest?: string | null;
   readonly hasLegacyAntigravityArchive?: number;
@@ -113,11 +110,8 @@ interface CostHourRow {
   readonly turns: number;
 }
 
-/** Rows read from providers' own session files. */
 export interface SessionFileRows {
-  /** Providers whose session files replace Synara's rows for them. */
   readonly providers: ReadonlyArray<ProviderKind>;
-  /** Providers with rows from session files, listed as such ("This Mac" only). */
   readonly listedProviders: ReadonlyArray<ProviderKind>;
   readonly tokens: ReadonlyArray<StatsUsageAnalyticsTokenRow>;
   readonly turns: ReadonlyArray<StatsUsageAnalyticsTurnRow>;
@@ -125,9 +119,6 @@ export interface SessionFileRows {
   readonly projects: ReadonlyArray<StatsUsageAnalyticsProject>;
 }
 
-// ── Pure helpers ───────────────────────────────────────────────────────
-
-/** The window as canonical ISO instants, or why it is refused. */
 export function resolveUsageAnalyticsWindow(
   input: StatsGetUsageAnalyticsInput,
 ): AnalyticsWindow | { readonly error: string } {
@@ -155,14 +146,12 @@ function analyticsOrigin(value: string | null): StatsUsageAnalyticsOrigin {
 const QUARTER_HOUR = (column: string) =>
   `substr(${column}, 1, 14) || printf('%02d', (CAST(substr(${column}, 15, 2) AS INTEGER) / 15) * 15)`;
 
-/** `YYYY-MM-DDTHH:MM` (see QUARTER_HOUR) to the quarter hour's start instant. */
 function hourInstant(value: string | null): string | null {
   const slot = nonEmptyString(value);
   if (!slot || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(slot)) return null;
   return `${slot}:00.000Z`;
 }
 
-/** Sums rows that land on the same key once provider and model names are normalized. */
 function mergeInto<Row>(
   map: Map<string, Row>,
   key: string,
@@ -408,15 +397,11 @@ export function buildUsageAnalytics(input: {
   };
 }
 
-// ── Session files (the "This Mac" scope) ─────────────────────────────
-
-/** A folder Synara knows: a real project (id and title) or a chat container (null). */
 export interface ProjectRoot {
   readonly path: string;
   readonly project: StatsUsageAnalyticsProject | null;
 }
 
-/** A Claude Code worktree (`<repo>/.claude/worktrees/<name>`) counts as its repo. */
 function repoDirectory(cwd: string): string {
   const marker = `${nodePath.sep}.claude${nodePath.sep}worktrees${nodePath.sep}`;
   const index = cwd.indexOf(marker);
@@ -442,7 +427,6 @@ function projectForDirectory(
   return name ? { projectId: `folder:${name}`, title: name } : null;
 }
 
-/** Start of the UTC quarter hour, as the SQL rows use (see QUARTER_HOUR). */
 function utcHour(timestampMs: number): string {
   const quarter = 15 * 60 * 1000;
   return new Date(Math.floor(timestampMs / quarter) * quarter).toISOString();
@@ -482,10 +466,6 @@ function mergeClaudeResponse(
   };
 }
 
-/**
- * Rows for the usage and turns in Claude Code's, Codex's and agy's own session files,
- * de-duplicated across files and priced per response.
- */
 export function buildTranscriptRows(input: {
   readonly scan: TranscriptScan;
   readonly window: AnalyticsWindow;
@@ -571,7 +551,6 @@ export function buildTranscriptRows(input: {
     };
     const ledgerTurns = codexLedgerTurns.get(fileIndex);
     for (const original of file) {
-      // A late ledger record supersedes the earlier snapshot in this same turn.
       if (
         original.kind === "usage" &&
         original.provider === "codex" &&
@@ -692,7 +671,6 @@ export function buildTranscriptRows(input: {
 const isAntigravityRow = (row: Pick<TokenHourRow, "provider">) =>
   normalizeProviderKind(row.provider) === "antigravity";
 
-/** The agy conversations behind the Antigravity rows. */
 export function antigravityConversationIds(
   tokenRows: ReadonlyArray<TokenHourRow>,
 ): ReadonlySet<string> {
@@ -786,14 +764,11 @@ export function replaceAntigravityRows(input: {
   };
 }
 
-/** True when a session-file response needs the price list. */
 function scanNeedsPrices(scan: TranscriptScan): boolean {
   return scan.files.some((file) =>
     file.some((record) => record.kind === "usage" && record.reportedCostUsd === null),
   );
 }
-
-// ── Service ────────────────────────────────────────────────────────────
 
 export interface UsageAnalyticsQueryShape {
   readonly getUsageAnalytics: (
@@ -830,7 +805,6 @@ export const makeUsageAnalyticsQuery = (
     const pricing = options.pricing ?? NO_PRICES;
     const sessionFiles = options.sessionFiles ?? NO_SESSION_FILES;
 
-    // Folders Synara knows, to put session-file usage under its projects.
     const queryProjectRoots = () => sql<{
       readonly path: string | null;
       readonly projectId: string;
@@ -847,8 +821,6 @@ export const makeUsageAnalyticsQuery = (
       WHERE t.worktree_path IS NOT NULL
     `;
 
-    // Same provider/model attribution as the recap's turns: the turn's selection
-    // first, then the thread's current selection and session as fallbacks.
     const providerColumn = sql.literal(`
       COALESCE(
         tm.provider,
@@ -1194,7 +1166,6 @@ export const makeUsageAnalyticsQuery = (
           scope === "mac"
             ? yield* Effect.promise(() => sessionFiles.scan(Date.parse(window.from)))
             : null;
-        // Synara's Antigravity chats take agy's counts in both scopes.
         const conversationIds = antigravityConversationIds(tokenRows);
         const readConversations = sessionFiles.readAntigravityConversations;
         const conversations =

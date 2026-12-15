@@ -78,7 +78,6 @@ export class DeviceHelperError extends Error {
   }
 }
 
-/** Geometry from `attach`, used to convert device points into normalized input. */
 export interface DeviceHelperAttachment {
   readonly udid: string;
   readonly pointWidth: number;
@@ -154,7 +153,6 @@ function readNumber(record: Record<string, unknown>, key: string, fallback: numb
 export class DeviceFramePrefixParser {
   private readonly parser = new LengthPrefixedRecordParser();
 
-  /** Returns every complete payload now available, in order. */
   push(chunk: Uint8Array): readonly Uint8Array[] {
     try {
       return this.parser.push(chunk);
@@ -170,13 +168,8 @@ export class DeviceFramePrefixParser {
   }
 }
 
-/** Frame the way the helper does. Used by the tests. */
 export const encodeFrameRecord = encodeLengthPrefixedRecord;
 
-/**
- * Owns one helper process: spawn, JSON-RPC over stdio, and the unix socket the
- * helper connects back to with frames.
- */
 export class HelperClient {
   private process: ChildProcessWithoutNullStreams | null = null;
   private stdoutFramer: JsonRpcStdioFramer | null = null;
@@ -202,7 +195,6 @@ export class HelperClient {
     return this.process !== null && !this.exited;
   }
 
-  /** The simulator this helper is currently bound to, if any. */
   get attachedDevice(): DeviceHelperAttachment | null {
     return this.attachment;
   }
@@ -466,8 +458,6 @@ export class HelperClient {
     this.disposal = this.closeFrameSocket();
     return this.disposal;
   }
-
-  // ── Internals ──────────────────────────────────────────────────────
 
   private closeFrameSocket(): Promise<void> {
     if (this.frameSocketClosing !== null) return this.frameSocketClosing;

@@ -232,11 +232,8 @@ export function sanitizeThreadRecap(raw: string, previousRecap?: string): string
  * character cap, so the two cannot drift apart.
  */
 export const COMPOSER_PREDICTION_CONTEXT_BUDGET = {
-  /** Most recent exchanges (user request plus the reply that closed it). */
   maxExchanges: 4,
-  /** Total characters of transcript text across every included line. */
   maxChars: 12_000,
-  /** The latest user request keeps its head and tail past this many characters. */
   maxLatestRequestChars: 4_000,
   /**
    * Newest projected messages read to find those exchanges. Wide enough that a long turn's
@@ -653,12 +650,9 @@ export function buildProjectDigestPrompt(input: {
   };
 }
 
-/** Notes one memory review may return; the caller keeps only those quoting the user. */
 export const MEMORY_NOTES_EXTRACTION_MAX = 5;
 
-/** A memory review clips each message to this many characters... */
 const MEMORY_NOTES_MESSAGE_CHARS = 2_000;
-/** ...and includes only whole entries that fit within this many together. */
 const MEMORY_NOTES_MESSAGES_CHARS = 16_000;
 const MEMORY_NOTES_MESSAGE_SEPARATOR = "\n\n";
 
@@ -727,7 +721,6 @@ export function buildMemoryNotesExtractionPrompt(input: {
   };
 }
 
-// Converts an explicit composer trigger into the same automation fields the create API expects.
 export function buildAutomationIntentPrompt(input: {
   readonly message: string;
   readonly defaultMode?: AutomationMode;

@@ -19,9 +19,6 @@ export class CheckpointUnavailableError extends Schema.TaggedErrorClass<Checkpoi
   }
 }
 
-/**
- * CheckpointInvariantError - Inconsistent provider/filesystem/catalog state.
- */
 export class CheckpointInvariantError extends Schema.TaggedErrorClass<CheckpointInvariantError>()(
   "CheckpointInvariantError",
   {

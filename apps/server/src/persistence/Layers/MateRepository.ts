@@ -1,7 +1,3 @@
-// FILE: MateRepository.ts (layer)
-// Purpose: SQLite implementation of MateRepository over the migration 148, 149 and 150 tables.
-// Layer: Persistence layer
-
 import {
   MateApprovalRuleKind,
   MateAutonomy,

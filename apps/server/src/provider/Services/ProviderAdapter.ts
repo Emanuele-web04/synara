@@ -174,15 +174,9 @@ export type ProviderAdapterForkThreadInput = ProviderForkThreadInput &
   ProviderImportSourceStore;
 
 export interface ProviderAdapterShape<TError> {
-  /**
-   * Provider kind implemented by this adapter.
-   */
   readonly provider: ProviderKind;
   readonly capabilities: ProviderAdapterCapabilities;
 
-  /**
-   * Start a provider-backed session.
-   */
   readonly startSession: (
     input: ProviderAdapterSessionStartInput,
   ) => Effect.Effect<ProviderSession, TError>;
@@ -211,9 +205,6 @@ export interface ProviderAdapterShape<TError> {
     session: ProviderSession,
   ) => boolean;
 
-  /**
-   * Send a turn to an active provider session.
-   */
   readonly sendTurn: (
     input: ProviderSendTurnInput,
     options?: ProviderTurnDispatchOptions,
@@ -227,16 +218,10 @@ export interface ProviderAdapterShape<TError> {
     options?: ProviderTurnDispatchOptions,
   ) => Effect.Effect<ProviderTurnStartResult, TError>;
 
-  /**
-   * Start a native provider review run when the adapter supports it.
-   */
   readonly startReview?: (
     input: ProviderStartReviewInput,
   ) => Effect.Effect<ProviderTurnStartResult, TError>;
 
-  /**
-   * Interrupt an active turn.
-   */
   readonly interruptTurn: (
     threadId: ThreadId,
     turnId?: TurnId,
@@ -262,27 +247,18 @@ export interface ProviderAdapterShape<TError> {
     input: ProviderSteerSubagentPayload,
   ) => Effect.Effect<void, TError>;
 
-  /**
-   * Respond to an interactive approval request.
-   */
   readonly respondToRequest: (
     threadId: ThreadId,
     requestId: ApprovalRequestId,
     decision: ProviderApprovalDecision,
   ) => Effect.Effect<void, TError>;
 
-  /**
-   * Respond to a structured user-input request.
-   */
   readonly respondToUserInput: (
     threadId: ThreadId,
     requestId: ApprovalRequestId,
     answers: ProviderUserInputAnswers,
   ) => Effect.Effect<void, TError>;
 
-  /**
-   * Stop one provider session.
-   */
   /**
    * Stop and release every resource owned by a thread.
    *
@@ -318,14 +294,8 @@ export interface ProviderAdapterShape<TError> {
     TError
   >;
 
-  /**
-   * List currently active provider sessions for this adapter.
-   */
   readonly listSessions: () => Effect.Effect<ReadonlyArray<ProviderSession>>;
 
-  /**
-   * List provider home roots that can contain generated image artifacts for live sessions.
-   */
   readonly listGeneratedImageHomePaths?: (
     input?: ProviderGeneratedImageHomePathsInput,
   ) => Effect.Effect<ReadonlyArray<CodexGeneratedImageHomeCandidate>, TError>;
@@ -342,9 +312,6 @@ export interface ProviderAdapterShape<TError> {
    */
   readonly hasRetainedSession?: (threadId: ThreadId) => Effect.Effect<boolean>;
 
-  /**
-   * Read a provider thread snapshot.
-   */
   readonly readThread: (threadId: ThreadId) => Effect.Effect<ProviderThreadSnapshot, TError>;
 
   /**
@@ -368,9 +335,6 @@ export interface ProviderAdapterShape<TError> {
     } & ProviderContinuationLaunchRequirements,
   ) => Effect.Effect<ProviderThreadHistoryPage, TError>;
 
-  /**
-   * Roll back a provider thread by N turns.
-   */
   readonly rollbackThread: (
     threadId: ThreadId,
     numTurns: number,
@@ -407,14 +371,8 @@ export interface ProviderAdapterShape<TError> {
     input: ProviderAdapterForkThreadInput,
   ) => Effect.Effect<ProviderForkThreadResult, TError>;
 
-  /**
-   * Stop all sessions owned by this adapter.
-   */
   readonly stopAll: () => Effect.Effect<void, TError>;
 
-  /**
-   * Canonical runtime event stream emitted by this adapter.
-   */
   readonly streamEvents: Stream.Stream<ProviderRuntimeEvent>;
 
   /**
@@ -426,35 +384,20 @@ export interface ProviderAdapterShape<TError> {
    */
   readonly runtimeEventDelivery?: "fresh-ids-once";
 
-  /**
-   * Read provider-specific composer capabilities.
-   */
   readonly getComposerCapabilities?: () => Effect.Effect<ProviderComposerCapabilities, TError>;
 
-  /**
-   * List skills available for a given cwd.
-   */
   readonly listSkills?: (
     input: ProviderListSkillsInput,
   ) => Effect.Effect<ProviderListSkillsResult, TError>;
 
-  /**
-   * List provider-native slash commands available for a given cwd.
-   */
   readonly listCommands?: (
     input: ProviderListCommandsInput,
   ) => Effect.Effect<ProviderListCommandsResult, TError>;
 
-  /**
-   * List plugins available for the current provider/runtime.
-   */
   readonly listPlugins?: (
     input: ProviderListPluginsInput,
   ) => Effect.Effect<ProviderListPluginsResult, TError>;
 
-  /**
-   * Read one plugin in detail from a marketplace entry.
-   */
   readonly readPlugin?: (
     input: ProviderReadPluginInput,
   ) => Effect.Effect<ProviderReadPluginResult, TError>;

@@ -1,10 +1,3 @@
-// FILE: runtime.ts
-// Purpose: Owns connector state: the persisted document, pending sign-ins, token
-//   refresh, and per-request proxying. Wrapped by the McpConnectors Effect layer.
-// Layer: Connectors runtime (promise-based)
-// Exports: McpConnectorRuntime, McpConnectorFailure, decodeConnectorsDocument,
-//   encodeConnectorsDocument
-
 import { randomBytes, randomUUID } from "node:crypto";
 import { Schema } from "effect";
 
@@ -92,9 +85,7 @@ interface StoredConnectorOAuth {
   readonly tokens: OAuthTokens;
   readonly expiresAtMs: number | null;
   readonly discovery: OAuthDiscoveryState;
-  /** RFC 8707 resource indicator chosen at sign-in, reused on refresh. */
   readonly resource: string | null;
-  /** The client is the user's own OAuth app (Slack, Google), reused on reconnect. */
   readonly userClient: boolean;
 }
 
@@ -312,9 +303,7 @@ export interface McpConnectorRuntimeDeps {
   /** Raw stored document, or null when none was saved yet. */
   readonly load: () => Promise<string | null>;
   readonly save: (document: string) => Promise<void>;
-  /** The OAuth redirect URL on this server's current port. */
   readonly redirectUrl: () => string;
-  /** Hands the connected set to the agent gateway for new provider sessions. */
   readonly publish: (registrations: ReadonlyArray<AgentGatewayConnectorRegistration>) => void;
   readonly clientVersion: string;
   readonly logWarning: (message: string, fields?: Record<string, unknown>) => void;
@@ -387,7 +376,6 @@ export class McpConnectorRuntime {
       // Start empty rather than fail the server, but never save over the
       // document: it may be a newer version or a transient read failure.
       this.loadFailed = true;
-      // Decoder errors may include private environment values from the document.
       this.deps.logWarning("Could not read saved connectors; starting with none.");
     }
     // A saved connected status is not evidence that a local server survived restart.
@@ -456,8 +444,6 @@ export class McpConnectorRuntime {
       return { authorizationUrl: null, connector: toContract(connector) };
     }
 
-    // The user's own app replaces dynamic registration; a reconnect reuses the
-    // app the connector was first signed in with.
     const ownClient: OAuthClientInformationMixed | undefined = input.clientId
       ? {
           client_id: input.clientId,
@@ -555,7 +541,6 @@ export class McpConnectorRuntime {
     return { authorizationUrl: authorizationUrl.href, connector: null };
   }
 
-  /** Signs in again to a saved remote connector, as Settings does: by preset, else by its URL. */
   async reconnect(
     connectorId: string,
     options?: McpConnectorApprovalOptions,
@@ -837,7 +822,6 @@ export class McpConnectorRuntime {
     return candidate;
   }
 
-  /** Creates or refreshes the connector for `target.url`; keeps its id and server name. */
   private withUpserted(
     target: ConnectorTarget,
     oauth: StoredConnectorOAuth | null,
@@ -953,7 +937,6 @@ export class McpConnectorRuntime {
         throw new McpConnectorNeedsAuth();
       });
     }
-    // Concurrent tool calls share one refresh: refresh tokens may be single-use.
     const inFlight = this.refreshes.get(connectorId);
     if (inFlight) return inFlight;
     const refresh = this.refresh(connectorId, oauth, refreshToken).finally(() => {
@@ -998,7 +981,6 @@ export class McpConnectorRuntime {
       issuer: refreshed.issuer ?? oauth.discovery.authorizationServerUrl,
       refresh_token: refreshed.refresh_token ?? refreshToken,
     };
-    // A reconnect or disconnect during the refresh owns the record now.
     await this.commit(() => {
       if (this.find(connectorId)?.oauth !== oauth) return;
       const replacement = {

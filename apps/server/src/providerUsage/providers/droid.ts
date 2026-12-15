@@ -1,5 +1,4 @@
-// FILE: providerUsage/providers/droid.ts
-// Purpose: Read Factory CLI credentials and fetch the same standard/core limits shown by Droid's
+// Read Factory CLI credentials and fetch the same standard/core limits shown by Droid's
 // `/limits` command. Credential access is read-only. An explicit FACTORY_API_KEY selects its own
 // account; otherwise use the local CLI login without refreshing or modifying its credentials.
 
@@ -161,7 +160,6 @@ const droidIdentityResilience = createRateLimitResilience({
     `Factory account lookup is temporarily unavailable — retrying in ~${retryMins}m.`,
 });
 
-/** Test-only: clear remembered last-good usage and cooldowns. */
 export function __resetDroidUsageRateLimitState(): void {
   droidResilience.reset();
   droidIdentityResilience.reset();

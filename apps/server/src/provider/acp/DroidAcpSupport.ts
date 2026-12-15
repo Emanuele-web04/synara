@@ -1,8 +1,3 @@
-/**
- * Droid ACP support - builds the Factory Droid `droid exec --output-format acp` command and resolves auth.
- *
- * @module DroidAcpSupport
- */
 import { existsSync } from "node:fs";
 import * as nodeOs from "node:os";
 import * as nodePath from "node:path";

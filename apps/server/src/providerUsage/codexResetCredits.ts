@@ -36,7 +36,6 @@ function epochToIso(value: unknown): string | undefined {
   return value > 100_000_000_000 ? isoFromUnixMillis(value) : isoFromUnixSeconds(value);
 }
 
-/** Pure parse of the `rateLimitResetCredits` payload from `account/rateLimits/read`. */
 export function parseCodexResetCredits(json: unknown): ServerCodexResetCredits | undefined {
   const root = asRecord(json);
   const raw =
@@ -220,9 +219,7 @@ async function withAppServer<T>(
 }
 
 export interface CodexAccountUsage {
-  /** `account/read` result: sign-in state and account type. */
   readonly account: unknown;
-  /** `account/rateLimits/read` result: usage windows, credits and reset credits. */
   readonly rateLimits: unknown;
 }
 
@@ -271,7 +268,6 @@ const RESET_OUTCOMES: ReadonlySet<string> = new Set([
 
 const activeResets = new Map<string, { key: string; promise: Promise<CodexResetCreditOutcome> }>();
 
-/** The client persists one key per confirmed attempt, including transport failures/reconnects. */
 export async function consumeCodexResetCredit(
   input: CodexResetCreditProbeInput & ServerConsumeCodexResetCreditInput,
 ): Promise<CodexResetCreditOutcome> {

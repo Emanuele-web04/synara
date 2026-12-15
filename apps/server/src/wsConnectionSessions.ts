@@ -1,5 +1,4 @@
-// Purpose: correlate authenticated WebSocket upgrades with RPC handler execution.
-// Layer: server transport support
+// Correlate authenticated WebSocket upgrades with RPC handler execution.
 //
 // RpcServer.toHttpEffectWebsocket forks the RPC server on the layer-build scope,
 // so services provided around the per-connection HTTP upgrade effect never reach
@@ -82,7 +81,6 @@ export function withoutWsConnectionSessionHeaders(
 }
 
 export interface WsConnectionSessionsShape {
-  /** Registers the session for the lifetime of the connection scope. */
   readonly register: (session: WsConnectionSession) => Effect.Effect<string, never, Scope.Scope>;
   readonly lookup: (key: string | undefined) => WsConnectionSession | undefined;
   /** Registers cleanup on a live socket; false means it has already closed. */

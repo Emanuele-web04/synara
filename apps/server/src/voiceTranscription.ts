@@ -1,9 +1,3 @@
-// FILE: voiceTranscription.ts
-// Purpose: Validates Remodex-style WAV payloads and proxies them to ChatGPT transcription.
-// Layer: Server utility
-// Exports: transcribeVoiceWithChatGptSession
-// Depends on: ChatGPT session auth supplied by Codex app-server callers.
-
 import { Buffer } from "node:buffer";
 
 import type {

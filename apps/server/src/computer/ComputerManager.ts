@@ -269,17 +269,14 @@ interface ThreadComputerRuntimeState {
   paneSurfaced: boolean;
 }
 
-/** The single desktop's exclusive owner, and when it last drove it. */
 interface DesktopLease {
   readonly threadId: string;
   readonly turnId?: string;
   lastActivityMs: number;
   releaseRequested?: boolean;
-  /** The turn the deferred release was requested for — a renewed lease ignores it. */
   releaseRequestedTurnId?: string | undefined;
 }
 
-/** Semantic writes own a window; keyboard and modal state belong to its process. */
 interface BackgroundControlTarget {
   readonly key: string;
   readonly pid?: number;
@@ -300,7 +297,6 @@ export interface ComputerManagerOptions {
    */
   readonly auditLogPath?: string;
   readonly transport?: FrameTransport<string, ComputerStreamFrame>;
-  /** Injected for tests; the lease is the only clock-dependent state here. */
   readonly now?: () => number;
   readonly leaseIdleMs?: number;
   /** Injected for tests, so action-screenshot tests do not sleep for real. */
@@ -345,13 +341,11 @@ export interface ComputerClickGesture {
   readonly button?: "left" | "right" | "middle";
 }
 
-/** A capture plus which window it covers, when it covers one at all. */
 export interface ComputerCapturedWindow {
   readonly screenshot: ComputerScreenshot;
   readonly windowId?: string;
 }
 
-/** The action's captured window, or confirmation that it closed. */
 export type ComputerActionObservation =
   | ComputerCapturedWindow
   | { readonly targetWindowClosed: true };
@@ -386,20 +380,17 @@ export type ForegroundRestoreStatus =
   | "already-frontmost"
   | "frontmost-unobservable";
 
-/** Which window a foreground excursion restored, and whether that succeeded. */
 export interface ForegroundRestoreInfo {
   readonly restoredWindowId: string | null;
   readonly restoreStatus: ForegroundRestoreStatus;
 }
 
-/** Thread state, targeting, action dispatch, and stream ownership for a computer. */
 export class ComputerManager {
   readonly computerId: ComputerId;
 
   private readonly backend: ComputerBackend;
   private readonly transport: FrameTransport<string, ComputerStreamFrame>;
   private readonly listeners = new Set<ComputerEventListener>();
-  /** Per-thread publish serialization; see `publish`. */
   private readonly publishChains = new Map<string, Promise<unknown>>();
   private errorRepublishTimer: ReturnType<typeof setTimeout> | undefined;
   private nextStateVersion = -1;
@@ -418,7 +409,6 @@ export class ComputerManager {
   private readonly agentCallsInFlight = new Map<string, number>();
   private readonly backgroundLeases = new Map<string, BackgroundLease>();
   private readonly knownAppNames = new Set<string>();
-  /** Display names for the agent cursor badge, keyed by thread id. */
   private readonly threadLabels = new Map<string, string>();
   private readonly backendUnsubscribe?: () => void;
   private readonly now: () => number;
@@ -429,7 +419,6 @@ export class ComputerManager {
     before: Uint8Array,
     after: Uint8Array,
   ) => number | undefined | Promise<number | undefined>;
-  /** Learned per window and kept for the manager's life; see ScrollGearingStore. */
   private readonly scrollGearing = new ScrollGearingStore();
   private readonly scrollGearingFile: ScrollGearingFile;
   /** Depth rather than a flag: a lease publish can nest inside a window one. */
@@ -798,7 +787,6 @@ export class ComputerManager {
     return (await this.deniedVisibleWindows())[0];
   }
 
-  /** Whether a window id names a denylisted surface; for best-effort observation skips. */
   private async windowIsDenied(windowId: string): Promise<boolean> {
     const window = (await this.readWindows()).find((candidate) => candidate.id === windowId);
     return window !== undefined && (await this.deniedMatchForWindow(window)) !== undefined;
@@ -1107,9 +1095,7 @@ export class ComputerManager {
       },
     });
     this.controlState = new ComputerControlState(options.controlStatePath);
-    // Beside the control state file: same directory, same local-only lifetime.
     this.auditLog = new ComputerAuditLog(options.auditLogPath);
-    // Beside the control state: same directory, same atomicity expectations.
     this.scrollGearingFile = new ScrollGearingFile(
       options.controlStatePath === undefined
         ? undefined
@@ -1337,7 +1323,6 @@ export class ComputerManager {
   async getState(
     options: {
       readonly includeScreenshot?: boolean;
-      /** Render `root` to accessibility text. Implies `includeTree`. */
       readonly includeText?: boolean;
       /** Walk the accessibility tree. Defaults to whatever `includeText` asked for. */
       readonly includeTree?: boolean;
@@ -1403,14 +1388,11 @@ export class ComputerManager {
     };
   }
 
-  /** Zoomed capture of one window or desktop region, with its pixel mapping. */
   async captureScreenshot(request: ComputerCaptureRequest): Promise<ComputerScreenshot> {
     this.engageBackend();
     if (request.kind === "window") {
       await this.assertWindowContentAllowed(request.windowId);
     } else {
-      // A region photographs whatever its rect covers: it is refused only
-      // where a visible denied window's bounds actually intersect it.
       const denied = (await this.deniedVisibleWindows()).find(
         (entry) =>
           entry.window.bounds !== undefined && rectsOverlap(entry.window.bounds, request.region),
@@ -3106,7 +3088,6 @@ export class ComputerManager {
         resolved?.semantic !== undefined && legDeltaX === 0 && !options.modifiers?.length
           ? "ax"
           : "wheel";
-      // The backend reports which rung actually ran; trust it over the plan.
       const legRoute = (leg: ComputerBackendActionResult | void, planned: string) =>
         leg?.deliveryPath?.startsWith("cua-ax") === true
           ? "ax"
@@ -3415,10 +3396,6 @@ export class ComputerManager {
       : measured;
   }
 
-  /**
-   * Folds one accepted measurement into the gearing stores; the durable app
-   * fallback only records samples the hot store took.
-   */
   private learnLegTravel(
     key: string | undefined,
     appKey: string | undefined,
@@ -3612,7 +3589,6 @@ export class ComputerManager {
       const result = await this.runKeyboardDispatch(threadId, exactWindow, () =>
         this.backend.hotkey(keys, exactWindow, resolved),
       );
-      // The tool surface folds chords into computer_press_key.
       return this.actionResult(
         threadId,
         "computer_press_key",
@@ -4130,8 +4106,6 @@ export class ComputerManager {
     assertDesktopOperationAdmission();
     const owner = agentThreadId(threadId);
     if (owner === undefined) this.lastUserDesktopInputAt = this.now();
-    // Process-scoped native input and its observation remain one exclusive
-    // queue transaction. Only logical ownership is narrower than the desktop.
     return this.operations.run(async () => {
       this.assertControlAuthority(owner);
       this.assertInputNotPaused(owner);
@@ -4408,8 +4382,6 @@ export class ComputerManager {
       await this.backend.clearFocusWindow?.();
       assertDesktopOperationActive();
     }
-    // Stamp the claiming caller's own turn when it carries one; the map only
-    // fills the gap for turnId-less callers sharing the owning turn's window.
     const claimingTask = currentComputerTask();
     const stampedTurnId =
       (claimingTask && agentThreadId(claimingTask.threadId) === owner
@@ -4437,8 +4409,6 @@ export class ComputerManager {
     }
     if (changed) {
       await this.announceDrivingAgent(owner);
-      // Both panels change: the new owner stops being blocked, and every other
-      // thread starts being.
       await this.publishAllThreads();
     }
   }
@@ -5217,7 +5187,6 @@ export class ComputerManager {
         try {
           return resolve(state.root);
         } catch (freshError) {
-          // The miss is confirmed against fresh state; report its candidates.
           if (freshError instanceof ComputerTargetError) targetError = freshError;
         }
       }
@@ -5257,9 +5226,6 @@ export class ComputerManager {
       ...(windowId !== undefined ? { windowId } : {}),
       ...(result === undefined ? {} : result),
     });
-    // The verdict rides on the call context: the post-action observer reads
-    // it for the conditional-settle waiver, and the timing line takes the
-    // operation's name.
     const call = currentComputerCall();
     call?.timing?.setOperation(action);
     call?.recordActionProof(result);

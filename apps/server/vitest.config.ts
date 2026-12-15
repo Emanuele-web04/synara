@@ -18,7 +18,6 @@ export default mergeConfig(
       // in separate worker processes, each with its own temp dirs and SQLite
       // databases.
       maxWorkers: availableParallelism(),
-      // Only changes which shard owns a file under --shard; order is unchanged.
       sequence: { sequencer: PinnedShardSequencer },
     },
   }),

@@ -116,7 +116,6 @@ export interface DevinAcpAuthInput {
   readonly env?: NodeJS.ProcessEnv;
 }
 
-/** Host auth metadata sent in the ACP authenticate request for Devin. */
 export type DevinAcpAuthenticateMeta = {
   headless: boolean;
   api_key?: string;
@@ -177,7 +176,6 @@ export function getDevinApiServerUrlEnv(env: NodeJS.ProcessEnv = process.env): s
   return undefined;
 }
 
-/** Keep the selected key and endpoint together when a profile supplies either. */
 function resolveDevinAcpEnvironment(
   configured: DevinAcpRuntimeSettings["environment"],
 ): NodeJS.ProcessEnv {
@@ -379,7 +377,6 @@ export function buildDevinAcpSpawnInput(
     args.push("--model", model);
   }
 
-  // Use the CLI's canonical environment names when the profile supplies aliases.
   const baseEnv = childEnvironment ?? resolveDevinAcpEnvironment(devinSettings?.environment);
   const apiKey = getDevinApiKeyEnv(baseEnv);
   const apiServerUrl = getDevinApiServerUrlEnv(baseEnv);

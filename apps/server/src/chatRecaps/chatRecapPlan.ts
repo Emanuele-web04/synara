@@ -1,9 +1,3 @@
-// FILE: chatRecapPlan.ts
-// Purpose: Decides what the Inbox does when a chat's turn ends: skip it (and why), write a recap
-//          without the model (a failed turn with no reply), or ask the model for one, with the
-//          material and state it reads. Pure, so every rule is tested without a database.
-// Layer: Server logic (consumed by ChatRecapService)
-
 import {
   MATE_REPORT_MESSAGE_PREFIX,
   type ChatRecapOutcome,
@@ -128,7 +122,6 @@ function messagesOfTurn(
     .filter((message, index) => index < first - start || message.turnId === turnId);
 }
 
-/** The chat waits on the user: an approval, a question, or a plan to approve. */
 export function chatRecapNeedsYou(thread: ChatRecapThread): boolean {
   return (
     thread.hasPendingApprovals === true ||
@@ -203,7 +196,6 @@ export function planChatRecap(input: {
   const { thread, existing } = input;
   if (!thread) return skip("missing");
   if (thread.archivedAt) return skip("archived");
-  // A provider's own subagent is part of its parent's turn; a sidechat is a side question.
   if (thread.creationSource === "provider_native") return skip("subagent");
   if (thread.sidechatSourceThreadId) return skip("sidechat");
   const turn = thread.latestTurn;

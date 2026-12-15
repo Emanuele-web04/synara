@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { columnExists } from "./schemaHelpers";
 
-/** Owner "Allow connections" switch and per-device enrolment metadata. */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   if (!(yield* columnExists(sql, "remote_access_state", "allow_connections"))) {

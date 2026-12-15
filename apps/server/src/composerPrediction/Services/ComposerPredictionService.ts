@@ -5,11 +5,6 @@ import type {
 import { ServiceMap } from "effect";
 import type { Effect } from "effect";
 
-/**
- * Composer predictions: one predicted next user message for a
- * thread's settled latest turn, generated through the isolated text-generation
- * path on the chat's own provider instance.
- */
 export interface ComposerPredictionServiceShape {
   /**
    * Always sets `outcome`: `suggested` or `none` for a model answer, `unavailable` before

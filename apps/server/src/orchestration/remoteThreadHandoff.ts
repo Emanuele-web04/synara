@@ -239,7 +239,6 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
       if (destination.environmentId !== local || source.environmentId === local)
         return yield* refused("The handoff must target this computer from a different computer.");
 
-      // The operation ID reserves one intent per authenticated peer and destination.
       const commandId = handoffCommandId(handoff, owner);
       const threadId = handoffThreadId(handoff, owner);
       const result = {

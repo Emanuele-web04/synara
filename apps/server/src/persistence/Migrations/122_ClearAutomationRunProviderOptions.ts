@@ -1,7 +1,3 @@
-// FILE: 122_ClearAutomationRunProviderOptions.ts
-// Purpose: Migrate queued-run account identity before removing legacy launch snapshots.
-// Layer: SQLite data migration for automation persistence.
-
 import { AutomationPermissionSnapshot } from "@synara/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

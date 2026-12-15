@@ -3,7 +3,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { columnExists } from "./schemaHelpers.ts";
 
-// Additive and replay-safe: existing failures remain unscheduled.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   if (!(yield* columnExists(sql, "projection_threads", "usage_limit_recovery_source_json"))) {

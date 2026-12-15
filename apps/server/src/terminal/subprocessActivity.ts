@@ -1,7 +1,3 @@
-// FILE: subprocessActivity.ts
-// Purpose: Detects subprocess and coding-provider activity below terminal PTY processes.
-// Layer: Terminal infrastructure
-
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -242,9 +238,7 @@ export interface LinuxProcFileSystem {
 
 export interface LinuxProcCaptureOptions {
   readonly procRoot?: string;
-  /** Overall budget for the whole capture; matches the `ps` snapshot timeout. */
   readonly timeoutMs?: number;
-  /** Maximum `/proc` reads in flight at once. */
   readonly concurrency?: number;
   readonly fileSystem?: LinuxProcFileSystem;
 }
@@ -299,7 +293,6 @@ async function readLinuxProcTree(
   const pids = entries.filter((name) => /^\d+$/.test(name)).map(Number);
   if (pids.length === 0) return null;
 
-  // Pass 1: `stat` alone gives every process's parent and short name.
   const stats = await mapWithConcurrency(
     pids,
     concurrency,

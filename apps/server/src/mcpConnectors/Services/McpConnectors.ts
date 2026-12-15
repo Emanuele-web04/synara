@@ -1,10 +1,3 @@
-/**
- * McpConnectors - Connectors: remote MCP servers the user signs in to
- * from Settings. Holds their tokens, and proxies provider sessions to them
- * through the agent gateway.
- *
- * @module mcpConnectors/Services/McpConnectors
- */
 import type {
   McpConnector,
   McpConnectorConnectInput,
@@ -25,9 +18,7 @@ import type {
 } from "../runtime.ts";
 
 export class McpConnectorError extends Data.TaggedError("McpConnectorError")<{
-  /** Written for the person connecting; safe to show in the UI. */
   readonly message: string;
-  /** Machine-readable reason, e.g. MCP_CONNECTOR_CLIENT_REQUIRED_ERROR_CODE. */
   readonly code?: string;
   readonly cause?: unknown;
 }> {}
@@ -40,7 +31,6 @@ export interface McpConnectorsShape {
     input: McpConnectorConnectInput,
     options?: McpConnectorApprovalOptions,
   ) => Effect.Effect<McpConnectorConnectResult, McpConnectorError>;
-  /** Signs in again to a saved remote connector by its id. */
   readonly reconnect: (
     connectorId: string,
     options?: McpConnectorApprovalOptions,

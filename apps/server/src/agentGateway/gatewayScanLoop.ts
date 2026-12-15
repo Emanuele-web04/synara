@@ -1,8 +1,3 @@
-// FILE: gatewayScanLoop.ts
-// Purpose: Paces a gateway scan: one pass per active interval while there is work,
-//          a long wait once it is idle, and a wake that only cuts that long wait short.
-// Layer: Server agent gateway
-
 import { Effect, Queue } from "effect";
 
 export const GATEWAY_SCAN_ACTIVE_INTERVAL_MS = 1_000;

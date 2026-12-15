@@ -1,6 +1,5 @@
 import type { AgentGatewaySessionRegistryShape } from "../agentGateway/Services/AgentGatewaySessionRegistry";
 import { computerApprovalGate } from "./ComputerApprovalGate.ts";
-/** WebSocket handlers for the computer RPC group. */
 import {
   COMPUTER_WS_METHODS,
   type ComputerActionResult,

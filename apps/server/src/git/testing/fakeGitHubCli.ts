@@ -1,9 +1,7 @@
-// FILE: fakeGitHubCli.ts
-// Purpose: Shared test fake for the GitHubCli service — scripted `gh` responses (PR lists,
-//          views, checkout, repo lookups) plus a call log for command assertions.
-// Layer: Server test utility (imported by *.test.ts only; never by production code)
+// Shared test fake for the GitHubCli service — scripted `gh` responses (PR lists,
+// views, checkout, repo lookups) plus a call log for command assertions.
 // Note: list and inbox responses decode through the live layer's decoders so raw gh-shaped
-//       fixtures ("OPEN", "CONFLICTING", GraphQL nodes, …) normalize exactly like production.
+// fixtures ("OPEN", "CONFLICTING", GraphQL nodes, …) normalize exactly like production.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -59,7 +57,6 @@ export interface FakeGhScenario {
   reviewCommentsError?: GitHubCliError;
   createPullRequestError?: GitHubCliError;
   viewerLogin?: string;
-  /** Raw `gh api graphql` inbox JSON, keyed by `owner/repo:state` (see {@link fakeInboxGraphQlJson}). */
   repositoryInboxJson?: Record<string, string>;
   /** Change-probe answer; defaults to "changed" with a fresh ETag per call. */
   repositoryChangeProbe?: GitHubRepositoryChangeProbe;
@@ -316,7 +313,6 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
         if (scenario.failWith) return Effect.fail(scenario.failWith);
         return decodeRepositoryInboxJson(fakeInboxFixture(input));
       },
-      // The one fixture answers both documents; each decoder reads only its own fields.
       listRepositoryInboxInvolvement: (input) => {
         ghCalls.push(`api graphql inbox-involvement ${input.repository} ${input.state}`);
         const failure = scenario.failWith ?? scenario.repositoryInvolvementError;
@@ -490,7 +486,6 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
 
 type FakeInboxNode = Record<string, unknown>;
 
-/** Raw pull request node in the inbox GraphQL shape. Override any field per test. */
 export function fakeInboxPullRequestNode(
   number: number,
   overrides: FakeInboxNode = {},
@@ -523,7 +518,6 @@ export function fakeInboxPullRequestNode(
   };
 }
 
-/** Raw issue node in the inbox GraphQL shape. Override any field per test. */
 export function fakeInboxIssueNode(number: number, overrides: FakeInboxNode = {}): FakeInboxNode {
   return {
     __typename: "Issue",
@@ -551,7 +545,6 @@ export function fakeInboxGraphQlJson(input: {
   pullRequestTotalCount?: number;
   issues?: FakeInboxNode[];
   issueTotalCount?: number;
-  /** Items matching `involves:@me`; read by the involvement document only. */
   mine?: FakeInboxNode[];
   mineIssueCount?: number;
   reviewRequested?: number[] | null;

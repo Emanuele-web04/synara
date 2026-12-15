@@ -71,7 +71,6 @@ export function makeHubWorkGateway(dependencies: {
   readonly attachments: ManagedAttachmentRepositoryShape;
   readonly serverConfig: ServerConfigShape;
   readonly createThreads: CreateThreads;
-  /** SynMate provenance for delegation and report messages (see hubWorkSource.ts). */
   readonly delegatedSources?: HubWorkDelegatedSources;
   /** Whether a Hub is a mate, whose worktree tasks start with full access. */
   readonly isMateProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
@@ -94,7 +93,6 @@ export function makeHubWorkGateway(dependencies: {
   const isMateProject = (projectId: ProjectId) =>
     dependencies.isMateProject?.(projectId) ?? Effect.succeed(false);
 
-  // Both new tasks and follow-ups share the same admission decision.
   const requireMateWorkAccess = (mateHub: boolean) =>
     Effect.gen(function* () {
       if (!mateHub) return;
@@ -350,7 +348,6 @@ export function makeHubWorkGateway(dependencies: {
         );
         if (Option.isNone(project))
           return yield* Effect.fail(new ToolInputError("Target project was not found."));
-        // Repository workers default to isolated worktrees; a Hub's general workspace stays local.
         const repositoryContext =
           spec.environment === "worktree" ||
           (spec.environment === undefined && project.value.kind === "project")
@@ -380,7 +377,6 @@ export function makeHubWorkGateway(dependencies: {
           },
         });
       }
-      // Sources the server resolved through a Mates delegation live in the asking mate's chat.
       const delegatedSourceMessageIds = new Set(
         mateHub
           ? sourceMessages

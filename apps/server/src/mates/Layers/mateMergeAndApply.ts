@@ -1,9 +1,3 @@
-// FILE: mateMergeAndApply.ts (MateService helper)
-// Purpose: Merge proof evaluation, pull request merge/branch-update actions, and local-checkout
-//          branch application for mate tasks, extracted from MateService.ts.
-// Layer: Server service helper (built inside MateServiceLive)
-// Exports: makeMateMergeAndApply, MateMergeAndApplyDeps
-
 import type {
   MateMergeProof,
   MateSettings,

@@ -1,13 +1,10 @@
-// FILE: outOfRootFileReference.ts
-// Purpose: Locate a chat file reference that does not exist under its thread's
-//          workspace root. Agents sometimes emit paths relative to an ancestor of
-//          the workspace (e.g. `Claude/Outbox/note.md` for a thread rooted at
-//          `~/Documents/Claude/Skills`), so the naive root join points at a file
-//          that was never there. This walks the root's ancestor directories —
-//          bounded to the user's home directory — and returns the canonical path
-//          of the first real file match, or null.
-// Layer: Server workspace helper
-// Depends on: fs realpath/stat, realPathContainment, shared path safety checks.
+// Locate a chat file reference that does not exist under its thread's
+// workspace root. Agents sometimes emit paths relative to an ancestor of
+// the workspace (e.g. `Claude/Outbox/note.md` for a thread rooted at
+// `~/Documents/Claude/Skills`), so the naive root join points at a file
+// that was never there. This walks the root's ancestor directories —
+// bounded to the user's home directory — and returns the canonical path
+// of the first real file match, or null.
 //
 // This module only LOCATES files; it never reads them. Reading a located
 // out-of-root file still requires a preview grant, so the workspace root

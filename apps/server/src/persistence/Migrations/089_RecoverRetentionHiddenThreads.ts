@@ -1,6 +1,3 @@
-// Purpose: Converts the old automatic-retention delete lifecycle into the reversible
-//          archive lifecycle, preserving manual deletions and event-replay consistency.
-
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

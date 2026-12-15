@@ -1,8 +1,3 @@
-// FILE: acpFork.ts
-// Purpose: Shared "probe capability + session/fork" step for ACP-backed provider adapters.
-// Layer: Provider ACP helper
-// Exports: forkViaAcpRuntime
-
 import type * as Acp from "@agentclientprotocol/sdk";
 import { Effect, Option } from "effect";
 import type * as AcpErrors from "./AcpErrors.ts";

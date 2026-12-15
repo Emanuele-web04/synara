@@ -1,4 +1,3 @@
-/** Durable settlement authority shared by approvals and structured user input. */
 import {
   ApprovalRequestId,
   CommandId,

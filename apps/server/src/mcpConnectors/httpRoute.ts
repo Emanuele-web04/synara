@@ -128,7 +128,6 @@ function toHttpResponse(result: McpConnectorProxyResult) {
   }
 }
 
-/** Resolves the connector id when the feature is on and the bearer is a live session. */
 const authorizeConnectorRequest = Effect.gen(function* () {
   const connectors = yield* McpConnectors;
   if (!connectors.enabled) return { kind: "not-found" as const };
@@ -139,7 +138,6 @@ const authorizeConnectorRequest = Effect.gen(function* () {
     return { kind: "unauthorized" as const };
   }
   const { connectorId } = yield* HttpRouter.params;
-  // A live bearer only reaches the connectors its session was given.
   if (!connectorId || !(credentials.canUseConnector?.(token, connectorId) ?? false)) {
     return { kind: "not-found" as const };
   }

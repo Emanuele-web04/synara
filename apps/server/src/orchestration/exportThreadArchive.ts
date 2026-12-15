@@ -1,15 +1,6 @@
-// FILE: exportThreadArchive.ts
-// Purpose: Build a ZIP archive that exports a single Synara thread so a user
-//          can download the conversation as a portable, compressed package —
-//          mirroring the `/export` affordance of agent CLIs.
-// Layer: Orchestration utility (plain async module; HTTP composes it through
-//          Stream.fromAsyncIterable). ZIP is produced with node:zlib and a
-//          hand-written central directory. Entries are serialized and deflated
-//          incrementally (per-message chunks through a streaming deflater with
-//          a running CRC), so the server never materializes a full entry
-//          string or uncompressed buffer — peak memory is bounded by the
-//          compressed bytes of one entry.
-// Exports: threadArchiveChunks, threadArchiveFileName.
+// Build a ZIP archive that exports a single Synara thread so a user
+// can download the conversation as a portable, compressed package —
+// mirroring the `/export` affordance of agent CLIs.
 // The export-eligibility guard lives in @synara/shared/threadExport so the
 // web composer and the HTTP route share one predicate.
 
@@ -85,40 +76,40 @@ async function buildZipEntry(entry: ThreadArchiveEntry): Promise<ZipEntryRecord>
   const method = 8;
 
   const localChunk = Buffer.concat([
-    u32(0x04034b50), // local file header signature
-    u16(20), // version needed to extract
-    u16(UTF8_FLAG), // general purpose: UTF-8 names
-    u16(method), // compression method (8 deflate)
-    u16(0), // last mod time
-    u16(0), // last mod date
-    u32(crc), // CRC-32
-    u32(compressed.length), // compressed size
-    u32(uncompressedSize), // uncompressed size
-    u16(nameBuffer.length), // file name length
-    u16(0), // extra field length
+    u32(0x04034b50),
+    u16(20),
+    u16(UTF8_FLAG),
+    u16(method),
+    u16(0),
+    u16(0),
+    u32(crc),
+    u32(compressed.length),
+    u32(uncompressedSize),
+    u16(nameBuffer.length),
+    u16(0),
     nameBuffer,
     compressed,
   ]);
 
   const centralRecord = (offset: number): Buffer =>
     Buffer.concat([
-      u32(0x02014b50), // central directory header signature
-      u16(20), // version made by
-      u16(20), // version needed to extract
-      u16(UTF8_FLAG), // general purpose: UTF-8 names
-      u16(method), // compression method
-      u16(0), // last mod time
-      u16(0), // last mod date
-      u32(crc), // CRC-32
-      u32(compressed.length), // compressed size
-      u32(uncompressedSize), // uncompressed size
-      u16(nameBuffer.length), // file name length
-      u16(0), // extra field length
-      u16(0), // file comment length
-      u16(0), // disk number start
-      u16(0), // internal file attributes
-      u32(0), // external file attributes
-      u32(offset), // offset of local header
+      u32(0x02014b50),
+      u16(20),
+      u16(20),
+      u16(UTF8_FLAG),
+      u16(method),
+      u16(0),
+      u16(0),
+      u32(crc),
+      u32(compressed.length),
+      u32(uncompressedSize),
+      u16(nameBuffer.length),
+      u16(0),
+      u16(0),
+      u16(0),
+      u16(0),
+      u32(0),
+      u32(offset),
       nameBuffer,
     ]);
 
@@ -196,8 +187,6 @@ function threadArchiveEntries(thread: OrchestrationThread): ThreadArchiveEntry[]
   ];
 }
 
-// Streams the ZIP as it is produced: one local header+payload chunk per entry,
-// then the central directory and end record.
 export async function* threadArchiveChunks(thread: OrchestrationThread): AsyncGenerator<Buffer> {
   const centralRecords: Buffer[] = [];
   let offset = 0;
@@ -215,14 +204,14 @@ export async function* threadArchiveChunks(thread: OrchestrationThread): AsyncGe
   yield centralDirectoryBody;
 
   yield Buffer.concat([
-    u32(0x06054b50), // end of central directory signature
-    u16(0), // number of this disk
-    u16(0), // disk where central directory starts
-    u16(entryCount), // entries on this disk
-    u16(entryCount), // total entries
-    u32(centralDirectoryBody.length), // size of central directory
-    u32(offset), // offset of central directory
-    u16(0), // comment length
+    u32(0x06054b50),
+    u16(0),
+    u16(0),
+    u16(entryCount),
+    u16(entryCount),
+    u32(centralDirectoryBody.length),
+    u32(offset),
+    u16(0),
   ]);
 }
 

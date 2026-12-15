@@ -1,11 +1,3 @@
-// FILE: transcriptUsage.ts
-// Purpose: Reads the usage and turns Claude Code, Codex and Antigravity keep in their own
-// session files (~/.claude/projects, ~/.codex/sessions, agy's conversation databases) for
-// Usage → Analytics' "This Mac" scope, with a per-file cache: unchanged files are not
-// opened again and grown session files are read from where the last read stopped.
-// Layer: server usage reading (node:fs). Parsing lives in transcriptUsageParsers.ts and
-// antigravityConversationUsage.ts.
-
 import type { Dirent, Stats } from "node:fs";
 import fs from "node:fs/promises";
 import nodePath from "node:path";
@@ -29,8 +21,6 @@ import {
 const FILE_READ_CONCURRENCY = 8;
 const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
-// A longer line is skipped. Usage and prompt lines are small; giant lines are
-// tool output.
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
 // Bytes before the resume point that must still match for a grown file to be
 // read from there; a rotated or rewritten file changes them.
@@ -42,7 +32,6 @@ const MAX_CACHED_RECORDS = 400_000;
 export interface TranscriptRoot {
   readonly provider: TranscriptProvider;
   readonly path: string;
-  /** Managed account homes inside this flavor’s state directory. */
   readonly accountHomes?: boolean;
 }
 
@@ -91,7 +80,6 @@ interface CachedTranscript {
   readonly ino: number;
   readonly size: number;
   readonly mtimeMs: number;
-  /** Just past the last newline read; a grown file resumes here. */
   readonly offset: number;
   readonly guardHash: number;
   readonly guardLength: number;
@@ -111,7 +99,6 @@ export interface TranscriptScan {
 export interface TranscriptUsageReader {
   /** Records from every session file written at or after `sinceMs`. */
   readonly scan: (sinceMs: number) => Promise<TranscriptScan>;
-  /** Records of the agy conversations with these IDs that exist on this machine. */
   readonly readAntigravityConversations?: (
     conversationIds: ReadonlySet<string>,
   ) => Promise<ReadonlyMap<string, ReadonlyArray<TranscriptRecord>>>;
@@ -134,7 +121,6 @@ async function readDirectory(path: string): Promise<ReadonlyArray<Dirent> | null
   }
 }
 
-/** Every `.jsonl` under `root`, subagent folders included. Null when `root` is missing. */
 async function listJsonlFiles(root: string): Promise<ReadonlyArray<string> | null> {
   const top = await readDirectory(root);
   if (top === null) return null;
@@ -155,7 +141,6 @@ async function listJsonlFiles(root: string): Promise<ReadonlyArray<string> | nul
   return found;
 }
 
-/** Every agy conversation database under one root. */
 async function listConversationFiles(root: TranscriptRoot): Promise<ReadonlyArray<string>> {
   const directories: string[] = [];
   if (root.accountHomes) {

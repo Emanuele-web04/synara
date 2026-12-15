@@ -45,14 +45,12 @@ export interface DeviceUiTarget {
   readonly role?: string | undefined;
 }
 
-/** "labelled \"Sign in\"" or "with identifier #login-button", for error messages. */
 export function targetPhrase(target: DeviceUiTarget): string {
   return target.identifier === undefined
     ? `labelled ${JSON.stringify(target.label ?? "")}`
     : `with identifier ${describeTarget(target)}`;
 }
 
-/** How a target reads in messages: `"Sign in"`, `#login-button`, or both. */
 export function describeTarget(target: DeviceUiTarget): string {
   const parts = [
     ...(target.identifier === undefined ? [] : [`#${target.identifier}`]),
@@ -111,7 +109,6 @@ export function isTargetable(node: DeviceUiNode): boolean {
   return (node.frame.width > 0 && node.frame.height > 0) || node.activationPoint !== null;
 }
 
-/** Only a node with a label of its own can be named, or usefully listed back. */
 function labelledNodes(root: DeviceUiNode): readonly DeviceUiNode[] {
   return flattenUiTree(root, childrenOf).filter(
     (node) => node.label !== null && node.label.length > 0 && isTargetable(node),
@@ -124,12 +121,10 @@ function identifiedNodes(root: DeviceUiNode, identifier: string): readonly Devic
   );
 }
 
-/** Every label currently rendered, used to tell a moving list from a stuck one. */
 export function visibleLabels(root: DeviceUiNode): string[] {
   return labelledNodes(root).map((node) => node.label as string);
 }
 
-/** Where a tap on this node lands: its own control point, else the frame centre. */
 function tapPointForNode(node: DeviceUiNode): DeviceUiPoint {
   return uiTreeActivationPoint(node);
 }
@@ -199,7 +194,6 @@ export function findTarget(root: DeviceUiNode, target: DeviceUiTarget): DeviceUi
   return { point: tapPointForNode(match.node), node: match.node, onScreen: match.onScreen };
 }
 
-/** Identifiers on screen, for an identifier that matched nothing. */
 function identifierCandidates(root: DeviceUiNode): string[] {
   return flattenUiTree(root, childrenOf)
     .filter((node) => node.identifier && isTargetable(node) && isOnScreen(node, root))
@@ -341,7 +335,6 @@ export function planScrollStep(node: DeviceUiNode, root: DeviceUiNode): DeviceSc
   return { fromX: midX, fromY: from, toX: midX, toY: to, durationMs: SCROLL_SWIPE_DURATION_MS };
 }
 
-/** The two shapes a tap request can take, once validated. */
 export type DeviceTapRequest =
   | { readonly kind: "point"; readonly x: number; readonly y: number }
   | { readonly kind: "element"; readonly target: DeviceUiTarget };

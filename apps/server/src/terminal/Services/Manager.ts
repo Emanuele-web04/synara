@@ -1,11 +1,3 @@
-/**
- * TerminalManager - Terminal session orchestration service interface.
- *
- * Owns terminal lifecycle operations, output fanout, and session state
- * transitions for thread-scoped terminals.
- *
- * @module TerminalManager
- */
 import {
   TerminalAckOutputInput,
   TerminalClearInput,
@@ -41,7 +33,6 @@ export interface TerminalSessionState {
   exitCode: number | null;
   exitSignal: number | null;
   updatedAt: string;
-  /** Last open/reattach time; used as an archive-cleanup generation fence. */
   lastOpenedAt: string;
   cols: number;
   rows: number;
@@ -58,17 +49,13 @@ export interface TerminalSessionState {
   managedAgentObserved: boolean;
   runtimeEnv: Record<string, string> | null;
   providerAuthInstanceId?: string;
-  /** The sign-in CLI only prints its link; the client opens it. */
   clientOpensSignInLink?: boolean;
-  /** Buffered shell input used to detect canonical CLI commands at submit time. */
   pendingInputBuffer: string;
   /** Live terminal-mode mirror used to replay input modes after renderer reattach. */
   modeReplayTracker: TerminalModeReplayTracker | null;
-  /** Buffered output chunks awaiting flush (output batching). */
   pendingOutputChunks: string[];
   /** Total UTF-8 byte length of buffered output chunks. */
   pendingOutputLength: number;
-  /** Timer handle for the next scheduled output flush. */
   outputFlushTimer: ReturnType<typeof setTimeout> | null;
   /** Monotonic timestamp (ms) of the previous output flush, used for leading-edge interactive sends. */
   lastOutputFlushAt: number;
@@ -117,23 +104,11 @@ export interface TerminalCloseOpenedAtOrBeforeInput {
   readonly openedAtOrBefore: string;
 }
 
-/**
- * TerminalManagerShape - Service API for terminal session lifecycle operations.
- */
 export interface TerminalManagerShape {
-  /**
-   * Open or attach to a terminal session.
-   *
-   * Reuses an existing session for the same thread/terminal id and restores
-   * persisted history on first open.
-   */
   readonly open: (
     input: TerminalOpenInput,
   ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
 
-  /**
-   * Write input bytes to a terminal session.
-   */
   readonly write: (input: TerminalWriteInput) => Effect.Effect<void, TerminalError>;
 
   /**
@@ -141,14 +116,8 @@ export interface TerminalManagerShape {
    */
   readonly ackOutput: (input: TerminalAckOutputInput) => Effect.Effect<void, TerminalError>;
 
-  /**
-   * Resize the PTY backing a terminal session.
-   */
   readonly resize: (input: TerminalResizeInput) => Effect.Effect<void, TerminalError>;
 
-  /**
-   * Clear terminal output history.
-   */
   readonly clear: (input: TerminalClearInput) => Effect.Effect<void, TerminalError>;
 
   /**
@@ -175,20 +144,11 @@ export interface TerminalManagerShape {
     input: TerminalCloseOpenedAtOrBeforeInput,
   ) => Effect.Effect<void, TerminalError>;
 
-  /**
-   * Subscribe to terminal runtime events.
-   */
   readonly subscribe: (listener: (event: TerminalEvent) => void) => Effect.Effect<() => void>;
 
-  /**
-   * Dispose all managed terminal resources.
-   */
   readonly dispose: Effect.Effect<void>;
 }
 
-/**
- * TerminalManager - Service tag for terminal session orchestration.
- */
 export class TerminalManager extends ServiceMap.Service<TerminalManager, TerminalManagerShape>()(
   "synara/terminal/Services/Manager/TerminalManager",
 ) {}

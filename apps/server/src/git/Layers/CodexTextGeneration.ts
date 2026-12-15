@@ -1,7 +1,3 @@
-// FILE: CodexTextGeneration.ts
-// Purpose: Runs schema-constrained Codex CLI text generation against account-owned auth.
-// Layer: Git and orchestration text-generation service.
-
 import {
   Deferred,
   Effect,

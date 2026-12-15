@@ -74,7 +74,6 @@ struct RuntimeSymbol {
 /// `respondsToSelector:` degrades on its own and does not need to fail a probe.
 enum SymbolManifest {
   static let all: [RuntimeSymbol] = [
-    // ── Framebuffer ──────────────────────────────────────────────────
     RuntimeSymbol(
       name: "SimServiceContext", kind: .objcClass, capability: .framebuffer,
       purpose: "entry point to CoreSimulator"),
@@ -97,7 +96,6 @@ enum SymbolManifest {
       kind: .protocolSelector(onProtocol: "SimDisplayRenderable"),
       capability: .framebuffer, purpose: "delivers the display updates that drive the stream"),
 
-    // ── HID ──────────────────────────────────────────────────────────
     RuntimeSymbol(
       name: "lastBootedAt", kind: .selector(onClass: "SimDevice"), capability: .hid,
       purpose: "per-boot identity; detects an externally rebooted simulator whose "
@@ -122,7 +120,6 @@ enum SymbolManifest {
       name: "xpc_connection_enable_sim2host_4sim", kind: .processFunction, capability: .hid,
       purpose: "lets dtuhidd accept payloads from the host", transport: .dtuhid),
 
-    // ── Accessibility ────────────────────────────────────────────────
     RuntimeSymbol(
       name: "AXPTranslator", kind: .objcClass, capability: .accessibility,
       purpose: "translates the guest accessibility tree to host elements"),

@@ -1,17 +1,6 @@
-/**
- * ProviderRuntimeIngestionService - Provider runtime ingestion service interface.
- *
- * Owns background workers that consume provider runtime streams and emit
- * orchestration commands/events.
- *
- * @module ProviderRuntimeIngestionService
- */
 import { ServiceMap } from "effect";
 import type { Effect, Scope } from "effect";
 
-/**
- * ProviderRuntimeIngestionShape - Service API for runtime ingestion lifecycle.
- */
 export interface ProviderRuntimeIngestionShape {
   /**
    * Start ingesting provider runtime events into orchestration commands.
@@ -44,9 +33,6 @@ export interface ProviderRuntimeIngestionShape {
   readonly drain: Effect.Effect<void>;
 }
 
-/**
- * ProviderRuntimeIngestionService - Service tag for runtime ingestion workers.
- */
 export class ProviderRuntimeIngestionService extends ServiceMap.Service<
   ProviderRuntimeIngestionService,
   ProviderRuntimeIngestionShape

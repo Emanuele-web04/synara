@@ -1,13 +1,3 @@
-// FILE: projectNotes.ts
-// Purpose: Shared project notes (HoloBot's notes.rs): what every mate is told about the
-//          repositories in its scope, written by Synara from the Hub work records of ALL mates with
-//          no model call. Per project: the work in flight (who, task, branch) and the tasks that
-//          ended in the last 7 days (outcome, PR number and state, merged or not, branch, the
-//          task's own one-line result), newest first and capped, so mates working in the same
-//          repository know what the others did.
-// Layer: Pure domain logic (no I/O)
-// Exports: buildProjectNotes, ProjectNotes, ProjectNotesTask, PROJECT_NOTES_* limits
-
 import type { HubWorkState } from "@synara/contracts";
 import { threadMentionPathForThreadId } from "@synara/shared/threadMentions";
 
@@ -15,7 +5,6 @@ import { threadMentionPathForThreadId } from "@synara/shared/threadMentions";
 // into the ID of another project or task. The mate can still look it up with the list tools.
 export const isProjectNoteId = (id: string) => /^[a-zA-Z0-9._:-]{1,256}$/u.test(id);
 
-/** Lines per project, in flight first, then the finished tasks newest first. */
 export const PROJECT_NOTES_LINES = 12;
 /** Tasks in flight listed per project (the newest), so finished work still shows. */
 export const PROJECT_NOTES_IN_FLIGHT = 6;
@@ -43,11 +32,8 @@ const IN_FLIGHT_WORDS: Partial<Record<HubWorkState, string>> = {
   waiting: "Waiting on the user",
 };
 
-/** One Hub work record as the notes see it, with what Synara saw on its thread. */
 export interface ProjectNotesTask {
-  /** The repository project the task runs in (the record's target project). */
   readonly projectId: string;
-  /** The mate whose Hub holds the task. */
   readonly mateName: string;
   readonly title: string;
   readonly state: HubWorkState;

@@ -1,10 +1,3 @@
-// FILE: gitAttribution.ts
-// Purpose: The optional "Created with Synara" footer appended to the description of a
-//          pull request Synara creates.
-// Layer: Git text helpers (pure)
-// Exports: PULL_REQUEST_ATTRIBUTION_FOOTER, appendPullRequestAttribution
-
-/** Last line of a pull request description Synara creates. */
 export const PULL_REQUEST_ATTRIBUTION_FOOTER = "Created with [Synara](https://www.trysynara.com/)";
 
 // The linked footer, its plain form, and small URL variations all count as already attributed.

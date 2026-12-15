@@ -1,11 +1,3 @@
-/**
- * OrchestrationCommandReceiptRepository - Repository interface for command receipts.
- *
- * Owns persistence operations for deduplication and status tracking of
- * orchestration command handling.
- *
- * @module OrchestrationCommandReceiptRepository
- */
 import {
   CommandId,
   IsoDateTime,
@@ -53,9 +45,6 @@ export const GetByCommandIdInput = Schema.Struct({
 });
 export type GetByCommandIdInput = typeof GetByCommandIdInput.Type;
 
-/**
- * OrchestrationCommandReceiptRepositoryShape - Service API for command receipts.
- */
 export interface OrchestrationCommandReceiptRepositoryShape {
   /**
    * Insert a command receipt without replacing an existing command identity.
@@ -67,9 +56,6 @@ export interface OrchestrationCommandReceiptRepositoryShape {
     receipt: NewOrchestrationCommandReceipt,
   ) => Effect.Effect<boolean, OrchestrationCommandReceiptRepositoryError>;
 
-  /**
-   * Read a command receipt by command id.
-   */
   readonly getByCommandId: (
     input: GetByCommandIdInput,
   ) => Effect.Effect<
@@ -78,9 +64,6 @@ export interface OrchestrationCommandReceiptRepositoryShape {
   >;
 }
 
-/**
- * OrchestrationCommandReceiptRepository - Service tag for command receipt persistence.
- */
 export class OrchestrationCommandReceiptRepository extends ServiceMap.Service<
   OrchestrationCommandReceiptRepository,
   OrchestrationCommandReceiptRepositoryShape

@@ -661,7 +661,6 @@ function requestedMcpToolCallPresentation(
   const rawParams = Array.isArray(metadata?.tool_params_display)
     ? metadata.tool_params_display
     : toolParamsDisplayFromToolInput(asObject(args?.input));
-  // Preserve the array shape consumed by approval cards even for large inputs.
   const toolParamsDisplay = rawParams?.slice(0, 12).map((entry) => {
     const row = asObject(entry);
     const name = asString(row?.name);
@@ -683,8 +682,6 @@ export function projectProviderRuntimeActivities(
   event: ProviderRuntimeEvent,
   sessionSequence?: number,
 ): ReadonlyArray<OrchestrationThreadActivity> {
-  // Activity `sequence` is a NonNegativeInt. A fractional or negative runtime
-  // counter has to be dropped: carrying it invalidates the whole command.
   const maybeSequence =
     typeof sessionSequence === "number" && Number.isInteger(sessionSequence) && sessionSequence >= 0
       ? { sequence: sessionSequence }
@@ -871,7 +868,6 @@ export function projectProviderRuntimeActivities(
       const detailSubtype = asString(asObject(event.payload.detail)?.subtype);
       const isBackgroundMove = detailSubtype === "background_tasks_changed";
       const isClaudeRetry = event.provider === "claudeAgent" && detailSubtype === "api_retry";
-      // Claude Monitor events that woke the agent, read back from its transcript.
       const isMonitorEvent = event.provider === "claudeAgent" && detailSubtype === "monitor_event";
       const willRetry =
         event.payload.willRetry === true || asObject(event.payload.detail)?.willRetry === true;
@@ -1056,8 +1052,6 @@ export function projectProviderRuntimeActivities(
               ? { subagentTitle: truncateDetail(event.payload.subagentTitle) }
               : {}),
             detail: truncateDetail(event.payload.summary ?? event.payload.description),
-            // Kept verbatim next to detail: workflow progress encodes
-            // "<phase>: <agent label>" here and the panel parses it back out.
             description: truncateDetail(event.payload.description),
             ...(event.payload.summary ? { summary: truncateDetail(event.payload.summary) } : {}),
             ...(event.payload.lastToolName ? { lastToolName: event.payload.lastToolName } : {}),
@@ -1319,8 +1313,6 @@ export function projectProviderRuntimeActivities(
       if (event.provider !== "claudeAgent") return [];
       const failed = Boolean(nonEmptyTrimmed(event.payload.error));
       if (!failed && event.payload.isAuthenticating === undefined) return [];
-      // Login output and errors can contain credentials or one-time URLs. Only
-      // project the state; raw provider output stays out of the transcript.
       return [
         {
           id: event.eventId,

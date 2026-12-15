@@ -43,7 +43,6 @@ export interface OrchestrationProjectionCatchUpStatus {
   readonly inFlight: boolean;
   readonly retryAttempts: number;
   readonly lastFailure: string | null;
-  /** Journal head the per-projector lag below is measured against. */
   readonly highWaterSequence: number;
   /** Events behind the journal head, per projector cursor; only lagging projectors appear. */
   readonly lagByProjector: Readonly<Record<string, number>>;
@@ -51,9 +50,6 @@ export interface OrchestrationProjectionCatchUpStatus {
   readonly missingProjectors: ReadonlyArray<string>;
 }
 
-/**
- * OrchestrationEngineShape - Service API for orchestration command and event flow.
- */
 export interface OrchestrationEngineShape {
   /** Reject new normal mutations while retaining reserved lifecycle progress. */
   readonly quiesce: Effect.Effect<void>;
@@ -61,10 +57,8 @@ export interface OrchestrationEngineShape {
   /** Resolve after admitted commands finish their hot commit and ordered publication. */
   readonly drain: Effect.Effect<void>;
 
-  /** Reject all admission, finish admitted commands, then stop the command workers. */
   readonly stop: Effect.Effect<void>;
 
-  /** Current supervised projection-recovery state for health and diagnostics. */
   readonly getProjectionCatchUpStatus: Effect.Effect<OrchestrationProjectionCatchUpStatus>;
 
   /**
@@ -113,10 +107,8 @@ export interface OrchestrationEngineShape {
     turnId?: import("@synara/contracts").TurnId,
   ) => Effect.Effect<boolean, OrchestrationEventStoreError>;
 
-  /** Capture the durable orchestration event-log high-water sequence. */
   readonly getEventHighWaterSequence: Effect.Effect<number, OrchestrationEventStoreError>;
 
-  /** Capture the latest durable event sequence that assigned one thread's title. */
   readonly getThreadTitleHighWaterSequence: (
     threadId: string,
   ) => Effect.Effect<number, OrchestrationEventStoreError>;
@@ -185,10 +177,6 @@ export interface OrchestrationEngineShape {
   readonly streamDomainEvents: Stream.Stream<OrchestrationEvent>;
 }
 
-/**
- * OrchestrationEngineService - Service tag for orchestration engine access.
- *
- */
 export class OrchestrationEngineService extends ServiceMap.Service<
   OrchestrationEngineService,
   OrchestrationEngineShape

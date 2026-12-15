@@ -1,10 +1,3 @@
-// FILE: studioGeneratedImages.ts
-// Purpose: Copy Codex-generated images into a Studio workspace and persist direct
-//          thread attribution without moving the transcript's original image file.
-// Layer: Server Studio output helper
-// Exports: Studio image naming, validated atomic copy, and copy+attribution helpers
-// Depends on: node fs promises, Codex generated-image roots, Studio outputs payload shape
-
 import { constants as fileSystemConstants } from "node:fs";
 import { copyFile, link, mkdir, readFile, realpath, stat, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -43,7 +36,6 @@ function datePrefix(createdAt: string): string {
     : timestamp.toISOString().slice(0, "YYYY-MM-DD".length);
 }
 
-/** Builds a dated, readable name; collision 1 is the unsuffixed preferred name. */
 export function studioGeneratedImageFileName(input: {
   readonly sourcePath: string;
   readonly createdAt: string;

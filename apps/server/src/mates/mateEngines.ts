@@ -1,11 +1,5 @@
-// FILE: mateEngines.ts
-// Purpose: Which providers a new mate can start on, best first (SynMate, Beta).
-// Layer: Pure mate engine policy
-// Exports: STRONG_MATE_PROVIDERS, rankMateProviders
-
 import { DEFAULT_MODEL_BY_PROVIDER, type ProviderKind } from "@synara/contracts";
 
-/** Providers SynMate prefers for its own chat, in order. */
 export const STRONG_MATE_PROVIDERS: readonly ProviderKind[] = ["codex", "claudeAgent"];
 
 /**

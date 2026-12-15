@@ -39,7 +39,6 @@ export function isAntigravitySshSession(env: NodeJS.ProcessEnv): boolean {
   return SSH_SESSION_KEYS.some((key) => env[key]);
 }
 
-/** The environment with agy's SSH switch on when the account uses agy's file store. */
 export function withAntigravityFileTokenStore(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,

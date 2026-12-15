@@ -34,8 +34,6 @@ export function selectClaudeHistoryPage(
               .join("\n")
           : "";
     if (!text.trim()) continue;
-    // Only display text crosses the child-process boundary. Tool results,
-    // images and thinking remain in the native copy used for continuation.
     const projected = { ...entry, message: { content: text } };
     const size = Buffer.byteLength(JSON.stringify(projected));
     if (size > 1024 * 1024) {

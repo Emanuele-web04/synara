@@ -1,10 +1,3 @@
-// FILE: delegationSettle.ts
-// Purpose: Decides where a delegation stands from the target mate's turns and Hub work: still
-//          sent, working, waiting on the user, or settled (completed / failed). Pure, so the
-//          reactor can re-run it on every event and after restarts without bookkeeping.
-// Layer: Pure domain logic (no I/O)
-// Exports: evaluateDelegationSettlement, DELEGATION_SETTLE_GRACE_MS, ACTIVE_ITEM_STATES
-
 import type { HubWorkState } from "@synara/contracts";
 
 /**
@@ -29,11 +22,8 @@ export interface SettleItem {
   readonly updatedAt: string;
 }
 
-/** A delegation the target mate handed on from its own thread. */
 export interface SettleOnward {
-  /** The target's turn that handed it on. */
   readonly fromTurnId: string | null;
-  /** The report message that wakes the target with its result, once one was sent. */
   readonly reportMessageId: string | null;
   /** When it was reported back, or stopped by the user (then without a report message). */
   readonly reportedAt: string | null;
@@ -58,10 +48,8 @@ const FAILED_ITEM_STATES: ReadonlySet<HubWorkState> = new Set(["failed", "cancel
 const time = (iso: string | null) => (iso ? Date.parse(iso) || 0 : 0);
 
 export function evaluateDelegationSettlement(input: {
-  /** The delegation's own message in the target mate's thread. */
   readonly messageId: string;
   readonly turns: readonly SettleTurn[];
-  /** Pending messages of later turns that belong to the delegation (the Hub's own wakes). */
   readonly attributableMessageIds: ReadonlySet<string>;
   readonly items: readonly SettleItem[];
   /**

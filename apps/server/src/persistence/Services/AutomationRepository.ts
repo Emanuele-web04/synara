@@ -69,7 +69,6 @@ export const SetAutomationWatchGateStateInput = Schema.Struct({
   state: Schema.fromJsonString(AutomationWatchGateState),
 });
 export type SetAutomationWatchGateStateInput = typeof SetAutomationWatchGateStateInput.Type;
-/** A watch gate value to commit together with a claimed run (createRunAndIncrementDefinition). */
 export type AutomationWatchGateStateWrite = Omit<SetAutomationWatchGateStateInput, "id">;
 
 export const AttachAutomationDefinitionThreadInput = Schema.Struct({
@@ -399,7 +398,6 @@ export interface AutomationRepositoryShape {
   readonly createRun: (
     input: CreateAutomationRunInput,
   ) => Effect.Effect<AutomationRun, AutomationRepositoryError>;
-  /** Atomically inserts a fresh run, claims the definition, and advances its schedule. */
   readonly createRunAndIncrementDefinition: (
     input: CreateAutomationRunInput,
     scheduleAdvance?: {

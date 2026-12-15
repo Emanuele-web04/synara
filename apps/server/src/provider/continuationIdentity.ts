@@ -1,7 +1,3 @@
-// FILE: continuationIdentity.ts
-// Purpose: Identifies provider-native session storage independently from account/runtime options.
-// Layer: Server provider utility.
-
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -116,7 +112,6 @@ function sharedCodexContinuationIdentity(
   )}`;
 }
 
-// Keep the launch bound to the selected account's base home as well as Synara's store.
 function privateCodexStorageIdentity(
   importHome: string,
   input: ReturnType<typeof codexContinuationInput>,

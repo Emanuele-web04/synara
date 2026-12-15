@@ -1,8 +1,3 @@
-// FILE: providerUsage/providers/droidCredentials.ts
-// Purpose: Read Factory CLI v2 credentials without modifying or refreshing them. Modern Droid
-// stores an AES-256-GCM encrypted credential file whose key lives in the OS credential store
-// (read through bounded OS utility processes), or beside it in keyfile mode.
-
 import { createDecipheriv } from "node:crypto";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";

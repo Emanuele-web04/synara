@@ -1,8 +1,3 @@
-// FILE: OpenCodeDiscovery.ts
-// Purpose: Pure normalization for OpenCode-compatible model, agent, and command discovery.
-// Layer: Server provider domain
-// Exports: Discovery inventory inputs and canonical provider discovery projections.
-
 import type {
   ProviderListAgentsResult,
   ProviderListCommandsResult,

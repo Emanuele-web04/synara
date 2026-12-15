@@ -91,7 +91,6 @@ const makeProviderSessionReaper = (options?: ProviderSessionReaperLiveOptions) =
     );
 
     const start: ProviderSessionReaperShape["start"] = () => {
-      // With cleanup disabled, skip both the startup sweep and the repeating fiber.
       if (inactivityThresholdMs === 0) return Effect.void;
       return Effect.forkScoped(
         runSweepSafely.pipe(Effect.repeat(Schedule.spaced(Duration.millis(sweepIntervalMs)))),

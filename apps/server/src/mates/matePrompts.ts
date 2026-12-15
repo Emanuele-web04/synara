@@ -1,20 +1,3 @@
-// FILE: matePrompts.ts
-// Purpose: Texts SynMate sends to models: the per-turn mate context section (identity, scope,
-//          pinned skills, roster, delegation rules, the chat style: short messages, the user
-//          kept posted with a line before each step, the answer last, and the tasks it started
-//          that ended without a word to the user, the shared project notes, SynMate's global
-//          memory and the other mates' memory), the delegation message a target mate
-//          receives, the report a requester receives when delegated work settles, and the report
-//          that wakes a mate whose own tasks ended while it stayed silent.
-// Layer: Pure domain logic (no I/O)
-//          It also holds what replaces the Hub coordinator rules for a mate: the intro of its Hub
-//          context and the prompt of its own wake.
-// Exports: MATE_CHAT_STYLE_LINES, renderMateHubIntro, MATE_WAKE_PROMPT,
-//          renderMateContextSection, renderProjectNotesLines,
-//          compactMemoryIndex, renderDelegationMessage, renderDelegationReport,
-//          renderOwnTaskReport, renderOwnTaskFallback, describeObservedTask,
-//          summarizeDelegationResult, renderMateGreeting
-
 import {
   MATE_DELEGATION_MAX_DEPTH,
   MATE_DELEGATIONS_PER_TURN,
@@ -28,10 +11,8 @@ import { COORDINATOR_CHECKIN_SILENT_SENTINEL } from "@synara/shared/coordinatorC
 
 import { isProjectNoteId, type ProjectNotes } from "./projectNotes.ts";
 
-/** Budget for the whole mate section; the Hub packet keeps its own 32k budget. */
 export const MATE_CONTEXT_MAX_CHARS = 12_000;
 const ROSTER_MEMORY_MAX_CHARS = 480;
-/** SynMate's memory as every other mate reads it: the user's global preferences. */
 const GLOBAL_MEMORY_MAX_CHARS = 1_500;
 /** All project notes together; the roster after them must still fit the section. */
 const PROJECT_NOTES_MAX_CHARS = 3_000;
@@ -56,7 +37,6 @@ export interface MateRosterEntry {
   readonly scopeLabel: string;
   readonly busy: boolean;
   readonly memoryIndex: string;
-  /** Names of the projects it owns as a whole (mateRouting); shown to SynMate only. */
   readonly owns?: readonly string[];
 }
 
@@ -221,7 +201,6 @@ export interface ObservedTask {
 
 const padClock = (value: number) => String(value).padStart(2, "0");
 
-/** "14:05" in the server's local time. */
 function clockTime(iso: string): string | null {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
@@ -235,7 +214,6 @@ function usageLimitText(usageLimit: ObservedTask["usageLimit"]): string | null {
   return until ? `paused by usage limit until ${until}` : "paused by usage limit";
 }
 
-/** "PR #12 open, mergeable, checks passing, 3 files +40 −5 (url); branch fix-x; last turn completed". */
 function checksText(checks: ObservedTask["checks"]): string | null {
   if (!checks) return null;
   if (checks.state === "none") return "no checks";
@@ -286,7 +264,6 @@ export interface FinishedWorkGroup {
   readonly stillRunning: readonly string[];
   /** Nothing else for the request runs (or a task failed): the mate must speak. */
   readonly mustSpeak: boolean;
-  /** Steps the mate may still start on its own for this request. */
   readonly stepsLeft: number;
 }
 
@@ -408,9 +385,7 @@ export function renderMateContextSection(input: {
   readonly controlWithoutAsking: boolean;
   /** Tasks it started that ended without a word to the user (see renderFinishedWorkLines). */
   readonly finishedWork?: readonly FinishedWorkGroup[];
-  /** Work by every mate in the projects of this mate's scope (see projectNotes.ts). */
   readonly projectNotes?: readonly ProjectNotes[];
-  /** SynMate's MEMORY.md index, for a mate other than SynMate: the user's global preferences. */
   readonly globalMemoryIndex?: string;
 }): string {
   const { mate, roster, delegation } = input;
@@ -574,7 +549,6 @@ const IRREGULAR_FIRST_PERSON: ReadonlyMap<string, string> = new Map([
   ["goes", "go"],
 ]);
 
-/** "reviews" → "review", "fixes" → "fix", "carries" → "carry", "has" → "have"; else null. */
 function firstPersonOf(word: string): string | null {
   const lower = word.toLowerCase();
   const irregular = IRREGULAR_FIRST_PERSON.get(lower);
@@ -623,7 +597,6 @@ function roleSentence(role: string): string {
       ? `I ${lowerLead(lead)}${text.slice(lead.length)}.`
       : `I work on ${lowerLead(lead)}${text.slice(lead.length)}.`;
   }
-  // Rewrite the lead verb and each verb coordinated with it ("…, fixes bugs and opens PRs").
   let out = thirdPerson;
   let cursor = lead.length;
   for (let index = 1; index < words.length; index += 1) {
@@ -649,7 +622,6 @@ function roleSentence(role: string): string {
   return `I ${out}${text.slice(cursor)}.`;
 }
 
-/** The first message of a mate's chat: who it is, its role in its own words, what to ask it. */
 export function renderMateGreeting(input: {
   readonly kind: "main" | "mate";
   readonly name: string;
@@ -698,7 +670,6 @@ export interface DelegationReportEntry {
     readonly prUrl: string | null;
     readonly branch: string | null;
     readonly threadId: string | null;
-    /** What Synara saw on the task's thread (describeObservedTask). */
     readonly observed?: string | null;
   }>;
 }

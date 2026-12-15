@@ -1,8 +1,3 @@
-/**
- * Grok ACP support - builds the Grok Build stdio command and resolves auth.
- *
- * @module GrokAcpSupport
- */
 import { type GrokModelOptions, type RuntimeMode } from "@synara/contracts";
 import { Effect, Layer, Scope, ServiceMap } from "effect";
 import * as AcpErrors from "./AcpErrors.ts";

@@ -451,7 +451,6 @@ interface PiSessionContext {
    * array elements are the exact objects handed to the SDK at session start.
    */
   gatewayTools: ToolDefinition[];
-  /** Wraps rebuilt gateway tools exactly like session start does. */
   readonly gatewayDefineTool: (tool: ToolDefinition) => ToolDefinition;
   readonly lifecycleGeneration?: string;
   runtime: PiAgentRuntime;
@@ -1889,7 +1888,6 @@ export async function refreshPiOpenRouterModels(
   const environment =
     options.environment ??
     (options.instanceId !== undefined && options.instanceId !== PROVIDER ? {} : process.env);
-  // Explicit extension catalogs and custom endpoints own their model metadata.
   if (
     environment.PI_OFFLINE !== undefined ||
     runtime.getRegisteredProviderIds().includes("openrouter") ||
@@ -1911,7 +1909,6 @@ export async function refreshPiOpenRouterModels(
   const models = new Map(base.getModels().map((model) => [model.id, model]));
   for (const model of live) models.set(model.id, model);
   const otherModels = base.getAllModels?.().filter((model) => !isModelType(model, "chat")) ?? [];
-  // Native providers remain below models.json, preserving user model overrides.
   await registerPiNativeCatalog(runtime, {
     ...base,
     getModels: () => [...models.values()],
@@ -2799,7 +2796,6 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
         }
       });
 
-    // /reload only exists as a bare text command — attachments make it a prompt.
     const isPiReloadPayload = (payload: { text: string; images: ImageContent[] }) =>
       payload.images.length === 0 && isPiReloadCommand(payload.text);
 

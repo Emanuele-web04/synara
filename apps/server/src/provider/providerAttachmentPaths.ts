@@ -1,8 +1,3 @@
-// FILE: providerAttachmentPaths.ts
-// Purpose: Resolves persisted attachment identities to provider-readable storage paths.
-// Layer: Orchestration/provider boundary utility
-// Depends on: managed attachment persistence and the legacy attachment layout.
-
 import { statSync } from "node:fs";
 
 import type { ChatAttachment, ProviderKind, ThreadId } from "@synara/contracts";

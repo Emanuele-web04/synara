@@ -17,9 +17,6 @@ const SETTLE_EVENT_TYPES: ReadonlySet<OrchestrationEvent["type"]> = new Set([
   "thread.session-stop-requested",
 ]);
 
-// Turn-ownership signals: who started the worker's active turn decides
-// whether the ladder may steer it (coordinator/ladder only) and re-arms
-// monitoring on terminally settled workers.
 const TURN_REQUEST_EVENT_TYPES: ReadonlySet<OrchestrationEvent["type"]> = new Set([
   "thread.turn-start-requested",
   "thread.turn-queued",

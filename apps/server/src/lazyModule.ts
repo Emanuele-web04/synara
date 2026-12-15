@@ -1,8 +1,3 @@
-// FILE: lazyModule.ts
-// Purpose: Builds memoized dynamic-import loaders for heavy dependencies.
-// Layer: Server infrastructure utility
-// Exports: lazyModule
-
 /**
  * Wraps a dynamic `import()` in a memoized loader so a heavy dependency is
  * resolved and evaluated at most once, and only when a code path actually needs

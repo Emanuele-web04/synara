@@ -210,7 +210,6 @@ export function terminalSafeLabel(label: string): string {
 export async function runRemotePairingCode(input: {
   readonly request: (request: RemoteAccessRequest) => Promise<RemoteAccessResult>;
   readonly write: (text: string) => void;
-  /** How the user invoked `synara`, including `--home-dir`, for follow-up commands. */
   readonly commandPrefix: string;
   readonly qr: boolean;
   readonly wait: boolean;

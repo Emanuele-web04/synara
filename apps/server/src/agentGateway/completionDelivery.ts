@@ -26,7 +26,6 @@ const PRE_START_FAILURE_SETTLE_MS = 30_000;
 const GOAL_RUN_NOTE =
   "This thread now pursues a goal and keeps working after this run. This is the result of its initial run only, not of the goal; read the thread for its current progress.";
 
-/** Several creation calls in one turn are one piece of delegated work. */
 const wavesByCreatorTurn = (wakes: ReadonlyArray<GatewayCompletionWake>) => {
   const waves = new Map<string, GatewayCompletionWake[]>();
   for (const wake of wakes) {
@@ -36,7 +35,6 @@ const wavesByCreatorTurn = (wakes: ReadonlyArray<GatewayCompletionWake>) => {
   return [...waves.values()];
 };
 
-/** Stores each finished initial run once and records it on its creator. */
 const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
   Effect.gen(function* () {
     const { repository, snapshotQuery, projectionTurns, orchestrationEngine } = dependencies;
@@ -76,7 +74,6 @@ const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
             !(yield* repository.hasCompletedRun(row.childThreadId, turn.turnId))
           )
             return;
-          // A goal keeps the child working past its initial run, which is all this reports.
           const goalRun = yield* repository.hasGoalHistory(
             row.childThreadId,
             turn?.completedAt ?? failure?.completedAt ?? new Date().toISOString(),
@@ -138,7 +135,6 @@ const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
         // Replays must use the frozen result's timestamp, never the current clock.
         const createdAt = result.completedAt ?? row.createdAt;
         if (available) {
-          // The decider checks archive state inside the command queue too.
           yield* orchestrationEngine.dispatch({
             type: "thread.activity.append",
             commandId: CommandId.makeUnsafe(`gateway-completion:${row.childThreadId}`),
@@ -186,13 +182,11 @@ const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
     return pendingRows.length > 0;
   });
 
-/** Resumes each idle creator once for the delegated work one of its turns started. */
 const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
   Effect.gen(function* () {
     const { repository, snapshotQuery, projectionTurns, orchestrationEngine } = dependencies;
     const pendingWakes = yield* repository.pendingWakes();
     for (const wave of wavesByCreatorTurn(pendingWakes)) {
-      // The first wave carries the follow-up for every finished wave of its turn.
       const wake = wave[0]!;
       const finishWave = (operationIds: ReadonlyArray<string>) =>
         Effect.forEach(operationIds, (operationId) => repository.finishWake(operationId), {
@@ -210,7 +204,6 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
           latestTurn === null ||
           parent.archivedAt != null ||
           parent.snoozedUntil != null ||
-          // Stop on the turn the wake follows, including a stop of the idle session.
           threadTurnWasStopped(parent, wake.sourceTurnId) ||
           latestTurn.state === "interrupted" ||
           latestTurn.state === "error" ||

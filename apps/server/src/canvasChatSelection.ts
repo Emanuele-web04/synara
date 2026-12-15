@@ -19,7 +19,6 @@ export function readCanvasChatSelection(threadId: ThreadId) {
   return selection;
 }
 
-/** A selected frame (`layerId` null) or element layer, as identifiers and a tag only. */
 export type CanvasSelectedItem = { frameId: string; layerId: string | null; tag: string | null };
 
 /**

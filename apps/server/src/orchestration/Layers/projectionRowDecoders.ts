@@ -1,10 +1,3 @@
-// FILE: projectionRowDecoders.ts
-// Purpose: Zero-allocation fast-path SQLite row decoders for hot projection snapshot queries.
-// Layer: Server orchestration persistence query optimization
-// Exports: tryDecodeProjectionThreadShellRowFast, tryDecodeProjectionThreadRowFast,
-//          tryDecodeThreadActivityRowFast, tryDecodeThreadLatestReplyRowFast, decodeRowsWithSchemaFallback
-// Depends on: @synara/contracts, effect, projectionThreadJsonFields
-
 import {
   OrchestrationThreadActivity,
   THREAD_GOAL_MAX_CHARS,
@@ -96,8 +89,6 @@ function asNullableJson<T>(
   const decoded = decode(value);
   return Option.isSome(decoded) ? decoded.value : FAST_DECODE_FALLBACK;
 }
-
-// ─── Thread row fast decoders ─────────────────────────────────
 
 // Decodes the shared shell columns of a projection_threads row without invoking
 // Effect Schema's AST interpreter on the ~40 mostly-null scalar columns. Returns
@@ -339,7 +330,6 @@ export function tryDecodeProjectionThreadShellRowFast(
   };
 }
 
-// Full thread row fast decoder: extends shell decoding with notes, pinnedMessages, and goalAchievements.
 export function tryDecodeProjectionThreadRowFast(
   raw: unknown,
 ): FastResult<Record<string, unknown>> {
@@ -373,8 +363,6 @@ export function tryDecodeProjectionThreadRowFast(
 const isActivityTone = Schema.is(OrchestrationThreadActivity.fields.tone);
 const isActivityPayload = Schema.is(OrchestrationThreadActivity.fields.payload);
 
-// The thread-detail query returns up to thousands of these rows per open.
-// Use the same contract checks for tone and JSON as the activity schema.
 export function tryDecodeThreadActivityRowFast(raw: unknown) {
   if (raw === null || typeof raw !== "object") return FAST_DECODE_FALLBACK;
   const row = raw as Record<string, unknown>;
@@ -451,8 +439,6 @@ export function tryDecodeThreadLatestReplyRowFast(raw: unknown): FastResult<{
     encodedTextTruncated,
   };
 }
-
-// ─── Batch decoder with exact Schema error fallback ───────────
 
 // Decodes a SQLite result set using the fast path, falling back to Effect Schema
 // only for individual rows that fail fast validation so error messages stay identical.

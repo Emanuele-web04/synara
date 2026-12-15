@@ -99,7 +99,6 @@ export class InsufficientMigrationBackupSpaceError extends Error {
       `Not enough free disk space to back up the database before upgrading it. ` +
         `About ${formatBytes(requiredBytes)} is needed in ${directory}, but only ` +
         `${formatBytes(availableBytes)} is free. Free up disk space and start Synara again.\n` +
-        // The desktop reads this record to explain the block in its own words.
         serializeMigrationBackupSpaceStartupBlock({
           version: 1,
           requiredBytes,
@@ -438,7 +437,6 @@ async function removeOwnedMigrationFile(filePath: string, ownedStat: Stats): Pro
   });
 }
 
-/** Streams an immutable snapshot to an exclusively owned private file. */
 async function transformMigrationBackup(
   sourcePath: string,
   destinationPath: string,
@@ -653,11 +651,8 @@ type MigrationArtifactFamily = {
   readonly directory: string;
   /** Full filename prefix, database basename included. Never matches the live database. */
   readonly prefix: string;
-  /** Accepted encodings share one retention cap. */
   readonly suffixes?: ReadonlyArray<string>;
-  /** How many of the newest members survive. */
   readonly retention: number;
-  /** Members own their SQLite `-wal`/`-shm` sidecars and are reclaimed together. */
   readonly bundled?: boolean;
   readonly protectedMember?: string | undefined;
   /** Repair 0600/regular-file expectations while walking the family. */
@@ -858,7 +853,6 @@ export interface CreateMigrationBackupOptions {
   readonly snapshotCopier?: MigrationSnapshotCopier | undefined;
 }
 
-/** Names for one snapshot attempt. Each attempt owns a fresh scratch directory. */
 function planMigrationSnapshotArtifacts(
   dbPath: string,
   plan: MigrationBackupPlan,
@@ -891,7 +885,6 @@ async function quiescentDatabaseFingerprint(dbPath: string): Promise<string> {
   return fingerprint;
 }
 
-/** Whether a single-row PRAGMA result carries the expected value. */
 const pragmaRowReports = (row: unknown, expected: string) =>
   !!row && typeof row === "object" && Object.values(row).includes(expected);
 
@@ -1402,7 +1395,6 @@ async function inspectMigrationBackupFile(
   backupPath: string,
 ): Promise<SqliteMigrationBackupInspection> {
   if (!isCompressedMigrationBackup(backupPath)) return inspectSqliteMigrationBackup(backupPath);
-  // Match the existing startup partial sweep if inspection is killed mid-stream.
   const temporaryPath = path.join(
     path.dirname(backupPath),
     `.${path.basename(backupPath)}.${randomUUID()}.partial`,
@@ -1733,7 +1725,6 @@ export async function compressSettledMigrationBackups(
   dbPath: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  // A pending recovery owns every backup. This throws on an unreadable marker.
   if ((await readMigrationRecoveryMarker(dbPath)) !== null) return;
   const directory = migrationBackupDirectory(dbPath);
   const isSnapshot = generatedBackupNamePattern(dbPath);

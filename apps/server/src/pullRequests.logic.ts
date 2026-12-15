@@ -9,7 +9,6 @@ import type {
 import type { GitHubInboxPullRequest } from "./git/Services/GitHubCli.ts";
 export { isValidGitHubRepositoryNameWithOwner } from "@synara/shared/githubRepository";
 
-/** Repository-wide PR identity used to coalesce the same remote lookup across local projects. */
 export function repositoryPullRequestIdentityKey(input: {
   repository: string;
   number: number;

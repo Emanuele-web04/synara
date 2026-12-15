@@ -1,7 +1,3 @@
-// FILE: claudeProcessEnv.ts
-// Purpose: Builds Claude subprocess environments that prefer valid local Claude CLI OAuth.
-// Layer: Provider utility shared by Claude runtime sessions and provider health probes.
-// Exports: Claude credentials parsing, path resolution, and env sanitization helpers.
 import { readFileSync } from "node:fs";
 import OS from "node:os";
 import nodePath from "node:path";
@@ -29,7 +25,6 @@ export const CLAUDE_EXTERNAL_AUTH_ENV_KEYS = [
 export const CLAUDE_ACCOUNT_ISOLATION_ENV_KEYS = [
   ...CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS,
   ...CLAUDE_EXTERNAL_AUTH_ENV_KEYS,
-  // Direct Anthropic and gateway identity.
   "ANTHROPIC_CUSTOM_HEADERS",
   "ANTHROPIC_WORKSPACE_ID",
   "CLAUDE_CODE_CLIENT_CERT",
@@ -77,7 +72,6 @@ export const CLAUDE_ACCOUNT_ISOLATION_ENV_KEYS = [
   "CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH",
   "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
   "CLAUDE_CODE_SKIP_MANTLE_AUTH",
-  // Google Cloud Agent Platform (Vertex) and ADC.
   "ANTHROPIC_VERTEX_BASE_URL",
   "ANTHROPIC_VERTEX_PROJECT_ID",
   "CLOUD_ML_REGION",
@@ -97,7 +91,6 @@ export const CLAUDE_ACCOUNT_ISOLATION_ENV_KEYS = [
   "GOOGLE_EXTERNAL_ACCOUNT_TOKEN_TYPE",
   "GOOGLE_TOKEN_INFO_URL",
   "CLAUDE_CODE_SKIP_VERTEX_AUTH",
-  // Microsoft Foundry and Azure DefaultAzureCredential inputs.
   "ANTHROPIC_FOUNDRY_API_KEY",
   "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
   "ANTHROPIC_FOUNDRY_BASE_URL",

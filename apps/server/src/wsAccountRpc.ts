@@ -1,6 +1,4 @@
-// FILE: wsAccountRpc.ts
-// Purpose: The account RPC handlers, as one owner-guarded unit.
-// Layer: server RPC handlers
+// The account RPC handlers, as one owner-guarded unit.
 //
 // Extracted from wsRpc.ts so the owner boundary is enumerable: every handler
 // built here runs behind `requireOwnerRole`, and the tests iterate this

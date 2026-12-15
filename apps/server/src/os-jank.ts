@@ -1,7 +1,3 @@
-// FILE: os-jank.ts
-// Purpose: Smooths over shell/path differences between packaged app launches and login shells.
-// Exports: PATH hydration plus base-dir helpers used by server startup.
-
 import { Effect } from "effect";
 import {
   isShellEnvironmentHydrated,

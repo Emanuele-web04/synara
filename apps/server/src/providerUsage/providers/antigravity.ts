@@ -1,8 +1,3 @@
-// FILE: providerUsage/providers/antigravity.ts
-// Purpose: Convert the native Antigravity quota report (`agy usage`, or `/usage` on older CLIs)
-// into Synara's live usage snapshot.
-// The CLI owns Google sign-in, credential storage, and refresh.
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +19,6 @@ import type { ProviderUsageFetcher } from "../types";
 
 const PROVIDER = "antigravity";
 const SOURCE = "antigravity-cli";
-// Earlier versions may send /usage to the model as a regular prompt in print mode.
 const MINIMUM_NATIVE_USAGE_VERSION = "1.1.11";
 // `agy usage` reads the quota without a model turn. Signed out, it says so and exits, where
 // `--print /usage` starts a Google sign-in.
@@ -34,7 +28,6 @@ const SIGN_IN_PROMPT = "Authentication required. Please visit the URL to log in"
 const USAGE_SIGN_IN_PROMPT = "Please sign in to view account usage";
 const WINDOW_MINUTES = { "5h": 300, weekly: 10_080 } as const;
 
-// Preserve the primary Gemini window labels selected by the existing usage rings.
 function readLimit(value: unknown, groupName: string): ServerProviderUsageLimit | undefined {
   const bucket = asRecord(value);
   const fraction = bucket?.remaining_fraction;
@@ -103,7 +96,6 @@ export const antigravityUsageFetcher: ProviderUsageFetcher = {
     const baseEnvironment = { HOME: ctx.homeDir, ...ctx.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
     let cwd: string | undefined;
     try {
-      // A neutral cwd keeps the quota query outside projects and their local settings.
       cwd = await mkdtemp(join(tmpdir(), "synara-agy-usage-"));
       const probe = await runAntigravityHelperProcess(binaryPath, ["--version"], {
         cwd,

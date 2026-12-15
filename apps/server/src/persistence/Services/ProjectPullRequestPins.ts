@@ -56,12 +56,10 @@ export const SetProjectPullRequestPinnedInput = Schema.Struct({
 export type SetProjectPullRequestPinnedInput = typeof SetProjectPullRequestPinnedInput.Type;
 
 export interface ProjectPullRequestPinsShape {
-  /** List pins for exactly the requested projects in deterministic identity order. */
   readonly listByProjectIds: (
     input: ListProjectPullRequestPinsByProjectIdsInput,
   ) => Effect.Effect<ReadonlyArray<ProjectPullRequestPin>, ProjectPullRequestPinsError>;
 
-  /** Idempotently establish the requested pin state. */
   readonly setPinned: (
     input: SetProjectPullRequestPinnedInput,
   ) => Effect.Effect<void, ProjectPullRequestPinsError>;

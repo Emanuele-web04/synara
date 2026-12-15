@@ -294,12 +294,7 @@ function cuaKey(value: string): string {
   return aliases[key] ?? key;
 }
 
-/** The Cua backend. Cua owns native actions; Synara owns admission,
- * session authority, explicit delivery policy and the provider result. */
 export class CuaComputerBackend implements ComputerBackend {
-  // Focus-neutral semantic writes are a Synara-patch guarantee. Unknown
-  // (pre-handshake) reads as the patched default; `0` is the unpatched
-  // upstream driver, where the property is unverified and unclaimed.
   get focusNeutralSemanticText(): boolean {
     return (this.hostPlatform ?? process.platform) === "darwin" && this.driverNativeRevision !== 0;
   }
@@ -2079,8 +2074,6 @@ export class CuaComputerBackend implements ComputerBackend {
         "unsupported_operation",
       );
     const mods = modifiers?.length ? modifiers.map(cuaKey) : undefined;
-    // CGEvent wheel ticks use negative values for down/right, opposite to
-    // the public pixel deltas. Linux receives named directions below.
     const wheelSign = (this.hostPlatform ?? process.platform) === "darwin" ? -1 : 1;
     const token = target ? this.elementTokens.get(target.node) : undefined;
     if (target && observedComputerTargetNode(target.target) && (!token || dx || mods))
@@ -2160,8 +2153,6 @@ export class CuaComputerBackend implements ComputerBackend {
             "not-dispatched",
             "unsupported_operation",
           );
-        // Snapshot reads rotate native tokens. Compose and verify on the
-        // original retained element inside the driver's semantic lease.
         return this.input(
           "set_value",
           { element_token: token, value, append: true },
@@ -3268,7 +3259,6 @@ export class CuaComputerBackend implements ComputerBackend {
         "not-dispatched",
       );
   }
-  /** The forced-release escape hatch; safe in every host state. */
   async releaseAllShields(): Promise<void> {
     if (!this.endpoint || this.disposed) return;
     const reply = await this.request<CuaReply>(

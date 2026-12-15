@@ -1,12 +1,3 @@
-// FILE: codexHomePaths.ts
-// Purpose: Pure helpers that mirror how codexAppServerManager.ts decides which
-//          CODEX_HOME directory the codex app-server child process runs against.
-//          Centralizing this lets consumers outside the manager (the local image
-//          allowlist, image-path predictions, etc.) stay in sync with the actual
-//          runtime so they don't 404 paths Codex legitimately wrote.
-// Layer: Server utility for paths and account-home identity.
-// Exports: overlay constants, base/overlay home resolvers, write-home + allowlist helpers.
-
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -18,12 +9,10 @@ export const SYNARA_CODEX_HOME_OVERLAY_DIR = "codex-home-overlay";
 export const SYNARA_CODEX_HOME_ACCOUNT_OVERLAYS_DIR = "accounts";
 const CODEX_IMPORT_HOME_NAME = "codex-imports";
 
-/** Private native history for external imports and Mate chats lives under this server's state. */
 export function resolveCodexImportHome(stateDir: string): string {
   return path.join(stateDir, CODEX_IMPORT_HOME_NAME);
 }
 
-/** Each account uses its own config and auth overlay over Synara's import store. */
 export function resolveCodexImportOverlayPath(
   importHome: string,
   sourceConfigPath: string,

@@ -104,7 +104,6 @@ export interface RemoteTlsServerOptions {
   readonly heartbeatIntervalMs?: number;
 }
 
-/** Ends an inner socket whose peer stopped answering pings, which also frees its slot. */
 function keepAlive(inner: WebSocket, intervalMs: number): void {
   let unanswered = 0;
   inner.on("pong", () => {
@@ -180,7 +179,6 @@ export class RemoteTlsServer {
         this.#ws.handleUpgrade(request, socket, head, (inner) => {
           inner.on("error", () => inner.terminate());
           keepAlive(inner, options.heartbeatIntervalMs ?? REMOTE_HEARTBEAT_INTERVAL_MS);
-          // Invoke synchronously: the first frame may accompany the upgrade.
           try {
             Promise.resolve(options.accept(inner, request.url!, context)).catch(() =>
               inner.terminate(),
@@ -343,7 +341,6 @@ export function connectRemoteTls(
   });
 }
 
-/** Inner WS preserves application message boundaries across the TLS byte stream. */
 export async function connectRemoteWebSocket(
   outer: WebSocket,
   anchor: RemoteTlsAnchor,

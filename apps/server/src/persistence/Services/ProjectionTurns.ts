@@ -1,11 +1,3 @@
-/**
- * ProjectionTurnRepository - Projection repository interface for unified turn state.
- *
- * Owns persistence operations for pending starts, running/completed turn lifecycle,
- * and checkpoint metadata in a single projection table.
- *
- * @module ProjectionTurnRepository
- */
 import {
   CheckpointRef,
   IsoDateTime,
@@ -140,21 +132,14 @@ export const ClearCheckpointTurnConflictInput = Schema.Struct({
 export type ClearCheckpointTurnConflictInput = typeof ClearCheckpointTurnConflictInput.Type;
 
 export interface ProjectionTurnRepositoryShape {
-  /**
-   * Inserts or updates the canonical row for a concrete `{threadId, turnId}` turn lifecycle state.
-   */
   readonly upsertByTurnId: (
     row: ProjectionTurnById,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Replaces any existing pending-start placeholder rows for a thread with exactly one latest pending-start row.
-   */
   readonly replacePendingTurnStart: (
     row: ProjectionPendingTurnStart,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /** Records workspace classification on the request's current pending or concrete row. */
   readonly markStartedWithoutGitWorkspace: (input: {
     readonly threadId: ThreadId;
     readonly messageId: MessageId;
@@ -198,13 +183,11 @@ export interface ProjectionTurnRepositoryShape {
     input: ReadonlyArray<GetProjectionTurnByTurnIdInput>,
   ) => Effect.Effect<ReadonlyArray<ProjectionTurnById>, ProjectionRepositoryError>;
 
-  /** One lightweight query for pinned turn states plus current thread existence. */
   readonly getManyWaitSnapshot: (input: {
     readonly threadIds: ReadonlyArray<GetProjectionTurnByTurnIdInput["threadId"]>;
     readonly turns: ReadonlyArray<GetProjectionTurnByTurnIdInput>;
   }) => Effect.Effect<ProjectionTurnWaitSnapshot, ProjectionRepositoryError>;
 
-  /** Resolve one ordered row per agent wait target, including pending provider starts. */
   readonly getManyAgentWaitSnapshots: (input: {
     readonly targets: ReadonlyArray<ProjectionAgentWaitTarget>;
     readonly resolveUnpinned: boolean;
@@ -217,9 +200,6 @@ export interface ProjectionTurnRepositoryShape {
     input: ClearCheckpointTurnConflictInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Hard-deletes all projection rows for a thread, including pending-start placeholders and checkpoint metadata rows.
-   */
   readonly deleteByThreadId: (
     input: DeleteProjectionTurnsByThreadInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;

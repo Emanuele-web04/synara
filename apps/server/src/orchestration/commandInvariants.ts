@@ -31,7 +31,6 @@ import { Effect } from "effect";
 
 import { OrchestrationCommandInvariantError } from "./Errors.ts";
 
-// Delegation Stop uses the ordinary durable interrupt event with a turn-bound target.
 export const MATE_DELEGATION_STOP_COMMAND_PREFIX = "mates:exact-turn-stop:";
 
 function invariantError(commandType: string, detail: string): OrchestrationCommandInvariantError {
@@ -41,7 +40,6 @@ function invariantError(commandType: string, detail: string): OrchestrationComma
   });
 }
 
-// Shared with the web, which predicts archive cascades with the same rule.
 export { threadHasInFlightTurn };
 
 /**
@@ -243,7 +241,6 @@ export function isOrdinaryProjectRow(input: {
   });
 }
 
-/** The rejecting form for explicit assignment commands, where a bad target is an error. */
 export function requireSpaceAssignableProject(input: {
   readonly command: OrchestrationCommand;
   readonly projectTitle: string;
@@ -261,7 +258,6 @@ export function requireSpaceAssignableProject(input: {
   );
 }
 
-// Finds active projects by workspace root using the same comparison rules as import flows.
 export function listActiveProjectsByWorkspaceRoot(
   readModel: OrchestrationReadModel,
   workspaceRoot: string,

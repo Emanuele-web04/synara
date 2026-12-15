@@ -47,7 +47,6 @@ export interface DiffCheckpointsInput {
   readonly toCheckpointRef: CheckpointRef;
   readonly fallbackFromToHead?: boolean;
   readonly ignoreWhitespace: boolean;
-  /** Exact immutable provider patch; reconstruct only from fromCheckpointRef in a private index. */
   readonly providerPatch?: string;
   readonly maxOutputBytes?: number;
 }
@@ -62,13 +61,9 @@ export interface ReverseCheckpointDiffInput {
 export interface DeleteCheckpointRefsInput {
   readonly cwd: string;
   readonly checkpointRefs: ReadonlyArray<CheckpointRef>;
-  /** Purge all revision refs owned by this thread, including crash-orphaned captures. */
   readonly liveThreadId?: ThreadId;
 }
 
-/**
- * CheckpointStoreShape - Service API for checkpoint capture/restore and diff access.
- */
 export interface CheckpointStoreShape {
   /**
    * Check whether cwd is inside a Git worktree.
@@ -79,11 +74,6 @@ export interface CheckpointStoreShape {
    */
   readonly isGitRepository: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 
-  /**
-   * Capture a checkpoint commit and store it at the provided checkpoint ref.
-   *
-   * Uses an isolated temporary Git index and writes a hidden ref.
-   */
   readonly captureCheckpoint: (
     input: CaptureCheckpointInput,
   ) => Effect.Effect<void, CheckpointStoreError>;
@@ -148,9 +138,6 @@ export interface CheckpointStoreShape {
   ) => Effect.Effect<void, CheckpointStoreError>;
 }
 
-/**
- * CheckpointStore - Service tag for checkpoint persistence and restore operations.
- */
 export class CheckpointStore extends ServiceMap.Service<CheckpointStore, CheckpointStoreShape>()(
   "synara/checkpointing/Services/CheckpointStore",
 ) {}

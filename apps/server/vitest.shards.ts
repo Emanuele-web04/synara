@@ -9,7 +9,6 @@ import { createPinnedShardSequencer } from "../../vitest.shards";
  */
 export const PINNED_SERVER_SHARDS: Readonly<Record<number, Readonly<Record<string, number>>>> = {
   3: {
-    // ~22 s of serial test time, natively on shard 3.
     "src/accountLiveActivityReporter.test.ts": 2,
     // The former single ~105 s ProviderCommandReactor.test.ts, split into seven
     // files of at most ~22 s so shard 2's four workers share it instead of one

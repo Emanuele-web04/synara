@@ -260,7 +260,6 @@ function matchesBranchHeadContext(
   return true;
 }
 
-// Normalizes `gh pr view/list` service output into the richer internal PR shape.
 function toPullRequestInfo(pullRequest: GitHubPullRequestSummary): PullRequestInfo {
   return {
     ...pullRequest,
@@ -269,7 +268,6 @@ function toPullRequestInfo(pullRequest: GitHubPullRequestSummary): PullRequestIn
   };
 }
 
-// Detects GitHub's duplicate-PR response from `gh pr create`.
 function isPullRequestAlreadyExistsError(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
@@ -282,7 +280,6 @@ function isPullRequestAlreadyExistsError(error: unknown): boolean {
   );
 }
 
-// Pulls the existing PR URL out of GitHub's duplicate-PR error when present.
 function extractPullRequestUrlFromError(error: unknown): string | null {
   if (!(error instanceof Error)) {
     return null;

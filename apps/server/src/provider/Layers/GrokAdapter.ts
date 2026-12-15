@@ -1,10 +1,5 @@
 import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
-/**
- * GrokAdapterLive - Grok Build CLI (`grok agent ... stdio`) via ACP.
- *
- * @module GrokAdapterLive
- */
 import {
   ApprovalRequestId,
   type GrokModelOptions,
@@ -1162,8 +1157,6 @@ export function makeGrokAdapter(
                 Effect.gen(function* () {
                   yield* logNative(input.threadId, method, params);
                   if (ctx?.activeInteractionMode === "default") {
-                    // A new Default turn is the user's approval to leave the
-                    // provider-native Plan gate and continue with implementation.
                     return makeGrokExitPlanModeApprovedResponse();
                   }
                   const planMarkdown = extractGrokExitPlanMarkdown(params);
@@ -1381,7 +1374,6 @@ export function makeGrokAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      // Content deltas open the visible message; empty starts only add noise.
                     }
                     return;
                   case "AssistantItemCompleted":

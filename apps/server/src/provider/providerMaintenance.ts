@@ -403,7 +403,6 @@ function makeProviderMaintenanceForInstallSource(input: {
   readonly homebrewPackage?: ProviderHomebrewPackageDefinition | null;
   readonly executable?: string | null;
   readonly pathPrepend?: string | null;
-  /** Path that matched install-source detection, used to pin the install tree. */
   readonly commandPath?: string | null;
 }): ProviderMaintenanceCapabilities {
   const { definition, installSource, homebrewPackage, executable, pathPrepend, commandPath } =

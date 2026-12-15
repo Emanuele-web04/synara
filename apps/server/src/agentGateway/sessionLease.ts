@@ -29,7 +29,6 @@ export interface AgentGatewayCapabilityInput {
 /** Lease no optional capabilities. Spelled out so an omission reads as a choice. */
 export const AGENT_GATEWAY_NO_CAPABILITIES: AgentGatewayCapabilityInput = {};
 
-/** The single derivation from session-start facts to gateway capabilities. */
 export function agentGatewayCapabilitiesFor(
   input: AgentGatewayCapabilityInput,
 ): readonly AgentGatewayCapability[] {

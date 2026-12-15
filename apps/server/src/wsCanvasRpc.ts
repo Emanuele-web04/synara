@@ -1,13 +1,3 @@
-// FILE: wsCanvasRpc.ts
-// Purpose: The `canvas.*` RPC handlers and their event stream, as one Pro-gated unit.
-// Layer: server RPC handlers
-//
-// Extracted from wsRpc.ts (as wsAccountRpc.ts is) so the gate is enumerable: every
-// handler built here asks designCanvasAccess before it does any work, and the tests
-// iterate this module's keys, so a canvas RPC added here is gated and covered by
-// construction. Without Synara Pro (or the development opt-in) each one fails with
-// the stable PRO_REQUIRED refusal and the library on disk is left untouched.
-
 import {
   type CanvasAddFontInput,
   type CanvasAssetInput,
@@ -90,9 +80,7 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
         Effect.runFork(Queue.offer(queue, event).pipe(Effect.asVoid));
       };
       const unsubscribe = canvasLibrary.subscribe(publish);
-      // Each live editor client can answer agent screenshot requests.
       const releaseRenderer = registerCanvasRenderClient();
-      // Regaining Pro repairs whatever changed meanwhile with a full refetch.
       const unwatch = onDesignCanvasAccessChange(({ access }) => {
         if (access === "granted") publish({ type: "changed" });
       });
@@ -175,7 +163,6 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
   };
 }
 
-/** Option-returning project lookups (the projection query) as `projectExists`. */
 export const projectExistsFrom =
   <E>(lookup: (projectId: ProjectId) => Effect.Effect<Option.Option<unknown>, E>) =>
   (projectId: ProjectId) =>

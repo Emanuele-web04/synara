@@ -107,7 +107,6 @@ export interface DeviceSwipeGesture {
   readonly toX: number;
   readonly toY: number;
   readonly durationMs: number;
-  /** Set for a swipe that starts on an edge: back, notification shade, home, Control Center. */
   readonly edge?: DeviceTouchEdge | undefined;
 }
 
@@ -123,11 +122,9 @@ export interface DeviceTypeTextOutcome {
 export interface DeviceLaunchOptions {
   /** Kill a running copy first, so the launch starts from a cold process. */
   readonly terminateExisting?: boolean | undefined;
-  /** Environment for the app process (passed as `SIMCTL_CHILD_*`). */
   readonly environment?: Readonly<Record<string, string>> | undefined;
 }
 
-/** One environment change; see `DeviceBackend.configure`. */
 export type DeviceConfiguration =
   | { readonly kind: "appearance"; readonly appearance: "light" | "dark" }
   | { readonly kind: "content-size"; readonly category: string }
@@ -144,7 +141,6 @@ export interface DeviceLogQuery {
   readonly bundleId: string;
   /** How far back to read, in seconds. */
   readonly sinceSeconds: number;
-  /** Lowest unified-log level to include. */
   readonly level: "error" | "default" | "info" | "debug";
   /** Case-insensitive substring every returned line must contain. */
   readonly contains?: string | undefined;
@@ -164,13 +160,11 @@ export interface DeviceCrashReport {
 export interface DeviceLogResult {
   readonly bundleId: string;
   readonly process: string | null;
-  /** Unified log (os_log, Logger, NSLog) for the app's process. */
   readonly log: readonly string[];
   /** stdout/stderr (`print`) of the last launch through Synara, when captured. */
   readonly console: readonly string[];
   readonly consoleUnavailableReason?: string;
   readonly crashes: readonly DeviceCrashReport[];
-  /** Lines dropped by `limit`, across both streams. */
   readonly omitted: number;
 }
 
@@ -183,10 +177,6 @@ export interface DeviceKeyEvent {
 export interface DeviceBackend {
   readonly platform: DevicePlatform;
 
-  /**
-   * Whether the pane can run at all, and which setup steps remain. Cheap enough
-   * to call on every list; backends cache their own probes.
-   */
   availability(): Promise<DeviceAvailability>;
 
   /**
@@ -208,9 +198,7 @@ export interface DeviceBackend {
   ): Promise<DeviceLaunchAppResult>;
   openUrl(udid: string, url: string): Promise<void>;
 
-  /** `holdMs` above ~500 is a long press. */
   tap(udid: string, x: number, y: number, options?: DeviceTapOptions): Promise<void>;
-  /** Live finger contact (`down` / `move` / `up`) for interactive pane tracking. */
   touch?(
     udid: string,
     phase: DeviceTouchPhase,
@@ -263,7 +251,6 @@ export interface DeviceBackend {
 
   /** Change one piece of simulator state an E2E test needs to control. */
   configure(udid: string, configuration: DeviceConfiguration): Promise<void>;
-  /** Recent logs and crash reports for one app. */
   readLogs(udid: string, query: DeviceLogQuery): Promise<DeviceLogResult>;
 
   /**
@@ -289,6 +276,5 @@ export interface DeviceBackend {
    */
   onStreamInterrupted?(listener: (udid: string, reason: string) => void): () => void;
 
-  /** Release every process, socket, and timer the backend owns. */
   dispose(): Promise<void>;
 }

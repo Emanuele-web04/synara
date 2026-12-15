@@ -1,5 +1,4 @@
-// FILE: providerUsage/index.ts
-// Purpose: Orchestrate the live provider-usage fetchers — defensive batch fetch (one failure never
+// Orchestrate the live provider-usage fetchers — defensive batch fetch (one failure never
 // blocks the others), per-provider snapshot caching with single-flight coalescing, and enrichment
 // of Codex/Claude live snapshots with the locally-derived token-total usage lines. Exposes both a
 // plain async API (for tests) and an Effect that reads ServerConfig (for the WS RPC handler).
@@ -154,7 +153,6 @@ async function resolveCredentialKey(
   }
 }
 
-/** Test-only: drop the snapshot cache and any in-flight coalescing state. */
 export function __resetProviderUsageCacheForTests(): void {
   snapshotCache.clear();
   inFlightFetches.clear();
@@ -520,7 +518,6 @@ export const consumeCodexResetCreditEffect = Effect.fn(function* (
   return { outcome } as ServerConsumeCodexResetCreditResult;
 });
 
-// Explicit provider routing inputs exclude volatile Synara control-plane credentials.
 const RECOVERY_ENVIRONMENT_KEYS: Readonly<Partial<Record<ProviderKind, readonly string[]>>> = {
   codex: [
     "HOME",

@@ -13,7 +13,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // One tombstone per purged thread; keeps totalThreads accurate.
   yield* sql`
     CREATE TABLE IF NOT EXISTS profile_stats_deleted_threads (
       thread_id TEXT PRIMARY KEY,
@@ -37,7 +36,6 @@ export default Effect.gen(function* () {
     ON profile_stats_deleted_prompts(thread_id)
   `;
 
-  // Pre-aggregated turn counts per provider/model/reasoning of a purged thread.
   yield* sql`
     CREATE TABLE IF NOT EXISTS profile_stats_deleted_turns (
       thread_id TEXT NOT NULL,
@@ -53,7 +51,6 @@ export default Effect.gen(function* () {
     ON profile_stats_deleted_turns(thread_id)
   `;
 
-  // Pre-aggregated skill/agent usage counts of a purged thread.
   yield* sql`
     CREATE TABLE IF NOT EXISTS profile_stats_deleted_skills (
       thread_id TEXT NOT NULL,

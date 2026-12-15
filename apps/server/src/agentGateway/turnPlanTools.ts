@@ -1,11 +1,3 @@
-// FILE: turnPlanTools.ts
-// Purpose: The `synara_update_plan` gateway tool: a Claude session reports its step-by-step plan
-//          for the running turn. Claude Code no longer offers its own task-list tools to current
-//          models, so this is how the turn plan reaches Synara. The gateway validates and
-//          acknowledges; the Claude adapter reads the same input and shows it as the turn's tasks.
-// Layer: Agent Gateway tool (Claude sessions only, through the `turn:plan` capability)
-// Exports: makeAgentGatewayTurnPlanTools, parseTurnPlanSteps, SYNARA_UPDATE_PLAN_TOOL_NAME
-
 import { Effect } from "effect";
 
 import { mcpToolResultError, type McpToolCallResult } from "./protocol.ts";

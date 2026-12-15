@@ -1,7 +1,3 @@
-// FILE: runtimeDependencySmoke.ts
-// Purpose: Exercises lazy runtime imports inside the packaged app without starting provider sessions.
-// Layer: Release verification entrypoint
-
 import { strict as assert } from "node:assert";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -97,8 +93,6 @@ if (!piOnly) {
   await verifyRemoteTlsRuntime();
   if (smokeMode === "remote-tls") process.exit(0);
 
-  // Running these external imports from app.asar exposes peers that the
-  // development install can hide.
   await loadAcpSdk();
   await loadClaudeAgentSdk();
 }

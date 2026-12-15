@@ -64,7 +64,6 @@ export const projectionThreadJsonFields = {
   ).pipe(Schema.withDecodingDefault(() => null)),
 };
 
-// Shell reads skip the three detail columns. Only snapshots add import provenance.
 export function projectionThreadColumns(sql: SqlClient.SqlClient) {
   const shell = sql`
     thread_id AS "threadId",

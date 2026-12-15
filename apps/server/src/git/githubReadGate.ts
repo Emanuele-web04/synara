@@ -13,7 +13,6 @@ import { GitHubCliError } from "./Errors";
 export const GITHUB_READ_SLOTS = 6;
 
 export interface GitHubReadGate {
-  /** Runs a read in one of the shared slots; fails with a `rate-limited` error while paused. */
   readonly withRead: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | GitHubCliError, R>;

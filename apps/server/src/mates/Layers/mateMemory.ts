@@ -1,12 +1,3 @@
-// FILE: mateMemory.ts (MateService helper)
-// Purpose: The I/O half of mate memory, kept out of MateService.ts: reads the Hub work records of
-//          every mate into the shared project notes a mate's turn carries (projectNotes.ts), and
-//          runs the background memory capture of a mate's chat (memoryCapture.ts): one review
-//          through the text model the user picked in Settings, saved with the same remember path
-//          `synara_project_remember` uses, and a cursor so each message is reviewed once.
-// Layer: Server service helper (built inside MateServiceLive)
-// Exports: makeMateMemory, MateMemoryDeps
-
 import { createHash } from "node:crypto";
 
 import type {
@@ -37,7 +28,6 @@ import {
 } from "../memoryCapture.ts";
 import { PROJECT_NOTES_WINDOW_MS, buildProjectNotes, type ProjectNotes } from "../projectNotes.ts";
 
-/** A review that takes longer than this is dropped and retried later. */
 const CAPTURE_GENERATION_TIMEOUT_MS = 90_000;
 
 const IN_FLIGHT = new Set<HubWorkRecord["state"]>(["queued", "starting", "working", "waiting"]);
@@ -161,7 +151,6 @@ export function makeMateMemory(deps: MateMemoryDeps) {
       return Effect.gen(function* () {
         if (Option.isNone(deps.textGeneration) || mate.status === "paused") return 0;
         const config = yield* deps.configOption(mate.id);
-        // The Hub's capture switch and its memory switch (every mate is created with both on).
         if (
           Option.isNone(config) ||
           !config.value.captureEnabled ||

@@ -20,7 +20,6 @@ export function inlineVisualActivityId(visualId: string): EventId {
   return EventId.makeUnsafe(`gateway:${visualId.slice(4)}:inline-visual`);
 }
 
-// Agent writes and explicit creator conversions use the same durable event path.
 export function makeVisualInputs(
   attachmentsDir: string,
   orchestrationEngine: Pick<OrchestrationEngineShape, "dispatch">,

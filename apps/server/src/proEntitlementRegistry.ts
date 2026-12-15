@@ -13,7 +13,6 @@
 import type { AccountBillingStatus } from "@synara/contracts";
 
 export type ProEntitlementReason =
-  /** A confirmed subscription, live or within its offline grace. */
   | "pro"
   | "signed-out"
   /** The account service answered: this account has no paid access. */
@@ -65,7 +64,6 @@ export function currentProEntitlement(): ProEntitlement {
   }
 }
 
-/** Fires when the monitor's decision may have changed; readers re-read `current()`. */
 export function onProEntitlementChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

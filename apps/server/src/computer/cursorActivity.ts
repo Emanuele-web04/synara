@@ -145,7 +145,6 @@ export class CursorActivity {
       const text = this.owner === null ? null : waiting ? this.base : (active?.text ?? this.base);
       if (text === this.last) return;
       this.last = text;
-      // Catch synchronous and asynchronous backend failures alike.
       void Promise.resolve()
         .then(() => (this.disposed ? undefined : this.publish(text)))
         .catch(() => undefined);

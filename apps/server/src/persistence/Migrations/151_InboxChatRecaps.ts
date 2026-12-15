@@ -1,9 +1,3 @@
-// FILE: 151_InboxChatRecaps.ts
-// Purpose: Inbox chat recaps (Beta): the short AI recap the server writes when a chat's turn
-//          ends, one row per finished turn (a message in the Inbox chat), marked read from the
-//          Inbox. Purely additive (a new table and its indexes), so Stable ignores it safely.
-// Layer: Persistence migration
-
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -33,19 +27,16 @@ export default Effect.gen(function* () {
     )
   `;
 
-  // The Inbox chat's pages, newest first.
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_inbox_chat_recaps_created_at
     ON inbox_chat_recaps(created_at DESC, recap_id DESC)
   `;
 
-  // A chat's newest recap, and its recaps to mark read or remove.
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_inbox_chat_recaps_thread
     ON inbox_chat_recaps(thread_id, created_at DESC, recap_id DESC)
   `;
 
-  // The unread ones: the badge's count and the read marks touch only these.
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_inbox_chat_recaps_unread
     ON inbox_chat_recaps(thread_id) WHERE read_at IS NULL

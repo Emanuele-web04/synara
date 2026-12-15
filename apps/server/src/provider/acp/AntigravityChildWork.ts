@@ -43,7 +43,6 @@ interface AntigravityChildSnapshot {
 const SUBAGENT_TOOL_NAME = /^(?:start|invoke)_subagent$/u;
 const LEGACY_SUBAGENT_TITLE = /^(?:Run(?:ning)? )?(?:start|invoke)_subagent\??$/u;
 
-/** Projects native launches onto the existing collab activity shape. */
 export function asAntigravitySubagentCall(
   toolCall: AcpToolCallState,
   previous?: AcpToolCallState,
@@ -106,7 +105,6 @@ async function managedPath(root: string, segments: ReadonlyArray<string>, direct
   return path;
 }
 
-/** Reads a snapshot of detached children and accepts only exact, unambiguous launch receipt IDs. */
 export function readAntigravityChildWork(input: {
   readonly profile: string;
   readonly sessionId: string;

@@ -7,7 +7,7 @@ import { PtyAdapter, PtyAdapterShape, PtyExitEvent, PtyProcess } from "../Servic
  * Once buffered output reaches this size we force-flush to stay memory-bounded
  * rather than grow without limit or drop bytes.
  */
-const PAUSE_BUFFER_LIMIT = 8 * 1024 * 1024; // 8 MB
+const PAUSE_BUFFER_LIMIT = 8 * 1024 * 1024;
 
 class BunPtyProcess implements PtyProcess {
   private readonly dataListeners = new Set<(data: string) => void>();

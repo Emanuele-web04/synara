@@ -56,9 +56,7 @@ export interface AcpTurnIdleWatchdogParams {
   readonly idleTimeoutMs: number;
   /** Optional live override for work whose liveness is known outside the parent ACP stream. */
   readonly currentIdleTimeoutMs?: () => number;
-  /** Cadence at which the watchdog re-evaluates idle progress. */
   readonly checkIntervalMs: number;
-  /** Scope the watchdog fiber is forked into (the session scope). */
   readonly scope: Scope.Closeable;
   /** True while the watched turn is still the session's active turn. */
   readonly isTurnActive: () => boolean;

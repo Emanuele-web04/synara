@@ -43,7 +43,6 @@ export function cuaMaskedActivationOptIn(): ReadonlySet<string> {
   );
 }
 
-/** Whether `bundleId` names an app the canary list opted in. */
 export function maskedActivationOptedIn(
   optIn: ReadonlySet<string>,
   bundleId: string | undefined,

@@ -174,8 +174,6 @@ export const compactSqliteDatabase = (dbPath: string, signal?: AbortSignal) =>
               await syncRegularFile(copyPath);
               await syncDirectoryEntry(lock.lockPath);
               signal?.throwIfAborted();
-              // Atomic same-volume rename is the commit point. Both files are closed
-              // and the copy is durable first; interruption leaves either valid file.
               await fs.rename(copyPath, lock.dbPath);
               installed = { beforeBytes: result.beforeBytes, afterBytes: result.afterBytes };
               await syncDirectoryEntry(path.dirname(lock.dbPath));

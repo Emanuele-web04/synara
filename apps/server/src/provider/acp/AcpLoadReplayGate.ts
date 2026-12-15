@@ -1,8 +1,3 @@
-// FILE: AcpLoadReplayGate.ts
-// Purpose: Suppresses ACP session/load transcript replay until the inbound stream settles.
-// Layer: Provider ACP helper
-// Exports: makeAcpLoadReplayGate and its policy/evidence contracts.
-
 import { Clock, Deferred, Effect, Ref } from "effect";
 
 const REPLAY_SETTLE_POLL_MAX_MS = 50;

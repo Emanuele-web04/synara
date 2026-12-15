@@ -99,7 +99,6 @@ export async function startHostConnectivity(
       hostId: credentials.hostId!,
       keyGeneration: credentials.hostKeyGeneration!,
     });
-  // `requestedAt` is the monotonic start of the snapshot request that carried the policy.
   const rememberBillingPolicy = async (enforced: boolean, requestedAt: number) => {
     const saved = await recordRemoteBillingPolicy(
       accountStateDirectory(options.config.baseDir, options.config.devUrl),
@@ -187,7 +186,6 @@ export async function startHostConnectivity(
     organizationId: credentials.organizationId,
   };
   let admissionAvailable = () => false;
-  // Every admission first waits for a snapshot as fresh as the revocation poll.
   let ensureAdmission: () => Promise<void> = async () => {};
   const admitNow = async () => {
     await ensureAdmission();
@@ -305,7 +303,6 @@ export async function startHostConnectivity(
       identity: tlsIdentity,
       // Direct, SSH-forwarded and Cloudflare streams all pass here before any inner route.
       admit: () => admitNow(),
-      // Overlap an idle host's revocation check with the inner TLS handshake on direct routes.
       onOuterAccept: () => {
         void ensureAdmission().catch(() => {});
       },

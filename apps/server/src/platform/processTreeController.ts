@@ -1,7 +1,3 @@
-// FILE: processTreeController.ts
-// Purpose: Captures, inspects, and signals owned process trees across platforms.
-// Layer: Server platform runtime
-
 import type { ExecFileException } from "node:child_process";
 import { resolveWindowsTaskkillExecutable } from "@synara/shared/platformEnvironment";
 import {
@@ -52,7 +48,6 @@ export interface CapturedProcessTreeInspection {
 
 export type { TerminalKillSignal };
 
-// One owned-child signal boundary for every layer; the desktop imports the same one.
 export { signalOwnedChildProcess };
 
 export interface ProcessTreeKiller {
@@ -147,7 +142,6 @@ const PROCESS_TABLE_SCAN_ARGS = ["-eo", PROCESS_IDENTITY_FIELDS] as const;
 
 function processTableScanOptions(timeoutMs: number) {
   return {
-    // lstart uses locale-dependent %c; the parser expects the C locale's five tokens.
     env: { ...process.env, LC_ALL: "C" },
     encoding: "utf8" as const,
     maxBuffer: PROCESS_TREE_SCAN_MAX_BUFFER_BYTES,
@@ -203,7 +197,6 @@ async function captureProcessChildrenMapWithRetries(): Promise<ProcessChildrenMa
     if (typeof snapshot !== "string") break;
     if (deadline - performance.now() < delayMs + ASYNC_PROCESS_TREE_MIN_SCAN_MS) break;
     await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-    // Backoff can wake late if the event loop is busy. Charge the real elapsed time.
     const scanBudgetMs = Math.floor(deadline - performance.now());
     if (scanBudgetMs < ASYNC_PROCESS_TREE_MIN_SCAN_MS) break;
     snapshot = await captureProcessChildrenMap(
@@ -449,7 +442,6 @@ function inspectCapturedProcesses(
   };
 }
 
-/** Capture descendants using the native platform observer. */
 export async function captureProcessTree(
   rootPid: number,
   options: PlatformProcessTreeOptions = {},

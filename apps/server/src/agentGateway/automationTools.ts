@@ -221,7 +221,6 @@ interface AutomationToolDependencies {
     caller: OrchestrationThreadShell,
     target: OrchestrationThreadShell,
   ) => Effect.Effect<void, ToolInputError>;
-  /** Validate an exact target against live discovery and the automation project's workspace. */
   readonly resolveAutomationTarget: (input: {
     readonly target: ModelSelection;
     readonly projectId: ProjectId;

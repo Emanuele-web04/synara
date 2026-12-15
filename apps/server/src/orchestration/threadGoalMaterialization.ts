@@ -1,11 +1,8 @@
-// FILE: threadGoalMaterialization.ts
-// Purpose: Codex-style large-goal handling. A goal longer than the inline
-//   threshold would blow up every provider turn (the persisted goal is injected
-//   into each prompt), so the full text is materialized to a per-thread file and
-//   the stored goal becomes a short "read this file" reference that stays
-//   resolvable on every subsequent turn.
-// Layer: Orchestration command normalization
-// Depends on: contracts thresholds, private path permission helpers.
+// Codex-style large-goal handling. A goal longer than the inline
+// threshold would blow up every provider turn (the persisted goal is injected
+// into each prompt), so the full text is materialized to a per-thread file and
+// the stored goal becomes a short "read this file" reference that stays
+// resolvable on every subsequent turn.
 
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -44,15 +41,10 @@ function threadGoalDirPath(stateDir: string, threadId: string): string {
 
 const THREAD_GOAL_FILE_REF_PREFIX = "Read this file: ";
 
-/** The persisted goal text once the full objective lives on disk. */
 export function threadGoalFileReference(filePath: string): string {
   return `${THREAD_GOAL_FILE_REF_PREFIX}${filePath}`;
 }
 
-/**
- * Writes the oversized goal to `<stateDir>/thread-goals/<threadId>/goal-<commandId>.md`
- * and returns the path to embed in the stored goal.
- */
 export async function materializeThreadGoalFile(input: {
   readonly stateDir: string;
   readonly threadId: string;

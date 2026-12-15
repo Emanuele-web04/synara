@@ -209,8 +209,6 @@ const RawGitHubRepositoryCloneUrlsSchema = Schema.Struct({
   sshUrl: TrimmedNonEmptyString,
 });
 
-// `gh pr view --json statusCheckRollup` mixes CheckRun and StatusContext nodes; both are
-// covered by one permissive shape and told apart by which fields are populated.
 const RawStatusCheckRollupItemSchema = Schema.Struct({
   name: Schema.optional(Schema.NullOr(Schema.String)),
   context: Schema.optional(Schema.NullOr(Schema.String)),
@@ -578,7 +576,6 @@ function normalizePullRequestSummary(
   };
 }
 
-// Maps StatusContext states and CheckRun statuses/conclusions onto the shared check status.
 function normalizeCheckStatus(
   item: Schema.Schema.Type<typeof RawStatusCheckRollupItemSchema>,
 ): GitPullRequestCheckStatus {
@@ -951,7 +948,6 @@ function getPullRequestStackPageInfo(raw: RawPullRequestStackResponse): {
 // a separate by-number lookup.
 // ---------------------------------------------------------------------------------------------
 
-/** Per-repository page size for the pull request list, the issue list, and each search alias. */
 export const GITHUB_INBOX_PAGE_SIZE = 50;
 
 // Stack fields are a progressive enhancement. They are PR node fields, so they ride the same
@@ -976,11 +972,6 @@ fragment InboxIssueFields on Issue {
 }`;
 }
 
-/**
- * Lists document for one repository, state, and sort: the first 50 pull requests and
- * issues with full row fields, the review-requested numbers and count, the viewer, and the
- * GraphQL budget. Sent together with {@link buildGitHubInboxInvolvementQuery}.
- */
 export function buildGitHubInboxQuery(options: {
   readonly includeStacks: boolean;
   readonly sort?: GitHubInboxSort;
@@ -1625,7 +1616,6 @@ function normalizeIssueDetail(
   };
 }
 
-/** HTTP status line and ETag from `gh api -i` output. */
 export function parseGitHubApiIncludeHeaders(stdout: string): {
   readonly status: number | null;
   readonly etag: string | null;
@@ -2187,7 +2177,6 @@ const makeGitHubCli = Effect.gen(function* () {
               ...(input.etag ? ["-H", `If-None-Match: ${input.etag}`] : []),
               `repos/${repository}/issues?state=all&sort=updated&direction=desc&per_page=1`,
             ],
-            // gh exits 1 on a 304; the status line from -i is the authoritative answer.
             allowNonZeroExit: true,
             maxBufferBytes: 1024 * 1024,
           }),

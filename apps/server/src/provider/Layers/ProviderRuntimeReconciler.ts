@@ -98,7 +98,6 @@ const make = (options?: ProviderRuntimeReconcilerLiveOptions) =>
       ),
     );
 
-    /** Compares everything that constitutes a repair; `updatedAt` always moves. */
     const isSameProjectedSession = (
       current: OrchestrationSession | null,
       next: OrchestrationSession,

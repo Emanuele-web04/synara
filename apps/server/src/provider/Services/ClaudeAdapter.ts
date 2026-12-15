@@ -15,9 +15,6 @@ import { ServiceMap } from "effect";
 import type { ProviderAdapterError } from "../Errors.ts";
 import type { ProviderAdapterShape } from "./ProviderAdapter.ts";
 
-/**
- * ClaudeAdapterShape - Service API for the Claude Agent provider adapter.
- */
 export interface ClaudeAdapterShape extends ProviderAdapterShape<ProviderAdapterError> {
   readonly provider: "claudeAgent";
   readonly steerTurn: NonNullable<ProviderAdapterShape<ProviderAdapterError>["steerTurn"]>;
@@ -28,9 +25,6 @@ export interface ClaudeAdapterShape extends ProviderAdapterShape<ProviderAdapter
   readonly steerSubagent: NonNullable<ProviderAdapterShape<ProviderAdapterError>["steerSubagent"]>;
 }
 
-/**
- * ClaudeAdapter - Service tag for Claude Agent provider adapter operations.
- */
 export class ClaudeAdapter extends ServiceMap.Service<ClaudeAdapter, ClaudeAdapterShape>()(
   "synara/provider/Services/ClaudeAdapter",
 ) {}

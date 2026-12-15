@@ -1,8 +1,3 @@
-// FILE: AcpElicitationSupport.ts
-// Purpose: Bridges ACP form elicitation schemas to Synara's provider-neutral question UI.
-// Layer: Provider ACP protocol mapping
-// Exports: question extraction and typed ACP response construction.
-
 import type { ProviderUserInputAnswers, UserInputQuestion } from "@synara/contracts";
 import type * as Acp from "@agentclientprotocol/sdk";
 
@@ -110,7 +105,6 @@ function otherAnswerCompanions(
   return companions;
 }
 
-// Converts primitive ACP form fields into the question shape consumed by Synara's composer.
 export function elicitationQuestionsFromRequest(
   request: FormElicitationRequest,
   options: ElicitationMappingOptions = {},

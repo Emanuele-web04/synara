@@ -16,7 +16,6 @@ import type { OrchestrationMessage } from "@synara/contracts";
  * There is no thread-wide grant that a later unrelated turn can inherit.
  */
 export interface ComputerForegroundAuthorization {
-  /** The user explicitly requested or confirmed visible use for the current task. */
   readonly userRequestedVisibleUse: boolean;
 }
 
@@ -33,7 +32,6 @@ export const COMPUTER_FOREGROUND_NOT_AUTHORIZED: ComputerForegroundAuthorization
 /** Refusal code: the task never asked to see the app or window. */
 export const COMPUTER_FOREGROUND_NOT_REQUESTED_CODE = "foreground_not_requested";
 
-/** Refusal code: the user was interacting with the desktop moments ago. */
 export const COMPUTER_FOREGROUND_USER_INTERACTION_CODE = "foreground_user_interaction";
 
 /**
@@ -134,7 +132,6 @@ function requestsKnownAppForeground(text: string, context: ComputerForegroundCon
   );
 }
 
-/** Whether one message text explicitly asks to see the desktop. Pure. */
 export function messageRequestsVisibleUse(
   text: string,
   context: ComputerForegroundContext = {},

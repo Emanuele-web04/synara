@@ -9,9 +9,6 @@
 import { ServiceMap } from "effect";
 import type { Effect, Scope } from "effect";
 
-/**
- * CheckpointReactorShape - Service API for checkpoint reactor lifecycle.
- */
 export interface CheckpointReactorShape {
   /**
    * Start the checkpoint reactor.
@@ -31,9 +28,6 @@ export interface CheckpointReactorShape {
   readonly drain: Effect.Effect<void>;
 }
 
-/**
- * CheckpointReactor - Service tag for checkpoint reactor workers.
- */
 export class CheckpointReactor extends ServiceMap.Service<
   CheckpointReactor,
   CheckpointReactorShape

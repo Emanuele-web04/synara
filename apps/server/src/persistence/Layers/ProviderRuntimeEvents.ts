@@ -87,7 +87,6 @@ export const shrinkRuntimeEventStrings = (value: unknown): unknown => {
     return value.map(shrinkRuntimeEventStrings);
   }
   if (value !== null && typeof value === "object") {
-    // Preserve provider-supplied keys such as "__proto__" as own data.
     return Object.fromEntries(
       Object.entries(value).map(([key, leaf]) => [key, shrinkRuntimeEventStrings(leaf)]),
     );
@@ -128,7 +127,6 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
         return { event: canonical, eventJson: json };
       }
     }
-    // Preserve approval arguments when trimming the detail alone suffices.
     if (event.type === "request.opened") {
       const { detail } = event.payload;
       const request = normalizeOptionalRuntimeDetail({
@@ -146,7 +144,6 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
         return { event: request, eventJson: json };
     }
 
-    // Truncation can leave whitespace at the end of a previously valid detail.
     const compactedEvent = {
       ...normalizeOptionalRuntimeDetail({
         ...event,
@@ -417,10 +414,7 @@ const make = Effect.gen(function* () {
   // eligible for the retention sweep below, so every criterion here must
   // describe a turn that can no longer emit output.
   const pruneSettledOpenTurns: ProviderRuntimeEventRepositoryShape["pruneSettledOpenTurns"] =
-    Effect.sync(
-      // Rows of any turn pruned here become sweepable wherever they are.
-      () => lowerSweepFloor(0),
-    ).pipe(
+    Effect.sync(() => lowerSweepFloor(0)).pipe(
       Effect.andThen(sql`
       DELETE FROM provider_runtime_open_turns
       WHERE EXISTS (
@@ -517,8 +511,6 @@ const make = Effect.gen(function* () {
   const isThreadTerminalEventType = (eventType: string) =>
     eventType === "session.exited" || eventType === "runtime.error";
 
-  // Open-turn bookkeeping for one accepted row. Runs inside the caller's
-  // transaction, in journal order.
   const recordAckedOpenTurn = (event: AckedEventRow, updatedAt: string) =>
     Effect.gen(function* () {
       const isTerminalTurnEvent = isTerminalTurnEventType(event.eventType);

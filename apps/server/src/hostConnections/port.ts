@@ -1,10 +1,5 @@
 import { RemoteHostTrustError } from "./failure";
 import { RemoteResourcePool } from "./resourcePool";
-// FILE: port.ts
-// Purpose: The `hosts.connect` / `disconnect` / `listConnections` behaviour
-//          behind the RPC handlers: look the host up in the directory, dial it
-//          with this shell's device key, keep the session in the registry.
-// Layer: server host connections
 
 import type {
   AccountHost,
@@ -21,7 +16,6 @@ import { controllerProtocol, dialHost, HostDialError } from "./dialer";
 import type { HostConnectionRegistry } from "./registry";
 import type { SshHostRuntime } from "./sshHostRuntime";
 
-/** The outbound side: sessions THIS shell holds to other hosts. */
 export interface HostConnectionsPort {
   connect(input: { readonly hostId: string }): Promise<HostConnection>;
   disconnect(input: { readonly hostId: string }): Promise<void>;
@@ -49,7 +43,6 @@ export interface HostConnectionsPortDeps {
     | "resourcePool"
     | "listHosts"
   >;
-  /** The execution scope an SSH host's sessions carry: this desktop's signed-in account. */
   readonly sshExecutionScope?: (environmentId: string) => Promise<RemoteExecutionScope | undefined>;
   readonly readTrust: (
     host: AccountHost,

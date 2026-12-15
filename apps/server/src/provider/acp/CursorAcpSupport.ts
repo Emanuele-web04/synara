@@ -66,7 +66,6 @@ export interface CursorAcpModelSelectionNotice {
   readonly cause?: AcpErrors.AcpError;
 }
 
-/** JSON-RPC invalid params: Cursor's answer to an unknown model value. */
 const CURSOR_INVALID_MODEL_ERROR_CODE = -32602;
 
 function isCursorModelRejection(cause: AcpErrors.AcpError): boolean {
@@ -1167,8 +1166,6 @@ function resolveCursorAutoModelValue(
   );
 }
 
-// The session's own selection is the safest degrade target; the agent's default
-// ("auto") is the last resort. Both are session-advertised by construction.
 function resolveCursorSessionModelValue(
   configOptions: ReadonlyArray<Acp.SessionConfigOption>,
   choices: ReadonlyArray<CursorAcpModelChoice>,
@@ -1377,9 +1374,6 @@ export function applyCursorAcpModelSelection<E>(input: {
       shouldApplyRequestedOptions = selection._tag === "Resolved" && modelApplied;
     }
 
-    // A fallback keeps a different model than the one whose options were
-    // requested. Applying the requested fast/effort values to that model can
-    // silently mutate an unrelated session configuration.
     if (!shouldApplyRequestedOptions) {
       return;
     }

@@ -20,7 +20,6 @@ import { promisify } from "node:util";
 // every RPC response share.
 const inflateAsync = promisify(inflate);
 
-/** Row-major single-channel image, one byte per pixel, in capture pixels. */
 export interface LumaImage {
   readonly width: number;
   readonly height: number;
@@ -29,7 +28,6 @@ export interface LumaImage {
 
 const PNG_SIGNATURE = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
 
-/** Color types a backend image encoder can produce, and their sample counts. */
 const CHANNELS_BY_COLOR_TYPE = new Map<number, number>([
   [0, 1],
   [2, 3],
@@ -147,8 +145,6 @@ async function unfilterToLuma(
     const filtered = raw.subarray(at, at + stride);
     at += stride;
     const rowStart = row * width;
-    // Up-filtered rows with zero differences repeat the previous pixels exactly.
-    // Retain the reconstructed row for the next predictor and copy its luma.
     if (filter === 2 && row > 0 && filtered.equals(zeroRow)) {
       luma.copyWithin(rowStart, rowStart - width, rowStart);
       continue;
@@ -193,7 +189,6 @@ async function unfilterToLuma(
   return { width, height, luma };
 }
 
-/** The spec's predictor: whichever neighbour the linear estimate lands nearest. */
 function paeth(left: number, up: number, upLeft: number): number {
   const estimate = left + up - upLeft;
   const toLeft = Math.abs(estimate - left);
@@ -208,7 +203,6 @@ export interface VerticalTravelOptions {
   readonly maxShift?: number;
 }
 
-/** Columns and rows sampled, as a fraction of the capture. */
 const PROFILE_COLUMN_BAND = 0.5;
 const PROFILE_ROW_BAND = 0.8;
 /** Fewer overlapping rows than this cannot distinguish a match from a coincidence. */
@@ -300,7 +294,6 @@ export function estimateVerticalTravel(
   return best.shift;
 }
 
-/** Mean luma per row over the sampled columns: the 1-D signal the search runs on. */
 function rowProfile(
   image: LumaImage,
   rowStart: number,

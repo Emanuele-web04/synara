@@ -1,7 +1,3 @@
-// FILE: runtimeSelection.ts
-// Purpose: Selects the PTY implementation for the current JavaScript runtime and host platform.
-// Layer: Terminal infrastructure
-
 export type PtyAdapterRuntime = "bun" | "node";
 
 export function selectPtyAdapterRuntime(input: {

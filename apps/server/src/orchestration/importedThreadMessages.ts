@@ -1,8 +1,3 @@
-// FILE: importedThreadMessages.ts
-// Purpose: Normalizes provider-native transcript snapshots into Synara import messages.
-// Layer: Orchestration import mapping
-// Exports: Codex, Claude, OpenCode, and Factory Droid transcript mappers.
-
 import type { SessionMessage as ClaudeSessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { MessageId, type ThreadHandoffImportedMessage, type ThreadId } from "@synara/contracts";
 

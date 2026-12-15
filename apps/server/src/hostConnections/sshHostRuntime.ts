@@ -1,12 +1,3 @@
-// FILE: sshHostRuntime.ts
-// Purpose: The desktop's view of the SSH hosts it manages (ADR 0017). It lists them from local
-//          records, dials each one over `ssh -W` with the host's SSH capability, checks Alto with
-//          the account API before every dial and while connected, starts or reuses the host's
-//          server, copies a newer runtime in the background after a desktop update, and
-//          restarts the host onto it when the user asks.
-// Layer: Desktop-managed SSH hosts (controller side)
-// Exports: makeSshHostRuntime, SshHostRuntime, SSH_UPGRADE_DELAY_MS, SSH_ENTITLEMENT_RECHECK_MS
-
 import { setTimeout as delay } from "node:timers/promises";
 import type {
   AccountHost,
@@ -59,7 +50,6 @@ import {
 
 /** Wait before copying an update so it does not compete with the session that just opened. */
 export const SSH_UPGRADE_DELAY_MS = 60_000;
-/** How often a connected SSH host re-checks the account's remote entitlement. */
 export const SSH_ENTITLEMENT_RECHECK_MS = 60_000;
 
 export interface SshHostVersionStatus {
@@ -75,7 +65,6 @@ export interface SshHostRuntime {
   readonly listPaired: () => Promise<readonly PairedHost[]>;
   readonly listDesired: () => Promise<readonly DesiredHostConnection[]>;
   readonly setDesired: (hostId: string, desired: boolean) => Promise<void>;
-  /** Open a bridged session. `start` runs the host's server first (a fresh connect). */
   readonly dial: (
     hostId: string,
     client: WsBootstrapNegotiateInput,
@@ -194,7 +183,6 @@ export function makeSshHostRuntime(options: {
       });
   };
 
-  /** Open the bridged session over a fresh `ssh -W` stream with a freshly read capability. */
   const openSession = async (
     route: SshRoute,
     scope: string,

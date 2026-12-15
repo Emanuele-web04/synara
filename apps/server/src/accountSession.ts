@@ -214,16 +214,13 @@ export interface AccountSessionOptions {
    * default where the CLI refuses to.
    */
   readonly accountUrl?: string | undefined;
-  /** Injectable for tests; production builds one per call from `accountUrl`. */
   readonly client?: AccountClient;
   /** Local-shell facts are injectable so enrollment tests do not depend on the runner. */
   readonly platform?: NodeJS.Platform | string;
   readonly hostname?: string;
   readonly appVersion?: string;
   readonly devUrl?: URL;
-  /** Overrides {@link ENROLLMENT_WAIT_MS}; tests only. */
   readonly signInEnrollmentWaitMs?: number;
-  /** Overrides {@link ENROLLMENT_RETRY_BASE_MS}; tests only. */
   readonly enrollmentRetryBaseMs?: number;
 }
 
@@ -235,7 +232,6 @@ export interface AccountSession {
   remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
   billingCheckout(input: AccountBillingCheckoutRequest): Promise<AccountBillingRedirect>;
   billingPortal(): Promise<AccountBillingRedirect>;
-  /** Asks the account service to email a 6-digit sign-in code. */
   sendOtp(input: AccountSendOtpInput): Promise<AccountSendOtpResult>;
   /**
    * In-app email OTP sign-in: redeems the emailed 6-digit code, provisioning
@@ -259,7 +255,6 @@ export interface AccountSession {
    * that already succeeded.
    */
   completeSso(input: AccountCompleteSsoInput): Promise<AccountStatus>;
-  /** Abandons a pending SSO attempt, closing its loopback listener. */
   cancelSso(input: AccountCompleteSsoInput): Promise<void>;
   updateProfile(input: AccountUpdateProfileInput): Promise<AccountMe>;
   artifactShare(
@@ -276,13 +271,7 @@ export interface AccountSession {
    * `/me` like every profile write.
    */
   uploadAvatar(input: AccountUploadAvatarInput): Promise<AccountMe>;
-  /** Removes the uploaded avatar; the service reverts the source to "sso". */
   deleteAvatar(): Promise<AccountMe>;
-  /**
-   * The account-wide usage summary — the "Account" side of the usage tab's
-   * device/account toggle. Runs against the stored session with the usual
-   * transparent refresh.
-   */
   usageSummary(input: AccountUsageSummaryInput): Promise<UsageSummary>;
   deleteAccount(input: AccountDeleteInput): Promise<void>;
   signOut(): Promise<void>;
@@ -294,7 +283,6 @@ export interface AccountSession {
   isVerificationUrlAllowed(url: string): Promise<boolean>;
 }
 
-/** The host-management half of the same machine-owned account session. */
 export interface HostsAccountSession {
   listHosts(): Promise<{ readonly hosts: readonly AccountHost[] }>;
   updateHost(input: {
@@ -388,7 +376,6 @@ export function createAccountSession(
    * app could otherwise cache.
    */
   let enrollmentInFlight: { readonly userId: string; readonly promise: Promise<void> } | undefined;
-  /** The pending retry of an enrollment that failed without a refusal. */
   let enrollmentRetry:
     | {
         readonly userId: string;
@@ -398,7 +385,6 @@ export function createAccountSession(
     | undefined;
   /** Whether the last billing read reported access; a refusal is lifted only when that changes. */
   let billingAccessGranted: boolean | undefined;
-  /** The last refused device registration, for the status-read backoff. */
   let registrationRefusal:
     | { readonly identity: string; readonly refusals: number; readonly retryAt: number }
     | undefined;
@@ -695,7 +681,6 @@ export function createAccountSession(
       userId: account.userId,
       deviceId,
       syncKeyFilePath: hostSecretsSyncKeyPath(secretsDir),
-      // Keep local key commits serialized with sign-out and account replacement.
       persistForAccount: (write) =>
         withLockedAccountFile(credentialDir, async () => {
           await readRegisteredAccount(registration);
@@ -885,7 +870,6 @@ export function createAccountSession(
       accountUrl: string;
       client: AccountClient;
       instance: InstanceInfo;
-      /** Records each step's duration for the sign-in log line. */
       timing: SignInTiming;
       /**
        * Called the moment the scoped pair is durably on disk — the point after
@@ -978,7 +962,6 @@ export function createAccountSession(
       // the reporter's first flush has no watermark and backfills everything.
       // Deferred so its synchronous SQLite cannot delay this sign-in's answer.
       setTimeout(nudgeAccountUsageReporter, SIGN_IN_USAGE_NUDGE_DELAY_MS).unref?.();
-      // And the Synara Pro decision (the design canvas) re-reads this account's subscription.
       nudgeProEntitlement();
     }
   }
@@ -988,7 +971,6 @@ export function createAccountSession(
     await enrollmentInFlight?.promise;
   }
 
-  /** The `status()` body, callable from inside the session's own methods. */
   async function readStatus(): Promise<AccountStatus> {
     // Cheap and common: no credential file means signed out without a single
     // network call, which is the state every cold start begins in.
@@ -1482,7 +1464,6 @@ export function createAccountSession(
       return withHostSecretsCoordinator((coordinator) => coordinator.confirmSyncKey(input));
     },
 
-    // Pin irreversible erasure to the authority and user the caller confirmed.
     async deleteAccount(input) {
       const expected = await readAccountCredentials(credentialDir);
       if (

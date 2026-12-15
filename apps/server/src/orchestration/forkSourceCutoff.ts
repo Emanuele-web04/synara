@@ -1,8 +1,3 @@
-// FILE: forkSourceCutoff.ts
-// Purpose: Resolve where a lazy provider fork must stop the source's native history.
-// Layer: Orchestration domain helper
-// Exports: resolveForkSourceCutoff, ForkSourceCutoff
-
 import type { MessageId, OrchestrationMessage, TurnId } from "@synara/contracts";
 
 /**
@@ -48,8 +43,6 @@ export function resolveForkSourceCutoff(input: {
   if (!turnId) {
     return { kind: "unavailable", reason: "fork message has no provider turn" };
   }
-  // Native history can only be cut at a turn boundary. A later message of the
-  // same turn means the chosen point is mid-turn.
   if (laterMessages.some((later) => later.turnId === turnId)) {
     return { kind: "unavailable", reason: "fork message is not the end of its turn" };
   }

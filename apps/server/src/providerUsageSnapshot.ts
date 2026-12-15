@@ -1,6 +1,3 @@
-// FILE: providerUsageSnapshot.ts
-// Purpose: Read provider-specific local usage archives for recent usage snapshots.
-
 import { createHash, type Hash } from "node:crypto";
 import type { Dirent, Stats } from "node:fs";
 import fs from "node:fs/promises";
@@ -29,8 +26,6 @@ const PROVIDER_USAGE_FILE_READ_CONCURRENCY = 16;
 const CODEX_SESSION_READ_CHUNK_BYTES = 64 * 1024;
 const MAX_CODEX_SESSION_LINE_BYTES = 1024 * 1024;
 const MAX_CLAUDE_TRANSCRIPT_LINE_BYTES = 1024 * 1024;
-// Reads reuse one buffer of this size per transcript. A month of transcripts can be
-// gigabytes, and a fresh buffer per read left that much garbage behind each snapshot.
 const CLAUDE_TRANSCRIPT_READ_CHUNK_BYTES = 64 * 1024;
 // Both Claude samplers read a `usage` object (`message.usage` or `toolUseResult.usage`).
 // Claude Code writes transcripts with JSON.stringify, which emits that key verbatim, so
@@ -111,7 +106,6 @@ export function stopProviderUsageScans(): void {
   usageScanController.abort();
 }
 
-/** Server start: allows reads again in a process where an earlier server stopped them. */
 export function resumeProviderUsageScans(): void {
   if (usageScanController.signal.aborted) {
     usageScanController = new AbortController();
@@ -608,7 +602,6 @@ async function listRecentClaudeTranscriptFiles(
 type FileHandle = Awaited<ReturnType<typeof fs.open>>;
 
 interface ClaudeTranscriptScan {
-  // Samples from newline-terminated records, with the dedupe keys they claimed.
   readonly samples: ClaudeUsageSample[];
   readonly dedupeKeys: ReadonlyArray<string>;
   // Samples from a final record that has no newline yet.
@@ -645,7 +638,6 @@ async function scanClaudeTranscript(input: {
   const samples: ClaudeUsageSample[] = [];
   const tailSamples: ClaudeUsageSample[] = [];
   const newKeys = new Set<string>();
-  // JSON.parse allocates a fresh copy of every session id and model name; share one.
   const strings = new Map<string, string>();
   const intern = (value: string): string => {
     const existing = strings.get(value);

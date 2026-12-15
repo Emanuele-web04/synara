@@ -1,11 +1,3 @@
-// FILE: 156_ShellSnapshotRevision.ts
-// Purpose: One counter the shell snapshot memo keys on for the writes to shell rows that do
-//          not move a projection cursor: the session activity clamp (touchLastActivity) and
-//          project import provenance. Triggers bump it in the writing statement itself, so
-//          every writer is covered and the bump commits or rolls back with the row.
-//          Purely additive (a new table and triggers), so every flavor applies it safely.
-// Layer: Persistence migration
-
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

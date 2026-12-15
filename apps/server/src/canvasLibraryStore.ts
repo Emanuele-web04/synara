@@ -62,11 +62,9 @@ function loadDesignCanvasFrames(): Promise<typeof import("./designCanvasFrames")
   return designCanvasFramesModulePromise;
 }
 
-/** The document plus its asset bytes. */
 const MAX_WORK_BYTES = 8 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 48 * 1024;
 const MAX_ASSETS = 192;
-/** Larger layer deltas travel as plain invalidations; subscribers refetch the one work. */
 const MAX_DELTA_BYTES = 64 * 1024;
 const ASSET_FILE = /^[a-f0-9]{64}$/;
 /** How version 2 stored a work: every asset inline as base64. Read, never written. */
@@ -146,7 +144,6 @@ function restoreTurnFrameOrder(
   return ordered;
 }
 
-/** Version 2 kept bytes inline; the next commit moves them to files and writes version 3. */
 function upgradeWork(
   legacy: typeof CanvasWorkV2.Type,
   hashAssets: boolean,
@@ -461,15 +458,12 @@ export function makeCanvasLibraryStore(stateDir: string) {
       if (writes.get(directory) === pending) writes.delete(directory);
     }
   };
-  /** Agent writes with a turn also record that turn's restore point for each touched page. */
   const mutateInQueue = async <A>(
     workId: string,
     change: (work: CanvasWork) => {
       work: CanvasWork;
       result: A;
-      /** Records the agent turn's restore point for this page. */
       pageId?: string;
-      /** What subscribers learn beyond the work: its page, frame, revision and delta. */
       detail?: ChangeDetail;
       /** Bytes of assets this change adds, by SHA-256. */
       assets?: AssetBytes;
@@ -713,7 +707,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
           {
             authorize,
             assets,
-            // Archiving or moving a folder changes which works are read-only: refresh all.
             event: (committed) =>
               committed.kind === "work"
                 ? workEvent(committed, resource.updatedAt)
@@ -726,7 +719,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
         const index = await freshResource(input.id);
         const { work: original, assets } = await load(input.workId);
         const timestamp = now();
-        // The copy's pages get new IDs; its dividers and cover follow them.
         const pageIds = new Map(original.pages.map((page) => [page.id, randomUUID()]));
         const { dividers, cover, ...rest } = original;
         const copiedCover = cover && pageIds.get(cover.pageId);
@@ -778,7 +770,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
             const item = list.find((entry) => entry.id === operation.id);
             const page = item?.kind === "page" ? item.page : undefined;
             const unchanged = { work, result: undefined };
-            /** The work with its pages and dividers laid out as `items`. */
             const arranged = (items: CanvasPageListItem<CanvasPage>[]) => {
               const { pages, dividers } = canvasPageListParts(items);
               const { dividers: _previous, ...rest } = work;
@@ -797,7 +788,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
               if (operation.type === "create") {
                 if (work.pages.length >= CANVAS_MAX_PAGES)
                   throw new Error(`A canvas holds at most ${CANVAS_MAX_PAGES} pages.`);
-                // New pages go last, below any trailing divider.
                 return arranged([
                   ...list,
                   {
@@ -857,7 +847,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
             return {
               work: {
                 ...rest,
-                // A cover on the deleted page goes with it.
                 ...(cover && cover.pageId !== page.id ? { cover } : {}),
                 chats: work.chats.map((chat) =>
                   chat.pageId === page.id ? { ...chat, pageId: pages[0]!.id } : chat,
@@ -896,7 +885,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
           authorize,
         )
       ).work,
-    /** One asset's bytes, only for an asset the work names. */
     async getAsset(workId: string, assetId: string): Promise<CanvasAssetData> {
       const { work, assets } = await load(workId);
       const asset = work.assets?.find((item) => item.id === assetId);
@@ -910,7 +898,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
         data: bytes.toString("base64"),
       };
     },
-    /** Copy exact work-owned assets through the same storage and quota boundary as imports. */
     async copyAssets(input: CanvasCopyAssetsInput) {
       const source = await load(input.source.workId);
       const byId = new Map(source.work.assets?.map((asset) => [asset.id, asset]));
@@ -1076,7 +1063,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
                 if (patch.entries?.length) exportSettings[patch.key] = patch.entries;
                 else delete exportSettings[patch.key];
               }
-              // Rows of removed frames and deleted layers go with them.
               for (const key of Object.keys(exportSettings)) {
                 const [, frameId, layerId] = key.split(":");
                 const frame = frames.find((item) => item.id === frameId);
@@ -1173,7 +1159,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
         duplicates: result.duplicates,
       };
     },
-    /** Undo of frame deletion or creation: exact frames come back with fresh revisions. */
     restoreFrames: async (input: CanvasRestoreFramesInput, authorize?: () => Promise<void>) => {
       const { validateDesignFrame } = await loadDesignCanvasFrames();
       return (
@@ -1307,7 +1292,6 @@ export function makeCanvasLibraryStore(stateDir: string) {
                   if (operation.type === "delete_message") return page;
                   throw new Error("Comment message not found.");
                 }
-                // Only a message's own author edits or deletes it.
                 if (
                   message.author.kind !== author.kind ||
                   (message.author.kind === "agent" &&

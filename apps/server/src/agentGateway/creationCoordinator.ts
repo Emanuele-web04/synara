@@ -576,10 +576,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
         );
       }
       let resumeContextJson: string | undefined;
-      // A batch a local thread creates for itself resumes that thread by default.
-      // Hub work, external integrations and other computers keep their own delivery.
       const creatorOwned = context.kind === "provider-session" && !context.remoteCaller;
-      // Asking only for passive delivery keeps its meaning: the result waits for the next turn.
       const passiveOnly = input.threads.some((spec) => spec.notifyCreatorOnComplete === true);
       // An active goal restarts the creator after every turn, so ending the turn early
       // would only spin it until the batch finishes; it waits within its turn instead.
@@ -611,7 +608,6 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             latestUserMessageAt: armable.latestUserMessageAt,
           });
         } else if (input.resumeCreatorOnComplete) {
-          // The default falls back to waiting; only an explicit request is refused.
           return yield* Effect.fail(
             new GatewayToolError(
               "capability_denied",
@@ -1448,8 +1444,6 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                 environment: entry.environment,
                 branch,
                 worktreePath,
-                // Ready-to-use markdown target for `message_user` replies
-                // and thread mentions; renders as a clickable thread link.
                 link: `thread://${entry.ids.threadId}`,
                 status: "task_dispatched" as const,
               };

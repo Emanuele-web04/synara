@@ -19,7 +19,6 @@ import { flattenUiTree, uiTreeActivationPoint } from "@synara/shared/uiTreeTarge
 
 import { deviceKeyboardTop, isOnScreen, isTargetable } from "./uiTreeTargeting.ts";
 
-/** Enough for a dense settings screen; past this the tail is summarized. */
 const DEFAULT_MAX_ELEMENTS = 80;
 const MAX_LABEL_LENGTH = 80;
 const MAX_VALUE_LENGTH = 60;
@@ -29,7 +28,6 @@ const childrenOf = (node: DeviceUiNode): readonly DeviceUiNode[] => node.childre
 /** Roles that are scaffolding unless they carry their own text or identifier. */
 const CONTAINER_ROLES = new Set(["Group", "ScrollArea", "Window", "Application", "Unknown"]);
 
-/** Nodes worth a line: they say something, or something can be done to them. */
 function isReportable(node: DeviceUiNode): boolean {
   if (!isTargetable(node)) return false;
   const hasText =
@@ -168,7 +166,6 @@ export function uiFingerprint(root: DeviceUiNode): string {
     .join("\u001e");
 }
 
-/** The element holding keyboard focus, if the tree reports one. */
 export function findFocusedNode(root: DeviceUiNode): DeviceUiNode | null {
   return flattenUiTree(root, childrenOf).find((node) => node.focused === true) ?? null;
 }

@@ -1,5 +1,4 @@
-// FILE: openCodeAuthPaths.ts
-// Purpose: Candidate auth.json locations for OpenCode-compatible CLIs.
+// Candidate auth.json locations for OpenCode-compatible CLIs.
 // Official OpenCode stores auth at xdgData/opencode — `XDG_DATA_HOME` or `~/.local/share` —
 // on every OS, including Windows and macOS. Some Windows tools still write %APPDATA% or
 // %LOCALAPPDATA%; those stay fallbacks so we do not miss a login, but they are never first.
@@ -35,7 +34,6 @@ export function resolveOpenCodeCompatibleAuthPaths(input: OpenCodeAuthPathInput)
   const xdg = env.XDG_DATA_HOME?.trim();
   if (xdg) push(nodePath.join(xdg, input.dataDirectoryName, "auth.json"));
 
-  // Canonical OpenCode path on Linux, macOS, and Windows (`xdg-basedir`).
   push(nodePath.join(input.homeDir, ".local", "share", input.dataDirectoryName, "auth.json"));
 
   if (input.platform === "win32") {

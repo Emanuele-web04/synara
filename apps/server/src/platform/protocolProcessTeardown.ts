@@ -1,7 +1,3 @@
-// FILE: protocolProcessTeardown.ts
-// Purpose: Preserves descendant identities across a protocol-driven process shutdown.
-// Layer: Server platform runtime
-
 import {
   captureProcessTree,
   inspectProcessTree,

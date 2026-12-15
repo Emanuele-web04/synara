@@ -133,7 +133,6 @@ export const makeProjectFaviconResolver = Effect.gen(function* () {
       }
     }
 
-    // Nested app discovery is a fallback to the project's own icon and declaration.
     for (const candidate of NESTED_FAVICON_CANDIDATES) {
       const existing = yield* findExistingFile(cwd, [path.join(cwd, candidate)]);
       if (existing) {

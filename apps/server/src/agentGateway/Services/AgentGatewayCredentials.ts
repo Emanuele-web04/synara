@@ -25,7 +25,6 @@ import type {
 export interface AgentGatewayMcpConnection {
   /** Loopback streamable-HTTP MCP endpoint, e.g. `http://127.0.0.1:3773/mcp`. */
   readonly url: string;
-  /** Bearer token bound to the calling thread. */
   readonly bearerToken: string;
   /**
    * Connector proxies served by this gateway and authenticated with the
@@ -34,27 +33,22 @@ export interface AgentGatewayMcpConnection {
   readonly connectors?: ReadonlyArray<AgentGatewayConnectorServer>;
 }
 
-/** One connected connector as a provider sees it: an MCP server name and its proxy URL. */
 export interface AgentGatewayConnectorServer {
   readonly name: string;
   readonly url: string;
 }
 
-/** What the connectors service publishes: server names keyed to connector ids. */
 export interface AgentGatewayConnectorRegistration {
   readonly name: string;
   readonly connectorId: string;
 }
 
 export interface AgentGatewayStdioProxySpawn {
-  /** Interpreter (the server's own node/bun binary). */
   readonly command: string;
-  /** Script arguments (path to the generated proxy script). */
   readonly args: ReadonlyArray<string>;
 }
 
 export interface AgentGatewayCredentialsShape {
-  /** Streamable-HTTP MCP endpoint served by this Synara instance. */
   readonly mcpEndpointUrl: string;
   /** Update the endpoint after the HTTP server resolves a dynamic listen port. */
   readonly setListeningPort: (port: number) => void;
@@ -75,15 +69,12 @@ export interface AgentGatewayCredentialsShape {
   readonly issueStdioBootstrapToken: (sessionToken: string) => string | null;
   /** Consume one stdio bootstrap credential exactly once. */
   readonly exchangeStdioBootstrapToken: (bootstrapToken: string) => string | null;
-  /** Pin one request/batch to the exact running turn observed at ingress. */
   readonly bindWriteAuthority: (token: string, turnId: string) => AgentGatewayWriteAuthority | null;
   /** Recheck that a previously bound authority still belongs to a live session. */
   readonly verifyWriteAuthority: (authority: AgentGatewayWriteAuthority) => boolean;
-  /** Register one MCP request under its exact provider session and turn. */
   readonly registerInFlightRequest: (
     registration: AgentGatewayInFlightRequestRegistration,
   ) => () => void;
-  /** Cancel matching requests, used by MCP `notifications/cancelled`. */
   readonly cancelInFlightRequests: (
     selector: AgentGatewayInFlightRequestSelector,
   ) => AgentGatewayCancellation;

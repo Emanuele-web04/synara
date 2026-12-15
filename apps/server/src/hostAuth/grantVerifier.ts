@@ -12,7 +12,6 @@ import type { JSONWebKeySet } from "jose";
 import { loadJose } from "../lazyJose";
 import { JwtReplayCache } from "./replayCache";
 
-/** jose's unknown-kid signal, matching the relay's detection. */
 function isUnknownKidError(error: unknown): boolean {
   return (
     typeof error === "object" &&

@@ -402,7 +402,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           ),
         );
       }
-      if (!caller.id) return; // Remote callers have no local coordinator identity.
+      if (!caller.id) return;
       yield* projectAgentService
         .assertCallerMayDriveManagedThread({
           callerThreadId: ThreadId.makeUnsafe(caller.id),
@@ -432,8 +432,6 @@ export const makeAgentGateway = Effect.gen(function* () {
     requireThreadShell,
     listRetiredWriteAuthorities: credentials.listRetiredWriteAuthorities,
   });
-
-  // --- write tools ----------------------------------------------------------
 
   const runCreateThreads = yield* makeCreateThreadsHandler({
     snapshotQuery,
@@ -1355,11 +1353,6 @@ export const makeAgentGateway = Effect.gen(function* () {
         .pipe(Effect.asVoid);
     },
   });
-  /**
-   * The caller thread's canonical workspace root. Shared by the integrated
-   * browser surface and the driver-backed `computer_browser_*` file-transfer
-   * tools — both bound model-supplied paths to it.
-   */
   const resolveWorkspaceRoot = (context: ToolContext) =>
     Effect.gen(function* () {
       const thread = yield* requireThreadShell(context.callerThreadId);
@@ -1414,8 +1407,6 @@ export const makeAgentGateway = Effect.gen(function* () {
   const surfaceCapabilityDenial: NonNullable<
     Parameters<typeof makeAgentGatewayMcpTransport>[0]["onCapabilityDenied"]
   > = (denial) => {
-    // Only computer control has a user-facing switch to point at; other
-    // capability denials stay plain tool errors.
     if (denial.requiredCapability !== COMPUTER_CONTROL_CAPABILITY) return Effect.void;
     const dedupeKey = `${denial.callerThreadId}:${denial.callerTurnId ?? "no-turn"}:${denial.toolName}`;
     if (surfacedComputerControlDenials.has(dedupeKey)) return Effect.void;
@@ -1822,7 +1813,6 @@ export const makeAgentGateway = Effect.gen(function* () {
             Effect.mapError((error) => new ToolInputError(errorText(error))),
           );
       },
-      // Card metadata patch for the update/goal tools — mirrors setThreadTitle.
       updateThreadMeta: ({ threadId, title, notes, goal }) =>
         orchestrationEngine
           .dispatch({
@@ -1958,7 +1948,6 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...kanbanTools,
       // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
       ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
-      // Shared policy enables inline visuals in both Stable and Beta.
       ...artifactTools,
       ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
       // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
@@ -1984,7 +1973,6 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...computerBrowserTools,
       // Offer Hub tools only when the authoritative shared feature policy enables them.
       ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
-      // SynMate tools are advertised only to mate chats (see mateTools.ts).
       ...(mateService && isServerMatesEnabled() ? makeMateTools({ mates: mateService }) : []),
     ];
 

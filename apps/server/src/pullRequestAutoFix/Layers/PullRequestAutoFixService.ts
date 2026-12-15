@@ -1,11 +1,3 @@
-// FILE: PullRequestAutoFixService.ts (layer)
-// Purpose: Auto-fix CI. Stores which pull requests each chat watches and, every minute,
-//          polls their checks; when one settles red on a new commit it starts a fix turn in
-//          that chat, one fix per chat at a time (like Claude Code's CI monitor, which wakes
-//          the one session for every bound PR). All decisions live in
-//          `pullRequestAutoFixDecision.ts`.
-// Layer: Server background service (all builds; each PR watch is opt-in)
-
 import {
   CommandId,
   EventId,
@@ -310,7 +302,6 @@ const make = Effect.gen(function* () {
       return { branch: details.branch, clean: !details.hasWorkingTreeChanges, headSha };
     }).pipe(Effect.orElseSucceed(() => null));
 
-  /** Applies one PR's decision; returns true when it started a fix turn. */
   const pollPullRequest = Effect.fnUntraced(function* (input: {
     readonly state: PullRequestAutoFixState;
     readonly cwd: string | null;

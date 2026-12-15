@@ -24,9 +24,6 @@ export interface ProviderDeliveryReconciliationResult {
   readonly reconciledAt: string;
 }
 
-/**
- * ProviderCommandReactorShape - Service API for provider command reactors.
- */
 export interface ProviderCommandReactorShape {
   /**
    * Start reacting to provider-intent orchestration domain events.
@@ -72,9 +69,6 @@ export interface ProviderCommandReactorShape {
   }) => Effect.Effect<OrchestrationRegenerateThreadTitleResult, unknown>;
 }
 
-/**
- * ProviderCommandReactor - Service tag for provider command reaction workers.
- */
 export class ProviderCommandReactor extends ServiceMap.Service<
   ProviderCommandReactor,
   ProviderCommandReactorShape

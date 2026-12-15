@@ -1,12 +1,10 @@
-// FILE: 157_MateParallelTasks.ts
-// Purpose: Lift the caps that made mates run their tasks one at a time. Every mate was created
-//          with its own Hub cap fixed at 1 (no UI ever exposed it, so 1 is never a user choice)
-//          and Settings → Mates → Parallel tasks defaulted to 3. Only those exact old defaults
-//          move: a mate cap of 1 becomes the mate ceiling (12) and a stored Parallel tasks of 3
-//          becomes the new default (8). Any other stored value is kept. Ordinary Hubs and
-//          damaged JSON are left untouched, and running the statements again changes nothing.
-//          Builds that support at most migration 156 require a compatible backup to roll back.
-// Layer: Persistence migration
+// Lift the caps that made mates run their tasks one at a time. Every mate was created
+// with its own Hub cap fixed at 1 (no UI ever exposed it, so 1 is never a user choice)
+// and Settings → Mates → Parallel tasks defaulted to 3. Only those exact old defaults
+// move: a mate cap of 1 becomes the mate ceiling (12) and a stored Parallel tasks of 3
+// becomes the new default (8). Any other stored value is kept. Ordinary Hubs and
+// damaged JSON are left untouched, and running the statements again changes nothing.
+// Builds that support at most migration 156 require a compatible backup to roll back.
 
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";

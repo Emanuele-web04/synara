@@ -36,7 +36,6 @@ interface StdioSession {
   touched: number;
   active: number;
   stopping: boolean;
-  /** The teardown in progress, shared by concurrent closes (sweep, disconnect, DELETE). */
   closing?: Promise<void> | undefined;
   readonly requests: Map<string, AbortController>;
 }

@@ -1,14 +1,3 @@
-// FILE: memoryCapture.ts
-// Purpose: Automatic memory capture for mates: what the user states in a mate's chat
-//          (conventions, preferences, facts about the project or the user) is saved to the mate's
-//          memory in the background, with no tool call from the mate. Decides when a chat is due
-//          for a review (quiet for 2 minutes with a preference or 3 messages, or 6 at once), which
-//          messages one review covers, and which of the model's candidates are kept: only notes
-//          that quote the user's own words, are new to the memory index and are not secrets.
-// Layer: Pure domain logic (no I/O)
-// Exports: planMemoryCapture, pendingCaptureMessages, acceptCapturedNotes, captureNoteBody,
-//          MEMORY_CAPTURE_* limits, CaptureMessage, MemoryCaptureCursor, CapturedNote
-
 import {
   MEMORY_NOTES_EXTRACTION_MAX,
   memoryNotesMessagesInPrompt,
@@ -19,7 +8,6 @@ import { memoryNotesOverlap, normalizeMemoryNote } from "../projectAgent/memoryN
 export const MEMORY_CAPTURE_QUIET_MS = 2 * 60_000;
 /** ...and has at least this many new user messages, */
 export const MEMORY_CAPTURE_MIN_MESSAGES = 3;
-/** or runs right away once this many piled up. */
 export const MEMORY_CAPTURE_EAGER_MESSAGES = 6;
 /**
  * Messages one review reads at most, oldest first, fewer when long ones fill the prompt; the rest
@@ -37,7 +25,6 @@ const QUOTE_MAX = 300;
 /** A quote shorter than this ("yes", "ok") proves nothing about a note. */
 const QUOTE_MIN = 8;
 
-/** A message the user wrote in the mate's chat. */
 export interface CaptureMessage {
   readonly id: string;
   readonly text: string;
@@ -50,10 +37,8 @@ export interface MemoryCaptureCursor {
   readonly createdAt: string;
 }
 
-/** A note to save through the Hub's remember path. */
 export interface CapturedNote {
   readonly title: string;
-  /** The note body: the statement, then the user's own words. */
   readonly note: string;
   readonly quote: string;
 }
@@ -94,9 +79,7 @@ export type MemoryCapturePlan =
   | { readonly kind: "wait" }
   | {
       readonly kind: "review";
-      /** The messages this review reads, oldest first. */
       readonly batch: readonly CaptureMessage[];
-      /** Where the cursor moves once the review is done. */
       readonly cursor: MemoryCaptureCursor;
     };
 
@@ -105,14 +88,8 @@ export type MemoryCapturePlan =
 const PREFERENCE_CUE =
   /^(?:please |per favore )?(?:remember (?:that |for )|i (?:always )?prefer |from now on[, ]|ricorda(?:ti)? (?:che |per |di |la mia )|preferisco |da ora in poi[, ])/iu;
 
-/**
- * Whether the chat is due for a review now: MEMORY_CAPTURE_EAGER_MESSAGES new messages, or
- * MEMORY_CAPTURE_MIN_MESSAGES once the chat has been quiet (no turn running, nothing new) for
- * MEMORY_CAPTURE_QUIET_MS.
- */
 export function planMemoryCapture(input: {
   readonly pending: readonly CaptureMessage[];
-  /** The newest message or turn activity in the chat, any role. */
   readonly lastActivityMs: number;
   readonly turnRunning: boolean;
   readonly nowMs: number;
@@ -136,7 +113,6 @@ export function planMemoryCapture(input: {
   return { kind: "review", batch, cursor: { messageId: last.id, createdAt: last.createdAt } };
 }
 
-/** Text as one line: control characters and runs of spaces become one space. */
 const oneLine = (text: string) =>
   text
     // eslint-disable-next-line no-control-regex -- stripping control characters is the point
@@ -164,11 +140,9 @@ const SECRET_PATTERN =
 /** Keep the same credential screen on both sides of background extraction. */
 export const canReviewForMemory = (text: string) => !SECRET_PATTERN.test(text);
 
-/** The saved note: the statement, then the user's own words it rests on. */
 export const captureNoteBody = (note: string, quote: string) =>
   `${note}\n\nIn the user's words: "${quote}"`;
 
-/** The `title — summary` text of each entry in a MEMORY.md index, normalized for comparison. */
 function indexedNotes(memoryIndex: string): string[] {
   const notes: string[] = [];
   for (const raw of memoryIndex.split("\n")) {

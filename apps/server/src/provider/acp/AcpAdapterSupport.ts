@@ -1,8 +1,3 @@
-/**
- * ACP adapter support - maps protocol errors and approval decisions into DP runtime shapes.
- *
- * @module AcpAdapterSupport
- */
 import {
   type ProviderApprovalDecision,
   type ProviderInteractionMode,

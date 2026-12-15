@@ -1,8 +1,3 @@
-// FILE: opencodeRuntime.ts
-// Purpose: Starts OpenCode-compatible local servers and adapts their SDK/CLI data.
-// Layer: Provider runtime utility
-// Exports: OpenCodeRuntime, OpenCodeRuntimeLive, model/auth parsers, SDK helpers
-
 import { createHash } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1382,8 +1377,6 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       Scope.close(pooledServer.scope, Exit.void).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            // A root that exited first (the exit watcher path) leaves a
-            // snapshot that can miss reparented descendants.
             pooledServer.state =
               pooledServer.server.teardownCapturedBeforeRootExit?.() === true
                 ? "stopped"
@@ -1839,7 +1832,6 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
             return Effect.fail(error);
           }
 
-          // V2's background service has a shared default port across account homes.
           const supportsStandalone = /^\s*--standalone(?:\s|$)/m.test(
             `${cause?.stdout ?? ""}\n${cause?.stderr ?? ""}`,
           );

@@ -1,10 +1,3 @@
-// FILE: editorAppDiscovery.ts
-// Purpose: Shared helpers for resolving installed editor apps/packages without
-//          duplicating platform-specific search rules across launch and icons.
-// Layer: Server runtime utility
-// Exports: app/package search helpers used by open.ts and editorAppIcons.ts
-// Depends on: editor metadata, filesystem checks and the shared executable resolver.
-
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { join } from "node:path";
@@ -63,7 +56,6 @@ export function normalizeMacApplicationBundleName(appName: string): string {
   return appName.endsWith(".app") ? appName : `${appName}.app`;
 }
 
-// Checks the standard user/system app locations, including JetBrains Toolbox installs.
 export function resolveMacApplicationSearchPaths(
   appName: string,
   env: NodeJS.ProcessEnv,
@@ -288,7 +280,6 @@ export function resolveAvailableEditors(
   env: NodeJS.ProcessEnv = process.env,
 ): ReadonlyArray<EditorId> {
   const available: EditorId[] = [];
-  // One PATH scan for every editor: per-command probing is seconds of sync IO on Windows.
   const resolve = createBatchExecutableResolver({ platform, env });
 
   for (const editor of editors) {

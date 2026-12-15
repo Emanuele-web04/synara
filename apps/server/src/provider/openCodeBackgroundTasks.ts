@@ -63,7 +63,6 @@ const BACKGROUND_TASK_STATES = new Set([
 ]);
 
 const MARKER_OUTPUT_MAX_LENGTH = 4_000;
-// A launch line is only evidence when it is a whole result on its own line.
 const DELEGATION_LINE_REGEX = /^Delegation started:\s*([A-Za-z0-9_.:-]{1,120})$/;
 const TASK_TAG_LINE_REGEX = /^<task\b([^>]*)>[\s\S]*$/;
 
@@ -334,7 +333,6 @@ export interface OpenCodeToolResultShellInput {
   readonly outputText?: string | undefined;
 }
 
-/** The live `session.next.tool.*` result shape of the same background hand-off. */
 export function detectOpenCodeBackgroundShellFromToolResult(
   result: OpenCodeToolResultShellInput,
 ): OpenCodeBackgroundShellStart | null {

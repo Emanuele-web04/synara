@@ -1,9 +1,3 @@
-// FILE: claudeSessionStore.ts
-// Purpose: Reads and copies Claude sessions inside one account's session store.
-// Layer: Provider runtime utility
-// Exports: account environments, store paths, and SDK store queries that never
-//          touch the server's own process.env.
-
 import { promises as fsPromises } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -50,7 +44,6 @@ interface ClaudeSessionQueryOptions {
   readonly limit?: number;
 }
 
-/** Claude's config dir for an account environment, as the SDK and CLI resolve it. */
 export function claudeConfigDirForEnvironment(environment: NodeJS.ProcessEnv): string {
   return nodePath.resolve(
     environment.CLAUDE_CONFIG_DIR?.trim() ||
@@ -58,7 +51,6 @@ export function claudeConfigDirForEnvironment(environment: NodeJS.ProcessEnv): s
   );
 }
 
-/** The config dir the server process's own SDK calls read. */
 export function ambientClaudeConfigDir(): string {
   return claudeConfigDirForEnvironment(process.env);
 }

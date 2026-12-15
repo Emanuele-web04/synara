@@ -18,7 +18,6 @@ const SNAPSHOT_MANIFEST_FILENAME = "snapshot.json";
 // atomic rename; a crash in between strands the staging directory.
 const SNAPSHOT_STAGING_DIR_PATTERN = /\.tmp-[A-Za-z0-9]+$/u;
 
-/** The single owner of where managed-worktree recovery snapshots live. */
 export function managedWorktreeSnapshotsDir(homeDir: string): string {
   return path.join(homeDir, "worktree-snapshots");
 }
@@ -58,7 +57,6 @@ export function isManagedWorktreePathCanonical(input: {
   });
 }
 
-/** Archive cleanup is conservative: even an archived sibling can be restored. */
 export function archivedWorktreeHasNoOtherOwners(input: {
   readonly worktreePath: string;
   readonly threadId: string;
@@ -409,7 +407,6 @@ function removeManagedWorktreeSafely(input: {
     );
 }
 
-/** Keep active worktrees and the 15 most recently archived managed worktrees. */
 export function pruneArchivedManagedWorktrees(input: {
   readonly worktreesDir: string;
   readonly snapshotsDir: string;

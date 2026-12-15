@@ -19,7 +19,6 @@ function queuedCommandSourceUuid(entry: Record<string, unknown>): string | undef
     : undefined;
 }
 
-/** Restore original message dates only inside a newly created native copy. */
 export async function restoreClaudeImportedCopyDates(input: {
   readonly sourceSessionId: string;
   readonly copiedSessionId: string;

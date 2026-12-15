@@ -84,7 +84,6 @@ export class HostConnectionRegistry {
       ...(desired?.retryAt ? { nextRetryAt: new Date(desired.retryAt).toISOString() } : {}),
     };
   }
-  /** Identity/lifetime fence also detects disconnect followed by re-pairing to the same environment. */
   connectionSignal(hostId: string): AbortSignal | undefined {
     return this.#desired.get(hostId)?.lifetime.signal;
   }
@@ -422,7 +421,6 @@ export class HostConnectionRegistry {
     }
   }
 
-  /** A fence outlives the renewal deadline; the owed renewal waits for it to clear. */
   private renewWhenFenceClears(entry: Attachment): void {
     const desired = this.#desired.get(entry.hostId);
     if (!desired || !this.#attachments.has(entry.id)) return;

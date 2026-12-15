@@ -10,9 +10,7 @@ import type { Effect } from "effect";
 
 import type { GitLabCliError } from "../Errors.ts";
 
-/** One GitLab issue as `glab` reports it, normalized to the inbox's issue fields. */
 export interface GitLabIssueData {
-  /** The project-scoped `iid`, which GitLab shows as `#12`. */
   readonly number: number;
   readonly title: string;
   readonly url: string;
@@ -29,7 +27,6 @@ export interface GitLabIssueData {
 
 export interface GitLabIssueList {
   readonly issues: ReadonlyArray<GitLabIssueData>;
-  /** The project has more issues in this state than one page returned. */
   readonly truncated: boolean;
 }
 

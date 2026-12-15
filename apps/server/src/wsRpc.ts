@@ -378,9 +378,6 @@ const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_TIMEOUT_MS = 5_000;
 const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_INITIAL_POLL_MS = 100;
 const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_MAX_POLL_MS = 1_000;
 
-// Optional device, computer, and project-agent link groups are served on the
-// same socket: one connection, one admission middleware, one exhaustive
-// handler map.
 const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsComputerRpcGroup)
   .merge(WsProjectAgentRpcGroup)
@@ -388,8 +385,6 @@ const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsInboxRecapsRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 
-// Relative subdirectories scaffolded under a freshly created chat container workspace root.
-// The Studio layout lives in studioWorkspaceScaffold.ts alongside its instruction files.
 const CHAT_WORKSPACE_SUBDIRECTORIES = ["work", "outputs"] as const;
 
 interface ProcessTableRow {
@@ -654,7 +649,6 @@ const makeWsRpcHandlersLayer = () =>
         use: (recaps: ChatRecapServiceShape) => Effect.Effect<A, unknown>,
       ) => (chatRecapService ? use(chatRecapService) : Effect.fail(chatRecapsUnavailable()));
       const config = yield* ServerConfig;
-      // Lazily load the editor language service chunk on first editorIntelligence RPC (~16 ms saved on boot).
       let editorLanguagesDisposed = false;
       let editorLanguagesInstance: EditorLanguageService | null = null;
       let editorLanguagesPromise: Promise<EditorLanguageService> | null = null;
@@ -1206,9 +1200,6 @@ const makeWsRpcHandlersLayer = () =>
           );
         });
 
-      // Terminal-first threads are created with the generic "New terminal" placeholder.
-      // The tracker buffers per-terminal input and, once a meaningful command is submitted,
-      // surfaces a safe title used to auto-rename the thread on its first command.
       const terminalTitleTracker = new TerminalThreadTitleTracker();
       const resetTerminalTitleBuffer = (threadId: string, terminalId: string | null) =>
         Effect.sync(() => terminalTitleTracker.reset(threadId, terminalId));
@@ -1836,8 +1827,6 @@ const makeWsRpcHandlersLayer = () =>
       const requireOwner = requireLoopbackOwner(
         "External MCP management is available only on a loopback-only instance.",
       );
-      // Connectors: available in Stable and Beta; see wsMcpConnectorRpc.ts for
-      // what the owner and paired devices may each do.
       const mcpConnectorRpcHandlers = makeMcpConnectorRpcHandlers({
         connectors: mcpConnectors,
         loopbackOnly: isLoopbackHost(config.host) && config.publicUrl === undefined,
@@ -1931,7 +1920,6 @@ const makeWsRpcHandlersLayer = () =>
               ) {
                 return yield* Effect.fail(new WsRpcError({ message: REMOTE_NATIVE_UNAVAILABLE }));
               }
-              // Refuse creating or re-kinding a Hub if the shared feature policy disables it.
               if (!isServerGroupsEnabled() && isGroupProjectCommand(command)) {
                 return yield* Effect.fail(new WsRpcError({ message: GROUPS_BETA_ONLY_MESSAGE }));
               }
@@ -2476,7 +2464,6 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.projectsCreateLocalFilePreviewGrant]: (input) =>
           rpcEffect(
             Effect.gen(function* () {
-              // Absolute requests retain their existing explicit-file semantics.
               if (path.isAbsolute(input.path)) {
                 return yield* Effect.tryPromise({
                   try: () => createLocalPreviewGrant({ requestedPath: input.path }),
@@ -2890,7 +2877,6 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(git.listBranches(input), "Failed to list branches"),
         [WS_METHODS.gitListRecentCommits]: (input) =>
           rpcEffect(git.listRecentCommits(input), "Failed to list recent commits"),
-        // The created worktree is the result; its status/PR refresh runs in the background.
         [WS_METHODS.gitCreateWorktree]: (input) =>
           rpcEffect(
             git
@@ -2920,8 +2906,6 @@ const makeWsRpcHandlersLayer = () =>
                         : input,
                     ),
                   ),
-                  // Automatic archive cleanup preserves recovery data; an
-                  // explicit removal discards snapshots and empty directories.
                   Effect.tap(() =>
                     isManagedWorktreePathCanonical({
                       worktreesDir: config.worktreesDir,
@@ -3334,8 +3318,6 @@ const makeWsRpcHandlersLayer = () =>
             }),
             "Failed to generate thread recap",
           ),
-        // Thread-scoped like the other thread reads. The service derives the
-        // conversation and provider settings from the supplied IDs.
         [WS_METHODS.serverGenerateComposerPrediction]: (input) =>
           rpcEffect(composerPrediction.generate(input), "Failed to generate a composer suggestion"),
         [WS_METHODS.serverGenerateAutomationIntent]: (input) =>
@@ -4606,7 +4588,6 @@ const authorizeFrameOrigin = (request: HttpServerRequest.HttpServerRequest) =>
     return trustedWebSocketRequestUrl(request, yield* ServerConfig) !== null;
   });
 
-/** Frames authenticate once, then retain the same lease boundary as the RPC stream. */
 const runAuthorizedFrameConnection = <E, R>(
   request: HttpServerRequest.HttpServerRequest,
   connection: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,

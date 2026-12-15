@@ -23,7 +23,6 @@ import {
  * work before any GitHub request is considered. */
 export const PULL_REQUEST_PIN_RECOVERY_LIMIT = PROJECT_PULL_REQUEST_PIN_LIMIT + 4;
 
-/** One repository's inbox batch, as pin recovery needs it. */
 export type PinRecoveryContext = {
   readonly cwd: string;
   readonly repository: string;

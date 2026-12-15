@@ -130,12 +130,6 @@ import {
   runtimeTurnState,
 } from "../providerRuntimeActivityProjection.ts";
 
-// FILE: ProviderRuntimeIngestion.ts
-// Purpose: Projects provider runtime events into orchestration read-model updates and thread activity.
-// Layer: Server orchestration ingestion
-// Exports: ProviderRuntimeIngestionLive
-// Depends on: ProviderRuntimeEvent contracts, OrchestrationEngine, Projection repositories
-
 const providerTurnKey = (threadId: ThreadId, turnId: TurnId) => `${threadId}:${turnId}`;
 const providerCommandId = (event: ProviderRuntimeEvent, tag: string, target = "event"): CommandId =>
   CommandId.makeUnsafe(`provider:${event.eventId}:${tag}:${target}`);
@@ -264,10 +258,8 @@ type RuntimeIngestionInput =
 type AssistantSegmentState = {
   hasText: boolean;
   splitPending: boolean;
-  /** Journal sequence of the last delta, with the boundary decision it made. */
   lastSequence?: number;
   lastStartedNewSegment?: boolean;
-  /** Last journal sequence whose text was committed to the buffered caches. */
   bufferedThroughSequence?: number;
 };
 // `appliedThroughSequence` makes appends idempotent: a journal row retried
@@ -354,9 +346,6 @@ function readModelSelectionProviderInstanceId(
  */
 function eventNeedsHeavyThreadDetail(event: ProviderRuntimeEvent): boolean {
   if (event.type === "item.completed") {
-    // assistant_message completion reads thread.messages to decide whether to
-    // apply fallback completion text; image_generation completion scans
-    // thread.messages to attach the generated-image reference.
     return (
       event.payload.itemType === "assistant_message" ||
       generatedImagePathFromRuntimeEvent(event) !== undefined
@@ -2001,8 +1990,6 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const commandId = providerCommandId(input.event, input.commandTag, input.messageId);
       const prepared = yield* stageInlineMessageImages(input.threadId, input.messageId, commandId);
-      // Dispatch failures can be retryable or uncertain. Keep staging for the same
-      // journal operation to reclaim; abandoned uploads expire through the normal TTL.
       yield* dispatchAssistantMessage({
         type: "thread.message.assistant.complete",
         commandId,
@@ -3111,8 +3098,6 @@ const make = Effect.gen(function* () {
               return "interrupted";
             case "session.started":
             case "thread.started":
-              // Provider thread/session start notifications can arrive during an
-              // active turn; preserve turn-running state in that case.
               return activeTurnId !== null ? "running" : "ready";
           }
         })();
@@ -3558,7 +3543,6 @@ const make = Effect.gen(function* () {
             ...(turnId ? { turnId } : {}),
             createdAt: now,
           });
-          // A settled row is re-finalized by its delta, avoiding a second Ready event.
           if (!settled) {
             yield* completeAssistantMessage({
               event,
@@ -3712,8 +3696,6 @@ const make = Effect.gen(function* () {
 
         if (turnId) {
           if (completedMessageHasText) {
-            // A real later answer replaces an earlier skipped empty item as
-            // the terminal message that owns this turn's generated images.
             yield* Cache.invalidate(
               skippedEmptyAssistantMessageByTurnKey,
               providerTurnKey(thread.id, turnId),
@@ -3965,9 +3947,6 @@ const make = Effect.gen(function* () {
         });
       }
 
-      // A native subagent's resolved model (agent definition, env or tool input)
-      // only shows up in its own messages. Child threads only: the parent's
-      // model is the user's selection.
       if (event.type === "thread.metadata.updated" && thread.id !== parentThread.id) {
         const resolvedModel = event.payload.metadata?.model;
         if (
@@ -4616,8 +4595,6 @@ const make = Effect.gen(function* () {
       if (page.length === 0) break;
       for (const entry of page) {
         sequence = entry.sequence;
-        // Open-turn rows are keyed by (thread, turn), so a replayed event
-        // always carries a turn id.
         const turnId = toTurnId(entry.event.turnId);
         const turnKey = turnId ? providerTurnKey(entry.event.threadId, turnId) : null;
         const replay = yield* rebuildAcceptedOpenTurnStateForEvent(entry.event, entry.sequence);

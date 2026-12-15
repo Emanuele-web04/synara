@@ -147,7 +147,6 @@ export function makeCanvasTurnHistory(stateDir: string) {
       .map((entry) => (isIncomplete(entry) ? withoutSnapshot(entry) : entry));
     const encode = () => JSON.stringify({ ...file, ...(capture ? { capture } : {}), entries });
     let source = encode();
-    // Keep or discard every page of a restore point together.
     for (const entry of entries) {
       if (Buffer.byteLength(source) <= MAX_FILE_BYTES) break;
       const key = groupKey(entry);
@@ -161,7 +160,6 @@ export function makeCanvasTurnHistory(stateDir: string) {
     );
   };
   return {
-    /** One activity per turn and work; a turn that edited several pages merges them. */
     async list(threadId: ThreadId): Promise<CanvasTurnActivity[]> {
       const merged = new Map<string, CanvasTurnActivity>();
       for (const entry of (await read(threadId)).entries) {
@@ -185,7 +183,6 @@ export function makeCanvasTurnHistory(stateDir: string) {
       }
       return [...merged.values()];
     },
-    /** Record what an agent write changed on one page, keeping the earliest snapshot. */
     async record(caller: CanvasTurnCaller, before: CanvasWork, after: CanvasWork, pageId: string) {
       const previousPage = before.pages.find((page) => page.id === pageId);
       const nextPage = after.pages.find((page) => page.id === pageId);

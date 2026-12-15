@@ -1,8 +1,4 @@
 import { readAuthorizedFileBytes } from "./workspace/readAuthorizedFileBytes";
-// FILE: assistantImageAttachments.ts
-// Purpose: Snapshot authorized inline assistant images before their workspace disappears.
-// Layer: Server attachment storage; Markdown text and inline ordering stay unchanged.
-// Depends on: the managed attachment lifecycle and canonical workspace containment.
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
@@ -68,7 +64,6 @@ function localImageReference(value: string): string | null {
     : null;
 }
 
-// AST image nodes exclude code fences, inline code and ordinary links.
 async function imageReferences(text: string): Promise<readonly string[]> {
   if (!text.includes("![") || text.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) return [];
   const fromMarkdown = await loadFromMarkdown();

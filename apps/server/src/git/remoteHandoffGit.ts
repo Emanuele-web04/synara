@@ -46,8 +46,6 @@ const isolatedGitEnvironment = (empty: string): NodeJS.ProcessEnv => ({
 
 type GitOptions = Pick<ExecuteGitInput, "stdin" | "stdoutFile" | "allowNonZeroExit" | "env">;
 
-// Keep the user's ignore rules for read-only enumeration. Isolated operations
-// override the global/system configuration as well as repo-local paths.
 const runGit = (
   cwd: string,
   description: string,
@@ -310,8 +308,6 @@ function ancestry(cwd: string, base: string, head: string, env: NodeJS.ProcessEn
   );
 }
 
-// The receiver offers recent local ancestors. If it has an unpublished HEAD,
-// find the first offered commit the source can actually prove is an ancestor.
 function chooseBase(repo: Repository, temp: Quarantine, candidates: ReadonlyArray<string>) {
   return Effect.gen(function* () {
     if (candidates.length > MAX_BASE_CANDIDATES + 1 || candidates.some((id) => !COMMIT.test(id))) {
@@ -551,8 +547,6 @@ function listTree(repo: Repository, temp: Quarantine, rev: string) {
   );
 }
 
-// Compute package identity under an explicit read budget. The immutable
-// artifact path is private to the server operation that owns the transport.
 function digest(cwd: string, file: string) {
   return disk(cwd, "The Git handoff pack is missing, invalid or too large.", async (signal) => {
     const info = await fs.lstat(file);
@@ -569,8 +563,6 @@ function digest(cwd: string, file: string) {
     return { bytes, sha256: hash.digest("hex") };
   });
 }
-
-// ─── Capture ────────────────────────────────────────────────────────────
 
 export const captureRemoteHandoffGit = (input: {
   readonly cwd: string;
@@ -703,8 +695,6 @@ export const captureRemoteHandoffGit = (input: {
       );
     }),
   );
-
-// ─── Restore ────────────────────────────────────────────────────────────
 
 type Marker = { token: string; artifact: RemoteThreadHandoffGitArtifact; signature: string };
 type Reservation = { token: string; target: string; digest: string; device: string; inode: string };

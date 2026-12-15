@@ -81,7 +81,6 @@ function makeAgentAccum(agentId: string): ClaudeWorkflowAgentAccum {
   };
 }
 
-// Journal lines: {"type":"started"|"result","key":"v2:<hash>","agentId":"..."}.
 export function applyClaudeWorkflowJournalLines(
   state: ClaudeWorkflowRuntimeState,
   lines: ReadonlyArray<string>,
@@ -263,7 +262,6 @@ export const readAppendedLines = (
     Effect.orElseSucceed(() => undefined),
   );
 
-// Reads the settled workflow output within the same safety bound as live transcripts.
 export const readClaudeWorkflowOutputText = (
   fileSystem: FileSystem.FileSystem,
   path: string,
@@ -282,8 +280,6 @@ export const readClaudeWorkflowOutputText = (
     Effect.orElseSucceed(() => undefined),
   );
 
-// One poll tick: fold new journal lines and per-agent transcript tails into
-// `state`. Returns true when anything observable changed.
 export const collectClaudeWorkflowRuntime = (
   fileSystem: FileSystem.FileSystem,
   transcriptDir: string,

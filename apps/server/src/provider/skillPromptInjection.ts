@@ -1,10 +1,6 @@
-// FILE: skillPromptInjection.ts
-// Purpose: Inlines portable skill instructions into the outgoing prompt for providers
-//          that cannot natively load the referenced skill files. This is the fallback
-//          that makes Synara catalog skills usable on every provider.
-// Layer: Server provider helper
-// Exports: shouldInlineSkillForProvider, selectSkillsToInline, loadInlineSkillBlocks,
-//          formatInlineSkillInstructions, buildInlineSkillInstructions
+// Inlines portable skill instructions into the outgoing prompt for providers
+// that cannot natively load the referenced skill files. This is the fallback
+// that makes Synara catalog skills usable on every provider.
 
 import * as fs from "node:fs/promises";
 import * as nodePath from "node:path";
@@ -128,7 +124,6 @@ export function selectSkillsToInline(input: {
   return input.skills.filter((skill) => skill !== native);
 }
 
-/** Reads each skill file once per turn; unreadable files are skipped. Keyed by path. */
 export async function loadInlineSkillBlocks(
   skills: ReadonlyArray<ProviderSkillReference>,
 ): Promise<ReadonlyMap<string, string>> {

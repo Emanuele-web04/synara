@@ -77,10 +77,6 @@ export function makeAgentGatewayStdioBootstrapRegistry(input: {
   };
 }
 
-/**
- * Connectors published for new sessions, and the ids each bearer was issued
- * with: a session may only reach the connectors it received.
- */
 export function makeAgentGatewayConnectorRegistry(input: {
   readonly sessionIsActive: (token: string) => boolean;
 }) {

@@ -1,11 +1,3 @@
-// FILE: sshTrustedIngress.ts
-// Purpose: On a desktop-managed SSH host, accept the desktop's sessions on the loopback SSH
-//          forward port. Each socket must present the SSH capability (0600 file, read per
-//          connection so rotation applies at once) and is bridged exactly like a Remote v2
-//          client: role client, remote origin, a remote-device principal (ADR 0017).
-// Layer: Desktop-managed SSH hosts (host side)
-// Exports: startSshTrustedIngress
-
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
@@ -46,7 +38,6 @@ export interface SshTrustedIngressOptions {
   readonly port: number;
   readonly capabilityFile: string;
   readonly environmentId: string;
-  /** The host's own server port; bridged sessions use its ordinary local admission. */
   readonly listeningPort: number;
   readonly localSessions: SessionCredentialServiceShape;
   readonly remoteSessions: RemoteSessionRegistry;

@@ -46,8 +46,6 @@ export async function requestAuthorizationSnapshot<A>(
     try {
       return await attempt(AbortSignal.any([options.signal, timeout]));
     } catch (error) {
-      // The client reports an abort (its own or this attempt's) as a 408; any
-      // other typed error is an answer, even one that landed as the bound elapsed.
       const answer = findAccountApiError(error);
       const unanswered = answer
         ? answer.status === 408 && timeout.aborted
@@ -128,7 +126,6 @@ export function startRemoteAuthorization(options: {
     options.idlePollIntervalMs ?? REMOTE_IDLE_POLL_MS,
   );
   const active = options.active ?? (() => true);
-  // Consecutive refusals; any other answer restores the normal cadence.
   let refusals = 0;
   const log = options.log ?? (() => {});
   let validUntil = 0;
@@ -145,7 +142,6 @@ export function startRemoteAuthorization(options: {
   let lastCheckStartedAt = Number.NEGATIVE_INFINITY;
   let lastCheckSettledAt = Number.NEGATIVE_INFINITY;
   let wakeSleep: AbortController | undefined;
-  // A local event (this app revoked a device) asked for the next check now.
   let checkRequested = false;
   // Wall-clock adjustments cannot extend an authenticated lease during an outage.
   const available = () =>
@@ -196,7 +192,6 @@ export function startRemoteAuthorization(options: {
     );
     await options.unavailable(true);
   };
-  // One snapshot request at a time, shared by the poll and every admission waiting on it.
   const check = (): Promise<void> => {
     if (checking) return checking;
     checkRequested = false;
@@ -231,7 +226,6 @@ export function startRemoteAuthorization(options: {
         // Enrollment replies reuse the ownership code. Deny immediately,
         // but keep checking: enabling access must not require new device trust.
         if (isRemoteAccessRefusal(error) || unverifiedPaidCutover) {
-          // Only an authenticated, linked host gets this far.
           denial = undefined;
           refused = !unverifiedPaidCutover;
           failed(
@@ -320,7 +314,6 @@ export function startRemoteAuthorization(options: {
     },
     /** Re-reads the cadence now, for example when a remote connection opens. */
     wake: () => wakeSleep?.abort(),
-    /** Checks as soon as any check in flight settles. */
     checkSoon: () => {
       checkRequested = true;
       wakeSleep?.abort();

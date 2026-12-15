@@ -156,14 +156,10 @@ const REVERT_COMPLETE_MAX_RETRIES = 3;
 const revertRescueCheckpointRef = (threadId: ThreadId): CheckpointRef =>
   checkpointRefForThreadRevertRescue(threadId, crypto.randomUUID());
 
-// The thread fields the checkpoint hot paths read. A projected shell and the
-// engine's committed command-model thread both provide them.
 type CheckpointThread = OrchestrationThreadShell | OrchestrationThread;
 
 export interface CheckpointReactorLiveOptions {
-  /** Defaults to LIVE_TURN_DIFF_THROTTLE_WINDOW_MS. */
   readonly liveTurnDiffThrottleWindowMs?: number;
-  /** Defaults to CHECKPOINT_IRRELEVANT_SCAN_INTERVAL_MS. */
   readonly irrelevantScanIntervalMs?: number;
 }
 
@@ -513,8 +509,6 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       .getThreadDetailById(threadId)
       .pipe(Effect.orDie);
     if (Option.isSome(projected)) return projected.value;
-    // A committed thread may precede its deferred detail projection. Retain its
-    // native checkpoint work using the engine's committed command model.
     return yield* getCommittedThread(threadId);
   });
 
@@ -653,9 +647,6 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
     return workspace?.isGitRepository ? workspace.cwd : undefined;
   });
 
-  // Shared tail for both capture paths: creates the git checkpoint ref, diffs
-  // it against the previous turn, then dispatches the domain events to update
-  // the orchestration read model.
   const captureAndDispatchCheckpoint = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly turnId: TurnId;
@@ -958,7 +949,6 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       return;
     }
 
-    // When a primary turn is active, only that turn may produce completion checkpoints.
     if (thread.session?.activeTurnId && !sameId(thread.session.activeTurnId, turnId)) {
       yield* Effect.logDebug("turn-completion checkpoint skipped: turn is not the active turn", {
         threadId: thread.id,
@@ -2094,7 +2084,6 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
   const captureTrailingLiveTurnDiff = (threadId: ThreadId, throttle: LiveTurnDiffThrottle) =>
     Effect.suspend(() => {
       const pending = throttle.pending;
-      // A completed turn or a newer throttle entry for the thread owns the capture now.
       if (pending === undefined || liveTurnDiffThrottles.get(threadId) !== throttle || stopping) {
         return Effect.void;
       }
@@ -2224,7 +2213,6 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
   const lanes = new Map<string, WorkspaceLane>();
   // Payloads stay in their durable journals. These pulses carry no event identity.
   const wake = yield* Queue.sliding<void>(1);
-  // Pulses for rows the reactor ignores; coalesced into one delayed wake.
   const lazyWake = yield* Queue.sliding<void>(1);
   const acknowledge = yield* Queue.sliding<void>(1);
   let runtimeScanned = 0;
@@ -2513,8 +2501,6 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       return;
     }
     yield* processDomainEvent(event);
-    // CP ACK belongs exclusively to the settled minimum of workspace lanes.
-    // The generic delivery adapter may advance its consumer per row.
     const completedAt = new Date().toISOString();
     const completed = yield* sql`UPDATE orchestration_event_deliveries
       SET state = 'succeeded', claim_owner = NULL, claimed_at = NULL,

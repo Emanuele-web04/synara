@@ -1,7 +1,5 @@
-// FILE: jwtClaims.ts
-// Purpose: Read the payload claims of a JWT that a provider CLI stores. Nothing
-//   here checks the signature, so the claims must never decide authorization.
-// Layer: Server utility (no IO)
+// Read the payload claims of a JWT that a provider CLI stores. Nothing
+// here checks the signature, so the claims must never decide authorization.
 
 import { decodeJwtPayloadUnsafe } from "./lazyJose";
 

@@ -5,14 +5,13 @@
 // split ANSI sequence.
 
 /** Hard ceiling on retained terminal scrollback (UTF-8 bytes) to bound memory + persist cost. */
-export const DEFAULT_HISTORY_BYTE_LIMIT = 1_048_576; // 1 MB
+export const DEFAULT_HISTORY_BYTE_LIMIT = 1_048_576;
 
 export interface HistoryLimits {
   maxLines: number;
   maxBytes: number;
 }
 
-/** Trim to the last `maxLines` lines, preserving a trailing newline if present. */
 export function capHistoryLines(history: string, maxLines: number): string {
   if (history.length === 0) return history;
   const hasTrailingNewline = history.endsWith("\n");
@@ -48,7 +47,6 @@ export function capHistoryBytes(history: string, maxBytes: number, scanWindow = 
   for (let index = cut; index < scanLimit; index += 1) {
     const byte = buf[index];
     if (byte === 0x1b) {
-      // ESC: start of a complete escape sequence — safest place to resume.
       boundary = index;
       break;
     }

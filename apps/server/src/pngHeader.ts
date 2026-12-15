@@ -1,14 +1,4 @@
-// FILE: pngHeader.ts
-// Purpose: Read a PNG's pixel dimensions out of its own header.
-// Layer: Server utility
-// Exports: pngDimensions
-//
-// Capture backends derive frame dimensions from encoded pixels rather than
-// assuming the requested size matches the image returned by macOS.
-
-/** `\x89PNG\r\n\x1a\n`, the eight bytes every conformant file opens with. */
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
-/** "IHDR", the first chunk's type, at a fixed offset in every conformant file. */
 const PNG_IHDR = [0x49, 0x48, 0x44, 0x52] as const;
 /** Signature, length, chunk type, then width and height: nothing before byte 24. */
 const PNG_HEADER_BYTES = 24;

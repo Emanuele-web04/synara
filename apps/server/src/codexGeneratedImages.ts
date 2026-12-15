@@ -1,9 +1,3 @@
-// FILE: codexGeneratedImages.ts
-// Purpose: Normalizes Codex generated-image events into durable local-file references.
-// Layer: Server provider utilities
-// Exports: Codex image path, payload sanitization, and markdown helpers
-// Depends on: node path/os, image MIME allowlist, provider runtime artifact contract
-
 import path from "node:path";
 
 import {
@@ -136,7 +130,6 @@ export function resolveCodexHomePath(codexHome?: string | CodexGeneratedImageHom
   return resolveActiveCodexHomeWritePath(codexHomePathsInputFromContext(codexHome));
 }
 
-/** The single generated-images directory we predict against (overlay-aware). */
 export function resolveCodexGeneratedImagesRoot(
   codexHome?: string | CodexGeneratedImageHomeContext,
 ): string {
@@ -243,7 +236,6 @@ export function predictedCodexGeneratedImagePath(input: {
   return path.join(resolveCodexGeneratedImagesRoot(input.codexHome), threadId, `${callId}.png`);
 }
 
-// Mirrors Remodex relay behavior: keep metadata, drop bulky inline image data.
 export function annotateCodexGeneratedImagePayload(input: {
   readonly value: unknown;
   readonly threadId: ThreadId | string | undefined;

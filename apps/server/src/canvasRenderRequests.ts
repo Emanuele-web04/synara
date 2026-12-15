@@ -13,12 +13,10 @@ type RenderEvent = Extract<CanvasStreamEvent, { type: "render" }>;
 type RenderResult = { png: string; width: number; height: number };
 type Answer = CanvasSubmitRenderInput["result"];
 type Pending = {
-  /** Settles the request with a window's answer. */
   answer: (result: Answer) => void;
   timer: ReturnType<typeof setTimeout>;
 };
 const pending = new Map<string, Pending>();
-/** Editor clients currently subscribed to canvas events; only they can rasterize a frame. */
 let renderClients = 0;
 
 export function registerCanvasRenderClient(): () => void {
@@ -31,10 +29,8 @@ export function registerCanvasRenderClient(): () => void {
   };
 }
 
-/** Whether a window could answer a render request right now. */
 export const hasCanvasRenderClient = () => renderClients > 0;
 
-/** One request on the render channel; the first answer wins. */
 function requestFromWindow<A>(
   publish: (event: RenderEvent) => void,
   input: Omit<RenderEvent, "type" | "requestId">,
@@ -145,7 +141,6 @@ export function requestCanvasMeasure(
       label: "Measurement",
       accept: (result) => {
         if ("error" in result) throw new Error(`Measuring failed: ${result.error}`);
-        // An older window answers every render request with an image.
         if (!("layers" in result))
           throw new Error("Measuring failed: this Synara window cannot measure layers.");
         return new Map(

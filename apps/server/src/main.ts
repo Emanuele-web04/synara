@@ -180,25 +180,13 @@ interface CliInput {
  * CliConfigShape - Startup helpers required while building server layers.
  */
 export interface CliConfigShape {
-  /**
-   * Current process working directory.
-   */
   readonly cwd: string;
 
-  /**
-   * Apply OS-specific PATH normalization.
-   */
   readonly fixPath: Effect.Effect<void>;
 
-  /**
-   * Resolve static web asset directory for server mode.
-   */
   readonly resolveStaticDir: Effect.Effect<string | undefined>;
 }
 
-/**
- * CliConfig - Service tag for startup CLI/runtime helpers.
- */
 export class CliConfig extends ServiceMap.Service<CliConfig, CliConfigShape>()(
   "synara/main/CliConfig",
 ) {
@@ -786,10 +774,6 @@ const makeServerProgram = (input: CliInput) =>
     // also covers a startup failure before we reach the stop signal.
     return yield* stopSignal.pipe(Effect.ensuring(stopUsage));
   }).pipe(Effect.scoped, Effect.provide(LayerLive(input)));
-
-/**
- * These flags mirrors the environment variables and the config shape.
- */
 
 const modeFlag = Flag.choice("mode", ["web", "desktop"]).pipe(
   Flag.withDescription("Runtime mode. `desktop` keeps loopback defaults unless overridden."),

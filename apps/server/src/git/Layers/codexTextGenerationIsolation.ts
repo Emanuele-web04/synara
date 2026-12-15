@@ -1,7 +1,3 @@
-// FILE: codexTextGenerationIsolation.ts
-// Purpose: Builds a non-executable Codex runtime and one-way auth snapshot for text generation.
-// Layer: Server text-generation isolation helpers.
-
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

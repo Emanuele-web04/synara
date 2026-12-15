@@ -1,11 +1,7 @@
-// FILE: pairedClientView.ts
-// Purpose: What a paired device may read about this computer's connectors: enough to
-//          mention or approve one (name, MCP server name, status, site for its logo),
-//          never a URL path, query or credentials, since some servers keep an API key
-//          there, and never a stdio process command, arguments, folder or env keys.
-// Layer: Connectors
-// Exports: connectorsForPairedClient, proposalConnectorForPairedClient,
-//          proposalForPairedClient, PAIRED_CLIENT_HIDDEN_VALUE
+// What a paired device may read about this computer's connectors: enough to
+// mention or approve one (name, MCP server name, status, site for its logo),
+// never a URL path, query or credentials, since some servers keep an API key
+// there, and never a stdio process command, arguments, folder or env keys.
 
 import type {
   McpConnector,
@@ -32,7 +28,6 @@ export function connectorsForPairedClient(
   connectors: readonly McpConnector[],
 ): readonly McpConnector[] {
   return connectors.flatMap((connector) => {
-    // Process paths, arguments and environment keys stay on the owning computer.
     if (connector.transport === "stdio") return [];
     const origin = urlOrigin(connector.url);
     return origin === null ? [] : [{ ...connector, url: origin }];
@@ -53,7 +48,6 @@ export function proposalConnectorForPairedClient(connector: McpConnector): McpCo
   return { ...connector, url: urlOrigin(connector.url) ?? PAIRED_CLIENT_HIDDEN_VALUE };
 }
 
-/** The approval card a paired device shows; adding a stdio connector stays on this computer. */
 export function proposalForPairedClient(
   proposal: McpConnectorProposal,
 ): McpConnectorPairedProposal {

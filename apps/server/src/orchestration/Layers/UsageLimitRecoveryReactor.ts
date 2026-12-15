@@ -1,7 +1,3 @@
-// FILE: UsageLimitRecoveryReactor.ts
-// Purpose: Restore durable usage-limit waits and ask the command model to resume due work.
-// Layer: Orchestration deadline scheduling; provider execution stays in its delivery lane.
-
 import {
   CommandId,
   type OrchestrationEvent,

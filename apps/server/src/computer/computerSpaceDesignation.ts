@@ -12,7 +12,6 @@ export function messageDesignatesComputerSpaces(text: string): readonly number[]
   const request = text
     .replace(/```[\s\S]*?```|`[^`]*`|"[^"\n]*"|“[^”\n]*”/g, "")
     .replace(/^\s*>.*$/gm, "");
-  // A later stop or negative instruction wins over an earlier positive sentence.
   if (/\b(?:stop|cancel|do not|don['’]t|never|non|smetti|evita|annulla|fermati)\b/i.test(request))
     return [];
   const ids = request

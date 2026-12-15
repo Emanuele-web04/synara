@@ -266,7 +266,6 @@ export function resolveCursorAgentBinaryPath(
   );
 }
 
-// Builds Cursor Agent invocations from either `cursor-agent` or the `cursor` editor launcher.
 export function buildCursorAgentCommand(
   binaryPath: string | null | undefined,
   args: ReadonlyArray<string>,

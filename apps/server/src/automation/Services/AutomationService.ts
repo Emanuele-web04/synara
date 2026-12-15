@@ -30,7 +30,6 @@ export interface AutomationServiceShape {
   readonly list: (
     input?: AutomationListInput,
   ) => Effect.Effect<AutomationListResult, AutomationServiceError>;
-  /** Agent callers may reuse an equivalent Mate heartbeat. The result marker is transient. */
   readonly create: (
     input: AutomationCreateInput,
     options?: { readonly reuseMatchingHeartbeat?: boolean },
@@ -104,9 +103,7 @@ export interface AutomationServiceShape {
   readonly reconcileThread: (input: {
     readonly threadId: ThreadId;
   }) => Effect.Effect<void, AutomationServiceError>;
-  /** Reconcile every in-flight run against its thread state (scheduler backstop). */
   readonly reconcileActiveRuns: () => Effect.Effect<void, AutomationServiceError>;
-  /** Recover runs orphaned by a crash/restart, closing or re-reconciling them. */
   readonly recoverPendingRuns: () => Effect.Effect<void, AutomationServiceError>;
   readonly streamEvents: Stream.Stream<AutomationStreamEvent, never, never>;
 }

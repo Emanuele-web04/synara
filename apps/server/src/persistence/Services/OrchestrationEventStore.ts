@@ -21,9 +21,6 @@ export interface OrchestrationEventReplayFilter {
   readonly includeBoundaryEvent?: boolean;
 }
 
-/**
- * OrchestrationEventStoreShape - Service API for orchestration event persistence.
- */
 export interface OrchestrationEventStoreShape {
   /**
    * Persist a new orchestration event.
@@ -37,7 +34,6 @@ export interface OrchestrationEventStoreShape {
     event: Omit<OrchestrationEvent, "sequence">,
   ) => Effect.Effect<OrchestrationEvent, OrchestrationEventStoreError>;
 
-  /** Capture the latest durable sequence for a finite replay fence. */
   readonly getHighWaterSequence: () => Effect.Effect<number, OrchestrationEventStoreError>;
 
   /** The global shell cursor is resumable only when its journal suffix has no purged rows. */
@@ -46,7 +42,6 @@ export interface OrchestrationEventStoreShape {
     limit: number,
   ) => Effect.Effect<boolean, OrchestrationEventStoreError>;
 
-  /** Capture the latest durable sequence for one thread stream. */
   readonly getThreadHighWaterSequence: (
     threadId: string,
   ) => Effect.Effect<number, OrchestrationEventStoreError>;
@@ -58,12 +53,10 @@ export interface OrchestrationEventStoreShape {
     turnId?: TurnId,
   ) => Effect.Effect<boolean, OrchestrationEventStoreError>;
 
-  /** Capture the latest durable event sequence that assigned this thread's title. */
   readonly getThreadTitleHighWaterSequence: (
     threadId: string,
   ) => Effect.Effect<number, OrchestrationEventStoreError>;
 
-  /** Read one stable, newest-first page from a thread's durable event stream. */
   readonly readThreadEvents: (input: {
     readonly threadId: string;
     readonly throughSequenceInclusive: number;
@@ -106,25 +99,9 @@ export interface OrchestrationEventStoreShape {
     filter?: OrchestrationEventReplayFilter,
   ) => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError>;
 
-  /**
-   * Read all events from the beginning of the stream.
-   *
-   * @returns Stream containing all stored events.
-   */
   readonly readAll: () => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError>;
 }
 
-/**
- * OrchestrationEventStore - Service tag for orchestration event persistence.
- *
- * @example
- * ```ts
- * const program = Effect.gen(function* () {
- *   const events = yield* OrchestrationEventStore
- *   return yield* Stream.runCollect(events.readAll())
- * })
- * ```
- */
 export class OrchestrationEventStore extends ServiceMap.Service<
   OrchestrationEventStore,
   OrchestrationEventStoreShape

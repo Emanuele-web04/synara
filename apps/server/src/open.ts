@@ -1,11 +1,3 @@
-/**
- * Open - Browser/editor launch service interface.
- *
- * Owns process launch helpers for opening URLs in a browser and workspace
- * paths in a configured editor.
- *
- * @module Open
- */
 import { resolveExecutable } from "@synara/shared/executable";
 import { spawnProcess } from "@synara/shared/processRuntime";
 import { statSync } from "node:fs";
@@ -24,10 +16,6 @@ import {
   resolveAvailableCommand,
   type EditorDefinition,
 } from "./editorAppDiscovery";
-
-// ==============================
-// Definitions
-// ==============================
 
 export class OpenError extends Schema.TaggedErrorClass<OpenError>()("OpenError", {
   message: Schema.String,
@@ -185,7 +173,6 @@ const TERMINAL_ARGS_BY_COMMAND: Readonly<Record<string, TerminalArgsBuilder>> = 
   kitty: (workingDirectory) => ["--directory", workingDirectory],
   wezterm: (workingDirectory) => ["start", "--cwd", workingDirectory],
   ghostty: DEFAULT_TERMINAL_ARGS,
-  // Muxy's CLI opens a project from a bare path, matching its `muxy .` flow.
   muxy: (workingDirectory) => [workingDirectory],
   warp: DEFAULT_TERMINAL_ARGS,
 };
@@ -231,7 +218,6 @@ function resolveWindowsEditorUri(scheme: string, target: string): string {
   const parsedTarget = parseTargetPathAndPosition(target);
   const targetPath = parsedTarget?.path ?? target;
   const encodedPath = encodeWindowsEditorUriPath(targetPath);
-  // UNC paths normalize to //server/share; adding another slash changes the network path.
   const filePathSeparator = encodedPath.startsWith("//") ? "" : "/";
   const directorySuffix =
     !parsedTarget && statSync(targetPath, { throwIfNoEntry: false })?.isDirectory() === true
@@ -263,9 +249,6 @@ function isCommandAvailable(command: string, options: CommandAvailabilityOptions
   return resolveExecutable(command, options) !== null;
 }
 
-/**
- * OpenShape - Service API for browser and editor launch actions.
- */
 export interface OpenShape {
   /**
    * Open a URL target in the default browser.
@@ -280,14 +263,7 @@ export interface OpenShape {
   readonly openInEditor: (input: OpenInEditorInput) => Effect.Effect<void, OpenError>;
 }
 
-/**
- * Open - Service tag for browser/editor launch operations.
- */
 export class Open extends ServiceMap.Service<Open, OpenShape>()("synara/open") {}
-
-// ==============================
-// Implementations
-// ==============================
 
 export const resolveEditorLaunch = Effect.fnUntraced(function* (
   input: OpenInEditorInput,

@@ -1,9 +1,3 @@
-// FILE: providerUsage/sqlite.ts
-// Purpose: Read-only access to provider SQLite databases: key/value lookups from VS Code-style
-// `ItemTable` databases (e.g. Cursor's state.vscdb), and a read-only connection for other
-// stores (e.g. agy's conversations). Mirrors the bun:sqlite / node:sqlite runtime branching used
-// in homeMigration.ts so it works under both runtimes. Lookups return {} on any failure.
-
 import { pathToFileURL } from "node:url";
 
 // Loaded dynamically so bundlers don't try to resolve the runtime-only "bun:sqlite" specifier.
@@ -16,12 +10,11 @@ interface ReadonlyStatement {
 }
 
 export interface ReadonlyDatabase {
-  query?: (sql: string) => ReadonlyStatement; // bun:sqlite
-  prepare?: (sql: string) => ReadonlyStatement; // node:sqlite
+  query?: (sql: string) => ReadonlyStatement;
+  prepare?: (sql: string) => ReadonlyStatement;
   close: () => unknown;
 }
 
-/** A prepared statement on either runtime. */
 export function readonlyStatement(database: ReadonlyDatabase, sql: string): ReadonlyStatement {
   const statement = database.query?.(sql) ?? database.prepare?.(sql);
   if (!statement) throw new Error("SQLite statement could not be prepared.");

@@ -1,11 +1,3 @@
-/**
- * Keybindings - Keybinding configuration service definitions.
- *
- * Owns parsing, validation, merge, and persistence of user keybinding
- * configuration consumed by the server runtime.
- *
- * @module Keybindings
- */
 import {
   KeybindingRule,
   KeybindingsConfig,
@@ -171,10 +163,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+p", command: "search.files", when: "!terminalFocus" },
   { key: "mod+shift+f", command: "search.content", when: "!terminalFocus" },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
-  // Cycle models within the active provider (favorites first, then remaining list).
   { key: "alt+]", command: "model.next", when: "!terminalFocus" },
   { key: "alt+[", command: "model.previous", when: "!terminalFocus" },
-  // Preserve reverse focus navigation outside the composer and its effort picker.
   { key: "shift+tab", command: "model.effort.next", when: "composerFocus" },
   { key: "mod+shift+e", command: "traitsPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+u", command: "settings.usage", when: "!terminalFocus" },
@@ -247,7 +237,6 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   // Copying the active thread id is not terminal input on macOS, but Ctrl+Shift+C is the
   // terminal copy chord on Linux/Windows, so it keeps the same `|| isMac` escape hatch.
   { key: "mod+shift+c", command: "thread.copyId", when: "!terminalFocus || isMac" },
-  // Keep these distinct from browser Save As / View Source and side-chat / Activity.
   { key: "mod+alt+shift+a", command: "thread.archive", when: "!terminalFocus || isMac" },
   { key: "mod+alt+shift+s", command: "thread.snooze", when: "!terminalFocus || isMac" },
   { key: "mod+alt+shift+u", command: "thread.markUnread", when: "!terminalFocus || isMac" },
@@ -682,7 +671,6 @@ const KeybindingRules = Schema.Array(KeybindingRule);
 
 /** A file entry that did not decode; written back verbatim so a save never destroys it. */
 interface InvalidKeybindingEntry {
-  /** Position in the file it was read from. */
   readonly index: number;
   readonly entry: unknown;
   readonly detail: string;
@@ -1055,9 +1043,6 @@ function toKeybindingsConfigState(
   };
 }
 
-/**
- * KeybindingsShape - Service API for keybinding configuration operations.
- */
 export interface KeybindingsShape {
   /**
    * Start the keybindings runtime and attach file watching.
@@ -1068,12 +1053,6 @@ export interface KeybindingsShape {
    */
   readonly start: Effect.Effect<void, KeybindingsConfigError>;
 
-  /**
-   * Await keybindings runtime readiness.
-   *
-   * Readiness means the config directory exists, the watcher is attached, the
-   * startup sync has completed, and the current snapshot has been loaded.
-   */
   readonly ready: Effect.Effect<void, KeybindingsConfigError>;
 
   /**
@@ -1082,19 +1061,10 @@ export interface KeybindingsShape {
    */
   readonly syncDefaultKeybindingsOnStartup: Effect.Effect<void, KeybindingsConfigError>;
 
-  /**
-   * Load runtime keybindings state along with non-fatal configuration issues.
-   */
   readonly loadConfigState: Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
 
-  /**
-   * Read the latest keybindings snapshot from cache/disk.
-   */
   readonly getSnapshot: Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
 
-  /**
-   * Stream of keybindings config change events.
-   */
   readonly streamChanges: Stream.Stream<KeybindingsChangeEvent>;
 
   /**
@@ -1122,9 +1092,6 @@ export interface KeybindingsShape {
   ) => Effect.Effect<ResolvedKeybindingsConfig, KeybindingsWriteError>;
 }
 
-/**
- * Keybindings - Service tag for keybinding configuration operations.
- */
 export class Keybindings extends ServiceMap.Service<Keybindings, KeybindingsShape>()(
   "synara/keybindings",
 ) {}
@@ -1287,7 +1254,6 @@ const makeKeybindings = Effect.gen(function* () {
 
   const loadConfigStateFromCacheOrDisk = Cache.get(resolvedConfigCache, resolvedConfigCacheKey);
 
-  // Callers hold the upsert permit.
   const reloadAndEmit = Effect.gen(function* () {
     yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
     const configState = yield* loadConfigStateFromCacheOrDisk;
@@ -1339,8 +1305,6 @@ const makeKeybindings = Effect.gen(function* () {
             : defaultRule === EDITOR_SAVE_DEFAULT
               ? SIDEBAR_TOGGLE_SAVE_CHORD
               : undefined;
-        // Persisted defaults are appended. Keep a potentially overlapping
-        // custom save chord ahead by using the lower-priority runtime default.
         const conflictingEntry = customConfig.find(
           (entry) =>
             hasSameShortcutContext(entry, defaultRule) ||

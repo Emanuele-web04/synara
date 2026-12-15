@@ -1,9 +1,3 @@
-// FILE: canvasFonts.ts
-// Purpose: Google Fonts catalog and download-once WOFF2 store for design canvas works.
-//          Designs name a family (`font-family: Inter`); its Latin files become
-//          work-owned assets, so frames render offline and identically everywhere.
-// Layer: Server runtime utility (plain module with a promise API).
-
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -25,7 +19,6 @@ export type CanvasFontHttp = Pick<OutboundHttpClient, "request">;
 const METADATA_ORIGIN = "https://fonts.google.com";
 const CSS_ORIGIN = "https://fonts.googleapis.com";
 const FILE_ORIGIN = "https://fonts.gstatic.com";
-/** css2 serves WOFF2 only to browsers it recognizes; other agents get TTF. */
 const CHROME_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 const CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -56,7 +49,6 @@ const policy = (
   maxQueued: 32,
   requirePublicAddress: true,
 });
-// The metadata is ~3 MB uncompressed (the client refuses compressed bodies).
 const METADATA_POLICY = policy("canvas-fonts-metadata", METADATA_ORIGIN, 20_000, 16 * 1024 * 1024);
 const CSS_POLICY = policy("canvas-fonts-css", CSS_ORIGIN, 15_000, 512 * 1024);
 const FILE_POLICY = policy("canvas-fonts-files", FILE_ORIGIN, 30_000, MAX_FILE_BYTES);
@@ -135,7 +127,6 @@ function catalogEntry(raw: Record<string, unknown>): CatalogEntry | null {
   return { ...base, axis: null, upright, italic };
 }
 
-/** Maps Google's family metadata, most popular first. */
 function parseMetadata(text: string): CatalogEntry[] {
   // Google guards some JSON endpoints with an XSSI prefix line.
   const json = JSON.parse(text.replace(/^\)\]\}'[^\n]*\n/, "")) as unknown;
@@ -171,7 +162,6 @@ const toFamily = (entry: CatalogEntry): CanvasFontFamily => ({
   variable: entry.axis !== null,
 });
 
-/** css2 request for every style the family has: an axis range, or each listed weight. */
 function cssUrl(entry: CatalogEntry): string {
   const range = entry.axis ? `${entry.axis.min}..${entry.axis.max}` : null;
   const styleWeights = (weights: readonly number[]) =>
@@ -186,7 +176,6 @@ function cssUrl(entry: CatalogEntry): string {
   return `${CSS_ORIGIN}/css2?family=${name}:${axes}&display=swap`;
 }
 
-/** Whether a CSS unicode-range (`U+0000-00FF, U+0131, U+4??`) includes a code point. */
 function rangeIncludes(unicodeRange: string, codePoint: number): boolean {
   return unicodeRange.split(",").some((token) => {
     const match = /^U\+([0-9A-F?]{1,6})(?:-([0-9A-F]{1,6}))?$/i.exec(token.trim());
@@ -242,7 +231,6 @@ function fontFace(rule: AtRule, label: string, family: string): FontFace | null 
   };
 }
 
-/** The Latin @font-face blocks of a css2 stylesheet, one per id. */
 async function parseFontFaces(css: string, family: string): Promise<FontFace[]> {
   const { default: postcss } = await import("postcss");
   let root: Root;
@@ -418,7 +406,6 @@ export function makeCanvasFontService(input: { stateDir: string; http?: CanvasFo
         : { families: [], available: false };
     },
 
-    /** The family's Latin WOFF2 files as work assets; throws a user-readable Error. */
     async download(family: string): Promise<CanvasAssetUpload[]> {
       const entries = await loadCatalog();
       if (!entries) {

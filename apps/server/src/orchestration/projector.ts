@@ -396,7 +396,6 @@ function deriveNextMessageTextSegments(
     ];
   }
 
-  // Completion / edit / rewrite / import.
   if (previous && previous.length > 1) {
     const collatedSegmentText = previous.map((segment) => segment.text).join("");
     if (collatedSegmentText === input.text || input.text.length === 0) {
@@ -1162,8 +1161,6 @@ export function projectEvent(
           const nextSegments =
             message.role === "assistant"
               ? deriveNextMessageTextSegments(entry.textSegments, {
-                  // For streaming deltas the segment owns only this delta's
-                  // text (resolvedText is the whole accumulated message).
                   text: message.streaming ? message.text : resolvedText,
                   streaming: message.streaming,
                   segmentStartedAt: payload.segmentStartedAt,

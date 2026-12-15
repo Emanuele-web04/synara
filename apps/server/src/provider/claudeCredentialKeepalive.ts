@@ -1,10 +1,7 @@
-// FILE: claudeCredentialKeepalive.ts
-// Purpose: Keep the macOS Claude Code OAuth token fresh so long-lived provider sessions
-//   don't intermittently report "not logged in" roughly every ~8 hours.
-// Layer: server background job (best-effort, never throws).
+// Keep the macOS Claude Code OAuth token fresh so long-lived provider sessions
+// don't intermittently report "not logged in" roughly every ~8 hours.
 //
 // Why this exists
-// ---------------
 // On macOS, Claude Code stores its OAuth credentials in the login Keychain item
 // "Claude Code-credentials" (accessToken + refreshToken + expiresAt). The access token has
 // an ~8h TTL and is meant to be refreshed via the refresh token. The Claude auth path here
@@ -142,10 +139,8 @@ export interface ClaudeCredentialKeepaliveHandle {
 
 /** A non-default Claude account whose OAuth token is kept fresh too. */
 export interface ClaudeCredentialKeepaliveAccount {
-  /** Stable account identity (the provider instance id). */
   readonly id: string;
   readonly binaryPath?: string;
-  /** The environment this account's `claude` CLI is launched with. */
   readonly processEnv: NodeJS.ProcessEnv;
 }
 
@@ -154,7 +149,6 @@ export interface ClaudeCredentialKeepaliveController {
     /** Whether the default Claude account is enabled. */
     readonly enabled: boolean;
     readonly binaryPath?: string;
-    /** Additional enabled accounts, each refreshed in its own environment. */
     readonly accounts?: ReadonlyArray<ClaudeCredentialKeepaliveAccount>;
   }) => Promise<void>;
   readonly stop: () => Promise<void>;
@@ -167,7 +161,6 @@ export function startClaudeCredentialKeepalive(input?: {
   readonly homeDir?: string;
   /** Account launch environment; the default account derives one from `homeDir`. */
   readonly processEnv?: NodeJS.ProcessEnv;
-  /** Names the account in log lines. */
   readonly accountLabel?: string;
   readonly log?: (message: string) => void;
   readonly runAuthStatus?: (input: {
@@ -251,13 +244,11 @@ export function startClaudeCredentialKeepalive(input?: {
   };
 }
 
-// Identity of one running keepalive: a changed binary or account environment restarts it.
 function keepaliveSignature(binaryPath: string, processEnv: NodeJS.ProcessEnv | undefined): string {
   if (!processEnv) return JSON.stringify([binaryPath]);
   const environment = Object.entries(processEnv).toSorted(([left], [right]) =>
     left.localeCompare(right),
   );
-  // Hashed: the environment can carry credentials.
   return JSON.stringify([
     binaryPath,
     createHash("sha256").update(JSON.stringify(environment)).digest("hex"),

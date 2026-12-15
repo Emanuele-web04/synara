@@ -1,17 +1,3 @@
-// FILE: wsMcpConnectorRpc.ts
-// Purpose: The Connectors RPC handlers and who may call each one.
-// Layer: server RPC handlers
-//
-// Connector sign-in redirects to this server's gateway origin. The owner finishes
-// it in a browser on this computer, so owner management needs a loopback-only
-// instance. A paired device may read the list and a single proposal (cut to what
-// an approval card needs). Whenever the redirect URL is loopback, whatever the
-// bind, it may also resolve a proposal, add, reconnect and remove connectors, and
-// relay the OAuth redirect it caught on its own loopback; the single-use `state`
-// minted at sign-in stays the only authority for that relay, exactly as for the
-// browser callback. A stdio connector runs a command here, so only the owner
-// adds or removes one; anyone may dismiss its proposal, since that grants nothing.
-
 import {
   type McpConnectorCompleteAuthorizationInput,
   type McpConnectorConnectRequest,
@@ -204,7 +190,6 @@ export function makeMcpConnectorRpcHandlers({
       ),
     [WS_METHODS.serverListMcpConnectorProposals]: () =>
       run(ownerOnHost, () => connectors.listProposals(), "Failed to list connector proposals"),
-    // Any session gets the same slim card: it is what the phone renders.
     [WS_METHODS.serverGetMcpConnectorProposal]: (input: McpConnectorGetProposalInput) =>
       run(
         Effect.void,

@@ -1,4 +1,3 @@
-// Archives automated token deltas separately from the user-only Profile archive.
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

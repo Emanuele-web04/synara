@@ -704,12 +704,10 @@ export class FakeComputerBackend implements ComputerBackend {
     this.cursorPosition = { ...point };
   }
 
-  /** Makes the next setWindowFrame report the dispatched-unverified shape. */
   setFrameApplies(applies: boolean): void {
     this.frameApplies = applies;
   }
 
-  /** Configures a persistent refusal for one menu path, like a disabled item. */
   refuseMenuPath(path: readonly string[], error: Error): void {
     this.refusedMenuPaths.set(path.join(""), error);
   }
@@ -826,7 +824,6 @@ export class FakeComputerBackend implements ComputerBackend {
     return {};
   }
 
-  /** One in-memory string stands in for the shared system clipboard. */
   async readClipboard(): Promise<string> {
     this.record("readClipboard");
     this.throwIfFailed("readClipboard");
@@ -927,7 +924,6 @@ export class FakeComputerBackend implements ComputerBackend {
     this.emit({ type: "windows-changed", windows: this.currentWindows });
   }
 
-  /** Drives a supervision transition for tests. */
   emitHealthChanged(health: ComputerHealth): void {
     this.currentHealth = health;
     this.emit({ type: "health-changed", health });

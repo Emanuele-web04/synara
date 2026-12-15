@@ -1,10 +1,3 @@
-// FILE: profileStatsArchive.ts
-// Purpose: Snapshot a thread's profile-stat aggregates into the durable
-// profile_stats_deleted_* tables, then hard-delete every row the thread owns
-// (projections, events, checkpoints, session runtime). This is what lets a
-// delete actually free disk space without shrinking the Profile page numbers.
-// Layer: server maintenance service (SqlClient).
-
 import {
   CheckpointRef,
   MessageId,
@@ -54,9 +47,6 @@ interface TurnEventRow {
 }
 
 interface TokenActivityRow {
-  // Cumulative counter (totalProcessedTokens) and context-window counter
-  // (usedTokens); which one drives the delta series is decided per thread,
-  // mirroring profileStats.queryTokenActivity.
   readonly totalProcessedTokens: number | bigint | null;
   readonly usedTokens: number | bigint | null;
   // Per-turn attribution resolved in SQL (turn-start modelSelection); NULL when
@@ -112,8 +102,6 @@ export interface ThreadTokenSnapshotRow {
   readonly model: string | null;
   readonly tokens: number;
 }
-
-// ── Pure helpers ───────────────────────────────────────────────────────
 
 interface ModelSelectionLike {
   readonly provider: string | null;
@@ -466,8 +454,6 @@ export function aggregateThreadTokenRows(
   }
   return [...tokensByKey.values()];
 }
-
-// ── Service ────────────────────────────────────────────────────────────
 
 export interface ProfileStatsArchiveShape {
   /** True while hard deletion would erase unresolved provider delivery evidence. */

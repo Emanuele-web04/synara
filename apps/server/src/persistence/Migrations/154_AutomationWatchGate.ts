@@ -1,7 +1,3 @@
-// FILE: 154_AutomationWatchGate.ts
-// Purpose: Adds the additive heartbeat watch gate (a built-in check Synara runs before waking the
-//          model) and the gate's last observed state. Null on every existing row: no gate.
-
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 

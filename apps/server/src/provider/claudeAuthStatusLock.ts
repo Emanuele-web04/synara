@@ -1,10 +1,6 @@
-// FILE: claudeAuthStatusLock.ts
-// Purpose: Serialize every `claude auth status` invocation across this process.
-// Layer: Provider utility (dependency-free, in-process only).
-// Exports: acquireClaudeAuthStatusLock()
+// Serialize every `claude auth status` invocation across this process.
 //
 // Why this exists
-// ----------------
 // `claude auth status` can redeem a single-use rotating OAuth refresh token when the
 // stored access token is at/near expiry. If two invocations race (e.g. the macOS
 // credential keepalive timer firing at the same moment as a provider-health probe, or

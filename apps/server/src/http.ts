@@ -127,9 +127,9 @@ import {
 } from "./voiceUploadAdmission";
 
 const PROJECT_FAVICON_CACHE_CONTROL = "public, max-age=3600";
-const SITE_FAVICON_CACHE_CONTROL_SUCCESS = "public, max-age=86400"; // 24 h
-const SITE_FAVICON_CACHE_CONTROL_FALLBACK = "public, max-age=3600"; // 1 h (negative result)
-const EDITOR_ICON_CACHE_CONTROL_SUCCESS = "public, max-age=86400"; // 24 h
+const SITE_FAVICON_CACHE_CONTROL_SUCCESS = "public, max-age=86400";
+const SITE_FAVICON_CACHE_CONTROL_FALLBACK = "public, max-age=3600";
+const EDITOR_ICON_CACHE_CONTROL_SUCCESS = "public, max-age=86400";
 const SVG_DOCUMENT_SECURITY_HEADERS = {
   "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
   "X-Content-Type-Options": "nosniff",
@@ -1060,8 +1060,6 @@ export const localImageEffectRouteLayer = HttpRouter.add(
       });
     }
 
-    // Stream (don't use HttpServerResponse.file, which depends on
-    // Etag.Generator/Path services and was failing with a 500 here).
     const fileSystem = yield* FileSystem.FileSystem;
     const isDownload = url.searchParams.get("download") === "1";
     const isSvg = nodePath.extname(previewFile.path).toLowerCase() === ".svg";

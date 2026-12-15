@@ -49,7 +49,6 @@ interface SnippetEdit {
 interface EditCall {
   readonly toolName: string;
   readonly rawInput: Record<string, unknown>;
-  /** The one file the call edits; undefined when its diffs disagree. */
   readonly path: string | undefined;
   /** The call's diff when it reported exactly one. */
   readonly diff: AcpDiffEntry | undefined;
@@ -146,7 +145,6 @@ function readSnippetEdits(rawInput: Record<string, unknown>): SnippetEdit[] | un
   return edits.length > 0 ? edits : undefined;
 }
 
-/** Index of the snippet's only occurrence, or undefined when it is missing or repeated. */
 function uniqueIndex(text: string, snippet: string): number | undefined {
   const first = text.indexOf(snippet);
   if (first === -1 || text.indexOf(snippet, first + 1) !== -1) return undefined;
@@ -247,7 +245,6 @@ function boundRawInput(rawInput: Record<string, unknown>): Record<string, unknow
   return bounded;
 }
 
-/** Diff entries keep their path; the whole-file texts are replaced by the patch. */
 function compactContent(content: unknown): unknown {
   if (!Array.isArray(content)) return content;
   return content.map((entry) =>

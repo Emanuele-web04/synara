@@ -1,7 +1,3 @@
-// FILE: SessionTeardownGate.ts
-// Purpose: Prevents a replacement ACP runtime from starting before its predecessor exits.
-// Layer: Provider ACP lifecycle coordination
-
 import type { ThreadId } from "@synara/contracts";
 import { Deferred, Effect } from "effect";
 
@@ -36,7 +32,6 @@ export function makeSessionTeardownGate(): SessionTeardownGate {
       }),
     complete: (threadId, completion) =>
       Effect.sync(() => {
-        // Remove ownership and wake waiters in the same synchronous step.
         const pending = pendingByThreadId.get(threadId);
         if (pending?.delete(completion) && pending.size === 0) pendingByThreadId.delete(threadId);
         Deferred.doneUnsafe(completion, Effect.void);

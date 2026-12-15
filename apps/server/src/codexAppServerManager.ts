@@ -216,7 +216,6 @@ type CodexApprovalsReviewer = "user" | "auto_review";
 type CodexSandboxMode = "read-only" | "workspace-write" | "danger-full-access";
 type CodexTurnSandboxPolicy = {
   readonly type: "readOnly" | "workspaceWrite" | "dangerFullAccess";
-  /** Extra writable folders of a multi-folder project, besides the session cwd. */
   readonly writableRoots?: ReadonlyArray<string>;
 };
 type CodexSessionApprovalOverride = {
@@ -238,7 +237,6 @@ interface CodexSessionContext {
   readonly enableComputerControl?: boolean;
   readonly eagerComputerTools?: boolean;
   gatewaySessionLease?: AgentGatewaySessionLease;
-  /** Set once this runtime's bearer is permanently fenced to a terminal turn. */
   gatewayCredentialRetired?: boolean;
   gatewayCredentialRenewable?: boolean;
   gatewayRenewalInProgress?: boolean;
@@ -256,7 +254,6 @@ interface CodexSessionContext {
   pendingApprovals: Map<ApprovalRequestId, PendingApprovalRequest>;
   pendingUserInputs: Map<ApprovalRequestId, PendingUserInputRequest>;
   sessionApprovalOverride?: CodexSessionApprovalOverride;
-  /** Extra folders of a multi-folder project, granted as workspace-write roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
   collabReceiverTurns: Map<string, TurnId>;
   collabReceiverParents: Map<string, string>;
@@ -264,7 +261,6 @@ interface CodexSessionContext {
   // Null marks a native start, "error" a fatal error awaiting a final outcome.
   // A completion or abort stores only its frame digest.
   recentParentTurns?: Map<TurnId, string | null>;
-  // A turn/start response can precede the provider's native turn/started.
   pendingNativeStart?: { turnId: TurnId; observed: ReturnType<typeof Promise.withResolvers<void>> };
   taskCompleteFallback?:
     | {
@@ -856,7 +852,6 @@ export function shouldWarnCodexFreshStartWithoutResume(input: {
   return input.threadOpenMethod === "thread/start" && input.previouslyBound;
 }
 
-// turn/start uses sandboxPolicy objects, so keep this separate from thread/start.
 function mapCodexRuntimeModeToTurnOverrides(runtimeMode: RuntimeMode): {
   readonly approvalPolicy: CodexApprovalPolicy;
   readonly approvalsReviewer: CodexApprovalsReviewer;
@@ -2394,7 +2389,6 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     let cursor = input.cursor;
     let bytes = 0;
     const seen = new Set(cursor ? [cursor] : []);
-    // One summary at a time also handles turns containing megabytes of tool output.
     for (let count = 0; count < 10; count += 1) {
       const page = await this.readImportTurnsPage(
         context,
@@ -4541,8 +4535,6 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
 
     const protocolEnvelope = asObject(parsed);
     if (!protocolEnvelope || !isCodexProtocolEnvelope(protocolEnvelope)) {
-      // Command output can also be valid standalone JSON (`{}`, `[]`, strings,
-      // numbers). Only JSON-RPC-shaped envelopes belong to app-server itself.
       logIgnoredCodexStdout(rawLine, line, "valid JSON without a JSON-RPC envelope");
       return;
     }

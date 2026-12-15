@@ -85,7 +85,6 @@ function assertSameRegularFile(descriptorStat: Stats, pathStat: Stats, tempPath:
   }
 }
 
-/** Writes and fsyncs a fully verified temp file next to the final path. */
 async function writeDurableTempFile(
   directoryPath: string,
   tempPath: string,

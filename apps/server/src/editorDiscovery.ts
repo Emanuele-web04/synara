@@ -4,7 +4,6 @@ import { Deferred, Effect } from "effect";
 
 const SCAN_DEADLINE_MS = 15_000;
 
-/** A single in-flight scan per server. Each later request checks installed editors afresh. */
 export const makeEditorDiscovery = Effect.gen(function* () {
   type Editors = ReadonlyArray<EditorId>;
   let worker: Worker | undefined;

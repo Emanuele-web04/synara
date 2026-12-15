@@ -73,7 +73,6 @@ export interface ThreadReadToolsInput {
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, unknown, never>;
   readonly workspacePaths: SpaceAssignmentWorkspacePaths;
-  /** Records that the creator read these children's results itself. */
   readonly markReadByCreator?: (
     creatorThreadId: string,
     childThreadIds: ReadonlyArray<string>,

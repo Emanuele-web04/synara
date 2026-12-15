@@ -27,7 +27,6 @@ export interface DeviceTypeProfile {
   readonly geometry: DeviceGeometry;
 }
 
-/** Identifier -> profile, as read from the installed simulator device types. */
 export type DeviceTypeCatalogue = ReadonlyMap<string, DeviceTypeProfile>;
 
 /**

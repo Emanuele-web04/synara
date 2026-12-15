@@ -1,6 +1,3 @@
-// FILE: providerUsage/http.ts
-// Purpose: Bounded JSON helper for provider usage, backed by the pinned outbound authority.
-
 import { decodeOutboundJson, outboundHttp } from "@synara/shared/outboundHttp";
 
 export interface FetchJsonResult {
@@ -22,12 +19,10 @@ export function providerUsageReadSignal(): AbortSignal {
   return usageReadController.signal;
 }
 
-/** Server shutdown: cancels in-flight usage reads and refuses new ones. */
 export function stopProviderUsageReads(): void {
   usageReadController.abort();
 }
 
-/** Server start: allows usage reads again in a process where an earlier server stopped them. */
 export function resumeProviderUsageReads(): void {
   if (usageReadController.signal.aborted) {
     usageReadController = new AbortController();
@@ -66,8 +61,6 @@ export async function fetchJson(input: {
       maxConcurrent: 4,
       maxQueued: 8,
       requirePublicAddress: true,
-      // Fake-ip DNS proxies resolve the hard-coded provider origins these calls
-      // are pinned to into the RFC 2544 benchmark range.
       allowBenchmarkAddressRange: true,
       ...(input.allowLoopbackHttp === true ? { allowLoopbackHttp: true } : {}),
     },

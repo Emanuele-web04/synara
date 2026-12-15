@@ -191,14 +191,12 @@ export interface ManagedAttachmentRepositoryShape {
     readonly messageId: string;
     readonly now: string;
   }) => Effect.Effect<ClaimManagedAttachmentsResult, PersistenceSqlError>;
-  /** Compose this operation inside the transaction that removes the durable reference. */
   readonly markCleanupByIds: (input: {
     readonly attachmentIds: ReadonlyArray<string>;
     readonly ownerThreadId: string;
     readonly reason: string;
     readonly requestedAt: string;
   }) => Effect.Effect<ReadonlyArray<string>, PersistenceSqlError>;
-  /** Compose this operation inside the transaction that hard-deletes the thread. */
   readonly markCleanupByThread: (input: {
     readonly ownerThreadId: string;
     readonly reason: string;

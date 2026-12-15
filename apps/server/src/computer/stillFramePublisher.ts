@@ -48,7 +48,6 @@ export const DEFAULT_STILL_INTERVAL_MS = 500;
  */
 export const MIN_STILL_INTERVAL_MS = 100;
 
-/** The one clamp both Tier-1 backends apply to their configured interval. */
 export function resolveStillIntervalMs(intervalMs: number | undefined): number {
   return Math.max(MIN_STILL_INTERVAL_MS, intervalMs ?? DEFAULT_STILL_INTERVAL_MS);
 }

@@ -15,8 +15,6 @@
 import Foundation
 import IOSurface
 
-// MARK: - JSON-RPC plumbing
-
 /// JSON-RPC error codes: the standard range plus helper-specific ones.
 enum RPCErrorCode: Int {
   case parseError = -32700
@@ -110,8 +108,6 @@ func writeNotification(method: String, params: [String: Any]) {
   writeMessage(["jsonrpc": "2.0", "method": method, "params": params])
 }
 
-// MARK: - Parameter helpers
-
 struct Params {
   let raw: [String: Any]
 
@@ -162,8 +158,6 @@ struct Params {
     return value
   }
 }
-
-// MARK: - Session
 
 /// Everything bound to one attached simulator.
 final class HelperSession {
@@ -467,8 +461,6 @@ final class HelperSession {
   }
 }
 
-// MARK: - Method dispatch
-
 /// Run one HID injection and fail if the bridge could not deliver it.
 ///
 /// Every injection path in SynaraHIDBridge returns silently when it has no
@@ -663,8 +655,6 @@ func handle(method: String, params: Params, session: HelperSession) throws -> An
     throw RPCError(.methodNotFound, "unknown method '\(method)'")
   }
 }
-
-// MARK: - Entry point
 
 let arguments = CommandLine.arguments
 let developerDirectory = resolveDeveloperDirectory()

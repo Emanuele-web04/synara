@@ -1,7 +1,4 @@
-// FILE: managedAttachmentThumbnails.ts
-// Purpose: Stores and serves the small thumbnail a client generates for a sent image.
-// Layer: Server attachment storage
-// Depends on: managed attachment repository and the attachment path rules.
+// Stores and serves the small thumbnail a client generates for a sent image.
 //
 // A thumbnail is a sidecar file next to the managed image (`<content path>.thumb`).
 // It is optional: the GET route serves the original when no sidecar exists, so
@@ -48,7 +45,6 @@ function thumbnailWebpDimensions(bytes: Uint8Array) {
   while (offset + 8 <= bytes.byteLength) {
     const tag = view.getUint32(offset);
     const length = view.getUint32(offset + 4, true);
-    // A thumbnail has one static VP8 or VP8L frame. RIFF pads odd chunk lengths.
     if ((tag === 0x56503820 && length >= 10) || (tag === 0x5650384c && length >= 5)) {
       hasFrame = true;
     }
@@ -178,7 +174,6 @@ export function persistManagedAttachmentThumbnail(input: {
             yield* Effect.tryPromise({
               try: async () => {
                 ensurePrivateDirectorySync(path.dirname(stagingPath));
-                // Remove a partial write left by an interrupted host process.
                 await fs.rm(stagingPath, { force: true });
                 const handle = await fs.open(stagingPath, "wx", 0o600);
                 try {

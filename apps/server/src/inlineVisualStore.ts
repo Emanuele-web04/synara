@@ -1,9 +1,3 @@
-// FILE: inlineVisualStore.ts
-// Purpose: Where inline visual documents live on disk, and how they are written, read, and removed.
-// Layer: Server persistence helper for thread-owned agent output
-// Exports: INLINE_VISUALS_DIRECTORY, inlineVisualThreadDirectory, inlineVisualFilePath,
-//          writeInlineVisual, readInlineVisual
-
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -30,7 +24,6 @@ export function inlineVisualThreadDirectory(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;
 }): string | null {
-  // Attachment prefixes are lossy; directory ownership hashes the complete ID.
   const threadSegment = toSafeThreadAttachmentSegment(input.threadId);
   if (!threadSegment) return null;
   return resolveAttachmentRelativePath({
@@ -48,8 +41,6 @@ export function inlineVisualFilePath(input: {
   if (!isInlineVisualId(input.visualId)) return null;
   const directory = inlineVisualThreadDirectory(input);
   if (directory === null) return null;
-  // Keep private drafts outside the ordinary visual RPC's namespace, but
-  // inside the same thread deletion and blocked attachment subtree.
   if (input.artifactOwner !== undefined) {
     if (!/^[0-9a-f]{64}$/.test(input.artifactOwner)) return null;
     return path.join(directory, "artifacts", input.artifactOwner, `${input.visualId}.json`);
@@ -89,7 +80,6 @@ export async function writeInlineVisual(input: {
   return { filePath, existed };
 }
 
-/** The stored document, or null when it is missing, oversized, or the id is invalid. */
 export async function readInlineVisual(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;

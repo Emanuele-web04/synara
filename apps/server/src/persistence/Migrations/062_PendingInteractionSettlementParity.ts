@@ -3,7 +3,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { tableExists } from "./schemaHelpers.ts";
 
-/** Consolidate approvals and user input under one kind-scoped settlement authority. */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // The consolidation consumes projection_pending_approvals, so its absence is

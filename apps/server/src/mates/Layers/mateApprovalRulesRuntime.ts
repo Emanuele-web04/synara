@@ -1,10 +1,3 @@
-// FILE: mateApprovalRulesRuntime.ts (MateService helper)
-// Purpose: "Always allow for <mate>" runtime matcher and rule persistence, extracted from
-//          MateService.ts: joins provider `request.opened` events with thread `approval.requested`
-//          activities and auto-approves exact command matches.
-// Layer: Server service helper (built inside MateServiceLive)
-// Exports: makeMateApprovalRulesRuntime, MateApprovalRulesRuntimeDeps
-
 import {
   ApprovalRequestId,
   CommandId,
@@ -32,13 +25,10 @@ import { MateServiceError, type MateServiceShape } from "../Services/MateService
  */
 const PENDING_RULE_REQUESTS_MAX = 512;
 
-/** One approval request's key in the rule matcher: its thread and its request id. */
 const ruleRequestKey = (threadId: string, requestId: string) => `${threadId}\u0000${requestId}`;
 
 interface PendingRuleRequest {
-  /** The mate whose thread asked, once the provider event said it is a rule's kind. */
   mateId: ProjectId | null;
-  /** The exact (trimmed) command, from the provider event. */
   command: string | null;
   /** The request is in the thread (its pending interaction exists), so it can be answered. */
   requested: boolean;
@@ -152,7 +142,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
       return profile ? profile.projectId : null;
     });
 
-  /** Answers the request once when both halves arrived and the mate has a rule for its command. */
   const applyRule = (threadId: ThreadId, requestId: string) =>
     Effect.gen(function* () {
       const key = ruleRequestKey(threadId, requestId);

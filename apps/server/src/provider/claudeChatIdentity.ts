@@ -20,7 +20,6 @@ type ClaudeAgentOptions = NonNullable<
   ProviderAdapterSessionStartInput["providerOptions"]
 >["claudeAgent"];
 
-/** On in every flavor. `SYNARA_CLAUDE_CHAT_IDENTITY=0` on the host restores the SDK defaults. */
 export function isClaudeChatIdentityEnabled(): boolean {
   const flag = process.env.SYNARA_CLAUDE_CHAT_IDENTITY;
   return flag === undefined || flag === "1";

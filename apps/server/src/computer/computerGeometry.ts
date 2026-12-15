@@ -1,4 +1,3 @@
-/** Window geometry shared by action routing, observation and fake captures. */
 import type { ComputerPoint, ComputerRect, ComputerWindow } from "@synara/contracts";
 
 import { ComputerBackendError } from "./ComputerBackend.ts";
@@ -56,7 +55,6 @@ export function topmostWindowAtPoint(
   );
 }
 
-/** Rectangle intersection in the desktop's global coordinate space. */
 export function rectsOverlap(first: ComputerRect, second: ComputerRect): boolean {
   return (
     first.x < second.x + second.width &&

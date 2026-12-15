@@ -1,10 +1,8 @@
-// FILE: profileStats.ts
-// Purpose: Compute Profile-page stats from Synara's local projection DB only.
+// Compute Profile-page stats from Synara's local projection DB only.
 // The share card never reads provider archives or cloud services for metrics.
 // Stats are lifetime numbers: deleting a thread purges its rows but snapshots
 // the aggregates into profile_stats_deleted_* first (profileStatsArchive.ts),
 // and every query here merges live projections with those archived aggregates.
-// Layer: server stats query service (SqlClient + ServerConfig).
 
 import nodePath from "node:path";
 
@@ -33,7 +31,7 @@ import {
   tokenStatsThreadFilter,
 } from "./claudeTokenStats";
 
-const HEATMAP_WINDOW_DAYS = 274; // ~9 months, GitHub-style contribution grid.
+const HEATMAP_WINDOW_DAYS = 274;
 const SKILL_RESULT_LIMIT = 12;
 const PROVIDER_KINDS = new Set<ProviderKind>([
   "codex",
@@ -76,7 +74,6 @@ interface SkillUsageMessageRow {
   readonly mentionsJson: string | null;
 }
 
-// Pre-aggregated usage snapshotted from purged threads (profile_stats_deleted_skills).
 interface ArchivedSkillUsageRow {
   readonly name: string | null;
   readonly kind: string | null;
@@ -109,10 +106,6 @@ interface UsageCount {
   runCount: number;
 }
 
-// ── Pure helpers ───────────────────────────────────────────────────────
-
-// SQLite DATETIME() modifier that shifts UTC timestamps into the caller's LOCAL
-// wall-clock time (for example "+02:00" / "-05:00").
 export function sqliteModifierFromUtcOffsetMinutes(offsetMinutes: number): string {
   const safe = Number.isFinite(offsetMinutes) ? Math.trunc(offsetMinutes) : 0;
   const sign = safe < 0 ? "-" : "+";
@@ -392,7 +385,6 @@ export function heatmapIntensity(count: number, sortedActiveCounts: readonly num
   if (count <= 0 || sortedActiveCounts.length === 0) {
     return 0;
   }
-  // Days with a count <= this one, i.e. this day's rank in the active-day distribution.
   let low = 0;
   let high = sortedActiveCounts.length;
   while (low < high) {
@@ -548,7 +540,6 @@ function computeStreaks(
   return { current, longest };
 }
 
-// Rolling 6-month window ending today.
 function buildHeatmap(countByDay: ReadonlyMap<string, number>, todayKey: string): HeatmapCell[] {
   const windowStart = addDaysIso(todayKey, -(HEATMAP_WINDOW_DAYS - 1));
 
@@ -609,8 +600,6 @@ function buildMostWorkedProject(row: MostWorkedProjectRow | undefined): MostWork
   };
 }
 
-// ── Shared SQL ─────────────────────────────────────────────────────────
-
 // Maps every turn to the provider/model selected when it was started: turn-start
 // events carry the pending messageId, which projection_turns links back to the
 // turn_id that token activities reference. Shared by the live token stats query
@@ -626,9 +615,7 @@ export function turnModelSelectionCte(sql: SqlClient.SqlClient, scope?: TokenSta
     ? sql.literal("")
     : "threadId" in scope
       ? sql`AND COALESCE(json_extract(e.payload_json, '$.threadId'), e.stream_id) = ${scope.threadId}`
-      : // Thread events use the thread id as their stream id, which keeps this
-        // on the (event_type, stream_id) index.
-        sql`AND e.stream_id IN (${scope.threadIdsQuery})`;
+      : sql`AND e.stream_id IN (${scope.threadIdsQuery})`;
   return sql`
     SELECT
       pt.thread_id AS thread_id,
@@ -1131,8 +1118,6 @@ export function tokenDeltaCtes(sql: SqlClient.SqlClient, scope?: TokenStatsThrea
   `;
 }
 
-// ── Service ────────────────────────────────────────────────────────────
-
 export interface ProfileStatsQueryShape {
   readonly getProfileStats: (
     input: StatsGetProfileStatsInput,
@@ -1182,8 +1167,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
   // projections with those deleted-thread aggregates.
   // ── SQL helpers ──────────────────────────────────────────────────────
 
-  // Activity = days/hours the user actually sent a Synara prompt. One day-hour
-  // grouping gives day totals, hour totals, and lifetime prompt count in TS.
   const queryPromptActivity = (tz: string) =>
     legacyCompatibleQuery(
       "profileStats.promptActivity",
@@ -1456,8 +1439,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
       `,
     );
 
-  // ── Result builders ─────────────────────────────────────────────────
-
   const getProfileStats = (
     input: StatsGetProfileStatsInput,
   ): Effect.Effect<ProfileStats, unknown> =>
@@ -1472,7 +1453,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
       const archivedSkillRows = yield* queryArchivedSkillUsage();
       const mostWorkedProjectRows = yield* queryMostWorkedProject(tz);
 
-      // ── Activity / heatmap / streaks ──
       const countByDay = new Map<string, number>();
       const hourCounts = Array.from({ length: 24 }, () => 0);
       let totalPromptsSent = 0;
@@ -1496,7 +1476,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
         todayKey,
       );
 
-      // ── Peak hour (single highest local-hour bucket) ──
       const totalHourTurns = hourCounts.reduce((sum, value) => sum + value, 0);
       let bestHour: number | null = null;
       let bestHourCount = 0;
@@ -1519,7 +1498,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
               label: `${formatHour(bestHour)} · ${arcName(bestHour)}`,
             };
 
-      // ── Provider / model mix ──
       const providerModelCounts = new Map<
         string,
         {
@@ -1602,7 +1580,6 @@ const makeProfileStatsQuery = Effect.gen(function* () {
         }
       }
 
-      // ── Insights (top provider, top reasoning) ──
       const topProviderPercent =
         topProvider && totalKnownProviderTurns > 0
           ? percent1(topProviderTurns, totalKnownProviderTurns)
@@ -1621,12 +1598,10 @@ const makeProfileStatsQuery = Effect.gen(function* () {
           ? percent1(num(topReasoningRow.count), totalReasonedSelections)
           : null;
 
-      // ── Skills and agent mentions ──
       const allSkillUsages = aggregateProfileSkillUsageRows(skillMessageRows, archivedSkillRows);
       const skills = allSkillUsages.slice(0, SKILL_RESULT_LIMIT);
       const totalSkillsUsed = allSkillUsages.reduce((sum, row) => sum + row.runCount, 0);
 
-      // ── Identity ──
       const homeDirBasename = nodePath.basename(config.homeDir) || "synara";
 
       return {

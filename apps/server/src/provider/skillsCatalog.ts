@@ -1,13 +1,3 @@
-// FILE: skillsCatalog.ts
-// Purpose: Generic Agent Skill discovery primitives (frontmatter parsing, SKILL.md
-//          walking) plus the unified cross-provider skills catalog backing Synara
-//          portable skills. Aggregates `~/.synara/skills` with every provider-native
-//          skills folder, deduping by name with provider-native copies winning for
-//          the active provider.
-// Layer: Server provider discovery helper
-// Exports: parseSkillFrontmatter, collectSkillsFromRoots, discoverSkillsCatalog,
-//          mergeSkillsIntoCatalog, filterDisabledSkills, ensureSynaraSkillsDir
-
 import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import * as nodePath from "node:path";
@@ -32,13 +22,10 @@ export interface SkillRoot {
   readonly path: string;
   readonly scope: string;
   readonly includeMarkdownFiles?: boolean;
-  /** Prefix used by plugin-provided skills whose native invocation is namespaced. */
   readonly namespace?: string;
   /** Provider-owned plugin caches should not traverse linked content outside the install. */
   readonly followSymlinks?: boolean;
 }
-
-// ── Frontmatter parsing ──────────────────────────────────────────────
 
 function stripYamlQuotes(value: string): string {
   const trimmed = value.trim();
@@ -59,7 +46,6 @@ function parseYamlScalar(value: string): FrontmatterValue {
   return unquoted;
 }
 
-// Some skills keep their short description under `metadata:`, which the line reader used to pick up.
 function readMetadataShortDescription(parsed: object): string | undefined {
   const metadata = (parsed as { metadata?: unknown }).metadata;
   if (typeof metadata !== "object" || metadata === null) {
@@ -147,8 +133,6 @@ function readBooleanField(
   }
   return undefined;
 }
-
-// ── Filesystem walking ───────────────────────────────────────────────
 
 export function ancestorsFromDeepest(cwd: string): string[] {
   const resolved = nodePath.resolve(cwd);
@@ -375,28 +359,23 @@ export async function collectSkillsFromRoots(
   return [...byName.values()];
 }
 
-// ── Unified cross-provider catalog ───────────────────────────────────
-
 export interface SkillsCatalogDiscoveryInput {
   /** Optional workspace cwd; when present, project-level skill folders are included. */
   readonly cwd?: string | null;
   readonly homeDir: string;
   /** Active Claude profile; replaces only the Claude home origin. */
   readonly claudeConfigDir?: string | undefined;
-  /** Synara base dir (usually `~/.synara`); skills live in `{base}/skills`. */
   readonly synaraBaseDir: string;
   /** Provider whose native copies should win when the same skill exists in several roots. */
   readonly provider?: ProviderKind | null;
   /** Settings needs every origin; composer/provider pickers keep one winner by name. */
   readonly includeDuplicateOrigins?: boolean;
-  /** Bypass the short-lived discovery cache. */
   readonly forceReload?: boolean;
   /** Provider-configured agent dir (pi/omp) — overrides the default profile root. */
   readonly agentDir?: string | null;
 }
 
 export interface SkillsCatalogRootInput extends SkillsCatalogDiscoveryInput {
-  /** Native provider scans can opt out; the catalog itself always includes Synara. */
   readonly includeSynaraRoot?: boolean;
 }
 
@@ -709,7 +688,6 @@ export async function discoverSkillsCatalog(
   }
 }
 
-// Provider-native discovery results win on name conflicts; catalog entries fill the gaps.
 export function mergeSkillsIntoCatalog(input: {
   readonly native: ReadonlyArray<ProviderSkillDescriptor>;
   readonly catalog: ReadonlyArray<ProviderSkillDescriptor>;

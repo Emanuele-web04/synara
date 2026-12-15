@@ -1,4 +1,3 @@
-// Merge native provider metadata by local workspace identity, retaining each thread's source cwd.
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 
@@ -32,11 +31,9 @@ export interface ResolvedImportProject {
   directoryExists: boolean;
   existingProjectId: ProjectId | null;
   providers: ProjectImportProvider[];
-  /** Newest first. */
   threads: ResolvedImportSession[];
   /** Newest thread update; null without threads. */
   lastActiveAt: string | null;
-  /** Distinct Git worktrees, other than the main checkout, the threads ran in. */
   worktreeCount: number;
   /** Missing folder only: the single same-named directory next to a known project folder. */
   suggestedWorkspaceRoot: string | null;
@@ -304,7 +301,6 @@ export async function buildProjectImportCatalog(
   );
 }
 
-/** Newest first, then by key for a stable page boundary. */
 export function compareImportThreads(
   left: { readonly updatedAt: string; readonly key: string },
   right: { readonly updatedAt: string; readonly key: string },

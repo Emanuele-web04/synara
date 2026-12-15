@@ -1,22 +1,8 @@
-// FILE: mateApprovalRules.ts
-// Purpose: Which provider approval requests a SynMate approval rule may answer, and the exact
-//          command it matches on. A rule is "Always allow for <mate>" on one command: a later
-//          request of exactly that command (trimmed, nothing else) is approved once. Only
-//          command-execution approvals whose provider hands over the exact command qualify;
-//          everything else (file writes, network, MCP and tool calls, permission grants, other
-//          providers) always asks.
-// Layer: SynMate domain logic (pure)
-// Exports: ruleCommandOf, normalizeRuleCommand, RuleRequest
-
 import { MATE_RULE_COMMAND_MAX_LENGTH, MATE_RULE_PROVIDERS } from "@synara/contracts";
 
-/** What the provider's `request.opened` event says about one approval request. */
 export interface RuleRequest {
-  /** The provider driver kind that raised it (`codex`, `claudeAgent`, …). */
   readonly provider: string;
-  /** Its canonical request type. */
   readonly requestType: string;
-  /** The provider's own request payload (`request.opened`'s `args`), untouched. */
   readonly args: unknown;
 }
 
@@ -25,11 +11,9 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
-/** A field that is set: anything but absent, `null` or an empty array. */
 const isSet = (value: unknown) =>
   value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
 
-/** The only normalization a rule's command gets: surrounding whitespace goes. */
 export const normalizeRuleCommand = (command: string): string => command.trim();
 
 const bounded = (command: unknown): string | null => {
