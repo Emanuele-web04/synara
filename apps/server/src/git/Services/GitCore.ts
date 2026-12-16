@@ -210,7 +210,10 @@ export interface GitCoreShape {
 
   readonly status: (input: GitStatusInput) => Effect.Effect<GitStatusResult, GitCommandError>;
 
-  readonly statusDetails: (cwd: string) => Effect.Effect<GitStatusDetails, GitCommandError>;
+  readonly statusDetails: (
+    cwd: string,
+    options?: { readonly includeRemoteMetadata?: boolean },
+  ) => Effect.Effect<GitStatusDetails, GitCommandError>;
 
   readonly readActionStatus: (cwd: string) => Effect.Effect<GitActionStatus, GitCommandError>;
 

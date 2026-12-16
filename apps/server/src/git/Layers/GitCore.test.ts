@@ -4496,5 +4496,53 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(didFailRemoteNames).toBe(true);
       }),
     );
+
+    it.effect(
+      "statusDetails skips remote and default-branch subprocesses when includeRemoteMetadata is false while keeping gh-merge-base",
+      () =>
+        Effect.gen(function* () {
+          const tmp = yield* makeTmpDir();
+          const remote = yield* makeTmpDir();
+          yield* initRepoWithCommit(tmp);
+          const branch = yield* currentBranchName(tmp);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(tmp, ["remote", "add", "origin", remote]);
+          yield* git(tmp, ["push", "-u", "origin", branch]);
+          yield* git(tmp, ["config", `branch.${branch}.gh-merge-base`, "release"]);
+
+          const realGitCore = yield* GitCore;
+          const commands: string[] = [];
+          const core = yield* makeIsolatedGitCore((input) => {
+            commands.push(`${input.operation}:${input.args.join(" ")}`);
+            return realGitCore.execute(input);
+          });
+
+          const narrow = yield* core.statusDetails(tmp, { includeRemoteMetadata: false });
+          const narrowCommands = [...commands];
+          commands.length = 0;
+
+          const full = yield* core.statusDetails(tmp);
+          const fullCommands = [...commands];
+
+          expect(narrow.isRepo).toBe(true);
+          expect(narrow.branch).toBe(branch);
+          expect(narrow.configuredPrBaseBranch).toBe("release");
+          expect(narrow.upstreamBranch).toBe(branch);
+          expect(narrow.hasUpstream).toBe(true);
+          expect(narrow.hasOriginRemote).toBe(false);
+          expect(narrow.isDefaultBranch).toBe(false);
+          expect(full.hasOriginRemote).toBe(true);
+          expect(full.configuredPrBaseBranch).toBe("release");
+
+          expect(
+            narrowCommands.some((entry) => entry.startsWith("GitCore.originRemoteExists:")),
+          ).toBe(false);
+          expect(narrowCommands.some((entry) => entry.includes("symbolic-ref"))).toBe(false);
+          expect(
+            fullCommands.some((entry) => entry.startsWith("GitCore.originRemoteExists:")),
+          ).toBe(true);
+          expect(fullCommands.some((entry) => entry.includes("symbolic-ref"))).toBe(true);
+        }),
+    );
   });
 });

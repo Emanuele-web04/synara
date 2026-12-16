@@ -50,6 +50,19 @@ export const GitStatusBroadcasterLive = Layer.effect(
       (pubsub) => PubSub.shutdown(pubsub),
     );
     const cacheRef = yield* Ref.make(new Map<string, CachedGitStatus>());
+    const generationByCwd = new Map<string, number>();
+    const currentGeneration = (cwd: string) => generationByCwd.get(cwd) ?? 0;
+    const advanceGeneration = (cwd: string) => {
+      const next = currentGeneration(cwd) + 1;
+      generationByCwd.delete(cwd);
+      generationByCwd.set(cwd, next);
+      while (generationByCwd.size > 256) {
+        const oldest = generationByCwd.keys().next().value;
+        if (oldest === undefined) break;
+        generationByCwd.delete(oldest);
+      }
+      return next;
+    };
     type StatusFlightOutcome =
       | { readonly _tag: "settled"; readonly status: GitStatusResult }
       | { readonly _tag: "abandoned" };
@@ -57,10 +70,12 @@ export const GitStatusBroadcasterLive = Layer.effect(
     const inFlightStatusByKey = new Map<string, Deferred.Deferred<StatusFlightOutcome, unknown>>();
 
     const singleFlightStatus = <E, R>(
-      key: string,
-      compute: Effect.Effect<GitStatusResult, E, R>,
+      cwd: string,
+      compute: (generation: number) => Effect.Effect<GitStatusResult, E, R>,
     ): Effect.Effect<GitStatusResult, E, R> =>
       Effect.suspend(() => {
+        const generation = currentGeneration(cwd);
+        const key = `${cwd}\0${generation}`;
         const existing = inFlightStatusByKey.get(key);
         if (existing) {
           return (Deferred.await(existing) as Effect.Effect<StatusFlightOutcome, E>).pipe(
@@ -68,14 +83,14 @@ export const GitStatusBroadcasterLive = Layer.effect(
               (outcome): Effect.Effect<GitStatusResult, E, R> =>
                 outcome._tag === "settled"
                   ? Effect.succeed(outcome.status)
-                  : singleFlightStatus(key, compute),
+                  : singleFlightStatus(cwd, compute),
             ),
           );
         }
         return Effect.gen(function* () {
           const deferred = yield* Deferred.make<StatusFlightOutcome, unknown>();
           inFlightStatusByKey.set(key, deferred);
-          return yield* compute.pipe(
+          return yield* compute(generation).pipe(
             Effect.tap((status) => Deferred.succeed(deferred, { _tag: "settled", status })),
             Effect.tapError((error) => Deferred.fail(deferred, error)),
             Effect.ensuring(
@@ -96,9 +111,12 @@ export const GitStatusBroadcasterLive = Layer.effect(
     const updateCachedLocalStatus = (
       cwd: string,
       local: GitStatusLocalResult,
-      options?: { readonly publish?: boolean },
+      options?: { readonly publish?: boolean; readonly generation?: number },
     ) =>
       Effect.gen(function* () {
+        if (options?.generation !== undefined && currentGeneration(cwd) !== options.generation) {
+          return local;
+        }
         const nextLocal = makeCachedStatusValue(local);
         const shouldPublish = yield* Ref.modify(cacheRef, (cache) => {
           const previous = cache.get(cwd) ?? { local: null, remote: null };
@@ -119,9 +137,12 @@ export const GitStatusBroadcasterLive = Layer.effect(
     const updateCachedRemoteStatus = (
       cwd: string,
       remote: GitStatusRemoteResult | null,
-      options?: { readonly publish?: boolean },
+      options?: { readonly publish?: boolean; readonly generation?: number },
     ) =>
       Effect.gen(function* () {
+        if (options?.generation !== undefined && currentGeneration(cwd) !== options.generation) {
+          return remote;
+        }
         const nextRemote = makeCachedStatusValue(remote);
         const shouldPublish = yield* Ref.modify(cacheRef, (cache) => {
           const previous = cache.get(cwd) ?? { local: null, remote: null };
@@ -139,36 +160,48 @@ export const GitStatusBroadcasterLive = Layer.effect(
         return remote;
       });
 
-    const loadStatus = (cwd: string, options?: { readonly publish?: boolean }) => {
-      const load = Effect.gen(function* () {
+    const loadStatus = (
+      cwd: string,
+      options?: { readonly publish?: boolean; readonly generation?: number },
+    ) =>
+      Effect.gen(function* () {
         const status = yield* gitManager.status({ cwd });
         const local = yield* updateCachedLocalStatus(cwd, splitLocalStatus(status), options);
         const remote = yield* updateCachedRemoteStatus(cwd, splitRemoteStatus(status), options);
         return mergeGitStatusParts(local, remote) as GitStatusResult;
       });
-      return options?.publish ? load : singleFlightStatus(cwd, load);
-    };
 
     const getStatus: GitStatusBroadcasterShape["getStatus"] = (input) =>
-      Effect.gen(function* () {
+      Effect.suspend(() => {
         const normalizedCwd = normalizeCwd(input.cwd);
-        const cached = yield* getCachedStatus(normalizedCwd);
-        if (cached?.remote && isCachedRemoteStatusFresh({ cached })) {
-          const details = yield* gitCore.statusDetails(normalizedCwd);
-          if (canReuseCachedRemoteStatus({ cached, details })) {
-            const local = yield* updateCachedLocalStatus(
-              normalizedCwd,
-              splitLocalStatusDetails(details),
-            );
-            const remote = splitRemoteStatusDetails(details, cached.remote.value);
-            return mergeGitStatusParts(local, remote) as GitStatusResult;
-          }
-        }
-        return yield* loadStatus(normalizedCwd);
+        return singleFlightStatus(normalizedCwd, (generation) =>
+          Effect.gen(function* () {
+            const cached = yield* getCachedStatus(normalizedCwd);
+            if (cached?.remote && isCachedRemoteStatusFresh({ cached })) {
+              const details = yield* gitCore.statusDetails(normalizedCwd, {
+                includeRemoteMetadata: false,
+              });
+              if (canReuseCachedRemoteStatus({ cached, details })) {
+                const local = yield* updateCachedLocalStatus(
+                  normalizedCwd,
+                  splitLocalStatusDetails(details),
+                  { generation },
+                );
+                const remote = splitRemoteStatusDetails(details, cached.remote.value);
+                return mergeGitStatusParts(local, remote) as GitStatusResult;
+              }
+            }
+            return yield* loadStatus(normalizedCwd, { generation });
+          }),
+        );
       });
 
     const refreshStatus: GitStatusBroadcasterShape["refreshStatus"] = (cwd) =>
-      loadStatus(normalizeCwd(cwd), { publish: true });
+      Effect.suspend(() => {
+        const normalizedCwd = normalizeCwd(cwd);
+        const generation = advanceGeneration(normalizedCwd);
+        return loadStatus(normalizedCwd, { publish: true, generation });
+      });
 
     const refreshLocalStatus: GitStatusBroadcasterShape["refreshLocalStatus"] = (cwd) =>
       refreshStatus(cwd).pipe(Effect.map(splitLocalStatus));
