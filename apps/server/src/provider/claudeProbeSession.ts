@@ -1,8 +1,13 @@
-import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
+import { createLogger } from "../logger.ts";
+import { teardownChildProcessTree } from "../platform/supervisedProcessTeardown.ts";
 import { loadClaudeAgentSdk, type ClaudeAgentSdkModule } from "./claudeAgentSdk.ts";
+import { spawnOwnedClaudeCodeProcess, type ClaudeOwnedProcess } from "./claudeOwnedProcess.ts";
+
+const log = createLogger("claude-probe-session");
 
 export type ClaudeProbeQuery = ReturnType<ClaudeAgentSdkModule["query"]>;
 
@@ -13,14 +18,34 @@ function waitForAbortSignal(signal: AbortSignal): Promise<void> {
   });
 }
 
+// On abort the SDK closes stdin and kills only the CLI about 2 s later; end its whole tree before that.
+const GRACEFUL_EXIT_MS = 1_500;
+
+function waitForExit(child: ClaudeOwnedProcess, timeoutMs: number): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      child.removeListener("exit", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    timer.unref?.();
+    child.once("exit", finish);
+  });
+}
+
 /** managed-mcp.json already excludes other MCP config and forbids --strict-mcp-config. */
-function hasClaudeManagedMcpConfig(platform: NodeJS.Platform = process.platform): boolean {
-  return existsSync(
+function hasClaudeManagedMcpConfig(platform: NodeJS.Platform = process.platform): Promise<boolean> {
+  return access(
     platform === "darwin"
       ? "/Library/Application Support/ClaudeCode/managed-mcp.json"
       : platform === "win32"
         ? "C:\\Program Files\\ClaudeCode\\managed-mcp.json"
         : "/etc/claude-code/managed-mcp.json",
+  ).then(
+    () => true,
+    () => false,
   );
 }
 
@@ -54,13 +79,31 @@ export async function withClaudeProbeSession<T>(
   use: (query: ClaudeProbeQuery) => Promise<T>,
 ): Promise<T> {
   const abort = new AbortController();
-  const stop = () => {
-    if (!abort.signal.aborted) abort.abort();
-  };
-  if (input.signal?.aborted) stop();
-  input.signal?.addEventListener("abort", stop, { once: true });
+  let child: ClaudeOwnedProcess | undefined;
+  let stopping: Promise<void> | undefined;
+  const stop = () =>
+    (stopping ??= (async () => {
+      abort.abort();
+      if (!child) return;
+      try {
+        await waitForExit(child, GRACEFUL_EXIT_MS);
+        await teardownChildProcessTree(child);
+      } catch (cause) {
+        log.warn("claude probe session may still be running", {
+          pid: child.pid,
+          message: cause instanceof Error ? cause.message : String(cause),
+        });
+      }
+    })());
+  const onCallerAbort = () => void stop();
+  if (input.signal?.aborted) onCallerAbort();
+  input.signal?.addEventListener("abort", onCallerAbort, { once: true });
   try {
-    const { query: claudeQuery } = await loadClaudeAgentSdk();
+    const [{ query: claudeQuery }, hasManagedMcpConfig] = await Promise.all([
+      loadClaudeAgentSdk(),
+      hasClaudeManagedMcpConfig(),
+    ]);
+    input.signal?.throwIfAborted();
     const query = claudeQuery({
       // oxlint-disable-next-line require-yield
       prompt: (async function* (): AsyncGenerator<SDKUserMessage> {
@@ -74,20 +117,24 @@ export async function withClaudeProbeSession<T>(
         settings: { disableAllHooks: true },
         allowedTools: [],
         mcpServers: {},
-        ...(hasClaudeManagedMcpConfig() ? {} : { strictMcpConfig: true }),
+        ...(hasManagedMcpConfig ? {} : { strictMcpConfig: true }),
         env: { ...input.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-        stderr: () => {},
+        spawnClaudeCodeProcess: (options) => {
+          if (stopping) throw new Error("The Claude probe session was stopped before it started.");
+          child = spawnOwnedClaudeCodeProcess(options, { stderr: "ignore" });
+          return child;
+        },
       },
     });
     return await use(query);
   } finally {
     if (input.signal?.aborted) {
-      stop();
+      await stop();
     } else {
       // Keep honoring the caller's cancellation while the session settles.
       const settle = setTimeout(() => {
-        input.signal?.removeEventListener("abort", stop);
-        stop();
+        input.signal?.removeEventListener("abort", onCallerAbort);
+        void stop();
       }, input.settleMs ?? CLAUDE_PROBE_SESSION_SETTLE_MS);
       // Never keep the server alive solely for a settling probe.
       settle.unref?.();

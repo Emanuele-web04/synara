@@ -21,6 +21,7 @@ import {
   type UsageLimitWindows,
 } from "../usageLimit.ts";
 import { claudeImportCopy } from "../claudeImportCopy.ts";
+import { spawnOwnedClaudeCodeProcess, type ClaudeOwnedProcess } from "../claudeOwnedProcess.ts";
 import {
   claudeAccountSessionStore,
   claudeConfigDirForEnvironment,
@@ -28,7 +29,7 @@ import {
   ambientClaudeConfigDir,
   readClaudeSessionMessagesInEnvironment,
 } from "../claudeSessionStore.ts";
-import { execProcessFile, spawnProcess } from "@synara/shared/processRuntime";
+import { execProcessFile } from "@synara/shared/processRuntime";
 import type {
   AgentInfo,
   CanUseTool,
@@ -230,7 +231,6 @@ import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogg
 import {
   teardownChildProcessTree,
   teardownProviderProcessTree,
-  type ProcessExitHandle,
 } from "../supervisedProcessTeardown.ts";
 
 export { claudeHomeEnvironment } from "../claudeEnvironment.ts";
@@ -618,8 +618,6 @@ function cancellableClaudeMessageStream(
   return messageIterator;
 }
 
-export type ClaudeOwnedProcess = ClaudeSpawnedProcess & ProcessExitHandle;
-
 interface ClaudeProcessOwner {
   process?: ClaudeOwnedProcess;
 }
@@ -643,20 +641,6 @@ function claudeWarmLaunchKey(
         : value;
   const { lifecycleGeneration: _generation, interactiveChat: _interactive, ...launch } = input;
   return JSON.stringify(canonical({ ...launch, synaraChatIdentity }));
-}
-
-function spawnOwnedClaudeCodeProcess(
-  options: ClaudeSpawnOptions,
-  lowerPriority: boolean,
-): ClaudeOwnedProcess {
-  return spawnProcess(options.command, options.args, {
-    lowerPriority,
-    requireExecutable: true,
-    ...(options.cwd ? { cwd: options.cwd } : {}),
-    env: options.env,
-    signal: options.signal,
-    stdio: ["pipe", "pipe", "inherit"],
-  }) as unknown as ClaudeOwnedProcess;
 }
 
 async function readInstalledClaudeCliVersion(input: {
@@ -2577,7 +2561,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         signal.throwIfAborted();
         const process = options?.spawnClaudeCodeProcess
           ? options.spawnClaudeCodeProcess(spawnOptions)
-          : spawnOwnedClaudeCodeProcess(spawnOptions, lowerPriority);
+          : spawnOwnedClaudeCodeProcess(spawnOptions, { lowerPriority });
         owner.process = process;
         return process;
       };

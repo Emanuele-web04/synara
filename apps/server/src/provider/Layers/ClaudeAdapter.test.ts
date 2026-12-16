@@ -62,8 +62,8 @@ import {
   claudeHomeEnvironment,
   makeClaudeAdapterLive as makeClaudeAdapterLiveBase,
   type ClaudeAdapterLiveOptions,
-  type ClaudeOwnedProcess,
 } from "./ClaudeAdapter.ts";
+import type { ClaudeOwnedProcess } from "../claudeOwnedProcess.ts";
 import { claudeIsolatedHomePath } from "../claudeEnvironment.ts";
 import { claudeConfigDirForEnvironment } from "../claudeSessionStore.ts";
 
