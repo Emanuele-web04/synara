@@ -50,31 +50,16 @@ function hasClaudeManagedMcpConfig(platform: NodeJS.Platform = process.platform)
   );
 }
 
-/**
- * How long a finished probe session is left running before it is stopped.
- *
- * The CLI starts its own authenticated startup requests (policy limits, remote
- * settings) only after it has answered initialization, and renews an expired
- * login as part of them. Stopping the process at that moment could interrupt a
- * renewal after Anthropic issued the new single-use refresh token but before
- * the CLI stored it, which leaves the saved login dead. The result is returned
- * immediately; only the process lingers.
- */
+// The CLI can renew an expired login just after it answers initialization. Stopping it before it stores
+// the new single-use refresh token would leave the saved login dead.
 export const CLAUDE_PROBE_SESSION_SETTLE_MS = 10_000;
 
-/**
- * Starts a session whose prompt never yields, so no user message reaches the
- * Anthropic API, hands it to `use`, then stops the subprocess once its startup
- * work has had time to settle. The session runs without the account's hooks
- * or MCP servers because probes repeat often.
- */
+/** The prompt never yields, so a probe session sends no message to the Anthropic API. */
 export async function withClaudeProbeSession<T>(
   input: {
     readonly binaryPath?: string | undefined;
     readonly env: NodeJS.ProcessEnv;
-    /** Stops the session at once (caller timeout or cancellation). */
     readonly signal?: AbortSignal | undefined;
-    /** Test seam for the settle delay. */
     readonly settleMs?: number | undefined;
   },
   use: (query: ClaudeProbeQuery) => Promise<T>,
@@ -137,12 +122,10 @@ export async function withClaudeProbeSession<T>(
     if (signal.aborted) {
       await stop();
     } else {
-      // Keep honoring cancellation while the session settles.
       const settle = setTimeout(() => {
         signal.removeEventListener("abort", onAbort);
         void stop();
       }, input.settleMs ?? CLAUDE_PROBE_SESSION_SETTLE_MS);
-      // Never keep the server alive solely for a settling probe.
       settle.unref?.();
     }
   }

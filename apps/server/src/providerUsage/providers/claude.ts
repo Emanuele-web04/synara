@@ -497,7 +497,6 @@ export function __resetClaudeUsageRateLimitState(): void {
 const SESSION_USAGE_TIMEOUT_MS = 20_000;
 
 interface ClaudeSessionUsage {
-  /** Plan rate limits in the usage endpoint's shape. */
   readonly rateLimits: unknown;
   readonly subscriptionType?: string | undefined;
 }
@@ -544,7 +543,6 @@ export function __setClaudeSessionUsageReaderForTests(
   readClaudeSessionUsage = reader ?? readClaudeSessionUsageFromCli;
 }
 
-/** Usage from a Claude session, or null when the session has none to report. */
 async function fetchClaudeSessionUsageSnapshot(
   ctx: ProviderUsageContext,
 ): Promise<ServerProviderUsageSnapshot | null> {

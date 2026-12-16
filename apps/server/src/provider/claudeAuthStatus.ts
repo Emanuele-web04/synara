@@ -1,6 +1,5 @@
 import { toTitleCaseWords } from "./providerCliOutput";
 
-/** The account fields a Claude session reports while it starts. */
 export interface ClaudeSessionAccount {
   readonly email?: string | undefined;
   readonly organization?: string | undefined;
@@ -16,10 +15,7 @@ function hasClaudeApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 
-/**
- * A completed startup only proves the CLI ran. `tokenSource: "none"` with no
- * API key and no account fields is the one signature of a signed-out account.
- */
+// A completed startup only proves the CLI ran; this is the one signature of a signed-out account.
 export function claudeAuthStatusFromSessionAccount(
   account: ClaudeSessionAccount,
 ): "authenticated" | "unauthenticated" {

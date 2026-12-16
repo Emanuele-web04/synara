@@ -495,7 +495,6 @@ function extractCodexAccountTypeFromOutput(
   return undefined;
 }
 
-// The health check's only Claude sign-in probe: a short session that sends no message. It starts no `claude auth status` process.
 export interface ClaudeAccountProbeInput {
   readonly instanceId?: ProviderInstanceId | undefined;
   readonly binaryPath?: string | undefined;
@@ -1273,7 +1272,6 @@ export const makeCheckCodexProviderStatus = (
 export const checkCodexProviderStatus = makeCheckCodexProviderStatus();
 
 export const makeCheckClaudeProviderStatus = (
-  /** Test seam; production probes a real session's startup result. */
   resolveAccount?: Effect.Effect<ClaudeAccountProbeOutcome>,
   binaryPath?: string,
   homeDir?: string,
