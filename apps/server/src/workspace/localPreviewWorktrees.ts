@@ -59,3 +59,17 @@ export function listLocalPreviewWorktreeRoots(input: {
     return roots.some((root) => isContainedPath(root, realCwd)) ? roots : [];
   }).pipe(Effect.catch(() => Effect.succeed([] as readonly string[])));
 }
+
+/** Whether `worktreePath` is a worktree of `cwd`'s repository other than the checkout holding `cwd`. */
+export function isLinkedWorktreeOf(
+  cwd: string,
+  worktreePath: string,
+): Effect.Effect<boolean, never, GitCore> {
+  return Effect.gen(function* () {
+    const [realCwd, target] = yield* Effect.promise(() =>
+      Promise.all([realpathOrNull(cwd), realpathOrNull(worktreePath)]),
+    );
+    if (realCwd === null || target === null || isContainedPath(target, realCwd)) return false;
+    return (yield* listLocalPreviewWorktreeRoots({ cwd })).includes(target);
+  });
+}

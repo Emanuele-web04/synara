@@ -19,7 +19,7 @@ import {
   selectPrimaryProjectRunCommand,
   upsertProjectRunCommandScripts,
 } from "../projectRunTargets";
-import { projectScriptRuntimeEnv } from "../projectScripts";
+import { projectScriptRuntimeEnv } from "@synara/shared/projectScripts";
 import type { Project } from "../types";
 import { useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";

@@ -348,6 +348,8 @@ import {
   GitWorkingTreeDiffStatsResult,
   GitRemoveIndexLockInput,
   GitRemoveWorktreeInput,
+  GitRunWorktreeSetupInput,
+  GitRunWorktreeSetupResult,
   GitResolvePullRequestResult,
   GitRunStackedActionInput,
   GitStageFilesInput,
@@ -1448,6 +1450,12 @@ export const WsGitCreateDetachedWorktreeRpc = Rpc.make(WS_METHODS.gitCreateDetac
 export const WsGitRemoveWorktreeRpc = Rpc.make(WS_METHODS.gitRemoveWorktree, {
   payload: GitRemoveWorktreeInput,
   success: Schema.Void,
+  error: WsRpcError,
+});
+
+export const WsGitRunWorktreeSetupRpc = Rpc.make(WS_METHODS.gitRunWorktreeSetup, {
+  payload: GitRunWorktreeSetupInput,
+  success: GitRunWorktreeSetupResult,
   error: WsRpcError,
 });
 
@@ -2707,6 +2715,7 @@ export type WsFeatureRpc =
   | typeof WsGitCreateWorktreeRpc
   | typeof WsGitCreateDetachedWorktreeRpc
   | typeof WsGitRemoveWorktreeRpc
+  | typeof WsGitRunWorktreeSetupRpc
   | typeof WsGitCreateBranchRpc
   | typeof WsGitCheckoutRpc
   | typeof WsGitStashAndCheckoutRpc
@@ -2950,6 +2959,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsGitCreateWorktreeRpc,
   WsGitCreateDetachedWorktreeRpc,
   WsGitRemoveWorktreeRpc,
+  WsGitRunWorktreeSetupRpc,
   WsGitCreateBranchRpc,
   WsGitCheckoutRpc,
   WsGitStashAndCheckoutRpc,

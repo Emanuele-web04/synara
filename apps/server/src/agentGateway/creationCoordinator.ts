@@ -1245,7 +1245,14 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                 // The setup script can run for minutes, so it stays interruptible: abort kills the child and the ownerless worktree is compensated.
                 yield* Effect.tryPromise({
                   try: (signal) =>
-                    runWorktreeSetupScript(entry.projectScripts, trackedWorktree.path, signal),
+                    runWorktreeSetupScript(
+                      {
+                        scripts: entry.projectScripts,
+                        projectRoot: entry.workspaceRoot,
+                        worktreePath: trackedWorktree.path,
+                      },
+                      signal,
+                    ),
                   catch: (cause) => new Error(`Worktree setup script failed: ${errorText(cause)}`),
                 });
                 yield* Effect.uninterruptible(

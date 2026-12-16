@@ -3,6 +3,7 @@ import {
   CommandId,
   NonNegativeInt,
   PositiveInt,
+  ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas";
@@ -321,6 +322,12 @@ export const GitRemoveWorktreeInput = Schema.Struct({
 });
 export type GitRemoveWorktreeInput = typeof GitRemoveWorktreeInput.Type;
 
+export const GitRunWorktreeSetupInput = Schema.Struct({
+  projectId: ProjectId,
+  worktreePath: TrimmedNonEmptyStringSchema,
+});
+export type GitRunWorktreeSetupInput = typeof GitRunWorktreeSetupInput.Type;
+
 export const GitCreateBranchInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   branch: TrimmedNonEmptyStringSchema,
@@ -511,6 +518,14 @@ export const GitCreateDetachedWorktreeResult = Schema.Struct({
   worktree: GitDetachedWorktree,
 });
 export type GitCreateDetachedWorktreeResult = typeof GitCreateDetachedWorktreeResult.Type;
+
+export const GitRunWorktreeSetupResult = Schema.Struct({
+  // Null when the project has no setup action.
+  scriptName: Schema.NullOr(Schema.String),
+  // Why the action failed; a failure does not make the worktree unusable.
+  error: Schema.NullOr(Schema.String),
+});
+export type GitRunWorktreeSetupResult = typeof GitRunWorktreeSetupResult.Type;
 
 export const GitWorktreeSetupPhase = Schema.Literals([
   "branch",

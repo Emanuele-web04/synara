@@ -4,6 +4,7 @@ import { isCommandNotFoundExit } from "@synara/shared/platformProcess";
 import { spawnProcess } from "@synara/shared/processRuntime";
 
 import { signalOwnedChildProcess } from "./platform/processTreeController.ts";
+import { teardownChildProcessTree } from "./platform/supervisedProcessTeardown.ts";
 
 export interface ProcessRunOptions {
   cwd?: string | undefined;
@@ -14,6 +15,8 @@ export interface ProcessRunOptions {
   allowNonZeroExit?: boolean | undefined;
   maxBufferBytes?: number | undefined;
   outputMode?: "error" | "truncate" | undefined;
+  /** Abort and timeout end everything the command started, not only the command. */
+  ownsProcessTree?: boolean | undefined;
   onStdoutChunk?: ((chunk: string) => void) | undefined;
   onStderrChunk?: ((chunk: string) => void) | undefined;
 }
@@ -159,6 +162,21 @@ export async function runProcess(
       }, 1_000);
     };
 
+    const terminate = (): void => {
+      if (!options.ownsProcessTree) {
+        killChild(child, "SIGTERM");
+        scheduleForceKill();
+        return;
+      }
+      void teardownChildProcessTree(child)
+        .catch(() => killChild(child, "SIGKILL"))
+        .then(() => {
+          // A survivor holding the pipes would keep "close", and so the caller, waiting.
+          child.stdout.destroy();
+          child.stderr.destroy();
+        });
+    };
+
     const onAbort = (): void => {
       // The first terminal cause wins: a late signal must not relabel a timed-out process as an explicit cancellation.
       if (settled || aborted || timedOut) return;
@@ -167,14 +185,12 @@ export async function runProcess(
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
       }
-      killChild(child, "SIGTERM");
-      scheduleForceKill();
+      terminate();
     };
 
     timeoutTimer = setTimeout(() => {
       timedOut = true;
-      killChild(child, "SIGTERM");
-      scheduleForceKill();
+      terminate();
     }, timeoutMs);
 
     const finalize = (callback: () => void): void => {
@@ -191,7 +207,8 @@ export async function runProcess(
     };
 
     const fail = (error: Error): void => {
-      killChild(child, "SIGTERM");
+      if (options.ownsProcessTree) terminate();
+      else killChild(child, "SIGTERM");
       finalize(() => {
         reject(error);
       });

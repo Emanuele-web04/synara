@@ -121,7 +121,7 @@ import {
   mergeProjectInstructionsIntoThreadNotes,
   useProjectInstructionsStore,
 } from "~/projectInstructionsStore";
-import { projectScriptRuntimeEnv } from "~/projectScripts";
+import { projectScriptRuntimeEnv } from "@synara/shared/projectScripts";
 import {
   resolveAppModelSelection,
   resolveAssistantDeliveryMode,

@@ -126,6 +126,26 @@ describe("runProcess", () => {
   });
 });
 
+describe.skipIf(process.platform === "win32")("owned process tree", () => {
+  it.each(["timeout", "abort"] as const)("ends what the command started on %s", async (cause) => {
+    const controller = new AbortController();
+    let grandchild = 0;
+    const running = runProcess("/bin/sh", ["-c", "sleep 30 & echo $!; wait"], {
+      ownsProcessTree: true,
+      signal: controller.signal,
+      timeoutMs: cause === "timeout" ? 300 : 20_000,
+      onStdoutChunk: (chunk) => {
+        grandchild = Number(chunk.trim());
+        if (cause === "abort") controller.abort();
+      },
+    });
+
+    await expect(running).rejects.toThrow(cause === "timeout" ? "timed out" : "aborted");
+    expect(grandchild).toBeGreaterThan(1);
+    expect(() => process.kill(grandchild, 0)).toThrow("ESRCH");
+  });
+});
+
 describe.skipIf(process.platform === "win32")("cancellation without ps on PATH", () => {
   it.each(["timeout", "abort"] as const)("terminates an owned child on %s", async (cause) => {
     const previousPath = process.env.PATH;

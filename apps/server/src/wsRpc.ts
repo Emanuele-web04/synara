@@ -289,7 +289,11 @@ import { isLoopbackHost } from "./startupAccess";
 import { TerminalManager } from "./terminal/Services/Manager";
 import { TerminalThreadTitleTracker } from "./terminal/terminalThreadTitleTracker";
 import { resolveOutOfRootFileReference } from "./workspace/outOfRootFileReference";
-import { listLocalPreviewWorktreeRoots } from "./workspace/localPreviewWorktrees";
+import {
+  isLinkedWorktreeOf,
+  listLocalPreviewWorktreeRoots,
+} from "./workspace/localPreviewWorktrees";
+import { makeWorktreeSetupRuns } from "./worktreeSetup";
 import { watchWorkspaceFile } from "./workspaceFileChanges";
 import { WorkspaceEntries } from "./workspace/Services/WorkspaceEntries";
 import {
@@ -650,6 +654,8 @@ const makeWsRpcHandlersLayer = () =>
         );
         return editorLanguagesPromise;
       };
+      const worktreeSetupRuns = makeWorktreeSetupRuns();
+      yield* Effect.addFinalizer(() => Effect.promise(() => worktreeSetupRuns.stopAll()));
       const editorDebug = new EditorDebugService(config.stateDir);
       yield* Effect.addFinalizer(() => Effect.promise(() => editorDebug.dispose()));
       yield* Effect.addFinalizer(() =>
@@ -2723,6 +2729,7 @@ const makeWsRpcHandlersLayer = () =>
               git.withMutation(
                 input.cwd,
                 validateArchiveWorktreeRemoval(input).pipe(
+                  Effect.andThen(Effect.promise(() => worktreeSetupRuns.stop(input.path))),
                   Effect.andThen(
                     git.removeWorktree(
                       input.archiveCleanup
@@ -2756,6 +2763,34 @@ const makeWsRpcHandlersLayer = () =>
               ),
             ),
             "Failed to remove worktree",
+          ),
+        [WS_METHODS.gitRunWorktreeSetup]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const project = yield* projectionReadModelQuery.getProjectShellById(input.projectId);
+              if (Option.isNone(project)) {
+                return yield* new WsRpcError({ message: "Project was not found." });
+              }
+              const { workspaceRoot, scripts } = project.value;
+              const isLinkedWorktree = yield* isLinkedWorktreeOf(
+                workspaceRoot,
+                input.worktreePath,
+              ).pipe(Effect.provideService(GitCore, git));
+              if (!isLinkedWorktree) {
+                return yield* new WsRpcError({
+                  message: "Setup actions only run in the project's own worktrees.",
+                });
+              }
+              // No abort signal: the run outlives a caller that disconnects. Removing the worktree stops it.
+              return yield* Effect.promise(() =>
+                worktreeSetupRuns.run({
+                  scripts,
+                  projectRoot: workspaceRoot,
+                  worktreePath: input.worktreePath,
+                }),
+              );
+            }),
+            "Failed to run the worktree setup action",
           ),
         [WS_METHODS.gitCreateBranch]: (input) =>
           rpcEffect(

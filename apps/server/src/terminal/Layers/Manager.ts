@@ -80,6 +80,7 @@ import {
   createWindowsProcessSnapshotObserver,
   type ProcessChildrenSnapshotObserver,
 } from "../windowsProcessSnapshot";
+import { withoutHostEnvironment } from "../hostEnvironment";
 
 export type { TerminalSubprocessActivity } from "../subprocessActivity";
 
@@ -101,38 +102,6 @@ const PROVIDER_INPUT_ACTIVITY_GRACE_MS = 120_000;
 const TERMINAL_INPUT_SETTLE_MS = 1_000;
 const PROVIDER_OUTPUT_ACTIVITY_GRACE_MS = 30_000;
 const SHUTDOWN_ESCALATION_SETTLE_MS = 25;
-const TERMINAL_ENV_BLOCKLIST = new Set([
-  "PORT",
-  "ELECTRON_RENDERER_PORT",
-  "ELECTRON_RUN_AS_NODE",
-  // An inherited host TERM (e.g. xterm-ghostty) and TERMINFO make spawned shells hit missing terminfo and garble line editing.
-  "TERM",
-  "TERMINFO",
-  "TERMINFO_DIRS",
-  "TERM_PROGRAM",
-  "TERM_PROGRAM_VERSION",
-  "TERM_SESSION_ID",
-  // Host color overrides must not leak in: a harness shell (e.g. codex exec sets NO_COLOR=1) would blank every ANSI color.
-  "NO_COLOR",
-  "FORCE_COLOR",
-  "CLICOLOR",
-  "CLICOLOR_FORCE",
-  "COLORFGBG",
-  "COLORTERM",
-  "GHOSTTY_RESOURCES_DIR",
-  "GHOSTTY_BIN_DIR",
-  "ITERM_PROFILE",
-  "ITERM_SESSION_ID",
-  "KITTY_WINDOW_ID",
-  "KITTY_PID",
-  "KITTY_INSTALLATION_DIR",
-  "WEZTERM_EXECUTABLE",
-  "WEZTERM_CONFIG_FILE",
-  "WEZTERM_PANE",
-  "WEZTERM_UNIX_SOCKET",
-  "ALACRITTY_SOCKET",
-  "ALACRITTY_WINDOW_ID",
-]);
 
 // node-pty only uses `name` when the env carries no TERM of its own, so TERM is pinned explicitly.
 const TERMINAL_SPAWN_TERM =
@@ -601,17 +570,6 @@ function toSessionKey(threadId: string, terminalId: string): string {
   return `${threadId}\u0000${terminalId}`;
 }
 
-function shouldExcludeTerminalEnvKey(key: string): boolean {
-  const normalizedKey = key.toUpperCase();
-  if (normalizedKey.startsWith("SYNARA_")) {
-    return true;
-  }
-  if (normalizedKey.startsWith("VITE_")) {
-    return true;
-  }
-  return TERMINAL_ENV_BLOCKLIST.has(normalizedKey);
-}
-
 function createTerminalSpawnEnv(
   baseEnv: NodeJS.ProcessEnv,
   runtimeEnv?: Record<string, string> | null,
@@ -620,12 +578,7 @@ function createTerminalSpawnEnv(
     zshDir: string | null;
   },
 ): NodeJS.ProcessEnv {
-  const spawnEnv: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
-    if (value === undefined) continue;
-    if (shouldExcludeTerminalEnvKey(key)) continue;
-    spawnEnv[key] = value;
-  }
+  const spawnEnv = withoutHostEnvironment(baseEnv);
   spawnEnv.TERM = TERMINAL_SPAWN_TERM;
   spawnEnv.COLORTERM = "truecolor";
   if (runtimeEnv) {

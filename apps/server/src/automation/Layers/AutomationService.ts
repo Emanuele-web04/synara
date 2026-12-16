@@ -1515,7 +1515,14 @@ export const AutomationServiceLive = Layer.effect(
         if (environment.worktreePath) {
           yield* Effect.tryPromise({
             try: (signal) =>
-              runWorktreeSetupScript(project.scripts, environment.worktreePath!, signal),
+              runWorktreeSetupScript(
+                {
+                  scripts: project.scripts,
+                  projectRoot: project.workspaceRoot,
+                  worktreePath: environment.worktreePath!,
+                },
+                signal,
+              ),
             catch: (cause) =>
               new AutomationServiceError({
                 message: `Automation worktree setup failed: ${errorMessage(cause)}`,
