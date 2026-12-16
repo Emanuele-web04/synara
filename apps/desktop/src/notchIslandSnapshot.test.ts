@@ -1,9 +1,9 @@
+import { NOTCH_ISLAND_CHAT_LIMITS } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
   encodeNotchIslandChatCommand,
   encodeNotchIslandSnapshotCommand,
-  MAX_NOTCH_ISLAND_CHAT_ITEMS,
   MAX_NOTCH_ISLAND_ROWS,
   sanitizeNotchIslandChat,
   resolveNotchIslandLead,
@@ -164,6 +164,81 @@ describe("sanitizeNotchIslandChat", () => {
     ]);
   });
 
+  it("keeps the fold, count and timing fields of a line, and only well-formed ones", () => {
+    const lines = [
+      { id: "t", kind: "turn", text: "Working for", startedAt: 1_000, rule: true },
+      { id: "n", kind: "narration", text: "First I look.\nThen I run." },
+      {
+        id: "g",
+        kind: "group",
+        text: "Ran 3 commands",
+        open: true,
+        failure: "1 failed",
+        running: "1 running",
+      },
+      { id: "e", kind: "tool", text: "Edited a.ts", nested: true, added: 3, removed: 1 },
+      { id: "w", kind: "working", text: "Thinking", shimmer: true },
+    ];
+    expect(sanitizeNotchIslandChat(chat({ items: lines, icons: {} }))?.items).toEqual(lines);
+    expect(
+      sanitizeNotchIslandChat(
+        chat({
+          icons: {},
+          items: [
+            {
+              id: "x",
+              kind: "tool",
+              text: "Ran it",
+              open: "yes",
+              failure: 1,
+              added: -2,
+              removed: 1.5,
+              startedAt: Number.NaN,
+              nested: "true",
+              extra: "dropped",
+            },
+          ],
+        }),
+      )?.items,
+    ).toEqual([{ id: "x", kind: "tool", text: "Ran it" }]);
+  });
+
+  it("keeps an opened call's output as printed, without terminal escapes", () => {
+    const item = {
+      id: "w-1:detail:0",
+      kind: "detail",
+      nested: true,
+      text: "  \u001b[31mred\u001b[0m\r\n\tindented\u0007\n\n",
+      detail: {
+        format: "code",
+        title: "Output",
+        header: "Stderr",
+        tone: "error",
+        badge: "Exit code 1",
+        warning: "Truncated",
+        extra: "dropped",
+      },
+    };
+    const { extra: _extra, ...detail } = item.detail;
+    expect(sanitizeNotchIslandChat(chat({ items: [item], icons: {} }))?.items).toEqual([
+      { ...item, text: "  red\n\tindented", detail },
+    ]);
+  });
+
+  it("drops a detail it cannot draw and caps a long one", () => {
+    const long = "x".repeat(NOTCH_ISLAND_CHAT_LIMITS.detailLength + 50);
+    const items = [
+      { id: "a", kind: "detail", text: "no format" },
+      { id: "b", kind: "detail", text: "bad format", detail: { format: "html" } },
+      { id: "c", kind: "detail", text: " \n ", detail: { format: "code" } },
+      { id: "d", kind: "detail", text: long, detail: { format: "code", tone: "loud" } },
+    ];
+    const kept = sanitizeNotchIslandChat(chat({ items, icons: {} }))?.items;
+    expect(kept?.map((entry) => entry.id)).toEqual(["d"]);
+    expect(kept?.[0]?.text).toHaveLength(NOTCH_ISLAND_CHAT_LIMITS.detailLength);
+    expect(kept?.[0]?.detail).toEqual({ format: "code" });
+  });
+
   it("rejects a chat without a thread or a list of items", () => {
     expect(sanitizeNotchIslandChat(null)).toBeNull();
     expect(sanitizeNotchIslandChat(chat({ threadId: "" }))).toBeNull();
@@ -174,16 +249,16 @@ describe("sanitizeNotchIslandChat", () => {
     const items = [
       { id: "bad", kind: "system", text: "hidden" },
       { id: "empty", kind: "assistant", text: "   " },
-      ...Array.from({ length: MAX_NOTCH_ISLAND_CHAT_ITEMS + 5 }, (_, index) => ({
+      ...Array.from({ length: NOTCH_ISLAND_CHAT_LIMITS.items + 5 }, (_, index) => ({
         id: `m-${index}`,
         kind: "assistant",
         text: `line ${index}`,
       })),
     ];
     const result = sanitizeNotchIslandChat(chat({ items }));
-    expect(result?.items).toHaveLength(MAX_NOTCH_ISLAND_CHAT_ITEMS);
+    expect(result?.items).toHaveLength(NOTCH_ISLAND_CHAT_LIMITS.items);
     expect(result?.items[0]?.id).toBe("m-5");
-    expect(result?.items.at(-1)?.id).toBe(`m-${MAX_NOTCH_ISLAND_CHAT_ITEMS + 4}`);
+    expect(result?.items.at(-1)?.id).toBe(`m-${NOTCH_ISLAND_CHAT_LIMITS.items + 4}`);
   });
 
   it("caps long text, oversized transcripts and unknown fields", () => {

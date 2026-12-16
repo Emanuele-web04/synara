@@ -15,6 +15,7 @@ import {
   deriveActiveBackgroundTasksState,
   deriveActiveTaskListState,
   deriveActiveWorkStartedAt,
+  deriveLatestTurnLiveness,
   derivePendingBackgroundWork,
   findLatestProposedPlan,
   findSidebarProposedPlan,
@@ -986,6 +987,71 @@ describe("deriveActiveWorkStartedAt", () => {
         "2026-02-27T21:11:00.000Z",
       ),
     ).toBe("2026-02-27T21:11:00.000Z");
+  });
+});
+
+describe("deriveLatestTurnLiveness", () => {
+  const TURN = TurnId.makeUnsafe("turn-1");
+  const STARTED = "2026-04-13T00:00:01.000Z";
+  const turn = (completedAt: string | null) => ({
+    turnId: TURN,
+    state: completedAt ? ("completed" as const) : ("running" as const),
+    requestedAt: "2026-04-13T00:00:00.000Z",
+    startedAt: STARTED,
+    completedAt,
+    assistantMessageId: null,
+  });
+  const session = (status: "running" | "ready", activeTurnId: TurnId | null = null) => ({
+    provider: "codex" as const,
+    status,
+    orchestrationStatus: status,
+    ...(activeTurnId ? { activeTurnId } : {}),
+    createdAt: STARTED,
+    updatedAt: STARTED,
+  });
+  const openTask = makeActivity({
+    id: "task-started-1",
+    kind: "task.started",
+    summary: "Repo scan started",
+    turnId: "turn-1",
+    payload: { taskId: "task-1", taskType: "index", title: "Repo scan" },
+  });
+
+  it("calls a thread without a turn neither settled nor live", () => {
+    expect(
+      deriveLatestTurnLiveness({ latestTurn: null, session: null, messages: [], activities: [] }),
+    ).toEqual({ settled: false, live: false, activeTurnId: null, workStartedAt: null });
+  });
+
+  it("keeps the latest turn active when the provider has cleared the session's own", () => {
+    expect(
+      deriveLatestTurnLiveness({
+        latestTurn: turn(null),
+        session: session("running"),
+        messages: [],
+        activities: [],
+      }),
+    ).toEqual({ settled: false, live: true, activeTurnId: TURN, workStartedAt: STARTED });
+  });
+
+  it("settles a completed turn once nothing of it still runs", () => {
+    const completed = turn("2026-04-13T00:00:05.000Z");
+    expect(
+      deriveLatestTurnLiveness({
+        latestTurn: completed,
+        session: session("ready", TURN),
+        messages: [],
+        activities: [],
+      }),
+    ).toEqual({ settled: true, live: false, activeTurnId: null, workStartedAt: null });
+    expect(
+      deriveLatestTurnLiveness({
+        latestTurn: completed,
+        session: session("running"),
+        messages: [],
+        activities: [openTask],
+      }),
+    ).toEqual({ settled: false, live: true, activeTurnId: TURN, workStartedAt: STARTED });
   });
 });
 

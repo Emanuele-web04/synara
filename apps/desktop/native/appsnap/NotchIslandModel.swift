@@ -92,8 +92,22 @@ struct NotchIslandChat: Decodable, Equatable {
         enum Kind: String, Decodable {
             case user
             case assistant
-            /// A line of work: a command run, a file read.
+            case narration
             case tool
+            case group
+            case turn
+            case more
+            case note
+            case working
+            case detail
+
+            /// Lines of work stack tightly; everything else gets air.
+            var isWorkLine: Bool {
+                switch self {
+                case .tool, .group, .more, .working, .detail: true
+                case .user, .assistant, .narration, .turn, .note: false
+                }
+            }
         }
 
         let id: String
@@ -101,6 +115,29 @@ struct NotchIslandChat: Decodable, Equatable {
         let text: String
         /// A line of work's glyph, as a key into the island's icons.
         var icon: String? = nil
+        var failure: String? = nil
+        var running: String? = nil
+        var added: Int? = nil
+        var removed: Int? = nil
+        var open: Bool? = nil
+        var nested: Bool? = nil
+        var startedAt: Double? = nil
+        var rule: Bool? = nil
+        var shimmer: Bool? = nil
+        var detail: Detail? = nil
+    }
+
+    /// How to draw one block of an opened tool call.
+    struct Detail: Decodable, Equatable {
+        enum Format: String, Decodable { case code, diff, fields, files, text }
+        enum Tone: String, Decodable { case error, added, removed }
+
+        let format: Format
+        var title: String? = nil
+        var header: String? = nil
+        var tone: Tone? = nil
+        var badge: String? = nil
+        var warning: String? = nil
     }
 
     /// What the agent is waiting on, answered with Allow or Deny.
@@ -227,6 +264,7 @@ final class NotchIslandModel: ObservableObject {
     var onSendChat: (String) -> Void = { _ in }
     var onResolveApproval: (_ requestId: String, _ allow: Bool) -> Void = { _, _ in }
     var onStopChat: () -> Void = {}
+    var onToggleItem: (_ itemId: String, _ open: Bool) -> Void = { _, _ in }
 
     var isChatDocked: Bool { chatThreadId != nil }
 

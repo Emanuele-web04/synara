@@ -469,7 +469,6 @@ function makeIsolatedServerEnvironment(input: {
   return {
     ...environment,
     SYNARA_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
-    SYNARA_CLAUDE_KEEPALIVE: "0",
     SYNARA_DESKTOP_SHUTDOWN_TOKEN: input.shutdownToken,
     SYNARA_HOME: input.homeDir,
     SYNARA_HOST: "127.0.0.1",
