@@ -1747,10 +1747,14 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     const readStatusDetails = (
       cwd: string,
       refreshUpstream: boolean,
-      options: { readonly includeRepoMetadata?: boolean } = {},
+      options: {
+        readonly includeRepoMetadata?: boolean;
+        readonly includeRemoteMetadata?: boolean;
+      } = {},
     ) =>
       Effect.gen(function* () {
         const includeRepoMetadata = options.includeRepoMetadata ?? true;
+        const includeRemoteMetadata = options.includeRemoteMetadata ?? includeRepoMetadata;
         const operation = "GitCore.statusDetails.isInsideWorkTree";
         const args = ["rev-parse", "--is-inside-work-tree"] as const;
         const isInsideWorkTree = yield* executeGit(operation, cwd, args, {
@@ -1851,7 +1855,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   aheadCount: parsedStatus.aheadCount,
                   behindCount: parsedStatus.behindCount,
                 }),
-            includeRepoMetadata
+            includeRemoteMetadata
               ? resolvePrimaryRemoteName(cwd).pipe(
                   Effect.catch(() => Effect.succeed(null)),
                   Effect.flatMap(
@@ -2012,7 +2016,14 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         };
       });
 
-    const statusDetails: GitCoreShape["statusDetails"] = (cwd) => readStatusDetails(cwd, true);
+    const statusDetails: GitCoreShape["statusDetails"] = (cwd, options) =>
+      readStatusDetails(
+        cwd,
+        true,
+        options?.includeRemoteMetadata !== undefined
+          ? { includeRemoteMetadata: options.includeRemoteMetadata }
+          : undefined,
+      );
 
     const readActionStatus: GitCoreShape["readActionStatus"] = (cwd) =>
       Effect.gen(function* () {
