@@ -690,3 +690,12 @@ export function resolveActivityThreadReadAt(thread: SidebarThreadSummary): strin
     ? completedAt
     : reminderAt;
 }
+
+export function markActivityThreadsRead(
+  threads: readonly SidebarThreadSummary[],
+  onMarkThreadRead: (threadId: ThreadId, readAt: string | undefined) => void,
+): void {
+  for (const thread of threads) {
+    onMarkThreadRead(thread.id, resolveActivityThreadReadAt(thread));
+  }
+}

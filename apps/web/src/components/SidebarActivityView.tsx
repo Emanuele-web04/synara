@@ -22,7 +22,6 @@ import {
   FolderIcon,
   GitBranchIcon,
   GlobeIcon,
-  MarkAllReadIcon,
   NewThreadIcon,
   WorktreeIcon,
 } from "~/lib/icons";
@@ -71,6 +70,7 @@ import {
   groupActivityChildFamilies,
   isActivityThread,
   isThreadSettledForActivity,
+  markActivityThreadsRead,
   mostUrgentActivityPriorityTier,
   resolveActivityPriority,
   resolveActivityPriorityTier,
@@ -99,6 +99,7 @@ import {
 } from "./sidebarThreadRowGestures";
 import { SidebarChildThreadsChip } from "./SidebarChildThreadsChip";
 import { SidebarIconButton } from "./SidebarIconButton";
+import { SidebarMarkAllReadButton } from "./SidebarMarkAllReadButton";
 import {
   SidebarCollapsibleSection,
   SidebarSectionLabel,
@@ -776,32 +777,6 @@ function ActivityScopeMenu({
   );
 }
 
-/** Stays in place when nothing is unread (aria-disabled keeps it focusable and its tooltip reachable) so the header never shifts. */
-function ActivityMarkAllReadButton({
-  disabled,
-  onMarkAllRead,
-}: {
-  disabled: boolean;
-  onMarkAllRead: () => void;
-}) {
-  const { t } = useTranslation();
-  const label = t("workspace:markAllAsRead");
-
-  return (
-    <SidebarIconButton
-      icon={MarkAllReadIcon}
-      label={label}
-      tooltip={label}
-      tooltipSide="bottom"
-      aria-disabled={disabled || undefined}
-      className="aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground/60"
-      onClick={() => {
-        if (!disabled) onMarkAllRead();
-      }}
-    />
-  );
-}
-
 function ActivityFilterMenu({
   groupMode,
   onChangeGroupMode,
@@ -1303,13 +1278,9 @@ export function SidebarActivityView({
     [onVisibleThreadIdsChange],
   );
 
-  const markAllReadDisabled = !unreadThreads.some((thread) => !externalRows?.has(thread.id));
-  const markAllRead = () => {
-    for (const thread of unreadThreads) {
-      if (externalRows?.has(thread.id)) continue;
-      onMarkThreadRead(thread.id, resolveActivityThreadReadAt(thread));
-    }
-  };
+  const localUnreadThreads = unreadThreads.filter((thread) => !externalRows?.has(thread.id));
+  const markAllReadDisabled = localUnreadThreads.length === 0;
+  const markAllRead = () => markActivityThreadsRead(localUnreadThreads, onMarkThreadRead);
 
   const resolveRowChildThreads = (
     thread: SidebarThreadSummary,
@@ -1507,7 +1478,7 @@ export function SidebarActivityView({
             onClick={onAddProject}
           />
         </SidebarSectionToolbar>
-        <ActivityMarkAllReadButton disabled={markAllReadDisabled} onMarkAllRead={markAllRead} />
+        <SidebarMarkAllReadButton disabled={markAllReadDisabled} onMarkAllRead={markAllRead} />
         <ActivityFilterMenu
           groupMode={groupMode}
           onChangeGroupMode={onChangeGroupMode}
