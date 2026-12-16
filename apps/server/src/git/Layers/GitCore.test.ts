@@ -4496,5 +4496,61 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(didFailRemoteNames).toBe(true);
       }),
     );
+
+    it.effect(
+      "streams untracked file line stats in bounded chunks across multi-chunk text, late NUL binaries, and symlinks",
+      () =>
+        Effect.gen(function* () {
+          const tmp = yield* makeTmpDir();
+          yield* initRepoWithCommit(tmp);
+
+          // Multi-chunk text file (> 128 KiB, > 2 x 64 KiB chunks) without trailing newline
+          const line = `${"a".repeat(99)}\n`;
+          const multiChunkText = `${line.repeat(1_500)}final-unterminated-line`;
+          yield* writeTextFile(path.join(tmp, "large-text.txt"), multiChunkText);
+
+          // Binary file whose NUL byte appears beyond both the 8 KiB sniff and 64 KiB first chunk
+          const lateNulBuffer = Buffer.concat([
+            Buffer.from(`${"b".repeat(99)}\n`.repeat(700), "utf8"),
+            Buffer.from([0]),
+            Buffer.from("trailing\n", "utf8"),
+          ]);
+          yield* Effect.promise(() => fs.writeFile(path.join(tmp, "late-nul.bin"), lateNulBuffer));
+
+          // Empty untracked file
+          yield* writeTextFile(path.join(tmp, "empty.txt"), "");
+
+          if (process.platform !== "win32") {
+            yield* Effect.promise(() => fs.symlink("large-text.txt", path.join(tmp, "link-ref")));
+          }
+
+          const details = yield* (yield* GitCore).statusDetails(tmp);
+          const byPath = new Map(details.workingTree.files.map((file) => [file.path, file]));
+
+          expect(byPath.get("large-text.txt")).toEqual({
+            path: "large-text.txt",
+            insertions: 1_501,
+            deletions: 0,
+          });
+          expect(byPath.get("late-nul.bin")).toEqual({
+            path: "late-nul.bin",
+            insertions: 0,
+            deletions: 0,
+          });
+          expect(byPath.get("empty.txt")).toEqual({
+            path: "empty.txt",
+            insertions: 0,
+            deletions: 0,
+          });
+          if (process.platform !== "win32") {
+            // Symlink is counted by its link target path (1 line), not by following large-text.txt.
+            expect(byPath.get("link-ref")).toEqual({
+              path: "link-ref",
+              insertions: 1,
+              deletions: 0,
+            });
+          }
+        }),
+    );
   });
 });

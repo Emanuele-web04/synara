@@ -217,7 +217,12 @@ function hasNodeErrorCode(cause: unknown, code: string): boolean {
 const isVanishedPathError = (cause: unknown) =>
   hasNodeErrorCode(cause, "ENOENT") || hasNodeErrorCode(cause, "ENOTDIR");
 
-async function readUntrackedNumstatLines(absolutePath: string): Promise<number | "binary" | null> {
+async function readUntrackedNumstatLines(
+  absolutePath: string,
+  options?: { readonly binarySniffBytes?: number | null },
+): Promise<number | "binary" | null> {
+  const binarySniffBytes =
+    options?.binarySniffBytes === undefined ? GIT_BINARY_SNIFF_BYTES : options.binarySniffBytes;
   const stat = await nodeFs.lstat(absolutePath).catch((cause: unknown) => {
     if (isVanishedPathError(cause)) return null;
     throw cause;
@@ -250,9 +255,13 @@ async function readUntrackedNumstatLines(absolutePath: string): Promise<number |
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
       if (bytesRead === 0) break;
       const chunk = buffer.subarray(0, bytesRead);
-      if (
-        offset < GIT_BINARY_SNIFF_BYTES &&
-        chunk.subarray(0, GIT_BINARY_SNIFF_BYTES - offset).includes(0)
+      if (binarySniffBytes === null) {
+        if (chunk.includes(0)) {
+          return "binary";
+        }
+      } else if (
+        offset < binarySniffBytes &&
+        chunk.subarray(0, binarySniffBytes - offset).includes(0)
       ) {
         return "binary";
       }
@@ -267,6 +276,11 @@ async function readUntrackedNumstatLines(absolutePath: string): Promise<number |
   } finally {
     await handle.close();
   }
+}
+
+async function countUntrackedStatusLines(absolutePath: string): Promise<number> {
+  const counted = await readUntrackedNumstatLines(absolutePath, { binarySniffBytes: null });
+  return typeof counted === "number" ? counted : 0;
 }
 
 function formatUntrackedNumstatRecord(filePath: string, lines: number | "binary"): string {
@@ -1977,10 +1991,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           if (filePathsWithStats.has(filePath)) continue;
 
           const insertions = untrackedFilesWithoutNumstat.has(filePath)
-            ? yield* Effect.tryPromise(() => nodeFs.readFile(nodePath.join(cwd, filePath))).pipe(
-                Effect.map((contents) => countTextFileLines(new Uint8Array(contents))),
-                Effect.catch(() => Effect.succeed(0)),
-              )
+            ? yield* Effect.tryPromise(() =>
+                countUntrackedStatusLines(nodePath.join(cwd, filePath)),
+              ).pipe(Effect.catch(() => Effect.succeed(0)))
             : 0;
 
           files.push({ path: filePath, insertions, deletions: 0 });
