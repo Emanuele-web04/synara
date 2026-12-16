@@ -4504,12 +4504,10 @@ it.layer(TestLayer)("git integration", (it) => {
           const tmp = yield* makeTmpDir();
           yield* initRepoWithCommit(tmp);
 
-          // Multi-chunk text file (> 128 KiB, > 2 x 64 KiB chunks) without trailing newline
           const line = `${"a".repeat(99)}\n`;
           const multiChunkText = `${line.repeat(1_500)}final-unterminated-line`;
           yield* writeTextFile(path.join(tmp, "large-text.txt"), multiChunkText);
 
-          // Binary file whose NUL byte appears beyond both the 8 KiB sniff and 64 KiB first chunk
           const lateNulBuffer = Buffer.concat([
             Buffer.from(`${"b".repeat(99)}\n`.repeat(700), "utf8"),
             Buffer.from([0]),
@@ -4517,7 +4515,6 @@ it.layer(TestLayer)("git integration", (it) => {
           ]);
           yield* Effect.promise(() => fs.writeFile(path.join(tmp, "late-nul.bin"), lateNulBuffer));
 
-          // Empty untracked file
           yield* writeTextFile(path.join(tmp, "empty.txt"), "");
 
           if (process.platform !== "win32") {
