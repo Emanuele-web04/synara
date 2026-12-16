@@ -916,7 +916,19 @@ export type DesktopNotchIslandChatItemKind =
   | "turn"
   | "more"
   | "note"
-  | "working";
+  | "working"
+  | "detail";
+
+/** How to draw a `detail` line, whose `text` is the content of one block of an opened tool call. */
+export interface DesktopNotchIslandChatDetail {
+  /** `fields` holds one `label<tab>value` per line; `files` one path per line. */
+  readonly format: "code" | "diff" | "fields" | "files" | "text";
+  readonly title?: string;
+  readonly header?: string;
+  readonly tone?: "error" | "added" | "removed";
+  readonly badge?: string;
+  readonly warning?: string;
+}
 
 export interface DesktopNotchIslandChatItem {
   readonly id: string;
@@ -935,6 +947,7 @@ export interface DesktopNotchIslandChatItem {
   readonly startedAt?: number;
   readonly rule?: true;
   readonly shimmer?: true;
+  readonly detail?: DesktopNotchIslandChatDetail;
 }
 
 /**
@@ -944,6 +957,7 @@ export interface DesktopNotchIslandChatItem {
 export const NOTCH_ISLAND_CHAT_LIMITS = {
   items: 120,
   messageLength: 4_000,
+  detailLength: 8_000,
   totalLength: 48_000,
 } as const;
 

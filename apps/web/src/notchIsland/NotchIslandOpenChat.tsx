@@ -4,14 +4,16 @@ import type {
   DesktopNotchIslandRow,
   ThreadId,
 } from "@synara/contracts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import { useAppSettings } from "../appSettings";
 import {
   approvalPromptKey,
   parseApprovalDetail,
 } from "../components/chat/ComposerPendingApprovalPanel";
 import { useThreadPendingApprovals } from "../components/chat/group/HubPendingApprovals";
 import { toolCallGroupIcon } from "../components/chat/ToolCallGroupSummaryRow";
+import { useNowMs } from "../hooks/useNowMs";
 import { useTranslation } from "../i18n";
 import type { PendingApproval } from "../session-logic";
 import type { Thread } from "../types";
@@ -19,6 +21,7 @@ import { bindIslandApproval } from "./bindIslandApproval";
 import { buildNotchIslandChat } from "./buildNotchIslandChat";
 import { describeIslandWork, describeLiveIslandWork } from "./describeIslandWork";
 import { useNotchIslandTimeline } from "./useNotchIslandTimeline";
+import { useThrottledPublish } from "../hooks/useThrottledPublish";
 import { subscribeWorkIcons, workIconMarkup, workIconsVersion } from "./workIconMarkup";
 
 /** Streamed text changes many times a second; the island needs only a few frames. */
@@ -62,7 +65,9 @@ function PublishedIslandChat({
   thread,
   pending,
 }: NotchIslandOpenChatProps & { thread: Thread; pending: PendingApproval | null }) {
-  const { t } = useTranslation();
+  const { t, formatLocale } = useTranslation();
+  const { settings } = useAppSettings();
+  const { timestampFormat } = settings;
   const openItemIds = useOpenItems(threadId);
   const timeline = useNotchIslandTimeline(thread, pending !== null);
 
@@ -107,6 +112,8 @@ function PublishedIslandChat({
   const { activeTurnInProgress, liveSubagentRunEntryIds, timelineRows, working, workingLabel } =
     timeline;
   const { title } = thread;
+  // The island shows elapsed time while the app's own window is hidden.
+  const nowMs = useNowMs(working && openItemIds.size > 0, 1_000, { whileHidden: true });
 
   const chat = useMemo<DesktopNotchIslandChat>(() => {
     // Read so a newly loaded glyph rebuilds the transcript.
@@ -121,7 +128,8 @@ function PublishedIslandChat({
       activeTurnInProgress,
       workingLabel,
       liveSubagentRunEntryIds,
-      describeWork: (entry) => describeIslandWork(entry, t),
+      describeWork: (entry) =>
+        describeIslandWork(entry, t, { timestampFormat, locale: formatLocale, nowMs }),
       describeLiveWork: (entry) => describeLiveIslandWork(entry, t),
       groupIcon: (summary) => workIconMarkup(toolCallGroupIcon(summary)),
       approval,
@@ -130,49 +138,25 @@ function PublishedIslandChat({
   }, [
     activeTurnInProgress,
     approval,
+    formatLocale,
     liveSubagentRunEntryIds,
+    nowMs,
     openItemIds,
     row,
     t,
     threadId,
     timelineRows,
+    timestampFormat,
     title,
     workIcons,
     working,
     workingLabel,
   ]);
 
-  usePublishedChat(chat);
+  useThrottledPublish(chat, PUBLISH_INTERVAL_MS, publishChat);
   return null;
 }
 
-function usePublishedChat(chat: DesktopNotchIslandChat): void {
-  const lastSentRef = useRef<string | null>(null);
-  const lastSentAtRef = useRef(Number.NEGATIVE_INFINITY);
-  const pendingRef = useRef(chat);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    pendingRef.current = chat;
-    if (timerRef.current) return;
-    const publish = () => {
-      timerRef.current = null;
-      const serialized = JSON.stringify(pendingRef.current);
-      if (serialized === lastSentRef.current) return;
-      lastSentRef.current = serialized;
-      lastSentAtRef.current = performance.now();
-      window.desktopBridge?.notchIsland?.publishChat(pendingRef.current);
-    };
-    const wait = PUBLISH_INTERVAL_MS - (performance.now() - lastSentAtRef.current);
-    if (wait <= 0) publish();
-    else timerRef.current = setTimeout(publish, wait);
-  }, [chat]);
-
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = null;
-    },
-    [],
-  );
+function publishChat(chat: DesktopNotchIslandChat): void {
+  window.desktopBridge?.notchIsland?.publishChat(chat);
 }

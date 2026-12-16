@@ -1,5 +1,5 @@
 import { MessageId, NOTCH_ISLAND_CHAT_LIMITS, TurnId } from "@synara/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   deriveMessagesTimelineRows,
@@ -259,6 +259,54 @@ describe("buildNotchIslandChat", () => {
     expect(items[0]?.id).toBe(turn.id);
     expect(items.filter((item) => item.kind === "narration")).toHaveLength(11);
     expect(items.at(-1)?.text).toBe("Done.");
+  });
+
+  it("opens a call in place, on the branch of its group, and closes it again", () => {
+    const entries = [message("u", "user", "Go", 0), command("c-1", 1), command("c-2", 2)];
+    const details = vi.fn(() => [{ format: "code" as const, text: "$ cmd", badge: "Exit code 0" }]);
+    const describeWork: NotchIslandChatInput["describeWork"] = (entry) => [
+      { text: entry.command ?? "", ...(entry.id === "c-1" ? { details } : {}) },
+    ];
+    const group = build(entries, { live: true }).items.find((item) => item.kind === "group")!;
+    const closed = build(entries, {
+      live: true,
+      chat: { describeWork, openItemIds: new Set([group.id]) },
+    });
+    expect(closed.items.find((item) => item.id === "c-1")?.open).toBe(false);
+    expect(closed.items.find((item) => item.id === "c-2")).not.toHaveProperty("open");
+    expect(details).not.toHaveBeenCalled();
+
+    const opened = build(entries, {
+      live: true,
+      chat: { describeWork, openItemIds: new Set([group.id, "c-1"]) },
+    });
+    expect(shape(opened).slice(2)).toEqual([
+      "group: Ran 2 commands",
+      "  tool: cmd c-1",
+      "  detail: $ cmd",
+      "  tool: cmd c-2",
+      "working: Thinking",
+    ]);
+    expect(opened.items.find((item) => item.kind === "detail")).toMatchObject({
+      id: "c-1:detail:0",
+      detail: { format: "code", badge: "Exit code 0" },
+    });
+  });
+
+  it("keeps both ends of an output too long for the island", () => {
+    const text = `start${"x".repeat(NOTCH_ISLAND_CHAT_LIMITS.detailLength)}end`;
+    const chat = build([message("u", "user", "Go", 0), command("c-1", 1)], {
+      live: true,
+      chat: {
+        describeWork: () => [{ text: "cmd", details: () => [{ format: "code", text }] }],
+        openItemIds: new Set(["c-1"]),
+      },
+    });
+    const detail = chat.items.find((item) => item.kind === "detail")!;
+    expect(detail.text).toHaveLength(NOTCH_ISLAND_CHAT_LIMITS.detailLength);
+    expect(detail.text.startsWith("start")).toBe(true);
+    expect(detail.text).toContain("\n…\n");
+    expect(detail.text.endsWith("end")).toBe(true);
   });
 
   it("takes the header from the island row", () => {

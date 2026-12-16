@@ -203,6 +203,42 @@ describe("sanitizeNotchIslandChat", () => {
     ).toEqual([{ id: "x", kind: "tool", text: "Ran it" }]);
   });
 
+  it("keeps an opened call's output as printed, without terminal escapes", () => {
+    const item = {
+      id: "w-1:detail:0",
+      kind: "detail",
+      nested: true,
+      text: "  \u001b[31mred\u001b[0m\r\n\tindented\u0007\n\n",
+      detail: {
+        format: "code",
+        title: "Output",
+        header: "Stderr",
+        tone: "error",
+        badge: "Exit code 1",
+        warning: "Truncated",
+        extra: "dropped",
+      },
+    };
+    const { extra: _extra, ...detail } = item.detail;
+    expect(sanitizeNotchIslandChat(chat({ items: [item], icons: {} }))?.items).toEqual([
+      { ...item, text: "  red\n\tindented", detail },
+    ]);
+  });
+
+  it("drops a detail it cannot draw and caps a long one", () => {
+    const long = "x".repeat(NOTCH_ISLAND_CHAT_LIMITS.detailLength + 50);
+    const items = [
+      { id: "a", kind: "detail", text: "no format" },
+      { id: "b", kind: "detail", text: "bad format", detail: { format: "html" } },
+      { id: "c", kind: "detail", text: " \n ", detail: { format: "code" } },
+      { id: "d", kind: "detail", text: long, detail: { format: "code", tone: "loud" } },
+    ];
+    const kept = sanitizeNotchIslandChat(chat({ items, icons: {} }))?.items;
+    expect(kept?.map((entry) => entry.id)).toEqual(["d"]);
+    expect(kept?.[0]?.text).toHaveLength(NOTCH_ISLAND_CHAT_LIMITS.detailLength);
+    expect(kept?.[0]?.detail).toEqual({ format: "code" });
+  });
+
   it("rejects a chat without a thread or a list of items", () => {
     expect(sanitizeNotchIslandChat(null)).toBeNull();
     expect(sanitizeNotchIslandChat(chat({ threadId: "" }))).toBeNull();

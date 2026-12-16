@@ -133,9 +133,9 @@ import {
 } from "./userTurnMarker";
 import {
   canSubmitUserMessageEdit,
-  chunkCollapsedTurnItems,
-  type CollapsedTurnChunk,
   type CollapsedTurnItem,
+  type CollapsedTurnLine,
+  collapsedTurnLines,
   collapsibleHiddenRowCount,
   collectAbsoluteFilePathsFromWorkEntries,
   collectInlineVisualEmbedOwners,
@@ -163,7 +163,6 @@ import {
 } from "./MessagesTimeline.logic";
 import { useTimelineRows } from "./useTimelineRows";
 import { rewriteThreadIdsAsMarkdownLinks } from "./project/projectPanel.logic";
-import { summarizeToolCallGroup } from "./toolCallGroup.logic";
 import { LiveToolCallLine, ToolCallGroupSummaryRow } from "./ToolCallGroupSummaryRow";
 import { TurnHeaderLine } from "./TurnHeaderLine";
 import { getScrollContainer, useTailAnchorScroll } from "./useTailAnchorScroll";
@@ -1512,27 +1511,19 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         </div>
       );
     };
-    const renderCollapsedTurnChunk = (chunk: CollapsedTurnChunk, keyPrefix: string) => {
-      if (chunk.kind === "item") {
-        return renderCollapsedTurnItem(chunk.item, keyPrefix);
-      }
-      const summary = summarizeToolCallGroup(chunk.entries, t);
-      if (!summary) {
-        return chunk.entries.map((entry) =>
-          renderCollapsedTurnItem({ kind: "work", id: entry.id, entry }, keyPrefix),
-        );
-      }
-      const summaryOverrideKey = `turn:${row.message.id}:${chunk.id}`;
+    const renderCollapsedTurnLine = (line: CollapsedTurnLine, keyPrefix: string) => {
+      if (line.kind === "item") return renderCollapsedTurnItem(line.item, keyPrefix);
+      const summaryOverrideKey = `turn:${row.message.id}:${line.id}`;
       return (
         <ToolCallGroupSummaryRow
-          key={`${keyPrefix}:tool-group:${row.message.id}:${chunk.id}`}
-          summary={summary}
+          key={`${keyPrefix}:tool-group:${row.message.id}:${line.id}`}
+          summary={line.summary}
           open={toolGroupSummaryOverrides[summaryOverrideKey] ?? false}
           onToggle={(open) => setToolGroupSummaryOpen(summaryOverrideKey, open)}
           fontSizePx={normalizedChatFontSizePx}
           renderChildren={() => (
             <div className={WORK_ROW_DISCLOSED_CLASS_NAME}>
-              {chunk.entries.map((entry) =>
+              {line.entries.map((entry) =>
                 renderCollapsedTurnItem({ kind: "work", id: entry.id, entry }, keyPrefix),
               )}
             </div>
@@ -1553,8 +1544,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               open={settledCollapseTransition.open}
               contentClassName={cn(WORK_ROW_STACK_CLASS_NAME, "pb-2.5")}
             >
-              {chunkCollapsedTurnItems(settledCollapseTransition.items).map((chunk) =>
-                renderCollapsedTurnChunk(chunk, "settling-turn-close"),
+              {collapsedTurnLines(settledCollapseTransition.items, t).map((line) =>
+                renderCollapsedTurnLine(line, "settling-turn-close"),
               )}
             </DisclosureRegion>
           </div>
@@ -1592,8 +1583,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       cn(WORK_ROW_STACK_CLASS_NAME, "mb-2.5"),
                     )}
                   >
-                    {chunkCollapsedTurnItems(collapsedTurnItems).map((chunk) =>
-                      renderCollapsedTurnChunk(chunk, "collapsed-panel"),
+                    {collapsedTurnLines(collapsedTurnItems, t).map((line) =>
+                      renderCollapsedTurnLine(line, "collapsed-panel"),
                     )}
                   </div>
                 </CollapsiblePanel>

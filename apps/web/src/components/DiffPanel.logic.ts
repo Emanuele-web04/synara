@@ -4,7 +4,7 @@ import type { FileDiffMetadata } from "@pierre/diffs/react";
 import type { DraftThreadState } from "../composerDraftStore";
 import type { RepoDiffScope } from "../repoDiffScopeStore";
 import { REPO_DIFF_SCOPE_LABELS, resolveRepoDiffScopeLabel } from "../repoDiffScopeStore";
-import { hasLiveTurnTailWork, isLatestTurnSettled } from "../session-logic";
+import { deriveLatestTurnLiveness } from "../session-logic";
 import { buildLocalDraftThread } from "./ChatView.logic";
 import { buildFileDiffRenderKey, resolveFileDiffPath } from "../lib/diffRendering";
 import type { ChatMessage, Thread } from "../types";
@@ -85,18 +85,7 @@ export function resolveDiffPanelRepoLiveRefresh(input: {
   messages: ReadonlyArray<Pick<ChatMessage, "role" | "streaming" | "turnId">>;
   activities: Thread["activities"];
 }): boolean {
-  if (!input.latestTurn?.startedAt) {
-    return false;
-  }
-
-  const hasLiveTail = hasLiveTurnTailWork({
-    latestTurn: input.latestTurn,
-    messages: input.messages,
-    activities: input.activities,
-    session: input.session,
-  });
-
-  return !isLatestTurnSettled(input.latestTurn, input.session) || hasLiveTail;
+  return deriveLatestTurnLiveness(input).live;
 }
 
 export function resolveDiffPanelRepoLiveRefetchIntervalMs(input: {

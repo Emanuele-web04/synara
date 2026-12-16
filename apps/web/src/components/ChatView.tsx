@@ -240,15 +240,13 @@ import { AutomationDialog, automationsForThread } from "../routes/-automations.s
 import {
   deriveActiveBackgroundTasksState,
   deriveActiveTaskListState,
-  deriveActiveWorkStartedAt,
   derivePhase,
   deriveRunningSubagentTasks,
   deriveTimelineEntries,
   findLatestProposedPlan,
   findSidebarProposedPlan,
   hasActionableProposedPlan,
-  hasLiveTurnTailWork,
-  isLatestTurnSettled,
+  deriveLatestTurnLiveness,
   isSessionAliveForSubagents,
   runningSessionActiveTurnId,
   type ActiveTaskListState,
@@ -404,11 +402,7 @@ import { COMPOSER_STACKED_PANEL_ICON_CLASS_NAME } from "./chat/composerStackedPa
 import { ComposerPullRequestAutoFixHint } from "./chat/ComposerPullRequestAutoFixHint";
 import { ComposerReferenceAttachments } from "./chat/ComposerReferenceAttachments";
 import { ComposerSlashStatusDialog } from "./chat/ComposerSlashStatusDialog";
-import {
-  scanSubagentRunCards,
-  subagentRunPhaseStatusKind,
-  summarizeRunningAgents,
-} from "./chat/SubagentRunCard.logic";
+import { subagentRunPhaseStatusKind, summarizeRunningAgents } from "./chat/SubagentRunCard.logic";
 import { collectLeaves } from "../splitView.logic";
 import { useOpenSubagentThread } from "./chat/useOpenSubagentThread";
 import { useSubagentRunControls } from "./chat/useSubagentRunControls";
@@ -1150,7 +1144,12 @@ export default function ChatView({
       activeLatestTurnId !== activeThread.session.activeTurnId),
   );
   const threadActivities = activeThread?.activities ?? EMPTY_ACTIVITIES;
-  const hasLiveTurnTail = hasLiveTurnTailWork({
+  const {
+    settled: latestTurnSettled,
+    live: latestTurnLive,
+    activeTurnId: activeTurnIdForTranscript,
+    workStartedAt: activeWorkStartedAt,
+  } = deriveLatestTurnLiveness({
     latestTurn: activeLatestTurn,
     messages: activeThread?.messages ?? EMPTY_MESSAGES,
     activities: threadActivities,
@@ -1187,13 +1186,6 @@ export default function ChatView({
     activeRateLimitBannerDismissalKey === dismissedRateLimitBannerKey
       ? null
       : enabledRateLimitStatus;
-  const latestTurnSettledByProvider = isLatestTurnSettled(
-    activeLatestTurn,
-    activeThread?.session ?? null,
-  );
-  const latestTurnSettled = latestTurnSettledByProvider && !hasLiveTurnTail;
-  // isLatestTurnSettled treats a non-existent turn as unsettled, so gate live-turn UI on an actually-started turn.
-  const latestTurnLive = Boolean(activeLatestTurn?.startedAt) && !latestTurnSettled;
   const activeProjectId = activeThread?.projectId ?? draftThread?.projectId ?? null;
   const activeProject = useStore(
     useMemo(() => createProjectSelector(activeProjectId), [activeProjectId]),
@@ -1630,6 +1622,9 @@ export default function ChatView({
     backgroundedSubagentToolUseIds,
     subagentTaskEnds,
     subagentRuntimeRetired,
+    subagentRunParentId: runningSubagentRunParentId,
+    subagentRunLiveTurnId,
+    subagentCardScan,
     subagentRootSessionStatus,
     subagentThreadRunRow,
     composerSubagentStripItems,
@@ -1642,29 +1637,6 @@ export default function ChatView({
     latestTurnLive,
     keepMissingCheckpointNotices: !environmentEnabled,
   });
-  const runningSubagentRunParentId = activeThread?.parentThreadId ?? activeThread?.id ?? null;
-  const subagentRunLiveTurnId = latestTurnLive ? activeLatestTurnId : null;
-  const subagentCardScan = useMemo(
-    () =>
-      scanSubagentRunCards({
-        entries: workLogEntries,
-        threads: subagentRunThreads,
-        parentThreadId: runningSubagentRunParentId,
-        liveTurnId: subagentRunLiveTurnId,
-        taskEndByToolUseId: subagentTaskEnds,
-        backgroundedProviderThreadIds: backgroundedSubagentToolUseIds,
-        runtimeRetired: subagentRuntimeRetired,
-      }),
-    [
-      backgroundedSubagentToolUseIds,
-      runningSubagentRunParentId,
-      subagentRunLiveTurnId,
-      subagentRunThreads,
-      subagentRuntimeRetired,
-      subagentTaskEnds,
-      workLogEntries,
-    ],
-  );
   const runningSubagentRun = subagentCardScan.latestRunningCard;
   const isSubagentThreadView = Boolean(activeThread?.parentThreadId);
   const runningSubagentTasks = useMemo(
@@ -1896,10 +1868,6 @@ export default function ChatView({
     armLocalDispatchAckFallback,
   } = localDispatchState;
   const hasLiveTurn = phase === "running";
-  // Providers that clear activeTurnId on every terminal event (Claude) would collapse the newest answer into a closed "Worked for" mid-work.
-  const activeTurnIdForTranscript = latestTurnSettled
-    ? null
-    : (activeThread?.session?.activeTurnId ?? activeLatestTurnId);
   // Resolve the edit target from raw sequence-ordered messages like the server; createdAt-sorted rows can show the button on a rejected message.
   const editableUserMessageId = useMemo(() => {
     if (!activeThread || !isServerThread) {
@@ -1957,11 +1925,6 @@ export default function ChatView({
   const [keepSettledActiveTurnLayout, setKeepSettledActiveTurnLayout] = useState(false);
   const previousActiveTurnLayoutLiveRef = useRef(activeTurnLayoutLive);
   const previousActiveTurnLayoutKeyRef = useRef<string | null>(null);
-  const activeWorkStartedAt = hasLiveTurnTail
-    ? (activeLatestTurn?.startedAt ?? null)
-    : hasLiveTurn
-      ? deriveActiveWorkStartedAt(activeLatestTurn, activeThread?.session ?? null, null)
-      : null;
   const activeTurnLayoutKey =
     activeThreadId === null ? null : `${activeThreadId}:${activeLatestTurn?.turnId ?? "idle"}`;
   const activeTurnInProgress = activeTurnLayoutLive || keepSettledActiveTurnLayout;
