@@ -13,8 +13,8 @@ import {
   CLAUDE_AUTH_REFRESH_TIMEOUT_MS,
   claudeLoginIsRefreshable,
   isClaudeExpiredLoginError,
+  nudgeClaudeTokenRefresh,
 } from "../claudeAuthRefreshRetry.ts";
-import { nudgeClaudeTokenRefresh } from "../claudeCredentialKeepalive.ts";
 import {
   claudeUsageLimitWindows,
   usageLimitResetAt,

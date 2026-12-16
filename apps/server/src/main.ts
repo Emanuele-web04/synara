@@ -33,7 +33,7 @@ import {
 } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { Command, Flag } from "effect/unstable/cli";
-import { RemoteThreadHandoffInput, type ServerSettings } from "@synara/contracts";
+import { RemoteThreadHandoffInput } from "@synara/contracts";
 import { NetService } from "@synara/shared/Net";
 import {
   MIGRATION_DIVERGENCE_CONSENT_ENV,
@@ -74,16 +74,11 @@ import { startIdleHeapCompaction } from "./idleHeapCompaction";
 import { startServerMemoryDiagnostics } from "./memoryDiagnostics";
 import { resumeProviderUsageScans, stopProviderUsageScans } from "./providerUsageSnapshot";
 import { resumeProviderUsageReads, stopProviderUsageReads } from "./providerUsage/http";
-import {
-  claudeCredentialKeepaliveTargets,
-  createClaudeCredentialKeepaliveController,
-} from "./provider/claudeCredentialKeepalive";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery";
 import { ProviderSessionReaperLive } from "./provider/Layers/ProviderSessionReaper";
 import { ProviderRuntimeReconcilerLive } from "./provider/Layers/ProviderRuntimeReconciler";
 import { Server } from "./effectServer";
 import { ServerLoggerLive } from "./serverLogger";
-import { ServerSettingsService, withoutNewThreadDefaultsOnlyChanges } from "./serverSettings";
 import { formatHostForUrl, isLoopbackHost, isWildcardHost } from "./startupAccess";
 import { startHostConnectivity } from "./hostConnectivity";
 import { startSshTrustedIngress } from "./hostConnections/sshTrustedIngress";
@@ -434,7 +429,6 @@ const makeServerProgram = (input: CliInput) =>
     const openDeps = yield* Open;
     const serverAuth = yield* ServerAuth;
     const localSessions = yield* SessionCredentialService;
-    const serverSettings = yield* ServerSettingsService;
     const remoteSessions = yield* RemoteSessionRegistryService;
     const remoteTrust = yield* RemoteDeviceTrustRepository;
     const authControlPlane = yield* AuthControlPlane;
@@ -667,30 +661,6 @@ const makeServerProgram = (input: CliInput) =>
     if (process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] === SYNARA_REMOTE_BUNDLE_ID) {
       yield* startBetaUsageSnapshotJob(config.baseDir);
     }
-    const claudeKeepalive = createClaudeCredentialKeepaliveController({
-      homeDir: config.homeDir,
-      log: (message) => Effect.runFork(Effect.logInfo(message)),
-    });
-    const reconcileClaudeKeepalive = (settings: ServerSettings) =>
-      Effect.promise(() =>
-        claudeKeepalive.reconcile(
-          claudeCredentialKeepaliveTargets(settings, {
-            homeDir: config.homeDir,
-            stateDir: config.stateDir,
-          }),
-        ),
-      );
-    // Attach before reading the initial snapshot: the settings PubSub does not replay, so a disable/path update could be missed.
-    const claudeKeepaliveSettingsChanges = yield* withoutNewThreadDefaultsOnlyChanges(
-      serverSettings.streamChanges,
-    ).pipe(Stream.toQueue({ capacity: "unbounded" }));
-    yield* reconcileClaudeKeepalive(yield* serverSettings.getSettings);
-    yield* Stream.fromQueue(claudeKeepaliveSettingsChanges).pipe(
-      Stream.runForEach(reconcileClaudeKeepalive),
-      Effect.ensuring(Effect.promise(() => claudeKeepalive.stop())),
-      Effect.forkChild,
-    );
-
     yield* Effect.logInfo("Synara running", makeServerStartupLogData(config));
     if (startupPairingUrl) {
       if (config.allowInsecureRemote && !config.publicUrl) {
