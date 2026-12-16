@@ -17,8 +17,8 @@ struct NotchIslandChatView: View {
                 NotchIslandTranscript(
                     chat: chat,
                     icons: model.icons,
-                    labels: model.labels,
-                    reduceMotion: model.reduceMotion
+                    reduceMotion: model.reduceMotion,
+                    toggle: model.onToggleItem
                 )
                 .id(chat.threadId)
                 if let approval = chat.approval {
@@ -88,6 +88,13 @@ private struct NotchIslandChatHeader: View {
 struct NotchIslandTranscriptFollow {
     private var previous: CGRect?
     private var following = true
+    private var rearmsAtBottom = false
+
+    /// Opening a fold keeps its line where it is; closing one can land back on the end.
+    mutating func toggled(open: Bool) {
+        if open { following = false }
+        rearmsAtBottom = !open
+    }
 
     mutating func viewportChanged(to height: CGFloat) -> Bool {
         guard let previous else { return false }
@@ -105,19 +112,24 @@ struct NotchIslandTranscriptFollow {
                 following = true
             }
         }
+        if rearmsAtBottom && atBottom {
+            following = true
+            rearmsAtBottom = false
+        }
         return following && !atBottom
     }
 }
 
 /// The transcript, newest at the bottom, which it follows while lines arrive.
 /// Rows follow the app's chat: a bubble for the user, plain text for the agent,
-/// and one muted line with its glyph for each piece of work.
+/// and muted lines for its work, folded the way the app folds them. The host
+/// decides which lines exist and which folds are open.
 @available(macOS 13.0, *)
 private struct NotchIslandTranscript: View {
     let chat: NotchIslandChat
     let icons: [String: NSImage]
-    let labels: NotchIslandLabels
     let reduceMotion: Bool
+    let toggle: (String, Bool) -> Void
 
     private static let bottom = "notch-island-chat-bottom"
     @State private var follow = NotchIslandTranscriptFollow()
@@ -133,14 +145,17 @@ private struct NotchIslandTranscript: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(chat.items.enumerated()), id: \.element.id) { index, item in
-                        NotchIslandChatItem(item: item, icon: item.icon.flatMap { icons[$0] })
-                            .padding(.top, gap(above: index))
-                    }
-                    if chat.working {
-                        NotchIslandWorkLine(text: labels.stateWorking) {
-                            NotchIslandSpinner(size: 11, reduceMotion: reduceMotion)
-                        }
-                        .padding(.top, chat.items.last?.kind == .tool ? 0 : NotchIslandChatMetrics.rowGap)
+                        NotchIslandChatItem(
+                            item: item,
+                            icon: item.icon.flatMap { icons[$0] },
+                            endsBranch: !isNested(index + 1),
+                            reduceMotion: reduceMotion,
+                            toggle: { open in
+                                follow.toggled(open: open)
+                                toggle(item.id, open)
+                            }
+                        )
+                        .padding(.top, gap(above: index))
                     }
                     // Also the room for the bottom fade, so the last line rests clear of it.
                     Color.clear.frame(height: NotchIslandChatMetrics.bottomFade).id(Self.bottom)
@@ -191,18 +206,19 @@ private struct NotchIslandTranscript: View {
         .init(color: .black, location: 1),
     ]
 
-    /// Lines of work stack tightly, as the app's work log does; messages get air.
+    private func isNested(_ index: Int) -> Bool {
+        index < chat.items.count && chat.items[index].nested == true
+    }
+
     private func gap(above index: Int) -> CGFloat {
         guard index > 0 else { return 0 }
-        let item = chat.items[index]
-        return item.kind == .tool && chat.items[index - 1].kind == .tool
-            ? 0
-            : NotchIslandChatMetrics.rowGap
+        func stacks(_ index: Int) -> Bool { chat.items[index].kind.isWorkLine || isNested(index) }
+        return stacks(index) && stacks(index - 1) ? 0 : NotchIslandChatMetrics.rowGap
     }
 }
 
 /// The app's chat measures at the island's size: `leading-6` work rows with a
-/// `size-5` glyph box, and its message bubble.
+/// `size-5` glyph box, its message bubble, and the branches of an open group.
 private enum NotchIslandChatMetrics {
     static let topFade: CGFloat = 22
     static let bottomFade: CGFloat = 14
@@ -211,48 +227,50 @@ private enum NotchIslandChatMetrics {
     static let workGlyphBox: CGFloat = 20
     static let workGlyph: CGFloat = 15
     static let bubbleRadius: CGFloat = 16
+    static let nestedInset: CGFloat = 22
+    static let shimmerSpread: CGFloat = 64
 }
 
-/// One line of work as the app's `TimelineWorkEntryRow` draws it: a muted glyph
-/// and one truncated muted line.
-@available(macOS 13.0, *)
-private struct NotchIslandWorkLine<Glyph: View>: View {
-    let text: String
-    @ViewBuilder let glyph: () -> Glyph
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            glyph()
-                .frame(
-                    width: NotchIslandChatMetrics.workGlyphBox,
-                    height: NotchIslandChatMetrics.workGlyphBox
-                )
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(NotchIslandPalette.muted)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .frame(height: NotchIslandChatMetrics.workRowHeight)
-    }
+func notchIslandElapsed(since startedAt: Double, at date: Date) -> String {
+    let total = max(0, Int(date.timeIntervalSince1970 - startedAt / 1000))
+    if total < 60 { return "\(total)s" }
+    let days = total / 86_400
+    let hours = total % 86_400 / 3_600
+    let minutes = total % 3_600 / 60
+    let seconds = total % 60
+    if days > 0 { return hours > 0 ? "\(days)d \(hours)h" : "\(days)d" }
+    if hours > 0 { return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h" }
+    return seconds > 0 ? "\(minutes)m \(seconds)s" : "\(minutes)m"
 }
 
 @available(macOS 13.0, *)
 private struct NotchIslandChatItem: View {
     let item: NotchIslandChat.Item
-    /// The glyph the app draws beside this line of work, when it sent one.
     let icon: NSImage?
+    let endsBranch: Bool
+    let reduceMotion: Bool
+    let toggle: (Bool) -> Void
 
     var body: some View {
+        if item.nested == true {
+            content
+                .padding(.leading, NotchIslandChatMetrics.nestedInset)
+                .background(alignment: .topLeading) {
+                    NotchIslandBranch(ends: endsBranch)
+                        .stroke(NotchIslandPalette.branch, lineWidth: 1)
+                }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch item.kind {
         case .user:
             HStack(spacing: 0) {
                 Spacer(minLength: 56)
-                Text(Self.markdown(item.text))
-                    .font(.system(size: 13))
-                    .foregroundStyle(NotchIslandPalette.ink)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                prose(NotchIslandPalette.ink)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 9)
                     .background(
@@ -264,30 +282,126 @@ private struct NotchIslandChatItem: View {
                     )
             }
         case .assistant:
-            Text(Self.markdown(item.text))
-                .font(.system(size: 13))
-                .foregroundStyle(NotchIslandPalette.ink)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-        case .tool:
-            NotchIslandWorkLine(text: item.text) {
-                if let icon {
-                    // Drawn as a mask so every glyph takes the row's muted ink.
-                    Image(nsImage: icon)
-                        .renderingMode(.template)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .foregroundStyle(NotchIslandPalette.muted)
-                        .frame(
-                            width: NotchIslandChatMetrics.workGlyph,
-                            height: NotchIslandChatMetrics.workGlyph
-                        )
-                } else {
-                    NotchIslandDot(color: NotchIslandPalette.muted.opacity(0.6), size: 5)
+            prose(NotchIslandPalette.ink).padding(.vertical, item.nested == true ? 4 : 0)
+        case .narration:
+            prose(NotchIslandPalette.muted).padding(.vertical, item.nested == true ? 4 : 0)
+        case .tool, .group, .more, .note:
+            disclosure { workLine }
+        case .working:
+            workLine.modifier(
+                NotchIslandShimmer(active: item.shimmer == true && !reduceMotion)
+            )
+        case .turn:
+            VStack(alignment: .leading, spacing: 8) {
+                disclosure { turnLine }
+                if item.rule == true {
+                    Rectangle().fill(NotchIslandPalette.line).frame(height: 1)
                 }
             }
         }
+    }
+
+    private func prose(_ color: Color) -> some View {
+        Text(Self.markdown(item.text))
+            .font(.system(size: 13))
+            .foregroundStyle(color)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func disclosure<Line: View>(@ViewBuilder _ line: () -> Line) -> some View {
+        if let open = item.open {
+            Button { toggle(!open) } label: { line().contentShape(Rectangle()) }
+                .buttonStyle(NotchIslandLineButtonStyle())
+        } else {
+            line().foregroundStyle(NotchIslandPalette.muted)
+        }
+    }
+
+    private var workLine: some View {
+        HStack(alignment: .center, spacing: 6) {
+            if item.kind == .tool || item.kind == .group || icon != nil { glyph }
+            sentence
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if item.added != nil || item.removed != nil {
+                HStack(spacing: 5) {
+                    Text(verbatim: "+\(item.added ?? 0)").foregroundStyle(NotchIslandPalette.success)
+                    Text(verbatim: "-\(item.removed ?? 0)").foregroundStyle(NotchIslandPalette.status(.failed))
+                }
+                .font(.system(size: 13).monospacedDigit())
+                .fixedSize()
+            }
+            if item.kind == .group { chevron }
+        }
+        .frame(height: NotchIslandChatMetrics.workRowHeight)
+    }
+
+    /// What failed and what still runs belong to the sentence, so one truncation covers both.
+    private var sentence: Text {
+        let separator = item.kind == .group ? ", " : " · "
+        var line = Text(verbatim: item.text)
+        if let failure = item.failure {
+            let failed = Text(verbatim: failure).foregroundColor(NotchIslandPalette.status(.failed))
+            line = Text("\(line)\(separator)\(failed)")
+        }
+        if let running = item.running {
+            line = Text("\(line)\(separator)\(running)")
+        }
+        return line
+    }
+
+    @ViewBuilder
+    private var glyph: some View {
+        Group {
+            if let icon {
+                // Drawn as a mask so every glyph takes the row's ink.
+                Image(nsImage: icon)
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(
+                        width: NotchIslandChatMetrics.workGlyph,
+                        height: NotchIslandChatMetrics.workGlyph
+                    )
+            } else {
+                NotchIslandDot(color: NotchIslandPalette.muted.opacity(0.6), size: 5)
+            }
+        }
+        .frame(
+            width: NotchIslandChatMetrics.workGlyphBox,
+            height: NotchIslandChatMetrics.workGlyphBox
+        )
+    }
+
+    private var turnLine: some View {
+        HStack(spacing: 4) {
+            if let startedAt = item.startedAt {
+                TimelineView(
+                    .periodic(from: Date(timeIntervalSince1970: startedAt / 1000), by: 1)
+                ) { context in
+                    Text(verbatim: "\(item.text) \(notchIslandElapsed(since: startedAt, at: context.date))")
+                        .monospacedDigit()
+                }
+            } else {
+                Text(item.text)
+            }
+            if item.open != nil { chevron }
+        }
+        .font(.system(size: 13))
+        .lineLimit(1)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .rotationEffect(.degrees(item.open == true ? 90 : 0))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: item.open)
+            .frame(width: 12, height: 12)
+            .accessibilityHidden(true)
     }
 
     /// Inline markdown with the text's own line breaks, styled as the app's
@@ -311,6 +425,74 @@ private struct NotchIslandChatItem: View {
             }
         }
         return parsed
+    }
+}
+
+/// The elbow that ties a line to the open group above it.
+private struct NotchIslandBranch: Shape {
+    let ends: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let trunk = NotchIslandChatMetrics.workGlyphBox / 2
+        let middle = NotchIslandChatMetrics.workRowHeight / 2
+        let radius: CGFloat = 7
+        var path = Path()
+        path.move(to: CGPoint(x: trunk, y: 0))
+        path.addLine(to: CGPoint(x: trunk, y: ends ? middle - radius : rect.height))
+        path.move(to: CGPoint(x: trunk, y: middle - radius))
+        path.addQuadCurve(
+            to: CGPoint(x: trunk + radius, y: middle),
+            control: CGPoint(x: trunk, y: middle)
+        )
+        path.addLine(to: CGPoint(x: trunk + radius + 2, y: middle))
+        return path
+    }
+}
+
+/// A line that opens or closes: muted, and ink under the pointer, as in the app.
+@available(macOS 13.0, *)
+private struct NotchIslandLineButtonStyle: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(hovering ? NotchIslandPalette.ink : NotchIslandPalette.muted)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .onHover { hovering = $0 }
+    }
+}
+
+/// The app's `shimmer-group`: a soft dip in opacity that sweeps across the live line.
+@available(macOS 13.0, *)
+private struct NotchIslandShimmer: ViewModifier {
+    let active: Bool
+    @State private var swept = false
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(NotchIslandPalette.muted)
+            .mask(
+                GeometryReader { geometry in
+                    let spread = NotchIslandChatMetrics.shimmerSpread
+                    let width = (geometry.size.width + spread) * 2
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.5 - spread / width),
+                            .init(color: .black.opacity(active ? 0.2 : 1), location: 0.5),
+                            .init(color: .black, location: 0.5 + spread / width),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: width)
+                    .offset(x: swept ? 0 : geometry.size.width - width)
+                    .animation(
+                        active ? .linear(duration: 2).repeatForever(autoreverses: false) : nil,
+                        value: swept
+                    )
+                }
+            )
+            .task(id: active) { swept = active }
     }
 }
 

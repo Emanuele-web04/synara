@@ -1,104 +1,372 @@
-// FILE: buildNotchIslandChat.ts
-// Purpose: Turn one chat's timeline into the short transcript the notch island shows.
-// Layer: Web runtime helper
-// Exports: bindIslandApproval, buildNotchIslandChat, NotchIslandChatIcon, NOTCH_ISLAND_CHAT_ITEM_LIMIT
-
 import type {
   DesktopNotchIslandChat,
-  DesktopNotchIslandChatCommand,
   DesktopNotchIslandChatApproval,
   DesktopNotchIslandChatItem,
   DesktopNotchIslandRow,
 } from "@synara/contracts";
 
-import { randomUUID } from "../lib/utils";
-import type { PendingApproval, TimelineEntry, WorkLogEntry } from "../session-logic";
+import {
+  chunkCollapsedTurnItems,
+  foldedTurnItems,
+  formatTurnHeaderLabel,
+  formatTurnResumedBy,
+  inlineWorkLines,
+  isPinnedSubagentRunEntry,
+  type LiveToolCallTarget,
+  type MessagesTimelineRow,
+  resolveAssistantMessageDisplayText,
+  resolveLiveTailClaim,
+  standaloneWorkGroupListEntries,
+  standaloneWorkLines,
+  turnHeaderShowsWithoutWork,
+  withoutLiveToolCallRun,
+  type WorkLine,
+} from "../components/chat/MessagesTimeline.logic";
+import {
+  summarizeToolCallGroup,
+  type ToolCallGroupSummary,
+} from "../components/chat/toolCallGroup.logic";
+import { isWaitingOnUserWorkingLabel, type WorkingLabel } from "../components/ChatView.logic";
+import type { t as translateMessage } from "../i18n";
+import type { WorkLogEntry } from "../session-logic";
 
-// The helper can still show the previous card while an update is throttled.
-// Never resolve its click against a newer generation of the same provider ID.
-export function bindIslandApproval(
-  threadId: string,
-  requestId: PendingApproval["requestId"] | undefined,
-  lifecycleGeneration: string | undefined,
-  requestKind: PendingApproval["requestKind"] | undefined,
-  responseAttemptKey: string | undefined,
-) {
-  if (!requestId || !requestKind) return null;
-  const token = randomUUID();
-  return {
-    token,
-    resolve(command: Extract<DesktopNotchIslandChatCommand, { type: "approval" }>) {
-      return command.threadId === threadId && command.requestId === token
-        ? { requestId, lifecycleGeneration, requestKind, responseAttemptKey }
-        : null;
-    },
-  };
-}
-
-/** The newest lines the island keeps; desktop main enforces the same cap. */
-export const NOTCH_ISLAND_CHAT_ITEM_LIMIT = 40;
-
-export interface NotchIslandChatInput {
-  readonly threadId: string;
-  readonly title: string;
-  /** The chat's row in the island, when it has one: its project, provider and state. */
-  readonly row: DesktopNotchIslandRow | null;
-  readonly working: boolean;
-  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
-  /** The one-line sentence the chat itself shows for a line of work. */
-  readonly describeWork: (entry: WorkLogEntry) => string;
-  /** The glyph the chat draws beside that line, as SVG markup under a stable key. */
-  readonly workIcon?: (entry: WorkLogEntry) => NotchIslandChatIcon | null;
-  readonly approval: DesktopNotchIslandChatApproval | null;
-}
+/** Desktop main enforces the same cap. */
+export const NOTCH_ISLAND_CHAT_ITEM_LIMIT = 120;
 
 export interface NotchIslandChatIcon {
   readonly key: string;
   readonly svg: string;
 }
 
-function toItem(
-  entry: TimelineEntry,
-  describeWork: NotchIslandChatInput["describeWork"],
-  icons: Record<string, string>,
-  workIcon: NotchIslandChatInput["workIcon"],
-): DesktopNotchIslandChatItem | null {
-  switch (entry.kind) {
-    case "message":
-    case "message-segment": {
-      const { message } = entry;
-      if (message.role === "system") return null;
-      const text =
-        entry.kind === "message-segment"
-          ? (message.textSegments?.[entry.segmentIndex]?.text ?? "")
-          : message.text;
-      return text.trim().length > 0 ? { id: entry.id, kind: message.role, text } : null;
-    }
-    case "work": {
-      const text = describeWork(entry.entry);
-      if (text.trim().length === 0) return null;
-      const icon = workIcon?.(entry.entry) ?? null;
-      if (!icon) return { id: entry.id, kind: "tool", text };
-      icons[icon.key] = icon.svg;
-      return { id: entry.id, kind: "tool", text, icon: icon.key };
-    }
-    default:
-      // Plans and other cards stay in the app; the island links there.
-      return null;
-  }
+export interface NotchIslandWorkLine {
+  readonly text: string;
+  readonly icon?: NotchIslandChatIcon | null;
+  readonly failure?: string | null;
+  readonly added?: number;
+  readonly removed?: number;
+  readonly prose?: boolean;
 }
 
-/** Messages and work in the chat's own order, newest last, capped to the newest few. */
-export function buildNotchIslandChat(input: NotchIslandChatInput): DesktopNotchIslandChat {
-  const items: DesktopNotchIslandChatItem[] = [];
-  const icons: Record<string, string> = {};
-  for (let index = input.timelineEntries.length - 1; index >= 0; index -= 1) {
-    const entry = input.timelineEntries[index];
-    const item = entry ? toItem(entry, input.describeWork, icons, input.workIcon) : null;
-    if (!item) continue;
-    items.unshift(item);
-    if (items.length === NOTCH_ISLAND_CHAT_ITEM_LIMIT) break;
+export interface NotchIslandChatInput {
+  readonly threadId: string;
+  readonly title: string;
+  readonly row: DesktopNotchIslandRow | null;
+  readonly working: boolean;
+  readonly timelineRows: ReadonlyArray<MessagesTimelineRow>;
+  readonly openItemIds: ReadonlySet<string>;
+  readonly activeTurnInProgress: boolean;
+  readonly workingLabel: WorkingLabel;
+  readonly liveSubagentRunEntryIds?: ReadonlySet<string>;
+  readonly describeWork: (entry: WorkLogEntry) => ReadonlyArray<NotchIslandWorkLine>;
+  readonly describeLiveWork: (entry: WorkLogEntry) => NotchIslandWorkLine;
+  readonly groupIcon?: (summary: ToolCallGroupSummary) => NotchIslandChatIcon | null;
+  readonly approval: DesktopNotchIslandChatApproval | null;
+  readonly translate: typeof translateMessage;
+}
+
+interface DraftItem extends Omit<DesktopNotchIslandChatItem, "icon"> {
+  readonly icon?: NotchIslandChatIcon | null;
+  readonly depth: number;
+}
+
+type MessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
+
+const overflowId = (groupId: string) => `more:${groupId}`;
+
+const note = (id: string, text: string): DraftItem => ({ id, kind: "note", text, depth: 0 });
+
+function createRowReader(input: NotchIslandChatInput) {
+  const { openItemIds, translate: t } = input;
+  const claim: LiveToolCallTarget | null = resolveLiveTailClaim(
+    input.timelineRows,
+    input.workingLabel === "Thinking",
+  );
+
+  const workItems = (
+    entry: WorkLogEntry,
+    depth: number,
+    options: { nested?: boolean; muted?: boolean } = {},
+  ): DraftItem[] =>
+    input.describeWork(entry).map((line, index) => ({
+      id: index === 0 ? entry.id : `${entry.id}:${index}`,
+      kind: line.prose ? (options.muted ? "narration" : "assistant") : "tool",
+      text: line.text,
+      depth,
+      icon: line.icon ?? null,
+      ...(line.failure ? { failure: line.failure } : {}),
+      ...(line.added ? { added: line.added } : {}),
+      ...(line.removed ? { removed: line.removed } : {}),
+      ...(options.nested ? { nested: true as const } : {}),
+    }));
+
+  const groupItems = (
+    id: string,
+    summary: ToolCallGroupSummary,
+    entries: ReadonlyArray<WorkLogEntry>,
+    depth: number,
+    muted: boolean,
+  ): DraftItem[] => {
+    const open = openItemIds.has(id);
+    return [
+      {
+        id,
+        kind: "group",
+        text: summary.label,
+        depth,
+        open,
+        icon: input.groupIcon?.(summary) ?? null,
+        ...(summary.failedLabel ? { failure: summary.failedLabel } : {}),
+        ...(summary.runningLabel ? { running: summary.runningLabel } : {}),
+      },
+      ...(open
+        ? entries.flatMap((entry) => workItems(entry, depth + 1, { nested: true, muted }))
+        : []),
+    ];
+  };
+
+  const lineItems = (
+    lines: ReadonlyArray<WorkLine>,
+    options: {
+      prefix: string;
+      groupId: string;
+      overflowLabel: (count: number) => string;
+    },
+  ): DraftItem[] =>
+    lines.flatMap((line): DraftItem[] => {
+      if (line.kind === "entry") return workItems(line.entry, 0);
+      if (line.kind === "group") {
+        return groupItems(`${options.prefix}:${line.id}`, line.summary, line.entries, 0, false);
+      }
+      const id = overflowId(options.groupId);
+      const open = openItemIds.has(id);
+      return [
+        {
+          id,
+          kind: "more",
+          text: open ? t("workspace:timeline_showLess") : options.overflowLabel(line.hiddenCount),
+          depth: 0,
+          open,
+        },
+      ];
+    });
+
+  const withoutLiveCall = (entries: WorkLogEntry[], groupId: string | undefined) =>
+    claim && groupId === claim.groupId
+      ? withoutLiveToolCallRun(entries, claim.chunkId, claim.entryOnly)
+      : entries;
+
+  const inlineItems = (row: MessageRow, placement: "leading" | "inline"): DraftItem[] => {
+    const leading = placement === "leading";
+    const groupId = leading ? row.leadingWorkGroupId : row.inlineWorkGroupId;
+    const entries = leading ? row.leadingWorkEntries : row.inlineWorkEntries;
+    if (!groupId || !entries) return [];
+    return lineItems(
+      inlineWorkLines(withoutLiveCall(entries, groupId), {
+        expanded: openItemIds.has(overflowId(groupId)),
+        keep: input.activeTurnInProgress ? "last" : "first",
+      }),
+      {
+        prefix: `${placement}:${row.message.id}`,
+        groupId,
+        overflowLabel: (count) => t("chat:moreToolCalls", { value0: count }),
+      },
+    );
+  };
+
+  const endMarker = (row: MessagesTimelineRow): DraftItem[] =>
+    "turnEndMarker" in row && row.turnEndMarker
+      ? [note(`end:${row.id}`, formatTurnHeaderLabel({ ...row.turnEndMarker, resumedBy: null }, t))]
+      : [];
+
+  const settledTurnItems = (row: MessageRow): DraftItem[] => {
+    const header = row.turnHeader;
+    if (!header) return [];
+    const folded = foldedTurnItems(row.collapsedTurnItems, input.liveSubagentRunEntryIds);
+    const id = `turn:${row.message.id}`;
+    const text = formatTurnHeaderLabel(header, t);
+    if (folded.length === 0) {
+      return turnHeaderShowsWithoutWork(header) ? [note(id, text)] : [];
+    }
+    const open = openItemIds.has(id);
+    return [
+      {
+        id,
+        kind: "turn",
+        text,
+        depth: 0,
+        open,
+        ...(header.resumedBy?.length ? {} : { rule: true as const }),
+      },
+      ...(open
+        ? chunkCollapsedTurnItems(folded).flatMap((chunk): DraftItem[] => {
+            if (chunk.kind === "tool-group") {
+              const summary = summarizeToolCallGroup(chunk.entries, t);
+              return summary
+                ? groupItems(`${id}:${chunk.id}`, summary, chunk.entries, 1, true)
+                : chunk.entries.flatMap((entry) => workItems(entry, 1, { muted: true }));
+            }
+            return chunk.item.kind === "work"
+              ? workItems(chunk.item.entry, 1, { muted: true })
+              : [
+                  {
+                    id: `narration:${chunk.item.id}`,
+                    kind: "narration",
+                    text: chunk.item.message.text,
+                    depth: 1,
+                  },
+                ];
+          })
+        : []),
+    ];
+  };
+
+  const messageItems = (row: MessageRow): DraftItem[] => {
+    const { message } = row;
+    if (message.role === "system") return [];
+    if (message.role === "user") {
+      return [
+        { id: row.id, kind: "user", text: message.text, depth: 0 },
+        ...(row.turnHeader && row.turnHeader.outcome !== "completed"
+          ? [note(`turn:${message.id}`, formatTurnHeaderLabel(row.turnHeader, t))]
+          : []),
+      ];
+    }
+    return [
+      ...settledTurnItems(row),
+      ...inlineItems(row, "leading"),
+      {
+        id: row.id,
+        kind: "assistant",
+        text: resolveAssistantMessageDisplayText(row) ?? "",
+        depth: 0,
+      },
+      ...inlineItems(row, "inline"),
+      ...(row.collapsedTurnItems ?? []).flatMap((item) =>
+        item.kind === "work" && isPinnedSubagentRunEntry(item.entry, input.liveSubagentRunEntryIds)
+          ? workItems(item.entry, 0)
+          : [],
+      ),
+    ];
+  };
+
+  const workRowItems = (row: Extract<MessagesTimelineRow, { kind: "work" }>): DraftItem[] => {
+    const listed = standaloneWorkGroupListEntries(row.groupedEntries);
+    const cards = row.groupedEntries.filter((entry) => !listed.includes(entry));
+    return [
+      ...lineItems(
+        standaloneWorkLines(withoutLiveCall(listed, row.id), openItemIds.has(overflowId(row.id))),
+        {
+          prefix: row.id,
+          groupId: row.id,
+          overflowLabel: (count) => t("chat:showMore", { value0: count }),
+        },
+      ),
+      ...cards.flatMap((entry) => workItems(entry, 0)),
+    ];
+  };
+
+  const workingItem = (): DraftItem => {
+    const live = claim?.display ?? null;
+    if (!live) {
+      return {
+        id: "working",
+        kind: "working",
+        text: input.workingLabel,
+        depth: 0,
+        ...(isWaitingOnUserWorkingLabel(input.workingLabel) ? {} : { shimmer: true as const }),
+      };
+    }
+    const line = input.describeLiveWork(live.entry);
+    const failed = live.tone === "failed";
+    return {
+      id: "working",
+      kind: "working",
+      text: line.text,
+      icon: line.icon ?? null,
+      depth: 0,
+      ...(failed && line.failure ? { failure: line.failure } : {}),
+      ...(failed ? {} : { shimmer: true as const }),
+    };
+  };
+
+  return (row: MessagesTimelineRow): DraftItem[] => {
+    switch (row.kind) {
+      case "message":
+        return [...messageItems(row), ...endMarker(row)];
+      case "message-segment":
+        return [
+          {
+            id: row.id,
+            kind: "assistant",
+            text: row.message.textSegments?.[row.segmentIndex]?.text ?? row.message.text,
+            depth: 0,
+          },
+        ];
+      case "work":
+        return [...workRowItems(row), ...endMarker(row)];
+      case "user-input":
+        return workItems(row.entry, 0);
+      case "working-header": {
+        const resumedBy = row.resumedBy?.length ? row.resumedBy : null;
+        return [
+          {
+            id: "working-header",
+            kind: "turn",
+            text: resumedBy
+              ? t("chat:resumed", { value0: formatTurnResumedBy(resumedBy, t) })
+              : t("chat:workingFor"),
+            startedAt: Date.parse(row.createdAt),
+            depth: 0,
+            ...(resumedBy ? {} : { rule: true as const }),
+          },
+        ];
+      }
+      case "working":
+        return [workingItem()];
+      case "inline-visual":
+        return endMarker(row);
+      default:
+        return [];
+    }
+  };
+}
+
+/** Keeps the newest lines, plus the headers of the open folds the cut lands in. */
+function newestItems(items: DraftItem[]): DraftItem[] {
+  const start = items.length - NOTCH_ISLAND_CHAT_ITEM_LIMIT;
+  if (start <= 0) return items;
+  const headers: DraftItem[] = [];
+  let depth = items[start]!.depth;
+  for (let index = start - 1; index >= 0 && depth > 0; index -= 1) {
+    const item = items[index]!;
+    if (item.depth >= depth) continue;
+    headers.unshift(item);
+    depth = item.depth;
   }
+  return [...headers, ...items.slice(start + headers.length)];
+}
+
+export function buildNotchIslandChat(input: NotchIslandChatInput): DesktopNotchIslandChat {
+  const readRow = createRowReader(input);
+  let drafts: DraftItem[] = [];
+  for (
+    let index = input.timelineRows.length - 1;
+    index >= 0 && drafts.length < NOTCH_ISLAND_CHAT_ITEM_LIMIT;
+    index -= 1
+  ) {
+    const rowItems = readRow(input.timelineRows[index]!).filter(
+      (item) => item.text.trim().length > 0,
+    );
+    drafts = [...rowItems, ...drafts];
+  }
+  const icons: Record<string, string> = {};
+  const items = newestItems(drafts).map(
+    ({ depth: _depth, icon, ...item }): DesktopNotchIslandChatItem => {
+      if (!icon) return item;
+      icons[icon.key] = icon.svg;
+      return { ...item, icon: icon.key };
+    },
+  );
   return {
     threadId: input.threadId,
     title: input.row?.title ?? input.title,

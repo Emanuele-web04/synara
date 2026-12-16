@@ -907,12 +907,34 @@ export interface DesktopNotchIslandSnapshot {
 }
 
 /** One line of the chat the island has open: a message, or a line of work. */
+export type DesktopNotchIslandChatItemKind =
+  | "user"
+  | "assistant"
+  | "narration"
+  | "tool"
+  | "group"
+  | "turn"
+  | "more"
+  | "note"
+  | "working";
+
 export interface DesktopNotchIslandChatItem {
   readonly id: string;
-  readonly kind: "user" | "assistant" | "tool";
+  readonly kind: DesktopNotchIslandChatItemKind;
   readonly text: string;
   /** A line of work's leading glyph, as a key into the chat's `icons`. */
   readonly icon?: string;
+  readonly failure?: string;
+  readonly running?: string;
+  readonly added?: number;
+  readonly removed?: number;
+  /** Present on lines the user can open or close; the page holds the state. */
+  readonly open?: boolean;
+  readonly nested?: true;
+  /** Epoch milliseconds; the island ticks the elapsed time itself. */
+  readonly startedAt?: number;
+  readonly rule?: true;
+  readonly shimmer?: true;
 }
 
 /** What the agent is waiting on in that chat, answered from the island with Allow or Deny. */
@@ -952,6 +974,12 @@ export type DesktopNotchIslandChatCommand =
       readonly decision: "accept" | "decline";
     }
   | { readonly type: "stop"; readonly threadId: string }
+  | {
+      readonly type: "toggle";
+      readonly threadId: string;
+      readonly itemId: string;
+      readonly open: boolean;
+    }
   /** Pop out: the island's chat moves into the mini chat window the page opens. */
   | { readonly type: "popout"; readonly threadId: string };
 

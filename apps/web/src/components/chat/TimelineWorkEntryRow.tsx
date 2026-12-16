@@ -525,7 +525,11 @@ function isProseWorkEntry(workEntry: TimelineWorkEntry): boolean {
   );
 }
 
-function proseWorkEntryText(workEntry: TimelineWorkEntry, displayText: string): string | null {
+export function workEntryProseText(
+  workEntry: TimelineWorkEntry,
+  displayText: string,
+): string | null {
+  if (!isProseWorkEntry(workEntry)) return null;
   const source = workEntry.detail ?? workEntry.preview ?? displayText;
   const text = source.replace(/<!--[\s\S]*?-->/gu, "").trim();
   return text.length > 0 ? text : null;
@@ -749,7 +753,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
     );
   }
 
-  const proseText = isProseWorkEntry(workEntry) ? proseWorkEntryText(workEntry, displayText) : null;
+  const proseText = workEntryProseText(workEntry, displayText);
   if (proseText !== null) {
     return (
       <div className="py-1" data-work-entry-prose="true">

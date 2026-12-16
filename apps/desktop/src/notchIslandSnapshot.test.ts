@@ -164,6 +164,45 @@ describe("sanitizeNotchIslandChat", () => {
     ]);
   });
 
+  it("keeps the fold, count and timing fields of a line, and only well-formed ones", () => {
+    const lines = [
+      { id: "t", kind: "turn", text: "Working for", startedAt: 1_000, rule: true },
+      { id: "n", kind: "narration", text: "First I look.\nThen I run." },
+      {
+        id: "g",
+        kind: "group",
+        text: "Ran 3 commands",
+        open: true,
+        failure: "1 failed",
+        running: "1 running",
+      },
+      { id: "e", kind: "tool", text: "Edited a.ts", nested: true, added: 3, removed: 1 },
+      { id: "w", kind: "working", text: "Thinking", shimmer: true },
+    ];
+    expect(sanitizeNotchIslandChat(chat({ items: lines, icons: {} }))?.items).toEqual(lines);
+    expect(
+      sanitizeNotchIslandChat(
+        chat({
+          icons: {},
+          items: [
+            {
+              id: "x",
+              kind: "tool",
+              text: "Ran it",
+              open: "yes",
+              failure: 1,
+              added: -2,
+              removed: 1.5,
+              startedAt: Number.NaN,
+              nested: "true",
+              extra: "dropped",
+            },
+          ],
+        }),
+      )?.items,
+    ).toEqual([{ id: "x", kind: "tool", text: "Ran it" }]);
+  });
+
   it("rejects a chat without a thread or a list of items", () => {
     expect(sanitizeNotchIslandChat(null)).toBeNull();
     expect(sanitizeNotchIslandChat(chat({ threadId: "" }))).toBeNull();
