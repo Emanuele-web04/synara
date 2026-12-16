@@ -48,7 +48,7 @@ import { WorkspaceSurfaceComputerPicker } from "../hosts/ComputerPicker";
 import { resolvePullRequestReviewBadge } from "../Sidebar.logic";
 import {
   collectUnreadActivityThreads,
-  resolveActivityThreadReadAt,
+  markActivityThreadsRead,
 } from "../SidebarActivityView.logic";
 import { TaskCardSurface, useTaskSelection } from "../tasks/TaskCardSurface";
 import { toLocalDueDate } from "../tasks/tasks.logic";
@@ -648,11 +648,7 @@ export default function InboxView() {
     () => collectUnreadActivityThreads(visibleNonGroupThreads),
     [visibleNonGroupThreads],
   );
-  const markAllRead = () => {
-    for (const thread of unreadThreads) {
-      markThreadVisited(thread.id, resolveActivityThreadReadAt(thread));
-    }
-  };
+  const markAllRead = () => markActivityThreadsRead(unreadThreads, markThreadVisited);
   const dateLabel = new Intl.DateTimeFormat(formatLocale, LONG_DATE_OPTIONS).format(nowMs);
 
   const tasksAvailable = useTasksSurfaceEnabled() && inboxAvailable;
