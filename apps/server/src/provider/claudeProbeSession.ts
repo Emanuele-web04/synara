@@ -4,6 +4,7 @@ import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { createLogger } from "../logger.ts";
 import { teardownChildProcessTree } from "../platform/supervisedProcessTeardown.ts";
+import { providerUsageReadSignal } from "../providerUsage/http.ts";
 import { loadClaudeAgentSdk, type ClaudeAgentSdkModule } from "./claudeAgentSdk.ts";
 import { spawnOwnedClaudeCodeProcess, type ClaudeOwnedProcess } from "./claudeOwnedProcess.ts";
 
@@ -95,15 +96,20 @@ export async function withClaudeProbeSession<T>(
         });
       }
     })());
-  const onCallerAbort = () => void stop();
-  if (input.signal?.aborted) onCallerAbort();
-  input.signal?.addEventListener("abort", onCallerAbort, { once: true });
+  // Server shutdown aborts the usage signal; a session still settling would otherwise hold the process open.
+  const signal = AbortSignal.any([
+    providerUsageReadSignal(),
+    ...(input.signal ? [input.signal] : []),
+  ]);
+  const onAbort = () => void stop();
+  if (signal.aborted) onAbort();
+  signal.addEventListener("abort", onAbort, { once: true });
   try {
     const [{ query: claudeQuery }, hasManagedMcpConfig] = await Promise.all([
       loadClaudeAgentSdk(),
       hasClaudeManagedMcpConfig(),
     ]);
-    input.signal?.throwIfAborted();
+    signal.throwIfAborted();
     const query = claudeQuery({
       // oxlint-disable-next-line require-yield
       prompt: (async function* (): AsyncGenerator<SDKUserMessage> {
@@ -128,12 +134,12 @@ export async function withClaudeProbeSession<T>(
     });
     return await use(query);
   } finally {
-    if (input.signal?.aborted) {
+    if (signal.aborted) {
       await stop();
     } else {
-      // Keep honoring the caller's cancellation while the session settles.
+      // Keep honoring cancellation while the session settles.
       const settle = setTimeout(() => {
-        input.signal?.removeEventListener("abort", onCallerAbort);
+        signal.removeEventListener("abort", onAbort);
         void stop();
       }, input.settleMs ?? CLAUDE_PROBE_SESSION_SETTLE_MS);
       // Never keep the server alive solely for a settling probe.

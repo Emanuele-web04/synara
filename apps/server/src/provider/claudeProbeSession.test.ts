@@ -1,6 +1,7 @@
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { resumeProviderUsageReads, stopProviderUsageReads } from "../providerUsage/http.ts";
 import { withClaudeProbeSession } from "./claudeProbeSession.ts";
 
 const sdk = vi.hoisted(() => ({ query: vi.fn() }));
@@ -31,6 +32,7 @@ function startStubbornCli(options: Options): Promise<{ cli: number; child: numbe
 describe.skipIf(process.platform === "win32")("withClaudeProbeSession", () => {
   afterEach(() => {
     sdk.query.mockReset();
+    resumeProviderUsageReads();
   });
 
   it("returns at once and ends the CLI and its children after the settle delay", async () => {
@@ -61,6 +63,20 @@ describe.skipIf(process.platform === "win32")("withClaudeProbeSession", () => {
     ).rejects.toThrow("cancelled");
 
     expect([pids.cli, pids.child].map(isRunning)).toEqual([false, false]);
+  });
+
+  it("ends a settling session when the server shuts down", async () => {
+    sdk.query.mockImplementation(({ options }: { options: Options }) => startStubbornCli(options));
+    const pids = await withClaudeProbeSession(
+      { env: process.env, settleMs: 60_000 },
+      async (query) => await (query as unknown as ReturnType<typeof startStubbornCli>),
+    );
+
+    stopProviderUsageReads();
+
+    await vi.waitFor(() => expect([pids.cli, pids.child].map(isRunning)).toEqual([false, false]), {
+      timeout: 10_000,
+    });
   });
 
   it("starts no CLI when the caller cancelled while the SDK was loading", async () => {
