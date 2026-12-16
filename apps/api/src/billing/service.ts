@@ -131,14 +131,10 @@ export function createBillingService(options: {
     userId: string,
     row: T,
   ): T {
-    if (
-      !complimentaryAccess ||
-      row.access_granted ||
-      !(complimentaryAccess.expiresAt.getTime() > Date.now()) ||
-      createHash("sha256").update(userId).digest("hex") !== complimentaryAccess.userIdHash
-    )
-      return row;
-    return { ...row, access_granted: true, valid_until: complimentaryAccess.expiresAt };
+    if (!complimentaryAccess || row.access_granted) return row;
+    const expiresAt = complimentaryAccess.get(createHash("sha256").update(userId).digest("hex"));
+    if (!expiresAt || expiresAt.getTime() <= Date.now()) return row;
+    return { ...row, access_granted: true, valid_until: expiresAt };
   }
   let initialization: Promise<void> | undefined;
   function initialize(): Promise<void> {

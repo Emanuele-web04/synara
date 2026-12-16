@@ -293,14 +293,20 @@ export function loadPolarBillingConfig(env: Env): PolarBillingConfig | undefined
   };
 }
 
-export type ComplimentaryAccess = { userIdHash: string; expiresAt: Date };
+export type ComplimentaryAccess = ReadonlyMap<string, Date>;
 
 function parseComplimentaryAccess(value: string): ComplimentaryAccess {
-  const match = /^([a-f0-9]{64}):(.+)$/.exec(value);
-  const expiresAt = new Date(match?.[2] ?? "");
-  if (!match || !Number.isFinite(expiresAt.getTime()) || expiresAt.toISOString() !== match[2])
-    throw new ApiConfigError("ALTO_COMPLIMENTARY_ACCESS requires a user ID hash and UTC expiry");
-  return { userIdHash: match[1]!, expiresAt };
+  const grants = new Map<string, Date>();
+  for (const entry of value.split(",")) {
+    const match = /^([a-f0-9]{64}):(.+)$/.exec(entry);
+    const expiresAt = new Date(match?.[2] ?? "");
+    if (!match || !Number.isFinite(expiresAt.getTime()) || expiresAt.toISOString() !== match[2])
+      throw new ApiConfigError("ALTO_COMPLIMENTARY_ACCESS requires a user ID hash and UTC expiry");
+    const digest = match[1]!;
+    if (grants.has(digest)) throw new ApiConfigError("Duplicate ALTO_COMPLIMENTARY_ACCESS account");
+    grants.set(digest, expiresAt);
+  }
+  return grants;
 }
 
 export type ApiConfigBase = {

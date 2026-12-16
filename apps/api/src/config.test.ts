@@ -95,9 +95,21 @@ describe("loadApiConfig", () => {
     expect(
       loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: digest + ":" + expiry })
         .complimentaryAccess,
-    ).toEqual({ userIdHash: digest, expiresAt: new Date(expiry) });
+    ).toEqual(new Map([[digest, new Date(expiry)]]));
+    const first = digest + ":" + expiry;
+    const second = "b".repeat(64) + ":" + expiry;
+    expect(
+      loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: first + "," + second })
+        .complimentaryAccess?.size,
+    ).toBe(2);
     expect(loadApiConfig(base).complimentaryAccess).toBeUndefined();
-    for (const value of ["*:" + expiry, digest + ":never", digest + ":2027-02-31T00:00:00.000Z"]) {
+    for (const value of [
+      first + "," + first,
+      first + ",invalid",
+      "*:" + expiry,
+      digest + ":never",
+      digest + ":2027-02-31T00:00:00.000Z",
+    ]) {
       expect(() => loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: value })).toThrow(
         "ALTO_COMPLIMENTARY_ACCESS",
       );

@@ -244,12 +244,12 @@ separately. IDs and redemption history do not transfer between environments.
 | Code                             | `SYNARABETA50QA` in sandbox only; select a separate production campaign deliberately.                 |
 | Maximum redemptions per customer | `1`.                                                                                                  |
 
-For one time-limited complimentary account, set the API container variable
+For time-limited complimentary accounts, set the API container variable
 `ALTO_COMPLIMENTARY_ACCESS` to the lowercase SHA-256 hex digest of the exact
 verified WorkOS user ID (UTF-8, no newline), a colon and an ISO UTC expiry
 including milliseconds. Keep the value out of Git. On Cloudflare, preserve
-the other application environment variables during a managed rollout. Remove
-the variable to revoke access early. Replacing it removes the previous grant.
+the other application environment variables during a managed rollout. Separate entries with commas without spaces. Append to preserve existing grants.
+Remove just the matching entry to revoke one grant, or unset the variable to revoke all.
 
 The server checks expiry on each access decision. Polar remains authoritative
 for actual subscriptions. The grant creates no subscription or renewal and

@@ -282,10 +282,13 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     const userId = randomUUID();
     const initial = await service.checkout(userId, "a@example.com", "year");
     const expiresAt = new Date(Date.now() + 86400000);
-    const complimentaryAccess = {
-      userIdHash: createHash("sha256").update(userId).digest("hex"),
-      expiresAt,
-    };
+    const digest = createHash("sha256").update(userId).digest("hex");
+    const otherId = randomUUID();
+    const otherExpiry = new Date(Date.now() + 172800000);
+    const complimentaryAccess = new Map([
+      [digest, expiresAt],
+      [createHash("sha256").update(otherId).digest("hex"), otherExpiry],
+    ]);
     const active = createBillingService({ pool, provider, complimentaryAccess });
     const validUntil = expiresAt.toISOString();
     expect(await active.status(userId)).toMatchObject({
@@ -317,7 +320,11 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     const expired = createBillingService({
       pool,
       provider,
-      complimentaryAccess: { ...complimentaryAccess, expiresAt: new Date(0) },
+      complimentaryAccess: new Map(complimentaryAccess).set(digest, new Date(0)),
+    });
+    expect(await expired.access(otherId)).toMatchObject({
+      access: "granted",
+      validUntil: otherExpiry.toISOString(),
     });
     expect(await expired.access(userId)).toMatchObject({ access: "none" });
     expect(await expired.storedAccess(userId)).toEqual({ accessGranted: false, validUntil: null });
