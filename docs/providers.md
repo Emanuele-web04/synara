@@ -314,7 +314,7 @@ third-party use.
 | Provider | Credential Synara reads                                                                      | Requests Synara makes                                                                                                                                                                                        | Token refresh                                                                                                                                                                                                                                                         |
 | -------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex    | `auth.json` or the macOS keychain, only to check that a login exists and which account it is | None. The installed Codex CLI answers through `codex app-server` (`account/read`, `account/rateLimits/read`).                                                                                                | Left to the Codex CLI. Synara never sends, refreshes or rewrites Codex tokens.                                                                                                                                                                                        |
-| Claude   | The Claude Code OAuth token in `.credentials.json` or the macOS keychain, read-only          | `GET https://api.anthropic.com/api/oauth/usage`, the internal endpoint Claude Code uses for its own usage display. The request identifies itself as Claude Code (`User-Agent: claude-code/…`).               | Left to the Claude CLI: Synara runs `claude auth status`, which renews a token close to expiry. Synara never redeems Claude refresh tokens.                                                                                                                           |
+| Claude   | The Claude Code OAuth token in `.credentials.json` or the macOS keychain, read-only          | `GET https://api.anthropic.com/api/oauth/usage`, the internal endpoint Claude Code uses for its own usage display. The request identifies itself as Claude Code (`User-Agent: claude-code/…`).               | Left to Claude sessions. Synara never redeems Claude refresh tokens; when the stored token is expired or rejected, it asks a short Claude session for usage instead.                                                                                                  |
 | Grok     | The SuperGrok session in `$GROK_HOME/auth.json` (default `~/.grok/auth.json`)                | `https://cli-chat-proxy.grok.com/v1/billing` and `/v1/settings`, the Grok CLI's billing API, with the Grok CLI's `x-xai-token-auth` header. An xAI API key is checked against `https://api.x.ai/v1/api-key`. | **Synara refreshes the session itself.** When the access token is within five minutes of expiry, Synara redeems the stored refresh token at `https://auth.x.ai/oauth2/token` and writes the rotated tokens back to the same `auth.json`, preserving its other fields. |
 
 Unlike Codex and Claude, Grok session renewal is not delegated to its CLI. Refreshes run under a
@@ -934,16 +934,13 @@ Synara state directory and does not inherit ambient provider credentials, like P
 directory** (or the profile directory) sets `PI_CODING_AGENT_DIR`. Sessions, forks, model and command
 discovery, imported history, and the instance's terminal command all use that account.
 
-With `SYNARA_CLAUDE_KEEPALIVE=1` on macOS, the Claude OAuth keepalive runs `claude auth status` for
-every enabled Claude account in that account's own environment, so each account's Keychain token
-stays fresh.
-
-Without the keepalive, a Claude turn can still meet an expired login: the API answers HTTP 401, for
-example when another process sharing the account redeemed the single-use refresh token first. Synara
-then runs `claude auth status` in that session's account environment, under the same lock, and
-re-prompts the turn once in place. A second 401 fails the turn and restarts the Claude process as
-before. Sessions that authenticate with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or
-`CLAUDE_CODE_OAUTH_TOKEN` are not retried, because `claude auth status` cannot renew those.
+Synara does not renew Claude logins in the background. A Claude turn can still meet an expired
+login: the API answers HTTP 401, for example when another process sharing the account redeemed the
+single-use refresh token first. Synara then runs `claude auth status` in that session's account
+environment, one run at a time, and re-prompts the turn once in place. This is the only place Synara
+runs that command. A second 401 fails the turn and restarts the Claude process as before. Sessions
+that authenticate with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or `CLAUDE_CODE_OAUTH_TOKEN` are
+not retried, because `claude auth status` cannot renew those.
 
 Sensitive environment values are never serialized into terminal shim files. Directory-backed
 authentication works directly. A profile that depends only on a secret environment credential

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { outboundHttp } from "@synara/shared/outboundHttp";
 import {
   __resetClaudeUsageRateLimitState,
-  __setClaudeAuthNudgeDepsForTests,
+  __setClaudeSessionUsageReaderForTests,
   claudeUsageFetcher,
   hasNativeClaudeChatProfile,
 } from "./claude";
@@ -109,19 +109,13 @@ function writeClaudeCreds(credentialsPath: string, creds: Record<string, unknown
   writeFileSync(credentialsPath, JSON.stringify({ claudeAiOauth: creds }), "utf8");
 }
 
-function stubAuthNudge(
-  runAuthStatus: (input: {
-    binaryPath: string;
-    homeDir: string;
-    env: NodeJS.ProcessEnv;
-  }) => Promise<void> = async () => {},
+/** Install a session usage reader so no test starts a real `claude` process; by default the session has no usage to report. */
+function stubSessionUsage(
+  reader: Parameters<typeof __setClaudeSessionUsageReaderForTests>[0] = async () => null,
 ) {
-  const runMock = vi.fn(runAuthStatus);
-  __setClaudeAuthNudgeDepsForTests({
-    acquireLock: async () => () => {},
-    runAuthStatus: runMock,
-  });
-  return runMock;
+  const readerMock = vi.fn(reader!);
+  __setClaudeSessionUsageReaderForTests(readerMock);
+  return readerMock;
 }
 
 beforeEach(() => {
@@ -129,14 +123,14 @@ beforeEach(() => {
   managedFragments.present = false;
   readKeychainPasswordMock.mockReset();
   readKeychainPasswordMock.mockResolvedValue(null);
-  stubAuthNudge();
+  stubSessionUsage();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   __resetClaudeUsageRateLimitState();
-  __setClaudeAuthNudgeDepsForTests(null);
+  __setClaudeSessionUsageReaderForTests(null);
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -251,7 +245,7 @@ describe("claudeUsageFetcher", () => {
       accessToken: "work-token",
       expiresAt: NOW_MS + 60 * 60 * 1000,
     });
-    stubAuthNudge();
+    stubSessionUsage();
     stubOutboundFetch(async (_url, init) =>
       new Headers(init?.headers).get("Authorization") === "Bearer work-token"
         ? jsonResponse({}, 401)
@@ -306,35 +300,20 @@ describe("claudeUsageFetcher", () => {
     });
   });
 
-  it("delegates an expired credential to the Claude CLI and never calls the OAuth token endpoint", async () => {
-    const { homeDir, credentialsPath } = makeClaudeHome({
+  it("asks a Claude session for usage when the stored credential is expired", async () => {
+    const { homeDir } = makeClaudeHome({
       accessToken: "expired-access-token",
       refreshToken: "old-refresh-token",
       expiresAt: NOW_MS - 60_000,
       scopes: ["user:profile"],
       subscriptionType: "pro",
     });
-
-    const runMock = stubAuthNudge(async () => {
-      writeClaudeCreds(credentialsPath, {
-        accessToken: "fresh-access-token",
-        refreshToken: "rotated-refresh-token",
-        expiresAt: NOW_MS + 8 * 60 * 60 * 1000,
-        scopes: ["user:profile"],
-        subscriptionType: "pro",
-      });
-    });
-
-    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url).includes("/oauth/token")) {
-        throw new Error("must never call the OAuth token endpoint for Claude");
-      }
-      const headers = init?.headers as Record<string, string>;
-      expect(headers.Authorization).toBe("Bearer fresh-access-token");
-      return jsonResponse({
-        five_hour: { utilization: 12, resets_at: "2026-06-09T12:00:00Z" },
-      });
-    });
+    const reader = vi.fn(async () => ({
+      rateLimits: { five_hour: { utilization: 12, resets_at: "2026-06-09T12:00:00Z" } },
+      subscriptionType: "team",
+    }));
+    __setClaudeSessionUsageReaderForTests(reader);
+    const fetchMock = vi.fn(async () => jsonResponse({}));
     stubOutboundFetch(fetchMock);
 
     const snapshot = await claudeUsageFetcher.fetch({
@@ -347,46 +326,27 @@ describe("claudeUsageFetcher", () => {
 
     expect(snapshot.status).toBe("ok");
     expect(snapshot.limits.find((limit) => limit.window === "5h")?.usedPercent).toBe(12);
-    expect(snapshot.planName).toBe("Pro");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(runMock).toHaveBeenCalledTimes(1);
-    expect(runMock).toHaveBeenCalledWith(
-      expect.objectContaining({ binaryPath: "/custom/bin/claude", homeDir }),
+    expect(snapshot.planName).toBe("Team");
+    // The expired token is never sent anywhere.
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(reader).toHaveBeenCalledWith(
+      expect.objectContaining({ claudeBinaryPath: "/custom/bin/claude", homeDir }),
     );
   });
 
-  it("nudges the CLI and retries once when the usage endpoint rejects a stale token", async () => {
-    const { homeDir, credentialsPath } = makeClaudeHome({
+  it("asks a Claude session for usage when the usage endpoint rejects the stored token", async () => {
+    const { homeDir } = makeClaudeHome({
       accessToken: "stale-access-token",
       refreshToken: "refresh-after-401",
       expiresAt: NOW_MS + 60 * 60 * 1000,
       scopes: ["user:profile"],
     });
-
-    const runMock = stubAuthNudge(async () => {
-      writeClaudeCreds(credentialsPath, {
-        accessToken: "retried-access-token",
-        refreshToken: "rotated-refresh-token",
-        expiresAt: NOW_MS + 8 * 60 * 60 * 1000,
-        scopes: ["user:profile"],
-      });
-    });
-
-    let usageCalls = 0;
-    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url).includes("/oauth/token")) {
-        throw new Error("must never call the OAuth token endpoint for Claude");
-      }
-      usageCalls += 1;
-      if (usageCalls === 1) {
-        return jsonResponse({ error: "invalid_token" }, 401);
-      }
-      const headers = init?.headers as Record<string, string>;
-      expect(headers.Authorization).toBe("Bearer retried-access-token");
-      return jsonResponse({
-        seven_day: { utilization: 45, resets_at: "2026-06-15T12:00:00Z" },
-      });
-    });
+    const reader = vi.fn(async () => ({
+      rateLimits: { seven_day: { utilization: 45, resets_at: "2026-06-15T12:00:00Z" } },
+    }));
+    __setClaudeSessionUsageReaderForTests(reader);
+    const fetchMock = vi.fn(async () => jsonResponse({ error: "invalid_token" }, 401));
     stubOutboundFetch(fetchMock);
 
     const snapshot = await claudeUsageFetcher.fetch({
@@ -398,33 +358,99 @@ describe("claudeUsageFetcher", () => {
 
     expect(snapshot.status).toBe("ok");
     expect(snapshot.limits.find((limit) => limit.window === "Weekly")?.usedPercent).toBe(45);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(runMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(reader).toHaveBeenCalledTimes(1);
   });
 
-  it("returns needs-auth without hitting the API when the CLI cannot refresh an expired credential", async () => {
+  it("does not start a Claude session while the stored token works", async () => {
+    const { homeDir } = makeClaudeHome({
+      accessToken: "good-access-token",
+      expiresAt: NOW_MS + 60 * 60 * 1000,
+      scopes: ["user:profile"],
+    });
+    const reader = vi.fn(async () => null);
+    __setClaudeSessionUsageReaderForTests(reader);
+    stubOutboundFetch(async () => jsonResponse({ five_hour: { utilization: 3 } }));
+
+    const snapshot = await claudeUsageFetcher.fetch({
+      homeDir,
+      env: {},
+      platform: "linux",
+      nowMs: NOW_MS,
+    });
+
+    expect(snapshot.status).toBe("ok");
+    expect(reader).not.toHaveBeenCalled();
+  });
+
+  it("reports needs-auth when the session fails to report usage", async () => {
     const { homeDir } = makeClaudeHome({
       accessToken: "expired-access-token",
-      refreshToken: "dead-refresh-token",
       expiresAt: NOW_MS - 60_000,
       scopes: ["user:profile"],
     });
+    __setClaudeSessionUsageReaderForTests(async () => {
+      throw new Error("Claude Code process exited with code 1");
+    });
+    stubOutboundFetch(async () => jsonResponse({}));
 
-    const runMock = stubAuthNudge(async () => {
-      throw new Error("Not logged in");
+    const snapshot = await claudeUsageFetcher.fetch({
+      homeDir,
+      env: {},
+      platform: "linux",
+      nowMs: NOW_MS,
+    });
+
+    expect(snapshot.status).toBe("needs-auth");
+  });
+
+  it("reports needs-auth for an expired credential when the session has no usage", async () => {
+    const { homeDir } = makeClaudeHome({
+      accessToken: "expired-access-token",
+      refreshToken: "old-refresh-token",
+      expiresAt: NOW_MS - 60_000,
+      scopes: ["user:profile"],
+      subscriptionType: "pro",
     });
     const fetchMock = vi.fn(async () => jsonResponse({}));
     stubOutboundFetch(fetchMock);
 
-    const ctx = { homeDir, env: {}, platform: "linux" as const, nowMs: NOW_MS };
-    const snapshot = await claudeUsageFetcher.fetch(ctx);
-    expect(snapshot.status).toBe("needs-auth");
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(runMock).toHaveBeenCalledTimes(1);
+    const snapshot = await claudeUsageFetcher.fetch({
+      homeDir,
+      env: {},
+      platform: "linux",
+      nowMs: NOW_MS,
+    });
 
-    const again = await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
-    expect(again.status).toBe("needs-auth");
-    expect(runMock).toHaveBeenCalledTimes(1);
+    expect(snapshot.status).toBe("needs-auth");
+    // Neither the usage endpoint nor the OAuth token endpoint is called.
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not retry or refresh when the usage endpoint rejects a stored token", async () => {
+    const { homeDir } = makeClaudeHome({
+      accessToken: "stale-access-token",
+      refreshToken: "refresh-after-401",
+      expiresAt: NOW_MS + 60 * 60 * 1000,
+      scopes: ["user:profile"],
+    });
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("/oauth/token")) {
+        throw new Error("must never call the OAuth token endpoint for Claude");
+      }
+      return jsonResponse({ error: "invalid_token" }, 401);
+    });
+    stubOutboundFetch(fetchMock);
+
+    const snapshot = await claudeUsageFetcher.fetch({
+      homeDir,
+      env: {},
+      platform: "linux",
+      nowMs: NOW_MS,
+    });
+
+    expect(snapshot.status).toBe("needs-auth");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("falls through to the next credential source when the first token is rejected", async () => {
@@ -580,7 +606,7 @@ describe("claudeUsageFetcher", () => {
 });
 
 describe("claudeUsageFetcher Cloudflare edge blocks", () => {
-  it("keeps the last values without a CLI nudge or source fallthrough on a Cloudflare 403", async () => {
+  it("keeps the last values without asking a session or source fallthrough on a Cloudflare 403", async () => {
     const { configDir } = makeClaudeConfigDir({
       accessToken: "edge-blocked-access-token",
       expiresAt: NOW_MS + 60 * 60 * 1000,
@@ -591,7 +617,7 @@ describe("claudeUsageFetcher Cloudflare edge blocks", () => {
       expiresAt: NOW_MS + 60 * 60 * 1000,
       scopes: ["user:profile"],
     });
-    const runMock = stubAuthNudge();
+    const runMock = stubSessionUsage();
 
     let blocked = false;
     const fetchMock = vi.fn(async () =>
@@ -631,7 +657,7 @@ describe("claudeUsageFetcher Cloudflare edge blocks", () => {
       expiresAt: NOW_MS + 60 * 60 * 1000,
       scopes: ["user:profile"],
     });
-    const runMock = stubAuthNudge();
+    const runMock = stubSessionUsage();
     stubOutboundFetch(async () => cloudflareBlockResponse());
 
     const snapshot = await claudeUsageFetcher.fetch({
@@ -645,13 +671,13 @@ describe("claudeUsageFetcher Cloudflare edge blocks", () => {
     expect(runMock).not.toHaveBeenCalled();
   });
 
-  it("still nudges the CLI when Anthropic rejects the token with a JSON 403", async () => {
+  it("still asks a Claude session when Anthropic rejects the token with a JSON 403", async () => {
     const { homeDir } = makeClaudeHome({
       accessToken: "json-403-access-token",
       expiresAt: NOW_MS + 60 * 60 * 1000,
       scopes: ["user:profile"],
     });
-    const runMock = stubAuthNudge();
+    const runMock = stubSessionUsage();
     stubOutboundFetch(async () => jsonResponse({ error: { type: "permission_error" } }, 403));
 
     const snapshot = await claudeUsageFetcher.fetch({
@@ -694,7 +720,7 @@ describe("claudeUsageFetcher durable recovery identity", () => {
 
   it("matches the cached login to the profile without reading credentials or refreshing", async () => {
     const { credentialsPath, profilePath, context } = fixture();
-    const refresh = stubAuthNudge();
+    const refresh = stubSessionUsage();
     const request = vi.spyOn(outboundHttp, "request").mockRejectedValue(new Error("unexpected"));
     const email = "test@example.com";
     const local = { oauthAccount: { ...profile().oauthAccount, emailAddress: email } };
