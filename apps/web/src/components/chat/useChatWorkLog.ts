@@ -13,7 +13,11 @@ import { useWorkflowRunUiThreadState } from "../../workflowRunUiStore";
 import { enrichSubagentWorkEntries } from "../ChatView.logic";
 import { createRelevantWorkLogThreadsSelector } from "../ChatView.selectors";
 import { deriveComposerSubagentStripItems } from "./ComposerSubagentStrip.logic";
-import { findLatestSubagentThreadRun, foldSubagentRunWorkEntries } from "./SubagentRunCard.logic";
+import {
+  findLatestSubagentThreadRun,
+  foldSubagentRunWorkEntries,
+  scanSubagentRunCards,
+} from "./SubagentRunCard.logic";
 import { useSubagentRoster, useSubagentStripSource } from "./useSubagentStripSource";
 import { deriveWorkflowRunState, type WorkflowSubagentThreadRef } from "./WorkflowRunCard.logic";
 const EMPTY_ACTIVITIES: OrchestrationThreadActivity[] = [];
@@ -155,6 +159,8 @@ export function useChatWorkLog({
     [subagentSource.stripSourceActivities],
   );
   const isSubagentThreadView = Boolean(activeThread?.parentThreadId);
+  const subagentRunParentId = activeThread?.parentThreadId ?? activeThreadId;
+  const subagentRunLiveTurnId = latestTurnLive ? activeLatestTurnId : null;
   const subagentTaskEnds = useMemo(() => {
     if (!isSubagentThreadView || threadActivities === subagentSource.stripSourceActivities) {
       return stripTaskEnds;
@@ -162,6 +168,27 @@ export function useChatWorkLog({
     const ownTaskEnds = deriveSubagentTaskEnds(threadActivities);
     return ownTaskEnds.size === 0 ? stripTaskEnds : new Map([...stripTaskEnds, ...ownTaskEnds]);
   }, [isSubagentThreadView, stripTaskEnds, subagentSource.stripSourceActivities, threadActivities]);
+  const subagentCardScan = useMemo(
+    () =>
+      scanSubagentRunCards({
+        entries: workLogEntries,
+        threads: relevantWorkLogThreads,
+        parentThreadId: subagentRunParentId,
+        liveTurnId: subagentRunLiveTurnId,
+        taskEndByToolUseId: subagentTaskEnds,
+        backgroundedProviderThreadIds: backgroundedSubagentToolUseIds,
+        runtimeRetired: subagentRuntimeRetired,
+      }),
+    [
+      backgroundedSubagentToolUseIds,
+      relevantWorkLogThreads,
+      subagentRunLiveTurnId,
+      subagentRunParentId,
+      subagentRuntimeRetired,
+      subagentTaskEnds,
+      workLogEntries,
+    ],
+  );
   const subagentThreadRunRow = useMemo(
     () =>
       activeThread?.parentThreadId && activeThreadId
@@ -234,6 +261,9 @@ export function useChatWorkLog({
     backgroundedSubagentToolUseIds,
     subagentTaskEnds,
     subagentRuntimeRetired,
+    subagentRunParentId,
+    subagentRunLiveTurnId,
+    subagentCardScan,
     subagentRootSessionStatus,
     subagentThreadRunRow,
     composerSubagentStripItems,

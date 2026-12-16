@@ -129,6 +129,7 @@ export type AppSnapHelperMessage =
     }
   | { type: "island-chat-stop"; threadId: string }
   | { type: "island-chat-popout"; threadId: string }
+  | { type: "island-chat-toggle"; threadId: string; itemId: string; open: boolean }
   | {
       type: "release-held-input";
       released?: boolean;
@@ -502,6 +503,7 @@ export function parseAppSnapHelperMessage(line: string): AppSnapHelperMessage | 
       value.type === "island-chat-send" ||
       value.type === "island-chat-approval" ||
       value.type === "island-chat-stop" ||
+      value.type === "island-chat-toggle" ||
       value.type === "island-chat-popout") &&
     typeof value.threadId === "string" &&
     value.threadId.length > 0 &&
@@ -514,6 +516,15 @@ export function parseAppSnapHelperMessage(line: string): AppSnapHelperMessage | 
       value.type === "island-chat-popout"
     ) {
       return { type: value.type, threadId };
+    }
+    if (value.type === "island-chat-toggle") {
+      const { itemId, open } = value;
+      return typeof itemId === "string" &&
+        itemId.length > 0 &&
+        itemId.length <= MAX_ISLAND_THREAD_ID_LENGTH &&
+        typeof open === "boolean"
+        ? { type: "island-chat-toggle", threadId, itemId, open }
+        : null;
     }
     if (value.type === "island-chat-send") {
       const text = typeof value.text === "string" ? value.text.trim() : "";

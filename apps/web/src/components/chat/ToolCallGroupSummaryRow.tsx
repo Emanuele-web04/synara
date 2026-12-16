@@ -33,7 +33,7 @@ import {
 } from "./TimelineWorkEntryRow";
 import { SkillSubagentProgress } from "./SkillSubagentProgress";
 
-function summaryIcon(summary: ToolCallGroupSummary): LucideIcon {
+export function toolCallGroupIcon(summary: ToolCallGroupSummary): LucideIcon {
   switch (summary.iconCategory) {
     case "read":
       return FileReadIcon;
@@ -134,7 +134,7 @@ export function ToolCallGroupSummaryRow(props: {
         onClick={() => onToggle(!open)}
       >
         <ToolCallLineIcon
-          icon={summaryIcon(summary)}
+          icon={toolCallGroupIcon(summary)}
           entry={summary.iconEntry}
           showFavicon={summary.iconCategory === "fetch"}
           category={summary.iconCategory}

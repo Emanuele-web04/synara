@@ -21,7 +21,6 @@ import {
 } from "@synara/shared/providerInstances";
 import { decodeJsonResult } from "@synara/shared/schemaJson";
 import { expandHomePath } from "@synara/shared/synaraHome";
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   Array,
   DateTime,
@@ -77,15 +76,14 @@ import {
   resolveDevinBinaryPath,
 } from "../acp/DevinAcpSupport";
 import {
+  claudeAccountIdentityFromSessionAccount,
   claudeAuthMetadata,
-  isStructuredClaudeAuthFalseNegativeCandidate,
-  parseClaudeAccountIdentityFromOutput,
-  parseClaudeAuthStatusFromOutput,
+  claudeAuthStatusFromSessionAccount,
+  type ClaudeSessionAccount,
 } from "../claudeAuthStatus";
 import { codexAccountIdentityFromAuthRecord } from "../codexAccountIdentity";
-import { acquireClaudeAuthStatusLock } from "../claudeAuthStatusLock";
-import { loadClaudeAgentSdk } from "../claudeAgentSdk.ts";
-import { buildClaudeProcessEnv, readClaudeCliCredentialsSummary } from "../claudeProcessEnv";
+import { buildClaudeProcessEnv } from "../claudeProcessEnv";
+import { withClaudeProbeSession } from "../claudeProbeSession.ts";
 import {
   detailFromResult,
   extractAuthBoolean,
@@ -125,7 +123,6 @@ import { readGrokCachedLogin } from "../../providerUsage/providers/grok";
 import { buildProviderProcessEnv, type ProviderProcessEnvDriver } from "../providerProcessEnv.ts";
 import { PiNotInstalledError, resolvePiInstallation } from "../piSdkImports.ts";
 
-export { parseClaudeAuthStatusFromOutput } from "../claudeAuthStatus";
 export type { CommandResult } from "../providerCliOutput";
 
 const DEFAULT_TIMEOUT_MS = 4_000;
@@ -375,8 +372,6 @@ const SUBSCRIPTION_TYPE_KEYS = [
 ] as const;
 
 const SUBSCRIPTION_CONTAINER_KEYS = ["account", "subscription", "user", "billing"] as const;
-const AUTH_METHOD_KEYS = ["authMethod", "auth_method"] as const;
-const AUTH_METHOD_CONTAINER_KEYS = ["auth", "account", "session"] as const;
 
 const asNonEmptyString = (v: unknown): Option.Option<string> =>
   typeof v === "string" && v.length > 0 ? Option.some(v) : Option.none();
@@ -405,37 +400,12 @@ function findSubscriptionType(value: unknown): Option.Option<string> {
   );
 }
 
-function findAuthMethodDeep(value: unknown): Option.Option<string> {
-  if (Array.isArray(value)) {
-    return Option.firstSomeOf(value.map(findAuthMethodDeep));
-  }
-  return asRecord(value).pipe(
-    Option.flatMap((record) => {
-      const direct = Option.firstSomeOf(
-        AUTH_METHOD_KEYS.map((key) => asNonEmptyString(record[key])),
-      );
-      if (Option.isSome(direct)) return direct;
-      return Option.firstSomeOf(
-        AUTH_METHOD_CONTAINER_KEYS.map((key) =>
-          asRecord(record[key]).pipe(Option.flatMap(findAuthMethodDeep)),
-        ),
-      );
-    }),
-  );
-}
-
 const decodeUnknownJson = decodeJsonResult(Schema.Unknown);
 
 function extractSubscriptionTypeFromOutput(result: CommandResult): string | undefined {
   const parsed = decodeUnknownJson(result.stdout.trim());
   if (Result.isFailure(parsed)) return undefined;
   return Option.getOrUndefined(findSubscriptionType(parsed.success));
-}
-
-function extractClaudeAuthMethodFromOutput(result: CommandResult): string | undefined {
-  const parsed = decodeUnknownJson(result.stdout.trim());
-  if (Result.isFailure(parsed)) return undefined;
-  return Option.getOrUndefined(findAuthMethodDeep(parsed.success));
 }
 
 type CodexPlanTypeLiteral =
@@ -525,61 +495,23 @@ function extractCodexAccountTypeFromOutput(
   return undefined;
 }
 
-const CAPABILITIES_PROBE_TIMEOUT_MS = 8_000;
-const CLAUDE_SUBSCRIPTION_CACHE_TTL_MS = 5 * 60 * 1_000;
-
-interface ClaudeSubscriptionProbeInput {
-  readonly instanceId?: ProviderInstanceId;
+export interface ClaudeAccountProbeInput {
+  readonly instanceId?: ProviderInstanceId | undefined;
   readonly binaryPath?: string | undefined;
   readonly homePath?: string | undefined;
   readonly environment?: Readonly<Record<string, string>> | undefined;
   readonly homeDir?: string | undefined;
-  readonly isolationRootDir?: string;
+  readonly isolationRootDir?: string | undefined;
 }
 
-function waitForAbortSignal(signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    signal.addEventListener("abort", () => resolve(), { once: true });
-  });
-}
+export type ClaudeAccountProbeOutcome =
+  | { readonly outcome: "resolved"; readonly account: ClaudeSessionAccount }
+  | { readonly outcome: "timeout" }
+  | { readonly outcome: "failed"; readonly detail?: string };
 
-function hashCacheComponent(value: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-function environmentFingerprint(
-  environment: Readonly<Record<string, string>> | undefined,
-): Record<string, string> | null {
-  if (!environment || Object.keys(environment).length === 0) {
-    return null;
-  }
-  return Object.fromEntries(
-    Object.entries(environment)
-      .toSorted(([left], [right]) => left.localeCompare(right))
-      .map(([name, value]) => [name, hashCacheComponent(value)]),
-  );
-}
-
-function claudeSubscriptionProbeKey(input: ClaudeSubscriptionProbeInput): string {
-  return JSON.stringify({
-    instanceId: input.instanceId?.trim() || null,
-    binaryPath: input.binaryPath?.trim() || null,
-    homeDir: input.homeDir?.trim() || null,
-    homePath: input.homePath?.trim() || null,
-    isolationRootDir: input.isolationRootDir?.trim() || null,
-    environment: environmentFingerprint(input.environment),
-  });
-}
-
-const probeClaudeSubscription = (input: ClaudeSubscriptionProbeInput) => {
-  const abort = new AbortController();
-  const executable = nonEmptyTrimmed(input.binaryPath) ?? "claude";
+export const probeClaudeAccount = (
+  input: ClaudeAccountProbeInput,
+): Effect.Effect<ClaudeAccountProbeOutcome> => {
   const env = makeClaudeProbeEnv(
     input.homePath,
     input.environment,
@@ -587,36 +519,32 @@ const probeClaudeSubscription = (input: ClaudeSubscriptionProbeInput) => {
     input.instanceId,
     input.isolationRootDir,
   );
-  return Effect.tryPromise(async () => {
-    const { query: claudeQuery } = await loadClaudeAgentSdk();
-    const q = claudeQuery({
-      // oxlint-disable-next-line require-yield
-      prompt: (async function* (): AsyncGenerator<SDKUserMessage> {
-        await waitForAbortSignal(abort.signal);
-      })(),
-      options: {
-        persistSession: false,
-        abortController: abort,
-        pathToClaudeCodeExecutable: executable,
-        settingSources: ["user", "project", "local"],
-        allowedTools: [],
-        env,
-        stderr: () => {},
-      },
-    });
-    const init = await q.initializationResult();
-    return { subscriptionType: init.account?.subscriptionType };
-  }).pipe(
-    Effect.ensuring(
-      Effect.sync(() => {
-        if (!abort.signal.aborted) abort.abort();
-      }),
-    ),
-    Effect.timeoutOption(CAPABILITIES_PROBE_TIMEOUT_MS),
+  return Effect.tryPromise((signal) =>
+    withClaudeProbeSession({ binaryPath: input.binaryPath, env, signal }, async (query) => {
+      const account = (await query.initializationResult()).account;
+      return {
+        email: account?.email,
+        organization: account?.organization,
+        subscriptionType: account?.subscriptionType,
+        tokenSource: account?.tokenSource,
+        apiKeySource: account?.apiKeySource,
+        apiProvider: account?.apiProvider,
+      } satisfies ClaudeSessionAccount;
+    }),
+  ).pipe(
+    Effect.timeoutOption(CLAUDE_HEALTH_TIMEOUT_MS),
     Effect.result,
-    Effect.map((result) => {
-      if (Result.isFailure(result)) return undefined;
-      return Option.isSome(result.success) ? result.success.value : undefined;
+    Effect.map((result): ClaudeAccountProbeOutcome => {
+      if (Result.isFailure(result)) {
+        const cause = (result.failure as { readonly cause?: unknown }).cause ?? result.failure;
+        return {
+          outcome: "failed",
+          ...(cause instanceof Error && cause.message ? { detail: cause.message } : {}),
+        };
+      }
+      return Option.isSome(result.success)
+        ? { outcome: "resolved", account: result.success.value }
+        : { outcome: "timeout" };
     }),
   );
 };
@@ -1343,14 +1271,11 @@ export const makeCheckCodexProviderStatus = (
 
 export const checkCodexProviderStatus = makeCheckCodexProviderStatus();
 
-const CLAUDE_AUTH_FALSE_NEGATIVE_RETRY_DELAY_MS = 1_000;
-
 export const makeCheckClaudeProviderStatus = (
-  resolveSubscriptionType?: Effect.Effect<string | undefined>,
+  resolveAccount?: Effect.Effect<ClaudeAccountProbeOutcome>,
   binaryPath?: string,
   homeDir?: string,
   options?: {
-    readonly falseNegativeRetryDelayMs?: number;
     readonly providerInstanceId?: ProviderInstanceId;
     readonly isolationRootDir?: string;
     readonly fallbackHomeDir?: string;
@@ -1425,20 +1350,38 @@ export const makeCheckClaudeProviderStatus = (
     const parsedVersion = parseGenericCliVersion(`${version.stdout}\n${version.stderr}`);
     const supportsAutoRuntimeMode = isClaudeAutoModeCliVersionSupported(parsedVersion);
 
-    // claude auth status can redeem a single-use rotating OAuth refresh token, so it is serialized via the shared lock.
-    const runAuthStatusProbe = Effect.acquireUseRelease(
-      Effect.promise(() => acquireClaudeAuthStatusLock()),
-      () =>
-        runClaudeCommand(["auth", "status"], executable, claudeEnv).pipe(
-          Effect.timeoutOption(CLAUDE_HEALTH_TIMEOUT_MS),
-        ),
-      (release) => Effect.sync(release),
-    ).pipe(Effect.result);
+    // Read from a session's startup result: a separate `claude auth status` process could redeem the account's single-use refresh token.
+    const probeStartedAt = Date.now();
+    const accountProbe = yield* (
+      resolveAccount ??
+        probeClaudeAccount({
+          instanceId: options?.providerInstanceId,
+          binaryPath,
+          homePath: homeDir,
+          environment,
+          homeDir: options?.fallbackHomeDir,
+          isolationRootDir: options?.isolationRootDir,
+        })
+    );
+    const account = accountProbe.outcome === "resolved" ? accountProbe.account : undefined;
+    const authStatus = account ? claudeAuthStatusFromSessionAccount(account) : undefined;
+    // Never the email, organization or any token.
+    yield* Effect.logInfo("claude auth check", {
+      account: options?.providerInstanceId ?? CLAUDE_AGENT_PROVIDER,
+      source: "session-startup",
+      outcome: authStatus ?? accountProbe.outcome,
+      durationMs: Date.now() - probeStartedAt,
+      ...(account
+        ? {
+            tokenSource: account.tokenSource ?? null,
+            apiKeySource: account.apiKeySource ?? null,
+            apiProvider: account.apiProvider ?? null,
+            subscriptionType: account.subscriptionType ?? null,
+          }
+        : {}),
+    });
 
-    const authProbe = yield* runAuthStatusProbe;
-
-    if (Result.isFailure(authProbe)) {
-      const error = authProbe.failure;
+    if (!account) {
       return {
         provider: CLAUDE_AGENT_PROVIDER,
         instanceId: CLAUDE_AGENT_PROVIDER,
@@ -1450,91 +1393,42 @@ export const makeCheckClaudeProviderStatus = (
         supportsAutoRuntimeMode,
         checkedAt,
         message:
-          error instanceof Error
-            ? `Could not verify Claude authentication status: ${error.message}.`
-            : "Could not verify Claude authentication status.",
+          accountProbe.outcome === "timeout"
+            ? "Could not verify Claude authentication status. Timed out while running command."
+            : accountProbe.outcome === "failed" && accountProbe.detail
+              ? `Could not verify Claude authentication status: ${accountProbe.detail}.`
+              : "Could not verify Claude authentication status.",
       };
     }
 
-    if (Option.isNone(authProbe.success)) {
+    if (authStatus === "unauthenticated") {
       return {
         provider: CLAUDE_AGENT_PROVIDER,
         instanceId: CLAUDE_AGENT_PROVIDER,
         driver: CLAUDE_AGENT_PROVIDER,
-        status: "warning" as const,
+        status: "error" as const,
         available: true,
-        authStatus: "unknown" as const,
+        authStatus: "unauthenticated" as const,
         version: parsedVersion,
         supportsAutoRuntimeMode,
         checkedAt,
-        message: "Could not verify Claude authentication status. Timed out while running command.",
+        message: "Claude is not authenticated. Run `claude auth login` and try again.",
       };
     }
 
-    let authOutput = authProbe.success.value;
-    let parsed = parseClaudeAuthStatusFromOutput(authOutput);
-    const credentialsHome = nonEmptyTrimmed(claudeEnv.HOME) ?? homeDir;
-    const credentialSummary = readClaudeCliCredentialsSummary(
-      credentialsHome ? { env: claudeEnv, homeDir: credentialsHome } : { env: claudeEnv },
-    );
-    // Logged-out JSON with a clean exit and no on-disk credential (macOS Keychain) signals a lost refresh-token rotation race; re-probe once.
-    if (
-      !credentialSummary.usable &&
-      isStructuredClaudeAuthFalseNegativeCandidate(authOutput, parsed)
-    ) {
-      const retryDelayMs =
-        options?.falseNegativeRetryDelayMs ?? CLAUDE_AUTH_FALSE_NEGATIVE_RETRY_DELAY_MS;
-      if (retryDelayMs > 0) {
-        yield* Effect.sleep(retryDelayMs);
-      }
-      const retryProbe = yield* runAuthStatusProbe;
-      if (Result.isSuccess(retryProbe) && Option.isSome(retryProbe.success)) {
-        authOutput = retryProbe.success.value;
-        parsed = parseClaudeAuthStatusFromOutput(authOutput);
-      }
-    }
-    const structuredFalseNegative = isStructuredClaudeAuthFalseNegativeCandidate(
-      authOutput,
-      parsed,
-    );
-    const credentialProbeSubscriptionType =
-      credentialSummary.usable && structuredFalseNegative && resolveSubscriptionType
-        ? yield* resolveSubscriptionType
-        : undefined;
-    // Claude 2.1.x can report loggedIn:false while a live SDK init still reads account metadata, so require the SDK probe.
-    const effectiveParsed: ReturnType<typeof parseClaudeAuthStatusFromOutput> =
-      credentialProbeSubscriptionType !== undefined
-        ? { status: "ready", authStatus: "authenticated" }
-        : parsed;
-    const useCredentialMetadata = credentialProbeSubscriptionType !== undefined;
-
-    let subscriptionType =
-      extractSubscriptionTypeFromOutput(authOutput) ??
-      credentialProbeSubscriptionType ??
-      (useCredentialMetadata ? credentialSummary.subscriptionType : undefined);
-    const authMethod =
-      extractClaudeAuthMethodFromOutput(authOutput) ??
-      (useCredentialMetadata ? "claude.ai" : undefined);
-    if (
-      !subscriptionType &&
-      resolveSubscriptionType &&
-      effectiveParsed.authStatus === "authenticated"
-    ) {
-      subscriptionType = yield* resolveSubscriptionType;
-    }
-    const authMetadata = claudeAuthMetadata({ subscriptionType, authMethod });
-    const accountIdentity =
-      effectiveParsed.authStatus === "authenticated"
-        ? parseClaudeAccountIdentityFromOutput(authOutput)
-        : {};
+    const authMetadata = claudeAuthMetadata({
+      subscriptionType: account.subscriptionType,
+      apiKeySource: account.apiKeySource,
+    });
+    const accountIdentity = claudeAccountIdentityFromSessionAccount(account);
 
     return {
       provider: CLAUDE_AGENT_PROVIDER,
       instanceId: CLAUDE_AGENT_PROVIDER,
       driver: CLAUDE_AGENT_PROVIDER,
-      status: effectiveParsed.status,
+      status: "ready" as const,
       available: true,
-      authStatus: effectiveParsed.authStatus,
+      authStatus: "authenticated" as const,
       version: parsedVersion,
       supportsAutoRuntimeMode,
       ...(authMetadata ? { authType: authMetadata.type, authLabel: authMetadata.label } : {}),
@@ -1543,7 +1437,6 @@ export const makeCheckClaudeProviderStatus = (
         ? { accountOrganization: accountIdentity.organization }
         : {}),
       checkedAt,
-      ...(effectiveParsed.message ? { message: effectiveParsed.message } : {}),
     } satisfies ServerProviderStatus;
   }).pipe(
     Effect.map((status) => ({
@@ -2967,30 +2860,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           }),
       });
 
-      const claudeSubscriptionCacheRef = yield* Ref.make(
-        new Map<string, { readonly expiresAt: number; readonly subscriptionType?: string }>(),
-      );
-      const resolveClaudeSubscription = (input: ClaudeSubscriptionProbeInput) =>
-        Effect.gen(function* () {
-          const key = claudeSubscriptionProbeKey(input);
-          const now = Date.now();
-          const cached = (yield* Ref.get(claudeSubscriptionCacheRef)).get(key);
-          if (cached && cached.expiresAt > now) {
-            return cached.subscriptionType;
-          }
-          const probe = yield* probeClaudeSubscription(input);
-          const subscriptionType = probe?.subscriptionType;
-          yield* Ref.update(claudeSubscriptionCacheRef, (cache) => {
-            const next = new Map(cache);
-            next.set(key, {
-              expiresAt: now + CLAUDE_SUBSCRIPTION_CACHE_TTL_MS,
-              ...(subscriptionType !== undefined ? { subscriptionType } : {}),
-            });
-            return next;
-          });
-          return subscriptionType;
-        });
-
       const readInstanceConfigString = (
         instance: ResolvedProviderInstance,
         key: string,
@@ -3276,14 +3145,7 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
             return checkProviderInstanceWhenEnabled(
               instance,
               makeCheckClaudeProviderStatus(
-                resolveClaudeSubscription({
-                  instanceId: instance.instanceId,
-                  binaryPath,
-                  homePath,
-                  environment: claudeEnvironment,
-                  homeDir: serverConfig.homeDir,
-                  isolationRootDir: serverConfig.stateDir,
-                }),
+                undefined,
                 binaryPath,
                 homePath,
                 {
@@ -3440,8 +3302,6 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         let revisionRetries = 0;
         while (true) {
           const refreshRevision = (yield* serverSettings.getSnapshot).revision;
-          // Drop the cached Claude subscription probe so account switches show on the next refresh, not after up to 5 minutes.
-          yield* Ref.set(claudeSubscriptionCacheRef, new Map());
           const loadedStatuses = yield* loadProviderStatuses;
           if ((yield* serverSettings.getSnapshot).revision !== refreshRevision) {
             if (revisionRetries < MAX_REFRESH_REVISION_RETRIES) {

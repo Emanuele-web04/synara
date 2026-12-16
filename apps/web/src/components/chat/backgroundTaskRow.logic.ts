@@ -1,6 +1,6 @@
 import { t } from "~/i18n";
 
-import { deriveFriendlyCommandTarget } from "../../lib/toolCallLabel";
+import { deriveFriendlyCommandTarget, deriveLiteralCommand } from "../../lib/toolCallLabel";
 import { formatClockElapsed } from "../../session-logic";
 import type { WorkLogBackgroundTask } from "../../workLog";
 
@@ -51,6 +51,15 @@ export function countBackgroundTasks(
     else if (task.status === "failed") failed += 1;
   }
   return { running, settled: tasks.length - running, failed };
+}
+
+export function backgroundTaskSubject(
+  task: Pick<WorkLogBackgroundTask, "command" | "description">,
+  translate: typeof t = t,
+): string {
+  return task.command
+    ? deriveLiteralCommand(task.command)
+    : (task.description ?? translate("chat:backgroundTask"));
 }
 
 export function backgroundTaskTitle(

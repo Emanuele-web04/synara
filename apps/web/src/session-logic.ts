@@ -593,6 +593,37 @@ export function hasLiveTurnTailWork(input: {
   return false;
 }
 
+export interface LatestTurnLiveness {
+  /** A completed turn whose background work still runs is not settled. */
+  settled: boolean;
+  live: boolean;
+  activeTurnId: TurnId | null;
+  workStartedAt: string | null;
+}
+
+export function deriveLatestTurnLiveness(
+  input: Pick<Thread, "latestTurn" | "session" | "activities"> & {
+    messages: ReadonlyArray<Pick<ChatMessage, "role" | "streaming" | "turnId">>;
+  },
+): LatestTurnLiveness {
+  const { latestTurn, session } = input;
+  const hasLiveTail = hasLiveTurnTailWork(input);
+  const settled = isLatestTurnSettled(latestTurn, session) && !hasLiveTail;
+  const running = derivePhase(session) === "running";
+  return {
+    settled,
+    // isLatestTurnSettled treats a missing turn as unsettled, so only a started turn is live.
+    live: Boolean(latestTurn?.startedAt) && !settled,
+    // Claude clears the session's turn on every terminal event, so the latest turn stands in for it.
+    activeTurnId: settled ? null : (session?.activeTurnId ?? latestTurn?.turnId ?? null),
+    workStartedAt: hasLiveTail
+      ? (latestTurn?.startedAt ?? null)
+      : running
+        ? deriveActiveWorkStartedAt(latestTurn, session, null)
+        : null,
+  };
+}
+
 export function findLatestProposedPlan(
   proposedPlans: ReadonlyArray<ProposedPlan>,
   latestTurnId: TurnId | string | null | undefined,

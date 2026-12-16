@@ -34,7 +34,7 @@ export const WorkspaceEntriesLive = Layer.succeed(WorkspaceEntries, {
     }),
   searchContent: (input) =>
     Effect.tryPromise({
-      try: () => searchWorkspaceContent(input),
+      try: (signal) => searchWorkspaceContent(input, signal),
       catch: (cause) => toWorkspaceEntriesError("search workspace content", cause),
     }),
   prewarmSearchIndex: (input) => Effect.sync(() => prewarmWorkspaceSearchIndex(input)),
@@ -50,7 +50,7 @@ export const WorkspaceEntriesLive = Layer.succeed(WorkspaceEntries, {
     }),
   searchLocal: (input) =>
     Effect.tryPromise({
-      try: () => searchLocalEntries(input),
+      try: (signal) => searchLocalEntries(input, signal),
       catch: (cause) => toWorkspaceEntriesError("search local entries", cause),
     }),
   resolveFileBySuffix: (input) =>

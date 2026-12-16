@@ -65,6 +65,15 @@ final class NotchIslandController {
             guard let self, let threadId = self.model.chatThreadId else { return }
             self.emitter.emit(["type": "island-chat-stop", "threadId": threadId])
         }
+        model.onToggleItem = { [weak self] itemId, open in
+            guard let self, let threadId = self.model.chatThreadId else { return }
+            self.emitter.emit([
+                "type": "island-chat-toggle",
+                "threadId": threadId,
+                "itemId": itemId,
+                "open": open,
+            ])
+        }
     }
 
     func start() {

@@ -645,8 +645,16 @@ export function createWsNativeApi(): NativeApi {
       discoverScripts: (input) => executionRequest(WS_METHODS.projectsDiscoverScripts, input),
       listDirectories: (input) => executionRequest(WS_METHODS.projectsListDirectories, input),
       searchEntries: (input) => executionRequest(WS_METHODS.projectsSearchEntries, input),
-      searchLocalEntries: (input) => executionRequest(WS_METHODS.projectsSearchLocalEntries, input),
-      searchContent: (input) => executionRequest(WS_METHODS.projectsSearchContent, input),
+      searchLocalEntries: (input, options) =>
+        options?.signal
+          ? executionRequest(WS_METHODS.projectsSearchLocalEntries, input, {
+              signal: options.signal,
+            })
+          : executionRequest(WS_METHODS.projectsSearchLocalEntries, input),
+      searchContent: (input, options) =>
+        options?.signal
+          ? executionRequest(WS_METHODS.projectsSearchContent, input, { signal: options.signal })
+          : executionRequest(WS_METHODS.projectsSearchContent, input),
       prewarmSearchIndex: (input) => executionRequest(WS_METHODS.projectsPrewarmSearchIndex, input),
       readFile: (input, options) =>
         options?.signal

@@ -70,6 +70,66 @@ describe("tool output exit-code suffixes", () => {
   });
 });
 
+describe("Codex items", () => {
+  const codexItem = (
+    itemType: "command_execution" | "file_change",
+    item: Record<string, unknown>,
+    data: Record<string, unknown> = {},
+  ) =>
+    deriveWorkLogToolDetails({
+      label: "Ran command",
+      itemType,
+      ...(itemType === "command_execution"
+        ? {
+            command: "ls /nope",
+            detail: "/bin/zsh -lc 'ls /nope'",
+            rawCommand: "/bin/zsh -lc 'ls /nope'",
+          }
+        : { changedFiles: ["/work/demo.txt"] }),
+      payload: { data: { item, ...data } },
+    });
+
+  it("reads a command's output and exit code", () => {
+    const details = codexItem("command_execution", {
+      type: "commandExecution",
+      aggregatedOutput: "ls: /nope: No such file or directory\n",
+      exitCode: 1,
+    });
+    expect(details?.output).toEqual({
+      output: "ls: /nope: No such file or directory\n",
+      exitCode: 1,
+    });
+    expect(deriveToolFailureSummary(details)).toEqual({
+      exitCode: 1,
+      excerpt: "ls: /nope: No such file or directory",
+    });
+  });
+
+  it("has no output while a command runs", () => {
+    expect(
+      codexItem("command_execution", {
+        type: "commandExecution",
+        aggregatedOutput: null,
+        exitCode: null,
+      })?.output,
+    ).toBeUndefined();
+  });
+
+  it("reads a file change as a diff and says when it was cut", () => {
+    const changes = [{ path: "/work/demo.txt", kind: { type: "add" }, diff: "alpha\n" }];
+    expect(codexItem("file_change", { type: "fileChange", changes })).toEqual({
+      kind: "file-change",
+      title: "Ran command",
+      diff: "--- /dev/null\n+++ /work/demo.txt\n@@ -0,0 +1,1 @@\n+alpha",
+      files: ["/work/demo.txt"],
+    });
+    expect(
+      codexItem("file_change", { type: "fileChange", changes }, { __synaraTruncated: true })
+        ?.output,
+    ).toEqual({ truncated: true });
+  });
+});
+
 describe("Antigravity edit rows", () => {
   const path = "/work/app/bench.ts";
   const patch = `--- ${path}\n+++ ${path}\n@@ -27,7 +27,7 @@\n line 27\n-line 30\n+line 30 changed`;
