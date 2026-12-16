@@ -81,7 +81,7 @@ export function ComposerUltrafastMenu(props: {
           </span>
         </MenuSubTrigger>
       )}
-      <ComposerPickerMenuSubPopup fixedWidth>
+      <ComposerPickerMenuSubPopup fixedWidth className="composer-speed-menu">
         <MenuRadioGroup
           value={selected.value}
           onValueChange={(value) =>

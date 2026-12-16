@@ -3708,6 +3708,7 @@ diffs-container {
 :root[data-window-material="translucent"]
   :is(.app-popup-surface, .composer-picker-menu-surface):is(
     [data-glass-backed],
+    .composer-speed-menu,
     [data-slot="tooltip-popup"],
     [data-slot="preview-card-popup"]
   ),
