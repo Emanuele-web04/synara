@@ -433,17 +433,20 @@ export function projectSearchLocalEntriesQueryOptions(input: {
   const trimmedQuery = input.query.trim();
   return queryOptions({
     queryKey: projectQueryKeys.searchLocalEntries(input.rootPath, trimmedQuery, limit),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const api = ensureNativeApi();
       if (!input.rootPath) {
         throw new Error("Local entry search is unavailable.");
       }
-      return api.projects.searchLocalEntries({
-        rootPath: input.rootPath,
-        query: trimmedQuery,
-        limit,
-        ...(input.includeFiles !== undefined ? { includeFiles: input.includeFiles } : {}),
-      });
+      return api.projects.searchLocalEntries(
+        {
+          rootPath: input.rootPath,
+          query: trimmedQuery,
+          limit,
+          ...(input.includeFiles !== undefined ? { includeFiles: input.includeFiles } : {}),
+        },
+        { signal },
+      );
     },
     enabled: (input.enabled ?? true) && input.rootPath !== null && trimmedQuery.length >= 2,
     staleTime: input.staleTime ?? DEFAULT_SEARCH_LOCAL_ENTRIES_STALE_TIME,
@@ -463,16 +466,19 @@ export function projectSearchContentQueryOptions(input: {
   const trimmedQuery = input.query.trim();
   return queryOptions({
     queryKey: projectQueryKeys.searchContent(input.cwd, trimmedQuery, limit),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const api = ensureNativeApi();
       if (!input.cwd) {
         throw new Error("Workspace content search is unavailable.");
       }
-      return api.projects.searchContent({
-        cwd: input.cwd,
-        query: trimmedQuery,
-        limit,
-      });
+      return api.projects.searchContent(
+        {
+          cwd: input.cwd,
+          query: trimmedQuery,
+          limit,
+        },
+        { signal },
+      );
     },
     enabled:
       (input.enabled ?? true) &&

@@ -1305,8 +1305,11 @@ export class WsTransport {
         });
       return result;
     } catch (error) {
-      recordFeedbackError(method, diagnosticIssueReason(error));
-      if (activity) recordRendererActivity(activity, "failed");
+      const cancelled = options?.signal?.aborted === true;
+      if (!cancelled) {
+        recordFeedbackError(method, diagnosticIssueReason(error));
+        if (activity) recordRendererActivity(activity, "failed");
+      }
       if (
         this.analyticsMode === "remote" &&
         method === WS_METHODS.serverGetEnvironment &&
@@ -1316,7 +1319,6 @@ export class WsTransport {
         trackProductAnalytics({ event: "remote.connection-timeout", outcome: "failed" });
       }
       if (productActivity) {
-        const cancelled = options?.signal?.aborted === true;
         trackProductAnalytics({
           ...productActivity,
           outcome: cancelled ? "cancelled" : "failed",
