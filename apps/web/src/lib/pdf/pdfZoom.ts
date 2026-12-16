@@ -1,3 +1,7 @@
+import { clampZoomScale, nextZoomStep, previousZoomStep } from "../zoomScale";
+
+export { formatZoomPercent } from "../zoomScale";
+
 export const PDF_PAGE_MARGIN_PX = 24;
 
 export const PDF_MIN_SCALE = 0.25;
@@ -21,10 +25,7 @@ export interface PdfViewportSize {
 }
 
 export function clampPdfScale(scale: number): number {
-  if (!Number.isFinite(scale) || scale <= 0) {
-    return 1;
-  }
-  return Math.min(PDF_MAX_SCALE, Math.max(PDF_MIN_SCALE, scale));
+  return clampZoomScale(scale, PDF_MIN_SCALE, PDF_MAX_SCALE);
 }
 
 function fitWidthScale(page: PdfPageIntrinsicSize, container: PdfViewportSize): number {
@@ -58,24 +59,9 @@ export function resolvePdfScale(
 }
 
 export function nextZoomScale(scale: number): number {
-  for (const preset of PDF_ZOOM_PRESETS) {
-    if (preset > scale + 0.001) {
-      return clampPdfScale(preset);
-    }
-  }
-  return clampPdfScale(PDF_MAX_SCALE);
+  return nextZoomStep(scale, PDF_ZOOM_PRESETS, PDF_MIN_SCALE, PDF_MAX_SCALE);
 }
 
 export function previousZoomScale(scale: number): number {
-  for (let index = PDF_ZOOM_PRESETS.length - 1; index >= 0; index -= 1) {
-    const preset = PDF_ZOOM_PRESETS[index];
-    if (preset !== undefined && preset < scale - 0.001) {
-      return clampPdfScale(preset);
-    }
-  }
-  return clampPdfScale(PDF_MIN_SCALE);
-}
-
-export function formatZoomPercent(scale: number): string {
-  return `${Math.round(scale * 100)}%`;
+  return previousZoomStep(scale, PDF_ZOOM_PRESETS, PDF_MIN_SCALE, PDF_MAX_SCALE);
 }
