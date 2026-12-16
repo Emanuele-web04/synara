@@ -9,6 +9,10 @@ import {
 
 describe("attachmentPaths", () => {
   it("allows child names that merely begin with two dots", () => {
+    assert.equal(
+      normalizeAttachmentRelativePath("nested\\folder/../image.png"),
+      "nested/image.png",
+    );
     assert.equal(normalizeAttachmentRelativePath("..assets/image.png"), "..assets/image.png");
     assert.equal(
       resolveAttachmentRelativePath({
@@ -23,5 +27,14 @@ describe("attachmentPaths", () => {
     assert.equal(normalizeAttachmentRelativePath(".."), null);
     assert.equal(normalizeAttachmentRelativePath("../outside.bin"), null);
     assert.equal(normalizeAttachmentRelativePath("..\\outside.bin"), null);
+    assert.equal(normalizeAttachmentRelativePath("nested\\..\\..\\outside.bin"), null);
+    assert.equal(normalizeAttachmentRelativePath("foo\\..\\..\\..\\etc\\passwd"), null);
+    assert.equal(
+      resolveAttachmentRelativePath({
+        attachmentsDir: "/tmp/synara-attachments",
+        relativePath: "foo\\..\\..\\..\\etc\\passwd",
+      }),
+      null,
+    );
   });
 });
