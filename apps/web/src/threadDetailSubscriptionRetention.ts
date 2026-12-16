@@ -1,4 +1,5 @@
 import { WS_STREAM_LIMITS, type ThreadId } from "@synara/contracts";
+import { estimateJsonChars } from "@synara/shared/schemaJson";
 import { useSyncExternalStore } from "react";
 import { isSessionOrLatestTurnStartingOrRunning } from "./session-logic";
 import { useStore } from "./store";
@@ -11,7 +12,7 @@ export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 10;
 // Count cannot bound memory: a mounted 5,000-message thread measured ~1.09 KB per message; 48 MB is ~37,800 estimated messages.
 export const MAX_CACHED_THREAD_DETAIL_BYTES = 48 * 1024 * 1024;
 
-// Estimate measured 1.73x conservative on short ASCII and ~10% low on UTF-16-only text; tool payloads, attachments and rows are uncounted.
+// Estimate measured 1.73x conservative on short ASCII and ~10% low on UTF-16-only text; attachments and rows are uncounted.
 const RETAINED_MESSAGE_OVERHEAD_BYTES = 640;
 const RETAINED_ACTIVITY_OVERHEAD_BYTES = 480;
 const RETAINED_PROPOSED_PLAN_OVERHEAD_BYTES = 480;
@@ -49,8 +50,12 @@ function estimateThreadDetailBytes(state: AppState, threadId: ThreadId): number 
   const activities = state.activityByThreadId?.[threadId];
   if (activities) {
     for (const activity of Object.values(activities)) {
+      if (bytes > retentionByteBudget) return bytes;
+      const remainingChars = (retentionByteBudget - bytes) / UTF16_BYTES_PER_CHARACTER;
       bytes +=
-        RETAINED_ACTIVITY_OVERHEAD_BYTES + activity.summary.length * UTF16_BYTES_PER_CHARACTER;
+        RETAINED_ACTIVITY_OVERHEAD_BYTES +
+        (activity.summary.length + estimateJsonChars(activity.payload, remainingChars)) *
+          UTF16_BYTES_PER_CHARACTER;
     }
   }
   const proposedPlans = state.proposedPlanByThreadId?.[threadId];
@@ -310,10 +315,24 @@ function reconcileRetentionEntries(): void {
 
 // Re-entrant by design: evictEntry deletes its entry before touching the store, and eviction notices must not run inline.
 useStore.subscribe((current, previous) => {
-  if (!shouldReconcileThreadDetailRetention(current, previous)) {
-    return;
+  let refreshedIdleDetail = false;
+  if (current.activityByThreadId !== previous.activityByThreadId) {
+    // A snapshot can arrive after release, while the original eviction timer is already armed.
+    for (const [threadId, entry] of retainedThreadEntries) {
+      if (
+        entry.evictionTimeout !== null &&
+        current.activityByThreadId?.[threadId] !== previous.activityByThreadId?.[threadId]
+      ) {
+        refreshRetainedThreadBytes(threadId, entry);
+        refreshedIdleDetail = true;
+      }
+    }
   }
-  reconcileRetentionEntries();
+  if (shouldReconcileThreadDetailRetention(current, previous)) {
+    reconcileRetentionEntries();
+  } else if (refreshedIdleDetail) {
+    evictIdleEntriesToCapacity();
+  }
 });
 
 export function retainThreadDetailSubscription(
