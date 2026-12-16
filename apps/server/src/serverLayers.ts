@@ -55,6 +55,7 @@ import { ServerEventLoopMonitorLive } from "./eventLoopMonitor";
 import { ServerLifecycleEventsLive } from "./serverLifecycleEvents";
 import { ServerRuntimeStartupLive } from "./serverRuntimeStartup";
 import { KeepAwakeLive } from "./keepAwake";
+import { SecretValueRegistryLive } from "./secrets/secretValueRegistry";
 import { ServerSettingsLive } from "./serverSettings";
 import { WorkspaceLayerLive } from "./workspace/runtimeLayer";
 import { ProjectFaviconResolverLive } from "./project/Layers/ProjectFaviconResolver";
@@ -115,6 +116,7 @@ export function makeServerRuntimeServicesLayer(
 
   const tier1 = Layer.mergeAll(
     ServerSettingsLive,
+    SecretValueRegistryLive,
     agentGatewayCredentialsLayer,
     GitCoreLive,
     GitLayerLive,

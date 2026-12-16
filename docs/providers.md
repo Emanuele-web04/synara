@@ -650,6 +650,34 @@ For a transport failure during a prompt, the local Synara server log records
 when that measurement is available. If the CLI reports that the disk is full, free space on
 that volume before sending a follow-up in the same conversation.
 
+### Secret requests
+
+To request a credential, call `synara_request_secret` with a short `label` and `reason`. Check
+the purpose and destination on the card before entering a value. Pending requests time out after
+ten minutes by default. Ending the turn closes unanswered requests.
+
+- **Check once** authorizes one API access check. Set `target` to `openai`, `anthropic` or
+  `github`. The server keeps the key in memory and returns an opaque `secretRef`. Call
+  `synara_request_secret` again with only that reference. It works once in the same session,
+  thread and turn for up to ten minutes. Synara sends the key to the exact HTTPS endpoint on
+  the card and returns the HTTP status. The response body and headers stay out of the tool
+  result. Synara refuses redirects and consumes the reference even on failure.
+- **Share with agent** is for commands that need the value. Set `delivery` to `file`. A request
+  with only a label and reason also uses this mode. The tool returns a private file path. The
+  program should read the file directly. The agent and other processes running as the same OS
+  user can read and copy the key. Use a short-lived, limited key.
+- The file lasts **24 hours from approval**, across turns and restarts. If the server is off at
+  expiry, it removes the file at the next startup. Deleting a file cannot revoke copies. On
+  Windows, access depends on the permissions of the private state directory.
+
+Only the local owner can answer. **Decline** sends no value. Synara masks known file values
+of at least eight characters in provider events before journaling. This is a safeguard against
+accidental echoes. Transformed values, live terminal output and copies outside Synara can still
+expose a secret.
+
+The existing `owner`, `repo`, `issueNumber` request uses a separate **Read issue** action.
+Synara sends the token to the GitHub API. The agent receives issue metadata.
+
 ### Provider-native subagents
 
 Antigravity shows native launch roles and prompts in the transcript. Child details appear when

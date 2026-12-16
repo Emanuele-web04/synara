@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 
 import { remoteHostMethodUnavailable, remoteMethodUnavailable } from "./remoteCapabilities";
 
-describe("remote connector boundary", () => {
+describe("remote capabilities", () => {
+  it("blocks secret answers on both the controller and the remote host", () => {
+    expect(remoteMethodUnavailable(WS_METHODS.secretRequestAnswer)).toBe(true);
+    expect(remoteHostMethodUnavailable(WS_METHODS.secretRequestAnswer)).toBe(true);
+  });
+
   it("lets the host accept proposal resolution from a paired phone while the controller UI refuses it", () => {
     expect(remoteMethodUnavailable(WS_METHODS.serverResolveMcpConnectorProposal)).toBe(true);
     expect(remoteHostMethodUnavailable(WS_METHODS.serverResolveMcpConnectorProposal)).toBe(false);

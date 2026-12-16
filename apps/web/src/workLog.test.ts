@@ -2384,19 +2384,60 @@ describe("deriveWorkLogEntries", () => {
     );
   });
 
+  it("preserves the check target and rejects mixed or unknown secret destinations", () => {
+    const turnId = TurnId.makeUnsafe("turn-1");
+    const base = { requestId: "secret:check", label: "API key", reason: "Check access." };
+    const derive = (fields: Record<string, unknown>) => {
+      const activity = makeActivity({
+        id: "secret-check",
+        turnId,
+        kind: "secret.requested",
+        tone: "info",
+        summary: "Check access",
+        payload: { ...base, ...fields },
+      });
+      return deriveWorkLogEntries([activity], turnId, { activeTurnId: turnId })[0]?.secretRequest;
+    };
+    const check = { delivery: "secretRef", target: "anthropic" };
+    const url = "https://github.com/org/project/issues/42";
+    expect(derive(check)).toEqual({ ...base, ...check });
+    expect(derive({ url })).toEqual({ ...base, url });
+    expect(derive({ ...check, url })).toBeUndefined();
+    expect(derive({ ...check, target: "__proto__" })).toBeUndefined();
+    expect(derive({ delivery: "secretRef" })).toBeUndefined();
+    expect(derive({ delivery: "temporary_file", url: null })).toBeUndefined();
+    expect(derive({ delivery: "unknown", url })).toBeUndefined();
+  });
+
   it("renders a secret request as a card and applies its resolution", () => {
     const requested = makeActivity({
       id: "secret-open",
       turnId: "turn-1",
       kind: "secret.requested",
       tone: "info",
-      summary: "Asking for a secret: sudo password",
-      payload: { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+      summary: "Asking for a secret: Staging API key",
+      payload: {
+        requestId: "secret:1",
+        delivery: "temporary_file",
+        label: "Staging API key",
+        reason: "Check staging.",
+      },
     });
-    const pending = deriveWorkLogEntries([requested], TurnId.makeUnsafe("turn-1"));
+    const turnId = TurnId.makeUnsafe("turn-1");
+    const pending = deriveWorkLogEntries([requested], turnId, { activeTurnId: turnId });
     expect(pending.map((entry) => entry.secretRequest)).toEqual([
-      { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+      {
+        requestId: "secret:1",
+        delivery: "temporary_file",
+        label: "Staging API key",
+        reason: "Check staging.",
+      },
     ]);
+
+    for (const activeTurnId of [null, TurnId.makeUnsafe("turn-2")]) {
+      const stale = deriveWorkLogEntries([requested], turnId, { activeTurnId });
+      expect(stale[0]?.secretRequest?.status).toBe("cancelled");
+    }
 
     const resolved = deriveWorkLogEntries(
       [
@@ -2410,10 +2451,12 @@ describe("deriveWorkLogEntries", () => {
           payload: { requestId: "secret:1", status: "saved" },
         }),
       ],
-      TurnId.makeUnsafe("turn-1"),
+      turnId,
+      { activeTurnId: null },
     );
     expect(resolved).toHaveLength(1);
     expect(resolved[0]?.secretRequest?.status).toBe("saved");
+    expect(pending[0]?.secretRequest?.status).toBeUndefined();
   });
 
   it("exposes a provider-independent Synara thread creation recap", () => {

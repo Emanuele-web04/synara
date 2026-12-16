@@ -10,6 +10,7 @@ const unavailableMethods = new Set<string>([
   WS_METHODS.projectsStopDevServer,
   WS_METHODS.projectsListDevServers,
   WS_METHODS.shellOpenInEditor,
+  WS_METHODS.secretRequestAnswer,
   // Connector OAuth returns to the execution computer’s loopback browser.
   WS_METHODS.serverConnectMcpConnector,
   WS_METHODS.serverListMcpConnectorProposals,

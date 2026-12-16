@@ -6,6 +6,7 @@ import { ThreadId } from "@synara/contracts";
 import { assert, describe, it, vi } from "@effect/vitest";
 import { Effect } from "effect";
 
+import { SecretValueRegistry, SecretValueRegistryLive } from "../../secrets/secretValueRegistry.ts";
 import { makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 
 function parseLogLine(line: string) {
@@ -28,6 +29,29 @@ function parseLogLine(line: string) {
 }
 
 describe("EventNdjsonLogger", () => {
+  it.effect("redacts temporary secret values before native log serialization", () =>
+    Effect.gen(function* () {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-provider-secret-log-"));
+      try {
+        const secretValues = yield* SecretValueRegistry;
+        const logger = yield* makeEventNdjsonLogger(path.join(tempDir, "native.ndjson"), {
+          stream: "native",
+          secretValues,
+        });
+        const key = 'example-"test"-key';
+        secretValues.register(key);
+        yield* logger!.write({ payload: [{ output: key }] }, ThreadId.makeUnsafe("thread-1"));
+        yield* logger!.close();
+        const line = fs.readFileSync(path.join(tempDir, "thread-1.log"), "utf8").trim();
+        assert.deepEqual(JSON.parse(parseLogLine(line).payload), {
+          payload: [{ output: "[redacted]" }],
+        });
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(SecretValueRegistryLive)),
+  );
+
   it.effect("writes image metadata without persisting model image bodies", () =>
     Effect.gen(function* () {
       const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-provider-image-log-"));

@@ -1,8 +1,18 @@
-import { SECRET_VALUE_MAX_LENGTH, SecretRequestAnswerInput, ThreadId } from "@synara/contracts";
+import {
+  CommandId,
+  EventId,
+  SECRET_VALUE_MAX_LENGTH,
+  SecretRequestAnswerInput,
+  ThreadId,
+} from "@synara/contracts";
 import { Effect, Schema } from "effect";
 import { describe, expect, it, vi } from "vitest";
 
-import { SECRET_REQUEST_THREAD_LIMIT, SecretRequestGate } from "./SecretRequestGate.ts";
+import {
+  isReservedSecretCommand,
+  SECRET_REQUEST_THREAD_LIMIT,
+  SecretRequestGate,
+} from "./SecretRequestGate.ts";
 
 const THREAD = "thread-secret";
 const issue = {
@@ -22,12 +32,11 @@ function startRequest(
   } = {},
 ) {
   const settled: string[] = [];
-  let resolvePublished!: (requestId: string) => void;
-  const published = new Promise<string>((resolve) => {
-    resolvePublished = resolve;
-  });
+  const { promise: published, resolve: resolvePublished } = Promise.withResolvers<string>();
   const outcome = gate.request({
     threadId: options.threadId ?? THREAD,
+    turnId: "active",
+    assertActive: async () => {},
     useSecret: options.useSecret ?? (async () => issue),
     timeoutMs: options.timeoutMs ?? 60_000,
     signal: options.signal ?? new AbortController().signal,
@@ -37,6 +46,30 @@ function startRequest(
   return { outcome, published, settled };
 }
 
+function startFileRequest(gate: SecretRequestGate, dispatch?: Promise<void>) {
+  const controller = new AbortController();
+  const published = Promise.withResolvers<string>();
+  const outcome = gate.requestFile({
+    threadId: THREAD,
+    turnId: "active",
+    signal: controller.signal,
+    timeoutMs: 60_000,
+    assertActive: async () => {},
+    publish: async (id) => {
+      published.resolve(id);
+      await dispatch;
+    },
+    onSettled: async () => {},
+  });
+  return { controller, outcome, published: published.promise };
+}
+
+const shareInput = (requestId: string) => ({
+  threadId: ThreadId.makeUnsafe(THREAD),
+  requestId,
+  answer: { type: "share24h" as const, secret: "fixture" },
+});
+
 const answerInput = (requestId: string, secret: string, threadId = THREAD) => ({
   threadId: ThreadId.makeUnsafe(threadId),
   requestId,
@@ -44,6 +77,30 @@ const answerInput = (requestId: string, secret: string, threadId = THREAD) => ({
 });
 
 describe("SecretRequestGate", () => {
+  it("reserves the secret card and its lifecycle for gateway events", () => {
+    const reserved = (kind: string, id = "activity", commandId = "command") =>
+      isReservedSecretCommand({
+        type: "thread.activity.append",
+        commandId: CommandId.makeUnsafe(commandId),
+        threadId: ThreadId.makeUnsafe(THREAD),
+        createdAt: "2026-01-01T00:00:00Z",
+        activity: {
+          id: EventId.makeUnsafe(id),
+          createdAt: "2026-01-01T00:00:00Z",
+          turnId: null,
+          summary: "test",
+          tone: "info",
+          kind,
+          payload: {},
+        },
+      });
+    expect(reserved("secret.requested")).toBe(true);
+    expect(reserved("secret.resolved")).toBe(true);
+    expect(reserved("info", "secret:test")).toBe(true);
+    expect(reserved("info", "normal", "secret:test")).toBe(true);
+    expect(reserved("info")).toBe(false);
+  });
+
   it("redacts secrets from wire decoding errors", async () => {
     const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(SecretRequestAnswerInput));
     const marker = "SYNTHETIC_PROOF";
@@ -106,9 +163,11 @@ describe("SecretRequestGate", () => {
   it("cancels the approved operation on Stop and prevents concurrent answers", async () => {
     const gate = new SecretRequestGate();
     const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
     const useSecret = vi.fn(
       async (_token: string, signal: AbortSignal) =>
         new Promise<typeof issue>((_resolve, reject) => {
+          started.resolve();
           signal.addEventListener("abort", () => reject(new Error("token must stay private")), {
             once: true,
           });
@@ -119,6 +178,7 @@ describe("SecretRequestGate", () => {
     const answer = expect(gate.answer(answerInput(requestId, "private"))).rejects.toThrow(
       "This secret request is no longer waiting.",
     );
+    await started.promise;
     await expect(gate.answer(answerInput(requestId, "another"))).rejects.toThrow(
       /already being answered/,
     );
@@ -138,6 +198,58 @@ describe("SecretRequestGate", () => {
     );
     await gate.answer(answerInput(requestId, "right"));
     expect(await outcome).toEqual({ status: "saved", issue });
+  });
+
+  it("keeps permission for host-only use separate from permission to share a file", async () => {
+    const write = vi.fn(async () => "file");
+    const gate = new SecretRequestGate({ write, remove: async () => {} });
+    const host = startRequest(gate);
+    const file = startFileRequest(gate);
+    const id = await host.published;
+    await expect(gate.answer(shareInput(id))).rejects.toThrow(/mismatch/);
+    await expect(gate.answer(answerInput(await file.published, "fixture"))).rejects.toThrow(
+      /mismatch/,
+    );
+    expect(write).not.toHaveBeenCalled();
+    await gate.answer(answerInput(id, "fixture"));
+    expect(await host.outcome).toEqual({ status: "saved", issue });
+    gate.cancelTurn(THREAD, (turn) => turn === "active");
+    expect(await file.outcome).toEqual({ status: "cancelled" });
+  });
+
+  it("never writes if the card could not be published", async () => {
+    const write = vi.fn(async () => "fixture");
+    const gate = new SecretRequestGate({ write, remove: async () => {} });
+    const published = Promise.withResolvers<void>();
+    const file = startFileRequest(gate, published.promise);
+    const response = gate.answer(shareInput(await file.published));
+    published.reject(new Error("dispatch failed"));
+    await Promise.all([
+      expect(response).rejects.toThrow(/no longer waiting/),
+      expect(file.outcome).rejects.toThrow(/dispatch failed/),
+    ]);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("removes a file if cancellation wins the race with a write", async () => {
+    const writing = Promise.withResolvers<void>();
+    const path = Promise.withResolvers<string>();
+    const remove = vi.fn(async () => {});
+    const gate = new SecretRequestGate({
+      write: () => {
+        writing.resolve();
+        return path.promise;
+      },
+      remove,
+    });
+    const { controller, outcome, published } = startFileRequest(gate);
+    const response = gate.answer(shareInput(await published));
+    await writing.promise;
+    controller.abort();
+    path.resolve("fixture-path");
+    await expect(response).rejects.toThrow(/no longer waiting/);
+    expect(await outcome).toEqual({ status: "cancelled" });
+    expect(remove).toHaveBeenCalledExactlyOnceWith("fixture-path");
   });
 
   it("times out without an answer", async () => {

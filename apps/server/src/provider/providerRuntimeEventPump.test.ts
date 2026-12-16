@@ -1,4 +1,4 @@
-import { Cause, Deferred, Effect, Fiber, Option, Queue, Schema, Stream } from "effect";
+import { Cause, Deferred, Effect, Fiber, Layer, Option, Queue, Schema, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   EventId,
@@ -11,6 +11,11 @@ import {
 } from "@synara/contracts";
 import { it as effectIt } from "@effect/vitest";
 import { TestClock } from "effect/testing";
+import { ProviderRuntimeEventRepositoryLive } from "../persistence/Layers/ProviderRuntimeEvents.ts";
+import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
+import { ProviderRuntimeEventRepository } from "../persistence/Services/ProviderRuntimeEvents.ts";
+import { SecretValueRegistry, SecretValueRegistryLive } from "../secrets/secretValueRegistry.ts";
+import { makeRuntimeEventRedactor } from "./providerRuntimeEventSecrets.ts";
 import { freshMappedRuntimeEvents } from "./providerRuntimeTextBatch.ts";
 import { makeAcpContentDeltaEvent } from "./acp/AcpCoreRuntimeEvents.ts";
 
@@ -739,4 +744,100 @@ describe("providerRuntimeEventPump", () => {
       ),
     );
   });
+});
+
+describe("secret redaction before provider event persistence", () => {
+  const secret = "example-token-123456";
+
+  effectIt.effect("keeps split values and raw tool output out of the SQLite journal", () =>
+    Effect.gen(function* () {
+      const journal = yield* ProviderRuntimeEventRepository;
+      const registry = yield* SecretValueRegistry;
+      registry.register(secret);
+      registry.register("completed");
+      const events: ProviderRuntimeEvent[] = [
+        ...["key example-t", "oken-1", "23456 done"].map((delta, index) =>
+          Object.assign(textEvent(`delta-${index}`, delta), {
+            raw: { source: "claude.sdk.message" as const, payload: { delta } },
+          }),
+        ),
+        {
+          ...completedEvent("item"),
+          type: "item.completed",
+          payload: {
+            itemType: "command_execution",
+            status: "completed",
+            detail: `out ${secret}`,
+            data: [{ value: secret }],
+          },
+          raw: {
+            source: "codex.app-server.notification",
+            payload: { output: secret, [secret]: "test" },
+          },
+        },
+        completedEvent("done"),
+      ];
+      const done = yield* Deferred.make<void>();
+      yield* runProviderRuntimeEventPump({
+        provider: "codex",
+        stream: Stream.fromIterable(events),
+        secretValues: registry,
+        processEvent: (event) =>
+          journal
+            .append(event)
+            .pipe(
+              Effect.andThen(
+                event.eventId === "done" ? Deferred.succeed(done, undefined) : Effect.void,
+              ),
+              Effect.asVoid,
+            ),
+        updateHealth: () => {},
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(done);
+      const persisted = yield* journal.readAfter({
+        sequenceExclusive: 0,
+        throughSequenceInclusive: yield* journal.getHighWaterSequence,
+        limit: 10,
+      });
+      expect(persisted.map(({ event }) => event.eventId)).toEqual(
+        events.map((event) => event.eventId),
+      );
+      expect(
+        persisted
+          .map(({ event }) => (event.type === "content.delta" ? event.payload.delta : ""))
+          .join(""),
+      ).toBe("key [redacted] done");
+      expect(JSON.stringify(persisted)).not.toMatch(/example-t|oken-1|23456/);
+      expect(persisted[3]?.event).toMatchObject({
+        payload: { status: "completed", detail: "out [redacted]", data: [{ value: "[redacted]" }] },
+        raw: { payload: { output: "[redacted]" } },
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          SecretValueRegistryLive,
+          ProviderRuntimeEventRepositoryLive.pipe(Layer.provide(SqlitePersistenceMemory)),
+        ),
+      ),
+    ),
+  );
+
+  effectIt.effect(
+    "does not combine distinct child streams and flushes unmatched prefixes in order",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* SecretValueRegistry;
+        registry.register(secret);
+        const events = [
+          textEvent("first", "example-"),
+          { ...textEvent("child", "token-123456"), providerRefs: { providerThreadId: "child" } },
+          textEvent("third", "ends in ex"),
+          completedEvent("terminal"),
+          textEvent("tail", "ends in example"),
+        ];
+        const redactor = makeRuntimeEventRedactor(registry);
+        const out = events.flatMap(redactor.accept);
+        expect([...out, ...redactor.flush()]).toEqual(events);
+      }).pipe(Effect.provide(SecretValueRegistryLive)),
+  );
 });

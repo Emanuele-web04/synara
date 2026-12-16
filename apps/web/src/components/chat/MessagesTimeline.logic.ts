@@ -2874,6 +2874,11 @@ function workLogEntryContentEqual(a: WorkLogEntry, b: WorkLogEntry): boolean {
     workLogAutomationsEqual(a.automation, b.automation) &&
     a.connectorProposalId === b.connectorProposalId &&
     a.secretRequest?.requestId === b.secretRequest?.requestId &&
+    a.secretRequest?.delivery === b.secretRequest?.delivery &&
+    a.secretRequest?.target === b.secretRequest?.target &&
+    a.secretRequest?.label === b.secretRequest?.label &&
+    a.secretRequest?.reason === b.secretRequest?.reason &&
+    a.secretRequest?.url === b.secretRequest?.url &&
     a.secretRequest?.status === b.secretRequest?.status &&
     workLogSynaraThreadCreationsEqual(a.synaraThreadCreation, b.synaraThreadCreation) &&
     workLogLiveActivitiesEqual(a.liveActivity, b.liveActivity) &&

@@ -277,7 +277,7 @@ import { RecapStatsQuery } from "./recapStats";
 import { UsageAnalyticsQuery } from "./usageAnalyticsStats";
 import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
-import { SecretRequestError, secretRequestGate } from "./secrets/SecretRequestGate.ts";
+import { isReservedSecretCommand, SecretRequestError } from "./secrets/SecretRequestGate.ts";
 import { ServerEnvironment } from "./environment/Services/ServerEnvironment";
 import { ExternalMcpService } from "./externalMcp/Services/ExternalMcpService";
 import { McpConnectors } from "./mcpConnectors/Services/McpConnectors";
@@ -721,6 +721,7 @@ const makeWsRpcHandlersLayer = () =>
         }),
       );
       const agentGateway = Option.getOrUndefined(yield* Effect.serviceOption(AgentGateway));
+      const answerSecretRequest = agentGateway?.answerSecretRequest;
       const serverSettings = yield* ServerSettingsService;
       const prewarmDraftThread = (threadId: ThreadId, draft: ProviderPrewarmDraft | null) =>
         Effect.gen(function* () {
@@ -1733,7 +1734,10 @@ const makeWsRpcHandlersLayer = () =>
         [ORCHESTRATION_WS_METHODS.settleTurnDispatch]: ({ command }) =>
           rpcEffect(
             Effect.gen(function* () {
-              if (command.commandId.startsWith(REMOTE_THREAD_HANDOFF_COMMAND_PREFIX))
+              if (
+                command.commandId.startsWith(REMOTE_THREAD_HANDOFF_COMMAND_PREFIX) ||
+                isReservedSecretCommand(command)
+              )
                 return yield* new WsRpcError({
                   message: "This command ID is reserved by the server.",
                 });
@@ -1758,6 +1762,11 @@ const makeWsRpcHandlersLayer = () =>
         [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command) =>
           rpcEffect(
             Effect.gen(function* () {
+              if (isReservedSecretCommand(command)) {
+                return yield* new WsRpcError({
+                  message: "Secret requests are reserved by the server.",
+                });
+              }
               // Only the authenticated receiver may assign cross-computer provenance or receipts.
               if (
                 command.commandId.startsWith(REMOTE_THREAD_HANDOFF_COMMAND_PREFIX) ||
@@ -4007,16 +4016,18 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.todoDelete]: (input) =>
           whenTasksEnabled(rpcEffect(todoService.delete(input), "Failed to delete task")),
         [WS_METHODS.secretRequestAnswer]: (input) =>
-          Effect.tryPromise({
-            try: (signal) => secretRequestGate.answer(input, signal),
-            catch: (cause) =>
-              new WsRpcError({
-                message:
-                  cause instanceof SecretRequestError
-                    ? cause.message
-                    : "Could not deliver the secret.",
-              }),
-          }),
+          answerSecretRequest
+            ? Effect.tryPromise({
+                try: (signal) => answerSecretRequest(input, signal),
+                catch: (cause) =>
+                  new WsRpcError({
+                    message:
+                      cause instanceof SecretRequestError
+                        ? cause.message
+                        : "Could not deliver the secret.",
+                  }),
+              })
+            : Effect.fail(new WsRpcError({ message: "Secret requests are unavailable." })),
         [WS_METHODS.subscribeTodoEvents]: (_, { clientId }) =>
           tasksEnabled
             ? streamAdmission.guard(
@@ -4265,6 +4276,7 @@ export function makeWebsocketRpcRouteLayer<R>(
           if (!authenticatedSession) {
             return yield* runWithConnectionSession(request, {
               role: "owner",
+              accessOrigin: "local",
               attachmentPrincipal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
             });
           }
@@ -4274,6 +4286,7 @@ export function makeWebsocketRpcRouteLayer<R>(
             authenticatedSession.sessionId,
             runWithConnectionSession(request, {
               role: authenticatedSession.role,
+              accessOrigin: authenticatedSession.accessOrigin ?? null,
               attachmentPrincipal,
               artifactDevice: artifactDeviceForSession(authenticatedSession.sessionId),
               desktopUpdateAuthority: desktopUpdateAuthorityForSession(

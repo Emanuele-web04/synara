@@ -71,6 +71,7 @@ import type {
   ProviderAdapterSessionStartInput,
   ProviderAdapterShape,
 } from "../Services/ProviderAdapter.ts";
+import { makeSecretValueRegistry } from "../../secrets/secretValueRegistry.ts";
 import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts";
 import { AntigravityAdapter } from "../Services/AntigravityAdapter.ts";
 import { ClaudeAdapter } from "../Services/ClaudeAdapter.ts";
@@ -11107,6 +11108,57 @@ for (const stopKind of ["stopSession", "stopRuntimeSession"] as const) {
     });
   }
 }
+
+const secretValues = makeSecretValueRegistry();
+const redactedEvents: ProviderRuntimeEvent[] = [];
+const redactedFanout = makeProviderServiceLayer({
+  secretValues,
+  persistRuntimeEvent: (event) =>
+    Effect.sync(() => ({ sequence: redactedEvents.push(event), event })),
+});
+redactedFanout.layer("ProviderServiceLive temporary secret masking", (it) => {
+  it.effect(
+    "masks adapter echoes before durable acceptance and flushes ordinary text on stop",
+    () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const threadId = asThreadId("thread-secret-mask");
+        yield* provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        yield* redactedFanout.codex.waitForRuntimeSubscribers();
+        secretValues.register("example-test-token");
+        for (const [index, delta] of ["key example-", "test-token", " test ex"].entries()) {
+          redactedFanout.codex.emit({
+            type: "content.delta",
+            eventId: asEventId(`masked-${index}`),
+            provider: "codex",
+            threadId,
+            turnId: asTurnId("turn-mask"),
+            createdAt: "2026-10-10T00:00:00.000Z",
+            payload: { streamKind: "assistant_text", delta },
+          });
+        }
+        yield* waitUntil(() => redactedEvents.length === 2);
+        yield* provider.stopSession({ threadId });
+        assert.equal(
+          redactedEvents
+            .map((event) => (event.type === "content.delta" ? event.payload.delta : ""))
+            .join(""),
+          "key [redacted] test ex",
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            secretValues.clear();
+            redactedEvents.length = 0;
+          }),
+        ),
+      ),
+  );
+});
 
 const originalIdEvents: ProviderRuntimeEvent[] = [];
 const originalIdFanout = makeProviderServiceLayer({

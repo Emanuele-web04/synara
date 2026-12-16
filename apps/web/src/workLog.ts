@@ -18,6 +18,8 @@ import {
   InlineVisualActivityPayload,
   SECRET_REQUESTED_ACTIVITY_KIND,
   SECRET_RESOLVED_ACTIVITY_KIND,
+  SecretCheckTarget,
+  type SecretRequestedActivityPayload,
   type SecretRequestStatus,
   isToolLifecycleItemType,
   type ModelSelection,
@@ -132,12 +134,7 @@ export interface WorkLogComputerSetupRequired {
   bundleId?: string;
 }
 
-export interface WorkLogSecretRequest {
-  requestId: string;
-  label: string;
-  reason: string;
-  url?: string;
-  placeholder?: string;
+export interface WorkLogSecretRequest extends SecretRequestedActivityPayload {
   status?: SecretRequestStatus;
 }
 
@@ -701,7 +698,7 @@ export function deriveWorkLogEntries(
       derived[index] = { ...entry, providerHandoff: { ...entry.providerHandoff, ...notices } };
     }
   }
-  const secretStatuses = deriveSecretRequestStatuses(ordered);
+  const secretStatuses = deriveSecretRequestStatuses(ordered, options.activeTurnId);
   if (secretStatuses.size > 0) {
     for (const [index, entry] of derived.entries()) {
       const status = entry.secretRequest && secretStatuses.get(entry.secretRequest.requestId);
@@ -754,9 +751,19 @@ const SECRET_REQUEST_STATUSES: ReadonlySet<string> = new Set<SecretRequestStatus
 
 function deriveSecretRequestStatuses(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
+  activeTurnId: TurnId | null | undefined,
 ): Map<string, SecretRequestStatus> {
   const statuses = new Map<string, SecretRequestStatus>();
   for (const activity of activities) {
+    if (
+      activity.kind === SECRET_REQUESTED_ACTIVITY_KIND &&
+      activeTurnId !== undefined &&
+      (!activeTurnId || activity.turnId !== activeTurnId)
+    ) {
+      // A turn can end before its resolution event reaches the activity log.
+      const id = asTrimmedString(asRecord(activity.payload)?.requestId);
+      if (id && !statuses.has(id)) statuses.set(id, "cancelled");
+    }
     if (activity.kind !== SECRET_RESOLVED_ACTIVITY_KIND) continue;
     const payload = asRecord(activity.payload);
     const requestId = asTrimmedString(payload?.requestId);
@@ -2341,16 +2348,17 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     const requestId = asTrimmedString(payload?.requestId);
     const label = asTrimmedString(payload?.label);
     const reason = asTrimmedString(payload?.reason);
-    if (requestId && label && reason) {
-      const url = asTrimmedString(payload?.url);
-      const placeholder = asTrimmedString(payload?.placeholder);
-      entry.secretRequest = {
-        requestId,
-        label,
-        reason,
-        ...(url ? { url } : {}),
-        ...(placeholder ? { placeholder } : {}),
-      };
+    if (payload && requestId && label && reason) {
+      const { delivery, target, url } = payload;
+      const base = { requestId, label, reason };
+      if (delivery === "secretRef" && url === undefined && Schema.is(SecretCheckTarget)(target)) {
+        entry.secretRequest = { ...base, delivery, target };
+      } else if (delivery === "temporary_file" && url === undefined && target === undefined) {
+        entry.secretRequest = { ...base, delivery };
+      } else if (delivery === undefined && target === undefined && typeof url === "string") {
+        const placeholder = asTrimmedString(payload.placeholder);
+        entry.secretRequest = { ...base, url, ...(placeholder ? { placeholder } : {}) };
+      }
     }
   }
   if (activity.kind === INLINE_VISUAL_ACTIVITY_KIND && INLINE_VISUALS_ON) {

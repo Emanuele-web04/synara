@@ -10,6 +10,7 @@ import {
   ProviderCredentials,
   ProviderCredentialsLive,
 } from "../providerCredentials";
+import { SecretValueRegistry, SecretValueRegistryLive } from "../secrets/secretValueRegistry";
 import { ServerSettingsService } from "../serverSettings";
 import { makeClaudeAdapterLive } from "./Layers/ClaudeAdapter";
 import { makeCodexAdapterLive } from "./Layers/CodexAdapter";
@@ -37,6 +38,7 @@ export function makeServerProviderLayer(
 ) {
   return Effect.gen(function* () {
     const credentials = yield* ProviderCredentials;
+    const secretValues = yield* SecretValueRegistry;
     const serverSettings = yield* ServerSettingsService;
     yield* serverSettings.start.pipe(Effect.orDie);
     const changes = yield* serverSettings.subscribeChanges;
@@ -56,6 +58,7 @@ export function makeServerProviderLayer(
     const nativeEventLogger = logProviderEvents
       ? yield* makeEventNdjsonLogger(providerEventLogPath, {
           stream: "native",
+          secretValues,
         })
       : undefined;
     const canonicalEventLogger = logProviderEvents
@@ -95,6 +98,7 @@ export function makeServerProviderLayer(
       Layer.provide(Layer.mergeAll(adaptersLayer, providerSessionDirectoryLayer, settingsLayer)),
     );
     const providerServiceLayer = makeDurableProviderServiceLive({
+      secretValues,
       codexImportHome: resolveCodexImportHome(stateDir),
       isMateCoordinator: yield* makeMateCoordinatorLookup,
       ...(canonicalEventLogger ? { canonicalEventLogger } : {}),
@@ -118,5 +122,9 @@ export function makeServerProviderLayer(
       adapterRegistryLayer,
       providerSessionDirectoryLayer,
     );
-  }).pipe(Effect.provide(ProviderCredentialsLive.pipe(Layer.orDie)), Layer.unwrap);
+  }).pipe(
+    Effect.provide(ProviderCredentialsLive.pipe(Layer.orDie)),
+    Layer.unwrap,
+    Layer.provide(SecretValueRegistryLive),
+  );
 }
