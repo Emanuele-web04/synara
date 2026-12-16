@@ -8,18 +8,15 @@ import {
   deriveTurnTimingByTurnId,
   type MessagesTimelineRowsInput,
 } from "../components/chat/MessagesTimeline.logic";
-import { scanSubagentRunCards } from "../components/chat/SubagentRunCard.logic";
 import { useChatWorkLog } from "../components/chat/useChatWorkLog";
 import { useTimelineRows } from "../components/chat/useTimelineRows";
 import { resolveWorkingLabel } from "../components/ChatView.logic";
 import {
   canSessionAnswerPendingRequests,
-  deriveActiveWorkStartedAt,
+  deriveLatestTurnLiveness,
   derivePendingUserInputs,
   derivePhase,
   deriveTimelineEntries,
-  hasLiveTurnTailWork,
-  isLatestTurnSettled,
 } from "../session-logic";
 import type { Thread, TurnDiffSummary } from "../types";
 
@@ -30,53 +27,16 @@ export function useNotchIslandTimeline(thread: Thread, awaitingApproval: boolean
   const { settings } = useAppSettings();
   const { activities, latestTurn, messages, proposedPlans, session, turnDiffSummaries } = thread;
 
-  const hasLiveTail = hasLiveTurnTailWork({ latestTurn, messages, activities, session });
-  const settled = isLatestTurnSettled(latestTurn, session) && !hasLiveTail;
-  const latestTurnLive = Boolean(latestTurn?.startedAt) && !settled;
+  const { settled, live, activeTurnId, workStartedAt } = deriveLatestTurnLiveness(thread);
   const working = derivePhase(session) === "running";
   const activeTurnInProgress = working || !settled;
-  const activeTurnId = settled ? null : (session?.activeTurnId ?? latestTurn?.turnId ?? null);
-  const activeTurnStartedAt = hasLiveTail
-    ? (latestTurn?.startedAt ?? null)
-    : working
-      ? deriveActiveWorkStartedAt(latestTurn, session, null)
-      : null;
 
-  const {
-    workLogEntries,
-    subagentRunThreads,
-    subagentTaskEnds,
-    backgroundedSubagentToolUseIds,
-    subagentRuntimeRetired,
-  } = useChatWorkLog({
+  const { workLogEntries, subagentCardScan } = useChatWorkLog({
     activeThread: thread,
     latestTurnSettled: settled,
-    latestTurnLive,
+    latestTurnLive: live,
     keepMissingCheckpointNotices: false,
   });
-  const liveTurnId = latestTurnLive ? (latestTurn?.turnId ?? null) : null;
-  const parentThreadId = thread.parentThreadId ?? thread.id;
-  const liveSubagentRunEntryIds = useMemo(
-    () =>
-      scanSubagentRunCards({
-        entries: workLogEntries,
-        threads: subagentRunThreads,
-        parentThreadId,
-        liveTurnId,
-        taskEndByToolUseId: subagentTaskEnds,
-        backgroundedProviderThreadIds: backgroundedSubagentToolUseIds,
-        runtimeRetired: subagentRuntimeRetired,
-      }).liveCardEntryIds,
-    [
-      backgroundedSubagentToolUseIds,
-      liveTurnId,
-      parentThreadId,
-      subagentRunThreads,
-      subagentRuntimeRetired,
-      subagentTaskEnds,
-      workLogEntries,
-    ],
-  );
 
   const provider = session?.provider ?? thread.modelSelection.provider;
   const timelineEntries = useMemo(
@@ -102,7 +62,7 @@ export function useNotchIslandTimeline(thread: Thread, awaitingApproval: boolean
       activeTurnInProgress,
       collapseFinishedTurns,
       activeTurnId,
-      activeTurnStartedAt,
+      activeTurnStartedAt: workStartedAt,
       turnDiffSummaryByAssistantMessageId: NO_DIFF_SUMMARIES,
       revertTurnCountByUserMessageId: NO_REVERT_COUNTS,
       turnTimingByTurnId,
@@ -111,10 +71,10 @@ export function useNotchIslandTimeline(thread: Thread, awaitingApproval: boolean
     [
       activeTurnId,
       activeTurnInProgress,
-      activeTurnStartedAt,
       collapseFinishedTurns,
       timelineEntries,
       turnTimingByTurnId,
+      workStartedAt,
       working,
     ],
   );
@@ -139,7 +99,7 @@ export function useNotchIslandTimeline(thread: Thread, awaitingApproval: boolean
     timelineRows,
     working,
     activeTurnInProgress,
-    liveSubagentRunEntryIds,
+    liveSubagentRunEntryIds: subagentCardScan.liveCardEntryIds,
     workingLabel: resolveWorkingLabel({
       isSendBusy: false,
       turnTakenOver: true,

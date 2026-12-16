@@ -8,7 +8,7 @@ import {
 } from "@synara/contracts";
 
 import {
-  chunkCollapsedTurnItems,
+  collapsedTurnLines,
   foldedTurnItems,
   formatTurnHeaderLabel,
   formatTurnResumedBy,
@@ -24,10 +24,7 @@ import {
   withoutLiveToolCallRun,
   type WorkLine,
 } from "../components/chat/MessagesTimeline.logic";
-import {
-  summarizeToolCallGroup,
-  type ToolCallGroupSummary,
-} from "../components/chat/toolCallGroup.logic";
+import type { ToolCallGroupSummary } from "../components/chat/toolCallGroup.logic";
 import { isWaitingOnUserWorkingLabel, type WorkingLabel } from "../components/ChatView.logic";
 import type { t as translateMessage } from "../i18n";
 import type { WorkLogEntry } from "../session-logic";
@@ -233,20 +230,17 @@ function createRowReader(input: NotchIslandChatInput) {
         ...(header.resumedBy?.length ? {} : { rule: true as const }),
       },
       ...(open
-        ? chunkCollapsedTurnItems(folded).flatMap((chunk): DraftItem[] => {
-            if (chunk.kind === "tool-group") {
-              const summary = summarizeToolCallGroup(chunk.entries, t);
-              return summary
-                ? groupItems(`${id}:${chunk.id}`, summary, chunk.entries, 1, true)
-                : chunk.entries.flatMap((entry) => workItems(entry, 1, { muted: true }));
+        ? collapsedTurnLines(folded, t).flatMap((line): DraftItem[] => {
+            if (line.kind === "group") {
+              return groupItems(`${id}:${line.id}`, line.summary, line.entries, 1, true);
             }
-            return chunk.item.kind === "work"
-              ? workItems(chunk.item.entry, 1, { muted: true })
+            return line.item.kind === "work"
+              ? workItems(line.item.entry, 1, { muted: true })
               : [
                   {
-                    id: `narration:${chunk.item.id}`,
+                    id: `narration:${line.item.id}`,
                     kind: "narration",
-                    text: chunk.item.message.text,
+                    text: line.item.message.text,
                     depth: 1,
                   },
                 ];

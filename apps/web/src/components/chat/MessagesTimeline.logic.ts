@@ -106,6 +106,26 @@ export function chunkCollapsedTurnItems(
   return chunks;
 }
 
+export type CollapsedTurnLine =
+  | { kind: "item"; item: CollapsedTurnItem }
+  | { kind: "group"; id: string; entries: WorkLogEntry[]; summary: ToolCallGroupSummary };
+
+export function collapsedTurnLines(
+  items: ReadonlyArray<CollapsedTurnItem>,
+  translate: typeof t = t,
+): CollapsedTurnLine[] {
+  return chunkCollapsedTurnItems(items).flatMap((chunk): CollapsedTurnLine[] => {
+    if (chunk.kind === "item") return [chunk];
+    const summary = summarizeToolCallGroup(chunk.entries, translate);
+    return summary
+      ? [{ kind: "group", id: chunk.id, entries: chunk.entries, summary }]
+      : chunk.entries.map((entry) => ({
+          kind: "item",
+          item: { kind: "work", id: entry.id, entry },
+        }));
+  });
+}
+
 export function chunkWorkEntries(entries: ReadonlyArray<WorkLogEntry>): WorkEntryChunk[] {
   return chunkCollapsedTurnItems(
     entries.map((entry) => ({ kind: "work" as const, id: entry.id, entry })),

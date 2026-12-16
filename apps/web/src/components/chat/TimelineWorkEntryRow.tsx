@@ -596,10 +596,25 @@ export function workEntryDiffStats(
     : EMPTY_FILE_DIFF_STATS;
 }
 
+/** Entries drawn as a card of their own, with nothing to open in place. */
+function isWorkEntryCard(workEntry: TimelineWorkEntry): boolean {
+  return Boolean(
+    workEntry.computerSetupRequired ||
+    workEntry.computerControlDenied ||
+    workEntry.backgroundTask ||
+    (workEntry.taskList?.length ?? 0) > 0 ||
+    workEntry.subagentRun ||
+    workEntry.secretRequest ||
+    workEntry.connectorProposalId ||
+    workEntry.automation,
+  );
+}
+
 export function workEntryHasInlineDetails(
   workEntry: TimelineWorkEntry,
   opensReadFile: boolean,
 ): boolean {
+  if (isWorkEntryCard(workEntry)) return false;
   return Boolean(
     workEntry.providerContextLifecycle ||
     workEntry.providerHandoff ||

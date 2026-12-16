@@ -11,28 +11,16 @@ import {
   workEntryProseText,
   workEntryReadFilePath,
 } from "../components/chat/TimelineWorkEntryRow";
+import { backgroundTaskSubject } from "../components/chat/backgroundTaskRow.logic";
 import { multiFileEditLabel } from "../components/chat/toolCallGroup.logic";
 import { basenameOfPath } from "../file-icons";
 import type { t as translateMessage } from "../i18n";
 import { resolveFileDiffStatByChangedPath } from "../lib/diffTheme";
 import { BackgroundTrayIcon, BotIcon, PencilIcon } from "../lib/icons";
-import { deriveLiteralCommand } from "../lib/toolCallLabel";
 import { isFileChangeWorkLogEntry, type WorkLogEntry } from "../session-logic";
 import type { NotchIslandWorkLine } from "./buildNotchIslandChat";
 import { describeIslandWorkDetails, type IslandDetailFormat } from "./describeIslandWorkDetails";
 import { workIconMarkup } from "./workIconMarkup";
-
-/** Entries the app draws as a card of their own, with nothing to open inline. */
-function isCardEntry(entry: WorkLogEntry): boolean {
-  return Boolean(
-    entry.computerSetupRequired ||
-    entry.computerControlDenied ||
-    (entry.taskList?.length ?? 0) > 0 ||
-    entry.secretRequest ||
-    entry.connectorProposalId ||
-    entry.automation,
-  );
-}
 
 export function describeIslandWork(
   entry: WorkLogEntry,
@@ -47,18 +35,15 @@ export function describeIslandWork(
       },
     ];
   }
-  const { backgroundTask } = entry;
-  if (backgroundTask) {
-    const command = backgroundTask.command ? deriveLiteralCommand(backgroundTask.command) : null;
+  if (entry.backgroundTask) {
     return [
       {
-        text: command ?? backgroundTask.description ?? t("chat:backgroundTask"),
+        text: backgroundTaskSubject(entry.backgroundTask, t),
         icon: workIconMarkup(BackgroundTrayIcon),
       },
     ];
   }
   const opens =
-    !isCardEntry(entry) &&
     !isAgentActivityWorkEntry(entry) &&
     workEntryHasInlineDetails(entry, workEntryReadFilePath(entry) !== null);
   const details = opens ? { details: () => describeIslandWorkDetails(entry, t, format) } : {};

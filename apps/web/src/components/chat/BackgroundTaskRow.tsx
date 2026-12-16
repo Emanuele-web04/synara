@@ -4,9 +4,8 @@ import { BackgroundTrayIcon, StopIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { MUTED_LABEL_TEXT_CLASS_NAME } from "~/surfaceStyles";
 import type { WorkLogBackgroundTask } from "../../workLog";
-import { deriveLiteralCommand } from "../../lib/toolCallLabel";
 import { Button } from "../ui/button";
-import { describeBackgroundTaskStatus } from "./backgroundTaskRow.logic";
+import { backgroundTaskSubject, describeBackgroundTaskStatus } from "./backgroundTaskRow.logic";
 import { useTranslation } from "~/i18n";
 
 export const BackgroundTaskStopContext = createContext<((taskId: string) => void) | null>(null);
@@ -17,8 +16,7 @@ export function BackgroundTaskRow(props: { task: WorkLogBackgroundTask; fontSize
   const { task, fontSizePx } = props;
   const onStop = useContext(BackgroundTaskStopContext);
   const status = describeBackgroundTaskStatus(task, task.completedAt ?? task.startedAt, t);
-  const command = task.command ? deriveLiteralCommand(task.command) : null;
-  const subject = command ?? task.description ?? t("chat:backgroundTask");
+  const subject = backgroundTaskSubject(task, t);
 
   return (
     <div
@@ -26,7 +24,7 @@ export function BackgroundTaskRow(props: { task: WorkLogBackgroundTask; fontSize
       style={{ fontSize: `${fontSizePx}px` }}
       data-background-task={task.taskId}
       data-background-task-status={task.status}
-      title={task.description && command ? task.description : t("chat:backgroundTask")}
+      title={task.description && task.command ? task.description : t("chat:backgroundTask")}
     >
       <span
         className={cn(

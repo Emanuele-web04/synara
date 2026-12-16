@@ -125,6 +125,18 @@ describe("describeIslandWork", () => {
     expect(blocks?.[0]?.text.split("\n")).toContain("Elapsed\t5s");
   });
 
+  it("never opens what the app draws as a card", () => {
+    const toolDetails = { kind: "command" as const, title: "x", command: "x" };
+    for (const card of [
+      { automation: { id: "a-1", name: "Nightly", cadenceLabel: "Daily" } },
+      { connectorProposalId: "p-1" },
+    ] satisfies Partial<WorkLogEntry>[]) {
+      expect(
+        describeIslandWork(entry({ toolName: "custom", toolDetails, ...card }), t, FORMAT)[0],
+      ).not.toHaveProperty("details");
+    }
+  });
+
   it("leaves a call with nothing more to show closed for good", () => {
     expect(describeIslandWork(entry({ toolName: "custom" }), t, FORMAT)[0]).not.toHaveProperty(
       "details",
