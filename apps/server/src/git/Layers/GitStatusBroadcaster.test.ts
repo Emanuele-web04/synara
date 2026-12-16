@@ -592,7 +592,7 @@ describe("GitStatusBroadcasterLive", () => {
     );
   });
 
-  it("prevents out-of-order overlapping refreshes from clobbering newer cached status", async () => {
+  it.each([0, 256])("guards overlapping refreshes after %i other repositories", async (count) => {
     const firstGate = Effect.runSync(Deferred.make<void>());
     const firstStatus: GitStatusResult = { ...baseStatus, branch: "old", aheadCount: 0 };
     const secondStatus: GitStatusResult = { ...baseStatus, branch: "new", aheadCount: 3 };
@@ -618,17 +618,17 @@ describe("GitStatusBroadcasterLive", () => {
         const olderRefresh = yield* broadcaster.refreshStatus("/repo").pipe(Effect.forkScoped);
         yield* Effect.sleep("10 millis");
 
+        for (let i = 0; i < count; i++) yield* broadcaster.refreshStatus("/other-" + i);
         const newerRefresh = yield* broadcaster.refreshStatus("/repo");
         expect(newerRefresh.branch).toBe("new");
 
         yield* Deferred.succeed(firstGate, undefined);
         expect((yield* Fiber.join(olderRefresh)).branch).toBe("old");
 
-        // Cache must still hold the newer refresh so a warm getStatus reuses its remote metadata.
         const after = yield* broadcaster.getStatus({ cwd: "/repo" });
         expect(after.branch).toBe("new");
         expect(after.aheadCount).toBe(3);
-        expect(state.statusCalls).toBe(2);
+        expect(state.statusCalls).toBe(2 + count);
         expect(state.detailsCalls).toBe(1);
       }),
     );

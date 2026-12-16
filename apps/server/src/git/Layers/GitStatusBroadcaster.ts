@@ -50,8 +50,9 @@ export const GitStatusBroadcasterLive = Layer.effect(
       (pubsub) => PubSub.shutdown(pubsub),
     );
     const cacheRef = yield* Ref.make(new Map<string, CachedGitStatus>());
+    let nextGeneration = 0;
     const bumpBoundedCounter = (counters: Map<string, number>, cwd: string) => {
-      const next = (counters.get(cwd) ?? 0) + 1;
+      const next = ++nextGeneration;
       counters.delete(cwd);
       counters.set(cwd, next);
       while (counters.size > 256) {
@@ -79,7 +80,7 @@ export const GitStatusBroadcasterLive = Layer.effect(
       compute: (readEpoch: number) => Effect.Effect<GitStatusResult, E, R>,
     ): Effect.Effect<GitStatusResult, E, R> =>
       Effect.suspend(() => {
-        const readEpoch = currentReadEpoch(cwd);
+        const readEpoch = readEpochByCwd.get(cwd) ?? advanceReadEpoch(cwd);
         const key = `${cwd}\0${readEpoch}`;
         const existing = inFlightStatusByKey.get(key);
         if (existing) {
