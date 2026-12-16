@@ -271,3 +271,26 @@ it("pans the zoomed diagram while the canvas shows the grab cursor", async () =>
     await screen.unmount();
   }
 });
+
+it("keeps a tall inline diagram fully visible", async () => {
+  const sequence = [
+    "sequenceDiagram",
+    "  accTitle: Tall sequence",
+    "  participant U as User",
+    "  participant S as Synara",
+    "  U->>S: Open the file preview",
+    "  S-->>U: Render the diagram",
+    "  S->>S: Lay the diagram out",
+    "  S-->>U: Show the controls",
+  ].join("\n");
+  const screen = await render(<ChatMarkdown text={fence(sequence)} cwd={undefined} />);
+  try {
+    await settledSvg("Tall sequence");
+    const canvas = document.querySelector<HTMLElement>('[data-slot="mermaid-diagram-canvas"]')!;
+    const image = renderedImage("Tall sequence")!;
+    expect(canvas.clientHeight).toBeGreaterThan(0);
+    expect(image.offsetHeight).toBeLessThanOrEqual(canvas.clientHeight + 1);
+  } finally {
+    await screen.unmount();
+  }
+});

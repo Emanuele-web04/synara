@@ -121,6 +121,7 @@ function DiagramSurface({
   const [dragging, setDragging] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [inlineBase, setInlineBase] = useState<{ width: number; height: number } | null>(null);
+  const [imageRevision, setImageRevision] = useState(0);
   const canvasRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const dragRef = useRef<{
@@ -165,10 +166,14 @@ function DiagramSurface({
     }
     const width = element.offsetWidth;
     const height = element.offsetHeight;
+    // A decode that lands after mount reports 0 for a frame; keep the fallback height.
+    if (width <= 0 || height <= 0) {
+      return;
+    }
     setInlineBase((current) =>
       current && current.width === width && current.height === height ? current : { width, height },
     );
-  }, [fullscreen, scale, canvasSize.width, image.src]);
+  }, [fullscreen, scale, canvasSize.width, image.src, imageRevision]);
 
   const clampOffset = useCallback(
     (x: number, y: number) => {
@@ -351,12 +356,19 @@ function DiagramSurface({
         draggable={false}
         className={cn(
           "absolute left-1/2 top-1/2 select-none",
-          showFit ? "max-h-full max-w-full" : "max-w-none",
+          !showFit
+            ? "max-w-none"
+            : fullscreen
+              ? "max-h-full max-w-full"
+              : // The inline height comes from the width; a max-height tied to the
+                // canvas would clamp it to zero before the fit is measured.
+                "max-w-full",
         )}
         style={{
           ...imageStyle,
           transform: `translate(-50%, -50%) translate3d(${offset.x}px, ${offset.y}px, 0)`,
         }}
+        onLoad={() => setImageRevision((value) => value + 1)}
         onError={onImageError}
       />
     </div>
