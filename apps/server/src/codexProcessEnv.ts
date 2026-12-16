@@ -38,6 +38,10 @@ import {
 } from "./providerChildEnvironment.ts";
 import { decodeJwtClaims } from "./jwtClaims.ts";
 import { isCodexApiKeyAuthRecord } from "./provider/codexAccountIdentity.ts";
+import {
+  compareCodexCliVersions,
+  MINIMUM_CODEX_ASYNC_COMPACTION_CLI_VERSION,
+} from "./provider/codexCliVersion.ts";
 
 const CODEX_PROCESS_SHELL_ENV_NAMES = ["PATH", "SSH_AUTH_SOCK"] as const;
 const CODEX_SQLITE_HOME_ENV_NAME = "CODEX_SQLITE_HOME";
@@ -283,6 +287,25 @@ function parseManagedCodexConfig(config: string): {
     throw new Error(`Codex config profile '${root.profile}' does not name a valid profile table.`);
   }
   return { root, activeProfile };
+}
+
+export function codexBackgroundCompactionArgs(
+  cliVersion: string | undefined,
+  sourceConfig: string,
+): readonly string[] {
+  if (
+    !cliVersion ||
+    compareCodexCliVersions(cliVersion, MINIMUM_CODEX_ASYNC_COMPACTION_CLI_VERSION) < 0
+  ) {
+    return [];
+  }
+  // A --config override would take precedence over the user's profile, even for an explicit false.
+  const { root, activeProfile } = parseManagedCodexConfig(sourceConfig);
+  for (const config of [root, activeProfile]) {
+    const features = asRecord(config?.features);
+    if (features && Object.hasOwn(features, "async_compaction")) return [];
+  }
+  return ["--config", "features.async_compaction=true"];
 }
 
 function assertCodexSqliteHomeMatchesSource(input: {

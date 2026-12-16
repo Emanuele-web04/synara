@@ -130,6 +130,16 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           }
         />
 
+        <BooleanSettingRow
+          {...binding}
+          id="setting-background-compaction"
+          settingKey="backgroundCompactionEnabled"
+          title="settings:backgroundCompaction"
+          description="settings:backgroundCompactionDescription"
+          resetLabel="settings:backgroundCompaction"
+          ariaLabel="settings:backgroundCompaction"
+        />
+
         <SettingsRow
           id="setting-thread-title-max-words"
           title="settings:maxTitleWords"

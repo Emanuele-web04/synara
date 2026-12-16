@@ -94,6 +94,7 @@ import {
   buildCodexAppServerArgs,
   buildCodexProcessLaunchContext,
   buildCodexProcessEnv,
+  codexBackgroundCompactionArgs,
   CodexPreparedHomeFileSnapshotError,
   prepareCodexAuthTracking,
   readCodexAuthFingerprintAsync,
@@ -103,6 +104,7 @@ import {
 } from "./codexProcessEnv.ts";
 import type {
   ProviderAdapterForkThreadInput,
+  ProviderCompactionOptions,
   ProviderContinuationLaunchRequirements,
 } from "./provider/Services/ProviderAdapter.ts";
 import { stageCodexImportRollout } from "./provider/codexImportRollout.ts";
@@ -393,7 +395,8 @@ export interface CodexAppServerSendTurnInput {
 
 type CodexAppServerReviewTarget = ProviderStartReviewInput["target"];
 
-export interface CodexAppServerStartSessionInput extends ProviderContinuationLaunchRequirements {
+export interface CodexAppServerStartSessionInput
+  extends ProviderContinuationLaunchRequirements, ProviderCompactionOptions {
   readonly autoApproveSynaraTools?: boolean;
   readonly threadId: ThreadId;
   readonly provider?: "codex";
@@ -890,6 +893,7 @@ export function resolveCodexModelForAccount(
 }
 
 function spawnCodexAppServer(input: {
+  readonly compactionArgs?: readonly string[];
   readonly lowerPriority: boolean;
   readonly binaryPath: string;
   readonly cwd: string;
@@ -901,7 +905,12 @@ function spawnCodexAppServer(input: {
   }
   return spawnProcess(
     input.binaryPath,
-    [...buildCodexAppServerArgs(sourceHomePath), "--config", "thread_unload_delay_secs=0"],
+    [
+      ...buildCodexAppServerArgs(sourceHomePath),
+      ...(input.compactionArgs ?? []),
+      "--config",
+      "thread_unload_delay_secs=0",
+    ],
     {
       lowerPriority: input.lowerPriority,
       requireExecutable: true,
@@ -1400,6 +1409,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
 
       const session: ProviderSession = {
         provider: "codex",
+        ...(input.backgroundCompactionEnabled ? { backgroundCompactionEnabled: true } : {}),
         ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
         status: "connecting",
         runtimeMode: input.runtimeMode,
@@ -1463,6 +1473,12 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       );
       const launchAuthFingerprint = processLaunch.authFingerprint;
       const child = this.spawnAppServer({
+        compactionArgs: input.backgroundCompactionEnabled
+          ? codexBackgroundCompactionArgs(
+              cliVersion,
+              processLaunch.authTracking.sourceConfigSnapshot,
+            )
+          : [],
         lowerPriority: (await this.runPromise(providerProcessPriorityEnabled)) as boolean,
         binaryPath: codexBinaryPath,
         cwd: resolvedCwd,
@@ -2482,6 +2498,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       const resolvedCwd = input.cwd ?? ensureIsolatedScratchWorkspace(threadId);
       const session: ProviderSession = {
         provider: "codex",
+        ...(input.backgroundCompactionEnabled ? { backgroundCompactionEnabled: true } : {}),
         ...(input.providerInstanceId
           ? { providerInstanceId: input.providerInstanceId }
           : input.modelSelection?.provider === "codex" && input.modelSelection.instanceId
@@ -2515,7 +2532,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         runtimeMode: input.runtimeMode,
         threadOpenMethod: "thread/fork",
       });
-      await this.assertSupportedCodexCliVersion({
+      const cliVersion = await this.assertSupportedCodexCliVersion({
         binaryPath: codexBinaryPath,
         cwd: resolvedCwd,
         ...(minimumVersion
@@ -2544,6 +2561,12 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       const lowerPriority = (await this.runPromise(providerProcessPriorityEnabled)) as boolean;
       signal?.throwIfAborted();
       const child = this.spawnAppServer({
+        compactionArgs: input.backgroundCompactionEnabled
+          ? codexBackgroundCompactionArgs(
+              cliVersion,
+              processLaunch.authTracking.sourceConfigSnapshot,
+            )
+          : [],
         lowerPriority,
         binaryPath: codexBinaryPath,
         cwd: resolvedCwd,

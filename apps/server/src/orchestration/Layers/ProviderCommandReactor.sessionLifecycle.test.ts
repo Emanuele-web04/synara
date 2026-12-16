@@ -41,6 +41,38 @@ describe("ProviderCommandReactor", () => {
     seedQueuedTurnBehindLiveTurn,
   } = useProviderCommandReactorHarness();
 
+  it.each([
+    { provider: "codex", model: "gpt-5-codex" },
+    { provider: "claudeAgent", model: "claude-fable-5-1" },
+  ] as const)(
+    "waits for $provider tasks to finish before applying the compaction setting",
+    async (threadModelSelection) => {
+      const harness = await createHarness({ threadModelSelection });
+      const send = async (index: number) => {
+        await dispatchHarnessUserTurn(harness, {
+          messageId: `compact-${index}`,
+          text: "continue",
+          createdAt: new Date().toISOString(),
+        });
+        await waitFor(() => harness.sendTurn.mock.calls.length === index);
+        await harness.drain();
+      };
+      await send(1);
+      const [session] = await Effect.runPromise(harness.listSessions());
+      await Effect.runPromise(
+        harness.serverSettings.updateSettings({ backgroundCompactionEnabled: true }),
+      );
+      harness.hasLiveRuntimeTasks.mockImplementation(() => Effect.succeed(true));
+      await send(2);
+      expect(harness.startSession).toHaveBeenCalledTimes(1);
+      harness.hasLiveRuntimeTasks.mockImplementation(() => Effect.succeed(false));
+      await send(3);
+      expect(harness.startSession).toHaveBeenCalledTimes(2);
+      expect(session?.resumeCursor).toBeDefined();
+      expect(harness.startSession.mock.calls[1]?.[1].resumeCursor).toEqual(session?.resumeCursor);
+    },
+  );
+
   it("restarts sessions when server-resolved instance options change", async () => {
     const harness = await createHarness({
       threadModelSelection: {

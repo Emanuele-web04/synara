@@ -1437,6 +1437,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         const configuredOptions = providerStartOptionsFromInstance(instance);
         return {
           instance,
+          compactionOptions:
+            settings.backgroundCompactionEnabled &&
+            (instance.driver === "codex" || instance.driver === "claudeAgent")
+              ? { backgroundCompactionEnabled: true }
+              : {},
           modelSelection: modelSelectionForInstance(input.modelSelection, instance),
           // Pi loads an SDK in-process. Session input, including old bindings, cannot select it.
           providerOptions:
@@ -2636,6 +2641,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             yield* ensureProviderEnabled(resolved.instance.driver, input.operation);
 
             const resumeStartInput = {
+              ...resolved.compactionOptions,
               threadId,
               provider: resolved.instance.driver,
               ...(resolved.instance.driver === "claudeAgent" && input.interactiveChat
@@ -3320,6 +3326,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 });
                 const resolvedAdapterStartInput = {
                   ...adapterStartInput,
+                  ...resolved.compactionOptions,
                   ...(resolved.instance.driver === "claudeAgent" && outcomeOptions?.interactiveChat
                     ? { interactiveChat: outcomeOptions.interactiveChat }
                     : {}),
@@ -3562,6 +3569,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                         }
                         if (!previousSessionLive) return;
                         const restored = yield* previousAdapter.startSession({
+                          ...(retiredSession?.backgroundCompactionEnabled
+                            ? { backgroundCompactionEnabled: true }
+                            : {}),
                           ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
                           ...(previousImportHome && previousCodexGeneration
                             ? { expectedCodexContinuationGeneration: previousCodexGeneration }
@@ -3876,6 +3886,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         const forked = yield* adapter
           .forkThread({
             ...input,
+            ...resolvedSource.compactionOptions,
             threadId: input.threadId,
             sourceThreadId: input.sourceThreadId,
             ...(resolvedSource.modelSelection !== undefined
@@ -4104,6 +4115,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             }
             return yield* Effect.gen(function* () {
               const forkedOption = yield* adapter.forkThread!({
+                ...resolved.compactionOptions,
                 threadId: input.threadId,
                 sourceThreadId: ThreadId.makeUnsafe(input.externalThreadId),
                 sourceResumeCursor:
@@ -4246,6 +4258,77 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         }
       });
 
+    // Verify the copy under the old generation. Persist its new cursor before
+    // dispatch so a restart can't replay the prompt on the original session.
+    const usePreparedClaudeCompaction = (
+      adapter: ProviderAdapterShape<ProviderAdapterError>,
+      input: ProviderSendTurnInput,
+      expected: string,
+    ) =>
+      Effect.gen(function* () {
+        const claim = adapter.prepareClaudeCompactionSwap;
+        const { threadId } = input;
+        if (adapter.provider !== "claudeAgent" || !claim) return expected;
+        const enabled = yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.backgroundCompactionEnabled),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!enabled) return expected;
+
+        let start: Effect.Success<ReturnType<typeof claim>>;
+        const prepare = Effect.gen(function* () {
+          if (
+            expected !== lifecycle.currentGeneration(threadId) ||
+            shutdownStartedAt !== undefined ||
+            providerInterruptionFences.has(threadId)
+          ) {
+            return;
+          }
+          const binding = Option.getOrUndefined(yield* directory.getBinding(threadId));
+          if (
+            !binding ||
+            binding.lifecycleGeneration !== expected ||
+            binding.provider !== "claudeAgent" ||
+            providerInstanceIdFromBinding(binding) !== input.modelSelection?.instanceId ||
+            runtimeActiveTurnId(binding.runtimePayload) ||
+            runtimePayloadRecord(binding.runtimePayload)[PRIOR_TRANSCRIPT_BOOTSTRAP_PENDING] ===
+              true
+          ) {
+            return;
+          }
+          start = yield* claim(input, expected);
+        });
+        return yield* lifecycle
+          .run(
+            threadId,
+            (lease) =>
+              Effect.gen(function* () {
+                if (!start) return expected;
+                const session = yield* start(lease.generation);
+                yield* withBindingWriteLock(
+                  threadId,
+                  directory.upsert({
+                    threadId,
+                    provider: session.provider,
+                    ...(session.providerInstanceId
+                      ? { providerInstanceId: session.providerInstanceId }
+                      : {}),
+                    lifecycleGeneration: lease.generation,
+                    resumeCursor: session.resumeCursor,
+                  }),
+                ).pipe(Effect.onError(() => adapter.stopSession(threadId).pipe(Effect.ignore)));
+                lease.commit();
+                return lease.generation;
+              }),
+            prepare,
+          )
+          .pipe(
+            Effect.onInterrupt(() =>
+              start ? adapter.stopSession(threadId).pipe(Effect.ignore) : Effect.void,
+            ),
+          );
+      });
+
     const sendTurn: ProviderServiceShape["sendTurn"] = (rawInput, options) =>
       Effect.gen(function* () {
         const parsed = yield* decodeInputOrValidationError({
@@ -4297,6 +4380,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 ? { modelSelection: routedModelSelection }
                 : {}),
             };
+            const lifecycleGeneration =
+              options?.usePreparedClaudeCompaction && routed.lifecycleGeneration
+                ? yield* usePreparedClaudeCompaction(
+                    routed.adapter,
+                    routedInput,
+                    routed.lifecycleGeneration,
+                  )
+                : routed.lifecycleGeneration;
             const turn = yield* options
               ? routed.adapter.sendTurn(routedInput, options)
               : routed.adapter.sendTurn(routedInput);
@@ -4306,9 +4397,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               providerInstanceId: routed.providerInstanceId,
               turnId: String(turn.turnId),
               generation,
-              ...(routed.lifecycleGeneration !== undefined
-                ? { lifecycleGeneration: routed.lifecycleGeneration }
-                : {}),
+              ...(lifecycleGeneration !== undefined ? { lifecycleGeneration } : {}),
               ...(turn.resumeCursor !== undefined ? { resumeCursor: turn.resumeCursor } : {}),
               ...(routedModelSelection !== undefined &&
               !isNativeClaudeCompaction(routed.adapter.provider, input.input)
@@ -5776,6 +5865,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             draftPrewarmHolder = { threadId, instanceId, adapter };
             return yield* adapter.prewarmSession({
               ...parsed,
+              ...resolved.compactionOptions,
               ...(driver === "claudeAgent" ? { interactiveChat: {} } : {}),
               threadId,
               provider: driver,

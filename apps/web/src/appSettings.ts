@@ -488,6 +488,7 @@ export const AppSettingsSchema = Schema.Struct({
   showHeaderActions: Schema.Boolean.pipe(withDefaults(() => true)),
   followUpBehavior: FollowUpBehavior.pipe(withDefaults(() => DEFAULT_FOLLOW_UP_BEHAVIOR)),
   voiceEnterBehavior: VoiceEnterBehavior.pipe(withDefaults(() => DEFAULT_VOICE_ENTER_BEHAVIOR)),
+  backgroundCompactionEnabled: Schema.Boolean.pipe(withDefaults(() => false)),
   enableAssistantStreaming: Schema.Boolean.pipe(withDefaults(() => true)),
   collapseFinishedTurns: Schema.Boolean.pipe(withDefaults(() => true)),
   composerEffortSlider: Schema.Boolean.pipe(withDefaults(() => true)),
@@ -1569,6 +1570,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     inboxChatRecapsEnabled: settings.inboxChatRecapsEnabled,
     sidechatExpiry: settings.sidechatExpiry,
     threadTitleMaxWords: settings.threadTitleMaxWords,
+    backgroundCompactionEnabled: settings.backgroundCompactionEnabled ?? false,
     enableAssistantStreaming: settings.enableAssistantStreaming,
     enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
     keepAwakeMode: settings.keepAwakeMode,
@@ -1704,6 +1706,9 @@ export function appSettingsPatchToServerSettingsPatch(
   const providers: MutableServerSettingsProvidersPatch = {};
   const serverPatch: MutableServerSettingsPatch = {};
 
+  if (typeof patch.backgroundCompactionEnabled === "boolean") {
+    serverPatch.backgroundCompactionEnabled = patch.backgroundCompactionEnabled;
+  }
   if (hasOwn(patch, "enableAssistantStreaming")) {
     serverPatch.enableAssistantStreaming = Boolean(patch.enableAssistantStreaming);
   }

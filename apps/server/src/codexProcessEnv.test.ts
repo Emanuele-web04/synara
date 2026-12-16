@@ -24,6 +24,7 @@ import {
   buildCodexAppServerArgs,
   buildCodexProcessLaunchContext,
   buildCodexProcessEnv,
+  codexBackgroundCompactionArgs,
   disableCodexConfigSections,
   hydrateCodexProviderCredentialEnvironment,
   isCodexSharedContinuationStatePrepared,
@@ -41,6 +42,26 @@ import { resolveActiveCodexHomeWritePath } from "./codexHomePaths.ts";
 vi.mock("node:fs/promises", async (importOriginal) => ({
   ...(await importOriginal<typeof fs>()),
 }));
+
+describe("codexBackgroundCompactionArgs", () => {
+  it("requires Codex 0.169.0 or newer", () => {
+    expect(codexBackgroundCompactionArgs(undefined, "")).toEqual([]);
+    expect(codexBackgroundCompactionArgs("0.168.0", "")).toEqual([]);
+    expect(codexBackgroundCompactionArgs("0.169.0", "")).toEqual([
+      "--config",
+      "features.async_compaction=true",
+    ]);
+  });
+
+  it.each([
+    "features.async_compaction=false",
+    "features.async_compaction=true",
+    "[features.async_compaction]\nenabled=true",
+    'profile="dev"\n[profiles.dev.features]\nasync_compaction=false',
+  ])("respects an explicit setting in %s", (config) => {
+    expect(codexBackgroundCompactionArgs("0.177.4", config)).toEqual([]);
+  });
+});
 
 describe("hydrateCodexProviderCredentialEnvironment", () => {
   it("hydrates only missing provider credentials without trusting shell PATH", () => {

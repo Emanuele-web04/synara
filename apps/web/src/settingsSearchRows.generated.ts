@@ -259,6 +259,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:expireASideChatAfterItSitsIdleUnviewed",
   },
   {
+    target: "setting-background-compaction",
+    section: "behavior",
+    title: "settings:backgroundCompaction",
+    description: "settings:backgroundCompactionDescription",
+  },
+  {
     target: "setting-thread-title-max-words",
     section: "behavior",
     title: "settings:maxTitleWords",

@@ -2973,6 +2973,26 @@ const make = Effect.gen(function* () {
       const computerControlChanged =
         requestedComputerControl !== undefined &&
         requestedComputerControl !== previousComputerControl;
+      // Both CLIs read this at launch. Defer the restart while the session owns work.
+      const compactionChanged =
+        (currentProvider === "codex" || currentProvider === "claudeAgent") &&
+        (reusableSession.backgroundCompactionEnabled === true) !==
+          settings.backgroundCompactionEnabled;
+      const canRestartForCompaction =
+        compactionChanged &&
+        reusableSession.resumeCursor != null &&
+        reusableSession.status === "ready" &&
+        reusableSession.activeTurnId == null &&
+        !(
+          providerService.hasLiveRuntimeTasks &&
+          (yield* providerService.hasLiveRuntimeTasks({ threadId }))
+        );
+      const pendingForCompaction = canRestartForCompaction
+        ? yield* pendingInteractions.getPendingCountsByThreadId({ threadId })
+        : undefined;
+      const restartForCompaction =
+        pendingForCompaction?.pendingApprovalCount === 0 &&
+        pendingForCompaction.pendingUserInputCount === 0;
       const previousProviderOptions = threadProviderOptions.get(threadId);
       const providerOptionsChanged = shouldRestartForProviderOptionsChange({
         requestedProvider: desiredRoutedModelSelection.provider,
@@ -2988,6 +3008,7 @@ const make = Effect.gen(function* () {
         !providerInstanceChanged &&
         !shouldRestartForModelChange &&
         !shouldRestartForModelSelectionChange &&
+        !restartForCompaction &&
         !computerControlChanged &&
         !autoApproveSynaraToolsChanged &&
         !providerOptionsChanged
@@ -3064,6 +3085,7 @@ const make = Effect.gen(function* () {
         shouldRestartForModelChange,
         shouldRestartForModelSelectionChange,
         computerControlChanged,
+        restartForCompaction,
         providerOptionsChanged,
         hasResumeCursor: resumeCursor !== undefined,
       });
@@ -4297,13 +4319,21 @@ const make = Effect.gen(function* () {
             providerWorkspaceCwd,
           )
         : effect;
+    const claudeChat = selectedProvider === "claudeAgent" ? interactiveChat : undefined;
+    const usePreparedClaudeCompaction =
+      claudeChat &&
+      input.dispatchMode !== "steer" &&
+      !input.acceptedCacheReview &&
+      !input.claudeCompactionCancellation &&
+      !input.messageText.trimStart().startsWith("/");
     const claudeDispatchOptions =
-      input.claudeCompactionCancellation || (interactiveChat && selectedProvider === "claudeAgent")
+      input.claudeCompactionCancellation || claudeChat
         ? {
             ...(input.claudeCompactionCancellation
               ? { claudeCompactionCancellation: input.claudeCompactionCancellation }
               : {}),
-            ...(interactiveChat && selectedProvider === "claudeAgent" ? { interactiveChat } : {}),
+            ...(claudeChat ? { interactiveChat: claudeChat } : {}),
+            ...(usePreparedClaudeCompaction ? { usePreparedClaudeCompaction: true as const } : {}),
           }
         : undefined;
     const sendQueuedProviderTurn = (messageText: string | undefined) =>
