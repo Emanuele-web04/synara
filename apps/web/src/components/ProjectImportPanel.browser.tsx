@@ -214,23 +214,26 @@ describe("project import panel", () => {
     expect(onResult).toHaveBeenCalledTimes(2);
   });
 
-  it("finishes the in-flight conversation before stopping and keeps the dialog busy until then", async () => {
-    let finishImport: ((value: typeof imported) => void) | undefined;
-    api.importProject.mockImplementationOnce(
+  it("finishes the in-flight conversations before stopping and keeps the dialog busy until then", async () => {
+    const finishImports: Array<(value: typeof imported) => void> = [];
+    api.importProject.mockImplementation(
       () =>
         new Promise((resolve) => {
-          finishImport = resolve;
+          finishImports.push(resolve);
         }),
     );
     const onBusyChange = vi.fn();
     await render(<ProjectImportPanel onBusyChange={onBusyChange} />);
     await page.getByRole("button", { name: "Import 1 project" }).click();
+    await vi.waitFor(() => expect(api.importProject).toHaveBeenCalledTimes(2));
     await page.getByRole("button", { name: "Stop after current" }).click();
     await expect.element(page.getByRole("status")).toHaveTextContent("Stopping after this");
+    finishImports[0]!(imported);
+    await expect.element(page.getByRole("status")).toHaveTextContent("Stopping after this");
     expect(onBusyChange).toHaveBeenLastCalledWith(true);
-    finishImport?.(imported);
+    finishImports[1]!(imported);
     await expect.element(page.getByRole("status")).toHaveTextContent("Import stopped");
-    expect(api.importProject).toHaveBeenCalledTimes(1);
+    expect(api.importProject).toHaveBeenCalledTimes(2);
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
   });
 
