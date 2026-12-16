@@ -581,6 +581,11 @@ local commit. When the remote does not answer within 5 seconds, Synara uses the 
 Turn off **Fetch before creating worktrees** in **Settings → Worktrees** to always start from the local
 branch as it is.
 
+If the project has a setup action, it runs in the new worktree before the first message is sent. From
+the desktop app it runs in the chat's terminal. From a paired iPhone or iPad, and for automations and
+agent-created tasks, the host computer runs it in the background with the same `SYNARA_PROJECT_ROOT`
+and `SYNARA_WORKTREE_PATH` variables, for up to 10 minutes. It keeps going if the phone disconnects.
+
 When a managed worktree copies changes from an existing checkout, untracked nested repositories and
 linked worktrees stay in the source checkout. Relative symbolic links remain relative in the new
 checkout.

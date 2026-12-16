@@ -18,7 +18,7 @@ import {
   subscribeTerminalContextComposerTarget,
 } from "~/lib/terminalContextComposerRegistry";
 import { useTerminalStateStore } from "~/terminalStateStore";
-import { projectScriptRuntimeEnv } from "~/projectScripts";
+import { projectScriptRuntimeEnv } from "@synara/shared/projectScripts";
 import { useStore } from "~/store";
 import { createProjectSelector, createThreadWorkspaceMetadataSelector } from "~/storeSelectors";
 

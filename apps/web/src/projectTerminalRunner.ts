@@ -4,7 +4,7 @@ import {
   type TerminalCliKind,
 } from "@synara/shared/terminalThreads";
 
-import { projectScriptRuntimeEnv } from "./projectScripts";
+import { projectScriptRuntimeEnv } from "@synara/shared/projectScripts";
 
 export const PROJECT_COMMAND_TERMINAL_COLS = 120;
 export const PROJECT_COMMAND_TERMINAL_ROWS = 30;

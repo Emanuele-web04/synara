@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runProcess } from "./processRunner";
 
@@ -123,6 +123,51 @@ describe("runProcess", () => {
       name: "Error",
       message: expect.stringContaining("timed out"),
     });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("owned process tree", () => {
+  it.each(["timeout", "abort"] as const)("ends what the command started on %s", async (cause) => {
+    const controller = new AbortController();
+    let grandchild = 0;
+    const running = runProcess("/bin/sh", ["-c", "sleep 30 & echo $!; wait"], {
+      ownsProcessTree: true,
+      signal: controller.signal,
+      timeoutMs: cause === "timeout" ? 300 : 20_000,
+      onStdoutChunk: (chunk) => {
+        grandchild = Number(chunk.trim());
+        if (cause === "abort") controller.abort();
+      },
+    });
+
+    await expect(running).rejects.toThrow(cause === "timeout" ? "timed out" : "aborted");
+    expect(grandchild).toBeGreaterThan(1);
+    // A killed process stays visible until the system reaps it; a surviving sleep would outlast this.
+    await vi.waitFor(() => expect(() => process.kill(grandchild, 0)).toThrow("ESRCH"), 3_000);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("owned process that ignores SIGTERM", () => {
+  it.each(["abort", "output limit"] as const)("is gone before %s settles", async (cause) => {
+    const controller = new AbortController();
+    let grandchild = 0;
+    const running = runProcess(
+      "/bin/sh",
+      ["-c", '(trap "" TERM; sleep 30) >/dev/null 2>&1 & echo $!; wait'],
+      {
+        ownsProcessTree: true,
+        signal: controller.signal,
+        maxBufferBytes: cause === "output limit" ? 1 : undefined,
+        onStdoutChunk: (chunk) => {
+          grandchild = Number(chunk.trim());
+          if (cause === "abort") setTimeout(() => controller.abort(), 100);
+        },
+      },
+    );
+
+    await expect(running).rejects.toThrow(cause === "abort" ? "aborted" : "buffer limit");
+    // Shorter than the grace period before SIGKILL, so an early settle fails here.
+    await vi.waitFor(() => expect(() => process.kill(grandchild, 0)).toThrow("ESRCH"), 500);
   });
 });
 

@@ -4,6 +4,7 @@ import { isCommandNotFoundExit } from "@synara/shared/platformProcess";
 import { spawnProcess } from "@synara/shared/processRuntime";
 
 import { signalOwnedChildProcess } from "./platform/processTreeController.ts";
+import { teardownChildProcessTree } from "./platform/supervisedProcessTeardown.ts";
 
 export interface ProcessRunOptions {
   cwd?: string | undefined;
@@ -14,6 +15,8 @@ export interface ProcessRunOptions {
   allowNonZeroExit?: boolean | undefined;
   maxBufferBytes?: number | undefined;
   outputMode?: "error" | "truncate" | undefined;
+  /** Abort and timeout end everything the command started, not only the command. */
+  ownsProcessTree?: boolean | undefined;
   onStdoutChunk?: ((chunk: string) => void) | undefined;
   onStderrChunk?: ((chunk: string) => void) | undefined;
 }
@@ -159,6 +162,31 @@ export async function runProcess(
       }, 1_000);
     };
 
+    let treeTeardown: Promise<void> | null = null;
+    const terminate = (): void => {
+      if (!options.ownsProcessTree) {
+        killChild(child, "SIGTERM");
+        scheduleForceKill();
+        return;
+      }
+      treeTeardown ??= teardownChildProcessTree(child)
+        .then(
+          () => undefined,
+          () => killChild(child, "SIGKILL"),
+        )
+        .then(() => {
+          // A survivor holding the pipes would keep "close", and so the caller, waiting.
+          child.stdout.destroy();
+          child.stderr.destroy();
+        });
+    };
+
+    // The command can exit, closing its pipes, while something it started is still being stopped.
+    const afterTreeTeardown = (settle: () => void): void => {
+      if (treeTeardown) void treeTeardown.then(settle);
+      else settle();
+    };
+
     const onAbort = (): void => {
       // The first terminal cause wins: a late signal must not relabel a timed-out process as an explicit cancellation.
       if (settled || aborted || timedOut) return;
@@ -167,14 +195,12 @@ export async function runProcess(
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
       }
-      killChild(child, "SIGTERM");
-      scheduleForceKill();
+      terminate();
     };
 
     timeoutTimer = setTimeout(() => {
       timedOut = true;
-      killChild(child, "SIGTERM");
-      scheduleForceKill();
+      terminate();
     }, timeoutMs);
 
     const finalize = (callback: () => void): void => {
@@ -191,10 +217,13 @@ export async function runProcess(
     };
 
     const fail = (error: Error): void => {
-      killChild(child, "SIGTERM");
-      finalize(() => {
-        reject(error);
-      });
+      if (options.ownsProcessTree) terminate();
+      else killChild(child, "SIGTERM");
+      afterTreeTeardown(() =>
+        finalize(() => {
+          reject(error);
+        }),
+      );
     };
 
     const appendOutput = (stream: "stdout" | "stderr", chunk: Buffer | string): Error | null => {
@@ -304,17 +333,19 @@ export async function runProcess(
         stderrTruncated,
       };
 
-      finalize(() => {
-        if (aborted) {
-          reject(processAbortError());
-          return;
-        }
-        if (!options.allowNonZeroExit && (timedOut || (code !== null && code !== 0))) {
-          reject(normalizeExitError(command, args, result));
-          return;
-        }
-        resolve(result);
-      });
+      afterTreeTeardown(() =>
+        finalize(() => {
+          if (aborted) {
+            reject(processAbortError());
+            return;
+          }
+          if (!options.allowNonZeroExit && (timedOut || (code !== null && code !== 0))) {
+            reject(normalizeExitError(command, args, result));
+            return;
+          }
+          resolve(result);
+        }),
+      );
     });
 
     child.stdin.once("error", (error) => {
