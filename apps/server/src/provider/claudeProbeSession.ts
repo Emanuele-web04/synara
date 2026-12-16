@@ -3,7 +3,10 @@ import { access } from "node:fs/promises";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { createLogger } from "../logger.ts";
-import { teardownChildProcessTree } from "../platform/supervisedProcessTeardown.ts";
+import {
+  teardownChildProcessTree,
+  teardownProviderProcessTree,
+} from "../platform/supervisedProcessTeardown.ts";
 import { providerUsageReadSignal } from "../providerUsage/http.ts";
 import { loadClaudeAgentSdk, type ClaudeAgentSdkModule } from "./claudeAgentSdk.ts";
 import { spawnOwnedClaudeCodeProcess, type ClaudeOwnedProcess } from "./claudeOwnedProcess.ts";
@@ -69,16 +72,25 @@ export async function withClaudeProbeSession<T>(
   let stopping: Promise<void> | undefined;
   const stop = () =>
     (stopping ??= (async () => {
-      abort.abort();
-      if (!child) return;
+      const owned = child;
       try {
-        await waitForExit(child, GRACEFUL_EXIT_MS);
-        await teardownChildProcessTree(child);
+        if (!owned) return;
+        await teardownChildProcessTree(owned, (tree) =>
+          teardownProviderProcessTree({
+            ...tree,
+            requestExit: () => {
+              abort.abort();
+              return waitForExit(owned, GRACEFUL_EXIT_MS);
+            },
+          }),
+        );
       } catch (cause) {
         log.warn("claude probe session may still be running", {
-          pid: child.pid,
+          pid: owned?.pid,
           message: cause instanceof Error ? cause.message : String(cause),
         });
+      } finally {
+        abort.abort();
       }
     })());
   // Server shutdown aborts the usage signal; a session still settling would otherwise hold the process open.
