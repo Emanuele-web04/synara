@@ -211,12 +211,12 @@ it("zooms the diagram and resets it to fit", async () => {
     expect(canvas.className).not.toContain("cursor-grab");
 
     await page.getByRole("button", { name: "Zoom in" }).click();
-    expect(renderedImage("Review flow")!.style.transform).toContain("scale(1.25)");
+    await expect.poll(() => canvas.dataset.zoom).toBe("1.25");
     expect(canvas.className).toContain("cursor-grab");
     expect(document.querySelector('[aria-label="Reset zoom"]')?.textContent).toBe("125%");
 
     await page.getByRole("button", { name: "Reset zoom" }).click();
-    expect(renderedImage("Review flow")!.style.transform).toContain("scale(1)");
+    await expect.poll(() => canvas.dataset.zoom).toBe("1");
     expect(document.querySelector('[aria-label="Reset zoom"]')?.textContent).toBe("100%");
   } finally {
     await screen.unmount();

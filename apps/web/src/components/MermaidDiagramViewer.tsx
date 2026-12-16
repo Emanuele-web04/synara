@@ -3,7 +3,15 @@
 // Layer: Web markdown presentation component
 // Exports: default MermaidDiagramViewer, type MermaidViewImage
 
-import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import { Maximize2, MinusIcon, PlusIcon, XIcon } from "~/lib/icons";
 import { notifyNativeSurfaceOcclusionChange } from "~/lib/nativeSurfaceOcclusion";
@@ -79,7 +87,7 @@ export default function MermaidDiagramViewer({
           fullScreen
           showCloseButton={false}
           aria-label={image.title}
-          className="flex flex-col bg-[var(--app-chat-code-surface)] text-[var(--color-text-foreground)]"
+          className="flex flex-col bg-background text-[var(--color-text-foreground)]"
         >
           <DiagramSurface
             image={image}
@@ -107,9 +115,12 @@ function DiagramSurface({
   onCloseFullscreen?: () => void;
 }) {
   const { t } = useTranslation();
+  const fullscreen = mode === "fullscreen";
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState(NO_OFFSET);
   const [dragging, setDragging] = useState(false);
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const [inlineBase, setInlineBase] = useState<{ width: number; height: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const dragRef = useRef<{
@@ -120,25 +131,71 @@ function DiagramSurface({
     originY: number;
   } | null>(null);
 
-  const clampOffset = (x: number, y: number, nextScale: number) => {
+  useEffect(() => {
     const canvas = canvasRef.current;
-    const element = imageRef.current;
-    if (!canvas || !element || nextScale <= 1) {
-      return NO_OFFSET;
+    if (!canvas) {
+      return;
     }
-    const maxX = Math.max(0, (element.offsetWidth * nextScale - canvas.clientWidth) / 2);
-    const maxY = Math.max(0, (element.offsetHeight * nextScale - canvas.clientHeight) / 2);
-    return {
-      x: Math.min(maxX, Math.max(-maxX, x)),
-      y: Math.min(maxY, Math.max(-maxY, y)),
+    const update = () => {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      setCanvasSize((current) =>
+        current.width === width && current.height === height ? current : { width, height },
+      );
     };
-  };
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
 
-  const changeZoom = (next: number) => {
-    const clamped = clampZoom(next);
-    setScale(clamped);
-    setOffset((current) => clampOffset(current.x, current.y, clamped));
-  };
+  // Inline diagrams fit the card at 100%. Measure that fitted box so a zoom grows
+  // the image's layout size, which keeps the SVG vector-sharp; a CSS scale would
+  // rasterize it at the fitted size and blur the result.
+  useLayoutEffect(() => {
+    if (fullscreen || scale !== 1) {
+      return;
+    }
+    const element = imageRef.current;
+    if (!element) {
+      return;
+    }
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    setInlineBase((current) =>
+      current && current.width === width && current.height === height ? current : { width, height },
+    );
+  }, [fullscreen, scale, canvasSize.width, image.src]);
+
+  const clampOffset = useCallback(
+    (x: number, y: number) => {
+      const canvas = canvasRef.current;
+      const element = imageRef.current;
+      if (!canvas || !element || scale <= 1) {
+        return NO_OFFSET;
+      }
+      const maxX = Math.max(0, (element.offsetWidth - canvas.clientWidth) / 2);
+      const maxY = Math.max(0, (element.offsetHeight - canvas.clientHeight) / 2);
+      return {
+        x: Math.min(maxX, Math.max(-maxX, x)),
+        y: Math.min(maxY, Math.max(-maxY, y)),
+      };
+    },
+    [scale],
+  );
+
+  // The image changes layout size with the zoom, so clamp after that layout lands.
+  useLayoutEffect(() => {
+    setOffset((current) => {
+      const next = clampOffset(current.x, current.y);
+      return next.x === current.x && next.y === current.y ? current : next;
+    });
+  }, [clampOffset, canvasSize.width, canvasSize.height]);
+
+  const changeZoom = (next: number) => setScale(clampZoom(next));
 
   const resetZoom = () => {
     setScale(1);
@@ -174,7 +231,6 @@ function DiagramSurface({
       clampOffset(
         drag.originX + event.clientX - drag.startX,
         drag.originY + event.clientY - drag.startY,
-        scale,
       ),
     );
   };
@@ -198,7 +254,7 @@ function DiagramSurface({
     <div className="flex shrink-0 items-center gap-0.5">
       <IconButton
         label={t("common:viewerToolbar_zoomOut")}
-        className={mode === "inline" ? "text-white/85" : undefined}
+        className={fullscreen ? undefined : "text-white/85"}
         onClick={() => changeZoom(previousZoom(scale))}
         disabled={scale <= MIN_ZOOM}
       >
@@ -208,20 +264,25 @@ function DiagramSurface({
         type="button"
         aria-label={t("chat:mermaidResetZoom")}
         title={t("chat:mermaidResetZoom")}
-        className="min-w-11 rounded-md px-1 text-ui-xs tabular-nums text-white/80 hover:text-white"
+        className={cn(
+          "min-w-11 rounded-md px-1 text-ui-xs tabular-nums",
+          fullscreen
+            ? "text-muted-foreground hover:text-foreground"
+            : "text-white/80 hover:text-white",
+        )}
         onClick={resetZoom}
       >
         {zoomPercent(scale)}
       </button>
       <IconButton
         label={t("common:viewerToolbar_zoomIn")}
-        className={mode === "inline" ? "text-white/85" : undefined}
+        className={fullscreen ? undefined : "text-white/85"}
         onClick={() => changeZoom(nextZoom(scale))}
         disabled={scale >= MAX_ZOOM}
       >
         <PlusIcon className="size-3" />
       </IconButton>
-      {mode === "fullscreen" ? (
+      {fullscreen ? (
         <IconButton label={t("common:app_close")} onClick={onCloseFullscreen}>
           <XIcon className="size-3" />
         </IconButton>
@@ -237,18 +298,47 @@ function DiagramSurface({
     </div>
   );
 
+  const fitRatio =
+    canvasSize.width > 0 && canvasSize.height > 0
+      ? Math.min(canvasSize.width / image.aspectRatio, canvasSize.height)
+      : 0;
+  const hasFullscreenFit = fullscreen && fitRatio > 0;
+  const showFit = !fullscreen ? scale === 1 : !hasFullscreenFit;
+
+  let imageStyle: CSSProperties;
+  if (!fullscreen) {
+    imageStyle =
+      scale === 1
+        ? { width: `${image.widthEm}em`, height: "auto" }
+        : {
+            width: (inlineBase?.width ?? image.widthEm * 16) * scale,
+            height: inlineBase ? inlineBase.height * scale : "auto",
+          };
+  } else if (hasFullscreenFit) {
+    imageStyle = {
+      width: fitRatio * image.aspectRatio * scale,
+      height: fitRatio * scale,
+    };
+  } else {
+    imageStyle = {};
+  }
+
   const canvas = (
     <div
       ref={canvasRef}
       data-slot="mermaid-diagram-canvas"
+      data-zoom={scale}
       className={cn(
         "relative overflow-hidden",
-        mode === "inline"
-          ? "flex justify-center p-3"
-          : "flex min-h-0 flex-1 items-center justify-center p-6",
+        fullscreen && "h-full w-full",
         scale > 1 && "cursor-grab touch-none select-none",
         dragging && "cursor-grabbing",
       )}
+      style={
+        fullscreen
+          ? undefined
+          : { height: inlineBase ? inlineBase.height : `${image.widthEm / image.aspectRatio}em` }
+      }
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
@@ -260,34 +350,32 @@ function DiagramSurface({
         alt={image.title}
         draggable={false}
         className={cn(
-          "block select-none",
-          mode === "inline" ? "max-w-full" : "max-h-full max-w-full",
+          "absolute left-1/2 top-1/2 select-none",
+          showFit ? "max-h-full max-w-full" : "max-w-none",
         )}
         style={{
-          width: mode === "inline" ? `${image.widthEm}em` : undefined,
-          aspectRatio: String(image.aspectRatio),
-          transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
-          transformOrigin: "center",
+          ...imageStyle,
+          transform: `translate(-50%, -50%) translate3d(${offset.x}px, ${offset.y}px, 0)`,
         }}
         onError={onImageError}
       />
     </div>
   );
 
-  if (mode === "fullscreen") {
+  if (fullscreen) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border-light)] px-3 py-1.5">
           <span className="truncate text-ui-sm text-muted-foreground">{image.title}</span>
           {controls}
         </div>
-        {canvas}
+        <div className="min-h-0 flex-1 p-6">{canvas}</div>
       </div>
     );
   }
 
   return (
-    <div className="relative">
+    <div className="relative p-3">
       <div className="absolute end-2 top-2 z-10 rounded-full border border-white/15 bg-black/60 px-1 py-0.5 backdrop-blur-sm">
         {controls}
       </div>
