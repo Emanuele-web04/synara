@@ -8,6 +8,7 @@ import mermaid from "mermaid";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { MAX_MERMAID_DIAGRAM_LENGTH } from "../lib/syntaxHighlightingLimits";
+import MermaidDiagramViewer from "./MermaidDiagramViewer";
 
 // Mermaid keeps its configuration in module state, so initialization and rendering
 // run through one queue; two diagrams with different themes must not exchange them.
@@ -224,19 +225,15 @@ export default function MermaidDiagram({
   return (
     <div ref={hostRef}>
       {currentImage ? (
-        <div className="flex justify-center p-3">
-          {/* An SVG image is passive: no injected DOM, click handlers or scripts. */}
-          <img
-            src={currentImage.url}
-            alt={currentImage.title}
-            className="block h-auto max-w-full"
-            style={{
-              width: `${currentImage.widthEm}em`,
-              aspectRatio: String(currentImage.aspectRatio),
-            }}
-            onError={handleImageError}
-          />
-        </div>
+        <MermaidDiagramViewer
+          image={{
+            src: currentImage.url,
+            title: currentImage.title,
+            widthEm: currentImage.widthEm,
+            aspectRatio: currentImage.aspectRatio,
+          }}
+          onImageError={handleImageError}
+        />
       ) : status === "failed" ? (
         fallback
       ) : (
