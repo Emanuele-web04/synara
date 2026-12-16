@@ -18,6 +18,7 @@ import {
   useComposerThreadDraft,
   useEffectiveComposerModelState,
 } from "../../composerDraftStore";
+import { computedColorAlpha } from "../../lib/glassOverlayCutout";
 import { STARRED_MODELS_STORAGE_KEY, type StarredModel } from "../../lib/starredModels";
 import { type ProviderModelOption } from "../../providerModelOptions";
 import {
@@ -700,11 +701,18 @@ describe("ComposerModelPicker", () => {
       },
     };
     const screen = await mountPicker(props);
+    const { dataset } = document.documentElement;
+    const previousMaterial = dataset.windowMaterial;
+    dataset.windowMaterial = "translucent";
     try {
       const speed = page.getByRole("menuitem", { name: "Speed", exact: true });
       await speed.click();
       await expect.element(page.getByText("2x speed, increased usage")).toBeVisible();
       const ultrafast = page.getByRole("menuitemradio", { name: "Ultrafast", exact: true });
+      const popup = ultrafast.element().closest('[data-slot="menu-sub-content"]')!;
+      expect(computedColorAlpha(getComputedStyle(popup).backgroundColor)).toBeGreaterThanOrEqual(
+        0.95,
+      );
       await ultrafast.click();
       await expect.element(speed).toHaveAttribute("aria-description", "Ultrafast");
 
@@ -717,6 +725,8 @@ describe("ComposerModelPicker", () => {
       await expect.element(page.getByRole("button", { name: "Fast mode" })).toBeVisible();
       await expect.element(speed).not.toBeInTheDocument();
     } finally {
+      if (previousMaterial === undefined) delete dataset.windowMaterial;
+      else dataset.windowMaterial = previousMaterial;
       await screen.unmount();
     }
   });
