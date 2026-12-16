@@ -3,6 +3,7 @@ import {
   isCodexActivityStatusWorkEntry,
 } from "../components/chat/agentActivity.logic";
 import {
+  workEntryDiffStats,
   workEntryDisplayParts,
   workEntryFailureMetaText,
   workEntryHasInlineDetails,
@@ -13,7 +14,7 @@ import {
 import { multiFileEditLabel } from "../components/chat/toolCallGroup.logic";
 import { basenameOfPath } from "../file-icons";
 import type { t as translateMessage } from "../i18n";
-import { fileDiffStatsByPath, resolveFileDiffStatByChangedPath } from "../lib/diffTheme";
+import { resolveFileDiffStatByChangedPath } from "../lib/diffTheme";
 import { BackgroundTrayIcon, BotIcon, PencilIcon } from "../lib/icons";
 import { deriveLiteralCommand } from "../lib/toolCallLabel";
 import { isFileChangeWorkLogEntry, type WorkLogEntry } from "../session-logic";
@@ -63,7 +64,7 @@ export function describeIslandWork(
   const details = opens ? { details: () => describeIslandWorkDetails(entry, t, format) } : {};
   const changedFiles = isFileChangeWorkLogEntry(entry) ? (entry.changedFiles ?? []) : [];
   if (changedFiles.length > 0) {
-    const stats = fileDiffStatsByPath(entry.toolDetails?.diff);
+    const stats = workEntryDiffStats(entry);
     return changedFiles.map((path) => {
       const stat = resolveFileDiffStatByChangedPath(stats, path, changedFiles.length);
       return {

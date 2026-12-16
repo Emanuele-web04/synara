@@ -1,7 +1,7 @@
-import type { ModelSelection, TurnId } from "@synara/contracts";
-import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
+import type { TurnId } from "@synara/contracts";
 import {
   createElement,
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -45,8 +45,6 @@ import { TaskListCard } from "./TaskListCard";
 import { describeLinkChip } from "~/lib/linkChips";
 import { computerToolName, describeComputerToolCall } from "~/lib/computerToolPresentation";
 import { cn } from "~/lib/utils";
-import type { FastModeNotice } from "~/lib/fastModeState";
-import { formatThreadModelSummaryLabel, resolveThreadModelSummary } from "~/lib/threadModelSummary";
 
 import { isFileChangeWorkLogEntry, type WorkLogEntry } from "../../session-logic";
 import {
@@ -74,6 +72,11 @@ import { McpServerIcon } from "./McpServerIcon";
 import { normalizeCompactToolLabel } from "./MessagesTimeline.logic";
 import { SynaraLogo } from "@synara/profile-ui/logo";
 import { ToolCallDetailsContent } from "./ToolCallDetailsDialog";
+import {
+  providerContextSections,
+  providerHandoffSections,
+  type WorkDetailSection,
+} from "./workDetailSections";
 import { DisclosureChevron } from "../ui/DisclosureChevron";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -583,6 +586,16 @@ function ToolRowTooltip(props: { content: ReactNode; children: ReactElement }) {
   );
 }
 
+export function workEntryDiffStats(
+  workEntry: TimelineWorkEntry,
+): ReadonlyMap<string, { additions: number; deletions: number }> {
+  const details = workEntry.toolDetails;
+  // A patch cut to fit the stored activity would count only the lines that were kept.
+  return isFileChangeWorkEntry(workEntry) && !details?.output?.truncated
+    ? fileDiffStatsByPath(details?.diff)
+    : EMPTY_FILE_DIFF_STATS;
+}
+
 export function workEntryHasInlineDetails(
   workEntry: TimelineWorkEntry,
   opensReadFile: boolean,
@@ -689,13 +702,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   const providerHandoff = workEntry.providerHandoff;
   const monitorNotification = workEntry.monitorNotification;
   const opener = useWorkspaceFileOpener();
-  const toolDiffStatsByPath = useMemo(
-    () =>
-      isFileChangeWorkEntry(workEntry)
-        ? fileDiffStatsByPath(workEntry.toolDetails?.diff)
-        : EMPTY_FILE_DIFF_STATS,
-    [workEntry],
-  );
+  const toolDiffStatsByPath = useMemo(() => workEntryDiffStats(workEntry), [workEntry]);
   const isSubagentTaskRow = workEntry.itemType === "collab_agent_tool_call";
   const liveActivityNowMs = useLiveActivityNow(
     isSubagentTaskRow ? workEntry.liveActivity : undefined,
@@ -1075,170 +1082,70 @@ function AgentActivityOpenSurface(props: {
   return <ToolRowTooltip content={props.tooltip}>{surface}</ToolRowTooltip>;
 }
 
-export function providerContextLifecycleReasonLabel(
-  reason: NonNullable<TimelineWorkEntry["providerContextLifecycle"]>["restartReason"],
-): string {
-  switch (reason) {
-    case "conversation-rebuilt":
-      return t("chat:conversationRebuiltFromASummary");
-    case "fork-from-earlier-turn":
-      return t("chat:forkRebuiltUpToTheChosenTurn");
-    case "fresh-session":
-      return t("chat:newSessionStarted");
-    case "interrupt-escalation":
-      return t("chat:turnStopEscalatedToASessionRestart");
-    case "native-history-unavailable":
-      return t("chat:previousHistoryUnavailable");
-    case "native-resume-failed":
-      return t("chat:couldNotResumeThePreviousSession");
-  }
+function ProviderDetailSections({
+  sections,
+  source,
+}: {
+  sections: ReadonlyArray<WorkDetailSection>;
+  source: "context" | "handoff";
+}) {
+  return sections.map((section) =>
+    section.kind === "fields" ? (
+      <dl
+        key={section.kind}
+        className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 text-ui-sm"
+      >
+        {section.fields.map((field) => (
+          <Fragment key={field.label}>
+            <dt className="text-[var(--color-text-foreground-tertiary)]">{field.label}</dt>
+            <dd className="text-foreground">{field.value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    ) : section.kind === "code" ? (
+      <section key={section.kind} className="space-y-2">
+        <h3 className="text-ui-sm font-medium text-[var(--color-text-foreground-tertiary)]">
+          {section.title}
+        </h3>
+        <pre
+          className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 font-chat-code text-chat-code leading-relaxed text-foreground"
+          data-session-context-recap-preview={source === "context" ? "true" : undefined}
+          data-provider-handoff-context={source === "handoff" ? "true" : undefined}
+        >
+          {section.text}
+        </pre>
+        {section.hint ? (
+          <p className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">{section.hint}</p>
+        ) : null}
+      </section>
+    ) : null,
+  );
 }
 
 function ProviderContextLifecycleDetails(props: {
   info: NonNullable<TimelineWorkEntry["providerContextLifecycle"]>;
 }) {
   const { t, formatLocale } = useTranslation();
-
-  const { info } = props;
-  const provider =
-    PROVIDER_DESCRIPTORS.find((descriptor) => descriptor.kind === info.provider)?.displayName ??
-    info.provider;
   return (
     <div className="space-y-3" data-provider-context-lifecycle-details="true">
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 text-ui-sm">
-        <dt className="text-[var(--color-text-foreground-tertiary)]">
-          {t("workspace:models_customModelProvider")}
-        </dt>
-        <dd className="text-foreground">{provider}</dd>
-        <dt className="text-[var(--color-text-foreground-tertiary)]">
-          {t("chat:previousHistory")}
-        </dt>
-        <dd className="text-foreground">
-          {info.nativeHistory === "available" ? t("chat:available") : t("chat:lost")}
-        </dd>
-        <dt className="text-[var(--color-text-foreground-tertiary)]">
-          {t("chat:sessionRestarted")}
-        </dt>
-        <dd className="text-foreground">
-          {info.sessionRestarted ? t("chat:common_yes") : t("chat:common_no")}
-        </dd>
-        <dt className="text-[var(--color-text-foreground-tertiary)]">{t("chat:why")}</dt>
-        <dd className="text-foreground">
-          {providerContextLifecycleReasonLabel(info.restartReason)}
-        </dd>
-        <dt className="text-[var(--color-text-foreground-tertiary)]">
-          {t("chat:summaryIncluded")}
-        </dt>
-        <dd className="text-foreground">
-          {info.recapInjected
-            ? t("chat:characters", {
-                value0: info.recapCharacters.toLocaleString(formatLocale),
-              })
-            : t("chat:common_no")}
-        </dd>
-      </dl>
-      {info.recapPreview ? (
-        <section className="space-y-2">
-          <h3 className="text-ui-sm font-medium text-[var(--color-text-foreground-tertiary)]">
-            {t("chat:summaryPreview")}
-          </h3>
-          <pre
-            className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 font-chat-code text-chat-code leading-relaxed text-foreground"
-            data-session-context-recap-preview="true"
-          >
-            {info.recapPreview}
-          </pre>
-          {info.recapPreviewTruncated ? (
-            <p className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-              {t("chat:showingAShortPreviewOfTheSummarySentWith")}
-            </p>
-          ) : null}
-        </section>
-      ) : null}
+      <ProviderDetailSections
+        source="context"
+        sections={providerContextSections(props.info, t, formatLocale)}
+      />
     </div>
   );
-}
-
-export function providerModelLabel(
-  selection: ModelSelection,
-  fastModeNotice: FastModeNotice | null | undefined,
-  translate: typeof t,
-): string {
-  const displayName =
-    PROVIDER_DESCRIPTORS.find((descriptor) => descriptor.kind === selection.provider)
-      ?.displayName ?? selection.provider;
-  const summary = resolveThreadModelSummary(selection, undefined, translate);
-  const modelLabel = summary
-    ? translate("common:symbol6", {
-        value0: formatThreadModelSummaryLabel(summary),
-        value1: summary.fastMode
-          ? ` · ${fastModeNotice?.label ?? translate("chat:traitsPicker_fast")}`
-          : "",
-      })
-    : selection.model;
-  return translate("common:symbol9", {
-    value0: displayName,
-    value1: modelLabel,
-  });
 }
 
 export function ProviderHandoffDetails(props: {
   info: NonNullable<TimelineWorkEntry["providerHandoff"]>;
 }) {
   const { t, formatLocale } = useTranslation();
-
-  const { info } = props;
   return (
     <div className="space-y-3" data-provider-handoff-details="true">
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 text-ui-sm">
-        <dt className="text-[var(--color-text-foreground-tertiary)]">{t("chat:from")}</dt>
-        <dd className="text-foreground">
-          {providerModelLabel(info.sourceModelSelection, info.sourceFastModeNotice, t)}
-        </dd>
-        <dt className="text-[var(--color-text-foreground-tertiary)]">{t("chat:to")}</dt>
-        <dd className="text-foreground">
-          {providerModelLabel(info.targetModelSelection, info.targetFastModeNotice, t)}
-        </dd>
-        {info.status === "failed" ? (
-          <>
-            <dt className="text-[var(--color-text-foreground-tertiary)]">
-              {t("chat:providerUsage_error")}
-            </dt>
-            <dd className="text-foreground">
-              {info.failureDetail ?? t("chat:theSessionDidNotStart")}
-            </dd>
-          </>
-        ) : (
-          <>
-            <dt className="text-[var(--color-text-foreground-tertiary)]">
-              {t("chat:traitsPicker_context")}
-            </dt>
-            <dd className="text-foreground">
-              {info.contextText
-                ? t("chat:characters", {
-                    value0: info.contextText.length.toLocaleString(formatLocale),
-                  })
-                : t("chat:none")}
-            </dd>
-          </>
-        )}
-      </dl>
-      {info.status === "completed" && info.contextText ? (
-        <section className="space-y-2">
-          <h3 className="text-ui-sm font-medium text-[var(--color-text-foreground-tertiary)]">
-            {t("chat:transferredContext")}
-          </h3>
-          <pre
-            className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 font-chat-code text-chat-code leading-relaxed text-foreground"
-            data-provider-handoff-context="true"
-          >
-            {info.contextText}
-          </pre>
-          <p className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-            {t("chat:sentAheadOfYourNextMessageSoTheNew")}
-          </p>
-        </section>
-      ) : null}
+      <ProviderDetailSections
+        source="handoff"
+        sections={providerHandoffSections(props.info, t, formatLocale)}
+      />
     </div>
   );
 }

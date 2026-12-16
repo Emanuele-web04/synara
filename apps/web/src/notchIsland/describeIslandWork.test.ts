@@ -66,6 +66,31 @@ describe("describeIslandWork", () => {
     }
   });
 
+  it("counts changed lines from a whole patch, never from a cut one", () => {
+    const edit = (truncated: boolean) =>
+      describeIslandWork(
+        entry({
+          itemType: "file_change",
+          changedFiles: ["/work/a.ts"],
+          toolDetails: {
+            kind: "file-change",
+            title: "Edit",
+            diff: "--- /work/a.ts\n+++ /work/a.ts\n@@ -1,1 +1,2 @@\n-x\n+y\n+z",
+            ...(truncated ? { output: { truncated } } : {}),
+          },
+        }),
+        t,
+        FORMAT,
+      )[0];
+    expect(edit(false)).toMatchObject({ added: 2, removed: 1 });
+    expect(edit(true)).toMatchObject({ added: 0, removed: 0 });
+    expect(
+      edit(true)
+        ?.details?.()
+        .map((block) => block.text),
+    ).toContain("Truncated");
+  });
+
   it("labels split output and puts the exit code under the last block", () => {
     expect(
       open(
