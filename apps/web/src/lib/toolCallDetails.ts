@@ -1,4 +1,5 @@
 import type { ToolLifecycleItemType } from "@synara/contracts";
+import { codexFileChangeDiff } from "./codexFileChangeDiff";
 import { stripTrailingToolExitCode as stripTrailingExitCode } from "@synara/shared/toolOutputSummary";
 
 type WorkLogRequestKind = "command" | "file-read" | "file-change" | "permissions" | "tool";
@@ -155,6 +156,7 @@ function extractToolOutputDetails(input: {
       rawOutput?.output,
       rawOutput?.content,
       data?.output,
+      item?.aggregatedOutput,
       itemResult?.output,
       itemResult?.content,
       result?.output,
@@ -177,6 +179,7 @@ function extractToolOutputDetails(input: {
     rawOutput?.exitCode,
     rawOutput?.code,
     data?.exitCode,
+    item?.exitCode,
     itemResult?.exitCode,
     result?.exitCode,
     outputExitCode(input.detail),
@@ -221,6 +224,7 @@ function extractUnifiedDiff(payload: Record<string, unknown> | null): string | u
     itemResult?.unifiedDiff,
     itemResult?.diff,
     itemResult?.patch,
+    codexFileChangeDiff(item?.changes),
   );
 }
 
