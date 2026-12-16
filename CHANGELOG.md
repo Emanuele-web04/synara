@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+## 2.4.1 — 2026-12-16
+
+**Inspect commands and diffs from the Mac notch, prepare long chats in the background and explore diagrams full screen.** This Stable release covers all 15 pull requests merged since [v2.4.0](https://github.com/Emanuele-web04/synara/compare/v2.4.0...v2.4.1).
+
+### Added
+
+- **Follow a run from the Mac notch.** With Synara Alto, hover over the Notch island and right-click a chat. Related tool calls now fold together. Expand a group to see what ran, how long it took and which files changed, with additions and deletions for each file. Finished turns follow your Fold finished turns setting. ([#2735](https://github.com/Emanuele-web04/synara/pull/2735))
+- **Inspect a failed command without leaving your app.** Click a command in the island to read its output and exit code. Select the error text to copy it, or open a file edit to compare the diff. Long results scroll separately. For output over 8,000 characters, the preview keeps the beginning and end. In the main chat, existing Codex conversations now show saved output, exit codes and inline diffs too. Partial diffs omit line counts. ([#2741](https://github.com/Emanuele-web04/synara/pull/2741))
+- **Prepare long chats for the next message.** Turn on Background compaction in Settings → Chats → Conversation to reduce pauses when context fills up. It is off by default because a summary can cost tokens even if you never use it. ([#2730](https://github.com/Emanuele-web04/synara/pull/2730))
+- **Keep typing while Claude prepares a summary.** With auto-compact enabled, Claude Code compacts a copy between turns. Send a message before it finishes and the original session continues immediately. Synara uses the copy only after checking the summary, the smaller context and both transcripts. Codex 0.169.0 and later handle compaction natively and respect your existing account or profile setting. ([#2730](https://github.com/Emanuele-web04/synara/pull/2730))
+- **Explore large Mermaid diagrams.** Open a diagram full screen to trace a long path. Zoom from 50% to 300%, drag to pan and click the percentage to fit the diagram again. Press Escape to return to the conversation. Copy still gives you the Mermaid source. ([#2734](https://github.com/Emanuele-web04/synara/pull/2734))
+- **Mark chats as read from Projects.** Use the double check mark in the Projects header to clear unread chats across Spaces on this computer. Chats in hubs, snoozed chats and chats on other computers keep their status. ([#2740](https://github.com/Emanuele-web04/synara/pull/2740))
+- **Run project setup from a paired iPhone or iPad.** A compatible paired client can ask the host to run the project’s saved setup action in a new worktree. Setup continues for up to ten minutes even if the phone disconnects. Reconnecting can retrieve the result without installing dependencies twice. ([#2731](https://github.com/Emanuele-web04/synara/pull/2731))
+
+### Changed
+
+- **Give the composer more room.** Once a chat starts, compact views such as pop-outs, Design, the editor and Mates tasks drop the Local and branch pickers. Permissions, the model and the context indicator stay within reach. New chats still let you choose where to work. ([#2732](https://github.com/Emanuele-web04/synara/pull/2732))
+- **Find matches with fewer file reads.** Workspace content search stops scheduling reads once it has enough matches in order. It can cancel work when a search is abandoned and uses a faster path for plain ASCII while preserving Unicode matching. ([#2737](https://github.com/Emanuele-web04/synara/pull/2737))
+- **Count changes in large untracked files with less memory.** Git status reads untracked files in small chunks instead of loading each file into memory. Binary files are still detected throughout the scan. Files over 512 MiB skip line counting. ([#2739](https://github.com/Emanuele-web04/synara/pull/2739))
+- **Load less code at startup.** The Notch island now uses Synara’s existing icon renderer. This removes a separate rendering library from the initial web bundle while keeping provider and tool icons consistent. ([#2736](https://github.com/Emanuele-web04/synara/pull/2736))
+
+### Fixed
+
+- **Release old conversations when switching chats.** The chat window can now release earlier transcripts held by old callbacks. Tool output and nested activity count toward the thread cache limit, including data that arrives late. Visible chats, active work and pending decisions stay protected. ([#2743](https://github.com/Emanuele-web04/synara/pull/2743))
+- **Reduce background interference with Claude sign-in.** Health and usage checks no longer run claude auth status, and the periodic credential check is gone. This reduces the risk of interrupting a login renewal. A request that receives an authentication error during a turn can still retry once. ([#2733](https://github.com/Emanuele-web04/synara/pull/2733))
+- **Keep Git status current after a refresh.** A slow status check can no longer replace a newer result after a refresh. Local checks also skip remote lookups when the view does not need them. ([#2738](https://github.com/Emanuele-web04/synara/pull/2738))
+- **Keep diagrams steady as they load.** A placeholder holds the diagram’s place while it renders, avoiding a flash of source code. If rendering fails, the original code remains readable. ([#2734](https://github.com/Emanuele-web04/synara/pull/2734))
+- **Read the speed menu over a translucent picker.** Standard, Fast and Ultrafast now have a more opaque background in translucent windows so model names underneath no longer show through. ([#2729](https://github.com/Emanuele-web04/synara/pull/2729))
+- **Keep attachments inside their folder.** Synara rejects relative paths that climb above the attachments directory, including paths that mix forward slashes and backslashes. ([#2742](https://github.com/Emanuele-web04/synara/pull/2742))
+
+### Verification
+
+Check the [release assets](https://github.com/Emanuele-web04/synara/releases/tag/v2.4.1) for platform provenance and update manifests. The Windows installer for this version is unsigned.
+
 ## 2.4.0 — 2026-12-15
 
 **Start a chat from any Mac app, follow agents from the notch and review several changes in one comment.** This Stable release covers all 19 pull requests merged since [v2.3.0](https://github.com/Emanuele-web04/synara/compare/v2.3.0...v2.4.0).

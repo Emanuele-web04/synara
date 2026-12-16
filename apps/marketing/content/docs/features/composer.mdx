@@ -17,6 +17,12 @@ To float an existing thread, right-click the chat in the sidebar and choose **Po
 
 If the main window is closed, the shortcut brings Synara forward. If another app uses the shortcut, change or remove **Quick chat** in [Keyboard shortcuts](/docs/reference/keyboard-shortcuts).
 
+## Background compaction
+
+Turn on Background compaction in Settings → Chats → Conversation to reduce pauses when context fills up. It is off by default because a summary can cost tokens even if you never use it.
+
+With auto-compact enabled, Claude Code compacts a copy between turns. Send a message before it finishes and the original session continues immediately. Synara uses the copy only after checking the summary, the smaller context and both transcripts. Codex 0.169.0 and later handle compaction natively and respect your existing account or profile setting. A long turn can still fill the context window while tools are running.
+
 ## Notch island
 
 **Synara Alto · macOS**. While you work in another app, hover over the notch to see which chats need a decision, which agents are working and which replies are ready. On a display without a notch, hover over the small pill at the top center.
@@ -32,9 +38,13 @@ If the main window is closed, the shortcut brings Synara forward. If another app
 
 Right-click or Control-click a row to read that chat in the island. You can reply, respond to a pending approval or stop a running turn. Choose **Pop out** for a floating mini chat, or press **Escape** to close the docked chat.
 
+Related tool calls now fold together. Expand a group to see what ran, how long it took and which files changed, with additions and deletions for each file. Finished turns follow your Fold finished turns setting.
+
+Click a command in the island to read its output and exit code. Select the error text to copy it, or open a file edit to compare the diff. Long results scroll separately. For output over 8,000 characters, the preview keeps the beginning and end. In the main chat, existing Codex conversations now show saved output, exit codes and inline diffs too. Partial diffs omit line counts. File reads and other actions that need a separate panel still open in the main app only.
+
 The island is on by default for eligible accounts. Use **Settings → Notifications → Notch island** to turn it off. Quick chat and mini chat still work with the island off.
 
-Source evidence: Synara v2.4.0 `KEYBINDINGS.md`, `apps/desktop/src/notchIsland.ts`, `apps/desktop/native/appsnap/NotchIslandController.swift` and `apps/web/src/notchIsland/NotchIslandChatBridge.tsx`.
+Source evidence: Synara v2.4.1 `KEYBINDINGS.md`, `apps/desktop/src/notchIsland.ts`, `apps/desktop/native/appsnap/NotchIslandController.swift` and `apps/web/src/notchIsland/NotchIslandChatBridge.tsx`.
 
 ## Compact composer and work capsules
 

@@ -14,6 +14,10 @@ A Git worktree gives a task a separate working directory and checked-out branch 
 
 A separate conversation is not filesystem isolation. Two tasks using the same local checkout can overwrite files, invalidate tests, and confuse Git state.
 
+## Setup from a paired device
+
+A compatible paired client can ask the host to run the project’s saved setup action in a new worktree. Setup continues for up to ten minutes even if the phone disconnects. Reconnecting can retrieve the result without installing dependencies twice. The host keeps the result for 15 minutes. Removing the worktree stops setup.
+
 ## Before creating the worktree
 
 Choose a branch in **From**. Synara remembers it per project. If it disappears or you have never chosen one, Synara uses the branch checked out in the project folder.

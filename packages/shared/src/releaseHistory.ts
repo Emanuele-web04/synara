@@ -16,6 +16,113 @@ export interface ChangelogEntry {
 }
 
 const archive = {
+  "2.4.1": {
+    date: "Dec 16",
+    features: [
+      {
+        id: "follow-a-run-from-the-mac-notch",
+        title: "Follow a run from the Mac notch",
+        description:
+          "With Synara Alto, hover over the Notch island and right-click a chat. Related tool calls now fold together. Expand a group to see what ran, how long it took and which files changed, with additions and deletions for each file. Finished turns follow your Fold finished turns setting.",
+      },
+      {
+        id: "inspect-a-failed-command-without-leaving-your-app",
+        title: "Inspect a failed command without leaving your app",
+        description:
+          "Click a command in the island to read its output and exit code. Select the error text to copy it, or open a file edit to compare the diff. Long results scroll separately. For output over 8,000 characters, the preview keeps the beginning and end. In the main chat, existing Codex conversations now show saved output, exit codes and inline diffs too. Partial diffs omit line counts.",
+      },
+      {
+        id: "prepare-long-chats-for-the-next-message",
+        title: "Prepare long chats for the next message",
+        description:
+          "Turn on Background compaction in Settings → Chats → Conversation to reduce pauses when context fills up. It is off by default because a summary can cost tokens even if you never use it.",
+      },
+      {
+        id: "keep-typing-while-claude-prepares-a-summary",
+        title: "Keep typing while Claude prepares a summary",
+        description:
+          "With auto-compact enabled, Claude Code compacts a copy between turns. Send a message before it finishes and the original session continues immediately. Synara uses the copy only after checking the summary, the smaller context and both transcripts. Codex 0.169.0 and later handle compaction natively and respect your existing account or profile setting.",
+      },
+      {
+        id: "explore-large-mermaid-diagrams",
+        title: "Explore large Mermaid diagrams",
+        description:
+          "Open a diagram full screen to trace a long path. Zoom from 50% to 300%, drag to pan and click the percentage to fit the diagram again. Press Escape to return to the conversation. Copy still gives you the Mermaid source.",
+      },
+      {
+        id: "mark-chats-as-read-from-projects",
+        title: "Mark chats as read from Projects",
+        description:
+          "Use the double check mark in the Projects header to clear unread chats across Spaces on this computer. Chats in hubs, snoozed chats and chats on other computers keep their status.",
+      },
+      {
+        id: "run-project-setup-from-a-paired-iphone-or-ipad",
+        title: "Run project setup from a paired iPhone or iPad",
+        description:
+          "A compatible paired client can ask the host to run the project’s saved setup action in a new worktree. Setup continues for up to ten minutes even if the phone disconnects. Reconnecting can retrieve the result without installing dependencies twice.",
+      },
+      {
+        id: "give-the-composer-more-room",
+        title: "Give the composer more room",
+        description:
+          "Once a chat starts, compact views such as pop-outs, Design, the editor and Mates tasks drop the Local and branch pickers. Permissions, the model and the context indicator stay within reach. New chats still let you choose where to work.",
+      },
+      {
+        id: "find-matches-with-fewer-file-reads",
+        title: "Find matches with fewer file reads",
+        description:
+          "Workspace content search stops scheduling reads once it has enough matches in order. It can cancel work when a search is abandoned and uses a faster path for plain ASCII while preserving Unicode matching.",
+      },
+      {
+        id: "count-changes-in-large-untracked-files-with-less-memory",
+        title: "Count changes in large untracked files with less memory",
+        description:
+          "Git status reads untracked files in small chunks instead of loading each file into memory. Binary files are still detected throughout the scan. Files over 512 MiB skip line counting.",
+      },
+      {
+        id: "load-less-code-at-startup",
+        title: "Load less code at startup",
+        description:
+          "The Notch island now uses Synara’s existing icon renderer. This removes a separate rendering library from the initial web bundle while keeping provider and tool icons consistent.",
+      },
+      {
+        id: "release-old-conversations-when-switching-chats",
+        title: "Release old conversations when switching chats",
+        description:
+          "The chat window can now release earlier transcripts held by old callbacks. Tool output and nested activity count toward the thread cache limit, including data that arrives late. Visible chats, active work and pending decisions stay protected.",
+      },
+      {
+        id: "reduce-background-interference-with-claude-sign-in",
+        title: "Reduce background interference with Claude sign-in",
+        description:
+          "Health and usage checks no longer run claude auth status, and the periodic credential check is gone. This reduces the risk of interrupting a login renewal. A request that receives an authentication error during a turn can still retry once.",
+      },
+      {
+        id: "keep-git-status-current-after-a-refresh",
+        title: "Keep Git status current after a refresh",
+        description:
+          "A slow status check can no longer replace a newer result after a refresh. Local checks also skip remote lookups when the view does not need them.",
+      },
+      {
+        id: "keep-diagrams-steady-as-they-load",
+        title: "Keep diagrams steady as they load",
+        description:
+          "A placeholder holds the diagram’s place while it renders, avoiding a flash of source code. If rendering fails, the original code remains readable.",
+      },
+      {
+        id: "read-the-speed-menu-over-a-translucent-picker",
+        title: "Read the speed menu over a translucent picker",
+        description:
+          "Standard, Fast and Ultrafast now have a more opaque background in translucent windows so model names underneath no longer show through.",
+      },
+      {
+        id: "keep-attachments-inside-their-folder",
+        title: "Keep attachments inside their folder",
+        description:
+          "Synara rejects relative paths that climb above the attachments directory, including paths that mix forward slashes and backslashes.",
+      },
+    ],
+  },
   "2.4.0": {
     date: "Dec 15",
     features: [
