@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runProcess } from "./processRunner";
 
@@ -142,7 +142,8 @@ describe.skipIf(process.platform === "win32")("owned process tree", () => {
 
     await expect(running).rejects.toThrow(cause === "timeout" ? "timed out" : "aborted");
     expect(grandchild).toBeGreaterThan(1);
-    expect(() => process.kill(grandchild, 0)).toThrow("ESRCH");
+    // A killed process stays visible until the system reaps it; a surviving sleep would outlast this.
+    await vi.waitFor(() => expect(() => process.kill(grandchild, 0)).toThrow("ESRCH"), 3_000);
   });
 });
 
