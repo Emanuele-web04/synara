@@ -147,6 +147,30 @@ describe.skipIf(process.platform === "win32")("owned process tree", () => {
   });
 });
 
+describe.skipIf(process.platform === "win32")("owned process that ignores SIGTERM", () => {
+  it.each(["abort", "output limit"] as const)("is gone before %s settles", async (cause) => {
+    const controller = new AbortController();
+    let grandchild = 0;
+    const running = runProcess(
+      "/bin/sh",
+      ["-c", '(trap "" TERM; sleep 30) >/dev/null 2>&1 & echo $!; wait'],
+      {
+        ownsProcessTree: true,
+        signal: controller.signal,
+        maxBufferBytes: cause === "output limit" ? 1 : undefined,
+        onStdoutChunk: (chunk) => {
+          grandchild = Number(chunk.trim());
+          if (cause === "abort") setTimeout(() => controller.abort(), 100);
+        },
+      },
+    );
+
+    await expect(running).rejects.toThrow(cause === "abort" ? "aborted" : "buffer limit");
+    // Shorter than the grace period before SIGKILL, so an early settle fails here.
+    await vi.waitFor(() => expect(() => process.kill(grandchild, 0)).toThrow("ESRCH"), 500);
+  });
+});
+
 describe.skipIf(process.platform === "win32")("cancellation without ps on PATH", () => {
   it.each(["timeout", "abort"] as const)("terminates an owned child on %s", async (cause) => {
     const previousPath = process.env.PATH;

@@ -162,19 +162,29 @@ export async function runProcess(
       }, 1_000);
     };
 
+    let treeTeardown: Promise<void> | null = null;
     const terminate = (): void => {
       if (!options.ownsProcessTree) {
         killChild(child, "SIGTERM");
         scheduleForceKill();
         return;
       }
-      void teardownChildProcessTree(child)
-        .catch(() => killChild(child, "SIGKILL"))
+      treeTeardown ??= teardownChildProcessTree(child)
+        .then(
+          () => undefined,
+          () => killChild(child, "SIGKILL"),
+        )
         .then(() => {
           // A survivor holding the pipes would keep "close", and so the caller, waiting.
           child.stdout.destroy();
           child.stderr.destroy();
         });
+    };
+
+    // The command can exit, closing its pipes, while something it started is still being stopped.
+    const afterTreeTeardown = (settle: () => void): void => {
+      if (treeTeardown) void treeTeardown.then(settle);
+      else settle();
     };
 
     const onAbort = (): void => {
@@ -209,9 +219,11 @@ export async function runProcess(
     const fail = (error: Error): void => {
       if (options.ownsProcessTree) terminate();
       else killChild(child, "SIGTERM");
-      finalize(() => {
-        reject(error);
-      });
+      afterTreeTeardown(() =>
+        finalize(() => {
+          reject(error);
+        }),
+      );
     };
 
     const appendOutput = (stream: "stdout" | "stderr", chunk: Buffer | string): Error | null => {
@@ -321,17 +333,19 @@ export async function runProcess(
         stderrTruncated,
       };
 
-      finalize(() => {
-        if (aborted) {
-          reject(processAbortError());
-          return;
-        }
-        if (!options.allowNonZeroExit && (timedOut || (code !== null && code !== 0))) {
-          reject(normalizeExitError(command, args, result));
-          return;
-        }
-        resolve(result);
-      });
+      afterTreeTeardown(() =>
+        finalize(() => {
+          if (aborted) {
+            reject(processAbortError());
+            return;
+          }
+          if (!options.allowNonZeroExit && (timedOut || (code !== null && code !== 0))) {
+            reject(normalizeExitError(command, args, result));
+            return;
+          }
+          resolve(result);
+        }),
+      );
     });
 
     child.stdin.once("error", (error) => {
