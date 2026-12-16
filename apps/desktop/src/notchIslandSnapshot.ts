@@ -4,13 +4,16 @@
 // Layer: Desktop main process (pure; no Electron)
 // Depends on: the snapshot contract in @synara/contracts.
 
-import type {
-  DesktopNotchIslandChat,
-  DesktopNotchIslandChatApproval,
-  DesktopNotchIslandChatItem,
-  DesktopNotchIslandRow,
-  DesktopNotchIslandRowState,
-  DesktopNotchIslandSnapshot,
+import {
+  type DesktopNotchIslandChat,
+  type DesktopNotchIslandChatApproval,
+  type DesktopNotchIslandChatDetail,
+  type DesktopNotchIslandChatItem,
+  type DesktopNotchIslandChatItemKind,
+  type DesktopNotchIslandRow,
+  type DesktopNotchIslandRowState,
+  type DesktopNotchIslandSnapshot,
+  NOTCH_ISLAND_CHAT_LIMITS,
 } from "@synara/contracts";
 
 /** Rows the open island has room for. */
@@ -159,21 +162,27 @@ export function encodeNotchIslandIconsCommand(icons: Readonly<Record<string, str
 // ── The chat opened from the island ──────────────────────────────────────────
 
 /** The newest lines of the transcript; the island is for a glance, not the whole chat. */
-export const MAX_NOTCH_ISLAND_CHAT_ITEMS = 40;
-const MAX_CHAT_ITEM_LENGTH = 4_000;
-const MAX_CHAT_TOOL_LENGTH = 240;
-/** Keeps one stdin line well under the helper's 256 KB limit, escapes included. */
-const MAX_CHAT_TOTAL_LENGTH = 48_000;
+const MAX_CHAT_LINE_LENGTH = 240;
+const MAX_CHAT_LINE_META_LENGTH = 60;
+const MAX_CHAT_LINE_COUNT = 1_000_000;
 /** Glyphs for lines of work share the helper's icon table with providers, under their own prefix. */
 const CHAT_ICON_KEY = /^work-[A-Za-z0-9_-]{1,27}$/;
 const MAX_CHAT_ICONS = 16;
 const MAX_CHAT_ICON_BYTES = 6_000;
 const MAX_APPROVAL_SUMMARY_LENGTH = 200;
 const MAX_APPROVAL_DETAIL_LENGTH = 1_200;
-const CHAT_ITEM_KINDS: ReadonlySet<DesktopNotchIslandChatItem["kind"]> = new Set([
+const CHAT_PROSE_KINDS: ReadonlySet<DesktopNotchIslandChatItemKind> = new Set([
   "user",
   "assistant",
+  "narration",
+]);
+const CHAT_LINE_KINDS: ReadonlySet<DesktopNotchIslandChatItemKind> = new Set([
   "tool",
+  "group",
+  "turn",
+  "more",
+  "note",
+  "working",
 ]);
 
 function chatId(value: unknown): string | null {
@@ -190,30 +199,93 @@ function chatText(value: unknown, maxLength: number): string | null {
   return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength - 1)}…` : trimmed;
 }
 
+const DETAIL_FORMATS: ReadonlySet<DesktopNotchIslandChatDetail["format"]> = new Set([
+  "code",
+  "diff",
+  "fields",
+  "files",
+  "text",
+]);
+const DETAIL_TONES: ReadonlySet<NonNullable<DesktopNotchIslandChatDetail["tone"]>> = new Set([
+  "error",
+  "added",
+  "removed",
+]);
+// eslint-disable-next-line no-control-regex -- Terminal escapes and control bytes have no place in a text view.
+const TERMINAL_CONTROLS = /\u001b\[[0-9;?]*[ -/]*[@-~]|[\u0000-\u0008\u000b-\u001f\u007f]/g;
+
+/** Program output keeps its indentation and line breaks, unlike a message. */
+function chatDetailText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const body = value.replace(TERMINAL_CONTROLS, "").trimEnd();
+  return body.trim().length > 0 ? body.slice(0, NOTCH_ISLAND_CHAT_LIMITS.detailLength) : null;
+}
+
+function chatDetail(value: unknown): DesktopNotchIslandChatDetail | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as Record<string, unknown>;
+  const format = candidate.format as DesktopNotchIslandChatDetail["format"];
+  if (!DETAIL_FORMATS.has(format)) return null;
+  const tone = candidate.tone as NonNullable<DesktopNotchIslandChatDetail["tone"]>;
+  const title = text(candidate.title, MAX_CHAT_LINE_META_LENGTH);
+  const header = text(candidate.header, MAX_CHAT_LINE_META_LENGTH);
+  const badge = text(candidate.badge, MAX_CHAT_LINE_META_LENGTH);
+  const warning = text(candidate.warning, MAX_CHAT_LINE_META_LENGTH);
+  return {
+    format,
+    ...(title ? { title } : {}),
+    ...(header ? { header } : {}),
+    ...(DETAIL_TONES.has(tone) ? { tone } : {}),
+    ...(badge ? { badge } : {}),
+    ...(warning ? { warning } : {}),
+  };
+}
+
 function chatItem(value: unknown): DesktopNotchIslandChatItem | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
   const id = chatId(candidate.id);
-  const kind = candidate.kind;
-  if (
-    !id ||
-    typeof kind !== "string" ||
-    !CHAT_ITEM_KINDS.has(kind as DesktopNotchIslandChatItem["kind"])
-  ) {
-    return null;
+  const kind = candidate.kind as DesktopNotchIslandChatItemKind;
+  if (id && kind === "detail") {
+    const detail = chatDetail(candidate.detail);
+    const body = chatDetailText(candidate.text);
+    const nested = candidate.nested === true ? { nested: true as const } : {};
+    return detail && body ? { id, kind, text: body, ...nested, detail } : null;
   }
-  const body =
-    kind === "tool"
-      ? text(candidate.text, MAX_CHAT_TOOL_LENGTH)
-      : chatText(candidate.text, MAX_CHAT_ITEM_LENGTH);
+  const isLine = CHAT_LINE_KINDS.has(kind);
+  if (!id || (!isLine && !CHAT_PROSE_KINDS.has(kind))) return null;
+  const body = isLine
+    ? text(candidate.text, MAX_CHAT_LINE_LENGTH)
+    : chatText(candidate.text, NOTCH_ISLAND_CHAT_LIMITS.messageLength);
   if (!body) return null;
-  const icon = candidate.icon;
+  const nested = candidate.nested === true ? { nested: true as const } : {};
+  if (!isLine) return { id, kind, text: body, ...nested };
+  const { icon, open, startedAt } = candidate;
+  const failure = text(candidate.failure, MAX_CHAT_LINE_META_LENGTH);
+  const running = text(candidate.running, MAX_CHAT_LINE_META_LENGTH);
+  const added = lineCount(candidate.added);
+  const removed = lineCount(candidate.removed);
   return {
     id,
-    kind: kind as DesktopNotchIslandChatItem["kind"],
+    kind,
     text: body,
-    ...(kind === "tool" && typeof icon === "string" && CHAT_ICON_KEY.test(icon) ? { icon } : {}),
+    ...nested,
+    ...(typeof icon === "string" && CHAT_ICON_KEY.test(icon) ? { icon } : {}),
+    ...(failure ? { failure } : {}),
+    ...(running ? { running } : {}),
+    ...(added ? { added } : {}),
+    ...(removed ? { removed } : {}),
+    ...(typeof open === "boolean" ? { open } : {}),
+    ...(typeof startedAt === "number" && Number.isFinite(startedAt) ? { startedAt } : {}),
+    ...(candidate.rule === true ? { rule: true as const } : {}),
+    ...(candidate.shimmer === true ? { shimmer: true as const } : {}),
   };
+}
+
+function lineCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? Math.min(value, MAX_CHAT_LINE_COUNT)
+    : null;
 }
 
 function chatApproval(value: unknown): DesktopNotchIslandChatApproval | null {
@@ -241,9 +313,9 @@ export function sanitizeNotchIslandChat(value: unknown): DesktopNotchIslandChat 
     const parsed = chatItem(candidate.items[index]);
     if (!parsed) continue;
     total += parsed.text.length;
-    if (total > MAX_CHAT_TOTAL_LENGTH && items.length > 0) break;
+    if (total > NOTCH_ISLAND_CHAT_LIMITS.totalLength && items.length > 0) break;
     items.unshift(parsed);
-    if (items.length === MAX_NOTCH_ISLAND_CHAT_ITEMS) break;
+    if (items.length === NOTCH_ISLAND_CHAT_LIMITS.items) break;
   }
 
   // Only glyphs a kept line uses travel on; a line whose glyph was refused loses its key.
@@ -264,7 +336,8 @@ export function sanitizeNotchIslandChat(value: unknown): DesktopNotchIslandChat 
       icons[item.icon] = svg;
       return item;
     }
-    return { id: item.id, kind: item.kind, text: item.text };
+    const { icon: _refused, ...withoutIcon } = item;
+    return withoutIcon;
   });
 
   const state = candidate.state;

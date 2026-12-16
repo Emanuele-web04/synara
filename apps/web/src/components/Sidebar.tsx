@@ -310,8 +310,10 @@ import {
   type ActivityGroupMode,
   type ActivityScopeSelection,
   buildActivityViewModel,
+  collectUnreadActivityThreads,
   findNextThreadNeedingAttention,
   hasActivityNeedingAttention,
+  markActivityThreadsRead,
   resolveActivityPriorityTier,
   resolveChildThreadsTier,
   resolveChildThreadsTone,
@@ -324,6 +326,7 @@ import {
 import { DesktopUpdateRailButton } from "./DesktopUpdateRailButton";
 import { SidebarIconButton, sidebarIconButtonSlotClass } from "./SidebarIconButton";
 import { SidebarLeadingIcon } from "./SidebarLeadingIcon";
+import { SidebarMarkAllReadButton } from "./SidebarMarkAllReadButton";
 import { SidebarPrimaryAction } from "./SidebarPrimaryAction";
 import { SIDEBAR_PANEL_TITLE_CLASS_NAME, SidebarPanelTitle } from "./SidebarPanelTitle";
 import { SidebarMetaChipStack } from "./SidebarMetaChip";
@@ -2113,6 +2116,10 @@ export default function Sidebar() {
         resolveActivityPriorityTierForSidebar,
       ),
     [activeSidebarThreadId, resolveActivityPriorityTierForSidebar, visibleNonGroupSidebarThreads],
+  );
+  const unreadSidebarThreads = useMemo(
+    () => collectUnreadActivityThreads(visibleNonGroupSidebarThreads),
+    [visibleNonGroupSidebarThreads],
   );
 
   useEffect(() => {
@@ -8515,6 +8522,12 @@ export default function Sidebar() {
                               tooltipSide="bottom"
                             />
                           ) : null}
+                          <SidebarMarkAllReadButton
+                            disabled={unreadSidebarThreads.length === 0}
+                            onMarkAllRead={() =>
+                              markActivityThreadsRead(unreadSidebarThreads, markThreadVisited)
+                            }
+                          />
                           <ProjectSortMenu
                             projectSortOrder={appSettings.sidebarProjectSortOrder}
                             onProjectSortOrderChange={(sortOrder) => {

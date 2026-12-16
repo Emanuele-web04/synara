@@ -38,6 +38,7 @@ enum NotchIslandPalette {
     static let line = Color.white.opacity(0.07)
     /// `--color-appd-hover`.
     static let hover = Color.white.opacity(0.05)
+    static let branch = Color.white.opacity(0.16)
     static let ink = Color(hex: 0xF5F5F5)
     /// `--muted-foreground`.
     static let muted = Color(hex: 0x8A8A8A)

@@ -342,6 +342,15 @@ export class NotchIslandHost {
         if (message.threadId !== this.#chatThreadId) return;
         this.#chatCommand({ type: "stop", threadId: message.threadId });
         return;
+      case "island-chat-toggle":
+        if (message.threadId !== this.#chatThreadId) return;
+        this.#chatCommand({
+          type: "toggle",
+          threadId: message.threadId,
+          itemId: message.itemId,
+          open: message.open,
+        });
+        return;
       // The chat leaves the island for the app's mini chat window.
       case "island-chat-popout":
         if (message.threadId !== this.#chatThreadId) return;
