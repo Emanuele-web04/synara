@@ -115,3 +115,15 @@ it("does not fork if native precompute cannot be disabled or its control channel
   await job.stop();
   expect(store.fork).not.toHaveBeenCalled();
 });
+
+it("skips a copy when effective settings supply a credential helper", async () => {
+  const { job, query, store } = harness();
+  const { effective } = await query.getSettings();
+  Object.assign(effective, { awsCredentialExport: "helper" });
+  query.getSettings.mockClear();
+  job.observe(cut);
+  await vi.waitFor(() => expect(query.getSettings).toHaveBeenCalledOnce());
+  await job.stop();
+  expect(query.applyFlagSettings).not.toHaveBeenCalled();
+  expect(store.fork).not.toHaveBeenCalled();
+});

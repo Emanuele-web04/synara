@@ -1,9 +1,11 @@
 import type { Settings } from "@anthropic-ai/claude-agent-sdk";
-import { allowsClaudeCompactionCopy } from "./claudeCompactionSettings.ts";
+import {
+  allowsClaudeCompactionCopy,
+  hasClaudeRoutingOverrides,
+} from "./claudeCompactionSettings.ts";
 import type { makeClaudeCompactionCopyStore } from "./claudeCompactionCopyStore.ts";
 
-// T3 Code starts at 65%. A new message invalidates our copy, so start that
-// early only if another turn of the same size would fill the window.
+// A new message invalidates the copy, so only start early if another similar turn would fill the window.
 export function claudeCompactionDue(
   used: number,
   threshold: number,
@@ -53,7 +55,12 @@ export function makeClaudeBackgroundCompaction(options: BackgroundOptions) {
   async function eligible(signal: AbortSignal) {
     if (!query.getSettings || !(await allowsClaudeCompactionCopy(cwd, env))) return false;
     const { effective } = await query.getSettings();
-    if (signal.aborted || effective.autoCompactEnabled === false) return false;
+    if (
+      signal.aborted ||
+      hasClaudeRoutingOverrides(effective) ||
+      effective.autoCompactEnabled === false
+    )
+      return false;
     if (disabledNativePrecompute) return effective.precomputeCompactionEnabled === false;
     if (effective.precomputeCompactionEnabled === false) return false;
 

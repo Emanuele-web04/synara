@@ -5,6 +5,11 @@ import { expect, it } from "vitest";
 import { allowsClaudeCompactionCopy } from "./claudeCompactionSettings.ts";
 
 it.each([
+  ["settings.json", '{"awsCredentialExport":"helper"}'],
+  [".claude/settings.json", '{"awsAuthRefresh":"helper"}'],
+  [".claude/settings.local.json", '{"gcpAuthRefresh":"helper"}'],
+  ["settings.json", '{"proxyAuthHelper":"helper"}'],
+  ["settings.json", '{"forceLoginOrgUUID":"org"}'],
   ["settings.json", '{"precomputeCompactionEnabled":false}'],
   ["settings.json", '{"precomputeCompactionEnabled":true}'],
   [".claude/settings.json", '{"apiKeyHelper":"account-helper"}'],

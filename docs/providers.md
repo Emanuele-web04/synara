@@ -20,7 +20,7 @@ up changes when they can resume safely, after tasks and approvals finish.
   original session. Synara also skips the copy if either transcript changes.
 
 Claude uses the CLI's auto-compact threshold, which can be lower than the model's
-context window. Like [T3 Code](https://github.com/pingdotgg/t3code/blob/9d7d56408a3edf994a41e01a91a1efbbecf71675/apps/server/src/orchestration-v2/BackgroundCompaction.ts#L36-L55),
+context window.
 Synara excludes the previous summary when measuring the available space. It
 starts at 95% full, or as early as 65% if another turn like the last one would
 hit the threshold. A long sequence of tool calls can still fill the window

@@ -11471,8 +11471,9 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
   });
 
   it.effect.each([
-    { fail: false, expected: "the compacted copy" },
-    { fail: true, expected: "the original session if the copy fails to start" },
+    { fail: "", expected: "the compacted copy" },
+    { fail: "spawn", expected: "the original session if the copy fails to start" },
+    { fail: "async", expected: "the original session after asynchronous initialization failure" },
   ])("resumes $expected", ({ fail }) => {
     const id = "550e8400-e29b-41d4-a716-446655440000";
     const copyId = "550e8400-e29b-41d4-a716-446655440001";
@@ -11489,8 +11490,13 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
         makeCompactionStore: () => store,
         onCreate: (opts) => {
           // The first launch compacts the copy. The second one resumes it for chat.
-          if (fail && opts.resume === copyId && ++copyStarts === 2) {
-            throw new Error("Copy failed to start");
+          if (opts.resume === copyId && ++copyStarts === 2) {
+            if (fail === "spawn") throw new Error("Copy failed to start");
+            Object.assign(harness.queries.at(-1)!, {
+              initializationResult: async () => {
+                if (fail === "async") throw new Error("CLI exited before initialization");
+              },
+            });
           }
         },
       });
@@ -11501,7 +11507,7 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
         yield* adapter.startSession({
           threadId: THREAD_ID,
           provider: "claudeAgent",
-          modelSelection,
+          modelSelection: { ...modelSelection, model: "claude-opus-4-6" },
           cwd: baseDir,
           runtimeMode: "full-access",
           backgroundCompactionEnabled: true,
@@ -11550,6 +11556,12 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
         const claim = adapter.prepareClaudeCompactionSwap!;
         assert.isUndefined(yield* claim(input, "wrong-generation"));
         assert.isUndefined(yield* claim({ ...input, input: "/compact" }, "g1"));
+        assert.isUndefined(
+          yield* claim(
+            { ...input, modelSelection: { ...modelSelection, model: "claude-opus-4-6" } },
+            "g1",
+          ),
+        );
         const start = yield* claim(input, "g1");
         assert.isDefined(start);
         const resumed = yield* start!("g2");
