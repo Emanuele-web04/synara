@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MessageId, ThreadId, TurnId, WS_STREAM_LIMITS } from "@synara/contracts";
 import { useStore } from "./store";
+import { makeActivity } from "./storeTestFixtures";
 import {
   MAX_CACHED_THREAD_DETAIL_BYTES,
   MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
@@ -77,12 +78,10 @@ const registerIdleSidebarThread = (threadId: ThreadId) => {
 };
 
 describe("threadDetailSubscriptionRetention", () => {
-  const initialStoreState = useStore.getState();
-
   afterEach(() => {
     vi.useRealTimers();
     resetRetainedThreadDetailSubscriptionsForTests();
-    useStore.setState(initialStoreState);
+    useStore.setState(useStore.getInitialState(), true);
   });
 
   it("retains a thread while any caller still holds a retain handle", () => {
@@ -323,6 +322,36 @@ describe("threadDetailSubscriptionRetention", () => {
       expect(isThreadDetailRetained(threadId)).toBe(true);
     }
   });
+
+  it.each(["before release", "after release"] as const)(
+    "counts nested tool output received %s against the idle cache budget",
+    (timing) => {
+      setRetainedThreadDetailByteBudgetForTests(4_000);
+      const small = ThreadId.makeUnsafe("small");
+      const large = ThreadId.makeUnsafe("large");
+      seedThreadDetail(small, 1, 100);
+      retainThreadDetailSubscription(small)();
+      registerIdleSidebarThread(large);
+      const release = retainThreadDetailSubscription(large);
+      if (timing === "after release") release();
+
+      const activity = makeActivity({
+        kind: "tool.completed",
+        payload: { data: { results: [{ output: "x".repeat(3_000) }] } },
+      });
+      useStore.setState({
+        activityIdsByThreadId: { [large]: [activity.id] },
+        activityByThreadId: { [large]: { [activity.id]: activity } },
+      });
+      if (timing === "before release") {
+        expect(isThreadDetailRetained(large)).toBe(true);
+        release();
+      }
+
+      expect(getRetainedThreadDetailIdsSnapshot()).toEqual([small]);
+      expect(useStore.getState().activityByThreadId?.[large]).toBeUndefined();
+    },
+  );
 
   it.each(["while retained", "while still visible after release"] as const)(
     "accounts for growth to an existing message %s",

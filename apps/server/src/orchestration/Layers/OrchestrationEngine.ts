@@ -15,6 +15,7 @@ import {
   isAgentCreatedChildThread,
 } from "@synara/shared/threadHierarchy";
 import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
+import { estimateJsonChars } from "@synara/shared/schemaJson";
 import { SIDECHAT_INACTIVITY_EXPIRY_MS, sidechatExpiryMs } from "@synara/shared/sidechatExpiry";
 import {
   Cause,
@@ -136,22 +137,6 @@ function hasCompactableThreadDetail(thread: OrchestrationReadModel["threads"][nu
   );
 }
 
-function estimatePayloadChars(value: Schema.Json, budget: number, depth = 0): number {
-  if (typeof value === "string") return value.length;
-  if (value === null || typeof value !== "object") return 8;
-  if (depth >= 32) return budget + 1;
-  let chars = 2;
-  for (const key in value) {
-    if (!Object.hasOwn(value, key)) continue;
-    const entry = (value as Readonly<Record<string, Schema.Json>>)[key]!;
-    chars += key.length + 2;
-    if (chars > budget) break;
-    chars += estimatePayloadChars(entry, budget - chars, depth + 1);
-    if (chars > budget) break;
-  }
-  return chars;
-}
-
 const idleActivityChars = new WeakMap<OrchestrationThreadActivity, number>();
 
 function estimateThreadDetailChars(thread: OrchestrationReadModel["threads"][number]): number {
@@ -165,7 +150,7 @@ function estimateThreadDetailChars(thread: OrchestrationReadModel["threads"][num
     if (CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS.has(activity.kind)) continue;
     let size = idleActivityChars.get(activity);
     if (size === undefined) {
-      size = activity.summary.length + 256 + estimatePayloadChars(activity.payload, limit);
+      size = activity.summary.length + 256 + estimateJsonChars(activity.payload, limit);
       idleActivityChars.set(activity, size);
     }
     chars += size;
