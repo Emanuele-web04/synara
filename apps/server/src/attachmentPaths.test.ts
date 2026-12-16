@@ -23,5 +23,14 @@ describe("attachmentPaths", () => {
     assert.equal(normalizeAttachmentRelativePath(".."), null);
     assert.equal(normalizeAttachmentRelativePath("../outside.bin"), null);
     assert.equal(normalizeAttachmentRelativePath("..\\outside.bin"), null);
+    assert.equal(normalizeAttachmentRelativePath("nested\\..\\..\\outside.bin"), null);
+    assert.equal(normalizeAttachmentRelativePath("foo\\..\\..\\..\\etc\\passwd"), null);
+    assert.equal(
+      resolveAttachmentRelativePath({
+        attachmentsDir: "/tmp/synara-attachments",
+        relativePath: "foo\\..\\..\\..\\etc\\passwd",
+      }),
+      null,
+    );
   });
 });
