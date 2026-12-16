@@ -59,6 +59,7 @@ function upstream(
     pendingTotal?: number;
     pendingPages?: Record<number, unknown[]>;
     knownCheckout?: unknown;
+    updatedCheckout?: unknown;
     knownCheckoutErrorStatus?: number;
     productId?: string;
     subscriptionMetadata?: Record<string, unknown>;
@@ -179,6 +180,8 @@ function upstream(
           ),
         },
       };
+    else if (url.pathname.startsWith("/v1/checkouts/") && init?.method === "PATCH")
+      result = options.updatedCheckout;
     else if (url.pathname.startsWith("/v1/checkouts/") && init?.method === "GET") {
       if (options.knownCheckoutErrorStatus)
         return Response.json(
@@ -192,6 +195,7 @@ function upstream(
         organization_id: config.organizationId,
         external_customer_id: userId,
         metadata: JSON.parse(String(init.body)).metadata,
+        allow_discount_codes: JSON.parse(String(init.body)).allow_discount_codes,
         products: JSON.parse(String(init.body)).products.map((id: string) => ({ id })),
         product_id: JSON.parse(String(init.body)).products[0],
         status: "open",
@@ -316,16 +320,100 @@ describe("Polar protocol boundary", () => {
     });
     await expect(provider.plans()).rejects.toThrow("must not configure a trial");
   });
+  it.each([undefined, "user_other"])(
+    "keeps single-product sessions outside the rollout (%s)",
+    async (planSwitchUserId) => {
+      const { requests } = upstream();
+      const provider = createPolarBillingProvider({
+        ...config,
+        ...(planSwitchUserId ? { planSwitchUserId } : {}),
+      });
+      const attempt = randomUUID();
+      await provider.checkout(userId, "verified@example.com", "year", attempt);
+      expect(requests[0]?.body).toMatchObject({
+        products: [config.yearlyProductId],
+        allow_discount_codes: false,
+      });
+      expect(requests[0]?.body).not.toHaveProperty("metadata.synara_initial_product");
+    },
+  );
   it("allows customer-entered discount codes on monthly checkout only", async () => {
     const { requests } = upstream();
-    const provider = createPolarBillingProvider(config);
+    const provider = createPolarBillingProvider({ ...config, planSwitchUserId: userId });
     await provider.checkout(userId, "verified@example.com", "month", randomUUID());
     await provider.checkout(userId, "verified@example.com", "year", randomUUID());
     expect(requests.filter((item) => item.body).map((item) => item.body)).toEqual([
-      expect.objectContaining({ products: [config.monthlyProductId], allow_discount_codes: true }),
-      expect.objectContaining({ products: [config.yearlyProductId], allow_discount_codes: false }),
+      expect.objectContaining({
+        products: [config.monthlyProductId, config.yearlyProductId],
+        allow_discount_codes: true,
+      }),
+      expect.objectContaining({
+        products: [config.yearlyProductId, config.monthlyProductId],
+        allow_discount_codes: false,
+      }),
     ]);
   });
+  it.each(["month", "year"] as const)(
+    "switches an open checkout to %s without another POST",
+    async (interval) => {
+      const provider = createPolarBillingProvider({ ...config, planSwitchUserId: userId });
+      const attempt = randomUUID();
+      const target = provider.productId(interval);
+      const initial = provider.productId(interval === "month" ? "year" : "month");
+      const checkout = {
+        id: randomUUID(),
+        organization_id: config.organizationId,
+        external_customer_id: userId,
+        metadata: { synara_checkout_attempt_id: attempt, synara_initial_product: initial },
+        products: [{ id: initial }, { id: target }],
+        product_id: initial,
+        status: "open",
+        expires_at: new Date(Date.now() + 60000).toISOString(),
+        url: "https://sandbox.polar.sh/checkout/switch",
+      };
+      const updated = {
+        ...checkout,
+        product_id: target,
+        allow_discount_codes: interval === "month",
+        discount_id: null,
+      };
+      const { requests } = upstream({ knownCheckout: checkout, updatedCheckout: updated });
+      await expect(
+        provider.recoverCheckout(userId, attempt, initial, checkout.id, interval),
+      ).resolves.toMatchObject({ checkoutId: checkout.id, productId: target });
+      expect(requests.map((r) => r.body)).toEqual([
+        null,
+        {
+          product_id: target,
+          allow_discount_codes: interval === "month",
+          ...(interval === "year" ? { discount_id: null } : {}),
+        },
+      ]);
+      const disabled = upstream({ knownCheckout: checkout });
+      await createPolarBillingProvider(config).recoverCheckout(
+        userId,
+        attempt,
+        initial,
+        checkout.id,
+        interval,
+      );
+      expect(disabled.requests).toHaveLength(1);
+      const retry = upstream({ knownCheckout: updated });
+      await provider.recoverCheckout(userId, attempt, initial, checkout.id, interval);
+      expect(retry.requests).toHaveLength(1);
+      upstream({ knownCheckout: checkout, updatedCheckout: { ...updated, id: randomUUID() } });
+      await expect(
+        provider.recoverCheckout(userId, attempt, initial, checkout.id, interval),
+      ).rejects.toThrow("update mismatch");
+      const confirmed = upstream({ knownCheckout: { ...checkout, status: "confirmed" } });
+      await provider.recoverCheckout(userId, attempt, initial, checkout.id, interval);
+      expect(confirmed.requests).toHaveLength(1);
+      upstream({ subscriptionMetadata: checkout.metadata, productId: target });
+      expect((await provider.state(userId))?.settledCheckoutAttempts).toEqual([
+        { attemptId: attempt, productId: initial },
+      ]);
+    },
+  );
   it("verifies raw body signature and timestamp before accepting account scope", async () => {
     const provider = createPolarBillingProvider(config);
     const body = JSON.stringify({
@@ -373,7 +461,9 @@ describe("Polar protocol boundary", () => {
       products: [config.yearlyProductId],
       external_customer_id: userId,
       customer_email: "verified@example.com",
-      metadata: { synara_checkout_attempt_id: "attempt-created" },
+      metadata: {
+        synara_checkout_attempt_id: "attempt-created",
+      },
       customer_ip_address: "127.0.0.1",
       success_url: config.checkoutSuccessUrl,
       return_url: config.portalReturnUrl,
@@ -483,7 +573,10 @@ describe("Polar protocol boundary", () => {
     const lookup = new URL(String(fake.mock.calls[0]![0]));
     expect(lookup.searchParams.has("external_customer_id")).toBe(false);
     expect(lookup.searchParams.has("query")).toBe(false);
-    expect(lookup.searchParams.getAll("product_id")).toEqual([config.monthlyProductId]);
+    expect(lookup.searchParams.getAll("product_id")).toEqual([
+      config.monthlyProductId,
+      config.yearlyProductId,
+    ]);
     await expect(provider.preflightCheckout(userId, [])).rejects.toThrow("earlier");
     upstream({ pending: [other] });
     await expect(provider.preflightCheckout(userId, [])).resolves.toBeUndefined();
@@ -603,6 +696,15 @@ describe("billing operator configuration", () => {
       POLAR_PORTAL_RETURN_URL: config.portalReturnUrl,
     };
     expect(loadPolarBillingConfig(env)).toEqual(config);
+    expect(
+      loadPolarBillingConfig({ ...env, POLAR_PLAN_SWITCH_ENABLED: "true" })?.planSwitchEnabled,
+    ).toBe(true);
+    expect(
+      loadPolarBillingConfig({ ...env, POLAR_PLAN_SWITCH_USER_ID: userId })?.planSwitchUserId,
+    ).toBe(userId);
+    expect(() => loadPolarBillingConfig({ ...env, POLAR_PLAN_SWITCH_ENABLED: "yes" })).toThrow(
+      "POLAR_PLAN_SWITCH_ENABLED",
+    );
     expect(() =>
       loadPolarBillingConfig({
         ...env,

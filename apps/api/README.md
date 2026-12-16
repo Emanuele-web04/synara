@@ -246,9 +246,24 @@ separately. IDs and redemption history do not transfer between environments.
 
 Polar supports one-time recurring discounts and product restrictions; see
 [discounts](https://polar.sh/docs/features/discounts) and the
-[discount API](https://polar.sh/docs/api-reference/discounts/update). Monthly
-checkout allows the customer to enter a code on Polar's hosted page; annual
-checkout disallows codes. The [checkout API](https://polar.sh/docs/api-reference/checkouts/create-session)
+[discount API](https://polar.sh/docs/api-reference/discounts/update). Plan switching defaults to off. Set
+`POLAR_PLAN_SWITCH_USER_ID` to one verified WorkOS user ID for a limited test.
+Verify that authenticated `GET /api/v1/billing/status` returns the
+`X-Synara-Plan-Switch: enabled` response header for the test account and
+`disabled` for another account before creating a checkout. The header reports
+eligibility for new sessions, not the contents of a previously issued link.
+Set `POLAR_PLAN_SWITCH_ENABLED=true` to enable it for everyone. To roll back,
+remove the user ID and set the flag to false. Already issued Polar links may
+still offer both plans until they expire.
+
+For enabled accounts, new sessions include both products, with the requested plan first. When a
+customer returns through Synara and selects another plan, the API updates the
+same open Polar session. It enables codes for monthly and clears discounts and
+disables codes for annual. Polar's product restriction is essential because a
+customer can also change the selection directly on the hosted page. The
+original product and attempt stay bound through subscription metadata even
+when the purchased plan changes. Existing single-product sessions cannot add a
+plan and must expire or fail before switching. The [checkout API](https://polar.sh/docs/api-reference/checkouts/create-session)
 provides `allow_discount_codes`; Synara does not accept client-selected discount
 IDs or override the amount. No additional promo-code field is needed in Settings.
 

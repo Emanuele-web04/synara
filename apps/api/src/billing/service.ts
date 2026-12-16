@@ -433,6 +433,7 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
 
   return {
     initialize,
+    canSwitchPlan: (userId: string) => provider.canSwitchPlan?.(userId) ?? false,
     async status(userId: string, view?: "entitlement"): Promise<AccountBillingStatus> {
       await initialize();
       const plans = view === "entitlement" ? [] : await statusPlans();
@@ -483,6 +484,7 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
             current.checkout_attempt_id,
             current.checkout_product_id,
             current.checkout_id ?? undefined,
+            interval,
           );
           if (!found)
             throw new BillingError(
@@ -495,9 +497,9 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
               "Your payment is being synchronized. Refresh the subscription status",
             );
           if (found.status === "open" || found.status === "confirmed") {
-            if (current.checkout_interval !== interval)
+            if (found.productId !== provider.productId(interval))
               throw new BillingError(409, "A checkout for another plan is still being verified");
-            if (found.status === "open" && new Date(found.expiresAt) <= new Date())
+            if (found.status === "open" && !(Date.parse(found.expiresAt) > Date.now()))
               throw new BillingError(409, "Your earlier checkout is still being verified");
             await client.query(
               "UPDATE billing_accounts SET checkout_id=$2,checkout_url=$3,checkout_expires_at=$4 WHERE user_id=$1 AND checkout_attempt_id=$5",

@@ -629,6 +629,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       stored.checkout_attempt_id,
       "test-month",
       stored.checkout_id,
+      "month",
     ]);
     await pool.query("UPDATE billing_accounts SET checkout_id=NULL WHERE user_id=$1", [b]);
     expect(await restarted.checkout(b, "b@example.com", "month")).toEqual(completed[0]!.value);
@@ -752,7 +753,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     checkouts.set(attemptId, {
       checkoutId: randomUUID(),
       url: "https://sandbox.polar.sh/checkout/late",
-      productId: "test-product",
+      productId: "test-month",
       status: "open",
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
@@ -779,6 +780,26 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       status: 409,
     });
     expect(provider.checkout).toHaveBeenCalledTimes(2);
+  });
+  it("resumes the same attempt after a plan change and restart", async () => {
+    const { service, provider, checkouts } = fixture();
+    const userId = randomUUID();
+    const first = await service.checkout(userId, "a@example.com", "year");
+    const [attempt, checkout] = [...checkouts.entries()][0]!;
+    vi.mocked(provider.recoverCheckout).mockImplementationOnce(
+      async (_, id, initial, known, interval) => {
+        expect([id, initial, known, interval]).toEqual([
+          attempt,
+          "test-year",
+          checkout.checkoutId,
+          "month",
+        ]);
+        return { ...checkout, productId: "test-month" };
+      },
+    );
+    const restarted = createBillingService({ pool, provider });
+    expect(await restarted.checkout(userId, "a@example.com", "month")).toEqual(first);
+    expect(provider.checkout).toHaveBeenCalledTimes(1);
   });
   it("allows annual checkout after the earlier monthly attempt is positively expired", async () => {
     const { service, provider, checkouts } = fixture();

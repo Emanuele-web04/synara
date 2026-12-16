@@ -266,6 +266,8 @@ function billingBindings(environment: "sandbox" | "production") {
   return {
     POLAR_BILLING_ENABLED: "true",
     POLAR_ENVIRONMENT: environment,
+    POLAR_PLAN_SWITCH_ENABLED: "false",
+    POLAR_PLAN_SWITCH_USER_ID: "user_test",
     POLAR_PRODUCTION_PAYMENTS_ENABLED: environment === "production" ? "true" : "false",
     POLAR_REMOTE_ACCESS_ENFORCED: "true",
     POLAR_RETURN_ORIGINS: "https://billing.example.com",
@@ -363,6 +365,7 @@ describe("Cloudflare account API container configuration", () => {
     expect(container.envVars).toMatchObject({
       NODE_ENV: "production",
       ARTIFACT_PUBLIC_ORIGIN: "https://artifacts.trysynara.com",
+      POLAR_PLAN_SWITCH_ENABLED: "false",
       IDENTITY_PROVIDER: "workos",
       CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
       CLOUDFLARE_ZONE_ID: "b".repeat(32),
@@ -392,6 +395,7 @@ describe("Cloudflare account API container configuration", () => {
         remoteBillingEnforced: true,
         polarBilling: {
           environment,
+          planSwitchUserId: bindings.POLAR_PLAN_SWITCH_USER_ID,
           accessToken: bindings.POLAR_ACCESS_TOKEN,
           webhookSecret: bindings.POLAR_WEBHOOK_SECRET,
           expectedCatalog: {
@@ -451,6 +455,22 @@ describe("Cloudflare account API container configuration", () => {
     expect(() => loadApiConfig(invalid.envVars)).toThrow("POLAR_REMOTE_ACCESS_ENFORCED");
   });
 
+  it("restarts the warm API when only the plan switch account changes", async () => {
+    const { env } = setup();
+    const state = runtime();
+    const bindings = billingBindings("production");
+    await new AccountApi(state.context, { ...env, ...bindings }).fetch(instance());
+    await new AccountApi(state.context, {
+      ...env,
+      ...bindings,
+      POLAR_PLAN_SWITCH_USER_ID: "user_next",
+    }).fetch(instance());
+    expect(state.stop).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+    expect(state.start.mock.calls[1]![0]).toMatchObject({
+      POLAR_PLAN_SWITCH_USER_ID: "user_next",
+      POLAR_PLAN_SWITCH_ENABLED: "false",
+    });
+  });
   it("starts once and replaces a warm old policy before forwarding, persisting only its hash", async () => {
     const { env } = setup();
     const state = runtime();

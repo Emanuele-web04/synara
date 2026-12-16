@@ -756,14 +756,14 @@ export function createV1Routes(deps: {
     ...(deps.artifactStorage ? { storage: deps.artifactStorage } : {}),
   });
   v1.get("/billing/status", (c) =>
-    billingRequest(
-      c,
-      (userId) =>
-        deps.billing?.status(
-          userId,
-          c.req.query("view") === "entitlement" ? "entitlement" : undefined,
-        ) ?? Promise.resolve(BILLING_UNAVAILABLE),
-    ),
+    billingRequest(c, (userId) => {
+      if (!deps.billing) return Promise.resolve(BILLING_UNAVAILABLE);
+      c.header("X-Synara-Plan-Switch", deps.billing.canSwitchPlan(userId) ? "enabled" : "disabled");
+      return deps.billing.status(
+        userId,
+        c.req.query("view") === "entitlement" ? "entitlement" : undefined,
+      );
+    }),
   );
   v1.post("/billing/checkout", (c) =>
     billingRequest(c, async (userId) => {

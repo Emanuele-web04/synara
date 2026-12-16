@@ -87,6 +87,8 @@ export function loadApnsConfig(env: Env): ApnsConfig | undefined {
 export type PolarBillingConfig = {
   environment: AccountBillingEnvironment;
   productionPaymentsEnabled?: boolean;
+  planSwitchEnabled?: boolean;
+  planSwitchUserId?: string;
   returnOrigins?: readonly string[];
   expectedCatalog?: {
     currency: string;
@@ -243,7 +245,12 @@ export function loadPolarBillingConfig(env: Env): PolarBillingConfig | undefined
       throw new ApiConfigError(`${name} must be a positive integer in minor currency units`);
     return amount;
   };
+  const switchEnabled = env.POLAR_PLAN_SWITCH_ENABLED;
+  if (switchEnabled !== undefined && switchEnabled !== "true" && switchEnabled !== "false")
+    throw new ApiConfigError("POLAR_PLAN_SWITCH_ENABLED must be true or false");
   const config: PolarBillingConfig = {
+    ...(switchEnabled === "true" ? { planSwitchEnabled: true } : {}),
+    ...(env.POLAR_PLAN_SWITCH_USER_ID ? { planSwitchUserId: env.POLAR_PLAN_SWITCH_USER_ID } : {}),
     environment: env.POLAR_ENVIRONMENT,
     ...(liveEnabled === "true" ? { productionPaymentsEnabled: true } : {}),
     ...(env.POLAR_RETURN_ORIGINS !== undefined

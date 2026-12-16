@@ -96,6 +96,20 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
     return { app, provider, billing };
   }
 
+  it("reports the rollout only for the authenticated account", async () => {
+    const { app, provider } = fixture();
+    const allowed = await login();
+    const other = await login();
+    provider.canSwitchPlan = (userId) => userId === allowed.user.id;
+    for (const [headers, expected] of [
+      [allowed.headers, "enabled"],
+      [other.headers, "disabled"],
+      [{}, null],
+    ] as const) {
+      const response = await app.request("/api/v1/billing/status", { headers });
+      expect(response.headers.get("X-Synara-Plan-Switch")).toBe(expected);
+    }
+  });
   it.each([true, false])(
     "publishes only with Alto, isolates owners, updates the same link and retires revoked URLs (hosted=%s)",
     async (hosted) => {
