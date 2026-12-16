@@ -208,16 +208,24 @@ it("zooms the diagram and resets it to fit", async () => {
   try {
     await settledSvg("Review flow");
     const canvas = document.querySelector<HTMLElement>('[data-slot="mermaid-diagram-canvas"]')!;
+    const image = renderedImage("Review flow")!;
+    const fittedWidth = image.offsetWidth;
     expect(canvas.className).not.toContain("cursor-grab");
 
     await page.getByRole("button", { name: "Zoom in" }).click();
     await expect.poll(() => canvas.dataset.zoom).toBe("1.25");
     expect(canvas.className).toContain("cursor-grab");
     expect(document.querySelector('[aria-label="Reset zoom"]')?.textContent).toBe("125%");
+    // Zoom must grow the layout size; a raster-stretched CSS scale would pass the
+    // percentage assertions above but blur the SVG.
+    expect(image.offsetWidth).toBeGreaterThan(fittedWidth);
+    expect(image.style.width.endsWith("px")).toBe(true);
+    expect(image.style.transform).not.toContain("scale(");
 
     await page.getByRole("button", { name: "Reset zoom" }).click();
     await expect.poll(() => canvas.dataset.zoom).toBe("1");
     expect(document.querySelector('[aria-label="Reset zoom"]')?.textContent).toBe("100%");
+    await expect.poll(() => image.offsetWidth).toBe(fittedWidth);
   } finally {
     await screen.unmount();
   }
@@ -290,6 +298,33 @@ it("keeps a tall inline diagram fully visible", async () => {
     const image = renderedImage("Tall sequence")!;
     expect(canvas.clientHeight).toBeGreaterThan(0);
     expect(image.offsetHeight).toBeLessThanOrEqual(canvas.clientHeight + 1);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("pans the zoomed diagram with the arrow keys", async () => {
+  const wide =
+    "flowchart LR\n  accTitle: Wide flow\n  A[A long first label] --> B[A long second label] --> C[A third label]";
+  const screen = await render(
+    <ChatMarkdown text={fence(wide)} cwd={undefined} className="max-w-[480px]" />,
+  );
+  try {
+    await settledSvg("Wide flow");
+    const zoomIn = page.getByRole("button", { name: "Zoom in" });
+    await zoomIn.click();
+    await zoomIn.click();
+    await expect
+      .poll(() => document.querySelector('[aria-label="Reset zoom"]')?.textContent)
+      .toBe("150%");
+
+    const canvas = document.querySelector<HTMLElement>('[data-slot="mermaid-diagram-canvas"]')!;
+    const image = renderedImage("Wide flow")!;
+    canvas.focus();
+    expect(document.activeElement).toBe(canvas);
+    const before = image.style.transform;
+    canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await expect.poll(() => image.style.transform).not.toBe(before);
   } finally {
     await screen.unmount();
   }

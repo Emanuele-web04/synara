@@ -5,17 +5,23 @@
 
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import { Maximize2, MinusIcon, PlusIcon, XIcon } from "~/lib/icons";
 import { notifyNativeSurfaceOcclusionChange } from "~/lib/nativeSurfaceOcclusion";
 import { cn } from "~/lib/utils";
+import {
+  clampZoomScale,
+  formatZoomPercent,
+  nextZoomStep,
+  previousZoomStep,
+} from "../lib/zoomScale";
 import { useTranslation } from "~/i18n";
 import { Dialog, DialogPopup } from "./ui/dialog";
 import { IconButton } from "./ui/icon-button";
@@ -23,6 +29,7 @@ import { IconButton } from "./ui/icon-button";
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+const PAN_STEP = 24;
 const NO_OFFSET = { x: 0, y: 0 };
 
 export interface MermaidViewImage {
@@ -30,31 +37,6 @@ export interface MermaidViewImage {
   title: string;
   widthEm: number;
   aspectRatio: number;
-}
-
-function clampZoom(value: number): number {
-  if (!Number.isFinite(value)) {
-    return 1;
-  }
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
-}
-
-function nextZoom(scale: number): number {
-  return ZOOM_STEPS.find((step) => step > scale + 0.001) ?? MAX_ZOOM;
-}
-
-function previousZoom(scale: number): number {
-  for (let index = ZOOM_STEPS.length - 1; index >= 0; index -= 1) {
-    const step = ZOOM_STEPS[index];
-    if (step !== undefined && step < scale - 0.001) {
-      return step;
-    }
-  }
-  return MIN_ZOOM;
-}
-
-function zoomPercent(scale: number): string {
-  return `${Math.round(scale * 100)}%`;
 }
 
 export default function MermaidDiagramViewer({
@@ -121,7 +103,6 @@ function DiagramSurface({
   const [dragging, setDragging] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [inlineBase, setInlineBase] = useState<{ width: number; height: number } | null>(null);
-  const [imageRevision, setImageRevision] = useState(0);
   const canvasRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const dragRef = useRef<{
@@ -132,7 +113,7 @@ function DiagramSurface({
     originY: number;
   } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
@@ -155,7 +136,8 @@ function DiagramSurface({
 
   // Inline diagrams fit the card at 100%. Measure that fitted box so a zoom grows
   // the image's layout size, which keeps the SVG vector-sharp; a CSS scale would
-  // rasterize it at the fitted size and blur the result.
+  // rasterize it at the fitted size and blur the result. Observing the image
+  // re-measures after a decode, a card resize, or a font change.
   useLayoutEffect(() => {
     if (fullscreen || scale !== 1) {
       return;
@@ -164,16 +146,27 @@ function DiagramSurface({
     if (!element) {
       return;
     }
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    // A decode that lands after mount reports 0 for a frame; keep the fallback height.
-    if (width <= 0 || height <= 0) {
+    const update = () => {
+      const width = element.offsetWidth;
+      const height = element.offsetHeight;
+      // A decode that lands after mount reports 0 for a frame; keep the fallback height.
+      if (width <= 0 || height <= 0) {
+        return;
+      }
+      setInlineBase((current) =>
+        current && current.width === width && current.height === height
+          ? current
+          : { width, height },
+      );
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") {
       return;
     }
-    setInlineBase((current) =>
-      current && current.width === width && current.height === height ? current : { width, height },
-    );
-  }, [fullscreen, scale, canvasSize.width, image.src, imageRevision]);
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [fullscreen, scale, image.src]);
 
   const clampOffset = useCallback(
     (x: number, y: number) => {
@@ -200,7 +193,7 @@ function DiagramSurface({
     });
   }, [clampOffset, canvasSize.width, canvasSize.height]);
 
-  const changeZoom = (next: number) => setScale(clampZoom(next));
+  const changeZoom = (next: number) => setScale(clampZoomScale(next, MIN_ZOOM, MAX_ZOOM));
 
   const resetZoom = () => {
     setScale(1);
@@ -240,6 +233,32 @@ function DiagramSurface({
     );
   };
 
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (scale <= 1) {
+      return;
+    }
+    let deltaX = 0;
+    let deltaY = 0;
+    switch (event.key) {
+      case "ArrowLeft":
+        deltaX = PAN_STEP;
+        break;
+      case "ArrowRight":
+        deltaX = -PAN_STEP;
+        break;
+      case "ArrowUp":
+        deltaY = PAN_STEP;
+        break;
+      case "ArrowDown":
+        deltaY = -PAN_STEP;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    setOffset((current) => clampOffset(current.x + deltaX, current.y + deltaY));
+  };
+
   const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId !== event.pointerId) {
       return;
@@ -260,7 +279,7 @@ function DiagramSurface({
       <IconButton
         label={t("common:viewerToolbar_zoomOut")}
         className={fullscreen ? undefined : "text-white/85"}
-        onClick={() => changeZoom(previousZoom(scale))}
+        onClick={() => changeZoom(previousZoomStep(scale, ZOOM_STEPS, MIN_ZOOM, MAX_ZOOM))}
         disabled={scale <= MIN_ZOOM}
       >
         <MinusIcon className="size-3" />
@@ -277,12 +296,12 @@ function DiagramSurface({
         )}
         onClick={resetZoom}
       >
-        {zoomPercent(scale)}
+        {formatZoomPercent(scale)}
       </button>
       <IconButton
         label={t("common:viewerToolbar_zoomIn")}
         className={fullscreen ? undefined : "text-white/85"}
-        onClick={() => changeZoom(nextZoom(scale))}
+        onClick={() => changeZoom(nextZoomStep(scale, ZOOM_STEPS, MIN_ZOOM, MAX_ZOOM))}
         disabled={scale >= MAX_ZOOM}
       >
         <PlusIcon className="size-3" />
@@ -344,6 +363,9 @@ function DiagramSurface({
           ? undefined
           : { height: inlineBase ? inlineBase.height : `${image.widthEm / image.aspectRatio}em` }
       }
+      tabIndex={scale > 1 ? 0 : -1}
+      aria-label={image.title}
+      onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
@@ -368,7 +390,6 @@ function DiagramSurface({
           ...imageStyle,
           transform: `translate(-50%, -50%) translate3d(${offset.x}px, ${offset.y}px, 0)`,
         }}
-        onLoad={() => setImageRevision((value) => value + 1)}
         onError={onImageError}
       />
     </div>
