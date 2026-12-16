@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBillingService } from "./service";
@@ -276,6 +276,55 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     } finally {
       query.mockRestore();
     }
+  });
+  it("scopes complimentary access without changing the open checkout or the Polar ledger", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    const initial = await service.checkout(userId, "a@example.com", "year");
+    const expiresAt = new Date(Date.now() + 86400000);
+    const complimentaryAccess = {
+      userIdHash: createHash("sha256").update(userId).digest("hex"),
+      expiresAt,
+    };
+    const active = createBillingService({ pool, provider, complimentaryAccess });
+    const validUntil = expiresAt.toISOString();
+    expect(await active.status(userId)).toMatchObject({
+      access: "granted",
+      validUntil,
+      canCheckout: false,
+      subscriptionStatus: null,
+    });
+    expect(await active.access(userId)).toMatchObject({ access: "granted", validUntil });
+    expect(await active.storedAccess(userId)).toEqual({ accessGranted: true, validUntil });
+    expect(await active.status(randomUUID())).toMatchObject({ access: "none", canCheckout: true });
+    await expect(active.checkout(userId, "a@example.com", "month")).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(await service.storedAccess(userId)).toEqual({ accessGranted: false, validUntil: null });
+    expect(await service.checkout(userId, "a@example.com", "year")).toEqual(initial);
+    expect(provider.checkout).toHaveBeenCalledTimes(1);
+    paid(userId, { validUntil: null });
+    expect(await active.status(userId)).toMatchObject({
+      access: "granted",
+      validUntil: null,
+      subscriptionStatus: "active",
+    });
+    states.delete(userId);
+    expect(await active.status(userId, "entitlement")).toMatchObject({
+      access: "granted",
+      validUntil,
+    });
+    const expired = createBillingService({
+      pool,
+      provider,
+      complimentaryAccess: { ...complimentaryAccess, expiresAt: new Date(0) },
+    });
+    expect(await expired.access(userId)).toMatchObject({ access: "none" });
+    expect(await expired.storedAccess(userId)).toEqual({ accessGranted: false, validUntil: null });
+    expect(await expired.status(userId)).toMatchObject({ access: "none", canCheckout: true });
+    await pool.query("UPDATE billing_accounts SET deleted_at=now() WHERE user_id=$1", [userId]);
+    expect(await active.storedAccess(userId)).toBeNull();
+    await expect(active.access(userId)).rejects.toMatchObject({ status: 409 });
   });
   it("returns the persisted expiry on refresh and subsequent authorization", async () => {
     const { service, paid } = fixture();

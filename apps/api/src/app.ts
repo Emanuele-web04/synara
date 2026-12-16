@@ -52,7 +52,11 @@ export async function createApp(
     ? createAvatarStorage(config.avatarStorage)
     : undefined;
   const billing = config.polarBilling
-    ? createBillingService({ pool, provider: createPolarBillingProvider(config.polarBilling) })
+    ? createBillingService({
+        pool,
+        provider: createPolarBillingProvider(config.polarBilling),
+        ...(config.complimentaryAccess ? { complimentaryAccess: config.complimentaryAccess } : {}),
+      })
     : undefined;
   try {
     await billing?.initialize();

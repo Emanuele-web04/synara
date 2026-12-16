@@ -293,7 +293,18 @@ export function loadPolarBillingConfig(env: Env): PolarBillingConfig | undefined
   };
 }
 
+export type ComplimentaryAccess = { userIdHash: string; expiresAt: Date };
+
+function parseComplimentaryAccess(value: string): ComplimentaryAccess {
+  const match = /^([a-f0-9]{64}):(.+)$/.exec(value);
+  const expiresAt = new Date(match?.[2] ?? "");
+  if (!match || !Number.isFinite(expiresAt.getTime()) || expiresAt.toISOString() !== match[2])
+    throw new ApiConfigError("ALTO_COMPLIMENTARY_ACCESS requires a user ID hash and UTC expiry");
+  return { userIdHash: match[1]!, expiresAt };
+}
+
 export type ApiConfigBase = {
+  complimentaryAccess?: ComplimentaryAccess;
   polarBilling?: PolarBillingConfig;
   remoteBillingEnforced?: boolean;
   profileBillingEnforced?: boolean;
@@ -533,6 +544,9 @@ export function loadApiConfig(env: Env): ApiConfig {
   const avatarStorage = loadAvatarStorageConfig(env);
   const artifactStorage = loadArtifactStorageConfig(env);
   const polarBilling = loadPolarBillingConfig(env);
+  const complimentaryAccess = env.ALTO_COMPLIMENTARY_ACCESS
+    ? parseComplimentaryAccess(env.ALTO_COMPLIMENTARY_ACCESS)
+    : undefined;
   const remoteBilling = env.POLAR_REMOTE_ACCESS_ENFORCED;
   if (remoteBilling !== undefined && remoteBilling !== "true" && remoteBilling !== "false")
     throw new ApiConfigError("POLAR_REMOTE_ACCESS_ENFORCED must be true or false");
@@ -586,6 +600,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       ...(accountActivityHmacKey ? { accountActivityHmacKey } : {}),
       ...(avatarStorage ? { avatarStorage } : {}),
       ...(polarBilling ? { polarBilling } : {}),
+      ...(complimentaryAccess ? { complimentaryAccess } : {}),
       ...(apns ? { apns } : {}),
     };
   }
@@ -621,6 +636,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     ...(accountActivityHmacKey ? { accountActivityHmacKey } : {}),
     ...(avatarStorage ? { avatarStorage } : {}),
     ...(polarBilling ? { polarBilling } : {}),
+    ...(complimentaryAccess ? { complimentaryAccess } : {}),
     ...(apns ? { apns } : {}),
     workosApiKey: env.WORKOS_API_KEY as string,
     workosClientId,

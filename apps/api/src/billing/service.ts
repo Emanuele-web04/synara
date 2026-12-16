@@ -5,7 +5,8 @@ import type {
   AccountBillingRedirect,
 } from "@synara/contracts";
 import type pg from "pg";
-import { randomUUID } from "node:crypto";
+import type { ComplimentaryAccess } from "../config";
+import { createHash, randomUUID } from "node:crypto";
 import {
   BillingCatalogUnavailableError,
   BillingCheckoutNotCreatedError,
@@ -120,8 +121,25 @@ function serialize(
   };
 }
 
-export function createBillingService(options: { pool: pg.Pool; provider: BillingProvider }) {
-  const { pool, provider } = options;
+export function createBillingService(options: {
+  pool: pg.Pool;
+  provider: BillingProvider;
+  complimentaryAccess?: ComplimentaryAccess;
+}) {
+  const { pool, provider, complimentaryAccess } = options;
+  function effectiveAccess<T extends Pick<AccessRow, "access_granted" | "valid_until">>(
+    userId: string,
+    row: T,
+  ): T {
+    if (
+      !complimentaryAccess ||
+      row.access_granted ||
+      !(complimentaryAccess.expiresAt.getTime() > Date.now()) ||
+      createHash("sha256").update(userId).digest("hex") !== complimentaryAccess.userIdHash
+    )
+      return row;
+    return { ...row, access_granted: true, valid_until: complimentaryAccess.expiresAt };
+  }
   let initialization: Promise<void> | undefined;
   function initialize(): Promise<void> {
     if (!initialization) {
@@ -437,30 +455,38 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
     async status(userId: string, view?: "entitlement"): Promise<AccountBillingStatus> {
       await initialize();
       const plans = view === "entitlement" ? [] : await statusPlans();
-      return serialize(await freshStatus(userId), plans, provider.environment);
+      return serialize(
+        effectiveAccess(userId, await freshStatus(userId)),
+        plans,
+        provider.environment,
+      );
     },
     async access(userId: string): Promise<BillingAccess> {
       // The erasure fence is also read from account_deletions, because the locked path's upsert is what copies it into deleted_at.
       await initialize();
       const { probe: stored } = await readProbe(userId, false);
-      if (isProbeReusable(stored, Date.now())) return serializeAccess(stored);
+      if (isProbeReusable(stored, Date.now()))
+        return serializeAccess(effectiveAccess(userId, stored));
       return oneAtATime(userId, async () => {
         const current = await probeLedger(userId);
-        if (isProbeReusable(current, Date.now())) return serializeAccess(current);
-        return serializeAccess(await refresh(userId, current, true));
+        if (isProbeReusable(current, Date.now()))
+          return serializeAccess(effectiveAccess(userId, current));
+        return serializeAccess(effectiveAccess(userId, await refresh(userId, current, true)));
       });
     },
     async storedAccess(userId: string): Promise<StoredBillingAccess | null> {
       await initialize();
       const { rows } = await pool.query<Pick<Row, "access_granted" | "valid_until" | "deleted_at">>(
-        "SELECT access_granted, valid_until, deleted_at FROM billing_accounts WHERE user_id=$1",
+        `SELECT access_granted, valid_until, deleted_at FROM billing_accounts WHERE user_id=$1
+           AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=$1)`,
         [userId],
       );
       const row = rows[0];
       if (!row || row.deleted_at) return null;
+      const effective = effectiveAccess(userId, row);
       return {
-        accessGranted: row.access_granted,
-        validUntil: row.valid_until?.toISOString() ?? null,
+        accessGranted: effective.access_granted,
+        validUntil: effective.valid_until?.toISOString() ?? null,
       };
     },
     async checkout(
@@ -474,7 +500,7 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       const prepared = await queuedAccount(userId, async (client, row) => {
         assertAvailable(row);
         const current = await reconcile(client, userId);
-        if (current.has_subscription || current.access_granted)
+        if (current.has_subscription || effectiveAccess(userId, current).access_granted)
           throw new BillingError(409, "Manage your existing subscription instead");
         if (current.checkout_attempt_id) {
           if (!current.checkout_interval || !current.checkout_product_id)

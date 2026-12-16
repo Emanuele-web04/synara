@@ -244,6 +244,18 @@ separately. IDs and redemption history do not transfer between environments.
 | Code                             | `SYNARABETA50QA` in sandbox only; select a separate production campaign deliberately.                 |
 | Maximum redemptions per customer | `1`.                                                                                                  |
 
+For one time-limited complimentary account, set the API container variable
+`ALTO_COMPLIMENTARY_ACCESS` to the lowercase SHA-256 hex digest of the exact
+verified WorkOS user ID (UTF-8, no newline), a colon and an ISO UTC expiry
+including milliseconds. Keep the value out of Git. On Cloudflare, preserve
+the other application environment variables during a managed rollout. Remove
+the variable to revoke access early. Replacing it removes the previous grant.
+
+The server checks expiry on each access decision. Polar remains authoritative
+for actual subscriptions. The grant creates no subscription or renewal and
+blocks new Synara checkout attempts while active. Previously issued links
+remain payable on Polar until they expire.
+
 Polar supports one-time recurring discounts and product restrictions; see
 [discounts](https://polar.sh/docs/features/discounts) and the
 [discount API](https://polar.sh/docs/api-reference/discounts/update). Plan switching defaults to off. Set
