@@ -4450,53 +4450,6 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
-    it.effect("falls back to empty remote branch data when remote lookups fail", () =>
-      Effect.gen(function* () {
-        const tmp = yield* makeTmpDir();
-        const remote = yield* makeTmpDir();
-        yield* initRepoWithCommit(tmp);
-        yield* git(remote, ["init", "--bare"]);
-        yield* git(tmp, ["remote", "add", "origin", remote]);
-
-        const realGitCore = yield* GitCore;
-        let didFailRemoteBranches = false;
-        let didFailRemoteNames = false;
-        const core = yield* makeIsolatedGitCore((input) => {
-          if (input.args.join(" ") === "branch --no-color --remotes") {
-            didFailRemoteBranches = true;
-            return Effect.fail(
-              new GitCommandError({
-                operation: "git.test.listBranchesRemoteBranches",
-                command: `git ${input.args.join(" ")}`,
-                cwd: input.cwd,
-                detail: "remote unavailable",
-              }),
-            );
-          }
-          if (input.args.join(" ") === "remote") {
-            didFailRemoteNames = true;
-            return Effect.fail(
-              new GitCommandError({
-                operation: "git.test.listBranchesRemoteNames",
-                command: `git ${input.args.join(" ")}`,
-                cwd: input.cwd,
-                detail: "remote unavailable",
-              }),
-            );
-          }
-          return realGitCore.execute(input);
-        });
-
-        const result = yield* core.listBranches({ cwd: tmp });
-
-        expect(result.isRepo).toBe(true);
-        expect(result.branches.length).toBeGreaterThan(0);
-        expect(result.branches.every((branch) => !branch.isRemote)).toBe(true);
-        expect(didFailRemoteBranches).toBe(true);
-        expect(didFailRemoteNames).toBe(true);
-      }),
-    );
-
     it.effect(
       "streams untracked file line stats in bounded chunks across multi-chunk text, late NUL binaries, and symlinks",
       () =>
@@ -4548,6 +4501,53 @@ it.layer(TestLayer)("git integration", (it) => {
             });
           }
         }),
+    );
+
+    it.effect("falls back to empty remote branch data when remote lookups fail", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const remote = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(tmp, ["remote", "add", "origin", remote]);
+
+        const realGitCore = yield* GitCore;
+        let didFailRemoteBranches = false;
+        let didFailRemoteNames = false;
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.args.join(" ") === "branch --no-color --remotes") {
+            didFailRemoteBranches = true;
+            return Effect.fail(
+              new GitCommandError({
+                operation: "git.test.listBranchesRemoteBranches",
+                command: `git ${input.args.join(" ")}`,
+                cwd: input.cwd,
+                detail: "remote unavailable",
+              }),
+            );
+          }
+          if (input.args.join(" ") === "remote") {
+            didFailRemoteNames = true;
+            return Effect.fail(
+              new GitCommandError({
+                operation: "git.test.listBranchesRemoteNames",
+                command: `git ${input.args.join(" ")}`,
+                cwd: input.cwd,
+                detail: "remote unavailable",
+              }),
+            );
+          }
+          return realGitCore.execute(input);
+        });
+
+        const result = yield* core.listBranches({ cwd: tmp });
+
+        expect(result.isRepo).toBe(true);
+        expect(result.branches.length).toBeGreaterThan(0);
+        expect(result.branches.every((branch) => !branch.isRemote)).toBe(true);
+        expect(didFailRemoteBranches).toBe(true);
+        expect(didFailRemoteNames).toBe(true);
+      }),
     );
   });
 });
