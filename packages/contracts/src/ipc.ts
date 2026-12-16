@@ -937,6 +937,16 @@ export interface DesktopNotchIslandChatItem {
   readonly shimmer?: true;
 }
 
+/**
+ * What one transcript may carry. The page trims to it because it knows which fold headers to
+ * keep; main enforces it. The total keeps one line well under the helper's 256 KB stdin limit.
+ */
+export const NOTCH_ISLAND_CHAT_LIMITS = {
+  items: 120,
+  messageLength: 4_000,
+  totalLength: 48_000,
+} as const;
+
 /** What the agent is waiting on in that chat, answered from the island with Allow or Deny. */
 export interface DesktopNotchIslandChatApproval {
   readonly requestId: string;

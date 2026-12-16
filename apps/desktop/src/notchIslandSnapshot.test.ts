@@ -1,9 +1,9 @@
+import { NOTCH_ISLAND_CHAT_LIMITS } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
   encodeNotchIslandChatCommand,
   encodeNotchIslandSnapshotCommand,
-  MAX_NOTCH_ISLAND_CHAT_ITEMS,
   MAX_NOTCH_ISLAND_ROWS,
   sanitizeNotchIslandChat,
   resolveNotchIslandLead,
@@ -213,16 +213,16 @@ describe("sanitizeNotchIslandChat", () => {
     const items = [
       { id: "bad", kind: "system", text: "hidden" },
       { id: "empty", kind: "assistant", text: "   " },
-      ...Array.from({ length: MAX_NOTCH_ISLAND_CHAT_ITEMS + 5 }, (_, index) => ({
+      ...Array.from({ length: NOTCH_ISLAND_CHAT_LIMITS.items + 5 }, (_, index) => ({
         id: `m-${index}`,
         kind: "assistant",
         text: `line ${index}`,
       })),
     ];
     const result = sanitizeNotchIslandChat(chat({ items }));
-    expect(result?.items).toHaveLength(MAX_NOTCH_ISLAND_CHAT_ITEMS);
+    expect(result?.items).toHaveLength(NOTCH_ISLAND_CHAT_LIMITS.items);
     expect(result?.items[0]?.id).toBe("m-5");
-    expect(result?.items.at(-1)?.id).toBe(`m-${MAX_NOTCH_ISLAND_CHAT_ITEMS + 4}`);
+    expect(result?.items.at(-1)?.id).toBe(`m-${NOTCH_ISLAND_CHAT_LIMITS.items + 4}`);
   });
 
   it("caps long text, oversized transcripts and unknown fields", () => {

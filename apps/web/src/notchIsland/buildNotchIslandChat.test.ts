@@ -1,4 +1,4 @@
-import { MessageId, TurnId } from "@synara/contracts";
+import { MessageId, NOTCH_ISLAND_CHAT_LIMITS, TurnId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -8,11 +8,7 @@ import {
 import { t } from "../i18n";
 import type { TimelineEntry, WorkLogEntry } from "../session-logic";
 import type { ChatMessage } from "../types";
-import {
-  buildNotchIslandChat,
-  NOTCH_ISLAND_CHAT_ITEM_LIMIT,
-  type NotchIslandChatInput,
-} from "./buildNotchIslandChat";
+import { buildNotchIslandChat, type NotchIslandChatInput } from "./buildNotchIslandChat";
 
 const TURN = TurnId.makeUnsafe("turn-1");
 const at = (second: number) => new Date(Date.UTC(2026, 11, 16, 8, 0, second)).toISOString();
@@ -230,7 +226,7 @@ describe("buildNotchIslandChat", () => {
   it("caps at the newest lines and keeps the header of the fold the cut lands in", () => {
     const entries = [
       message("u", "user", "Go", 0),
-      ...Array.from({ length: NOTCH_ISLAND_CHAT_ITEM_LIMIT + 10 }, (_, index) =>
+      ...Array.from({ length: NOTCH_ISLAND_CHAT_LIMITS.items + 10 }, (_, index) =>
         command(`c-${index}`, 1),
       ),
       message("a", "assistant", "Done.", 9),
@@ -238,9 +234,31 @@ describe("buildNotchIslandChat", () => {
     const turn = build(entries).items[1]!;
     const group = build(entries, { chat: { openItemIds: new Set([turn.id]) } }).items[2]!;
     const chat = build(entries, { chat: { openItemIds: new Set([turn.id, group.id]) } });
-    expect(chat.items).toHaveLength(NOTCH_ISLAND_CHAT_ITEM_LIMIT);
+    expect(chat.items).toHaveLength(NOTCH_ISLAND_CHAT_LIMITS.items);
     expect(chat.items.slice(0, 2).map((item) => item.id)).toEqual([turn.id, group.id]);
     expect(chat.items.at(-1)?.text).toBe("Done.");
+  });
+
+  it("keeps an open turn's header when long narration fills the text budget", () => {
+    const entries = [
+      message("u", "user", "Go", 0),
+      ...Array.from({ length: 15 }, (_, index) => [
+        message(`n-${index}`, "assistant", `${index} ${"x".repeat(5_000)}`, 1),
+        command(`c-${index}`, 1),
+      ]).flat(),
+      message("a", "assistant", "Done.", 9),
+    ];
+    const turn = build(entries).items[1]!;
+    const { items } = build(entries, { chat: { openItemIds: new Set([turn.id]) } });
+    const sent = items.reduce(
+      (total, item) => total + Math.min(item.text.length, NOTCH_ISLAND_CHAT_LIMITS.messageLength),
+      0,
+    );
+
+    expect(sent).toBeLessThanOrEqual(NOTCH_ISLAND_CHAT_LIMITS.totalLength);
+    expect(items[0]?.id).toBe(turn.id);
+    expect(items.filter((item) => item.kind === "narration")).toHaveLength(11);
+    expect(items.at(-1)?.text).toBe("Done.");
   });
 
   it("takes the header from the island row", () => {

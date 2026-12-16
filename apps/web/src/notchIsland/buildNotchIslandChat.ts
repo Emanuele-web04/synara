@@ -1,8 +1,9 @@
-import type {
-  DesktopNotchIslandChat,
-  DesktopNotchIslandChatApproval,
-  DesktopNotchIslandChatItem,
-  DesktopNotchIslandRow,
+import {
+  type DesktopNotchIslandChat,
+  type DesktopNotchIslandChatApproval,
+  type DesktopNotchIslandChatItem,
+  type DesktopNotchIslandRow,
+  NOTCH_ISLAND_CHAT_LIMITS,
 } from "@synara/contracts";
 
 import {
@@ -29,9 +30,6 @@ import {
 import { isWaitingOnUserWorkingLabel, type WorkingLabel } from "../components/ChatView.logic";
 import type { t as translateMessage } from "../i18n";
 import type { WorkLogEntry } from "../session-logic";
-
-/** Desktop main enforces the same cap. */
-export const NOTCH_ISLAND_CHAT_ITEM_LIMIT = 120;
 
 export interface NotchIslandChatIcon {
   readonly key: string;
@@ -331,19 +329,42 @@ function createRowReader(input: NotchIslandChatInput) {
   };
 }
 
-/** Keeps the newest lines, plus the headers of the open folds the cut lands in. */
-function newestItems(items: DraftItem[]): DraftItem[] {
-  const start = items.length - NOTCH_ISLAND_CHAT_ITEM_LIMIT;
-  if (start <= 0) return items;
+function openFoldHeaders(items: DraftItem[], start: number): DraftItem[] {
   const headers: DraftItem[] = [];
-  let depth = items[start]!.depth;
+  let depth = items[start]?.depth ?? 0;
   for (let index = start - 1; index >= 0 && depth > 0; index -= 1) {
     const item = items[index]!;
     if (item.depth >= depth) continue;
     headers.unshift(item);
     depth = item.depth;
   }
-  return [...headers, ...items.slice(start + headers.length)];
+  return headers;
+}
+
+const sentLength = (item: DraftItem) =>
+  Math.min(item.text.length, NOTCH_ISLAND_CHAT_LIMITS.messageLength);
+
+const fitsIsland = (items: DraftItem[]) =>
+  items.length <= NOTCH_ISLAND_CHAT_LIMITS.items &&
+  items.reduce((total, item) => total + sentLength(item), 0) <=
+    NOTCH_ISLAND_CHAT_LIMITS.totalLength;
+
+/** Keeps the newest lines, plus the headers of the open folds the cut lands in. */
+function newestItems(items: DraftItem[]): DraftItem[] {
+  let start = items.length;
+  let length = 0;
+  while (start > 0 && items.length - start < NOTCH_ISLAND_CHAT_LIMITS.items) {
+    length += sentLength(items[start - 1]!);
+    if (length > NOTCH_ISLAND_CHAT_LIMITS.totalLength) break;
+    start -= 1;
+  }
+  let kept = items.slice(start);
+  // The headers take room too, so older lines give way until everything fits.
+  for (; start < items.length; start += 1) {
+    kept = [...openFoldHeaders(items, start), ...items.slice(start)];
+    if (fitsIsland(kept)) break;
+  }
+  return kept;
 }
 
 export function buildNotchIslandChat(input: NotchIslandChatInput): DesktopNotchIslandChat {
@@ -351,7 +372,7 @@ export function buildNotchIslandChat(input: NotchIslandChatInput): DesktopNotchI
   let drafts: DraftItem[] = [];
   for (
     let index = input.timelineRows.length - 1;
-    index >= 0 && drafts.length < NOTCH_ISLAND_CHAT_ITEM_LIMIT;
+    index >= 0 && drafts.length < NOTCH_ISLAND_CHAT_LIMITS.items;
     index -= 1
   ) {
     const rowItems = readRow(input.timelineRows[index]!).filter(

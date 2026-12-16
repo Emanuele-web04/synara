@@ -88,12 +88,12 @@ private struct NotchIslandChatHeader: View {
 struct NotchIslandTranscriptFollow {
     private var previous: CGRect?
     private var following = true
-    private var rearmsAtBottom = false
+    private var pendingToggle: Bool?
 
-    /// Opening a fold keeps its line where it is; closing one can land back on the end.
+    /// An opened fold that pushes the end out of view keeps its line where it is instead;
+    /// closing one can land back on the end.
     mutating func toggled(open: Bool) {
-        if open { following = false }
-        rearmsAtBottom = !open
+        pendingToggle = open
     }
 
     mutating func viewportChanged(to height: CGFloat) -> Bool {
@@ -112,9 +112,12 @@ struct NotchIslandTranscriptFollow {
                 following = true
             }
         }
-        if rearmsAtBottom && atBottom {
+        if pendingToggle == true, let previous, content.height > previous.height {
+            if !atBottom { following = false }
+            pendingToggle = nil
+        } else if pendingToggle == false && atBottom {
             following = true
-            rearmsAtBottom = false
+            pendingToggle = nil
         }
         return following && !atBottom
     }

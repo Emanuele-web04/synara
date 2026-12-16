@@ -142,6 +142,16 @@ follow.toggled(open: false)
 expect("closing a fold lands on the end", layout(430, 600), false)
 expect("a closed fold at the end follows again", layout(430, 640), true)
 
+// In a short chat an opened fold can still leave the end in view, so follow never stops.
+var shortFollow = NotchIslandTranscriptFollow()
+func shortLayout(_ height: CGFloat) -> Bool {
+    shortFollow.shouldScroll(content: CGRect(x: 0, y: 0, width: 300, height: height), viewportHeight: 400)
+}
+expect("a short chat fits", shortLayout(100), false)
+shortFollow.toggled(open: true)
+expect("an opened fold still fits", shortLayout(200), false)
+expect("output after it follows once it overflows", shortLayout(450), true)
+
 let chatJSON = """
 {"threadId":"a","title":"t","working":true,"items":[
  {"id":"g","kind":"group","text":"Ran 3 commands","open":false,"failure":"1 failed","running":"1 running"},
