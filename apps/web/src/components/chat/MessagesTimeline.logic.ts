@@ -36,6 +36,8 @@ import {
 
 export const MAX_VISIBLE_WORK_LOG_ENTRIES = 6;
 
+const MAX_VISIBLE_INLINE_TOOL_ENTRIES = 4;
+
 export const MIN_HIDDEN_ROWS_TO_COLLAPSE = 3;
 
 export function collapsibleHiddenRowCount(total: number, maxVisible: number): number {
@@ -216,16 +218,133 @@ function isGenericFileChangeEntry(entry: WorkLogEntry): boolean {
   return isFileChangeWorkLogEntry(entry) && (entry.changedFiles?.length ?? 0) === 0;
 }
 
-export function inlineWorkGroupListEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[] {
-  const displayEntries = entries.filter(
-    (entry) => !entry.synaraThreadCreation && !entry.canvasTurn,
-  );
-  const hasGenericFileChangeEntry = displayEntries.some(
+function inlineDisplayEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[] {
+  return entries.filter((entry) => !entry.synaraThreadCreation && !entry.canvasTurn);
+}
+
+export function hasGenericFileChangeEntry(entries: ReadonlyArray<WorkLogEntry>): boolean {
+  return inlineDisplayEntries(entries).some(
     (entry) => entry.tone === "tool" && isGenericFileChangeEntry(entry),
   );
-  return hasGenericFileChangeEntry
+}
+
+export function inlineWorkGroupListEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[] {
+  const displayEntries = inlineDisplayEntries(entries);
+  return hasGenericFileChangeEntry(entries)
     ? displayEntries.filter((entry) => !isGenericFileChangeEntry(entry))
     : displayEntries;
+}
+
+export type WorkLine =
+  | { kind: "entry"; entry: WorkLogEntry }
+  | { kind: "group"; id: string; entries: WorkLogEntry[]; summary: ToolCallGroupSummary }
+  | { kind: "overflow"; hiddenCount: number };
+
+const entryLine = (entry: WorkLogEntry): WorkLine => ({ kind: "entry", entry });
+
+const isTool = (entry: WorkLogEntry) => entry.tone === "tool";
+
+function renderPlanLines(
+  plan: CappedWorkEntryRenderPlan,
+  showsEntry: (entry: WorkLogEntry) => boolean = () => true,
+): WorkLine[] {
+  const lines = plan.chunks.flatMap((chunk): WorkLine[] =>
+    chunk.summary
+      ? [{ kind: "group", id: chunk.id, entries: chunk.entries, summary: chunk.summary }]
+      : chunk.entries.filter(showsEntry).map(entryLine),
+  );
+  return plan.hasOverflow
+    ? [...lines, { kind: "overflow", hiddenCount: plan.hiddenEntryCount }]
+    : lines;
+}
+
+export function standaloneWorkLines(
+  entries: ReadonlyArray<WorkLogEntry>,
+  expanded: boolean,
+): WorkLine[] {
+  if (entries.length === 0) return [];
+  if (entries.every((entry) => entry.subagentRun)) {
+    return [entryLine(mergeSubagentRunEntries(entries))];
+  }
+  const plan = capOpenWorkEntryRenderChunks(planWorkEntryRenderChunks(entries), {
+    expanded,
+    maxVisibleEntries: MAX_VISIBLE_WORK_LOG_ENTRIES,
+    keep: "last",
+    shouldCapEntry: (entry) =>
+      !entry.computerControlDenied && !entry.computerSetupRequired && !entry.subagentRun,
+  });
+  if (plan.chunks.some(isFoldedWorkEntryChunk)) return renderPlanLines(plan);
+  const hiddenCount = collapsibleHiddenRowCount(entries.length, MAX_VISIBLE_WORK_LOG_ENTRIES);
+  if (hiddenCount === 0) return entries.map(entryLine);
+  return [
+    ...(expanded ? entries : entries.slice(-MAX_VISIBLE_WORK_LOG_ENTRIES)).map(entryLine),
+    { kind: "overflow", hiddenCount: expanded ? 0 : hiddenCount },
+  ];
+}
+
+export function inlineWorkLines(
+  entries: ReadonlyArray<WorkLogEntry>,
+  options: { expanded: boolean; keep: "first" | "last" },
+): WorkLine[] {
+  const listEntries = inlineWorkGroupListEntries(entries);
+  const listed = new Set(listEntries);
+  const displayEntries = inlineDisplayEntries(entries);
+  const toolEntries = displayEntries.filter(isTool);
+  const statusLines = displayEntries.filter((entry) => !isTool(entry)).map(entryLine);
+  const plan = capOpenWorkEntryRenderChunks(planWorkEntryRenderChunks(listEntries), {
+    ...options,
+    maxVisibleEntries: MAX_VISIBLE_INLINE_TOOL_ENTRIES,
+    shouldCapEntry: isTool,
+  });
+  if (plan.chunks.some(isFoldedWorkEntryChunk)) {
+    return listEntries.some(isTool)
+      ? [...renderPlanLines(plan, isTool), ...statusLines]
+      : statusLines;
+  }
+  const hiddenCount = collapsibleHiddenRowCount(
+    toolEntries.length,
+    MAX_VISIBLE_INLINE_TOOL_ENTRIES,
+  );
+  const capped = hiddenCount > 0 && !options.expanded;
+  const visibleToolLines = (
+    !capped
+      ? toolEntries
+      : options.keep === "last"
+        ? toolEntries.slice(-MAX_VISIBLE_INLINE_TOOL_ENTRIES)
+        : toolEntries.slice(0, MAX_VISIBLE_INLINE_TOOL_ENTRIES)
+  )
+    .filter((entry) => listed.has(entry))
+    .map(entryLine);
+  return visibleToolLines.length > 0 && hiddenCount > 0
+    ? [
+        ...visibleToolLines,
+        { kind: "overflow", hiddenCount: capped ? hiddenCount : 0 },
+        ...statusLines,
+      ]
+    : [...visibleToolLines, ...statusLines];
+}
+
+export function foldedTurnItems(
+  items: ReadonlyArray<CollapsedTurnItem> | undefined,
+  liveSubagentRunEntryIds: ReadonlySet<string> | undefined,
+): CollapsedTurnItem[] {
+  return (items ?? []).filter(
+    (item) =>
+      item.kind !== "work" ||
+      !(
+        item.entry.synaraThreadCreation ||
+        item.entry.canvasTurn ||
+        item.entry.computerSetupRequired ||
+        item.entry.computerControlDenied ||
+        isPinnedSubagentRunEntry(item.entry, liveSubagentRunEntryIds)
+      ),
+  );
+}
+
+export function turnHeaderShowsWithoutWork(header: TurnHeader | undefined): boolean {
+  return (
+    header !== undefined && (header.outcome !== "completed" || (header.resumedBy?.length ?? 0) > 0)
+  );
 }
 
 export type LiveToolCallTone = "running" | "status" | "failed";

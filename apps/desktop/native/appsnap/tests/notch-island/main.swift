@@ -134,6 +134,42 @@ expect("scrolling back to end settles", layout(380, 580), false)
 expect("composer growing follows", follow.viewportChanged(to: 170), true)
 expect("subsequent activity follows", layout(380, 600), true)
 
+// Opening a fold keeps its line in place; closing one at the end resumes follow.
+follow.toggled(open: true)
+expect("an opened fold does not jump to the end", layout(430, 760), false)
+expect("streaming leaves an opened fold alone", layout(430, 790), false)
+follow.toggled(open: false)
+expect("closing a fold lands on the end", layout(430, 600), false)
+expect("a closed fold at the end follows again", layout(430, 640), true)
+
+// In a short chat an opened fold can still leave the end in view, so follow never stops.
+var shortFollow = NotchIslandTranscriptFollow()
+func shortLayout(_ height: CGFloat) -> Bool {
+    shortFollow.shouldScroll(content: CGRect(x: 0, y: 0, width: 300, height: height), viewportHeight: 400)
+}
+expect("a short chat fits", shortLayout(100), false)
+shortFollow.toggled(open: true)
+expect("an opened fold still fits", shortLayout(200), false)
+expect("output after it follows once it overflows", shortLayout(450), true)
+
+let chatJSON = """
+{"threadId":"a","title":"t","working":true,"items":[
+ {"id":"g","kind":"group","text":"Ran 3 commands","open":false,"failure":"1 failed","running":"1 running"},
+ {"id":"h","kind":"turn","text":"Working for","startedAt":1000,"rule":true}]}
+"""
+let decodedChat = try? JSONDecoder().decode(NotchIslandChat.self, from: Data(chatJSON.utf8))
+expect("a group line decodes with its counts", decodedChat?.items.first?.running, "1 running")
+expect("a live header decodes with its start", decodedChat?.items.last?.startedAt, 1000)
+
+func elapsed(_ seconds: Double) -> String {
+    notchIslandElapsed(since: 0, at: Date(timeIntervalSince1970: seconds))
+}
+expect(
+    "elapsed time reads as the app writes it",
+    [elapsed(0), elapsed(59), elapsed(60), elapsed(125), elapsed(3_600), elapsed(3_725), elapsed(90_000), elapsed(86_400)],
+    ["0s", "59s", "1m", "2m 5s", "1h", "1h 2m", "1d 1h", "1d"]
+)
+
 let chatSize = NotchIslandGeometry.islandSize(for: .chat, notch: CGSize(width: 185, height: 32), list: .tallest)
 expect("the chat island has its own size", chatSize, CGSize(width: NotchIslandGeometry.chatWidth, height: 32 + NotchIslandGeometry.chatContentHeight))
 if let notch = notchedSecond {
@@ -179,6 +215,52 @@ expect(
     NotchIslandGeometry.coversDisplay(windowBounds: CGRect(x: 0, y: 25, width: 2560, height: 1415), displayBounds: display),
     false
 )
+
+// Clicking a fold asks the host to open it; plain lines of work do nothing.
+MainActor.assumeIsolated {
+    _ = NSApplication.shared
+    let model = NotchIslandModel()
+    model.placementKind = .notch
+    model.notchSize = notchSize
+    model.reduceMotion = true
+    model.isExpanded = true
+    model.chatThreadId = "a"
+    model.chat = NotchIslandChat(
+        threadId: "a", title: "Chat", project: nil, provider: nil, state: .working, working: true,
+        items: [
+            .init(id: "plain", kind: .tool, text: "Ran one command"),
+            .init(id: "fold", kind: .group, text: "Ran 4 commands", open: false),
+        ],
+        approval: nil
+    )
+    var toggled: [String] = []
+    model.onToggleItem = { toggled.append("\($0):\($1)") }
+    let size = CGSize(width: 580, height: 520)
+    let host = NSHostingView(
+        rootView: NotchIslandView(model: model).frame(width: size.width, height: size.height, alignment: .top)
+    )
+    let window = NSWindow(
+        contentRect: CGRect(x: -10_000, y: -10_000, width: size.width, height: size.height),
+        styleMask: [.borderless], backing: .buffered, defer: false
+    )
+    window.contentView = host
+    window.orderBack(nil)
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    for y in stride(from: size.height - 100, to: size.height - 260, by: -8) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 120, y: y), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ) {
+                window.sendEvent(event)
+            }
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+    expect("only the fold answers a click", Set(toggled), ["fold:true"])
+    window.orderOut(nil)
+}
 
 // Rendering
 if CommandLine.arguments.count > 1 {
@@ -275,18 +357,26 @@ if CommandLine.arguments.count > 1 {
         window.orderOut(nil)
     }
 
-    let chatItems: [NotchIslandChat.Item] = [
-        .init(id: "1", kind: .user, text: "Add the notch island chat: right-click a row to open it, then run `bun run test`."),
-        .init(id: "2", kind: .assistant, text: "I'll wire the transcript through the helper first, then the composer."),
-        .init(id: "3", kind: .tool, text: "Read NotchIslandController.swift", icon: "work-read"),
-        .init(id: "4", kind: .tool, text: "Edited NotchIslandView.swift", icon: "work-edit"),
-        .init(id: "7", kind: .tool, text: "Searched for presentChat in apps/desktop/native/appsnap and the surrounding sources", icon: "work-search"),
-        .init(id: "5", kind: .assistant, text: "The island now grows into a chat. Next I run `swiftc -typecheck` to confirm the panel still fits; see [the guide](https://example.com)."),
-        .init(id: "6", kind: .tool, text: "Ran swiftc -typecheck", icon: "work-terminal"),
-        .init(id: "8", kind: .tool, text: "Listed threads", icon: "work-synara"),
-        .init(id: "9", kind: .tool, text: "Clicked Send", icon: "work-computer"),
-        .init(id: "10", kind: .tool, text: "GitHub: listed pull requests", icon: "work-github"),
-        .init(id: "11", kind: .tool, text: "Called a tool with no glyph"),
+    let minutesAgo = Date().addingTimeInterval(-134).timeIntervalSince1970 * 1000
+    let foldedItems: [NotchIslandChat.Item] = [
+        .init(id: "1", kind: .user, text: "Merge #213 once Codex has looked at #209, then run `bun run test`."),
+        .init(id: "h", kind: .turn, text: "Working for", startedAt: minutesAgo, rule: true),
+        .init(id: "2", kind: .assistant, text: "Billing still blocks CI, so I ran the same workflow steps locally on #209: all pass."),
+        .init(id: "g1", kind: .group, text: "Ran 4 commands, read 2 files", icon: "work-mixed", open: false),
+        .init(id: "3", kind: .assistant, text: "#209 is clean. I check the state again, merge it and rebase #212 onto `main`."),
+        .init(id: "g2", kind: .group, text: "Ran 3 commands", icon: "work-terminal", failure: "1 failed", running: "1 running", open: false),
+        .init(id: "working", kind: .working, text: "Running gh pr view 212 --json body --jq .body", icon: "work-terminal", shimmer: true),
+    ]
+    let openItems: [NotchIslandChat.Item] = [
+        .init(id: "t", kind: .turn, text: "Worked for 4m 12s", open: true, rule: true),
+        .init(id: "n", kind: .narration, text: "I'll wire the transcript through the helper first, then the composer."),
+        .init(id: "g", kind: .group, text: "Edited 2 files, ran 1 command", icon: "work-mixed", failure: "1 failed", open: true),
+        .init(id: "g:1", kind: .tool, text: "Edited NotchIslandView.swift", icon: "work-edit", added: 18, removed: 4, nested: true),
+        .init(id: "g:2", kind: .tool, text: "Edited NotchIslandModel.swift", icon: "work-edit", added: 6, nested: true),
+        .init(id: "g:3", kind: .tool, text: "Ran swiftc -typecheck", icon: "work-terminal", failure: "Failed · exit 1", nested: true),
+        .init(id: "m", kind: .more, text: "+5 more tool calls", open: false),
+        .init(id: "a", kind: .assistant, text: "The island now grows into a chat; see [the guide](https://example.com)."),
+        .init(id: "e", kind: .note, text: "Stopped by you after 12s"),
     ]
     /// The app's own work glyphs, exported from the web build, when present.
     let workIcons: [String: NSImage] = ProcessInfo.processInfo.environment["NOTCH_WORK_ICONS"].map { path in
@@ -301,7 +391,11 @@ if CommandLine.arguments.count > 1 {
         return icons
     } ?? [:]
     @MainActor
-    func chatModel(approval: Bool, working: Bool) -> NotchIslandModel {
+    func chatModel(
+        approval: Bool,
+        working: Bool,
+        items: [NotchIslandChat.Item]
+    ) -> NotchIslandModel {
         let model = NotchIslandModel()
         model.snapshot = snap(approval ? .needsYou : .working, 2, rows: rows)
         model.placementKind = .notch
@@ -320,7 +414,7 @@ if CommandLine.arguments.count > 1 {
             provider: "claudeAgent",
             state: approval ? .approval : .working,
             working: working,
-            items: chatItems,
+            items: items,
             approval: approval
                 ? .init(requestId: "r", summary: "Run this command?", detail: "bun run test apps/desktop/src/notchIsland.test.ts")
                 : nil
@@ -336,10 +430,10 @@ if CommandLine.arguments.count > 1 {
                 .frame(width: dockedSize.width, height: dockedSize.height, alignment: .top)
                 .background(Color(white: 0.85))
         }
-        writeHosted(docked(chatModel(approval: false, working: true)), size: dockedSize, "chat-docked-working")
-        writeHosted(docked(chatModel(approval: true, working: true)), size: dockedSize, "chat-docked-approval")
-        writeHosted(docked(chatModel(approval: false, working: false)), size: dockedSize, "chat-docked-idle")
-        let loading = chatModel(approval: false, working: false)
+        writeHosted(docked(chatModel(approval: false, working: true, items: foldedItems)), size: dockedSize, "chat-docked-working")
+        writeHosted(docked(chatModel(approval: true, working: true, items: foldedItems)), size: dockedSize, "chat-docked-approval")
+        writeHosted(docked(chatModel(approval: false, working: false, items: openItems)), size: dockedSize, "chat-docked-idle")
+        let loading = chatModel(approval: false, working: false, items: openItems)
         loading.chat = nil
         writeHosted(docked(loading), size: dockedSize, "chat-docked-loading")
         for (name, snapshot, expanded, kind) in cases {

@@ -322,6 +322,9 @@ describe("NotchIslandHost", () => {
       requestId: "r-1",
       decision: "accept",
     });
+    helper.emitLine({ type: "island-chat-toggle", threadId: "t-1", itemId: "g-1", open: true });
+    helper.emitLine({ type: "island-chat-toggle", threadId: "t-2", itemId: "g-1", open: true });
+    helper.emitLine({ type: "island-chat-toggle", threadId: "t-1", itemId: "g-1", open: "yes" });
     helper.emitLine({ type: "island-chat-stop", threadId: "t-1" });
     helper.emitLine({ type: "island-chat-close" });
     helper.emitLine({ type: "island-chat-stop", threadId: "t-1" });
@@ -330,6 +333,7 @@ describe("NotchIslandHost", () => {
       { type: "open", threadId: "t-1" },
       { type: "send", threadId: "t-1", text: "hello" },
       { type: "approval", threadId: "t-1", requestId: "r-1", decision: "accept" },
+      { type: "toggle", threadId: "t-1", itemId: "g-1", open: true },
       { type: "stop", threadId: "t-1" },
       { type: "close" },
     ]);
