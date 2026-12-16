@@ -409,7 +409,7 @@ function DiagramSurface({
 
   return (
     <div className="relative p-3">
-      <div className="absolute end-2 top-2 z-10 rounded-full border border-white/15 bg-black/60 px-1 py-0.5 backdrop-blur-sm">
+      <div className="mb-2 ms-auto w-fit rounded-full border border-white/15 bg-black/60 px-1 py-0.5 backdrop-blur-sm">
         {controls}
       </div>
       {canvas}

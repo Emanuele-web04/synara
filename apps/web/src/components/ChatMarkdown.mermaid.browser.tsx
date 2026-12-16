@@ -210,6 +210,10 @@ it("zooms the diagram and resets it to fit", async () => {
     const canvas = document.querySelector<HTMLElement>('[data-slot="mermaid-diagram-canvas"]')!;
     const image = renderedImage("Review flow")!;
     const fittedWidth = image.offsetWidth;
+    const reset = document.querySelector<HTMLElement>('[aria-label="Reset zoom"]')!;
+    expect(reset.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      canvas.getBoundingClientRect().top,
+    );
     expect(canvas.className).not.toContain("cursor-grab");
 
     await page.getByRole("button", { name: "Zoom in" }).click();
