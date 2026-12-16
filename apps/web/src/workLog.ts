@@ -1322,23 +1322,32 @@ function deriveMidTurnNotificationIds(
   ordered: ReadonlyArray<OrchestrationThreadActivity>,
 ): Set<string> {
   const workingTurnIds = new Set<string>();
+  const taskLaunchCallIds = new Set<string>();
   const ids = new Set<string>();
   for (const activity of ordered) {
+    const payload = asRecord(activity.payload);
+    if (
+      activity.kind === "task.started" ||
+      activity.kind === "task.updated" ||
+      activity.kind === "task.completed"
+    ) {
+      const launchCallId = asTrimmedString(payload?.toolUseId);
+      if (launchCallId) taskLaunchCallIds.add(launchCallId);
+    }
     const turnId = activity.turnId;
     if (!turnId) continue;
     if (activity.kind === "turn.completed" || activity.kind === "turn.aborted") {
       workingTurnIds.delete(turnId);
-    } else if (
-      activity.kind.startsWith("tool.") ||
-      activity.kind.startsWith("approval.") ||
-      activity.kind === "task.started"
-    ) {
+    } else if (activity.kind.startsWith("tool.")) {
+      // The call that launched a task settles with the task, which can be long after its turn ended.
+      const callId = extractToolCallId(payload);
+      if (!callId || !taskLaunchCallIds.has(callId)) workingTurnIds.add(turnId);
+    } else if (activity.kind.startsWith("approval.") || activity.kind === "task.started") {
       workingTurnIds.add(turnId);
     } else if (
       workingTurnIds.has(turnId) &&
       (activity.kind === "task.completed" ||
-        (activity.kind === "runtime.warning" &&
-          asRecord(activity.payload)?.nativeEventType === "monitor_event"))
+        (activity.kind === "runtime.warning" && payload?.nativeEventType === "monitor_event"))
     ) {
       ids.add(activity.id);
     }
