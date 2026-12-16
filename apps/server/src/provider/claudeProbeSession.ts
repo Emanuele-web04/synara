@@ -1,9 +1,3 @@
-// FILE: claudeProbeSession.ts
-// Purpose: Run one short Claude Agent SDK session that sends no message, for local reads
-//   such as the startup account block and plan usage.
-// Layer: Provider shared helper
-// Exports: withClaudeProbeSession, ClaudeProbeQuery
-
 import { existsSync } from "node:fs";
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
