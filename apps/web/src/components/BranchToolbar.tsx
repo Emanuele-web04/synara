@@ -120,7 +120,6 @@ export interface BranchToolbarProps {
   onComposerFocusRequest?: () => void;
   variant?: BranchSelectorVariant;
   showBranchSelector?: boolean;
-  showEnvironmentPicker?: boolean;
   fixedLocalWorkspaceCwd?: string | null;
 }
 
@@ -269,7 +268,6 @@ export default function BranchToolbar({
   onComposerFocusRequest,
   variant: variantProp,
   showBranchSelector: showBranchSelectorProp,
-  showEnvironmentPicker: showEnvironmentPickerProp,
   fixedLocalWorkspaceCwd,
 }: BranchToolbarProps) {
   const { t } = useTranslation();
@@ -277,7 +275,6 @@ export default function BranchToolbar({
   const handoffBusy = handoffBusyProp ?? false;
   const variant = variantProp ?? "toolbar";
   const showBranchSelector = showBranchSelectorProp ?? true;
-  const showEnvironmentPicker = showEnvironmentPickerProp ?? true;
   const isPanel = variant === "panel";
   const setThreadWorkspaceAction = useStore((store) => store.setThreadWorkspace);
   const draftThread = useComposerDraftStore((store) => store.getDraftThread(threadId));
@@ -485,7 +482,7 @@ export default function BranchToolbar({
       )}
     >
       <div className={isPanel ? "flex flex-col gap-0.5" : "flex w-full min-w-0 items-center gap-2"}>
-        {!showEnvironmentPicker ? null : showEnvPicker ? (
+        {!isPanel ? null : showEnvPicker ? (
           <ComposerEnvironmentPicker
             environmentPresentation={environmentPresentation}
             onEnvModeChange={onEnvModeChange}
@@ -495,7 +492,7 @@ export default function BranchToolbar({
             onHandoffToLocal={onHandoffToLocal}
             onHandoffToWorktree={onHandoffToWorktree}
             handoffBusy={handoffBusy}
-            isPanel={isPanel}
+            isPanel
           >
             {hasServerThread ? (
               <>
@@ -528,18 +525,13 @@ export default function BranchToolbar({
               </>
             ) : null}
           </ComposerEnvironmentPicker>
-        ) : isPanel ? (
+        ) : (
           <div className={cn(ENVIRONMENT_ROW_CLASS_NAME, "cursor-default hover:bg-transparent")}>
             <EnvironmentRowBody
               icon={<WorktreeGlyph className={ENVIRONMENT_ROW_ICON_CLASS_NAME} />}
               label={environmentPresentation.shortLabel}
             />
           </div>
-        ) : (
-          <span className="inline-flex items-center gap-2 px-1.5 text-ui-sm font-normal text-muted-foreground">
-            <WorktreeGlyph className="size-3.5" />
-            {environmentPresentation.shortLabel}
-          </span>
         )}
 
         {showBranchSelector ? (

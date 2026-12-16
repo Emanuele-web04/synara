@@ -5915,7 +5915,6 @@ export default function ChatView({
       ? { onCheckoutPullRequestRequest: openPullRequestDialog }
       : {}),
   };
-  const showTrailingBranchToolbar = !activeThreadIsSidechat && isGitRepo && !environmentEnabled;
   const mateComposerStatusRow = composerStatusTarget ? (
     <div
       ref={composerStatusRowRef}
@@ -6020,7 +6019,6 @@ export default function ChatView({
             {...branchToolbarProps}
             className="mx-0 min-w-0 flex-1 !justify-start !px-0 !pb-0 !pt-0"
             showBranchSelector={isGitRepo}
-            showEnvironmentPicker={false}
           />
         ) : null}
       </div>
@@ -6255,11 +6253,6 @@ export default function ChatView({
         className="@container flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1 px-0.5 pb-0.5 pt-1"
       >
         <RuntimeUsageControls {...runtimeUsageControlsProps} className="shrink-0" />
-        {showTrailingBranchToolbar ? (
-          <BranchToolbar {...branchToolbarProps} className="min-w-0 flex-[1_0_9rem] px-1 py-0" />
-        ) : (
-          <div className="min-w-0 flex-1" />
-        )}
         <div className="ml-auto flex min-w-0 shrink items-center gap-2 pr-0.5">
           {composerPickerControls}
           {composerContextMeter ? <span className="ms-1 flex">{composerContextMeter}</span> : null}
