@@ -6,6 +6,7 @@ import type {
 } from "@synara/contracts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { useAppSettings } from "../appSettings";
 import {
   approvalPromptKey,
   parseApprovalDetail,
@@ -62,7 +63,9 @@ function PublishedIslandChat({
   thread,
   pending,
 }: NotchIslandOpenChatProps & { thread: Thread; pending: PendingApproval | null }) {
-  const { t } = useTranslation();
+  const { t, formatLocale } = useTranslation();
+  const { settings } = useAppSettings();
+  const { timestampFormat } = settings;
   const openItemIds = useOpenItems(threadId);
   const timeline = useNotchIslandTimeline(thread, pending !== null);
 
@@ -107,6 +110,7 @@ function PublishedIslandChat({
   const { activeTurnInProgress, liveSubagentRunEntryIds, timelineRows, working, workingLabel } =
     timeline;
   const { title } = thread;
+  const nowMs = useSecondTicks(working && openItemIds.size > 0);
 
   const chat = useMemo<DesktopNotchIslandChat>(() => {
     // Read so a newly loaded glyph rebuilds the transcript.
@@ -121,7 +125,8 @@ function PublishedIslandChat({
       activeTurnInProgress,
       workingLabel,
       liveSubagentRunEntryIds,
-      describeWork: (entry) => describeIslandWork(entry, t),
+      describeWork: (entry) =>
+        describeIslandWork(entry, t, { timestampFormat, locale: formatLocale, nowMs }),
       describeLiveWork: (entry) => describeLiveIslandWork(entry, t),
       groupIcon: (summary) => workIconMarkup(toolCallGroupIcon(summary)),
       approval,
@@ -130,12 +135,15 @@ function PublishedIslandChat({
   }, [
     activeTurnInProgress,
     approval,
+    formatLocale,
     liveSubagentRunEntryIds,
+    nowMs,
     openItemIds,
     row,
     t,
     threadId,
     timelineRows,
+    timestampFormat,
     title,
     workIcons,
     working,
@@ -144,6 +152,18 @@ function PublishedIslandChat({
 
   usePublishedChat(chat);
   return null;
+}
+
+/** An opened call that still runs shows its elapsed time, even while the app's window is hidden. */
+function useSecondTicks(active: boolean): number {
+  const [nowMs, setNowMs] = useState(Date.now);
+  useEffect(() => {
+    if (!active) return;
+    setNowMs(Date.now());
+    const interval = setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => clearInterval(interval);
+  }, [active]);
+  return nowMs;
 }
 
 function usePublishedChat(chat: DesktopNotchIslandChat): void {

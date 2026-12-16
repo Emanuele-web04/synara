@@ -151,7 +151,7 @@ private struct NotchIslandTranscript: View {
                         NotchIslandChatItem(
                             item: item,
                             icon: item.icon.flatMap { icons[$0] },
-                            endsBranch: !isNested(index + 1),
+                            endsBranch: !branchContinues(after: index),
                             reduceMotion: reduceMotion,
                             toggle: { open in
                                 follow.toggled(open: open)
@@ -209,6 +209,13 @@ private struct NotchIslandTranscript: View {
         .init(color: .black, location: 1),
     ]
 
+    /// An opened call's details sit on the branch without ending it.
+    private func branchContinues(after index: Int) -> Bool {
+        chat.items.dropFirst(index + 1)
+            .prefix { $0.nested == true }
+            .contains { $0.kind != .detail }
+    }
+
     private func isNested(_ index: Int) -> Bool {
         index < chat.items.count && chat.items[index].nested == true
     }
@@ -231,6 +238,8 @@ private enum NotchIslandChatMetrics {
     static let workGlyph: CGFloat = 15
     static let bubbleRadius: CGFloat = 16
     static let nestedInset: CGFloat = 22
+    static let detailInset: CGFloat = 26
+    static let detailMaxHeight: CGFloat = 220
     static let shimmerSpread: CGFloat = 64
 }
 
@@ -259,7 +268,7 @@ private struct NotchIslandChatItem: View {
             content
                 .padding(.leading, NotchIslandChatMetrics.nestedInset)
                 .background(alignment: .topLeading) {
-                    NotchIslandBranch(ends: endsBranch)
+                    NotchIslandBranch(ends: endsBranch, passes: item.kind == .detail)
                         .stroke(NotchIslandPalette.branch, lineWidth: 1)
                 }
         } else {
@@ -290,6 +299,13 @@ private struct NotchIslandChatItem: View {
             prose(NotchIslandPalette.muted).padding(.vertical, item.nested == true ? 4 : 0)
         case .tool, .group, .more, .note:
             disclosure { workLine }
+        case .detail:
+            if let detail = item.detail {
+                NotchIslandDetailBlock(text: item.text, detail: detail)
+                    .padding(.leading, NotchIslandChatMetrics.detailInset)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+            }
         case .working:
             workLine.modifier(
                 NotchIslandShimmer(active: item.shimmer == true && !reduceMotion)
@@ -337,7 +353,7 @@ private struct NotchIslandChatItem: View {
                 .font(.system(size: 13).monospacedDigit())
                 .fixedSize()
             }
-            if item.kind == .group { chevron }
+            if item.open != nil, item.kind != .more { chevron }
         }
         .frame(height: NotchIslandChatMetrics.workRowHeight)
     }
@@ -431,15 +447,197 @@ private struct NotchIslandChatItem: View {
     }
 }
 
+/// One block of an opened tool call, as the app's `ToolCallDetailsContent` draws it.
+@available(macOS 13.0, *)
+private struct NotchIslandDetailBlock: View {
+    let text: String
+    let detail: NotchIslandChat.Detail
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title = detail.title {
+                Text(verbatim: title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(NotchIslandPalette.muted)
+            }
+            content
+            if detail.badge != nil || detail.warning != nil {
+                HStack(spacing: 6) {
+                    if let badge = detail.badge { pill(badge, color: NotchIslandPalette.muted) }
+                    if let warning = detail.warning { pill(warning, color: NotchIslandPalette.status(.approval)) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch detail.format {
+        case .code:
+            framed {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let header = detail.header {
+                        Text(verbatim: header)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(headerColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                        Rectangle().fill(NotchIslandPalette.line).frame(height: 1)
+                    }
+                    scrollable {
+                        code(text)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        case .diff:
+            framed {
+                scrollable {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                            let tone = DiffTone(line: line)
+                            code(line.isEmpty ? " " : line, ink: tone.ink)
+                                .padding(.horizontal, 10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(tone.wash)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+        case .fields:
+            framed {
+                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 5) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+                        GridRow {
+                            Text(verbatim: String(parts[0])).foregroundStyle(NotchIslandPalette.muted)
+                            Text(verbatim: parts.count > 1 ? String(parts[1]) : "")
+                                .foregroundStyle(NotchIslandPalette.ink)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                .font(.system(size: 12))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .files:
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    code(line)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(NotchIslandPalette.wash)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(NotchIslandPalette.line)
+                                )
+                        )
+                }
+            }
+        case .text:
+            Text(verbatim: text)
+                .font(.system(size: 12))
+                .foregroundStyle(NotchIslandPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var lines: [String] { text.components(separatedBy: "\n") }
+
+    private var headerColor: Color {
+        switch detail.tone {
+        case .error, .removed: NotchIslandPalette.status(.failed)
+        case .added: NotchIslandPalette.success
+        case nil: NotchIslandPalette.muted
+        }
+    }
+
+    private func code(_ text: String, ink: Color = NotchIslandPalette.ink) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(ink)
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Short content keeps its own height; long content scrolls inside the block.
+    private func scrollable<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ViewThatFits(in: .vertical) {
+            content()
+            ScrollView(.vertical) { content() }
+        }
+        .frame(maxHeight: NotchIslandChatMetrics.detailMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func framed<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return content()
+            .background(shape.fill(NotchIslandPalette.wash))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(NotchIslandPalette.line))
+    }
+
+    private func pill(_ label: String, color: Color) -> some View {
+        Text(verbatim: label)
+            .font(.system(size: 11))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .overlay(Capsule(style: .circular).strokeBorder(color.opacity(0.35)))
+    }
+
+    private struct DiffTone {
+        let ink: Color
+        let wash: Color
+
+        init(line: String) {
+            if line.hasPrefix("diff --git") || line.hasPrefix("index ")
+                || line.hasPrefix("--- ") || line.hasPrefix("+++ ")
+            {
+                ink = NotchIslandPalette.muted
+                wash = .clear
+            } else if line.hasPrefix("+") {
+                ink = NotchIslandPalette.success
+                wash = NotchIslandPalette.success.opacity(0.1)
+            } else if line.hasPrefix("-") {
+                ink = NotchIslandPalette.status(.failed)
+                wash = NotchIslandPalette.status(.failed).opacity(0.1)
+            } else {
+                ink = line.hasPrefix("@@") ? NotchIslandPalette.info : NotchIslandPalette.ink
+                wash = .clear
+            }
+        }
+    }
+}
+
 /// The elbow that ties a line to the open group above it.
 private struct NotchIslandBranch: Shape {
     let ends: Bool
+    var passes = false
 
     func path(in rect: CGRect) -> Path {
         let trunk = NotchIslandChatMetrics.workGlyphBox / 2
         let middle = NotchIslandChatMetrics.workRowHeight / 2
         let radius: CGFloat = 7
         var path = Path()
+        if passes {
+            guard !ends else { return path }
+            path.move(to: CGPoint(x: trunk, y: 0))
+            path.addLine(to: CGPoint(x: trunk, y: rect.height))
+            return path
+        }
         path.move(to: CGPoint(x: trunk, y: 0))
         path.addLine(to: CGPoint(x: trunk, y: ends ? middle - radius : rect.height))
         path.move(to: CGPoint(x: trunk, y: middle - radius))

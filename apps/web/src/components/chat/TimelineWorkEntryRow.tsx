@@ -583,6 +583,27 @@ function ToolRowTooltip(props: { content: ReactNode; children: ReactElement }) {
   );
 }
 
+export function workEntryHasInlineDetails(
+  workEntry: TimelineWorkEntry,
+  opensReadFile: boolean,
+): boolean {
+  return Boolean(
+    workEntry.providerContextLifecycle ||
+    workEntry.providerHandoff ||
+    workEntry.monitorNotification ||
+    workEntry.toolDetails ||
+    (workEntry.nestedToolCalls?.length ?? 0) > 0 ||
+    (workEntry.liveActivity && !opensReadFile),
+  );
+}
+
+export function workEntryReadFilePath(workEntry: TimelineWorkEntry): string | null {
+  return workEntry.detail &&
+    (workEntry.requestKind === "file-read" || isFileReadToolEntry(workEntry))
+    ? extractFilePathFromDetail(workEntry.detail)
+    : null;
+}
+
 export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   workEntry: TimelineWorkEntry;
   chatMetaFontSizePx: number;
@@ -774,23 +795,10 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   }
 
   const readFilePath =
-    opener !== null &&
-    !canOpenAgentActivity &&
-    workEntry.detail &&
-    (workEntry.requestKind === "file-read" || isFileReadToolEntry(workEntry))
-      ? extractFilePathFromDetail(workEntry.detail)
-      : null;
+    opener !== null && !canOpenAgentActivity ? workEntryReadFilePath(workEntry) : null;
   const canOpenReadFile = readFilePath !== null;
   const canOpenToolDetails =
-    !canOpenAgentActivity &&
-    Boolean(
-      providerContextLifecycle ||
-      providerHandoff ||
-      monitorNotification ||
-      workEntry.toolDetails ||
-      (workEntry.nestedToolCalls?.length ?? 0) > 0 ||
-      (workEntry.liveActivity && !canOpenReadFile),
-    );
+    !canOpenAgentActivity && workEntryHasInlineDetails(workEntry, canOpenReadFile);
   const openReadFile = readFilePath
     ? () => void openWorkspaceFileReference(opener, readFilePath)
     : undefined;
@@ -1067,7 +1075,7 @@ function AgentActivityOpenSurface(props: {
   return <ToolRowTooltip content={props.tooltip}>{surface}</ToolRowTooltip>;
 }
 
-function providerContextLifecycleReasonLabel(
+export function providerContextLifecycleReasonLabel(
   reason: NonNullable<TimelineWorkEntry["providerContextLifecycle"]>["restartReason"],
 ): string {
   switch (reason) {
@@ -1151,7 +1159,7 @@ function ProviderContextLifecycleDetails(props: {
   );
 }
 
-function providerModelLabel(
+export function providerModelLabel(
   selection: ModelSelection,
   fastModeNotice: FastModeNotice | null | undefined,
   translate: typeof t,

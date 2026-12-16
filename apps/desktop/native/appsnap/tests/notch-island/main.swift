@@ -160,6 +160,9 @@ let chatJSON = """
 let decodedChat = try? JSONDecoder().decode(NotchIslandChat.self, from: Data(chatJSON.utf8))
 expect("a group line decodes with its counts", decodedChat?.items.first?.running, "1 running")
 expect("a live header decodes with its start", decodedChat?.items.last?.startedAt, 1000)
+let detailJSON = #"{"id":"d","kind":"detail","text":"boom","detail":{"format":"code","header":"Stderr","tone":"error","badge":"Exit code 1"}}"#
+let decodedDetail = try? JSONDecoder().decode(NotchIslandChat.Item.self, from: Data(detailJSON.utf8))
+expect("a detail decodes with how to draw it", decodedDetail?.detail?.tone, .error)
 
 func elapsed(_ seconds: Double) -> String {
     notchIslandElapsed(since: 0, at: Date(timeIntervalSince1970: seconds))
@@ -216,7 +219,7 @@ expect(
     false
 )
 
-// Clicking a fold asks the host to open it; plain lines of work do nothing.
+// Clicking a fold or a call asks the host to toggle it; plain lines and details do nothing.
 MainActor.assumeIsolated {
     _ = NSApplication.shared
     let model = NotchIslandModel()
@@ -230,6 +233,8 @@ MainActor.assumeIsolated {
         items: [
             .init(id: "plain", kind: .tool, text: "Ran one command"),
             .init(id: "fold", kind: .group, text: "Ran 4 commands", open: false),
+            .init(id: "call", kind: .tool, text: "Ran git status", open: true),
+            .init(id: "call:d", kind: .detail, text: "$ git status", detail: .init(format: .code)),
         ],
         approval: nil
     )
@@ -258,7 +263,7 @@ MainActor.assumeIsolated {
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
     }
-    expect("only the fold answers a click", Set(toggled), ["fold:true"])
+    expect("a fold opens and an opened call closes on a click", Set(toggled), ["fold:true", "call:false"])
     window.orderOut(nil)
 }
 
@@ -378,6 +383,21 @@ if CommandLine.arguments.count > 1 {
         .init(id: "a", kind: .assistant, text: "The island now grows into a chat; see [the guide](https://example.com)."),
         .init(id: "e", kind: .note, text: "Stopped by you after 12s"),
     ]
+    let log = (1 ... 40).map { "PASS  src/components/chat/suite-\($0).test.ts (\($0 * 3) tests)" }.joined(separator: "\n")
+    let detailItems: [NotchIslandChat.Item] = [
+        .init(id: "g", kind: .group, text: "Ran 2 commands, edited 1 file", icon: "work-mixed", failure: "1 failed", open: true),
+        .init(id: "g:1", kind: .tool, text: "Ran git status --short", icon: "work-terminal", open: true, nested: true),
+        .init(id: "g:1:d", kind: .detail, text: "$ git status --short\n\n M apps/web/src/index.css\n?? notes.md", nested: true, detail: .init(format: .code, badge: "Exit code 0")),
+        .init(id: "g:2", kind: .tool, text: "Edited NotchIslandView.swift", icon: "work-edit", added: 2, removed: 1, open: true, nested: true),
+        .init(id: "g:2:d", kind: .detail, text: "--- a/NotchIslandView.swift\n+++ b/NotchIslandView.swift\n@@ -40,3 +40,4 @@\n     static let hover = Color.white\n-    static let branch = line\n+    static let branch = Color.white\n+        .opacity(0.16)", nested: true, detail: .init(format: .diff, title: "Diff")),
+        .init(id: "g:3", kind: .tool, text: "Ran bun run test", icon: "work-terminal", failure: "Failed · exit 1", open: false, nested: true),
+    ]
+    let longItems: [NotchIslandChat.Item] = [
+        .init(id: "a", kind: .tool, text: "Ran bun run test", icon: "work-terminal", open: true),
+        .init(id: "a:d0", kind: .detail, text: "Status\tRunning a tool\nStarted\t13:02:11\nElapsed\t48s", detail: .init(format: .fields, title: "Activity")),
+        .init(id: "a:d1", kind: .detail, text: log, detail: .init(format: .code, header: "Stderr", tone: .error, badge: "Exit code 1", warning: "Truncated")),
+        .init(id: "b", kind: .tool, text: "Read package.json", icon: "work-read", open: false),
+    ]
     /// The app's own work glyphs, exported from the web build, when present.
     let workIcons: [String: NSImage] = ProcessInfo.processInfo.environment["NOTCH_WORK_ICONS"].map { path in
         var icons: [String: NSImage] = [:]
@@ -433,6 +453,8 @@ if CommandLine.arguments.count > 1 {
         writeHosted(docked(chatModel(approval: false, working: true, items: foldedItems)), size: dockedSize, "chat-docked-working")
         writeHosted(docked(chatModel(approval: true, working: true, items: foldedItems)), size: dockedSize, "chat-docked-approval")
         writeHosted(docked(chatModel(approval: false, working: false, items: openItems)), size: dockedSize, "chat-docked-idle")
+        writeHosted(docked(chatModel(approval: false, working: false, items: detailItems)), size: dockedSize, "chat-docked-details")
+        writeHosted(docked(chatModel(approval: false, working: true, items: longItems)), size: dockedSize, "chat-docked-long-output")
         let loading = chatModel(approval: false, working: false, items: openItems)
         loading.chat = nil
         writeHosted(docked(loading), size: dockedSize, "chat-docked-loading")

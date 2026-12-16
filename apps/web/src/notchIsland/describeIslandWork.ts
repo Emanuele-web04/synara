@@ -1,9 +1,14 @@
-import { isCodexActivityStatusWorkEntry } from "../components/chat/agentActivity.logic";
+import {
+  isAgentActivityWorkEntry,
+  isCodexActivityStatusWorkEntry,
+} from "../components/chat/agentActivity.logic";
 import {
   workEntryDisplayParts,
   workEntryFailureMetaText,
+  workEntryHasInlineDetails,
   workEntryLeftIcon,
   workEntryProseText,
+  workEntryReadFilePath,
 } from "../components/chat/TimelineWorkEntryRow";
 import { multiFileEditLabel } from "../components/chat/toolCallGroup.logic";
 import { basenameOfPath } from "../file-icons";
@@ -13,11 +18,25 @@ import { BackgroundTrayIcon, BotIcon, PencilIcon } from "../lib/icons";
 import { deriveLiteralCommand } from "../lib/toolCallLabel";
 import { isFileChangeWorkLogEntry, type WorkLogEntry } from "../session-logic";
 import type { NotchIslandWorkLine } from "./buildNotchIslandChat";
+import { describeIslandWorkDetails, type IslandDetailFormat } from "./describeIslandWorkDetails";
 import { workIconMarkup } from "./workIconMarkup";
+
+/** Entries the app draws as a card of their own, with nothing to open inline. */
+function isCardEntry(entry: WorkLogEntry): boolean {
+  return Boolean(
+    entry.computerSetupRequired ||
+    entry.computerControlDenied ||
+    (entry.taskList?.length ?? 0) > 0 ||
+    entry.secretRequest ||
+    entry.connectorProposalId ||
+    entry.automation,
+  );
+}
 
 export function describeIslandWork(
   entry: WorkLogEntry,
   t: typeof translateMessage,
+  format: IslandDetailFormat,
 ): NotchIslandWorkLine[] {
   if (entry.subagentRun) {
     return [
@@ -37,6 +56,11 @@ export function describeIslandWork(
       },
     ];
   }
+  const opens =
+    !isCardEntry(entry) &&
+    !isAgentActivityWorkEntry(entry) &&
+    workEntryHasInlineDetails(entry, workEntryReadFilePath(entry) !== null);
+  const details = opens ? { details: () => describeIslandWorkDetails(entry, t, format) } : {};
   const changedFiles = isFileChangeWorkLogEntry(entry) ? (entry.changedFiles ?? []) : [];
   if (changedFiles.length > 0) {
     const stats = fileDiffStatsByPath(entry.toolDetails?.diff);
@@ -47,6 +71,7 @@ export function describeIslandWork(
         icon: workIconMarkup(PencilIcon),
         added: stat?.additions ?? 0,
         removed: stat?.deletions ?? 0,
+        ...details,
       };
     });
   }
@@ -58,6 +83,7 @@ export function describeIslandWork(
       text: displayText,
       icon: isCodexActivityStatusWorkEntry(entry) ? null : workIconMarkup(workEntryLeftIcon(entry)),
       failure: workEntryFailureMetaText(entry),
+      ...details,
     },
   ];
 }

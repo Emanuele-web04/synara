@@ -99,11 +99,12 @@ struct NotchIslandChat: Decodable, Equatable {
             case more
             case note
             case working
+            case detail
 
             /// Lines of work stack tightly; everything else gets air.
             var isWorkLine: Bool {
                 switch self {
-                case .tool, .group, .more, .working: true
+                case .tool, .group, .more, .working, .detail: true
                 case .user, .assistant, .narration, .turn, .note: false
                 }
             }
@@ -123,6 +124,20 @@ struct NotchIslandChat: Decodable, Equatable {
         var startedAt: Double? = nil
         var rule: Bool? = nil
         var shimmer: Bool? = nil
+        var detail: Detail? = nil
+    }
+
+    /// How to draw one block of an opened tool call.
+    struct Detail: Decodable, Equatable {
+        enum Format: String, Decodable { case code, diff, fields, files, text }
+        enum Tone: String, Decodable { case error, added, removed }
+
+        let format: Format
+        var title: String? = nil
+        var header: String? = nil
+        var tone: Tone? = nil
+        var badge: String? = nil
+        var warning: String? = nil
     }
 
     /// What the agent is waiting on, answered with Allow or Deny.

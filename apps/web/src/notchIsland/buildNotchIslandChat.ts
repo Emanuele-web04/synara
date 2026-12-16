@@ -1,6 +1,7 @@
 import {
   type DesktopNotchIslandChat,
   type DesktopNotchIslandChatApproval,
+  type DesktopNotchIslandChatDetail,
   type DesktopNotchIslandChatItem,
   type DesktopNotchIslandRow,
   NOTCH_ISLAND_CHAT_LIMITS,
@@ -43,6 +44,12 @@ export interface NotchIslandWorkLine {
   readonly added?: number;
   readonly removed?: number;
   readonly prose?: boolean;
+  /** Present on a line that opens; read only while it is open. */
+  readonly details?: () => ReadonlyArray<NotchIslandWorkDetail>;
+}
+
+export interface NotchIslandWorkDetail extends DesktopNotchIslandChatDetail {
+  readonly text: string;
 }
 
 export interface NotchIslandChatInput {
@@ -69,6 +76,16 @@ interface DraftItem extends Omit<DesktopNotchIslandChatItem, "icon"> {
 
 type MessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
 
+const CLIPPED = "\n…\n";
+
+/** Keeps both ends: a command's start says what ran, its end how it went. */
+function clipDetailText(text: string): string {
+  const limit = NOTCH_ISLAND_CHAT_LIMITS.detailLength;
+  if (text.length <= limit) return text;
+  const tail = Math.floor((limit - CLIPPED.length) / 2);
+  return `${text.slice(0, limit - CLIPPED.length - tail)}${CLIPPED}${text.slice(-tail)}`;
+}
+
 const overflowId = (groupId: string) => `more:${groupId}`;
 
 const note = (id: string, text: string): DraftItem => ({ id, kind: "note", text, depth: 0 });
@@ -85,17 +102,37 @@ function createRowReader(input: NotchIslandChatInput) {
     depth: number,
     options: { nested?: boolean; muted?: boolean } = {},
   ): DraftItem[] =>
-    input.describeWork(entry).map((line, index) => ({
-      id: index === 0 ? entry.id : `${entry.id}:${index}`,
-      kind: line.prose ? (options.muted ? "narration" : "assistant") : "tool",
-      text: line.text,
-      depth,
-      icon: line.icon ?? null,
-      ...(line.failure ? { failure: line.failure } : {}),
-      ...(line.added ? { added: line.added } : {}),
-      ...(line.removed ? { removed: line.removed } : {}),
-      ...(options.nested ? { nested: true as const } : {}),
-    }));
+    input.describeWork(entry).flatMap((line, index): DraftItem[] => {
+      const id = index === 0 ? entry.id : `${entry.id}:${index}`;
+      const nested = options.nested ? { nested: true as const } : {};
+      const open = line.details ? openItemIds.has(id) : undefined;
+      return [
+        {
+          id,
+          kind: line.prose ? (options.muted ? "narration" : "assistant") : "tool",
+          text: line.text,
+          depth,
+          icon: line.icon ?? null,
+          ...(line.failure ? { failure: line.failure } : {}),
+          ...(line.added ? { added: line.added } : {}),
+          ...(line.removed ? { removed: line.removed } : {}),
+          ...(open === undefined ? {} : { open }),
+          ...nested,
+        },
+        ...(open && line.details
+          ? line.details().map(
+              ({ text, ...detail }, block): DraftItem => ({
+                id: `${id}:detail:${block}`,
+                kind: "detail",
+                text: clipDetailText(text),
+                depth: depth + 1,
+                detail,
+                ...nested,
+              }),
+            )
+          : []),
+      ];
+    });
 
   const groupItems = (
     id: string,
@@ -342,7 +379,9 @@ function openFoldHeaders(items: DraftItem[], start: number): DraftItem[] {
 }
 
 const sentLength = (item: DraftItem) =>
-  Math.min(item.text.length, NOTCH_ISLAND_CHAT_LIMITS.messageLength);
+  item.kind === "detail"
+    ? item.text.length
+    : Math.min(item.text.length, NOTCH_ISLAND_CHAT_LIMITS.messageLength);
 
 const fitsIsland = (items: DraftItem[]) =>
   items.length <= NOTCH_ISLAND_CHAT_LIMITS.items &&

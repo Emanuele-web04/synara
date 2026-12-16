@@ -7,6 +7,7 @@
 import {
   type DesktopNotchIslandChat,
   type DesktopNotchIslandChatApproval,
+  type DesktopNotchIslandChatDetail,
   type DesktopNotchIslandChatItem,
   type DesktopNotchIslandChatItemKind,
   type DesktopNotchIslandRow,
@@ -198,11 +199,59 @@ function chatText(value: unknown, maxLength: number): string | null {
   return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength - 1)}…` : trimmed;
 }
 
+const DETAIL_FORMATS: ReadonlySet<DesktopNotchIslandChatDetail["format"]> = new Set([
+  "code",
+  "diff",
+  "fields",
+  "files",
+  "text",
+]);
+const DETAIL_TONES: ReadonlySet<NonNullable<DesktopNotchIslandChatDetail["tone"]>> = new Set([
+  "error",
+  "added",
+  "removed",
+]);
+// eslint-disable-next-line no-control-regex -- Terminal escapes and control bytes have no place in a text view.
+const TERMINAL_CONTROLS = /\u001b\[[0-9;?]*[ -/]*[@-~]|[\u0000-\u0008\u000b-\u001f\u007f]/g;
+
+/** Program output keeps its indentation and line breaks, unlike a message. */
+function chatDetailText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const body = value.replace(TERMINAL_CONTROLS, "").trimEnd();
+  return body.trim().length > 0 ? body.slice(0, NOTCH_ISLAND_CHAT_LIMITS.detailLength) : null;
+}
+
+function chatDetail(value: unknown): DesktopNotchIslandChatDetail | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as Record<string, unknown>;
+  const format = candidate.format as DesktopNotchIslandChatDetail["format"];
+  if (!DETAIL_FORMATS.has(format)) return null;
+  const tone = candidate.tone as NonNullable<DesktopNotchIslandChatDetail["tone"]>;
+  const title = text(candidate.title, MAX_CHAT_LINE_META_LENGTH);
+  const header = text(candidate.header, MAX_CHAT_LINE_META_LENGTH);
+  const badge = text(candidate.badge, MAX_CHAT_LINE_META_LENGTH);
+  const warning = text(candidate.warning, MAX_CHAT_LINE_META_LENGTH);
+  return {
+    format,
+    ...(title ? { title } : {}),
+    ...(header ? { header } : {}),
+    ...(DETAIL_TONES.has(tone) ? { tone } : {}),
+    ...(badge ? { badge } : {}),
+    ...(warning ? { warning } : {}),
+  };
+}
+
 function chatItem(value: unknown): DesktopNotchIslandChatItem | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
   const id = chatId(candidate.id);
   const kind = candidate.kind as DesktopNotchIslandChatItemKind;
+  if (id && kind === "detail") {
+    const detail = chatDetail(candidate.detail);
+    const body = chatDetailText(candidate.text);
+    const nested = candidate.nested === true ? { nested: true as const } : {};
+    return detail && body ? { id, kind, text: body, ...nested, detail } : null;
+  }
   const isLine = CHAT_LINE_KINDS.has(kind);
   if (!id || (!isLine && !CHAT_PROSE_KINDS.has(kind))) return null;
   const body = isLine
