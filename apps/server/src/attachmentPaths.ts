@@ -3,7 +3,7 @@ import path from "node:path";
 export const ATTACHMENTS_ROUTE_PREFIX = "/attachments";
 
 export function normalizeAttachmentRelativePath(rawRelativePath: string): string | null {
-  const normalized = path.normalize(rawRelativePath.replace(/\\/g, "/")).replace(/^[/\\]+/, "");
+  const normalized = path.posix.normalize(rawRelativePath.replace(/\\/g, "/")).replace(/^\/+/, "");
   if (
     normalized.length === 0 ||
     normalized === ".." ||

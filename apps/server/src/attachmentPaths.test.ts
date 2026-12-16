@@ -9,6 +9,10 @@ import {
 
 describe("attachmentPaths", () => {
   it("allows child names that merely begin with two dots", () => {
+    assert.equal(
+      normalizeAttachmentRelativePath("nested\\folder/../image.png"),
+      "nested/image.png",
+    );
     assert.equal(normalizeAttachmentRelativePath("..assets/image.png"), "..assets/image.png");
     assert.equal(
       resolveAttachmentRelativePath({
