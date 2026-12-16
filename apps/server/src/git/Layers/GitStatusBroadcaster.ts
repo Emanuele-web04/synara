@@ -50,19 +50,24 @@ export const GitStatusBroadcasterLive = Layer.effect(
       (pubsub) => PubSub.shutdown(pubsub),
     );
     const cacheRef = yield* Ref.make(new Map<string, CachedGitStatus>());
-    const generationByCwd = new Map<string, number>();
-    const currentGeneration = (cwd: string) => generationByCwd.get(cwd) ?? 0;
-    const advanceGeneration = (cwd: string) => {
-      const next = currentGeneration(cwd) + 1;
-      generationByCwd.delete(cwd);
-      generationByCwd.set(cwd, next);
-      while (generationByCwd.size > 256) {
-        const oldest = generationByCwd.keys().next().value;
+    const bumpBoundedCounter = (counters: Map<string, number>, cwd: string) => {
+      const next = (counters.get(cwd) ?? 0) + 1;
+      counters.delete(cwd);
+      counters.set(cwd, next);
+      while (counters.size > 256) {
+        const oldest = counters.keys().next().value;
         if (oldest === undefined) break;
-        generationByCwd.delete(oldest);
+        counters.delete(oldest);
       }
       return next;
     };
+    const refreshGenerationByCwd = new Map<string, number>();
+    const readEpochByCwd = new Map<string, number>();
+    const currentRefreshGeneration = (cwd: string) => refreshGenerationByCwd.get(cwd) ?? 0;
+    const currentReadEpoch = (cwd: string) => readEpochByCwd.get(cwd) ?? 0;
+    const advanceRefreshGeneration = (cwd: string) =>
+      bumpBoundedCounter(refreshGenerationByCwd, cwd);
+    const advanceReadEpoch = (cwd: string) => bumpBoundedCounter(readEpochByCwd, cwd);
     type StatusFlightOutcome =
       | { readonly _tag: "settled"; readonly status: GitStatusResult }
       | { readonly _tag: "abandoned" };
@@ -71,11 +76,11 @@ export const GitStatusBroadcasterLive = Layer.effect(
 
     const singleFlightStatus = <E, R>(
       cwd: string,
-      compute: (generation: number) => Effect.Effect<GitStatusResult, E, R>,
+      compute: (readEpoch: number) => Effect.Effect<GitStatusResult, E, R>,
     ): Effect.Effect<GitStatusResult, E, R> =>
       Effect.suspend(() => {
-        const generation = currentGeneration(cwd);
-        const key = `${cwd}\0${generation}`;
+        const readEpoch = currentReadEpoch(cwd);
+        const key = `${cwd}\0${readEpoch}`;
         const existing = inFlightStatusByKey.get(key);
         if (existing) {
           return (Deferred.await(existing) as Effect.Effect<StatusFlightOutcome, E>).pipe(
@@ -90,7 +95,7 @@ export const GitStatusBroadcasterLive = Layer.effect(
         return Effect.gen(function* () {
           const deferred = yield* Deferred.make<StatusFlightOutcome, unknown>();
           inFlightStatusByKey.set(key, deferred);
-          return yield* compute(generation).pipe(
+          return yield* compute(readEpoch).pipe(
             Effect.tap((status) => Deferred.succeed(deferred, { _tag: "settled", status })),
             Effect.tapError((error) => Deferred.fail(deferred, error)),
             Effect.ensuring(
@@ -108,13 +113,33 @@ export const GitStatusBroadcasterLive = Layer.effect(
     const getCachedStatus = (cwd: string) =>
       Ref.get(cacheRef).pipe(Effect.map((cache) => cache.get(cwd) ?? null));
 
+    const isCacheWriteAllowed = (
+      cwd: string,
+      options?: { readonly refreshGeneration?: number; readonly readEpoch?: number },
+    ) => {
+      if (
+        options?.refreshGeneration !== undefined &&
+        currentRefreshGeneration(cwd) !== options.refreshGeneration
+      ) {
+        return false;
+      }
+      if (options?.readEpoch !== undefined && currentReadEpoch(cwd) !== options.readEpoch) {
+        return false;
+      }
+      return true;
+    };
+
     const updateCachedLocalStatus = (
       cwd: string,
       local: GitStatusLocalResult,
-      options?: { readonly publish?: boolean; readonly generation?: number },
+      options?: {
+        readonly publish?: boolean;
+        readonly refreshGeneration?: number;
+        readonly readEpoch?: number;
+      },
     ) =>
       Effect.gen(function* () {
-        if (options?.generation !== undefined && currentGeneration(cwd) !== options.generation) {
+        if (!isCacheWriteAllowed(cwd, options)) {
           return local;
         }
         const nextLocal = makeCachedStatusValue(local);
@@ -137,10 +162,14 @@ export const GitStatusBroadcasterLive = Layer.effect(
     const updateCachedRemoteStatus = (
       cwd: string,
       remote: GitStatusRemoteResult | null,
-      options?: { readonly publish?: boolean; readonly generation?: number },
+      options?: {
+        readonly publish?: boolean;
+        readonly refreshGeneration?: number;
+        readonly readEpoch?: number;
+      },
     ) =>
       Effect.gen(function* () {
-        if (options?.generation !== undefined && currentGeneration(cwd) !== options.generation) {
+        if (!isCacheWriteAllowed(cwd, options)) {
           return remote;
         }
         const nextRemote = makeCachedStatusValue(remote);
@@ -162,19 +191,30 @@ export const GitStatusBroadcasterLive = Layer.effect(
 
     const loadStatus = (
       cwd: string,
-      options?: { readonly publish?: boolean; readonly generation?: number },
+      options?: {
+        readonly publish?: boolean;
+        readonly refreshGeneration?: number;
+        readonly readEpoch?: number;
+      },
     ) =>
       Effect.gen(function* () {
         const status = yield* gitManager.status({ cwd });
         const local = yield* updateCachedLocalStatus(cwd, splitLocalStatus(status), options);
         const remote = yield* updateCachedRemoteStatus(cwd, splitRemoteStatus(status), options);
+        // Advance read epoch on authoritative refresh commit so warm reads started mid-refresh cannot be joined afterwards.
+        if (
+          options?.refreshGeneration !== undefined &&
+          currentRefreshGeneration(cwd) === options.refreshGeneration
+        ) {
+          advanceReadEpoch(cwd);
+        }
         return mergeGitStatusParts(local, remote) as GitStatusResult;
       });
 
     const getStatus: GitStatusBroadcasterShape["getStatus"] = (input) =>
       Effect.suspend(() => {
         const normalizedCwd = normalizeCwd(input.cwd);
-        return singleFlightStatus(normalizedCwd, (generation) =>
+        return singleFlightStatus(normalizedCwd, (readEpoch) =>
           Effect.gen(function* () {
             const cached = yield* getCachedStatus(normalizedCwd);
             if (cached?.remote && isCachedRemoteStatusFresh({ cached })) {
@@ -185,13 +225,13 @@ export const GitStatusBroadcasterLive = Layer.effect(
                 const local = yield* updateCachedLocalStatus(
                   normalizedCwd,
                   splitLocalStatusDetails(details),
-                  { generation },
+                  { readEpoch },
                 );
                 const remote = splitRemoteStatusDetails(details, cached.remote.value);
                 return mergeGitStatusParts(local, remote) as GitStatusResult;
               }
             }
-            return yield* loadStatus(normalizedCwd, { generation });
+            return yield* loadStatus(normalizedCwd, { readEpoch });
           }),
         );
       });
@@ -199,8 +239,9 @@ export const GitStatusBroadcasterLive = Layer.effect(
     const refreshStatus: GitStatusBroadcasterShape["refreshStatus"] = (cwd) =>
       Effect.suspend(() => {
         const normalizedCwd = normalizeCwd(cwd);
-        const generation = advanceGeneration(normalizedCwd);
-        return loadStatus(normalizedCwd, { publish: true, generation });
+        const refreshGeneration = advanceRefreshGeneration(normalizedCwd);
+        advanceReadEpoch(normalizedCwd);
+        return loadStatus(normalizedCwd, { publish: true, refreshGeneration });
       });
 
     const refreshLocalStatus: GitStatusBroadcasterShape["refreshLocalStatus"] = (cwd) =>

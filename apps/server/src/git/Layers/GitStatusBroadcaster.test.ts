@@ -690,4 +690,70 @@ describe("GitStatusBroadcasterLive", () => {
       }),
     );
   });
+
+  it("does not let post-refresh reads join a warm read started while the refresh was in flight", async () => {
+    const refreshGate = Effect.runSync(Deferred.make<void>());
+    const midRefreshWarmGate = Effect.runSync(Deferred.make<void>());
+    const statusWithPr: GitStatusResult = {
+      ...baseStatus,
+      pr: {
+        number: 42,
+        title: "Open PR",
+        url: "https://github.com/acme/repo/pull/42",
+        state: "open",
+        baseBranch: "main",
+        headBranch: baseStatus.branch ?? "feature/status-broadcast",
+        isDraft: false,
+        mergeability: "unknown",
+        additions: null,
+        deletions: null,
+        changedFiles: null,
+      },
+    };
+    let statusCall = 0;
+    let detailsCall = 0;
+    const state = {
+      currentDetails: baseDetails,
+      currentStatus: baseStatus,
+      detailsCalls: 0,
+      statusCalls: 0,
+      statusImpl: () => {
+        statusCall += 1;
+        if (statusCall === 1) return Effect.succeed(baseStatus);
+        return Effect.as(Deferred.await(refreshGate), statusWithPr);
+      },
+      detailsImpl: () => {
+        detailsCall += 1;
+        if (detailsCall === 1) return Effect.as(Deferred.await(midRefreshWarmGate), baseDetails);
+        return Effect.succeed(baseDetails);
+      },
+    };
+
+    await runBroadcasterTest(
+      state,
+      Effect.gen(function* () {
+        const broadcaster = yield* GitStatusBroadcaster;
+        const initial = yield* broadcaster.getStatus({ cwd: "/repo" });
+        expect(initial.pr).toBeNull();
+
+        const refresh = yield* broadcaster.refreshStatus("/repo").pipe(Effect.forkScoped);
+        yield* Effect.sleep("10 millis");
+
+        const warmDuringRefresh = yield* broadcaster
+          .getStatus({ cwd: "/repo" })
+          .pipe(Effect.forkScoped);
+        yield* Effect.sleep("10 millis");
+
+        yield* Deferred.succeed(refreshGate, undefined);
+        expect((yield* Fiber.join(refresh)).pr?.number).toBe(42);
+
+        const afterRefresh = yield* broadcaster.getStatus({ cwd: "/repo" });
+        expect(afterRefresh.pr?.number).toBe(42);
+
+        yield* Deferred.succeed(midRefreshWarmGate, undefined);
+        expect((yield* Fiber.join(warmDuringRefresh)).pr).toBeNull();
+        expect(state.detailsCalls).toBe(2);
+      }),
+    );
+  });
 });
