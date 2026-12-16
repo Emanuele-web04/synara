@@ -4,8 +4,8 @@
 // Exports: resolveIconMarkup, workIconMarkup, subscribeWorkIcons, workIconsVersion
 
 import { createElement, type ComponentType } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 
+import { renderStaticMarkup } from "../lib/renderStaticMarkup";
 import type { NotchIslandChatIcon } from "./buildNotchIslandChat";
 
 /** The island tints these itself, so the ink only has to be opaque. */
@@ -73,7 +73,7 @@ export function workIconMarkup(Icon: unknown): NotchIslandChatIcon | null {
   const key = `work-${nextKey}`;
   nextKey += 1;
   const resolved = resolveIconMarkup(
-    renderToStaticMarkup(
+    renderStaticMarkup(
       createElement(Icon as IconComponent, {
         width: ICON_PIXELS,
         height: ICON_PIXELS,

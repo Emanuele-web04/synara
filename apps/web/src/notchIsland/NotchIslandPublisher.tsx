@@ -7,9 +7,9 @@
 import type { DesktopNotchIslandSnapshot } from "@synara/contracts";
 import { PROVIDER_GLYPHS } from "@synara/profile-ui/provider-icon";
 import { useEffect, useMemo, useRef } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 
 import { useAppSettings } from "../appSettings";
+import { renderStaticMarkup } from "../lib/renderStaticMarkup";
 import { groupInboxThreads } from "../components/inbox/inbox.logic";
 import { useActivityThreads } from "../hooks/useActivityThreads";
 import { useDismissedThreadStatusKeys } from "../hooks/useDismissedThreadStatusKeys";
@@ -43,7 +43,7 @@ function providerGlyphMarkup(provider: string): string | null {
   const Glyph = (PROVIDER_GLYPHS as Record<string, (typeof PROVIDER_GLYPHS)["codex"]>)[provider];
   const markup =
     Glyph && !GLYPHS_WITHOUT_ISLAND_ICON.has(provider)
-      ? renderToStaticMarkup(<Glyph width={32} height={32} aria-hidden />).replaceAll(
+      ? renderStaticMarkup(<Glyph width={32} height={32} aria-hidden />).replaceAll(
           "currentColor",
           ISLAND_GLYPH_INK,
         )
