@@ -15,13 +15,22 @@ let renderQueue: Promise<void> = Promise.resolve();
 let nextDiagramId = 0;
 
 type MermaidTheme = "light" | "dark";
+type DiagramStatus = "pending" | "rendered" | "failed";
 
 interface DiagramImage {
   code: string;
   theme: MermaidTheme;
   url: string;
   widthEm: number;
+  aspectRatio: number;
   title: string;
+}
+
+interface DiagramState {
+  code: string;
+  theme: MermaidTheme;
+  status: DiagramStatus;
+  image?: DiagramImage;
 }
 
 // Mermaid loads images during layout, before we turn the SVG into a passive image.
@@ -57,17 +66,19 @@ export default function MermaidDiagram({
   code,
   theme,
   fallback,
+  pending,
 }: {
   code: string;
   theme: MermaidTheme;
   fallback: ReactNode;
+  pending: ReactNode;
 }) {
   const { t } = useTranslation();
   const fallbackTitle = t("chat:mermaidDiagram");
   const hostRef = useRef<HTMLDivElement>(null);
   const fallbackTitleRef = useRef(fallbackTitle);
   fallbackTitleRef.current = fallbackTitle;
-  const [image, setImage] = useState<DiagramImage | null>(null);
+  const [state, setState] = useState<DiagramState>(() => ({ code, theme, status: "pending" }));
   const [visible, setVisible] = useState(false);
 
   // Mermaid layout is main-thread work. Wait until the card is near the viewport
@@ -92,11 +103,25 @@ export default function MermaidDiagram({
   }, []);
 
   useEffect(() => {
-    if (!visible || !code.trim() || code.length > MAX_MERMAID_DIAGRAM_LENGTH) {
+    setState((current) =>
+      current.code === code && current.theme === theme
+        ? current
+        : { code, theme, status: "pending" },
+    );
+    if (!code.trim() || code.length > MAX_MERMAID_DIAGRAM_LENGTH) {
+      setState({ code, theme, status: "failed" });
+      return;
+    }
+    if (!visible) {
       return;
     }
     let cancelled = false;
     let objectUrl: string | undefined;
+    const fail = () => {
+      if (!cancelled) {
+        setState({ code, theme, status: "failed" });
+      }
+    };
 
     const renderDiagram = async () => {
       const host = hostRef.current;
@@ -123,7 +148,11 @@ export default function MermaidDiagram({
         secure: [...Object.keys(mermaid.mermaidAPI.defaultConfig), "htmlLabels"],
       });
       const parsed = await mermaid.mermaidAPI.getDiagramFromText(code);
-      if (cancelled || hasImageSource(parsed.type, parsed.db)) {
+      if (cancelled) {
+        return;
+      }
+      if (hasImageSource(parsed.type, parsed.db)) {
+        fail();
         return;
       }
       const container = document.createElement("div");
@@ -143,17 +172,34 @@ export default function MermaidDiagram({
         }
         const svgDocument = new DOMParser().parseFromString(svg, "image/svg+xml");
         const root = svgDocument.documentElement;
-        const width = Number(root.getAttribute("viewBox")?.trim().split(/\s+/)[2]);
-        if (root.localName !== "svg" || !Number.isFinite(width) || width <= 0) {
+        const viewBox = root.getAttribute("viewBox")?.trim().split(/\s+/).map(Number) ?? [];
+        const viewBoxWidth = viewBox[2];
+        const viewBoxHeight = viewBox[3];
+        if (
+          root.localName !== "svg" ||
+          viewBoxWidth === undefined ||
+          viewBoxHeight === undefined ||
+          !Number.isFinite(viewBoxWidth) ||
+          viewBoxWidth <= 0 ||
+          !Number.isFinite(viewBoxHeight) ||
+          viewBoxHeight <= 0
+        ) {
+          fail();
           return;
         }
         objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-        setImage({
+        setState({
           code,
           theme,
-          url: objectUrl,
-          widthEm: width / fontSize,
-          title: root.querySelector("title")?.textContent?.trim() || fallbackTitleRef.current,
+          status: "rendered",
+          image: {
+            code,
+            theme,
+            url: objectUrl,
+            widthEm: viewBoxWidth / fontSize,
+            aspectRatio: viewBoxWidth / viewBoxHeight,
+            title: root.querySelector("title")?.textContent?.trim() || fallbackTitleRef.current,
+          },
         });
       } finally {
         container.remove();
@@ -161,7 +207,7 @@ export default function MermaidDiagram({
     };
 
     // A parse or render failure keeps the copyable source and must not poison the queue.
-    renderQueue = renderQueue.then(renderDiagram).catch(() => undefined);
+    renderQueue = renderQueue.then(renderDiagram).catch(fail);
     return () => {
       cancelled = true;
       if (objectUrl) {
@@ -170,7 +216,11 @@ export default function MermaidDiagram({
     };
   }, [code, theme, visible]);
 
-  const currentImage = image?.code === code && image.theme === theme ? image : null;
+  const matches = state.code === code && state.theme === theme;
+  const status = matches ? state.status : "pending";
+  const currentImage = matches && state.status === "rendered" ? state.image : null;
+  const handleImageError = () => setState({ code, theme, status: "failed" });
+
   return (
     <div ref={hostRef}>
       {currentImage ? (
@@ -180,12 +230,17 @@ export default function MermaidDiagram({
             src={currentImage.url}
             alt={currentImage.title}
             className="block h-auto max-w-full"
-            style={{ width: `${currentImage.widthEm}em` }}
-            onError={() => setImage(null)}
+            style={{
+              width: `${currentImage.widthEm}em`,
+              aspectRatio: String(currentImage.aspectRatio),
+            }}
+            onError={handleImageError}
           />
         </div>
-      ) : (
+      ) : status === "failed" ? (
         fallback
+      ) : (
+        pending
       )}
     </div>
   );

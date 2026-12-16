@@ -108,6 +108,7 @@ import {
   parseComposerChipSegment,
 } from "../lib/remarkComposerChips";
 import { IconButton } from "./ui/icon-button";
+import { Skeleton } from "./ui/skeleton";
 import {
   applyActiveChatFindMatch,
   normalizeFindQuery,
@@ -133,6 +134,17 @@ const MARKDOWN_EXTERNAL_LINK_CLASS_NAME =
 const MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME = `${COMPOSER_INLINE_CHIP_TOKEN_ICON_CLASS_NAME} ${COMPOSER_INLINE_CHIP_ICON_LABEL_GAP_CLASS_NAME}`;
 // Mermaid is heavy and only fences that need it should download it.
 const LazyMermaidDiagram = lazy(() => import("./MermaidDiagram"));
+
+// A diagram keeps its card while it renders, so the source fence does not flash first.
+function MermaidDiagramSkeleton() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex justify-center p-3">
+      <Skeleton className="h-28 w-full max-w-[28rem]" />
+      <span className="sr-only">{t("chat:mermaidRendering")}</span>
+    </div>
+  );
+}
 
 function isExternalHttpHref(href: string | undefined): href is string {
   return typeof href === "string" && EXTERNAL_HTTP_HREF_PATTERN.test(href);
@@ -1713,6 +1725,7 @@ const MARKDOWN_COMPONENTS: Components = {
     const rendersDiagram =
       fence.language.toLowerCase() === "mermaid" &&
       !fence.isFileReference &&
+      code.trim().length > 0 &&
       !isStreaming &&
       !chatFindActive &&
       code.length <= MAX_MERMAID_DIAGRAM_LENGTH;
@@ -1727,11 +1740,12 @@ const MARKDOWN_COMPONENTS: Components = {
       >
         {rendersDiagram ? (
           <CodeHighlightErrorBoundary fallback={highlightedFallback}>
-            <Suspense fallback={highlightedFallback}>
+            <Suspense fallback={<MermaidDiagramSkeleton />}>
               <LazyMermaidDiagram
                 code={code}
                 theme={resolvedTheme === "dark" ? "dark" : "light"}
                 fallback={highlightedFallback}
+                pending={<MermaidDiagramSkeleton />}
               />
             </Suspense>
           </CodeHighlightErrorBoundary>
