@@ -119,6 +119,9 @@ async function resolveOwnership(owners: StorageOwners): Promise<WorktreeOwnershi
   };
 }
 
+const isInUse = (worktreePath: string, ownership: WorktreeOwnership) =>
+  ownership.active.some((directory) => isContainedPath(worktreePath, directory));
+
 export function describeWorktree(
   worktreesDir: string,
   entry: ServerManagedWorktree,
@@ -206,9 +209,7 @@ export const makeStorageUsage = (
       ownership: WorktreeOwnership,
     ): Effect.Effect<ServerStorageWorktreeStatus> =>
       Effect.gen(function* () {
-        if (ownership.active.some((directory) => isContainedPath(worktreePath, directory))) {
-          return "in-use" as const;
-        }
+        if (isInUse(worktreePath, ownership)) return "in-use" as const;
         if (!ownership.known.includes(worktreePath)) {
           const pointer = yield* attempt(() => fs.lstat(path.join(worktreePath, ".git")));
           if (now() - pointer.mtimeMs < NEW_WORKTREE_GRACE_MS) return "recent" as const;
@@ -388,12 +389,17 @@ export const makeStorageUsage = (
       git.withMutation(
         entry.workspaceRoot,
         Effect.gen(function* () {
-          const status = yield* readStatus(entry.path, yield* readOwnership);
+          const checked = yield* readStatus(entry.path, yield* readOwnership);
+          if (checked === "safe") {
+            yield* Effect.promise(() => deps.stopWorktreeSetup(entry.path));
+          }
+          // The Git checks can take minutes, long enough for someone to restore an archived chat.
+          const status =
+            checked === "safe" && isInUse(entry.path, yield* readOwnership) ? "in-use" : checked;
           updateWorktree(entry.path, { status });
           if (status !== "safe") {
             return yield* Effect.fail(new Error(KEPT_WORKTREE_MESSAGE[status]));
           }
-          yield* Effect.promise(() => deps.stopWorktreeSetup(entry.path));
           yield* git.removeWorktree({
             cwd: entry.workspaceRoot,
             path: entry.path,
@@ -454,25 +460,41 @@ export const makeStorageUsage = (
         { concurrency: 1, discard: true },
       ).pipe(Effect.ensuring(finishCleanup));
 
+    const startCleanup = (target: ServerStorageCleanup["target"], total: number) => {
+      cleanup = {
+        id: randomUUID(),
+        target,
+        running: true,
+        currentPath: null,
+        completed: 0,
+        total,
+        removed: 0,
+        freedBytes: 0,
+        failures: [],
+      };
+    };
+
     const cleanLogs = Effect.gen(function* () {
+      startCleanup("logs", 0);
       const files = yield* attempt(() => listRotatedLogs(logDirectories));
       const bytes = yield* attempt((signal) => measureBytes(files, signal));
       yield* attempt(() => Promise.all(files.map((file) => fs.rm(file, { force: true }))));
       removableLogBytes = 0;
       categories.set("logs", Math.max(0, (categories.get("logs") ?? bytes) - bytes));
-      cleanup = {
-        id: randomUUID(),
-        target: "logs",
-        running: true,
-        currentPath: null,
+      yield* updateCleanup(() => ({
         completed: files.length,
         total: files.length,
         removed: files.length,
         freedBytes: bytes,
-        failures: [],
-      };
+      }));
       yield* finishCleanup;
-    });
+    }).pipe(
+      Effect.onError(() =>
+        Effect.sync(() => {
+          cleanup = null;
+        }),
+      ),
+    );
 
     const clean: StorageUsageService["clean"] = (input) =>
       Effect.gen(function* () {
@@ -491,17 +513,7 @@ export const makeStorageUsage = (
             new Error("These worktrees are no longer listed. Refresh and try again."),
           );
         }
-        cleanup = {
-          id: randomUUID(),
-          target: "worktrees",
-          running: true,
-          currentPath: null,
-          completed: 0,
-          total: entries.length,
-          removed: 0,
-          freedBytes: 0,
-          failures: [],
-        };
+        startCleanup("worktrees", entries.length);
         yield* runWorktreeCleanup(entries).pipe(Effect.forkIn(scope));
         return snapshot();
       });

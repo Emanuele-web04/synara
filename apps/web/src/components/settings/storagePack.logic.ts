@@ -86,7 +86,6 @@ function listSpots(input: StorageGraphInput): ReadonlyArray<Spot> {
 /** Labels point away from the total, so they stay clear of the links. */
 const isAboveCore = (spot: Spot) => Math.sin(spot.angle) < -0.2;
 
-/** Clockwise from the top, like the ring around the total, so the colours line up with it. */
 function toneSectors(
   drafts: ReadonlyArray<BubbleDraft>,
   radiusOf: (draft: BubbleDraft) => number,
@@ -246,7 +245,6 @@ function draftPacked(
   );
 }
 
-/** Every worktree as its own bubble, heaviest closest to the total. */
 export function packStorageBubbles(input: StorageGraphInput): StorageGraphLayout | null {
   const ranked = rankStorageWorktrees(input.worktrees, input.runningPaths);
   const spots = listSpots(input);

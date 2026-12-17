@@ -1,4 +1,8 @@
-import type { ServerStorageWorktree, ServerStorageWorktreeStatus } from "@synara/contracts";
+import {
+  type ServerStorageWorktree,
+  type ServerStorageWorktreeStatus,
+  STORAGE_CLEANUP_MAX_WORKTREES,
+} from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import type { SidebarThreadSummary } from "~/types";
@@ -51,6 +55,16 @@ describe("storage settings", () => {
         worktree("d", null, 100),
       ]),
     ).toEqual({ paths: ["/worktrees/a/app", "/worktrees/b/app"], bytes: 100 });
+  });
+
+  it("offers the heaviest worktrees first when there are more than one cleanup accepts", () => {
+    const crowd = Array.from({ length: STORAGE_CLEANUP_MAX_WORKTREES + 1 }, (_, index) =>
+      worktree(`w${index}`, "safe", index + 1),
+    );
+    const { paths, bytes } = summarizeSafeWorktrees(crowd);
+    expect(paths).toHaveLength(STORAGE_CLEANUP_MAX_WORKTREES);
+    expect(paths).not.toContain("/worktrees/w0/app");
+    expect(bytes).toBe(crowd.reduce((total, entry) => total + entry.bytes!, 0) - 1);
   });
 
   it("folds small categories into Other without losing bytes", () => {

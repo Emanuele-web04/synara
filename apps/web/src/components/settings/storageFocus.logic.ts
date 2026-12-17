@@ -28,7 +28,6 @@ export type StorageFocus =
 
 export interface StorageZoomStep {
   readonly focus: StorageFocus;
-  /** Where the zoom starts from, and shrinks back to. */
   readonly origin: Point;
 }
 
@@ -62,7 +61,6 @@ export function worktreesInFocus(
   }
 }
 
-/** Drops the steps whose contents are gone, so a finished cleanup leads back to what is left. */
 export function reachableSteps(
   steps: ReadonlyArray<StorageZoomStep>,
   worktrees: ReadonlyArray<ServerStorageWorktree>,

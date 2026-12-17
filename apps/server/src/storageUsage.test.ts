@@ -59,7 +59,10 @@ const exists = (target: string) =>
     () => false,
   );
 
-async function withStorage<A>(run: (storage: StorageUsageService) => Promise<A>): Promise<A> {
+async function withStorage<A>(
+  run: (storage: StorageUsageService) => Promise<A>,
+  stopWorktreeSetup: (worktreePath: string) => Promise<void> = async () => {},
+): Promise<A> {
   const stateDir = path.join(root, "userdata");
   return Effect.runPromise(
     Effect.scoped(
@@ -77,7 +80,7 @@ async function withStorage<A>(run: (storage: StorageUsageService) => Promise<A>)
         git,
         listWorktrees: Effect.suspend(() => listManagedWorktrees({ worktreesDir, git })),
         readOwners: Effect.sync(() => owners),
-        stopWorktreeSetup: async () => {},
+        stopWorktreeSetup,
       }).pipe(Effect.flatMap((storage) => Effect.promise(() => run(storage)))),
     ),
   );
@@ -207,6 +210,28 @@ describe("storage usage", () => {
     expect(await runGit(repo, "branch", "--list", "task/removed")).toContain("task/removed");
   });
 
+  it("keeps a worktree whose chat is restored while Git is checking it", async () => {
+    const restored = await addWorktree("restored");
+    owners = {
+      threads: [{ id: "chat", archivedAt: OLD.toISOString(), worktreePath: restored }],
+      activeDirectories: [],
+    };
+
+    await withStorage(
+      async (storage) => {
+        expect(statusOf(await settled(storage), restored)).toBe("safe");
+        await Effect.runPromise(storage.clean({ target: "worktrees", paths: [restored] }));
+        const after = await settled(storage);
+        expect(after.cleanup).toMatchObject({ removed: 0, completed: 1 });
+        expect(statusOf(after, restored)).toBe("in-use");
+      },
+      async () => {
+        owners = { threads: [{ id: "chat", worktreePath: restored }], activeDirectories: [] };
+      },
+    );
+    expect(await exists(restored)).toBe(true);
+  });
+
   it("shows the folders that make a listed worktree heavy and nothing outside it", async () => {
     const heavy = await addWorktree("heavy");
     const fill = async (kilobytes: number, ...segments: string[]) => {
@@ -254,6 +279,44 @@ describe("storage usage", () => {
 
     for (const name of kept) expect(await exists(path.join(logs, name))).toBe(true);
     for (const name of rotated) expect(await exists(path.join(logs, name))).toBe(false);
+  });
+});
+
+describe("log cleanup", () => {
+  const rotatedLog = () => path.join(root, "userdata", "logs", "server-child.log.1");
+
+  beforeEach(() => fs.writeFile(rotatedLog(), "x".repeat(8_192)));
+
+  it("holds off a worktree cleanup that starts at the same time", async () => {
+    const worktree = await addWorktree("waiting");
+    await withStorage(async (storage) => {
+      await settled(storage);
+      const [logs, worktrees] = await Promise.allSettled([
+        Effect.runPromise(storage.clean({ target: "logs" })),
+        Effect.runPromise(storage.clean({ target: "worktrees", paths: [worktree] })),
+      ]);
+      expect(logs.status).toBe("fulfilled");
+      expect(worktrees).toMatchObject({
+        status: "rejected",
+        reason: { message: "A cleanup is already running." },
+      });
+    });
+    expect(await exists(worktree)).toBe(true);
+  });
+
+  it.runIf(process.platform !== "win32")("can be retried after it fails", async () => {
+    const directory = path.dirname(rotatedLog());
+    await withStorage(async (storage) => {
+      await settled(storage);
+      await fs.chmod(directory, 0o555);
+      try {
+        await expect(Effect.runPromise(storage.clean({ target: "logs" }))).rejects.toThrow();
+      } finally {
+        await fs.chmod(directory, 0o755);
+      }
+      const usage = await Effect.runPromise(storage.clean({ target: "logs" }));
+      expect(usage.cleanup).toMatchObject({ running: false, removed: 1 });
+    });
   });
 });
 

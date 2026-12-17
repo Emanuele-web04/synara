@@ -12,7 +12,6 @@ export interface StorageGraphPlacement {
   readonly radius: number;
   readonly labelWidth: number;
   readonly labelAbove: boolean;
-  /** Moves a label that would leave the canvas back inside. */
   readonly labelShift: number;
 }
 
@@ -22,7 +21,6 @@ export interface StorageGraphBubble extends StorageGraphPlacement {
   readonly tone: StorageTone;
   readonly bytes: number;
   readonly worktrees: ReadonlyArray<ServerStorageWorktree>;
-  /** Without room for its name the bubble shows it on hover and focus. */
   readonly labelled: boolean;
 }
 
@@ -45,14 +43,12 @@ export interface StorageGraphLayout {
   readonly core: StorageGraphCore;
   readonly hubs: ReadonlyArray<StorageGraphHub>;
   readonly bubbles: ReadonlyArray<StorageGraphBubble>;
-  /** Packed bubbles sit shoulder to shoulder, so only running ones keep a link. */
   readonly packed: boolean;
 }
 
 export interface StorageGraphCanvas {
   readonly width: number;
   readonly height: number;
-  /** Keeps the corner with the way back free. */
   readonly zoomed?: boolean;
 }
 
@@ -145,7 +141,6 @@ export function draftBubble(
   };
 }
 
-/** Running chats first, then the heaviest. */
 export function rankStorageWorktrees(
   worktrees: ReadonlyArray<ServerStorageWorktree>,
   runningPaths: ReadonlySet<string>,
@@ -187,7 +182,6 @@ function groupByProject(
   ];
 }
 
-/** How leftovers are grouped, from one bubble per status to one per project when space is tight. */
 const GROUPINGS: ReadonlyArray<(tone: StorageTone) => string> = [
   (tone) => tone,
   (tone) => (tone === "safe" || tone === "unchecked" ? tone : "kept"),
@@ -318,7 +312,6 @@ export const storageCore = ({ width, height }: StorageGraphCanvas): StorageGraph
   radius: Math.min(98, height * 0.155),
 });
 
-/** Where the buttons drawn over the canvas are. */
 export const reservedStorageBoxes = ({
   width,
   height,
@@ -500,7 +493,6 @@ function* layoutAttempts() {
   }
 }
 
-/** Null when the canvas is too small to show anything; the list is the fallback. */
 export function layoutStorageGraph(input: StorageGraphInput): StorageGraphLayout | null {
   const roomFor = Math.floor((input.width * input.height) / AREA_PER_BUBBLE);
   for (const { runningLimit, maxHubs, maxCost, groupKey } of layoutAttempts()) {

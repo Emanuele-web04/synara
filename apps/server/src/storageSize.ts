@@ -121,7 +121,6 @@ const MIN_FOLDER_SHARE = 0.02;
 const SUBFOLDER_SHARE = 0.25;
 const EXPLAINED_SHARE = 0.6;
 
-/** Follows each heavy folder down to the subfolders that make it heavy, so "apps" becomes "apps/desktop/dist". */
 export function heaviestFolders(folders: ReadonlyArray<FolderSize>): ReadonlyArray<FolderSize> {
   const known = new Set(folders.map((folder) => folder.path));
   const inside = new Map<string, FolderSize[]>();

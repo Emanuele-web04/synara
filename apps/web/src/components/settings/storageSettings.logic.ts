@@ -1,8 +1,9 @@
-import type {
-  ServerStorageCategoryId,
-  ServerStorageUsage,
-  ServerStorageWorktree,
-  ServerStorageWorktreeStatus,
+import {
+  type ServerStorageCategoryId,
+  type ServerStorageUsage,
+  type ServerStorageWorktree,
+  type ServerStorageWorktreeStatus,
+  STORAGE_CLEANUP_MAX_WORKTREES,
 } from "@synara/contracts";
 
 import { resolveThreadStatusPill, type ThreadStatusPill } from "~/components/Sidebar.logic";
@@ -64,7 +65,10 @@ export function summarizeSafeWorktrees(worktrees: ReadonlyArray<ServerStorageWor
   readonly paths: ReadonlyArray<string>;
   readonly bytes: number;
 } {
-  const safe = worktrees.filter((worktree) => worktree.status === "safe");
+  const safe = worktrees
+    .filter((worktree) => worktree.status === "safe")
+    .toSorted((left, right) => (right.bytes ?? 0) - (left.bytes ?? 0))
+    .slice(0, STORAGE_CLEANUP_MAX_WORKTREES);
   return {
     paths: safe.map((worktree) => worktree.path),
     bytes: safe.reduce((total, worktree) => total + (worktree.bytes ?? 0), 0),
@@ -122,7 +126,6 @@ export function linkedStorageThreads<T extends LinkedStorageThread>(
   };
 }
 
-/** The chat each worktree is named after: an active one, else the last archived. */
 export function storageChatTitles(
   threads: ReadonlyArray<LinkedStorageThread>,
 ): ReadonlyMap<string, string> {

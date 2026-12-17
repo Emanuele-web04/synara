@@ -49,7 +49,6 @@ type Translate = ReturnType<typeof useTranslation>["t"];
 
 export interface StorageSceneProps {
   readonly usage: ServerStorageUsage;
-  /** Where bubbles are placed; during a cleanup it still holds the worktrees already deleted. */
   readonly placedWorktrees: ReadonlyArray<ServerStorageWorktree>;
   readonly width: number;
   readonly liveChats: ReadonlyMap<string, LiveStorageChat>;

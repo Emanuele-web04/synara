@@ -328,7 +328,6 @@ export function BubbleButton({
   );
 }
 
-/** A bubble with its label. `children` is the circle itself; without it the bubble dissolves as freed. */
 export function GraphBubble({
   placement,
   radius,
