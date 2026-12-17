@@ -1,14 +1,3 @@
-// FILE: useComputerPreviewFloat.ts
-// Purpose: Detached-window behavior for the in-chat computer preview card.
-// Layer: Chat surface hook
-// Depends on: computerPreviewStore floating map, ComputerPreviewPopover.logic
-//             clamp helpers.
-//
-// Owns everything the floating card needs that is not rendering: the stored
-// viewport position (clamped back on screen every render so a shrinking
-// window can never strand it), the pointer-drag that updates it, and the
-// pop-out handoff that seeds the float from the card's docked rect.
-
 import type { ThreadId } from "@synara/contracts";
 import { type PointerEvent, type RefObject, useMemo, useRef } from "react";
 
@@ -20,11 +9,8 @@ import {
 import { clampComputerPreviewFloat } from "../chat/ComputerPreviewPopover.logic";
 
 export interface ComputerPreviewFloat {
-  /** Stored position once clamped into the current viewport; undefined while docked. */
   readonly position: ComputerPreviewFloatingPosition | undefined;
-  /** Detach the card at its current on-screen rect. */
   readonly popOut: () => void;
-  /** Re-dock the card into the rail. */
   readonly dock: () => void;
   readonly onFloatPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onFloatPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
@@ -34,7 +20,6 @@ export interface ComputerPreviewFloat {
 export function useComputerPreviewFloat(input: {
   readonly threadId: ThreadId;
   readonly cardRef: RefObject<HTMLDivElement | null>;
-  /** Rendered card width/height, used for viewport clamping. */
   readonly cardWidthPx: number;
   readonly cardHeightPx: number;
 }): ComputerPreviewFloat {
@@ -81,7 +66,6 @@ export function useComputerPreviewFloat(input: {
 
   const onFloatPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (floating === undefined || event.button !== 0) return;
-    // Buttons inside the card (dock, close) must not start a drag.
     if ((event.target as HTMLElement).closest("button")) return;
     const rect = cardRef.current?.getBoundingClientRect();
     if (!rect) return;

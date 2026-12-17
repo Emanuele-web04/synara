@@ -101,7 +101,6 @@ describe("createDeviceFrameSource", () => {
   });
 
   it("ignores text messages instead of tearing the stream down", () => {
-    // A stray server log line must not kill a healthy video stream.
     const { socket, onFrame, onReset } = subscribe();
 
     socket.emit("message", { data: "not a frame" });
@@ -127,6 +126,49 @@ describe("createDeviceFrameSource", () => {
     const errored = subscribe();
     errored.socket.emit("error", {});
     expect(errored.onReset).toHaveBeenCalledWith("error");
+  });
+
+  it("reports the close after a socket error so the pane can reconnect", () => {
+    const { socket, onReset } = subscribe();
+    socket.emit("open", {});
+    socket.emit("error", {});
+    socket.emit("close", {});
+    expect(onReset.mock.calls).toEqual([["error"], ["closed"]]);
+  });
+
+  it("discards deferred resync on local close even when open arrives late", () => {
+    const { socket, source, send, onReset } = subscribe();
+    expect(source.requestResync()).toBe(false);
+    source.close();
+    socket.emit("open", {});
+    socket.emit("close", {});
+    expect(source.sendTouch("down", 10, 20)).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(onReset).not.toHaveBeenCalled();
+  });
+
+  it("retires the socket before reporting a remote close", () => {
+    const { socket, source, send, onReset, onFrame } = subscribe();
+    socket.emit("open", {});
+    onReset.mockImplementationOnce(() => {
+      expect(source.sendTouch("down", 10, 20)).toBe(false);
+      expect(source.requestResync()).toBe(false);
+    });
+    socket.emit("close", {});
+    socket.emit("message", { data: frameBytes({ sequence: 1 }) });
+    socket.emit("close", {});
+    expect(onReset.mock.calls).toEqual([["closed"]]);
+    expect(onFrame).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("rejects sends while the browser is closing the socket before the close event", () => {
+    const { socket, source, send } = subscribe();
+    socket.emit("open", {});
+    Object.assign(socket, { readyState: 2 });
+    expect(source.sendTouch("down", 10, 20)).toBe(false);
+    expect(source.requestResync()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("stops delivering after close, and closes the socket exactly once", () => {
@@ -180,8 +222,6 @@ describe("resync requests", () => {
   });
 
   it("debounces repeat requests inside the cooldown", () => {
-    // Resync rebuilds the VideoToolbox session; a gate firing on every dropped
-    // frame must not thrash the encoder.
     const { socket, send, source, advance } = subscribeWithClock(0);
     socket.emit("open", {});
 
@@ -197,8 +237,6 @@ describe("resync requests", () => {
   });
 
   it("defers a request made before the socket opens instead of dropping it", () => {
-    // A gap can be detected on the first frames of a fresh connection; dropping
-    // the request would strand the canvas until the next natural IDR.
     const { socket, send, source } = subscribeWithClock(0);
 
     expect(source.requestResync()).toBe(false);

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBillingService } from "./service";
@@ -104,6 +104,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     for (const invoke of [
       () => service.initialize(),
       () => service.status(userId),
+      () => service.status(userId, "entitlement"),
       () => service.access(userId),
       () => service.checkout(userId, "a@example.com", "month"),
       () => service.portal(userId),
@@ -240,12 +241,10 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       vi.setSystemTime(checkedAt + 30_000);
       expect(await service.access(userId)).toEqual(original);
       expect(provider.state).toHaveBeenCalledTimes(1);
-      // pool.query checks a client out through connect(callback) internally;
-      // a transaction needs an explicit checkout, which never happens here.
+      // pool.query checks a client out through connect(callback); a transaction needs an explicit checkout, which never happens here.
       expect(connect.mock.calls.filter((args) => typeof args[0] !== "function")).toHaveLength(0);
       expect(query).toHaveBeenCalledTimes(1);
       expect(String(query.mock.calls[0]![0])).not.toMatch(
-        // Whole keywords only: the statement reads the `deleted_at` column.
         /\b(insert|update|delete|for update|begin|pg_advisory\w*)\b/i,
       );
       vi.setSystemTime(checkedAt + 30_001);
@@ -257,6 +256,113 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       query.mockRestore();
       connect.mockRestore();
     }
+  });
+  it("locks an existing account and writes only the refreshed snapshot", async () => {
+    const { service, provider, paid } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    await service.status(userId, "entitlement");
+    const query = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      expect(await service.status(userId, "entitlement")).toMatchObject({ access: "granted" });
+      const statements = query.mock.calls.map(([sql]) => String(sql));
+      expect(statements.some((sql) => /INSERT INTO billing_accounts/i.test(sql))).toBe(false);
+      expect(statements.filter((sql) => /UPDATE billing_accounts SET/i.test(sql))).toHaveLength(1);
+      expect(statements.join("\n")).not.toMatch(/SELECT \* FROM billing_accounts|RETURNING \*/i);
+      expect(statements.some((sql) => /FROM billing_accounts[\s\S]*FOR UPDATE/i.test(sql))).toBe(
+        true,
+      );
+      expect(provider.state).toHaveBeenCalledTimes(2);
+    } finally {
+      query.mockRestore();
+    }
+  });
+  it("scopes complimentary access without changing the open checkout or the Polar ledger", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    const initial = await service.checkout(userId, "a@example.com", "year");
+    const expiresAt = new Date(Date.now() + 86400000);
+    const digest = createHash("sha256").update(userId).digest("hex");
+    const otherId = randomUUID();
+    const otherExpiry = new Date(Date.now() + 172800000);
+    const complimentaryAccess = new Map([
+      [digest, expiresAt],
+      [createHash("sha256").update(otherId).digest("hex"), otherExpiry],
+    ]);
+    const active = createBillingService({ pool, provider, complimentaryAccess });
+    const validUntil = expiresAt.toISOString();
+    expect(await active.status(userId)).toMatchObject({
+      access: "granted",
+      validUntil,
+      canCheckout: false,
+      subscriptionStatus: null,
+    });
+    expect(await active.access(userId)).toMatchObject({ access: "granted", validUntil });
+    expect(await active.storedAccess(userId)).toEqual({ accessGranted: true, validUntil });
+    expect(await active.status(randomUUID())).toMatchObject({ access: "none", canCheckout: true });
+    await expect(active.checkout(userId, "a@example.com", "month")).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(await service.storedAccess(userId)).toEqual({ accessGranted: false, validUntil: null });
+    expect(await service.checkout(userId, "a@example.com", "year")).toEqual(initial);
+    expect(provider.checkout).toHaveBeenCalledTimes(1);
+    paid(userId, { validUntil: null });
+    expect(await active.status(userId)).toMatchObject({
+      access: "granted",
+      validUntil: null,
+      subscriptionStatus: "active",
+    });
+    states.delete(userId);
+    expect(await active.status(userId, "entitlement")).toMatchObject({
+      access: "granted",
+      validUntil,
+    });
+    const expired = createBillingService({
+      pool,
+      provider,
+      complimentaryAccess: new Map(complimentaryAccess).set(digest, new Date(0)),
+    });
+    expect(await expired.access(otherId)).toMatchObject({
+      access: "granted",
+      validUntil: otherExpiry.toISOString(),
+    });
+    expect(await expired.access(userId)).toMatchObject({ access: "none" });
+    expect(await expired.storedAccess(userId)).toEqual({ accessGranted: false, validUntil: null });
+    expect(await expired.status(userId)).toMatchObject({ access: "none", canCheckout: true });
+    await pool.query("UPDATE billing_accounts SET deleted_at=now() WHERE user_id=$1", [userId]);
+    expect(await active.storedAccess(userId)).toBeNull();
+    await expect(active.access(userId)).rejects.toMatchObject({ status: 409 });
+  });
+  it("returns the persisted expiry on refresh and subsequent authorization", async () => {
+    const { service, paid } = fixture();
+    const userId = randomUUID();
+    await service.status(userId, "entitlement");
+    // Postgres rounds to microseconds before the driver converts to milliseconds.
+    paid(userId, { validUntil: "2099-01-01T00:00:00.9999999Z" });
+    const refreshed = await service.status(userId, "entitlement");
+    const stored = await service.storedAccess(userId);
+    expect(stored?.validUntil).toBe("2099-01-01T00:00:01.000Z");
+    expect(refreshed.validUntil).toBe(stored?.validUntil);
+    expect((await service.access(userId)).validUntil).toBe(stored?.validUntil);
+  });
+  it("reinitializes a row removed between the probe and the locked refresh", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    await service.status(userId, "entitlement");
+    vi.mocked(provider.state).mockImplementationOnce(async () => {
+      await deletionPool.query("DELETE FROM billing_accounts WHERE user_id=$1", [userId]);
+      const stale = states.get(userId)!;
+      states.delete(userId);
+      return stale;
+    });
+    expect(await service.status(userId, "entitlement")).toMatchObject({ access: "none" });
+    expect(provider.state).toHaveBeenCalledTimes(3);
+    const { rows } = await pool.query(
+      "SELECT access_granted FROM billing_accounts WHERE user_id=$1",
+      [userId],
+    );
+    expect(rows).toEqual([{ access_granted: false }]);
   });
   it("re-decides a missing ledger row under the lock", async () => {
     const { service, provider, paid } = fixture();
@@ -281,11 +387,8 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       paid(userId);
       await service.access(userId);
     }
-    // Erasure intent alone, before the ledger copied it into deleted_at.
     await pool.query("INSERT INTO account_deletions(user_id) VALUES($1)", [fenced]);
-    // The ledger tombstone alone.
     await pool.query("UPDATE billing_accounts SET deleted_at=now() WHERE user_id=$1", [tombstoned]);
-    // Erasure intent before any ledger row exists.
     const unledgered = randomUUID();
     paid(unledgered);
     await pool.query("INSERT INTO account_deletions(user_id) VALUES($1)", [unledgered]);
@@ -309,7 +412,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
         "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS locked",
         [`billing:${userId}`],
       );
-      // Today's in-transaction call held one client and the lock for this whole wait.
       observed.push({ lockFree: rows[0]!.locked, checkedOut: pool.totalCount - pool.idleCount });
       return snapshot;
     });
@@ -320,14 +422,168 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       { lockFree: true, checkedOut: 0 },
     ]);
   });
-  it("makes one provider call for concurrent refreshes of one user and still refreshes each status read", async () => {
+  it("refreshes background grants and revocations without consulting prices or reusing a lease", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    expect(await service.status(userId, "entitlement")).toMatchObject({
+      access: "granted",
+      canManage: true,
+      canCheckout: false,
+      plans: [],
+    });
+    states.delete(userId);
+    expect(await service.status(userId, "entitlement")).toMatchObject({
+      access: "none",
+      canManage: false,
+      canCheckout: false,
+      plans: [],
+    });
+    expect(provider.plans).not.toHaveBeenCalled();
+    expect(provider.state).toHaveBeenCalledTimes(2);
+    expect(await service.status(userId)).toMatchObject({
+      canCheckout: true,
+      plans: [{ amountMinor: 1200 }],
+    });
+    expect(provider.plans).toHaveBeenCalledOnce();
+  });
+
+  it("combines simultaneous status reads without caching the result or sharing grants across accounts", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    const [a, b, c] = await Promise.all([
+      service.status(userId),
+      service.status(userId),
+      service.status(randomUUID()),
+    ]);
+    expect(a).toEqual(b);
+    expect(a.access).toBe("granted");
+    expect(c.access).toBe("none");
+    expect(provider.plans).toHaveBeenCalledOnce();
+    expect(provider.state).toHaveBeenCalledTimes(2);
+    states.delete(userId);
+    vi.mocked(provider.plans).mockResolvedValueOnce([
+      { interval: "month", amountMinor: 1500, currency: "EUR" },
+    ]);
+    expect(await service.status(userId)).toMatchObject({
+      access: "none",
+      plans: [{ amountMinor: 1500 }],
+    });
+    expect(provider.plans).toHaveBeenCalledTimes(2);
+    expect(provider.state).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets a queued status recover from the first customer or catalog lookup failing", async () => {
+    const { service, provider, paid } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    vi.mocked(provider.state).mockRejectedValueOnce(new Error("network interruption"));
+    const [first, second] = await Promise.allSettled([
+      service.status(userId, "entitlement"),
+      service.status(userId, "entitlement"),
+    ]);
+    expect(first).toMatchObject({ status: "rejected" });
+    expect(second).toMatchObject({ status: "fulfilled", value: { access: "granted" } });
+    expect(provider.state).toHaveBeenCalledTimes(2);
+    vi.mocked(provider.plans).mockRejectedValueOnce(new Error("price interruption"));
+    const [a, b] = await Promise.allSettled([service.status(userId), service.status(userId)]);
+    expect(a).toMatchObject({ status: "rejected" });
+    expect(b).toMatchObject({ status: "fulfilled", value: { plans: [{ amountMinor: 1200 }] } });
+    expect(provider.plans).toHaveBeenCalledTimes(2);
+  });
+
+  it("never lets a later read skip an intervening account operation", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    await service.initialize();
+    vi.mocked(provider.portal).mockImplementationOnce(async () => {
+      states.delete(userId);
+      return "https://sandbox.polar.sh/portal";
+    });
+    const first = service.status(userId, "entitlement");
+    await Promise.resolve();
+    const portal = service.portal(userId);
+    const second = service.status(userId, "entitlement");
+    const results = await Promise.all([first, portal, second]);
+    expect(results[0].access).toBe("granted");
+    expect(results[2].access).toBe("none");
+    expect(provider.state).toHaveBeenCalledTimes(3);
+  });
+
+  it("reconciles a queued reader again when a webhook arrives during the first customer lookup", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    vi.mocked(provider.state).mockImplementationOnce(async () => {
+      const snapshot = states.get(userId)!;
+      states.delete(userId);
+      await service.webhook(JSON.stringify({ eventId: randomUUID(), userId }), {});
+      return snapshot;
+    });
+    const [before, after] = await Promise.all([
+      service.status(userId, "entitlement"),
+      service.status(userId, "entitlement"),
+    ]);
+    expect(before.access).toBe("granted");
+    expect(after.access).toBe("none");
+    expect(provider.state).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a new reconciliation when a second read arrives during the provider call", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    let subsequent!: ReturnType<typeof service.status>;
+    vi.mocked(provider.state).mockImplementationOnce(async () => {
+      const snapshot = states.get(userId)!;
+      states.delete(userId);
+      subsequent = service.status(userId, "entitlement");
+      return snapshot;
+    });
+    expect((await service.status(userId, "entitlement")).access).toBe("granted");
+    expect((await subsequent).access).toBe("none");
+    expect(provider.state).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps checkouts independent from an in-flight catalog and retries after a failed status", async () => {
+    const { service, provider } = fixture();
+    const userId = randomUUID();
+    let release!: () => void;
+    const block = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(provider.plans).mockImplementationOnce(async () => {
+      await block;
+      return [];
+    });
+    const status = service.status(userId);
+    await vi.waitFor(() => expect(provider.plans).toHaveBeenCalledOnce());
+    try {
+      await service.checkout(userId, "a@example.com", "month");
+      expect(provider.plans).toHaveBeenCalledTimes(2);
+    } finally {
+      release();
+    }
+    expect((await status).plans).toEqual([]);
+    vi.mocked(provider.state).mockClear();
+    await Promise.all([service.status(userId), service.status(userId)]);
+    expect(provider.state).toHaveBeenCalledTimes(2);
+    vi.mocked(provider.plans).mockRejectedValueOnce(new Error("offline"));
+    await expect(service.status(userId)).rejects.toThrow("offline");
+    vi.mocked(provider.state).mockRejectedValueOnce(new Error("retry"));
+    await expect(service.status(userId)).rejects.toThrow("retry");
+    expect((await service.status(userId)).plans).toHaveLength(1);
+  });
+
+  it("combines authorization refreshes but preserves each reconciliation with a pending webhook", async () => {
     const { service, provider, paid } = fixture();
     const userId = randomUUID();
     paid(userId);
     const results = await Promise.all(Array.from({ length: 5 }, () => service.access(userId)));
     expect(new Set(results.map((result) => result.checkedAt)).size).toBe(1);
     expect(provider.state).toHaveBeenCalledTimes(1);
-    // A pending webhook still forces every queued authorization to reconcile.
     await service.webhook(JSON.stringify({ eventId: randomUUID(), userId }), {});
     await Promise.all(Array.from({ length: 3 }, () => service.access(userId)));
     expect(provider.state).toHaveBeenCalledTimes(4);
@@ -342,7 +598,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     const stale =
       "UPDATE billing_accounts SET checked_at=now()-interval '31 seconds' WHERE user_id=$1";
     await pool.query(stale, [userId]);
-    // A concurrent writer reconciles first: its fresh, webhook-free check is reused.
     vi.mocked(provider.state).mockImplementationOnce(async () => {
       await pool.query(
         "UPDATE billing_accounts SET checked_at=now(), access_granted=false WHERE user_id=$1",
@@ -352,7 +607,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     });
     expect(await service.access(userId)).toMatchObject({ access: "none" });
     expect(provider.state).toHaveBeenCalledTimes(2);
-    // A changed product scope invalidates the snapshot: the provider is asked again under the lock.
     await pool.query(stale, [userId]);
     const added = randomUUID();
     vi.mocked(provider.state).mockImplementationOnce(async () => {
@@ -431,8 +685,8 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       stored.checkout_attempt_id,
       "test-month",
       stored.checkout_id,
+      "month",
     ]);
-    // A pre-0025 row with its original attempt recovers once, then stores its ID.
     await pool.query("UPDATE billing_accounts SET checkout_id=NULL WHERE user_id=$1", [b]);
     expect(await restarted.checkout(b, "b@example.com", "month")).toEqual(completed[0]!.value);
     expect(
@@ -501,7 +755,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     ).rows[0].checkout_attempt_id;
     const newerAttempt = randomUUID();
     const otherUser = randomUUID();
-    // Another worker's newer intent must survive a late refusal from this request.
     vi.mocked(provider.checkout).mockImplementationOnce(async () => {
       await pool.query("UPDATE billing_accounts SET checkout_attempt_id=$2 WHERE user_id=$1", [
         otherUser,
@@ -534,7 +787,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     vi.mocked(provider.checkout).mockImplementationOnce(
       async (_userId, _email, _interval, attempt) => {
         attemptId = attempt;
-        // A second connection sees the fence before the vendor request has returned.
         expect(
           (
             await pool.query("SELECT checkout_attempt_id FROM billing_accounts WHERE user_id=$1", [
@@ -557,7 +809,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     checkouts.set(attemptId, {
       checkoutId: randomUUID(),
       url: "https://sandbox.polar.sh/checkout/late",
-      productId: "test-product",
+      productId: "test-month",
       status: "open",
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
@@ -584,6 +836,26 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       status: 409,
     });
     expect(provider.checkout).toHaveBeenCalledTimes(2);
+  });
+  it("resumes the same attempt after a plan change and restart", async () => {
+    const { service, provider, checkouts } = fixture();
+    const userId = randomUUID();
+    const first = await service.checkout(userId, "a@example.com", "year");
+    const [attempt, checkout] = [...checkouts.entries()][0]!;
+    vi.mocked(provider.recoverCheckout).mockImplementationOnce(
+      async (_, id, initial, known, interval) => {
+        expect([id, initial, known, interval]).toEqual([
+          attempt,
+          "test-year",
+          checkout.checkoutId,
+          "month",
+        ]);
+        return { ...checkout, productId: "test-month" };
+      },
+    );
+    const restarted = createBillingService({ pool, provider });
+    expect(await restarted.checkout(userId, "a@example.com", "month")).toEqual(first);
+    expect(provider.checkout).toHaveBeenCalledTimes(1);
   });
   it("allows annual checkout after the earlier monthly attempt is positively expired", async () => {
     const { service, provider, checkouts } = fixture();
@@ -615,7 +887,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     await service.checkout(userId, "a@example.com", "month");
     const attemptId = [...checkouts.keys()][0]!;
     checkouts.set(attemptId, { ...checkouts.get(attemptId)!, status: "succeeded" });
-    // A manually granted benefit or another subscription must not erase an uncertain purchase.
     paid(userId, {
       subscriptionStatus: null,
       hasSubscription: false,
@@ -642,7 +913,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       status: 409,
     });
     expect(provider.checkout).toHaveBeenCalledTimes(1);
-    // The matching subscription really started and ended while the app was offline.
     paid(userId, {
       accessGranted: false,
       subscriptionStatus: "canceled",

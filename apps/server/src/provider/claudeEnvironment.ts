@@ -1,8 +1,3 @@
-// FILE: claudeEnvironment.ts
-// Purpose: Builds Claude CLI environments for account-isolated provider instances.
-// Layer: Provider runtime utility
-// Exports: claudeHomeEnvironment, buildClaudeInstanceProcessEnv
-
 import * as NodePath from "node:path";
 import { homedir } from "node:os";
 
@@ -93,7 +88,6 @@ export function buildClaudeInstanceProcessEnv(
     readonly isolationRootDir?: string;
     readonly providerInstanceId?: string;
     readonly platform?: NodeJS.Platform;
-    /** Deterministic test seam; production callers inherit process.env. */
     readonly baseEnvironment?: NodeJS.ProcessEnv;
   },
 ): NodeJS.ProcessEnv {
@@ -124,18 +118,18 @@ export function buildClaudeInstanceProcessEnv(
         ...(providerInstanceId ? { providerInstanceId } : {}),
       })
     : undefined;
-  const useMacOSConfigIsolation = platform === "darwin" && isolatedHomePath !== undefined;
+  // On macOS a different HOME hides the login Keychain; an explicit home selects only the config dir so the account gets its own Keychain item.
+  const macOSConfigHomePath =
+    platform === "darwin" ? (resolvedHomePath ?? isolatedHomePath) : undefined;
   const effectiveHomePath =
-    resolvedHomePath ??
-    resolvedEnvironmentHomePath ??
-    (useMacOSConfigIsolation ? undefined : isolatedHomePath);
+    macOSConfigHomePath === undefined
+      ? (resolvedHomePath ?? resolvedEnvironmentHomePath ?? isolatedHomePath)
+      : undefined;
   if (!effectiveHomePath && options?.homeDir) {
     env.HOME = options.homeDir;
   }
-  // An explicit provider home or environment selects a distinct account
-  // boundary. Remove account-scoped ambient values first, then overlay only
-  // values deliberately supplied by the selected instance.
-  if (effectiveHomePath || isolatedHomePath || selectedEnvironment !== undefined) {
+  const systemHomePath = options?.homeDir ?? env.HOME ?? homedir();
+  if (effectiveHomePath || macOSConfigHomePath || selectedEnvironment !== undefined) {
     for (const key of Object.keys(env)) {
       if (
         isClaudeAccountIsolationEnvKey(key) ||
@@ -149,11 +143,11 @@ export function buildClaudeInstanceProcessEnv(
   if (selectedEnvironment) {
     Object.assign(env, selectedEnvironment);
   }
-  if (useMacOSConfigIsolation) {
-    // Keep the system Keychain reachable, retaining existing account files in place.
-    env.HOME = options?.homeDir ?? env.HOME ?? homedir();
+  if (macOSConfigHomePath) {
+    env.HOME = systemHomePath;
     env.CLAUDE_CONFIG_DIR =
-      selectedEnvironment?.CLAUDE_CONFIG_DIR?.trim() || NodePath.join(isolatedHomePath, ".claude");
+      selectedEnvironment?.CLAUDE_CONFIG_DIR?.trim() ||
+      NodePath.join(macOSConfigHomePath, ".claude");
     env.CLAUDE_SECURESTORAGE_CONFIG_DIR =
       selectedEnvironment?.CLAUDE_SECURESTORAGE_CONFIG_DIR?.trim() || env.CLAUDE_CONFIG_DIR;
   }

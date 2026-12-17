@@ -1,11 +1,3 @@
-// FILE: NeedsReviewFilter.tsx
-// Purpose: The v2-only "Needs review" toggle. Reads and writes the persisted
-//          `kanbanNeedsReviewFilter` store flag directly, so the project board
-//          and the overview render one identical control (component-level single
-//          source, mirroring the disclosureMotion convention).
-// Layer: Kanban UI component (store-aware)
-// Exports: NeedsReviewFilter
-
 import { Checkbox } from "../ui/checkbox";
 import { useKanbanUiStore } from "../../kanbanUiStore";
 import { useTranslation } from "~/i18n";

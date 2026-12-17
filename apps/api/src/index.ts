@@ -8,16 +8,13 @@ async function main(): Promise<void> {
   const config = loadApiConfig(process.env);
   await runMigrations(config.databaseUrl);
 
-  // Opt-in (SYNARA_API_PERF=1): per-route timings in the log and a Server-Timing header.
   const perf = isPerfEnabled(process.env) ? createPerfRecorder() : undefined;
   perf?.instrumentFetch();
   const stopPerfReporting = perf?.startReporting();
   const timed = <A>(name: string, run: () => Promise<A>) => (perf ? perf.job(name, run) : run());
 
-  const { app, identity, pool, cleanup, flushLiveActivities, flushBilling } = await createApp(
-    config,
-    perf ? { perf } : {},
-  );
+  const { app, identity, pool, cleanup, flushLiveActivities, flushBilling, flushArtifacts } =
+    await createApp(config, perf ? { perf } : {});
 
   const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
     console.log(`[api] listening on http://localhost:${info.port}`);
@@ -42,7 +39,18 @@ async function main(): Promise<void> {
         pushMaintenance = undefined;
       });
   };
-  // Billing outages must not hold tunnel/account housekeeping behind a slow provider.
+  let artifactMaintenance: Promise<void> | undefined;
+  const artifactSweep = () => {
+    if (shuttingDown || !flushArtifacts || artifactMaintenance) return;
+    artifactMaintenance = timed("artifact-storage", flushArtifacts)
+      .catch(() => console.warn("[api] Artifact storage work pending"))
+      .finally(() => {
+        artifactMaintenance = undefined;
+      });
+  };
+  const artifactTimer = flushArtifacts ? setInterval(artifactSweep, 30_000) : undefined;
+  artifactTimer?.unref();
+  artifactSweep();
   let billingMaintenance: Promise<void> | undefined;
   const billingSweep = () => {
     if (shuttingDown || !flushBilling || billingMaintenance) return;
@@ -70,6 +78,8 @@ async function main(): Promise<void> {
     });
     clearInterval(cleanupTimer);
     clearInterval(pushTimer);
+    if (artifactTimer) clearInterval(artifactTimer);
+    await artifactMaintenance;
     if (billingTimer) clearInterval(billingTimer);
     stopPerfReporting?.();
     await pushMaintenance;

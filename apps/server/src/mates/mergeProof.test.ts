@@ -206,7 +206,6 @@ describe("findMergeRedFlags", () => {
       scopePaths,
       checkedAt: "2026-08-01T00:00:00.000Z",
     });
-    // The proof goes over the wire: it must encode.
     expect(() => Schema.encodeUnknownSync(MateMergeProof)(proof)).not.toThrow();
   });
 });

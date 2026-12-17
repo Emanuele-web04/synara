@@ -1,3 +1,4 @@
+import { usePortalWindow } from "../ui/portalContainer";
 import {
   ThreadId,
   type ModelSlug,
@@ -14,6 +15,7 @@ import { isElectron } from "../../env";
 import { resolveShortcutCommand } from "../../keybindings";
 import { focusedDockTerminalPaneId } from "../../hooks/useTerminalSurfaceController";
 import { isEditableEventTarget } from "../../lib/editableEventTarget";
+import { isCodeEditorFocused } from "../../lib/codeEditorFocus";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import type { Project } from "../../types";
 import { type Thread } from "../../types";
@@ -34,7 +36,9 @@ function eventTargetsComposer(
 ): boolean {
   if (!composerForm) return false;
   const target = event.target;
-  return target instanceof Node ? composerForm.contains(target) : false;
+  return target instanceof (composerForm.ownerDocument?.defaultView?.Node ?? Node)
+    ? composerForm.contains(target)
+    : false;
 }
 
 function canHandleComposerPickerShortcut(
@@ -44,8 +48,10 @@ function canHandleComposerPickerShortcut(
   if (!composerForm) return false;
   if (eventTargetsComposer(event, composerForm)) return true;
   const target = event.target;
+  const document = composerForm.ownerDocument ?? globalThis.document;
   return (
-    (target instanceof Element && target.closest(`[${MODEL_PICKER_POPUP_ATTRIBUTE}]`) !== null) ||
+    (target instanceof (document.defaultView?.Element ?? Element) &&
+      target.closest(`[${MODEL_PICKER_POPUP_ATTRIBUTE}]`) !== null) ||
     target === document.body ||
     target === document.documentElement ||
     document.activeElement === document.body ||
@@ -54,6 +60,8 @@ function canHandleComposerPickerShortcut(
 }
 interface ChatKeyboardShortcutsInput {
   onToggleDevicePanel: (() => void) | undefined;
+  onToggleRightDock: (() => void) | undefined;
+  onToggleDockTerminal: (() => void) | undefined;
   onSplitSurface: (() => void) | undefined;
   surfaceMode: "single" | "split";
   isFocusedPane: boolean;
@@ -127,6 +135,8 @@ interface ChatKeyboardShortcutsInput {
 
 export function useChatKeyboardShortcuts({
   onToggleDevicePanel,
+  onToggleRightDock,
+  onToggleDockTerminal,
   onSplitSurface,
   surfaceMode,
   isFocusedPane,
@@ -179,6 +189,7 @@ export function useChatKeyboardShortcuts({
   runProjectScript,
   activeThread,
 }: ChatKeyboardShortcutsInput) {
+  const ownerWindow = usePortalWindow();
   useEffect(() => {
     if (surfaceMode === "split" && !isFocusedPane) {
       return;
@@ -186,7 +197,6 @@ export function useChatKeyboardShortcuts({
 
     const handler = (event: globalThis.KeyboardEvent) => {
       if (!activeThreadId || event.defaultPrevented) return;
-      // Mirror terminal interrupt semantics without stealing regular copy shortcuts.
       if (
         hasLiveTurn &&
         isMacNavigatorPlatform() &&
@@ -202,12 +212,7 @@ export function useChatKeyboardShortcuts({
         onInterruptFromStopControl();
         return;
       }
-      // Ctrl+B mirrors the native CLI: background all foreground running
-      // subagents. Literal Ctrl on every platform, but stays out of the
-      // terminal, where Ctrl+B is real shell input (readline cursor-back,
-      // tmux prefix), and out of text-editing surfaces, where Ctrl+B is the
-      // native macOS "move cursor back" binding. Silent no-op (event
-      // untouched) when nothing qualifies.
+      // Ctrl+B stays out of the terminal (readline, tmux prefix) and text fields (macOS cursor-back), where it is real input.
       if (
         event.ctrlKey &&
         !event.metaKey &&
@@ -223,9 +228,6 @@ export function useChatKeyboardShortcuts({
         void onBackgroundAllForegroundSubagentStripItems();
         return;
       }
-      // Plain Enter while dictating finishes the voice note instead of sending
-      // the typed draft around a still-running recording (or re-clicking a
-      // focused recorder button). The caller decides whether to also send.
       if (
         isVoiceRecording &&
         event.key === "Enter" &&
@@ -251,10 +253,12 @@ export function useChatKeyboardShortcuts({
       const shortcutContext = {
         composerFocus:
           eventTargetsComposer(event, composerFormRef.current) ||
-          (event.target instanceof Element &&
+          (event.target instanceof (ownerWindow.Element ?? Element) &&
             event.target.closest(`[${MODEL_PICKER_POPUP_ATTRIBUTE}]`) !== null),
         terminalFocus: isTerminalFocused(),
         terminalOpen: Boolean(terminalState.terminalOpen),
+        // The code editor keeps Mod+S as save; the sidebar toggle must not claim it.
+        editorFocus: isCodeEditorFocused(),
         terminalWorkspaceOpen,
         terminalWorkspaceTerminalOnly: terminalState.workspaceLayout === "terminal-only",
         terminalWorkspaceTerminalTabActive,
@@ -357,9 +361,7 @@ export function useChatKeyboardShortcuts({
       if (command === "terminal.close") {
         event.preventDefault();
         event.stopPropagation();
-        // A dock-terminal pane in the regular chat layout runs under the dock's
-        // synthetic scope, so terminalOpen/activeTerminalId cannot reach it — the
-        // focused element identifies which dock pane owns the keydown.
+        // A dock-terminal pane runs under the dock's synthetic scope, so terminalOpen/activeTerminalId cannot reach it; focus identifies it.
         const dockPaneId = focusedDockTerminalPaneId(activeThreadId);
         if (dockPaneId !== null) {
           void onCloseDockTerminalPane(dockPaneId);
@@ -407,10 +409,6 @@ export function useChatKeyboardShortcuts({
         return;
       }
 
-      // Regular chat surface (no terminal focus, no workspace): Cmd/Ctrl+W must not
-      // fall through to the window-close menu role — it closes the active thread tab.
-      // When no tab strip is mounted (tabs hidden, split view, editor rail) or the strip
-      // has no matching tab, leave the chord untouched instead of eating it.
       if (command === "threadTab.close") {
         if (!onCloseActiveThreadTab()) return;
         event.preventDefault();
@@ -432,10 +430,6 @@ export function useChatKeyboardShortcuts({
           commitAndPushTriggerRef.current();
           return;
         }
-        // No registered trigger inside a git-enabled thread means the action just
-        // isn't runnable right now (clean tree, behind upstream, action in flight)
-        // — tell the user instead of eating the chord silently. Outside git threads
-        // the chord falls through untouched.
         if (showGitActions && isGitRepo) {
           event.preventDefault();
           event.stopPropagation();
@@ -468,9 +462,23 @@ export function useChatKeyboardShortcuts({
       if (command === "device.toggle") {
         event.preventDefault();
         event.stopPropagation();
-        // Unlike the browser this works in a plain tab, but only against a macOS
-        // server; the surface leaves the handler unwired when it cannot host one.
         onToggleDevicePanel?.();
+        return;
+      }
+
+      if (command === "rightDock.toggle") {
+        if (!onToggleRightDock) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleRightDock();
+        return;
+      }
+
+      if (command === "rightDock.terminal") {
+        if (!onToggleDockTerminal) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleDockTerminal();
         return;
       }
 
@@ -483,8 +491,6 @@ export function useChatKeyboardShortcuts({
         return;
       }
 
-      // The handler already bailed out when no thread is open, so the active thread id
-      // is always the one the user is looking at (the focused pane when split).
       if (command === "thread.copyId") {
         event.preventDefault();
         event.stopPropagation();
@@ -500,9 +506,10 @@ export function useChatKeyboardShortcuts({
       event.stopPropagation();
       void runProjectScript(script);
     };
-    window.addEventListener("keydown", handler, { capture: true });
-    return () => window.removeEventListener("keydown", handler, { capture: true });
+    ownerWindow.addEventListener("keydown", handler, { capture: true });
+    return () => ownerWindow.removeEventListener("keydown", handler, { capture: true });
   }, [
+    ownerWindow,
     composerFormRef,
     setThreadFindOpen,
     setThreadFindFocusNonce,
@@ -525,6 +532,8 @@ export function useChatKeyboardShortcuts({
     onToggleBrowser,
     onOpenGitHistory,
     onToggleDevicePanel,
+    onToggleRightDock,
+    onToggleDockTerminal,
     onToggleDiff,
     onInterruptFromStopControl,
     onSplitSurface,

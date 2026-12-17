@@ -1,9 +1,3 @@
-// FILE: claudeAliasModelLabel.test.ts
-// Purpose: A thread or draft that stored a bare Claude alias (`fable`) shows and
-// keeps the model Claude Code resolves that alias to, not the static alias table's.
-// Layer: Web unit tests
-// Depends on: providerModelOptions merge, composer model state, model picker label.
-
 import { PROVIDER_DISPLAY_NAMES, type ProviderKind } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +8,6 @@ import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { mergeDynamicModelOptions, type ProviderModelOption } from "./providerModelOptions";
 import { normalizeModelSelection as normalizeStoredThreadModelSelection } from "./storeNormalization";
 
-// Claude Code 2.1.335's supportedModels() payload (alias rows), captured from the live CLI.
 const CLAUDE_CODE_2_1_335_DISCOVERY = [
   { slug: "default", resolvedModel: "claude-opus-5-5", name: "Default (recommended)" },
   { slug: "opus", resolvedModel: "claude-opus-5-5", name: "Opus 5.5" },
@@ -45,7 +38,6 @@ function composerModel(
   stored: { thread?: string; draft?: string },
   options: ReadonlyArray<ProviderModelOption>,
 ) {
-  // Both go through the same normalization the app applies when it loads them.
   const threadModelSelection = stored.thread
     ? normalizeStoredThreadModelSelection(
         { provider: "claudeAgent" as const, model: stored.thread },
@@ -97,7 +89,6 @@ describe("a thread stored with a bare Claude alias", () => {
     expect(composerModel({ thread: "opus" }, options).label).toBe("Claude Opus 5.5");
     expect(composerModel({ thread: "sonnet" }, options).label).toBe("Claude Sonnet 5.5");
     expect(composerModel({ thread: "haiku" }, options).label).toBe("Claude Haiku 5.5");
-    // Exact ids keep their own model.
     expect(composerModel({ thread: "claude-fable-5-1" }, options).label).toBe("Claude Fable 5.1");
   });
 

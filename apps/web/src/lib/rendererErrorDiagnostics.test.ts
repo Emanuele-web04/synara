@@ -78,8 +78,6 @@ it.each([
 ] as const)("drops a PEM block spanning the $event $field IPC limit", ({ event, field, limit }) => {
   const { reports, target, dispose } = installTestDiagnostics();
   try {
-    // Short synthetic key lines evade the generic long-token rule if the PEM
-    // footer is cut off before the shared redactor can recognize the block.
     const details =
       "Renderer failure:\n-----BEGIN PRIVATE KEY-----\n" +
       "SyntheticKeyPart+/12\n".repeat(limit) +
@@ -116,7 +114,6 @@ it("records fixed action categories without reading private RPC fields", () => {
     expect(activity).toBe("chat.send");
     recordRendererActivity(activity!, "started");
     expect(rendererRpcActivity("arbitrary private method", params)).toBeUndefined();
-    // Project-import lookups carry pasted IDs and paths; only the category is recorded.
     for (const method of [
       ORCHESTRATION_WS_METHODS.listProjectImportThreads,
       ORCHESTRATION_WS_METHODS.findProjectImportSessions,

@@ -24,46 +24,46 @@ export function networkFingerprint(): string {
   );
 }
 
-/** Reports once on startup and again whenever the machine's network topology changes. */
 export function startEndpointReporter(options: EndpointReporterOptions): () => void {
   const fingerprint = options.fingerprint ?? networkFingerprint;
   let previous = fingerprint();
-  let reporting = false;
-  let stopped = false;
-  let retry = false;
-  let pending = true;
-  const flush = async () => {
-    if (stopped) return;
-    if (reporting) {
-      pending = true;
-      return;
-    }
-    reporting = true;
-    try {
-      do {
-        pending = false;
-        try {
-          await options.report();
-          retry = false;
-        } catch {
-          retry = true;
-          break;
-        }
-      } while (pending && !stopped);
-    } finally {
-      reporting = false;
+  let phase: "idle" | "reporting" | "changed" | "retry" | "stopped" = "idle";
+
+  const settle = (success: boolean) => {
+    if (phase === "stopped") return;
+    if (!success) {
+      phase = "retry";
+    } else if (phase === "changed") {
+      void report();
+    } else {
+      phase = "idle";
     }
   };
-  void flush();
+  const report = async () => {
+    phase = "reporting";
+    try {
+      await options.report();
+    } catch {
+      settle(false);
+      return;
+    }
+    settle(true);
+  };
+  void report();
   const interval = (options.setIntervalFn ?? setInterval)(() => {
+    if (phase === "stopped") return;
     const current = fingerprint();
-    if (stopped || (current === previous && !retry)) return;
+    if (current === previous && phase !== "retry") return;
     previous = current;
-    void flush();
+    if (phase === "reporting" || phase === "changed") {
+      phase = "changed";
+    } else {
+      void report();
+    }
   }, options.intervalMs ?? 10_000);
   interval.unref?.();
   return () => {
-    stopped = true;
+    phase = "stopped";
     (options.clearIntervalFn ?? clearInterval)(interval);
   };
 }

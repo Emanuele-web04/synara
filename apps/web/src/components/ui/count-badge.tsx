@@ -1,9 +1,3 @@
-// FILE: count-badge.tsx
-// Purpose: A small muted count beside a label (files in a diff scope, items in a group); renders
-//          nothing for zero or an unknown count.
-// Layer: UI primitive
-// Exports: CountBadge
-
 import { cn } from "~/lib/utils";
 
 export function CountBadge({

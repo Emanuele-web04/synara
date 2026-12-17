@@ -1,5 +1,3 @@
-// Runs the cross-computer handoff through two built runtimes and a real paired stream.
-// The provider fixture records only a context check and the directory it actually received.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -35,8 +33,6 @@ const git = (cwd: string, ...args: string[]) =>
   ]);
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-// Related checkouts deliberately diverge after a shared commit. The seeded
-// workspace spans multiple chunks and exercises separate index/worktree state.
 async function seedRepositories(controllerDir: string, hostDir: string) {
   const source = path.join(controllerDir, "handoff-repository");
   const destination = path.join(hostDir, "handoff-repository");
@@ -52,7 +48,6 @@ async function seedRepositories(controllerDir: string, hostDir: string) {
   await git(source, "add", ".");
   await git(source, "commit", "-m", "Shared baseline");
   await git(hostDir, "clone", "--local", "--quiet", source, destination);
-  // Divergent committed content and untracked data on the destination must stay in its primary checkout.
   await fs.writeFile(path.join(destination, "destination-commit.txt"), "destination work\n");
   await git(destination, "add", "destination-commit.txt");
   await git(destination, "commit", "-m", "Destination-only commit");
@@ -178,8 +173,6 @@ export async function verifyRemoteThreadHandoff(input: {
     });
   const prompt =
     "Please finish the parser update. I staged the parser changes and left a separate draft edit for the next turn.";
-  // Use concise fixture copy for a PR screenshot. The ordinary run retains
-  // the large Unicode payload, and both runs transfer the full binary package.
   const sourcePrompt =
     process.env.SYNARA_E2E_HANDOFF_READABLE === "1" ? prompt : `${prompt}\n${"🙂".repeat(50_000)}`;
   await send(local, threadId, sourcePrompt, "full-access");
@@ -204,7 +197,6 @@ export async function verifyRemoteThreadHandoff(input: {
     source: { environmentId: controller.environmentId, threadId },
     destination: { environmentId: host.environmentId, projectId, model: modelSelection },
   });
-  // Neither an inbound paired client nor a local client impersonating one can forward the operation.
   await expect(remote.request(WS_METHODS.remoteThreadHandoff, request)).rejects.toThrow(
     "Owner authorization",
   );
@@ -220,7 +212,6 @@ export async function verifyRemoteThreadHandoff(input: {
   try {
     await expect.poll(copies, { timeout: 35_000 }).toHaveLength(1);
   } catch (error) {
-    // Surface a protocol refusal that the intentionally discarded reply hid.
     await requestLocalThreadHandoff(input.controllerDir, request);
     throw error;
   }
@@ -254,7 +245,6 @@ export async function verifyRemoteThreadHandoff(input: {
   });
   await input.openDestination();
 
-  // Resolve the original lost reply using only the destination's durable state.
   await local.request("orchestration.dispatchCommand", {
     type: "thread.delete",
     commandId: randomUUID(),

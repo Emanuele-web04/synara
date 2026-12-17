@@ -1,39 +1,26 @@
-// FILE: controls.tsx
-// Purpose: The SynMate kit's small controls, thin wrappers over Synara's primitives: capsule
-//          buttons (ui/button; the primary one is an ink pill), round icon buttons
-//          (ui/icon-button), a capsule text field (ui/input), and HoloBot's chips, counts and
-//          dots, titled field, pane and a pane's top strip. Switches and choices are Synara's
-//          own (ui/switch, the settings controls).
-// Layer: SynMate kit
-// Exports: CapsuleButton, ButtonKind, IconButton, Chip, Tone, Dot, DotTone, TextField, Field,
-//          Pane, Strip
-
 import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
 
 import { Button } from "~/components/ui/button";
 import { IconButton as UiIconButton } from "~/components/ui/icon-button";
 import { Input } from "~/components/ui/input";
+import { LiveStatusSpinner } from "~/components/ui/spinner";
+import { StatusChip as SharedStatusChip } from "~/components/ui/status-chip";
+import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
 
 import { Icon, type IconName } from "./Icon";
 import "./holobot.css";
 
-// ── Buttons ──────────────────────────────────────────────────────────
-
-/** primary: an ink pill; normal, card: a quiet filled
- * capsule; danger: red ink on the same fill; ghost: no fill until hovered. */
-export type ButtonKind = "primary" | "normal" | "danger" | "card" | "ghost";
+export type ButtonKind = "primary" | "normal" | "danger" | "ghost";
 
 type ButtonVariant = ComponentProps<typeof Button>["variant"];
 
-/** Each kind on ui/button's closest variant; only the ink pill and the red ink are the kit's. */
 const KIND: Record<ButtonKind, { readonly variant: ButtonVariant; readonly className?: string }> = {
   primary: {
     variant: "default",
     className: "bg-foreground text-background [:hover,[data-pressed]]:bg-foreground/88",
   },
   normal: { variant: "subtle" },
-  card: { variant: "subtle" },
   danger: { variant: "subtle", className: "text-destructive" },
   ghost: { variant: "ghost" },
 };
@@ -43,17 +30,17 @@ export function CapsuleButton({
   chosen,
   compact,
   small,
+  loading,
+  disabled,
   className,
   children,
   ...rest
 }: Omit<ComponentProps<typeof Button>, "variant" | "size" | "shape"> & {
   readonly kind: ButtonKind;
-  /** The answer that was chosen: keeps full opacity and an outline. */
   readonly chosen?: boolean | undefined;
-  /** A 28 px pill. */
   readonly compact?: boolean | undefined;
-  /** A 24 px pill. */
   readonly small?: boolean | undefined;
+  readonly loading?: boolean | undefined;
   readonly ref?: Ref<HTMLButtonElement> | undefined;
   readonly children: ReactNode;
 }) {
@@ -65,7 +52,6 @@ export function CapsuleButton({
       shape="capsule"
       className={cn(
         "hb-btn",
-        // A capsule keeps its label off the round ends: about half its height on each side.
         small ? "px-3" : compact ? "px-3.5" : "px-4",
         kindClassName,
         chosen && "ring-1 ring-foreground/45 ring-inset disabled:opacity-100",
@@ -73,15 +59,25 @@ export function CapsuleButton({
       )}
       data-chosen={chosen || undefined}
       data-kind={kind}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       {...rest}
     >
+      {loading ? <LiveStatusSpinner className="size-3.5" /> : null}
       {children}
     </Button>
   );
 }
 
-/** A round icon button on the quiet fill (card), or with none (ghost). The label is its name
- * and tooltip. */
+export function RetryButton({ onClick }: { readonly onClick: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <CapsuleButton kind="normal" compact onClick={onClick}>
+      {t("common:common_retry")}
+    </CapsuleButton>
+  );
+}
+
 export function IconButton({
   icon,
   label,
@@ -111,28 +107,25 @@ export function IconButton({
   );
 }
 
-// ── Chips, counts and dots ───────────────────────────────────────────
-
-/** Color family of a chip or a dot (holobot.css maps `data-tone`). */
 export type Tone = "muted" | "active" | "attention" | "good" | "bad";
 
-export function Chip({
-  tone,
-  dot,
-  icon,
-  children,
-}: {
-  readonly tone: Tone;
-  readonly dot?: boolean | undefined;
-  readonly icon?: IconName | undefined;
-  readonly children: ReactNode;
-}) {
+const STATUS_PILL: Record<Tone, string> = {
+  muted: "bg-muted text-muted-foreground",
+  active: "bg-[var(--hb-tone-active-fill)] text-[var(--hb-tone-active-text)]",
+  attention: "bg-warning/14 text-warning",
+  good: "bg-success/12 text-success",
+  bad: "bg-status-failure/12 text-status-failure",
+};
+
+export function StatusChip({ tone, label }: { readonly tone: Tone; readonly label: string }) {
   return (
-    <span className="hb-chip" data-tone={tone}>
-      {dot ? <span className="hb-chip__dot" /> : null}
-      {icon ? <Icon name={icon} size="xs" /> : null}
-      <span className="hb-chip__label">{children}</span>
-    </span>
+    <SharedStatusChip
+      variant="pill"
+      pulse={tone === "active"}
+      className={cn("h-6 px-2.5", STATUS_PILL[tone])}
+    >
+      {label}
+    </SharedStatusChip>
   );
 }
 
@@ -142,9 +135,6 @@ export function Dot({ tone, small }: { readonly tone: DotTone; readonly small?: 
   return <span className={cn("hb-dot", small && "hb-dot--sm")} data-tone={tone} aria-hidden />;
 }
 
-// ── Fields ───────────────────────────────────────────────────────────
-
-/** A one-line text field in a capsule (ui/input), its value as a string. */
 export function TextField({
   value,
   onChange,
@@ -167,7 +157,6 @@ export function TextField({
   );
 }
 
-/** A titled part of a form: a small title, an optional hint under it, then the control. */
 export function Field({
   title,
   hint,
@@ -191,9 +180,6 @@ export function Field({
   );
 }
 
-// ── Panes ────────────────────────────────────────────────────────────
-
-/** A pane of the window: a column filling its height, a hairline on the side it borders. */
 export function Pane({
   edge = "none",
   width = "fill",
@@ -219,7 +205,6 @@ export function Pane({
   );
 }
 
-/** A pane's top strip: `leading` left, `trailing` right, an empty middle between them. */
 export function Strip({
   leading,
   trailing,

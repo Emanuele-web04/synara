@@ -1,7 +1,6 @@
 import { readWorkspaceFrame, workspaceRoute } from "./workspaceFrame";
 import { addWorkspaceSession } from "./workspaceSessions";
 import { recoverBeforeLocalEscape } from "./executionSwitch";
-// Window selection contains only controller-verified identity metadata.
 import type { RemoteExecutionScope } from "@synara/contracts";
 
 const ACTIVE_HOST_STORAGE_KEY = "synara:active-host:v1";
@@ -10,7 +9,6 @@ export interface ActiveHost {
   readonly executionScope?: RemoteExecutionScope;
   readonly hostId: string;
   readonly hostName: string;
-  /** The shell's local upgrade path for this host's bridged session. */
   readonly wsPath: string;
 }
 
@@ -26,7 +24,6 @@ export function readActiveHost(): ActiveHost | null {
   return readWorkspaceFrame()?.host ?? null;
 }
 
-/** Read only during the one-way migration from window-wide selection. */
 export function readLegacyActiveHost(): ActiveHost | null {
   const raw = storage()?.getItem(ACTIVE_HOST_STORAGE_KEY);
   if (!raw) return null;
@@ -45,14 +42,11 @@ export function readLegacyActiveHost(): ActiveHost | null {
         ...(parsed.executionScope ? { executionScope: parsed.executionScope } : {}),
       };
     }
-  } catch {
-    // Fall through: a corrupt value is the same as none.
-  }
+  } catch {}
   storage()?.removeItem(ACTIVE_HOST_STORAGE_KEY);
   return null;
 }
 
-/** Add an independently owned workspace without replacing the local runtime. */
 export async function activateHost(host: ActiveHost): Promise<void> {
   const session = addWorkspaceSession(host);
   const { appHistory } = await import("../../appNavigation");

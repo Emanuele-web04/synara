@@ -1,10 +1,3 @@
-// FILE: typecheck.ts
-// Purpose: Repository typecheck. `bun check` type-checks every project; the
-//          Effect language-service diagnostics run separately, because only the
-//          patched TypeScript 7 compiler reports them.
-// Layer: Root `typecheck` script, CI static lane and release quality gate.
-// Usage: node scripts/typecheck.ts [--only=types|effect]
-
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,11 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/**
- * Every project the per-package `typecheck` scripts checked, as references of
- * the root tsconfig.check.json. scripts/typecheck.test.ts fails when a
- * workspace tsconfig.json is missing from it.
- */
 export const TYPECHECK_PROJECTS: readonly string[] = (
   JSON.parse(readFileSync(join(root, "tsconfig.check.json"), "utf8")) as {
     references: { path: string }[];
@@ -26,7 +14,6 @@ export const TYPECHECK_PROJECTS: readonly string[] = (
 const tsconfigPath = (project: string) =>
   join(root, project.endsWith(".json") ? project : join(project, "tsconfig.json"));
 
-/** Projects whose tsconfig enables the Effect language service plugin. */
 export function effectProjects(read = (path: string) => readFileSync(path, "utf8")): string[] {
   return TYPECHECK_PROJECTS.filter((project) =>
     read(tsconfigPath(project)).includes('"@effect/language-service"'),
@@ -49,7 +36,6 @@ function run(label: string, command: string, args: readonly string[]): Promise<R
   });
 }
 
-/** One `bun check -b` pass over every project shares parsing of common dependencies. */
 async function checkTypes(): Promise<Result[]> {
   return [
     await run("bun check", "bun", [
@@ -64,7 +50,6 @@ async function checkTypes(): Promise<Result[]> {
   ];
 }
 
-/** The patched TypeScript 7 compiler reports Effect diagnostics alongside type errors. */
 async function checkEffect(): Promise<Result[]> {
   const patch = await run("effect-tsgo patch", "node", [
     join(root, "node_modules/@effect/tsgo/dist/effect-tsgo.cjs"),
@@ -77,7 +62,6 @@ async function checkEffect(): Promise<Result[]> {
   const tsc = join(root, "node_modules/@typescript/native/bin/tsc");
   return Promise.all(
     effectProjects().map((project) => {
-      // Composite projects write build info; keep it out of the source tree.
       const composite = /"composite":\s*true/.test(readFileSync(tsconfigPath(project), "utf8"));
       const buildInfo = composite
         ? ["--tsBuildInfoFile", join(project, "node_modules/.cache/typescript-native.tsbuildinfo")]

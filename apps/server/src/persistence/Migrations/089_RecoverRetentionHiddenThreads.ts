@@ -1,6 +1,3 @@
-// Purpose: Converts the old automatic-retention delete lifecycle into the reversible
-//          archive lifecycle, preserving manual deletions and event-replay consistency.
-
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -9,9 +6,7 @@ const RETENTION_COMMAND_ID_PATTERN = "thread-retention:%";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Retention deletes were deliberately kept in projection_threads, so they can be
-  // recovered without reconstructing message data. Convert the authoritative event too:
-  // a later projection replay must produce the same archived state as the repaired row.
+  // Also convert the authoritative event so a projection replay yields the same archived state as the repaired row.
   yield* sql`
     UPDATE orchestration_events
     SET event_type = 'thread.archived',

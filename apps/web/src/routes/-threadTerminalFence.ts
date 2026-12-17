@@ -1,10 +1,4 @@
-// FILE: -threadTerminalFence.ts
-// Purpose: Decide when a terminal-session fence can be retired after projection reconcile.
-// Layer: Web EventRouter helper
-// Why: ProviderRuntimeIngestion settles the session before it flushes buffered
-//      assistant finals. A snapshot taken at the session-set sequence can look
-//      terminal while the reply text has not been projected yet. Clearing the
-//      fence there leaves the UI stuck on a spinner until a full reload (#548).
+// ProviderRuntimeIngestion settles the session before flushing assistant finals; clearing the fence early leaves a stuck spinner (#548).
 
 export function isTerminalThreadSessionStatus(status: string): boolean {
   return (
@@ -12,19 +6,9 @@ export function isTerminalThreadSessionStatus(status: string): boolean {
   );
 }
 
-/**
- * Empty completed turns never project a post-settle event, so the fence sequence
- * never advances. After this hold a same-sequence terminal snapshot with no
- * assistant row is allowed to retire the fence. Buffered finals in the same
- * ingestion turn normally advance the sequence long before this elapses.
- */
+/** Empty completed turns never project a post-settle event, so the fence sequence never advances; retire it after this hold. */
 export const TERMINAL_FENCE_EMPTY_TURN_HOLD_MS = 1_500;
 
-/**
- * A terminal fence armed at `fenceSequence` (the session-set / shell upsert that
- * ended the turn) must keep reconciling until the detail snapshot proves the
- * post-settle assistant finals have been projected — or that none will arrive.
- */
 export function doesSnapshotSatisfyTerminalFence(input: {
   readonly snapshotSequence: number;
   readonly fenceSequence: number;
@@ -62,10 +46,7 @@ export function doesSnapshotSatisfyTerminalFence(input: {
     return true;
   }
 
-  // A global projection sequence can advance because another thread was
-  // updated while this turn's buffered final is still waiting. The expected
-  // assistant row, not sequence advancement alone, is the proof that the reply
-  // is visible. Only genuinely empty turns may retire after the hold window.
+  // A global sequence can advance for another thread; only the expected assistant row proves the reply is visible.
   if (latestTurn.assistantMessageId !== null) return false;
   return input.nowMs - input.armedAtMs >= TERMINAL_FENCE_EMPTY_TURN_HOLD_MS;
 }

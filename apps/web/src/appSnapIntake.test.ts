@@ -67,7 +67,6 @@ describe("insertAppSnapCaptureIntoDraft", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // clearAllMocks keeps implementations; the full-draft case below overrides this one.
     addImage.mockReturnValue(true);
     prepareComposerImageAttachmentsFromFiles.mockResolvedValue({
       images: [preparedImage("image-1")],

@@ -1,3 +1,4 @@
+import { isAscii } from "node:buffer";
 import fs from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import os from "node:os";
@@ -41,7 +42,7 @@ import {
 } from "@synara/shared/path";
 import { normalizeProjectDirectoryName } from "@synara/shared/projectDirectoryName";
 import { normalizeWorkspaceEntrySearchQuery } from "@synara/shared/searchQuery";
-import { resolveRealPathWithinRoot } from "./workspace/realPathContainment";
+import { isContainedPath, resolveRealPathWithinRoot } from "./workspace/realPathContainment";
 
 const WORKSPACE_CACHE_TTL_MS = 15_000;
 const WORKSPACE_CACHE_MAX_KEYS = 4;
@@ -79,7 +80,6 @@ interface WorkspaceIndex {
 interface SearchableWorkspaceEntry extends ProjectEntry {
   normalizedPath: string;
   normalizedName: string;
-  /** Number of path segments; used to break score ties towards shallower entries. */
   depth: number;
 }
 
@@ -125,11 +125,7 @@ function toSearchableWorkspaceEntry(entry: ProjectEntry): SearchableWorkspaceEnt
   };
 }
 
-// Local filesystem search keeps its own normalizer instead of the shared
-// normalizeWorkspaceEntrySearchQuery: here a leading "." is meaningful — it
-// switches the walk to include dotfiles — so only mention/path noise is
-// stripped ("@" and "/" prefixes plus "./" pairs) while a dotfile prefix
-// like ".env" survives.
+// A leading "." switches the walk to include dotfiles, so strip only @ and / prefixes and "./" pairs, keeping ".env".
 function normalizeLocalSearchQuery(input: string): string {
   let query = input.trim();
   while (query.startsWith("@") || query.startsWith("/") || query.startsWith("./")) {
@@ -181,10 +177,7 @@ function scoreEntry(
 
   const { normalizedPath, normalizedName } = entry;
 
-  // Every match on the entry's own name outranks every match that only exists in
-  // its ancestry. A single matching directory ("central-icons-fill") otherwise
-  // promotes each of its thousands of children to the same score, burying the
-  // handful of entries the user actually named.
+  // Rank own-name matches above ancestry-only ones, or one matching directory gives its thousands of children the same score.
   if (normalizedName === query) return 0;
   if (normalizedPath === query) return 1;
   if (normalizedName.startsWith(query)) return 2;
@@ -213,8 +206,6 @@ function compareRankedWorkspaceEntries(
 ): number {
   const scoreDelta = left.score - right.score;
   if (scoreDelta !== 0) return scoreDelta;
-  // Equally scored entries: surface the shallower one first, so a top-level hit
-  // never sits below a deeply nested namesake, then fall back to a stable order.
   const depthDelta = left.entry.depth - right.entry.depth;
   if (depthDelta !== 0) return depthDelta;
   return left.entry.path.localeCompare(right.entry.path);
@@ -253,8 +244,6 @@ function insertRankedEntry(
     return;
   }
 
-  // O(1) fast-reject when the top-K buffer is already full and the candidate
-  // cannot beat the current worst kept entry (avoids binary search + localeCompare).
   if (rankedEntries.length >= limit) {
     const worst = rankedEntries[limit - 1]!;
     if (candidate.score > worst.score) return;
@@ -599,9 +588,7 @@ async function buildWorkspaceIndexFromGit(cwd: string): Promise<WorkspaceIndex |
     return null;
   }
 
-  // `--cached` keeps listing tracked files that were deleted from disk but not
-  // staged (e.g. an agent's `rm`), so they would show up in search and open to
-  // ENOENT. Run both `git ls-files` queries concurrently to halve subprocess latency.
+  // --cached lists tracked files deleted from disk but not staged, which would open to ENOENT; hence the second ls-files query.
   const [listedFiles, deletedFiles] = await Promise.all([
     runProcess(
       "git",
@@ -789,10 +776,7 @@ async function buildWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
   };
 }
 
-// Bumped on every invalidation so a build that STARTED before the
-// invalidation can never re-populate the cache with a pre-invalidation
-// snapshot when it completes. One counter per cwd ever invalidated — same
-// cardinality as projects, so the map needs no eviction.
+// Bump on every invalidation so a build that started earlier cannot repopulate the cache with a stale snapshot.
 const workspaceIndexGenerations = new Map<string, number>();
 
 async function getWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
@@ -820,8 +804,7 @@ async function getWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
       return next;
     })
     .finally(() => {
-      // Only clear our own registration: an invalidation may have replaced it
-      // with a newer in-flight build, which must stay awaitable.
+      // Only clear our own registration: an invalidation may have replaced it with a newer in-flight build, which must stay awaitable.
       if (inFlightWorkspaceIndexBuilds.get(cwd) === nextPromise) {
         inFlightWorkspaceIndexBuilds.delete(cwd);
       }
@@ -836,10 +819,6 @@ export function clearWorkspaceIndexCache(cwd: string): void {
   workspaceIndexGenerations.set(cwd, (workspaceIndexGenerations.get(cwd) ?? 0) + 1);
 }
 
-// Kick off the workspace index build without waiting for it. The search
-// palette calls this when it opens; getWorkspaceIndex caches the in-flight
-// build, so the first real query awaits the same promise instead of paying
-// for a cold index scan on the first keystroke.
 export function prewarmWorkspaceSearchIndex(
   input: ProjectPrewarmSearchIndexInput,
 ): ProjectPrewarmSearchIndexResult {
@@ -872,7 +851,6 @@ function resolveBrowseTarget(input: FilesystemBrowseInput): string {
   );
 }
 
-/** Picker mutation: one new child of an existing absolute parent, never mkdir -p. */
 export async function createWorkspaceFolder({
   parentPath,
   name,
@@ -949,8 +927,6 @@ export async function searchWorkspaceEntries(
 }
 
 const CONTENT_SEARCH_DEFAULT_LIMIT = 50;
-// Bounds shared with the contracts schema so a request the client considers
-// valid can never fail schema decode here.
 const CONTENT_SEARCH_MAX_LIMIT = PROJECT_SEARCH_CONTENT_MAX_LIMIT;
 const CONTENT_SEARCH_MIN_QUERY_LENGTH = PROJECT_SEARCH_CONTENT_MIN_QUERY_LENGTH;
 const CONTENT_SEARCH_MAX_FILE_BYTES = 512 * 1024;
@@ -959,13 +935,137 @@ const CONTENT_SEARCH_TIME_BUDGET_MS = 4_000;
 const CONTENT_SEARCH_LINE_READ_CONCURRENCY = 24;
 const CONTENT_SEARCH_MAX_LINE_LENGTH = PROJECT_SEARCH_CONTENT_MAX_LINE_LENGTH;
 
-// A file is treated as binary when its first 8 KiB contains a null byte.
 const CONTENT_SEARCH_BINARY_SNIFF_BYTES = 8 * 1024;
 
 interface ContentSearchMatch {
   path: string;
   lineNumber: number;
   lineText: string;
+}
+
+interface AsciiQueryMatcher {
+  readonly pattern: Uint8Array;
+  readonly shifts: Uint32Array;
+}
+
+const sortedFilePathsByIndex = new WeakMap<WorkspaceIndex, ReadonlyArray<string>>();
+
+function getSortedFilePaths(index: WorkspaceIndex): ReadonlyArray<string> {
+  const cached = sortedFilePathsByIndex.get(index);
+  if (cached) return cached;
+  const filePaths = index.entries
+    .filter((entry) => entry.kind === "file")
+    .map((entry) => entry.path);
+  let alreadySorted = true;
+  for (let i = 1; i < filePaths.length; i += 1) {
+    if (filePaths[i - 1]!.localeCompare(filePaths[i]!) > 0) {
+      alreadySorted = false;
+      break;
+    }
+  }
+  const sorted = alreadySorted
+    ? filePaths
+    : filePaths.toSorted((left, right) => left.localeCompare(right));
+  sortedFilePathsByIndex.set(index, sorted);
+  return sorted;
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (!signal?.aborted) return;
+  throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
+function isAsciiString(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) > 0x7f) return false;
+  }
+  return true;
+}
+
+function foldAsciiLower(byte: number): number {
+  return byte >= 0x41 && byte <= 0x5a ? byte | 0x20 : byte;
+}
+
+function createAsciiQueryMatcher(normalizedQuery: string): AsciiQueryMatcher {
+  const len = normalizedQuery.length;
+  const pattern = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    pattern[i] = normalizedQuery.charCodeAt(i);
+  }
+  const shifts = new Uint32Array(256);
+  shifts.fill(len);
+  const last = len - 1;
+  for (let i = 0; i < last; i += 1) {
+    const byte = pattern[i]!;
+    const shift = last - i;
+    shifts[byte] = shift;
+    if (byte >= 0x61 && byte <= 0x7a) {
+      shifts[byte - 0x20] = shift;
+    }
+  }
+  return { pattern, shifts };
+}
+
+function findAsciiMatchOffset(
+  buffer: Buffer,
+  fromOffset: number,
+  matcher: AsciiQueryMatcher,
+): number {
+  const { pattern, shifts } = matcher;
+  const patLen = pattern.length;
+  const last = patLen - 1;
+  const end = buffer.length - patLen;
+  let i = fromOffset;
+  while (i <= end) {
+    let j = last;
+    while (j >= 0 && foldAsciiLower(buffer[i + j]!) === pattern[j]!) {
+      j -= 1;
+    }
+    if (j < 0) return i;
+    i += shifts[buffer[i + last]!]!;
+  }
+  return -1;
+}
+
+function searchBufferAscii(
+  contentBuffer: Buffer,
+  relativePath: string,
+  matcher: AsciiQueryMatcher,
+): ContentSearchMatch[] {
+  let matchPos = findAsciiMatchOffset(contentBuffer, 0, matcher);
+  if (matchPos < 0) return [];
+
+  const matches: ContentSearchMatch[] = [];
+  const patLen = matcher.pattern.length;
+  let countedUpTo = 0;
+  let lineNumber = 1;
+
+  while (matchPos >= 0) {
+    let lineStart = matchPos;
+    while (lineStart > 0 && contentBuffer[lineStart - 1] !== 0x0a) {
+      lineStart -= 1;
+    }
+    let lineEnd = matchPos + patLen;
+    while (lineEnd < contentBuffer.length && contentBuffer[lineEnd] !== 0x0a) {
+      lineEnd += 1;
+    }
+    for (let k = countedUpTo; k < lineStart; k += 1) {
+      if (contentBuffer[k] === 0x0a) lineNumber += 1;
+    }
+    countedUpTo = lineStart;
+
+    matches.push({
+      path: relativePath,
+      lineNumber,
+      lineText: buildContentLineText(contentBuffer.subarray(lineStart, lineEnd).toString("utf8")),
+    });
+    if (matches.length >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) break;
+
+    const nextOffset = lineEnd + 1;
+    if (nextOffset >= contentBuffer.length) break;
+    matchPos = findAsciiMatchOffset(contentBuffer, nextOffset, matcher);
+  }
+  return matches;
 }
 
 function buildContentLineText(line: string): string {
@@ -978,18 +1078,21 @@ function buildContentLineText(line: string): string {
 
 async function searchFileContent(
   cwd: string,
+  realWorkspaceRoot: string,
   relativePath: string,
   normalizedQuery: string,
+  asciiMatcher: AsciiQueryMatcher | null,
+  signal: AbortSignal | undefined,
 ): Promise<ContentSearchMatch[] | null> {
-  const absolutePath = await resolveRealPathWithinRoot(cwd, path.join(cwd, relativePath)).catch(
-    () => null,
-  );
-  if (!absolutePath) {
+  if (signal?.aborted) return null;
+  const realTarget = await fs.realpath(path.join(cwd, relativePath)).catch(() => null);
+  if (!realTarget || !isContainedPath(realWorkspaceRoot, realTarget) || signal?.aborted) {
     return null;
   }
+
   let fileHandle: Awaited<ReturnType<typeof fs.open>>;
   try {
-    fileHandle = await fs.open(absolutePath, "r");
+    fileHandle = await fs.open(realTarget, "r");
   } catch {
     return null;
   }
@@ -1000,12 +1103,10 @@ async function searchFileContent(
       return null;
     }
 
-    // Read the bounded file in one pre-sized buffer using the size we already
-    // stat'd, avoiding fileHandle.readFile()'s redundant internal fstat + chunk
-    // concatenation, and sniff its prefix in memory.
     const buffer = Buffer.allocUnsafe(stats.size);
     let bytesRead = 0;
     while (bytesRead < stats.size) {
+      if (signal?.aborted) return null;
       const result = await fileHandle.read(buffer, bytesRead, stats.size - bytesRead, bytesRead);
       if (result.bytesRead === 0) break;
       bytesRead += result.bytesRead;
@@ -1014,6 +1115,10 @@ async function searchFileContent(
     const sniffEnd = Math.min(contentBuffer.length, CONTENT_SEARCH_BINARY_SNIFF_BYTES);
     if (contentBuffer.subarray(0, sniffEnd).includes(0)) {
       return null;
+    }
+
+    if (asciiMatcher && isAscii(contentBuffer)) {
+      return searchBufferAscii(contentBuffer, relativePath, asciiMatcher);
     }
 
     const contents = contentBuffer.toString("utf8");
@@ -1039,15 +1144,13 @@ async function searchFileContent(
   }
 }
 
-// Grep-style keyword search over the project's tracked workspace files.
-// Reuses the workspace index (git ls-files when available) so the file set
-// respects .gitignore, then scans file contents with a hard time budget and
-// per-file match caps so a query in a large repository stays responsive.
 export async function searchWorkspaceContent(
   input: ProjectSearchContentInput,
+  signal?: AbortSignal,
 ): Promise<ProjectSearchContentResult> {
+  throwIfAborted(signal);
   const normalizedQuery = input.query.trim().toLowerCase();
-  if (normalizedQuery.length < CONTENT_SEARCH_MIN_QUERY_LENGTH) {
+  if (normalizedQuery.length < CONTENT_SEARCH_MIN_QUERY_LENGTH || normalizedQuery.includes("\n")) {
     return { matches: [], truncated: false };
   }
 
@@ -1056,16 +1159,26 @@ export async function searchWorkspaceContent(
     Math.min(input.limit ?? CONTENT_SEARCH_DEFAULT_LIMIT, CONTENT_SEARCH_MAX_LIMIT),
   );
 
-  const index = await getWorkspaceIndex(input.cwd);
-  // Scan every indexed file: the time budget is the only scan bound. A fixed
-  // file-count cap over the localeCompare-sorted index would permanently
-  // exclude directories late in the alphabet, silently, on every query.
-  const filePaths = index.entries
-    .filter((entry) => entry.kind === "file")
-    .map((entry) => entry.path);
+  const [index, realWorkspaceRoot] = await Promise.all([
+    getWorkspaceIndex(input.cwd),
+    fs.realpath(input.cwd).catch(() => null),
+  ]);
+  throwIfAborted(signal);
+  if (!realWorkspaceRoot) {
+    return { matches: [], truncated: false };
+  }
+
+  // No file-count cap: over the sorted index it would silently exclude directories late in the alphabet; the time budget bounds the scan.
+  const filePaths = getSortedFilePaths(index);
+  const asciiMatcher = isAsciiString(normalizedQuery)
+    ? createAsciiQueryMatcher(normalizedQuery)
+    : null;
 
   const deadline = Date.now() + CONTENT_SEARCH_TIME_BUDGET_MS;
-  const collected: ContentSearchMatch[] = [];
+  const resultsByIndex = new Map<number, ContentSearchMatch[]>();
+  let confirmedMatchCount = 0;
+  let highestMatchingIndex = -1;
+  let stopScheduling = false;
   let scannedFiles = 0;
   let truncated = index.truncated;
 
@@ -1074,6 +1187,9 @@ export async function searchWorkspaceContent(
     { length: Math.max(1, Math.min(CONTENT_SEARCH_LINE_READ_CONCURRENCY, filePaths.length)) },
     async () => {
       while (nextIndex < filePaths.length) {
+        if (signal?.aborted || stopScheduling) {
+          break;
+        }
         if (Date.now() > deadline) {
           truncated = true;
           break;
@@ -1082,43 +1198,78 @@ export async function searchWorkspaceContent(
         nextIndex += 1;
         const fileMatches = await searchFileContent(
           input.cwd,
-          filePaths[currentIndex] as string,
+          realWorkspaceRoot,
+          filePaths[currentIndex]!,
           normalizedQuery,
+          asciiMatcher,
+          signal,
         );
         scannedFiles += 1;
         if (fileMatches && fileMatches.length > 0) {
-          collected.push(...fileMatches);
+          resultsByIndex.set(currentIndex, fileMatches);
+          confirmedMatchCount += fileMatches.length;
+          if (currentIndex > highestMatchingIndex) {
+            highestMatchingIndex = currentIndex;
+          }
+          // Once > limit matches exist in completed files, no later file index can enter the top-limit set (unless locale-tied with the highest matching index).
+          if (confirmedMatchCount > limit) {
+            const nextPath = filePaths[nextIndex];
+            const highestPath = filePaths[highestMatchingIndex]!;
+            if (nextPath === undefined || highestPath.localeCompare(nextPath) !== 0) {
+              stopScheduling = true;
+              truncated = true;
+            }
+          }
         }
       }
     },
   );
   await Promise.all(workers);
+  throwIfAborted(signal);
 
-  if (Date.now() > deadline) {
+  if (!stopScheduling && Date.now() > deadline) {
     truncated = true;
   }
 
-  const orderedMatches = collected
-    .toSorted((left, right) => {
-      const pathDelta = left.path.localeCompare(right.path);
-      if (pathDelta !== 0) return pathDelta;
-      return left.lineNumber - right.lineNumber;
-    })
-    .slice(0, limit);
+  const orderedIndices = [...resultsByIndex.keys()].toSorted((a, b) => a - b);
+  const collected: ContentSearchMatch[] = [];
+  let hasLocaleTie = false;
+  for (const indexKey of orderedIndices) {
+    const fileMatches = resultsByIndex.get(indexKey)!;
+    const previousMatch = collected.at(-1);
+    const currentPath = filePaths[indexKey]!;
+    if (
+      previousMatch &&
+      previousMatch.path !== currentPath &&
+      previousMatch.path.localeCompare(currentPath) === 0
+    ) {
+      hasLocaleTie = true;
+    }
+    collected.push(...fileMatches);
+    if (!hasLocaleTie && collected.length > limit) {
+      const nextPath = filePaths[indexKey + 1];
+      if (nextPath === undefined || currentPath.localeCompare(nextPath) !== 0) {
+        break;
+      }
+    }
+  }
+
+  const orderedMatches = hasLocaleTie
+    ? collected
+        .toSorted((left, right) => {
+          const pathDelta = left.path.localeCompare(right.path);
+          if (pathDelta !== 0) return pathDelta;
+          return left.lineNumber - right.lineNumber;
+        })
+        .slice(0, limit)
+    : collected.slice(0, limit);
 
   return {
     matches: orderedMatches,
-    truncated: truncated || collected.length > limit || scannedFiles < filePaths.length,
+    truncated: truncated || confirmedMatchCount > limit || scannedFiles < filePaths.length,
   };
 }
 
-// Resolve a workspace-relative reference that omits its leading directories.
-// Agents (and rendered chat links) frequently cite a file by just its basename
-// (e.g. `chatReferences.test.ts`) or a partial tail (`lib/chatReferences.ts`),
-// which resolves to a non-existent path under the workspace root. Match it
-// against the shared workspace index by exact path or `/`-anchored suffix and
-// only resolve when exactly one file matches, so an ambiguous name (many
-// `index.ts`) stays unresolved rather than opening the wrong file.
 function normalizedWorkspaceFileReference(reference: string): string | null {
   const trimmed = reference.trim();
   if (!isWorkspaceRelativePathSafe(trimmed)) {
@@ -1128,9 +1279,6 @@ function normalizedWorkspaceFileReference(reference: string): string | null {
   return normalized.length > 0 && normalized !== "." ? normalized : null;
 }
 
-// The index is immutable once built and replaced wholesale on rebuild, so the
-// basename map can live alongside it instead of being rebuilt over up to 25k
-// entries on every reference-resolution RPC.
 const pathsByBasenameByIndex = new WeakMap<
   WorkspaceIndex,
   ReadonlyMap<string, ReadonlyArray<string>>
@@ -1211,9 +1359,6 @@ export async function resolveWorkspaceFileBySuffix(input: {
   return result.relativePaths[0] ?? null;
 }
 
-// Stat-only probe used before the dock opens a file tab. Absolute references
-// are probed directly (the preview grant already stats them); relative ones
-// stay contained by the workspace root returning "missing" when they escape.
 export async function resolveWorkspaceEntry(
   input: ProjectResolveEntryInput,
 ): Promise<ProjectResolveEntryResult> {
@@ -1284,10 +1429,6 @@ async function directoryHasChildDirectories(absolutePath: string): Promise<boole
   }
 }
 
-// Resolve a client-supplied relative directory against the workspace root and
-// refuse anything that escapes it (absolute paths, "..", "a/../../b", ...).
-// Same containment rule as WorkspacePaths.resolveRelativePathWithinRoot, but
-// the workspace root itself (empty relative path) is a valid listing target.
 function resolveDirectoryWithinRoot(cwd: string, relativePath: string): string {
   if (path.isAbsolute(relativePath) || isWindowsAbsolutePath(relativePath)) {
     throw new Error("Directory path is outside the workspace root.");
@@ -1311,7 +1452,6 @@ export async function listWorkspaceDirectories(
   const resolvedTarget = relativePath
     ? resolveDirectoryWithinRoot(input.cwd, relativePath)
     : input.cwd;
-  // String containment above cannot see symlinks; re-check on canonical paths.
   const targetDirectory = await resolveRealPathWithinRoot(input.cwd, resolvedTarget);
   if (targetDirectory === null) {
     throw new Error("Directory path is outside the workspace root.");
@@ -1364,9 +1504,6 @@ const LOCAL_SEARCH_MAX_DEPTH = 6;
 const LOCAL_SEARCH_DEFAULT_LIMIT = 50;
 const LOCAL_SEARCH_TIME_BUDGET_MS = 600;
 const LOCAL_SEARCH_READDIR_CONCURRENCY = 16;
-// Directory names to skip during recursive local search. These are either
-// high-volume caches or user-private areas that would blow up a walk without
-// producing useful matches for a composer mention.
 const LOCAL_SEARCH_IGNORED_DIRECTORY_NAMES = new Set([
   ".git",
   ".hg",
@@ -1451,7 +1588,9 @@ function scoreLocalName(name: string, query: string): number | null {
 
 export async function searchLocalEntries(
   input: ProjectSearchLocalEntriesInput,
+  signal?: AbortSignal,
 ): Promise<ProjectSearchLocalEntriesResult> {
+  throwIfAborted(signal);
   const normalizedQuery = normalizeLocalSearchQuery(input.query);
   if (normalizedQuery.length === 0) {
     return { entries: [], truncated: false };
@@ -1462,8 +1601,6 @@ export async function searchLocalEntries(
     Math.min(input.limit ?? LOCAL_SEARCH_DEFAULT_LIMIT, LOCAL_SEARCH_DEFAULT_LIMIT),
   );
   const includeFiles = input.includeFiles !== false;
-  // When the user explicitly searches for a dotfile prefix (`.ss`, `.en`) surface
-  // hidden entries; otherwise skip them so the walk is bounded and predictable.
   const includeDotfiles = normalizedQuery.startsWith(".");
   const deadline = Date.now() + LOCAL_SEARCH_TIME_BUDGET_MS;
 
@@ -1474,6 +1611,7 @@ export async function searchLocalEntries(
   ];
 
   while (currentLevel.length > 0) {
+    throwIfAborted(signal);
     if (Date.now() > deadline) {
       truncated = true;
       break;
@@ -1484,7 +1622,7 @@ export async function searchLocalEntries(
       currentLevel,
       LOCAL_SEARCH_READDIR_CONCURRENCY,
       async ({ absolutePath, depth }) => {
-        if (Date.now() > deadline) return;
+        if (signal?.aborted || Date.now() > deadline) return;
         let dirents: Dirent[];
         try {
           dirents = await fs.readdir(absolutePath, { withFileTypes: true });
@@ -1532,6 +1670,7 @@ export async function searchLocalEntries(
     currentLevel = nextLevel;
   }
 
+  throwIfAborted(signal);
   return {
     entries: ranked.map((candidate) => candidate.entry),
     truncated,

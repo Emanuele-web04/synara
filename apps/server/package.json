@@ -1,6 +1,6 @@
 {
   "name": "@synara/cli",
-  "version": "2.0.0",
+  "version": "2.4.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -59,6 +59,7 @@
     "css-what": "8.0.0",
     "diff": "8.0.4",
     "effect": "catalog:",
+    "esbuild": "0.28.1",
     "import-meta-resolve": "4.2.0",
     "jose": "^6.1.0",
     "mdast-util-from-markdown": "^2.0.3",
@@ -67,6 +68,7 @@
     "reflect-metadata": "0.2.2",
     "smol-toml": "^1.7.0",
     "tsdown": "catalog:",
+    "uqr": "0.1.3",
     "vitest": "catalog:",
     "zod": "^4.4.3"
   },

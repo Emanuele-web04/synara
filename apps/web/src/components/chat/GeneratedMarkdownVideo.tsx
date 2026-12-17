@@ -1,12 +1,3 @@
-// FILE: GeneratedMarkdownVideo.tsx
-// Purpose: Plays local videos embedded in assistant markdown (`![demo](out/clip.mp4)`)
-//          inline, with the same grant recovery and retry model as
-//          `GeneratedMarkdownImage`.
-// Layer: Web chat presentation component
-// Exports: GeneratedMarkdownVideo
-// Notes: Rendering lives in `LocalVideoPreview` (variant "inline"); this wrapper
-//        only owns the chat-specific preview grant and Retry behaviour.
-
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -24,7 +15,6 @@ export interface GeneratedMarkdownVideoProps {
 }
 
 export function GeneratedMarkdownVideo(props: GeneratedMarkdownVideoProps) {
-  // An explicit retry resets the failed/granted state and reloads the file.
   const [retryRevision, setRetryRevision] = useState(0);
   return (
     <GeneratedMarkdownVideoContent
@@ -44,9 +34,7 @@ function GeneratedMarkdownVideoContent(
 ) {
   const { src, cwd } = props;
   const queryClient = useQueryClient();
-  // Files outside the workspace and temp roots need a short-lived preview
-  // grant. Playback requests one only after the ungranted URL fails, and renews
-  // it at the point of use: a long video can outlive the grant before a later seek.
+  // Outside-workspace files need a short-lived grant: requested after the plain URL fails, renewed at use (long videos outlive it).
   const resolveGrantedUrl = async (download: boolean) => {
     const grant = await queryClient.fetchQuery(
       projectLocalPreviewGrantQueryOptions({
@@ -76,9 +64,7 @@ function GeneratedMarkdownVideoContent(
       label={props.alt}
       isLinked={props.isLinked}
       resolveRecoveryUrl={() => resolveGrantedUrl(false)}
-      // A download cannot rely on a playback failure to learn that the file
-      // needs a grant: hosts that cannot stream never load the video at all.
-      // Ask for a grant up front and keep the plain URL when none is issued.
+      // A download cannot wait for a playback failure to learn it needs a grant (hosts that cannot stream never load the video), so ask up front.
       resolveDownloadUrl={() =>
         resolveGrantedUrl(true).catch(() => buildLocalImageUrl({ src, cwd, download: true }))
       }

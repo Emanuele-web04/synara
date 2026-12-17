@@ -21,7 +21,6 @@ describe("live activity presentation", () => {
     const activity = runningActivity({ label: "Settings" });
     const nowMs = Date.parse("2026-07-26T14:02:14.000Z");
 
-    // The row reads like any running tool call; the details panel shows timing.
     expect(formatLiveActivityMeta(activity, nowMs)).toBeNull();
     expect(formatLiveActivityMeta({ ...activity, progress: 0.42 }, nowMs)).toBeNull();
     expect(liveActivityElapsedMs(activity, nowMs)).toBe(134_000);
@@ -40,9 +39,7 @@ describe("live activity presentation", () => {
     expect(formatLiveActivityMeta(quietSubagent, nowMs, { subagent: true })).toBe(
       "Subagent working · 4m 55s elapsed",
     );
-    // The same activity on a plain tool row carries no tail.
     expect(formatLiveActivityMeta(quietSubagent, nowMs)).toBeNull();
-    // Terminal states are unaffected by the hint.
     expect(
       formatLiveActivityMeta(
         { ...quietSubagent, state: "failed", lastActivityAt: "2026-07-26T14:04:55.000Z" },
@@ -60,7 +57,6 @@ describe("live activity presentation", () => {
       progress: 1,
     });
 
-    // A tool call that simply succeeded says so with its own verb; no status tail.
     expect(formatLiveActivityMeta(completed, Date.parse("2026-07-26T14:03:00.000Z"))).toBeNull();
 
     expect(

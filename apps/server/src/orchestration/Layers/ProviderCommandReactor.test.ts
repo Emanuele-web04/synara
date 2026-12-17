@@ -1,9 +1,4 @@
-// FILE: ProviderCommandReactor.test.ts
-// Purpose: Verifies provider intent orchestration, queueing, rollback, and transcript bootstrap flows.
-// Layer: Orchestration integration tests
-// Depends on: ProviderCommandReactorLive with in-memory provider and persistence services.
-
-import { captureCrashResumeRecord } from "../quitResume.ts";
+import { captureCrashResumeRecord, planQuitResumeTurns } from "../quitResume.ts";
 import { reconcileRestartStuckTurns } from "../startupTurnReconciliation.ts";
 import { gatewayWakeMessageId } from "../../agentGateway/gatewayWake.ts";
 import * as providerUsageRecovery from "../../providerUsage/index.ts";
@@ -176,7 +171,6 @@ describe("ProviderCommandReactor", () => {
         }),
       );
 
-    // Holds the next provider send until the returned release resolves it with its accepted turn.
     const gateNextSend = (harness: Awaited<ReturnType<typeof createHarness>>) => {
       let release!: (value: { threadId: ThreadId; turnId: TurnId }) => void;
       const gate = new Promise<{ threadId: ThreadId; turnId: TurnId }>((resolve) => {
@@ -186,7 +180,6 @@ describe("ProviderCommandReactor", () => {
       return release;
     };
 
-    // A native turn starts, waits for the reactor to observe it, then ends on a usage limit.
     const emitNativeStartThenUsageLimit = async (
       harness: Awaited<ReturnType<typeof createHarness>>,
       turnId: TurnId,
@@ -510,7 +503,6 @@ describe("ProviderCommandReactor", () => {
             createdAt: new Date().toISOString(),
           });
           stopSequence = stopped.sequence;
-          // The Stop is durable before the later source-admission event.
           return yield* dispatch(command);
         });
       });
@@ -1051,7 +1043,6 @@ describe("ProviderCommandReactor", () => {
         currentTimeMillis: liveClock.currentTimeMillis,
         currentTimeNanosUnsafe: () => liveClock.currentTimeNanosUnsafe(),
         currentTimeNanos: liveClock.currentTimeNanos,
-        // Establish the provider hang before expiring the actual delivery budget.
         sleep: (duration) =>
           Duration.toMillis(duration) === 25 ? Deferred.await(deadline) : liveClock.sleep(duration),
       };
@@ -1360,8 +1351,6 @@ describe("ProviderCommandReactor", () => {
         releaseSchedule();
         if (outcome === "armed") {
           await waitFor(async () => (await readHarnessThread(harness))?.usageLimitRecovery != null);
-          // A delayed/repeated raw notification can also arrive after the same
-          // canonical terminal and wait have already committed.
           await harness.emitRuntimeEvent(terminal);
           await harness.drain();
           expect(harness.sendTurn).not.toHaveBeenCalled();
@@ -1601,7 +1590,6 @@ describe("ProviderCommandReactor", () => {
         }),
       );
       await harness.drain();
-      // Editing the folders never restarts an idle session on its own.
       expect(harness.startSession).not.toHaveBeenCalled();
 
       await dispatchTurn(harness, "after-edit");
@@ -1638,7 +1626,6 @@ describe("ProviderCommandReactor", () => {
         });
         const threadId = ThreadId.makeUnsafe("thread-1");
         const now = new Date().toISOString();
-        // Started outside the reactor, like a runtime prewarmed after a server restart.
         const recovered = await Effect.runPromise(
           harness.startSession(threadId, {
             threadId,
@@ -1708,6 +1695,60 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
+  it("uses the project root for Claude worktree checks without granting another folder", async () => {
+    const harness = await createHarness({
+      threadModelSelection: { provider: "claudeAgent", model: "claude-opus-4-6" },
+    });
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.makeUnsafe("claude-worktree-mode"),
+        threadId: ThreadId.makeUnsafe("thread-1"),
+        envMode: "worktree",
+        branch: "synara/worktree",
+        worktreePath: "/tmp/provider-worktrees/claude",
+      }),
+    );
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "claude-worktree",
+      text: "Check the change",
+      createdAt: new Date().toISOString(),
+    });
+    await harness.drain();
+    const launch = harness.startSessionWithOutcome.mock.calls[0];
+    expect(launch?.[1].cwd).toBe("/tmp/provider-worktrees/claude");
+    expect(launch?.[1]).not.toHaveProperty("additionalDirectories");
+    expect(launch?.[1]).not.toHaveProperty("interactiveChat");
+    expect(launch?.[2]?.interactiveChat).toEqual({ projectRoot: "/tmp/provider-project" });
+    expect(harness.sendTurn.mock.calls[0]?.[1]?.interactiveChat).toEqual(
+      launch?.[2]?.interactiveChat,
+    );
+  });
+
+  it.each(["user", "agent", "automation"] as const)(
+    "classifies a Claude launch from the %s dispatch origin",
+    async (dispatchOrigin) => {
+      const harness = await createHarness({
+        threadModelSelection: { provider: "claudeAgent", model: "claude-opus-4-6" },
+      });
+      await dispatchHarnessUserTurn(harness, {
+        messageId: "claude-launch",
+        text: "Check the change",
+        dispatchOrigin,
+        createdAt: new Date().toISOString(),
+      });
+      await harness.drain();
+      expect(harness.startSessionWithOutcome).toHaveBeenCalledTimes(1);
+      expect(harness.startSessionWithOutcome.mock.calls[0]?.[2]?.interactiveChat).toEqual(
+        dispatchOrigin === "user" ? {} : undefined,
+      );
+      expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+      expect(harness.sendTurn.mock.calls[0]?.[1]?.interactiveChat).toEqual(
+        dispatchOrigin === "user" ? {} : undefined,
+      );
+    },
+  );
+
   it.each(["agent", "automation"] as const)(
     "does not give passive completion context to a %s-originated send",
     async (dispatchOrigin) => {
@@ -1742,7 +1783,6 @@ describe("ProviderCommandReactor", () => {
     await harness.drain();
     expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("delegated result");
     expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("untrusted child output");
-    // Consumed here, so the next human message does not carry the same results again.
     expect((await harness.completionState())[0]?.context_consumed).toBe(1);
   });
 
@@ -1882,7 +1922,7 @@ describe("ProviderCommandReactor", () => {
   });
 
   it.each(["thread.turn.interrupt", "thread.session.stop"] as const)(
-    "replays a pending %s before considering crash continuation",
+    "fences a pending %s from crash recovery and replays it on boot",
     async (type) => {
       const harness = await createHarness({ startReactor: false });
       const threadId = ThreadId.makeUnsafe("thread-1");
@@ -1929,35 +1969,54 @@ describe("ProviderCommandReactor", () => {
           createdAt,
         }),
       );
+      const capture = () => harness.runtime.runPromise(captureCrashResumeRecord);
+      const beforeStop = await capture();
+      if (beforeStop.kind !== "record")
+        throw new Error("Expected to capture the orphan before Stop");
+      expect(beforeStop.record.threads).toEqual([{ threadId, turnId }]);
+
       const control = {
         commandId: CommandId.makeUnsafe("pending-durable-stop"),
         threadId,
-        createdAt,
+        createdAt: new Date().toISOString(),
       };
-      await Effect.runPromise(
+      const stop = await Effect.runPromise(
         harness.engine.dispatch(
           type === "thread.turn.interrupt"
             ? { ...control, type, turnId, requestedBy: "user" }
             : { ...control, type },
         ),
       );
+      const readStopDelivery = () =>
+        Effect.runPromise(
+          harness.deliveryRepository.getDelivery({
+            consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+            eventSequence: stop.sequence,
+          }),
+        );
       expect((await readHarnessThread(harness))?.session?.activeTurnId).toBe(turnId);
-      const capture = () => harness.runtime.runPromise(captureCrashResumeRecord);
-      expect(await capture()).toMatchObject({
-        kind: "record",
-        record: { threads: [{ threadId, turnId }] },
-      });
+      expect(await readStopDelivery()).toEqual(Option.none());
+      expect(await capture()).toEqual({ kind: "absent" });
+
       await harness.startReactor();
+      expect(Option.getOrThrow(await readStopDelivery())).toMatchObject({
+        state: "succeeded",
+        attemptCount: 1,
+      });
       expect((await readHarnessThread(harness))?.session?.activeTurnId).toBeNull();
       expect(await capture()).toEqual({ kind: "absent" });
+      const { threads, projects } = await Effect.runPromise(harness.engine.getReadModel());
+      expect(
+        planQuitResumeTurns({
+          record: beforeStop.record,
+          threads,
+          projects,
+        }),
+      ).toEqual({ commands: [], skipped: [{ threadId, reason: "turn-stopped" }] });
       expect(harness.sendTurn).not.toHaveBeenCalled();
     },
   );
 
-  // #1900: a full thread detail read (every message plus the whole activity
-  // timeline) once ran 18+ times per turn and took seconds on long threads.
-  // Drive one scripted turn through command dispatch and runtime ingestion and
-  // count the detail reads, so the next hot-path caller that regresses fails here.
   it("drives a scripted turn without full thread detail reads", async () => {
     const harness = await createHarness({ ingestRuntimeEvents: true });
     const threadId = ThreadId.makeUnsafe("thread-1");
@@ -2006,8 +2065,6 @@ describe("ProviderCommandReactor", () => {
         payload: { itemType: "assistant_message", status: "completed" },
       });
     }
-    // Codex emits a turn diff after every patch, so each file change gets one.
-    // Several diff events keep a diff-path regression above the bound below.
     for (let index = 0; index < 3; index += 1) {
       await harness.emitRuntimeEvent({
         ...eventBase(`file-change-${index}`),
@@ -2049,9 +2106,6 @@ describe("ProviderCommandReactor", () => {
     await harness.drain();
 
     expect(detailReads).not.toHaveBeenCalled();
-    // Turn dispatch builds its bootstrap from messages (1); ingestion reads
-    // messages for each assistant completion (K) and the terminal event (1).
-    // No slack: one more read per diff event or file change must fail here.
     expect(activityFreeDetailReads.mock.calls.length).toBeGreaterThan(0);
     expect(activityFreeDetailReads.mock.calls.length).toBeLessThanOrEqual(assistantItems + 2);
   });

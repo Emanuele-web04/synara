@@ -21,7 +21,8 @@ import type { QueuedTurnPromotionRepositoryShape } from "../persistence/Services
 import type { ServerConfigShape } from "../config";
 import { LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL } from "../managedAttachmentPrincipal";
 import {
-  checkServerAltoAccess,
+  checkServerAltoDecision,
+  altoRefusal,
   isServerMatesEnabled,
   MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
   MATES_UNAVAILABLE_MESSAGE,
@@ -70,16 +71,22 @@ export function makeHubWorkGateway(dependencies: {
   readonly attachments: ManagedAttachmentRepositoryShape;
   readonly serverConfig: ServerConfigShape;
   readonly createThreads: CreateThreads;
-  /** SynMate provenance for delegation and report messages (see hubWorkSource.ts). */
   readonly delegatedSources?: HubWorkDelegatedSources;
-  /** Whether a Hub is a mate, whose worktree tasks start with full access. */
   readonly isMateProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
+  readonly ownerNote?: (input: {
+    readonly callerThreadId: ThreadId;
+    readonly projectIds: readonly ProjectId[];
+  }) => Effect.Effect<string | null>;
+  readonly selfStartRefusal?: (input: {
+    readonly callerThreadId: ThreadId;
+    readonly callerTurnId: string | null;
+    readonly sourceMessageIds: readonly string[];
+  }) => Effect.Effect<string | null>;
 }) {
   const { repository, projectAgentRepository, projectAgentService, snapshotQuery } = dependencies;
   const isMateProject = (projectId: ProjectId) =>
     dependencies.isMateProject?.(projectId) ?? Effect.succeed(false);
 
-  // Both new tasks and follow-ups share the same admission decision.
   const requireMateWorkAccess = (mateHub: boolean) =>
     Effect.gen(function* () {
       if (!mateHub) return;
@@ -88,10 +95,13 @@ export function makeHubWorkGateway(dependencies: {
           new ProjectAgentServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "forbidden" }),
         );
       }
-      if (requiresServerAlto() && !(yield* Effect.promise(checkServerAltoAccess))) {
+      const decision = requiresServerAlto()
+        ? yield* Effect.promise(checkServerAltoDecision)
+        : "pro";
+      if (decision !== "pro") {
         return yield* Effect.fail(
           new ProjectAgentServiceError({
-            message: MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
+            message: altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, decision).message,
             code: "forbidden",
           }),
         );
@@ -114,7 +124,6 @@ export function makeHubWorkGateway(dependencies: {
   const principalFor = (context: ToolContext) =>
     projectAgentService.resolvePrincipalForThread(ThreadId.makeUnsafe(context.callerThreadId));
 
-  // The shared monitor refreshes independently. A locked Mate must not delay other Hubs' scans.
   const canStartMateWork = () =>
     isServerMatesEnabled() && (!requiresServerAlto() || currentProEntitlement().pro);
 
@@ -163,11 +172,8 @@ export function makeHubWorkGateway(dependencies: {
 
   const start = (record: HubWorkRecord, mateHub: boolean) =>
     Effect.gen(function* () {
-      // A started worker may still exist while its link transaction is rolled back.
-      // Keep its reservation until the creation ledger confirms cleanup; replaying a
-      // nonterminal saga here would also block the scanner waiting for that saga.
+      // A started worker may outlive a rolled-back link; keep its reservation until cleanup is confirmed, or the scanner blocks.
       if (yield* hasUnfinishedCreation(record)) return;
-      // Alto can lapse after a claim. Keep the reservation for the next eligible scan.
       if (mateHub && !canStartMateWork()) return;
       const spec = record.creationSpec;
       const result = yield* dependencies.createThreads(
@@ -241,7 +247,6 @@ export function makeHubWorkGateway(dependencies: {
       if (!pendingStarts.length && !records.some((item) => item.state === "queued")) return;
       const mateHub = yield* isMateProject(projectId);
       const canStart = () => !mateHub || canStartMateWork();
-      // Reconciliation above remains enabled so running work can settle during a lapse.
       if (!canStart()) return;
       if (pendingStarts.length > 0) {
         yield* Effect.forEach(pendingStarts, (record) => start(record, mateHub), {
@@ -249,8 +254,6 @@ export function makeHubWorkGateway(dependencies: {
           discard: true,
         });
       }
-      // Claim every currently available worker slot into a concurrent wave;
-      // repeat if a failed start immediately released capacity for queued work.
       while (canStart()) {
         const wave: HubWorkRecord[] = [];
         while (canStart()) {
@@ -266,7 +269,6 @@ export function makeHubWorkGateway(dependencies: {
       }
     });
 
-  // SQL owns capacity. A damaged Hub must not stop every other Hub's queue.
   const tick = Effect.gen(function* () {
     if (!isServerGroupsEnabled()) return;
     const configs = yield* projectAgentRepository.listConfigs();
@@ -311,6 +313,14 @@ export function makeHubWorkGateway(dependencies: {
       const sourceMessages = [
         ...new Map(sourcesByTask.flat().map((message) => [message.messageId, message])).values(),
       ];
+      if (mateHub && dependencies.selfStartRefusal) {
+        const refusal = yield* dependencies.selfStartRefusal({
+          callerThreadId: ThreadId.makeUnsafe(context.callerThreadId),
+          callerTurnId: context.callerTurnId,
+          sourceMessageIds: sourceMessages.map((message) => message.messageId),
+        });
+        if (refusal) return yield* Effect.fail(new ToolInputError(refusal));
+      }
       const caller = yield* snapshotQuery.getThreadShellById(
         ThreadId.makeUnsafe(context.callerThreadId),
       );
@@ -324,7 +334,6 @@ export function makeHubWorkGateway(dependencies: {
         );
         if (Option.isNone(project))
           return yield* Effect.fail(new ToolInputError("Target project was not found."));
-        // Repository workers default to isolated worktrees; a Hub's general workspace stays local.
         const repositoryContext =
           spec.environment === "worktree" ||
           (spec.environment === undefined && project.value.kind === "project")
@@ -337,7 +346,6 @@ export function makeHubWorkGateway(dependencies: {
             ),
           );
         const environment = spec.environment ?? (repositoryContext?.isRepo ? "worktree" : "local");
-        // A mate's worktree tasks edit with full access; its chat stays approval-required.
         const mateTaskRuntimeMode =
           mateHub && environment === "worktree" && spec.runtimeMode === undefined
             ? ("full-access" as const)
@@ -354,7 +362,6 @@ export function makeHubWorkGateway(dependencies: {
           },
         });
       }
-      // Sources the server resolved through a Mates delegation live in the asking mate's chat.
       const delegatedSourceMessageIds = new Set(
         mateHub
           ? sourceMessages
@@ -370,12 +377,20 @@ export function makeHubWorkGateway(dependencies: {
         sourceMessages,
         tasks,
       });
+      const ownerNote =
+        mateHub && dependencies.ownerNote && !result.replayed
+          ? yield* dependencies.ownerNote({
+              callerThreadId: ThreadId.makeUnsafe(context.callerThreadId),
+              projectIds: [...new Set(result.items.map((item) => item.targetProjectId))],
+            })
+          : null;
       return mcpToolResultJson({
         requestId: input.requestId,
         replayed: result.replayed,
         acceptedCount: result.items.length,
         status: "accepted",
         workItems: result.items.map(hubWorkItem),
+        ...(ownerNote ? { note: ownerNote } : {}),
       });
     }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error)))));
 

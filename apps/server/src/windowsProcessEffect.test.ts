@@ -1,7 +1,3 @@
-// FILE: windowsProcessEffect.test.ts
-// Purpose: Verifies Effect launch and supervised ACP process-tree retirement on Windows.
-// Layer: Server process integration test
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { prepareWindowsSafeProcess } from "@synara/shared/windowsProcess";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,9 +6,25 @@ import * as Path from "node:path";
 
 import { Effect, Layer } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
+import {
+  createPowerShellProcessSnapshotWorker,
+  type ProcessChildrenSnapshotWorker,
+} from "./platform/windowsProcessSnapshot.ts";
 import { AcpSessionRuntime } from "./provider/acp/AcpSessionRuntime.ts";
+
+// Windows PowerShell 5.1 snapshot worker cold start takes about 5s, sometimes over 30s; pay it once so tests measure teardown.
+let powerShellWarmup: ProcessChildrenSnapshotWorker | undefined;
+beforeAll(async () => {
+  if (process.platform !== "win32") return;
+  const startedAt = Date.now();
+  powerShellWarmup = createPowerShellProcessSnapshotWorker();
+  await powerShellWarmup.capture();
+  powerShellWarmup.dispose();
+  console.info(`Windows PowerShell snapshot worker warmed in ${Date.now() - startedAt}ms`);
+});
+afterAll(() => powerShellWarmup?.dispose());
 
 it.runIf(process.platform === "win32")(
   "forwards encoded Codex arguments verbatim through the Effect Node spawner",
@@ -77,8 +89,6 @@ it.runIf(process.platform === "win32")(
     const root = mkdtempSync(Path.join(tmpdir(), "synara-windows-acp-retirement-"));
     const scriptPath = Path.join(root, "agent.cjs");
     const marker = Path.join(root, "pids.json");
-    // Use a real persistent child to exercise process-tree proof, without a
-    // provider install or credentials. The timers bound cleanup on test failure.
     const fixture = [
       'const { spawn } = require("node:child_process");',
       'const { writeFileSync, renameSync } = require("node:fs");',

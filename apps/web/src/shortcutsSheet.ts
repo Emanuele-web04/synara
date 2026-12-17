@@ -1,9 +1,3 @@
-// FILE: shortcutsSheet.ts
-// Purpose: Build the shortcut reference sections shown by the keyboard shortcuts sheet, and list
-//          the commands the Settings shortcut editor can bind.
-// Layer: UI helper
-// Depends on: keybinding label resolution, project script command mapping, and platform helpers.
-
 import {
   SPACE_JUMP_KEYBINDING_COMMANDS,
   STATIC_KEYBINDING_COMMANDS,
@@ -50,7 +44,6 @@ interface BuildShortcutSheetSectionsOptions {
   projectScripts: ReadonlyArray<ProjectScript>;
   platform: string;
   context: ShortcutSheetContext;
-  /** List the canvas's own keys: only where the host serves the canvas (Synara Pro). */
   canvas?: boolean;
 }
 
@@ -66,7 +59,6 @@ const EFFORT_CYCLE_DEFINITION: ShortcutDefinition = {
   description: "Cycle the model's available effort levels and briefly show the selected level.",
 };
 
-// Space jumps address the switcher's visual tab order, so slot 1 is always Void.
 const SPACE_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   { length: 9 },
   (_, index) => ({
@@ -79,7 +71,6 @@ const SPACE_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   }),
 );
 
-// Tab jumps address the open-thread tab strip from left to right.
 const THREAD_TAB_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   { length: 9 },
   (_, index) => ({
@@ -88,6 +79,14 @@ const THREAD_TAB_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
     description: "Switch straight to this open thread tab, counted from the left.",
   }),
 );
+
+// Registered with the OS by the desktop app, so it works while Synara is in the
+// background. Listed only in Settings, where it can be changed or turned off.
+const QUICK_CHAT_DEFINITION: ShortcutDefinition = {
+  command: "quickChat.toggle",
+  label: "Quick chat",
+  description: "Open a floating prompt from any app to start a new chat.",
+};
 
 const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
   {
@@ -255,6 +254,16 @@ const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
     description: "Open or hide a side chat beside the main conversation.",
   },
   {
+    command: "rightDock.toggle",
+    label: "Toggle right dock",
+    description: "Show or hide the right dock with its last active pane.",
+  },
+  {
+    command: "rightDock.terminal",
+    label: "Terminal beside chat",
+    description: "Open a terminal in the right dock beside the chat, or hide the dock.",
+  },
+  {
     command: "browser.toggle",
     label: "Toggle browser",
     description: "Reveal the built-in browser panel for the active thread.",
@@ -322,11 +331,6 @@ const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
     description: "Send the current thread or workspace target to your preferred editor.",
   },
   {
-    command: "editor.file.save",
-    label: "Save file",
-    description: "Write the focused editor's unsaved changes back to disk.",
-  },
-  {
     command: "git.commitAndPush",
     label: "Commit and push",
     description: "Commit pending changes and push the active thread's repo.",
@@ -370,7 +374,12 @@ const WORKSPACE_DEFINITIONS: readonly ShortcutDefinition[] = [
   },
 ] as const;
 
-// Run by the in-app code editor while it has focus; listed in their own sheet section.
+const EDITOR_SAVE_DEFINITION: ShortcutDefinition = {
+  command: "editor.file.save",
+  label: "Save file",
+  description: "Write the focused editor's unsaved changes back to disk.",
+};
+
 const CODE_EDITOR_DEFINITIONS: readonly ShortcutDefinition[] = [
   {
     command: "editor.commands",
@@ -454,12 +463,7 @@ export interface ShortcutEditorDefinition {
   id: string;
   label: string;
   description: string;
-  /**
-   * Commands the row edits together: one, the aliases of one action, or the nine
-   * members of a numbered family in key order.
-   */
   commands: readonly KeybindingCommand[];
-  /** Set for a numbered family; one single-command definition per number key. */
   members?: readonly ShortcutEditorDefinition[];
 }
 
@@ -482,7 +486,9 @@ function singleCommandEditorDefinitions(
  * The three 1–9 families come back as one definition each so the editor can show and
  * rebind them as a single shortcut.
  */
-export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
+export function listShortcutEditorDefinitions(
+  options: { quickChat?: boolean } = {},
+): ShortcutEditorDefinition[] {
   const numberedFamilyCommands = new Set<KeybindingCommand>([
     ...SPACE_JUMP_KEYBINDING_COMMANDS,
     ...THREAD_TAB_JUMP_KEYBINDING_COMMANDS,
@@ -496,8 +502,12 @@ export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
           !numberedFamilyCommands.has(definition.command as KeybindingCommand),
       ),
     ),
-    ...(NATIVE_EDITOR_ON ? singleCommandEditorDefinitions(CODE_EDITOR_DEFINITIONS) : []),
+    ...singleCommandEditorDefinitions([
+      EDITOR_SAVE_DEFINITION,
+      ...(NATIVE_EDITOR_ON ? CODE_EDITOR_DEFINITIONS : []),
+    ]),
     ...singleCommandEditorDefinitions(WORKSPACE_DEFINITIONS),
+    ...(options.quickChat ? singleCommandEditorDefinitions([QUICK_CHAT_DEFINITION]) : []),
     {
       id: "thread.jump",
       label: "Jump to visible thread 1–9",
@@ -522,12 +532,14 @@ export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
   ];
 
   const covered = new Set(definitions.flatMap((definition) => definition.commands));
-  // Keep editor commands aligned with the editing engine available on this host.
-  const hidden = new Set(
-    NATIVE_EDITOR_ON
+  // Keep editor commands aligned with the editing engine available on this host, and
+  // leave out the quick chat shortcut where the desktop cannot register it.
+  const hidden = new Set<KeybindingCommand>([
+    ...(NATIVE_EDITOR_ON
       ? []
-      : singleCommandEditorDefinitions(CODE_EDITOR_DEFINITIONS).flatMap((d) => d.commands),
-  );
+      : singleCommandEditorDefinitions(CODE_EDITOR_DEFINITIONS).flatMap((d) => d.commands)),
+    ...(options.quickChat ? [] : [QUICK_CHAT_DEFINITION.command as KeybindingCommand]),
+  ]);
   for (const command of STATIC_KEYBINDING_COMMANDS) {
     if (covered.has(command) || hidden.has(command) || command.startsWith("terminal.split")) {
       continue;
@@ -546,7 +558,6 @@ function modSlashLabel(platform: string): string {
   return isMacPlatform(platform) ? "⌘/" : "Ctrl+/";
 }
 
-/** Human-readable sheet label for a keybinding command, e.g. `chat.new` → "New thread". */
 export function shortcutSheetCommandLabel(command: KeybindingCommand): string | null {
   for (const definitions of [
     [SIDEBAR_TOGGLE_DEFINITION],
@@ -554,6 +565,7 @@ export function shortcutSheetCommandLabel(command: KeybindingCommand): string | 
     CODE_EDITOR_DEFINITIONS,
     WORKSPACE_DEFINITIONS,
     THREAD_JUMP_DEFINITIONS,
+    [QUICK_CHAT_DEFINITION],
   ]) {
     for (const definition of definitions) {
       const commands = Array.isArray(definition.command)
@@ -711,13 +723,11 @@ export function buildShortcutSheetSections(
     });
   }
 
-  // The editor runs these only while it has focus, which the terminal then does not.
-  // Stable edits with the Pierre engine, which has none of these commands.
   const codeEditorEntries = definitionsToEntries(
-    NATIVE_EDITOR_ON ? CODE_EDITOR_DEFINITIONS : [],
+    [EDITOR_SAVE_DEFINITION, ...(NATIVE_EDITOR_ON ? CODE_EDITOR_DEFINITIONS : [])],
     options.keybindings,
     options.platform,
-    { ...options.context, terminalFocus: false },
+    { ...options.context, terminalFocus: false, editorFocus: true },
   );
   if (codeEditorEntries.length > 0) {
     sections.push({
@@ -747,8 +757,6 @@ export function buildShortcutSheetSections(
     }
   }
 
-  // The canvas handles these itself while it has focus. They come from the canvas's own key
-  // rules, so the sheet cannot drift from what the keys do.
   if (options.canvas === true) {
     sections.push({
       id: "canvas",
@@ -769,9 +777,6 @@ export function buildShortcutSheetSections(
   return sections;
 }
 
-// Match a single entry against a free-text query on the human-readable label, the
-// description, and the rendered shortcut label, so a user can search by action name
-// ("terminal"), intent ("split"), or even the key combo itself ("⌘N" / "ctrl+n").
 function shortcutSheetEntryMatchesQuery(entry: ShortcutSheetEntry, needle: string): boolean {
   return (
     entry.label.toLowerCase().includes(needle) ||
@@ -780,9 +785,6 @@ function shortcutSheetEntryMatchesQuery(entry: ShortcutSheetEntry, needle: strin
   );
 }
 
-// Filter each section's entries against a free-text query, dropping sections that end up
-// empty. Shared by the keyboard-shortcuts dialog (Mod+/) and the settings reference panel
-// so the two surfaces search identically.
 export function filterShortcutSheetSections(
   sections: ShortcutSheetSection[],
   query: string,

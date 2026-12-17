@@ -1,7 +1,3 @@
-// FILE: compiler-cache-key.ts
-// Purpose: Fingerprint the inputs shared by the CI archive and React Compiler cache.
-// Layer: Web build config. Runs with Node before workspace dependencies install.
-
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -19,6 +15,8 @@ const inputFiles = [
   "apps/web/scripts/transform-cache.ts",
   "apps/web/scripts/parallel-transform.ts",
   "apps/web/scripts/parallel-transform.worker.mjs",
+  // The pre-warm script writes entries under the same keys, so editing it must invalidate them.
+  "apps/web/scripts/prewarm-transform-cache.ts",
 ];
 
 export function compilerCacheFingerprint(root = repository) {
@@ -35,6 +33,28 @@ export function compilerCacheFingerprint(root = repository) {
       .update("\0");
   }
   hash.update(normalizeBunLockfile(readFileSync(join(root, "bun.lock"), "utf8")));
+  return hash.digest("hex");
+}
+
+export function transformCacheSalt(options: {
+  readonly productionBuild: boolean;
+  readonly buildSourcemap: boolean | "hidden";
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly root?: string;
+}): string {
+  const env = options.env ?? process.env;
+  const hash = createHash("sha256").update(compilerCacheFingerprint(options.root)).update("\0");
+  hash.update(`${env.BABEL_ENV ?? ""}\0${env.NODE_ENV ?? ""}\0`);
+  if (options.productionBuild) {
+    hash.update(
+      JSON.stringify([
+        "desktop-production",
+        options.buildSourcemap,
+        env.BROWSERSLIST,
+        env.BROWSERSLIST_ENV,
+      ]),
+    );
+  }
   return hash.digest("hex");
 }
 

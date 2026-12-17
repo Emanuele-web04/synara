@@ -1,9 +1,3 @@
-// FILE: TasksViewSwitch.tsx
-// Purpose: The List / Kanban switch shown in the Tasks and Kanban headers where both views
-//          exist. Picking one opens it and makes it what the Tasks entry opens next.
-// Layer: Tasks UI component
-// Exports: TasksViewSwitch
-
 import { useNavigate } from "@tanstack/react-router";
 
 import { type TasksViewMode, useAppSettings } from "~/appSettings";

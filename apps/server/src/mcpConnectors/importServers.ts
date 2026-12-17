@@ -12,7 +12,6 @@ const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
-/** Read only known configuration locations; discovery never executes commands. */
 export async function importMcpServerCandidates(workspace: string | null) {
   const home = homedir();
   const desktop =

@@ -80,7 +80,6 @@ it("retries failed proof against the same pre-disconnect descendant identities",
   const disconnect = vi.fn(async () => undefined);
   const stop = createProtocolProcessTeardown(child, disconnect, "linux");
   await expect(stop()).rejects.toBe(unproven);
-  // A new root snapshot after disconnect would lose reparented descendants.
   vi.mocked(captureProcessTree).mockResolvedValue({ descendants: [], captureComplete: true });
   await stop();
   expect(captureProcessTree).toHaveBeenCalledTimes(1);

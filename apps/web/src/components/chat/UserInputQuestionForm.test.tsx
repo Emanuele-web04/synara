@@ -34,9 +34,6 @@ describe("UserInputQuestionForm direction", () => {
     const markup = renderForm(arabicQuestion);
 
     expect(markup).toContain("أي خيار تفضّل؟");
-    // One header row plus one row per option. Provider-authored labels and
-    // descriptions must reach the browser's first-strong scan, so Arabic and
-    // Hebrew questions read right-to-left without flipping the English UI chrome.
     expect(markup.match(/dir="auto"/g)).toHaveLength(3);
   });
 });

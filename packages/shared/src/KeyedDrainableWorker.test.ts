@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vitest";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 
-import { makeKeyedDrainableWorker } from "./KeyedDrainableWorker";
+import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
 
 type Item = { key: string; id: string; priority?: number };
 const options = {
@@ -157,8 +157,6 @@ describe("makeKeyedDrainableWorker", () => {
   );
   it.live("contains an item interruption without losing its only consumer", () =>
     Effect.gen(function* () {
-      // A raw scope keeps the broken-worker RED bounded: a dead consumer cannot
-      // drain its follower, so closing that scope would reproduce an infinite shutdown.
       const scope = yield* Scope.make();
       const processed: string[] = [];
       const worker = yield* makeKeyedDrainableWorker(

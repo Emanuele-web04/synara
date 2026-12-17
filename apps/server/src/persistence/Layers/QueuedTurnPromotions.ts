@@ -35,8 +35,7 @@ const make = Effect.gen(function* () {
     );
 
   const enqueue: QueuedTurnPromotionRepositoryShape["enqueue"] = (input) => {
-    // A provider intent can reach this queue after the user has stopped its hand-off.
-    // Check the durable outcome inside the insert so that delayed delivery cannot revive it.
+    // Delayed provider intents must not revive a hand-off the user stopped, so the durable outcome is checked inside the insert.
     const admission = input.messageId.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)
       ? sql`NOT EXISTS (
           SELECT 1 FROM mate_delegations
@@ -151,12 +150,7 @@ const make = Effect.gen(function* () {
     );
 
   const cancelThread: QueuedTurnPromotionRepositoryShape["cancelThread"] = (input) =>
-    // Cancel BOTH 'queued' and 'promoting' rows. A row claimed for a drain sits
-    // in 'promoting'; if we only cancelled 'queued', a thread deletion racing an
-    // in-flight drain could cancel nothing, and the drain's error path would
-    // later `releaseClaim` the row back to 'queued', resurrecting it. Cancelling
-    // the 'promoting' row means the later `releaseClaim` (WHERE state='promoting')
-    // no longer matches, so the cancelled turn stays dead.
+    // Cancel 'promoting' rows too, so a later releaseClaim (WHERE state='promoting') cannot resurrect the turn.
     sql`
       UPDATE queued_turn_promotions
       SET state = 'cancelled', claim_owner = NULL, claimed_at = NULL,

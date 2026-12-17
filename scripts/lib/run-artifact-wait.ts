@@ -1,0 +1,340 @@
+// The artifact is the signal, never a job name: GitHub's job listing once showed two queued jobs with one name (.github/CI.md).
+
+export interface RunArtifact {
+  readonly id: number;
+  readonly name: string;
+  readonly expired: boolean;
+  readonly createdAt: number;
+}
+
+export interface ReleaseJob {
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly completedAt: number | null;
+}
+
+export type ApiResult<T> =
+  | { readonly kind: "ok"; readonly value: T }
+  | { readonly kind: "unavailable"; readonly reason: string; readonly permanent: boolean };
+
+export type RunArtifactDecision =
+  | { readonly kind: "use"; readonly artifactId: number; readonly reason: string }
+  | { readonly kind: "need-jobs" }
+  | { readonly kind: "wait"; readonly reason: string }
+  | { readonly kind: "fail"; readonly reason: string };
+
+export interface RunArtifactState {
+  readonly artifactName: string;
+  readonly runAttempt: number;
+  readonly attemptStartedAt?: number | undefined;
+  readonly producerJobs: readonly string[];
+  readonly artifacts: readonly RunArtifact[];
+  readonly jobs?: ApiResult<readonly ReleaseJob[]> | undefined;
+}
+
+const fail = (reason: string): RunArtifactDecision => ({ kind: "fail", reason });
+const wait = (reason: string): RunArtifactDecision => ({ kind: "wait", reason });
+const ids = (artifacts: readonly RunArtifact[]) =>
+  artifacts.map((artifact) => artifact.id).join(", ");
+const quoted = (names: readonly string[]) => names.map((name) => `"${name}"`).join(", ");
+
+function use(artifact: RunArtifact, source: string): RunArtifactDecision {
+  if (artifact.expired)
+    return fail(
+      `${artifact.name} artifact ${artifact.id} (${source}) has expired; re-run all jobs so its producer uploads a new one.`,
+    );
+  return { kind: "use", artifactId: artifact.id, reason: `artifact ${artifact.id} (${source})` };
+}
+
+function outcome(entries: readonly ReleaseJob[]): "pending" | "skipped" | "failed" {
+  if (entries.some((job) => job.status !== "completed" || job.conclusion === "success"))
+    return "pending";
+  return entries.every((job) => job.conclusion === "skipped") ? "skipped" : "failed";
+}
+
+export function decideRunArtifact(state: RunArtifactState): RunArtifactDecision {
+  if (state.producerJobs.length === 0) throw new Error("A run artifact needs a producer job.");
+  const firstAttempt = state.runAttempt === 1;
+  const startedAt = state.attemptStartedAt;
+  if (!firstAttempt && startedAt === undefined)
+    throw new Error("A rerun decision requires the attempt's start time.");
+  const name = state.artifactName;
+  const artifacts = state.artifacts.filter((artifact) => artifact.name === name);
+  const fresh = firstAttempt
+    ? artifacts
+    : artifacts.filter((artifact) => artifact.createdAt >= startedAt!);
+  if (fresh.length > 1)
+    return fail(`${fresh.length} ${name} artifacts (${ids(fresh)}) belong to this attempt.`);
+  if (fresh[0]) return use(fresh[0], "uploaded by this attempt's producer");
+
+  if (!state.jobs) return { kind: "need-jobs" };
+  if (state.jobs.kind === "unavailable")
+    return wait(`no artifact yet; job list unavailable (${state.jobs.reason})`);
+  const jobs = state.jobs.value;
+  const carriedOver = (job: ReleaseJob) =>
+    !firstAttempt &&
+    job.status === "completed" &&
+    job.completedAt !== null &&
+    job.completedAt < startedAt!;
+  const producers = state.producerJobs.map((producer) => {
+    const entries = jobs.filter((job) => job.name === producer);
+    return {
+      name: producer,
+      current: entries.filter((job) => !carriedOver(job)),
+      earlier: entries.filter(carriedOver),
+    };
+  });
+  for (const producer of producers)
+    if (producer.current.length > 0 && producer.earlier.length > 0)
+      return fail(
+        `${producer.current.length + producer.earlier.length} jobs are named "${producer.name}", some from an earlier attempt; re-run all jobs.`,
+      );
+
+  const current = producers.filter((producer) => producer.current.length > 0);
+  const failed = current.filter((producer) => outcome(producer.current) === "failed");
+  if (failed.length > 0)
+    return fail(
+      `${failed
+        .map(
+          (producer) =>
+            `"${producer.name}" completed with ${producer.current.map((job) => job.conclusion ?? "no conclusion").join(", ")}`,
+        )
+        .join("; ")}; there is no ${name} to import.`,
+    );
+  const pending = current.filter((producer) => outcome(producer.current) === "pending");
+  if (pending.length > 0)
+    return wait(
+      `no artifact yet; ${pending
+        .map(
+          (producer) =>
+            `"${producer.name}" is ${producer.current.map((job) => job.conclusion ?? job.status).join(", ")}`,
+        )
+        .join("; ")}`,
+    );
+  const unlisted = producers.filter(
+    (producer) => producer.current.length === 0 && producer.earlier.length === 0,
+  );
+  if (unlisted.length > 0)
+    return wait(`no artifact yet; ${quoted(unlisted.map((producer) => producer.name))} not listed`);
+
+  const earlier = producers.filter((producer) => producer.earlier.length > 0);
+  if (earlier.length === 0)
+    return fail(
+      `${quoted(state.producerJobs)} skipped in this attempt; there is no ${name} to import.`,
+    );
+  const carried = earlier.flatMap((producer) => producer.earlier);
+  if (
+    carried.some((job) => job.conclusion !== "success" && job.conclusion !== "skipped") ||
+    carried.every((job) => job.conclusion === "skipped")
+  )
+    return fail(
+      `${quoted(earlier.map((producer) => producer.name))} did not succeed in the attempt this rerun carried over.`,
+    );
+  const previous = artifacts
+    .filter((artifact) => artifact.createdAt < startedAt!)
+    .toSorted((a, b) => b.createdAt - a.createdAt);
+  if (!previous[0]) return fail(`No ${name} artifact exists from an earlier attempt.`);
+  if (previous[1]?.createdAt === previous[0].createdAt)
+    return fail(`Earlier ${name} artifacts ${ids(previous)} cannot be ordered.`);
+  return use(previous[0], "carried over from an earlier attempt's producer");
+}
+
+export interface WaitForRunArtifactOptions {
+  readonly artifactName: string;
+  readonly runAttempt: number;
+  readonly producerJobs: readonly string[];
+  readonly attemptStartedAt: () => Promise<ApiResult<number>>;
+  readonly listArtifacts: () => Promise<ApiResult<readonly RunArtifact[]>>;
+  readonly listJobs: () => Promise<ApiResult<readonly ReleaseJob[]>>;
+  readonly timeoutMs: number;
+  readonly pollIntervalMs: number;
+  readonly now: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly log: (message: string) => void;
+}
+
+const PERMANENT_FAILURE_LIMIT = 3;
+const MAX_BACKOFF_MS = 60_000;
+
+export async function waitForRunArtifact(options: WaitForRunArtifactOptions): Promise<number> {
+  const deadline = options.now() + options.timeoutMs;
+  const firstAttempt = options.runAttempt === 1;
+  let attemptStartedAt: number | undefined;
+  let failedPolls = 0;
+  let pollFailed = false;
+  const permanentFailures = new Map<string, number>();
+  let lastState = "";
+  const report = (state: string) => {
+    if (state !== lastState) options.log(`[${options.artifactName}-wait] ${state}`);
+    lastState = state;
+  };
+  const unavailable = (
+    what: string,
+    result: { readonly reason: string; readonly permanent: boolean },
+    required: boolean,
+  ) => {
+    pollFailed = true;
+    const count = required && result.permanent ? (permanentFailures.get(what) ?? 0) + 1 : 0;
+    permanentFailures.set(what, count);
+    if (count >= PERMANENT_FAILURE_LIMIT) throw new Error(`Cannot read ${what}: ${result.reason}.`);
+    report(`${what} unavailable (${result.reason}); retrying`);
+  };
+  for (;;) {
+    let decision: RunArtifactDecision | undefined;
+    pollFailed = false;
+    if (!firstAttempt && attemptStartedAt === undefined) {
+      const started = await options.attemptStartedAt();
+      if (started.kind === "ok") attemptStartedAt = started.value;
+      else unavailable("this run attempt", started, true);
+    }
+    if (firstAttempt || attemptStartedAt !== undefined) {
+      const artifacts = await options.listArtifacts();
+      if (artifacts.kind === "unavailable") unavailable("this run's artifacts", artifacts, true);
+      else {
+        permanentFailures.set("this run's artifacts", 0);
+        const state = {
+          artifactName: options.artifactName,
+          runAttempt: options.runAttempt,
+          attemptStartedAt,
+          producerJobs: options.producerJobs,
+          artifacts: artifacts.value,
+        };
+        decision = decideRunArtifact(state);
+        if (decision.kind === "need-jobs") {
+          const jobs = await options.listJobs();
+          if (jobs.kind === "unavailable") unavailable("this attempt's jobs", jobs, !firstAttempt);
+          else permanentFailures.set("this attempt's jobs", 0);
+          decision = decideRunArtifact({ ...state, jobs });
+        }
+      }
+    }
+    if (decision?.kind === "use") {
+      report(`importing ${decision.reason}`);
+      return decision.artifactId;
+    }
+    if (decision?.kind === "fail") throw new Error(decision.reason);
+    if (decision?.kind === "wait") report(decision.reason);
+    failedPolls = pollFailed ? failedPolls + 1 : 0;
+    const delay =
+      failedPolls === 0
+        ? options.pollIntervalMs
+        : Math.min(options.pollIntervalMs * 2 ** (failedPolls - 1), MAX_BACKOFF_MS);
+    if (options.now() + delay > deadline)
+      throw new Error(
+        `${options.artifactName} was not available within ${Math.round(options.timeoutMs / 60_000)} minutes (${lastState || "no response"}).`,
+      );
+    await options.sleep(delay);
+  }
+}
+
+type Fetch = (
+  url: string,
+  init: { readonly headers: Record<string, string>; readonly signal: AbortSignal },
+) => Promise<Response>;
+
+const malformed = { kind: "unavailable", reason: "malformed response", permanent: false } as const;
+
+function timestamp(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseArtifact(value: unknown): RunArtifact | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, name, expired, created_at } = value as Record<string, unknown>;
+  const createdAt = timestamp(created_at);
+  if (!Number.isSafeInteger(id) || (id as number) <= 0) return undefined;
+  if (typeof name !== "string" || typeof expired !== "boolean" || createdAt === undefined)
+    return undefined;
+  return { id: id as number, name, expired, createdAt };
+}
+
+function parseJob(value: unknown): ReleaseJob | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { name, status, conclusion, completed_at } = value as Record<string, unknown>;
+  if (typeof name !== "string" || typeof status !== "string") return undefined;
+  if (conclusion !== null && typeof conclusion !== "string") return undefined;
+  const completedAt = completed_at == null ? null : timestamp(completed_at);
+  if (completedAt === undefined) return undefined;
+  return { name, status, conclusion, completedAt };
+}
+
+export function githubRunArtifactApi(config: {
+  readonly apiUrl: string;
+  readonly repository: string;
+  readonly runId: string;
+  readonly runAttempt: string;
+  readonly artifactName: string;
+  readonly token: string;
+  readonly fetch: Fetch;
+  readonly requestTimeoutMs?: number;
+}) {
+  const run = `${config.apiUrl}/repos/${config.repository}/actions/runs/${config.runId}`;
+  const get = async (url: string): Promise<ApiResult<Record<string, unknown>>> => {
+    let response: Response;
+    try {
+      response = await config.fetch(url, {
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${config.token}`,
+          "x-github-api-version": "2022-11-28",
+        },
+        signal: AbortSignal.timeout(config.requestTimeoutMs ?? 30_000),
+      });
+    } catch (error) {
+      return { kind: "unavailable", reason: `request failed: ${String(error)}`, permanent: false };
+    }
+    if (!response.ok)
+      return {
+        kind: "unavailable",
+        reason: `HTTP ${response.status}`,
+        permanent: response.status === 401 || response.status === 404,
+      };
+    try {
+      const body: unknown = await response.json();
+      if (typeof body !== "object" || body === null) return malformed;
+      return { kind: "ok", value: body as Record<string, unknown> };
+    } catch {
+      return malformed;
+    }
+  };
+  const list = async <T>(
+    url: string,
+    key: string,
+    parse: (value: unknown) => T | undefined,
+  ): Promise<ApiResult<readonly T[]>> => {
+    const items: T[] = [];
+    for (let page = 1; ; page += 1) {
+      const result = await get(`${url}${url.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+      if (result.kind === "unavailable") return result;
+      const { total_count: total, [key]: entries } = result.value;
+      if (typeof total !== "number" || !Array.isArray(entries)) return malformed;
+      for (const entry of entries) {
+        const item = parse(entry);
+        if (item === undefined)
+          return { kind: "unavailable", reason: `malformed ${key} entry`, permanent: false };
+        items.push(item);
+      }
+      if (items.length >= total || entries.length === 0) return { kind: "ok", value: items };
+    }
+  };
+  return {
+    attemptStartedAt: async (): Promise<ApiResult<number>> => {
+      const result = await get(`${run}/attempts/${config.runAttempt}`);
+      if (result.kind === "unavailable") return result;
+      const startedAt = timestamp(result.value.run_started_at);
+      if (String(result.value.run_attempt) !== config.runAttempt || startedAt === undefined)
+        return malformed;
+      return { kind: "ok", value: startedAt };
+    },
+    listArtifacts: () =>
+      list(
+        `${run}/artifacts?name=${encodeURIComponent(config.artifactName)}`,
+        "artifacts",
+        parseArtifact,
+      ),
+    listJobs: () => list(`${run}/attempts/${config.runAttempt}/jobs`, "jobs", parseJob),
+  };
+}

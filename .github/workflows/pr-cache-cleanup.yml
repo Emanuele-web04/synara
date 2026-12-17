@@ -1,0 +1,41 @@
+# A pull request's caches are scoped to refs/pull/<number>/merge: only that
+# pull request's own reruns can read them, so they are dead weight once it
+# closes. Delete them then instead of letting them push main's archives out of
+# the repository's 10 GB cache quota (.github/CI.md, "December 11 cache audit").
+#
+# pull_request_target gives fork pull requests a token that can delete caches.
+# This job never checks out or runs pull request code: it only passes the
+# event's pull request number to the GitHub API.
+name: PR cache cleanup
+
+on:
+  pull_request_target:
+    types:
+      - closed
+
+permissions:
+  actions: write
+
+concurrency:
+  group: pr-cache-cleanup-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete the closed pull request's caches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Delete caches scoped to the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*) echo "::error::Unexpected pull request number: $PR_NUMBER"; exit 1 ;;
+          esac
+          ref="refs/pull/$PR_NUMBER/merge"
+          gh cache list --ref "$ref" --limit 1000 --json key,sizeInBytes \
+            --jq '.[] | "\(.sizeInBytes)\t\(.key)"'
+          gh cache delete --all --ref "$ref" --succeed-on-no-caches

@@ -1,12 +1,3 @@
-// FILE: PullRequestDockPane.tsx
-// Purpose: Adapter from a right-dock "pullRequest" pane to the detail panel — the single place
-//          that validates the pane's identity fields, builds the PullRequestDetailInput, and
-//          keys the panel so switching pull requests remounts it. The chat thread dock's pull
-//          request pane (the inbox route shows the panel inline instead); its Ask opens the
-//          host thread's side chat.
-// Layer: Pull request presentation
-// Exports: PullRequestDockPane
-
 import type { ThreadId } from "@synara/contracts";
 
 import type { RightDockPane } from "~/rightDockStore.logic";
@@ -28,7 +19,6 @@ export function PullRequestDockPane({
   pollingEnabled: pollingEnabledProp,
 }: {
   pane: RightDockPane;
-  /** The thread whose dock shows this pane; Ask starts or reopens its side chat. */
   hostThreadId?: ThreadId | undefined;
   onClose?: (() => void) | undefined;
   onSelectPullRequest?: ((number: number) => void) | undefined;

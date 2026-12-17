@@ -40,11 +40,6 @@ export const RemotePairingStatus = Schema.Struct({
 });
 export type RemotePairingStatus = typeof RemotePairingStatus.Type;
 
-/**
- * How a device gained access: an explicit owner approval, a scanned owner QR
- * with the owner's account grant, or automatic enrolment of the owner's own
- * signed-in device. Optional so older hosts still decode.
- */
 export const RemoteDeviceEnrollment = Schema.Literals(["approval", "qr", "account"]);
 export type RemoteDeviceEnrollment = typeof RemoteDeviceEnrollment.Type;
 
@@ -62,7 +57,14 @@ export const SshHostAlias = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
 );
 
-/** An OpenSSH alias with the destination `ssh -G` resolves for it. */
+export const SshHostTarget = Schema.Union([
+  SshHostAlias,
+  Schema.String.check(
+    Schema.isMaxLength(128),
+    Schema.isPattern(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}@[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+  ),
+]);
+
 export const SshHostEntry = Schema.Struct({
   alias: SshHostAlias,
   user: Schema.optional(boundedTrimmedNonEmptyString(256)),
@@ -71,7 +73,6 @@ export const SshHostEntry = Schema.Struct({
 });
 export type SshHostEntry = typeof SshHostEntry.Type;
 
-/** Why an SSH host is not ready for setup. Each reason maps to one fix the user can apply. */
 export const SshProbeProblem = Schema.Literals([
   "host-key-unknown",
   "host-key-changed",
@@ -85,13 +86,11 @@ export const SshProbeProblem = Schema.Literals([
 export type SshProbeProblem = typeof SshProbeProblem.Type;
 
 export const RemoteAccessRequest = Schema.Union([
-  Schema.Struct({ operation: Schema.Literal("add-ssh-host"), alias: SshHostAlias }),
-  Schema.Struct({ operation: Schema.Literal("probe-ssh-host"), alias: SshHostAlias }),
-  /** Download (once) and copy this desktop's runtime to the host. Long-running; cancellable. */
-  Schema.Struct({ operation: Schema.Literal("copy-ssh-runtime"), alias: SshHostAlias }),
-  Schema.Struct({ operation: Schema.Literal("ssh-runtime-progress"), alias: SshHostAlias }),
+  Schema.Struct({ operation: Schema.Literal("add-ssh-host"), alias: SshHostTarget }),
+  Schema.Struct({ operation: Schema.Literal("probe-ssh-host"), alias: SshHostTarget }),
+  Schema.Struct({ operation: Schema.Literal("copy-ssh-runtime"), alias: SshHostTarget }),
+  Schema.Struct({ operation: Schema.Literal("ssh-runtime-progress"), alias: SshHostTarget }),
   Schema.Struct({ operation: Schema.Literal("ssh-host-versions") }),
-  /** Stop an SSH host's server and start this desktop's runtime version on it. */
   Schema.Struct({
     operation: Schema.Literal("restart-ssh-host"),
     hostId: Schema.String,
@@ -99,8 +98,7 @@ export const RemoteAccessRequest = Schema.Union([
   }),
   Schema.Struct({
     operation: Schema.Literal("list-ssh-aliases"),
-    /** Resolve only these aliases (the hosts a settings card shows) instead of every one. */
-    only: Schema.optional(Schema.Array(SshHostAlias)),
+    only: Schema.optional(Schema.Array(SshHostTarget)),
   }),
   Schema.Struct({
     operation: Schema.Literal("revoke-account-sessions"),
@@ -130,7 +128,6 @@ export const RemoteAccessRequest = Schema.Union([
     deviceJkt: boundedTrimmedNonEmptyString(128),
   }),
   Schema.Struct({ operation: Schema.Literal("cancel-invitation"), inviteId: Schema.String }),
-  /** Owner switch: off refuses new and existing remote sessions without forgetting devices. */
   Schema.Struct({ operation: Schema.Literal("set-allow-connections"), enabled: Schema.Boolean }),
   Schema.Struct({
     operation: Schema.Literal("revoke-device"),
@@ -159,24 +156,18 @@ export const RemoteAccessResult = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("ssh-runtime-progress"),
-    /** Absent when no copy is running for this host. */
     phase: Schema.optional(Schema.Literals(["download", "copy"])),
     doneBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     totalBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
   Schema.Struct({
     kind: Schema.Literal("ssh-probe"),
-    /** Set when the host cannot be set up yet. */
     problem: Schema.optional(SshProbeProblem),
-    /** Requirements missing on the host, for `missing-tools`. */
     missing: Schema.optional(Schema.Array(boundedTrimmedNonEmptyString(64))),
-    /** `uname -s`, `uname -m` and the os-release name as the host reports them. */
     system: Schema.optional(boundedTrimmedNonEmptyString(64)),
     arch: Schema.optional(boundedTrimmedNonEmptyString(64)),
     osName: Schema.optional(boundedTrimmedNonEmptyString(128)),
-    /** `getconf GNU_LIBC_VERSION`, e.g. "glibc 2.36". Absent on musl hosts. */
     libc: Schema.optional(boundedTrimmedNonEmptyString(64)),
-    /** Whether this desktop's runtime version is already copied to the SSH user's home. */
     installed: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
@@ -185,6 +176,7 @@ export const RemoteAccessResult = Schema.Union([
     inviteId: Schema.String,
     expiresAt: IsoDateTime,
     rootFingerprint: Schema.String,
+    accountAuthority: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     kind: Schema.Literal("pairing-preview"),
@@ -193,7 +185,6 @@ export const RemoteAccessResult = Schema.Union([
     label: Schema.String,
     rootFingerprint: Schema.String,
     expiresAt: IsoDateTime,
-    /** Key that actually redeemed the code, even if another window changed device identity. */
     deviceJkt: Schema.optional(boundedTrimmedNonEmptyString(128)),
   }),
   Schema.Struct({
@@ -218,7 +209,6 @@ export const RemoteAccessResult = Schema.Union([
     rootFingerprint: Schema.optional(Schema.String),
     rootExpiresAt: Schema.NullOr(IsoDateTime),
     rootNeedsRepair: Schema.Boolean,
-    /** Absent on hosts that predate the owner switch. */
     allowConnections: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
@@ -230,7 +220,6 @@ export const RemoteAccessResult = Schema.Union([
 ]);
 export type RemoteAccessResult = typeof RemoteAccessResult.Type;
 
-/** Rendezvous only: the short code is not the host invitation secret. */
 export const RemotePairingCode = Schema.String.check(
   Schema.isPattern(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/),
 );

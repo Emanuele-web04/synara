@@ -1,11 +1,5 @@
-// FILE: relativeTime.ts
-// Purpose: Compact relative-time labels ("now", "5m", "3h", "2d", "1w", "5mo") for thread and
-//          pull request lists, plus the snooze countdown label.
-// Layer: Web UI utility
 import { getFormatLocale, i18n, t } from "~/i18n";
 
-// Reuse Intl formatters per locale: constructing Intl.NumberFormat / Intl.RelativeTimeFormat
-// repeatedly for every sidebar thread row is measurably expensive during initial render.
 const numberFormatCache = new Map<string, Intl.NumberFormat>();
 const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
 
@@ -49,7 +43,6 @@ export function formatRelativeTime(
   return relativeAmount(Math.floor(days / 365), "year", "y", locale);
 }
 
-/** A complete phrase for surfaces that previously appended "ago" to compact English time. */
 export function formatRelativeTimeAgo(
   iso: string,
   nowMs = Date.now(),
@@ -67,13 +60,11 @@ function relativeAmount(
   englishSuffix: string,
   locale: string | undefined,
 ): string {
-  // Keep the established compact English list labels; Spanish uses its native relative phrases.
   return i18n.language === "en"
     ? `${getNumberFormat(locale).format(amount)}${englishSuffix}`
     : getRelativeTimeFormat(locale ?? i18n.language).format(-amount, unit);
 }
 
-/** Countdown label for a snoozed thread ("28 min left", "1 hr 28 min left", "2 days 1 hr left"). */
 export function formatSnoozeRemainingTime(
   snoozedUntil: string,
   nowMs: number,

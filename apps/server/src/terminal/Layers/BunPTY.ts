@@ -1,22 +1,14 @@
 import { Effect, Layer } from "effect";
 import { PtyAdapter, PtyAdapterShape, PtyExitEvent, PtyProcess } from "../Services/PTY";
 
-/**
- * Hard cap on output buffered while paused. Bun's PTY has no read-pause primitive
- * (see pause() below), so under sustained overload we cannot stop the producer.
- * Once buffered output reaches this size we force-flush to stay memory-bounded
- * rather than grow without limit or drop bytes.
- */
-const PAUSE_BUFFER_LIMIT = 8 * 1024 * 1024; // 8 MB
+/** Bun's PTY has no read-pause, so buffered output past this size is force-flushed to stay memory-bounded without dropping bytes. */
+const PAUSE_BUFFER_LIMIT = 8 * 1024 * 1024;
 
 class BunPtyProcess implements PtyProcess {
   private readonly dataListeners = new Set<(data: string) => void>();
   private readonly exitListeners = new Set<(event: PtyExitEvent) => void>();
   private readonly decoder = new TextDecoder();
   private didExit = false;
-  // Best-effort backpressure: Bun's `data` callback is push-only, so while paused
-  // we buffer raw output here and flush it on resume. This absorbs transient
-  // renderer stalls and keeps pause/resume semantics consistent with NodePTY.
   private paused = false;
   private readonly pausedChunks: Uint8Array[] = [];
   private pausedBytes = 0;
@@ -61,8 +53,6 @@ class BunPtyProcess implements PtyProcess {
   }
 
   pause(): void {
-    // Bun's PTY read cannot be stopped at the kernel (the `data` callback is
-    // push-only), so we defer downstream emission and buffer instead.
     this.paused = true;
   }
 
@@ -95,8 +85,6 @@ class BunPtyProcess implements PtyProcess {
       this.pausedBytes += copy.byteLength;
       return;
     }
-    // Resumed or over the cap: drain any queued bytes first to preserve order,
-    // then emit the current chunk.
     this.flushPausedChunks();
     this.emitDecoded(data);
   }
@@ -115,9 +103,7 @@ class BunPtyProcess implements PtyProcess {
 
   private emitDecoded(data: Uint8Array): void {
     if (this.didExit) return;
-    // TextDecoder is stateful (stream: true) and only advances when decoding, so
-    // buffering raw bytes while paused and decoding them in order here keeps
-    // multi-byte sequences intact across chunk boundaries.
+    // TextDecoder is stateful (stream: true); decoding buffered bytes in order here keeps multi-byte sequences intact across chunks.
     const text = this.decoder.decode(data, { stream: true });
     if (text.length === 0) return;
     for (const listener of this.dataListeners) {
@@ -127,7 +113,6 @@ class BunPtyProcess implements PtyProcess {
 
   private emitExit(event: PtyExitEvent): void {
     if (this.didExit) return;
-    // Flush output buffered while paused before teardown so no bytes are lost.
     this.flushPausedChunks();
     this.didExit = true;
 

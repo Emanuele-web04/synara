@@ -1,8 +1,3 @@
-// FILE: betaUsageSnapshot.test.ts
-// Purpose: Coverage for the Remote-only usage snapshot writer — counts, atomic
-//          file output, and the Remote bundle-id gate in server main.ts.
-// Layer: Server maintenance tests
-
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -51,9 +46,6 @@ const seed = Effect.gen(function* () {
             VALUES ('t1', 'idle', 'claudeAgent', ${nowIso()}),
                    ('t2', 'idle', 'claudeAgent', ${nowIso()}),
                    ('th3', 'idle', NULL, ${nowIso()})`;
-  // t1: 2 turns (1 error). t2: 1 completed + 1 interrupted (a user cancel, not
-  // a failure) + 1 stale turn (excluded). th3 has no provider session and must
-  // not appear in providers[].
   yield* sql`INSERT INTO projection_turns (thread_id, turn_id, state, requested_at, checkpoint_files_json)
             VALUES ('t1', 'u1', 'completed', ${nowIso()}, '[]'),
                    ('t1', 'u2', 'error', ${nowIso()}, '[]'),
@@ -78,9 +70,8 @@ describe("writeBetaUsageSnapshot", () => {
     expect(snapshot).not.toHaveProperty("turnBreakdown");
     expect(typeof snapshot.generatedAt).toBe("string");
     expect(snapshot).not.toHaveProperty("providers");
-    expect(snapshot.projects).toBe(1); // deleted project excluded
-    expect(snapshot.activeThreads).toBe(3); // stale turn's thread still counted
-    // Atomic: no temp files left behind, private mode.
+    expect(snapshot.projects).toBe(1);
+    expect(snapshot.activeThreads).toBe(3);
     expect(readdirSync(join(root, "diagnostics"))).toEqual([BETA_USAGE_SNAPSHOT_FILE_NAME]);
     if (process.platform !== "win32") {
       expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -105,9 +96,6 @@ describe("bundle gate", () => {
       join(dirname(fileURLToPath(import.meta.url)), "main.ts"),
       "utf8",
     );
-    // The job is invoked inside the Remote bundle-id branch, not
-    // unconditionally. The gate sits in the few lines directly above the call,
-    // so anchor on the call site itself.
     const callIndex = mainSource.lastIndexOf("startBetaUsageSnapshotJob");
     expect(callIndex).toBeGreaterThan(0);
     const gate = mainSource.slice(callIndex - 200, callIndex + 100);

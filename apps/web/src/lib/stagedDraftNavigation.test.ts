@@ -96,13 +96,11 @@ describe("stagedDraftNavigation", () => {
       const slotKey = draftNavigationSlotKey("project-stuck", "chat");
 
       const stuck = runDraftNavigationOnce(slotKey, stuckRun);
-      // A double click right away still joins the pending attempt.
       expect(runDraftNavigationOnce(slotKey, retryRun)).toBe(stuck);
       await Promise.resolve();
       expect(stuckRun).toHaveBeenCalledOnce();
       expect(retryRun).not.toHaveBeenCalled();
 
-      // Once the attempt is clearly lost, "New thread" must work again without a reload.
       vi.advanceTimersByTime(DRAFT_NAVIGATION_COALESCE_WINDOW_MS);
       await expect(runDraftNavigationOnce(slotKey, retryRun)).resolves.toBe("retry");
       expect(retryRun).toHaveBeenCalledOnce();

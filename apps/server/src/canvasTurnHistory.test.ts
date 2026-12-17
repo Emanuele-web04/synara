@@ -79,7 +79,6 @@ it("keeps each frame's earliest snapshot in a turn and records created frames as
   const w2 = work({ main: [frame("a", 3), { ...b1, x: 400 }, frame("d", 2)] });
   await history.record(caller("turn-1"), w0, w1, "main");
   await history.record(caller("turn-1"), w1, w2, "main");
-  // A write that changes nothing records nothing, even for a new turn.
   await history.record(caller("turn-2"), w2, w2, "main");
 
   const [entry, ...rest] = await history.entries(thread, "turn-1", "work");
@@ -91,7 +90,6 @@ it("keeps each frame's earliest snapshot in a turn and records created frames as
       turnId: "turn-1",
       workId: "work",
       pageId: "main",
-      // e was created and deleted within the turn: neither created nor updated.
       createdFrameIds: ["d"],
       updatedFrameIds: ["a", "b", "c"],
       firstFrameId: "d",
@@ -176,7 +174,6 @@ it("gives up the snapshot of a single turn larger than the limit", async () => {
     expect.objectContaining({ turnId: "huge", restorable: false }),
   ]);
   await expect(history.entries(thread, "huge", "work")).rejects.toThrow("too old");
-  // Later writes in the same turn cannot make it restorable from a partial snapshot.
   await history.record(caller("huge"), work({ main: [] }), work({ main: [frame("late")] }), "main");
   await expect(history.entries(thread, "huge", "work")).rejects.toThrow("too old");
 });

@@ -1,12 +1,3 @@
-// FILE: notificationRetention.ts
-// Purpose: Keep shown desktop notifications strongly referenced until they can
-//          no longer be activated. Electron clears a Notification's native
-//          delegate when its JS wrapper is garbage-collected, so a toast whose
-//          object is only held by a local variable silently drops its `click`
-//          (and `close`) events a few seconds after it is shown.
-// Layer: Desktop main process
-// Depends on: nothing. Structural notification type so it is testable without Electron.
-
 /** Hard ceiling on retained notifications; Windows keeps 20 per app in the notification center. */
 export const MAX_RETAINED_DESKTOP_NOTIFICATIONS = 50;
 
@@ -38,8 +29,7 @@ export function createDesktopNotificationRetainer<T extends RetainableNotificati
       notification.once("click", () => release(notification));
       notification.once("failed", () => release(notification));
       notification.on("close", (details) => {
-        // A Windows toast that times out moves to the notification center and
-        // stays clickable there, so only an explicit dismissal ends its life.
+        // A timed-out Windows toast moves to the notification center and stays clickable, so only an explicit dismissal ends its life.
         if (details?.reason !== "timedOut") {
           release(notification);
         }

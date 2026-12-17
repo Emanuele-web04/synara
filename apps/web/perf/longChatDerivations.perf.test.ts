@@ -1,11 +1,3 @@
-// Perf probe: the per-flush derivation chain ChatView and MessagesTimeline re-run whenever a
-// long thread's activities or messages change, on real-shape detail snapshots.
-//   SYNARA_PERF=1 bunx vitest run perf/longChatDerivations.perf.test.ts
-// Fixtures: the cold snapshot frames written by
-//   node benchmarks/desktop-perf/longchat.mjs --build <name> --capture
-// (benchmarks/desktop-perf/results/frames/frame-<thread>.json; override with SYNARA_PERF_DIR).
-// Guard: fails when the chain for one activity event exceeds 10x its measured cost
-// (~5 ms on agent-heavy), which catches accidental quadratic work, not small drifts.
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";

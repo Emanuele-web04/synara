@@ -38,7 +38,6 @@ async function killOwner(owner: ChildProcess): Promise<void> {
   await exited;
 }
 
-// The fixture uses an executable shebang and real POSIX termination signals.
 describe.skipIf(process.platform === "win32")("Cloudflare connector owner lifetime", () => {
   let directory: string;
   let ownerBundle: string;
@@ -170,8 +169,6 @@ setInterval(() => {}, 1000);`,
           await expect(owned.stop()).rejects.toThrow("without confirming child exit");
           expect(isAlive(leafPid)).toBe(true);
         } else {
-          // Stop in the same tick as spawn, before any guardian startup signal.
-          // A receipt must cover a child that starts after this request as well.
           await owned.stop();
           await owned.stop();
           expect(owned.child.signalCode).toBeNull();

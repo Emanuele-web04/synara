@@ -1,12 +1,3 @@
-// FILE: ProfileSettingsPanel.tsx
-// Purpose: Local-first profile / stats dashboard rendered inside Settings → Profile. Core
-// stats render instantly from a fast SQL RPC; lifetime/peak token figures and the tokens/day
-// heatmap stream in from a second DB-backed RPC. Signed-in users get a
-// This device / Account toggle: the Account view renders the account-wide
-// usage summary through the same sections (device-only rows hidden). Centered,
-// low-chrome layout with an explicit edit mode for the local name + handle.
-// Layer: web profile feature (settings panel body).
-
 import { DeleteAccountControl } from "../account/DeleteAccountControl";
 import { useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -77,9 +68,6 @@ export function ProfileSettingsPanel() {
   const coreQuery = useQuery(serverProfileStatsQueryOptions());
   const tokenQuery = useQuery(serverProfileTokenStatsQueryOptions());
   const { me, profileSyncEnabled } = useAccount();
-  // Account-first for signed-in users: the synced cross-device view is the
-  // primary one; the device view is the drill-down. Signed out there is no
-  // account, so the state is moot (the render below pins "device").
   const [scope, setScope] = useState<StatsScope>("account");
 
   if (coreQuery.isPending) {
@@ -104,7 +92,6 @@ export function ProfileSettingsPanel() {
       tokenStats={tokenQuery.data ?? null}
       tokensPending={tokenQuery.isPending}
       userId={me?.id ?? null}
-      // Signed out: no toggle, the device view is the whole panel.
       scope={profileSyncEnabled && me ? scope : "device"}
       onScopeChange={profileSyncEnabled && me ? setScope : null}
     />
@@ -131,9 +118,7 @@ function ProfileContent({
   const [shareOpen, setShareOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
 
-  // Hoisted above AccountStatsBody so the share card can render the SAME
-  // scope the panel shows: with Account selected, the exported card must
-  // carry the account-wide numbers, not this device's.
+  // Hoisted so the share card renders the same scope the panel shows; Account scope must export account-wide numbers.
   const usageQuery = useQuery(
     accountUsageSummaryQueryOptions({ userId, enabled: scope === "account" }),
   );
@@ -141,8 +126,6 @@ function ProfileContent({
     scope === "account" && usageQuery.data
       ? selectAccountUsageView(usageQuery.data, localDayKey())
       : null;
-  // Null exactly while the Account scope's data hasn't loaded — the Share
-  // button waits rather than silently exporting This-device numbers.
   const cardStats =
     scope === "account"
       ? accountView
@@ -172,7 +155,6 @@ function ProfileContent({
 
   return (
     <div className="flex min-w-0 flex-col gap-7">
-      {/* Action row: scope toggle (signed in) on the left, share/edit on the right. */}
       <div
         className={
           onScopeChange
@@ -211,13 +193,12 @@ function ProfileContent({
         </div>
       </div>
 
-      {!canEdit ? (
+      {userId && !canEdit ? (
         <p className="text-ui-sm text-muted-foreground">
           Profile editing is unavailable on this computer. Your account photo and name are shown.
         </p>
       ) : null}
 
-      {/* Centered identity header */}
       <header className="flex flex-col items-center gap-3 text-center">
         <ProfileAvatar
           initials={initials}
@@ -278,8 +259,6 @@ function ProfileContent({
   );
 }
 
-// ── This device ────────────────────────────────────────────────────────
-
 function DeviceStatsBody({
   stats,
   tokenStats,
@@ -291,7 +270,6 @@ function DeviceStatsBody({
 }) {
   const { t, formatLocale } = useTranslation();
 
-  // Tokens/day when available, prompts/day otherwise — shared with ShareCard.
   const heatmap = selectProfileHeatmap(stats, tokenStats);
   const topProvider = selectProfileTopProvider(stats, tokenStats);
   const modelUsage = selectProfileModelUsage(stats, tokenStats);
@@ -402,13 +380,10 @@ function DeviceStatsBody({
   );
 }
 
-// ── Account ────────────────────────────────────────────────────────────
-
 function AccountStatsBody({
   usageQuery,
   view,
 }: {
-  // Owned by ProfileContent so the share card can reuse the same answer.
   usageQuery: UseQueryResult<UsageSummary>;
   view: AccountUsageView | null;
 }) {
@@ -416,8 +391,6 @@ function AccountStatsBody({
 
   if (usageQuery.isPending || !view) {
     if (usageQuery.isError) {
-      // Retryable error state; the scope toggle above always lets the user
-      // flip back to This device.
       return (
         <div className="flex flex-col items-center gap-3 py-16 text-center">
           <p className="text-ui-sm text-muted-foreground">Couldn’t load your account stats.</p>
@@ -448,8 +421,6 @@ function AccountStatsBody({
       <HeatmapSection pending={false} cells={view.heatmap.cells} unit={view.heatmap.unit} />
 
       <div className="grid gap-x-12 gap-y-7 md:grid-cols-2">
-        {/* Most-worked project and provider quota are device-only (content/plan
-            data never syncs), so those rows don't exist on the Account view. */}
         <InsightsSection
           rows={[
             {
@@ -515,8 +486,6 @@ function AccountStatsSkeleton() {
     </>
   );
 }
-
-// ── Shared sections (device + account views) ──────────────────────────
 
 function HeatmapSection({
   pending,
@@ -674,11 +643,8 @@ function ModelUsageSection({
   );
 }
 
-// ── Small pieces ───────────────────────────────────────────────────────
-
 const oneDecimalFormatters = new Map<string, Intl.NumberFormat>();
 
-/** Formats with at most one decimal; formatters are cached per locale. */
 function formatOneDecimal(locale: string, value: number): string {
   let formatter = oneDecimalFormatters.get(locale);
   if (!formatter) {
@@ -730,7 +696,6 @@ function capitalize(value: string): string {
   return value.length > 0 ? value[0]!.toUpperCase() + value.slice(1) : value;
 }
 
-// Signed-in account actions grouped in one card: identity + sign out, plan, delete.
 function SynaraAccountSection() {
   const { t } = useTranslation();
   const account = useAccount();

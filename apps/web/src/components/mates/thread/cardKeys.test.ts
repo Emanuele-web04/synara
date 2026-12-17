@@ -5,7 +5,6 @@ import { letterIndex, letterKeyHandler, letterKeysFor } from "./cardKeys";
 
 const plain = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
 
-// The handler asks the shared editable-target check, which reads the DOM element classes.
 class FakeElement extends EventTarget {}
 beforeEach(() => {
   vi.stubGlobal("Element", FakeElement);
@@ -15,7 +14,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A keydown as React hands it to the card container's onKeyDown. */
 function keydown(key: string, extra: Partial<typeof plain> = {}) {
   const preventDefault = vi.fn();
   const event = {

@@ -4,7 +4,6 @@ import { COMPUTER_PROVISION_SUMMARY_MAX_LENGTH } from "@synara/contracts";
 import { ComputerManager } from "./ComputerManager.ts";
 import { FakeComputerBackend } from "./FakeComputerBackend.ts";
 
-/** A fake that actually offers setup, returning the scripted provision transcript. */
 class ProvisioningFakeBackend extends FakeComputerBackend {
   provisionCalls = 0;
   constructor(private readonly transcript: string) {
@@ -23,7 +22,6 @@ describe("computer provision", () => {
     const manager = new ComputerManager({ backend });
     try {
       await manager.provision();
-      // Engaged means the establishing read, never the passive probe.
       expect(backend.callsFor("availability").length).toBeGreaterThan(0);
       expect(backend.callsFor("probeAvailability")).toHaveLength(0);
       expect(backend.provisionCalls).toBe(1);

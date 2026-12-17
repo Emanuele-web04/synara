@@ -1,18 +1,3 @@
-// FILE: scripts/measure-perf.ts
-// Purpose: Reproducible latency and traffic measurements for the account API.
-// Two modes, both read-only:
-//   public  Times unauthenticated endpoints from this machine: a new connection,
-//           a kept-alive request with no database work (/instance) and one with
-//           exactly one query (/profiles/<missing>). The difference isolates one
-//           database round trip; the kept-alive floor is network plus the
-//           Worker -> Durable Object -> container hop.
-//   tail    Aggregates live production requests per route from `wrangler tail`
-//           (needs `wrangler login`): request rate, wall time p50/p95/max. Raw
-//           events stay in memory; only route patterns and numbers are printed.
-// Layer: API dev tooling (never imported by the service).
-// Usage: bun run scripts/measure-perf.ts public [--base <url>] [--runs 3] [--samples 8]
-//        bun run scripts/measure-perf.ts tail   [--worker <name>] [--seconds 180] [--runs 3]
-
 import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
 
@@ -44,7 +29,6 @@ function printEnvironment() {
   );
 }
 
-/** One curl process per call; several URLs in one call share a connection. */
 function curlTimes(
   urls: readonly string[],
 ): { status: number; connectMs: number; ttfbMs: number }[] {
@@ -75,7 +59,6 @@ function measurePublic() {
   const table: Record<string, number[]> = { cold: [], warmNoDb: [], warmOneQuery: [] };
   for (let run = 1; run <= runs; run += 1) {
     const cold = Array.from({ length: samples }, () => curlTimes([instance])[0]!.ttfbMs);
-    // First response of a shared connection pays the handshake; drop it.
     const warm = curlTimes([instance, ...Array.from({ length: samples }, () => instance)])
       .slice(1)
       .map((sample) => sample.ttfbMs);
@@ -111,7 +94,6 @@ type TailEvent = {
   event?: { request?: { url?: string; method?: string }; response?: { status?: number } };
 };
 
-/** `wrangler tail --format json` prints pretty-printed objects back to back. */
 function parseConcatenatedJson(raw: string): TailEvent[] {
   const events: TailEvent[] = [];
   let depth = 0;
@@ -135,9 +117,7 @@ function parseConcatenatedJson(raw: string): TailEvent[] {
       if (depth === 0 && start >= 0) {
         try {
           events.push(JSON.parse(raw.slice(start, index + 1)) as TailEvent);
-        } catch {
-          // A truncated final object is dropped.
-        }
+        } catch {}
         start = -1;
       }
     }
@@ -163,8 +143,7 @@ async function tailOnce(worker: string, seconds: number) {
   const child = spawn("wrangler", ["tail", worker, "--format", "json"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
-  // Registered before the window: a tail that exits early (not logged in,
-  // missing binary) has already closed by the time the window would end.
+  // Registered before the window: a tail that exits early (not logged in, missing binary) has already closed by window end.
   const closed = new Promise<void>((resolve) => {
     child.once("close", () => resolve());
     child.once("error", () => resolve());

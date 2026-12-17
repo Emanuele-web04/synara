@@ -1,9 +1,3 @@
-// FILE: mac-icon-catalog.ts
-// Purpose: One definition of the release Icon Composer compile, its exact cache
-//          identity, and the checks a cached catalog must pass before reuse.
-// Layer: Release/build helper. Dependency-free on purpose: the release restore
-//        job computes the key on Linux before any dependency install.
-
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,7 +21,6 @@ export const MAC_ICON_FLAVORS = ["production", "canary", "cua", "remote"] as con
 export type MacIconFlavor = (typeof MAC_ICON_FLAVORS)[number];
 
 const KEY_PATTERN = /^mac-icon-v1-[a-f0-9]{64}$/;
-// The key covers the code that computes it and runs the compile.
 const LOGIC_FILES = ["scripts/lib/mac-icon-catalog.ts", "scripts/mac-icon-catalog.ts"] as const;
 
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -105,11 +98,8 @@ export interface MacIconCatalogProvenance {
   readonly key: string;
   readonly source: string;
   readonly catalogSha256: string;
-  /** `xcodebuild -version` on the compiling runner. */
   readonly xcode: string;
-  /** `actool --version` on the compiling runner. */
   readonly actool: string;
-  /** `sw_vers` product and build version on the compiling runner. */
   readonly macos: string;
 }
 
@@ -135,7 +125,6 @@ export function verifyMacIconCatalogDirectory(
   if (!`${provenance.xcode}\n`.startsWith(`Xcode ${MAC_ICON_RELEASE_XCODE_VERSION}\n`))
     throw new Error("macOS icon catalog was not compiled with the pinned Xcode.");
   const catalog = readFileSync(join(directory, MAC_ICON_CATALOG_FILE));
-  // Compiled asset catalogs are BOM stores; an empty or truncated file is not an icon.
   if (catalog.subarray(0, 8).toString("latin1") !== "BOMStore")
     throw new Error("macOS icon catalog is not a compiled asset catalog.");
   if (sha256(catalog) !== provenance.catalogSha256)

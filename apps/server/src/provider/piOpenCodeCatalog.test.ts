@@ -72,6 +72,7 @@ function publicFetch() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -88,7 +89,7 @@ describe("Pi OpenCode catalog", () => {
     const fetch = publicFetch();
     await refreshPiOpenCodeCatalog(modelRuntime, importTestPiPackage, { request: fetch });
     const registry = new ModelRegistry(modelRuntime);
-    const discovered = getPiDiscoverableModels(registry).filter(
+    const discovered = (await getPiDiscoverableModels(modelRuntime)).filter(
       (model) => model.provider === "opencode",
     );
     expect(discovered).toEqual(fixtures);
@@ -204,7 +205,7 @@ describe("Pi OpenCode catalog", () => {
     expect(services.resourceLoader.getExtensions().runtime.pendingProviderRegistrations).toEqual(
       [],
     );
-    const models = getPiDiscoverableModels(new ModelRegistry(services.modelRuntime));
+    const models = await getPiDiscoverableModels(services.modelRuntime);
     expect(models.filter((model) => model.provider === "opencode")).toEqual([
       expect.objectContaining({ id: "extension-model", baseUrl: "https://extension.example/v1" }),
     ]);
@@ -274,10 +275,65 @@ describe("Pi OpenCode catalog", () => {
     expect(models[0]).not.toHaveProperty("headers");
   });
 
+  it("retains the SDK catalog when cancelled before the network response", async () => {
+    const modelRuntime = await runtime();
+    const controller = new AbortController();
+    const request = publicFetch();
+    const before = modelRuntime.getModels("opencode");
+    const refresh = refreshPiOpenCodeCatalog(modelRuntime, importTestPiPackage, {
+      request,
+      signal: controller.signal,
+    });
+    controller.abort();
+    await refresh;
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(modelRuntime.getModels("opencode")).toEqual(before);
+  });
+
+  it("does not register the catalog if cancelled while loading the SDK", async () => {
+    const modelRuntime = await runtime();
+    const controller = new AbortController();
+    const register = vi.spyOn(modelRuntime, "registerNativeProvider");
+    const load = async <M>(specifier: string) => {
+      const module = await importTestPiPackage<M>(specifier);
+      controller.abort();
+      return module;
+    };
+    await refreshPiOpenCodeCatalog(modelRuntime, load, {
+      request: publicFetch(),
+      signal: controller.signal,
+    });
+    expect(controller.signal.aborted).toBe(true);
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it("refreshes offline for a CLI that does not start a refresh on registration", async () => {
+    const modelRuntime = await runtime();
+    vi.spyOn(modelRuntime, "registerNativeProvider").mockImplementation(() => {});
+    const refresh = vi.spyOn(modelRuntime, "refresh");
+    await refreshPiOpenCodeCatalog(modelRuntime, importTestPiPackage, { request: publicFetch() });
+    expect(modelRuntime.refresh).toBe(refresh);
+    expect(refresh).toHaveBeenCalledExactlyOnceWith({ allowNetwork: false });
+  });
+
+  it("restores the SDK refresh method if registration throws", async () => {
+    const modelRuntime = await runtime();
+    const original = modelRuntime.refresh;
+    vi.spyOn(modelRuntime, "registerNativeProvider").mockImplementation(() => {
+      throw new Error("registration failed");
+    });
+    await refreshPiOpenCodeCatalog(modelRuntime, importTestPiPackage, { request: publicFetch() });
+    expect(modelRuntime.refresh).toBe(original);
+    expect(Object.hasOwn(modelRuntime, "refresh")).toBe(false);
+  });
+
   it("preserves discovered protocol metadata across fresh runtimes when catalog networking is unavailable", async () => {
     const dir = directory();
     const first = await runtime(dir);
+    const refresh = vi.spyOn(first, "refresh");
     await refreshPiOpenCodeCatalog(first, importTestPiPackage, { request: publicFetch() });
+    expect(first.refresh).toBe(refresh);
+    expect(refresh).toHaveBeenCalledTimes(1);
     const restarted = await runtime(dir);
     const request = vi.fn<typeof outboundHttp.request>().mockRejectedValue(new Error("offline"));
     await refreshPiOpenCodeCatalog(restarted, importTestPiPackage, { request });

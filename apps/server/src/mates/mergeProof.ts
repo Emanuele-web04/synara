@@ -1,10 +1,3 @@
-// FILE: mergeProof.ts
-// Purpose: The SynMate merge proof (HoloBot's rule): Merge is enabled only when the PR's checks
-//          are green on its current head and the PR is up to date with its base; red flags from
-//          the diff are always shown, never trusted away. An agent's own claims are never read.
-// Layer: Pure domain logic (no I/O)
-// Exports: evaluateMergeProof, findMergeRedFlags
-
 import type {
   MateMergeProof,
   MateMergeRedFlag,
@@ -61,11 +54,6 @@ const clip = (text: string) => {
   return trimmed.length > 160 ? `${trimmed.slice(0, 159)}…` : trimmed;
 };
 
-/**
- * Diff-based red flags: shown on the card, never used to hide anything. Signs that tests were
- * weakened come first; files outside the mate's scope only fill what room is left, so a wide
- * change cannot crowd them out.
- */
 export function findMergeRedFlags(
   patch: string,
   scopePaths?: readonly string[],
@@ -113,7 +101,6 @@ export function findMergeRedFlags(
       parsed.map((file) => file.path).filter((path) => path.length > 0),
       scopePaths,
     );
-    // The scope can list many paths; the contract caps a flag's detail.
     const detail = clip(`Outside ${scopePaths.join(", ")}`);
     for (const file of outside) push({ kind: "outside-scope", file, detail });
   }
@@ -122,36 +109,35 @@ export function findMergeRedFlags(
 
 const FAILING_CHECK_STATES = new Set(["failure", "cancelled"]);
 
-/**
- * Builds the proof from a fresh PR detail and its patch. `ready` requires: open and not a draft,
- * at least one check, every check settled with none failing (GitHub's UNSTABLE — non-required
- * checks failing — still blocks: the rule is green on the current head), not behind its base,
- * no conflicts, a known head commit (Merge pins the head the user saw), and the whole patch
- * read (red flags cannot be ruled out in a patch that failed to load or was cut short).
- */
+export function summarizeChecks(checks: PullRequestDetail["checks"]): {
+  readonly state: MateMergeProof["checks"];
+  readonly failing: string[];
+} {
+  const failing = checks
+    .filter((check) => FAILING_CHECK_STATES.has(check.status))
+    .map((check) => check.name);
+  const state: MateMergeProof["checks"] =
+    checks.length === 0
+      ? "none"
+      : failing.length > 0
+        ? "failing"
+        : checks.some((check) => check.status === "pending")
+          ? "pending"
+          : "passing";
+  return { state, failing };
+}
+
+/** UNSTABLE (non-required checks failing) still blocks: the rule is green on the current head. */
 export function evaluateMergeProof(input: {
   readonly threadId: ThreadId;
   readonly detail: PullRequestDetail;
   readonly patch: string;
-  /** False when the patch could not be read or was truncated. */
   readonly patchComplete: boolean;
-  /** Optional mate scope path globs; files outside them surface as a non-blocking warning. */
   readonly scopePaths?: readonly string[];
   readonly checkedAt: string;
 }): MateMergeProof {
   const { detail } = input;
-  const failingChecks = detail.checks
-    .filter((check) => FAILING_CHECK_STATES.has(check.status))
-    .map((check) => check.name);
-  const pending = detail.checks.some((check) => check.status === "pending");
-  const checks: MateMergeProof["checks"] =
-    detail.checks.length === 0
-      ? "none"
-      : failingChecks.length > 0
-        ? "failing"
-        : pending
-          ? "pending"
-          : "passing";
+  const { state: checks, failing: failingChecks } = summarizeChecks(detail.checks);
   const mergeState = (detail.mergeStateStatus ?? "").toUpperCase();
   const behind = mergeState === "BEHIND";
   const conflicts = mergeState === "DIRTY" || detail.mergeability === "conflicting";

@@ -31,7 +31,6 @@ export function workspaceThreadKey(environmentId: string, threadId: string): str
   return JSON.stringify([environmentId, threadId]);
 }
 
-/** Shared paging keeps remote project rows and keyboard destinations in the same order. */
 export function deriveWorkspaceProjectThreadRows(input: {
   entry: WorkspaceProjectEntry;
   sortOrder: SidebarThreadSortOrder;
@@ -88,7 +87,6 @@ export function remoteSidebarProjects(
     return (session.summary?.projects ?? []).flatMap((project) => {
       const threads = threadsByProject.get(project.id) ?? [];
       const key = checkoutKey({ environmentId, projectId: project.id });
-      // Keep explicitly assigned projects even after their last chat closes.
       if (
         project.section !== section ||
         project.kind === "chat" ||
@@ -147,7 +145,6 @@ export function mergeSidebarProjects(input: {
       const bIndex = order.get(b.key);
       if (aIndex !== undefined || bIndex !== undefined)
         return (aIndex ?? Number.MAX_SAFE_INTEGER) - (bIndex ?? Number.MAX_SAFE_INTEGER);
-      // Preserve local manual order; every connected row can be moved in the same list.
       return fallbackOrder.get(a.key)! - fallbackOrder.get(b.key)!;
     }
     const left = timestamps.get(a.key)!;
@@ -166,7 +163,6 @@ export function mergeSidebarChats(input: {
   sessions: readonly WorkspaceSession[];
   section: "chats" | "studio";
   sortOrder: SidebarThreadSortOrder;
-  /** Attention-first and held pointer-order keys, shared with the local sidebar lists. */
   sortOptions?: SidebarThreadSortOptions;
 }): WorkspaceThreadEntry[] {
   const entries: WorkspaceThreadEntry[] = [];
@@ -203,7 +199,6 @@ export function mergeSidebarChats(input: {
       session,
     );
   }
-  // Sort qualified rows together without merging equal thread IDs from different computers.
   return sortThreadsForSidebar(
     entries.map((entry) => ({ ...entry.thread, entry })),
     input.sortOrder,
@@ -211,7 +206,6 @@ export function mergeSidebarChats(input: {
   ).map(({ entry }) => entry);
 }
 
-/** Activity presentation uses scoped keys; mutations still belong to the original runtime. */
 export function workspaceActivityRows(sessions: readonly WorkspaceSession[]) {
   const projectById = new Map<ProjectId, Project>();
   const remoteById = new Map<ThreadId, WorkspaceThreadEntry>();

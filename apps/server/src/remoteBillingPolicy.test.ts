@@ -1,4 +1,3 @@
-/** Real public discovery and private recovery state, independent of host/account lifetime. */
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -6,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { Effect } from "effect";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   accountApiIssuer,
@@ -23,23 +22,13 @@ import {
 } from "./remoteBillingPolicy";
 import { RemoteSessionRegistry } from "./remoteSessions/sessionRegistry";
 
-const directories: string[] = [];
-const servers: http.Server[] = [];
-const policies: Array<Awaited<ReturnType<typeof startRemoteBillingPolicy>>> = [];
-
-afterEach(async () => {
-  for (const policy of policies.splice(0)) await policy.stop();
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-  for (const directory of directories.splice(0))
-    await fs.rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 async function fixture(enforced?: boolean) {
   const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), "synara-public-billing-policy-"));
-  directories.push(baseDir);
+  onTestFinished(() => fs.rm(baseDir, { recursive: true, force: true }));
   const stateDir = path.join(baseDir, "userdata");
   await fs.mkdir(stateDir, { mode: 0o700 });
   const reply: {
@@ -49,8 +38,12 @@ async function fixture(enforced?: boolean) {
     redirectTo?: string;
   } = { enforced, status: 200, hold: false };
   const requests: http.IncomingMessage[] = [];
-  let release: (() => void) | undefined;
+  const held = Promise.withResolvers<() => void>();
   const server = http.createServer((request, response) => {
+    if (request.method !== "GET" || !request.url?.endsWith("/api/v1/instance")) {
+      response.writeHead(404).end();
+      return;
+    }
     requests.push(request);
     const respond = () => {
       response.writeHead(reply.status, {
@@ -71,10 +64,13 @@ async function fixture(enforced?: boolean) {
         ),
       );
     };
-    if (reply.hold) release = respond;
+    if (reply.hold) held.resolve(respond);
     else respond();
   });
-  servers.push(server);
+  onTestFinished(() => {
+    server.closeAllConnections();
+    return server[Symbol.asyncDispose]();
+  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -96,7 +92,7 @@ async function fixture(enforced?: boolean) {
       ...polling,
       ...(now === undefined ? {} : { now }),
     });
-    policies.push(policy);
+    onTestFinished(() => policy.stop());
     return { policy, registry };
   }
   return {
@@ -105,9 +101,8 @@ async function fixture(enforced?: boolean) {
     accountUrl,
     reply,
     requests,
-    server,
     start,
-    release: () => release?.(),
+    held: held.promise,
   };
 }
 
@@ -123,6 +118,7 @@ it.each([false, true])(
     await policy.refresh();
     expect(registry.canAdmitRemoteSession()).toBe(!required);
     expect(await fs.readdir(f.stateDir)).toEqual([]);
+    expect(f.requests.length).toBeGreaterThan(0);
     expect(
       f.requests.every(
         (request) =>
@@ -314,10 +310,10 @@ it.each([false, true])(
     const registry = new RemoteSessionRegistry();
     registry.setRemoteBillingEnforced(initiallyEnforced);
     const { policy } = await f.start(false, registry);
-    if (f.requests.length === 0) await once(f.server, "request");
+    const release = await f.held;
     registry.setRemoteBillingEnforced(true);
     await recordRemoteBillingPolicyHint(f.stateDir, f.accountUrl, true);
-    f.release();
+    release();
     await policy.refresh();
     expect(registry.remoteBillingEnforced).toBe(true);
     await policy.stop();
@@ -337,18 +333,17 @@ it("polls only while remote connections are open and refreshes an idle policy be
   });
   await policy.refresh();
   await sleep(350);
-  // No remote session or legacy socket: only the startup read.
   expect(f.requests).toHaveLength(1);
 
   const release = registry.registerLegacyConnection(() => {});
   await vi.waitFor(() => expect(f.requests.length).toBeGreaterThanOrEqual(4), { timeout: 3_000 });
   release?.();
-  await sleep(150);
+  await policy.refresh();
   const afterSocket = f.requests.length;
   await sleep(350);
   expect(f.requests).toHaveLength(afterSocket);
 
-  // An authenticated snapshot carries the same flag; while snapshots flow no public read is needed.
+  const frozenClock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
   let snapshots = 0;
   registry.registerAdmissionGuard({
     available: () => false,
@@ -366,11 +361,11 @@ it("polls only while remote connections are open and refreshes an idle policy be
   await registry.prepareRemoteAdmission();
   expect(snapshots).toBe(1);
   expect(f.requests).toHaveLength(afterSocket);
+  frozenClock.mockRestore();
   registry.registerAdmissionGuard({ available: () => false });
   const afterLease = afterSocket;
   await sleep(150);
 
-  // Enforcement turned on while the host was idle: admission reads it before deciding.
   f.reply.enforced = true;
   const refused = await Effect.runPromise(
     Effect.flip(requireRemoteSessionAdmission(registry, { accessOrigin: "remote" })),
@@ -380,7 +375,6 @@ it("polls only while remote connections are open and refreshes an idle policy be
   expect(registry.canAdmitRemoteSession()).toBe(false);
 
   await sleep(150);
-  // Answers the policy cannot change, and local sessions, never wait on the account service.
   expect(await Effect.runPromise(decideWithBillingPolicy(registry, () => "local"))).toBe("local");
   await Effect.runPromise(requireRemoteSessionAdmission(registry, { accessOrigin: "local" }));
   expect(f.requests).toHaveLength(afterLease + 1);
@@ -425,7 +419,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
   const { policy, registry } = await f.start(false);
   await policy.refresh();
   expect(registry.remoteBillingEnforced).toBe(true);
-  // A slow snapshot request that began before the public read answers false afterwards.
   await recordRemoteBillingPolicyHint(
     f.stateDir,
     f.accountUrl,
@@ -434,7 +427,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
     requestedBeforePublicTrue,
   );
   expect(registry.remoteBillingEnforced).toBe(true);
-  // A snapshot requested after it is newer proof and is adopted.
   await recordRemoteBillingPolicyHint(
     f.stateDir,
     f.accountUrl,
@@ -443,7 +435,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
     performance.now(),
   );
   expect(registry.remoteBillingEnforced).toBe(false);
-  // An authenticated true is adopted at once and closes unpaid sockets.
   let closed = 0;
   registry.registerLegacyConnection(() => {
     closed++;
@@ -451,13 +442,12 @@ it("never lets an authenticated false requested before a newer true clear enforc
   await recordRemoteBillingPolicyHint(f.stateDir, f.accountUrl, true, undefined, performance.now());
   expect(registry.remoteBillingEnforced).toBe(true);
   expect(closed).toBe(1);
-  // A public false requested before that true cannot clear it either.
   f.reply.enforced = false;
   f.reply.hold = true;
   const publicRead = policy.refresh();
-  if (f.requests.length === 1) await once(f.server, "request");
+  const release = await f.held;
   await recordRemoteBillingPolicyHint(f.stateDir, f.accountUrl, true, undefined, performance.now());
-  f.release();
+  release();
   await publicRead;
   expect(registry.remoteBillingEnforced).toBe(true);
 });

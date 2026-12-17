@@ -1,8 +1,3 @@
-// FILE: threadUnblock.test.ts
-// Purpose: Guards the "Unblock thread" recovery flow against reconciliation regressions.
-// Layer: Web orchestration helper tests
-// Depends on: threadUnblock helpers with a stubbed orchestration API.
-
 import type { OrchestrationListProviderDeliveryBlockersResult } from "@synara/contracts";
 import { ThreadId } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
@@ -162,8 +157,6 @@ describe("resolveThreadUnblockTarget", () => {
   });
 
   it("falls back to the bound thread when a click event arrives instead", () => {
-    // A `() => void` prop wired straight into `onClick` delivers the DOM event
-    // as the first argument; it must never reach the server as a thread id.
     const clickEventLike = { type: "click", nativeEvent: {}, target: {} };
     expect(resolveThreadUnblockTarget(clickEventLike, threadId)).toBe(threadId);
     expect(resolveThreadUnblockTarget(clickEventLike, null)).toBeNull();

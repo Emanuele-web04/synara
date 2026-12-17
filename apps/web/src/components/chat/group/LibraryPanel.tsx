@@ -1,12 +1,3 @@
-// FILE: LibraryPanel.tsx
-// Purpose: Group Library panel — the third chat auxiliary surface. Lists the
-//          per-group git-versioned file store served by the
-//          `projectAgent.library.*` RPCs and the /api/library/upload route:
-//          search, type filter, list/grid views, expandable folders, preview,
-//          rename/delete, version history with restore, and the remote-push
-//          status pill.
-// Layer: Chat UI component
-
 import { SidePanelOverlay } from "~/components/chat/SidePanelOverlay";
 import type { LibraryCommit, LibraryEntry, ProjectId } from "@synara/contracts";
 import { formatBytes } from "@synara/shared/formatBytes";
@@ -68,6 +59,8 @@ import {
   DEFAULT_EXPANDED_DIRECTORIES,
   DEFAULT_LIBRARY_SORT,
   flattenLibraryRows,
+  entryMatchesLibraryFilters,
+  sortLibraryEntries,
   type LibraryRow,
   type LibrarySortKey,
   type LibrarySortState,
@@ -76,12 +69,13 @@ import {
   nextLibrarySort,
   toggleLibraryDirectory,
 } from "./libraryPanel.logic";
-import { useGroupLibrary } from "./useGroupLibrary";
+import { useGroupLibrary, useLibrarySearch } from "./useGroupLibrary";
 import { useTranslation } from "~/i18n";
 
 export interface LibraryPanelProps {
   open: boolean;
   variant: "docked" | "floating";
+  memberThreadIds?: readonly string[];
   projectId: ProjectId | null;
   onClose: () => void;
 }
@@ -106,13 +100,17 @@ const VIEW_MODE_OPTIONS = [
   { value: "grid" as const, labelKey: "workspace:grid" },
 ];
 
-// The server names delete commits "Delete <relativePath>" (wsRpc.ts) — the only
-// whole-library commit kind the row-level Restore button can act on.
 function deletedPathFromCommitMessage(message: string): string | null {
   return message.startsWith("Delete ") ? message.slice("Delete ".length) : null;
 }
 
-export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanelProps) {
+export function LibraryPanel({
+  open,
+  variant,
+  projectId,
+  memberThreadIds,
+  onClose,
+}: LibraryPanelProps) {
   const { t, formatLocale } = useTranslation();
 
   const library = useGroupLibrary({ projectId, enabled: open && projectId !== null });
@@ -127,29 +125,35 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [historyCommits, setHistoryCommits] = useState<readonly LibraryCommit[] | null>(null);
-  // Empty string = the whole-library log (delete/rename commits included); any other
-  // value is a per-entry log.
   const [historyScope, setHistoryScope] = useState<"entry" | "library">("entry");
   const [deleteTarget, setDeleteTarget] = useState<LibraryEntry | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // Set by the row context menu's "Upload here"; cleared after each pick so a
-  // plain + Add still lands at the root.
   const uploadDirectoryRef = useRef<string | undefined>(undefined);
-  // Latest history request wins — a slow response must not clobber a newer view.
   const historyGenerationRef = useRef(0);
 
+  const searchQuery = open ? query.trim() : "";
+  const { page, more } = useLibrarySearch(projectId, searchQuery, library.entriesByDir);
   const rows = useMemo(
     () =>
-      flattenLibraryRows({
-        entriesByDir: library.entriesByDir,
-        expandedDirectories,
-        sort,
-        typeFilter,
-        query,
-      }),
-    [library.entriesByDir, expandedDirectories, sort, typeFilter, query],
+      searchQuery && !page?.legacy
+        ? sortLibraryEntries(
+            (page?.entries ?? []).filter((entry) =>
+              entry.kind === "file"
+                ? entryMatchesLibraryFilters(entry, { typeFilter, query })
+                : typeFilter === "all",
+            ),
+            sort,
+          ).map((entry) => ({ entry, depth: 0 }))
+        : flattenLibraryRows({
+            entriesByDir: library.entriesByDir,
+            expandedDirectories,
+            sort,
+            typeFilter,
+            query,
+          }),
+    [library.entriesByDir, expandedDirectories, sort, typeFilter, query, page, searchQuery],
   );
 
   const openFile = useCallback((entry: LibraryEntry) => {
@@ -170,12 +174,18 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
   const handleEntryClick = useCallback(
     (entry: LibraryEntry) => {
       if (entry.kind === "directory") {
-        toggleDirectory(entry);
+        if (searchQuery) {
+          setQuery("");
+          const parts = entry.relativePath.split("/");
+          const parents = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+          setExpandedDirectories((previous) => new Set([...previous, ...parents]));
+          for (const dir of parents) void library.loadDirectory(dir);
+        } else toggleDirectory(entry);
       } else {
         openFile(entry);
       }
     },
-    [openFile, toggleDirectory],
+    [openFile, toggleDirectory, searchQuery, library],
   );
 
   const showHistory = useCallback(
@@ -213,8 +223,7 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
     }
   }, [historyPath, historyScope, library]);
 
-  // Cancelling the system picker fires no change event — when focus returns with no
-  // files selected, the "Upload here" target would leak into the next root-level Add.
+  // Cancelling the system picker fires no change event, so the "Upload here" target would leak into the next root-level Add.
   const pickUploadDirectory = useCallback((directory: string | undefined) => {
     uploadDirectoryRef.current = directory;
     fileInputRef.current?.click();
@@ -291,8 +300,7 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
   const handleUploadChange = useCallback(
     async (fileList: FileList | null) => {
       if (!fileList) return;
-      // Sequential like composerSend: several max-size uploads must not burst
-      // concurrent body buffers.
+      // Upload sequentially so several max-size uploads do not buffer request bodies concurrently.
       const uploadDirectory = uploadDirectoryRef.current;
       uploadDirectoryRef.current = undefined;
       for (const file of Array.from(fileList)) {
@@ -303,9 +311,6 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
     [library],
   );
 
-  // The coordinator and its threads write into the library on their own — refetch
-  // the loaded listing when the window regains focus and whenever a group thread's
-  // latest turn completes, matching how stale the list actually goes.
   useEffect(() => {
     if (!open || !projectId) return;
     const onFocus = () => void library.load();
@@ -319,11 +324,13 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
     () =>
       sidebarThreads
         .filter(
-          (thread) => thread.projectId === projectId && thread.latestTurn?.state === "completed",
+          (thread) =>
+            (thread.projectId === projectId || memberThreadIds?.includes(thread.id)) &&
+            thread.latestTurn?.state === "completed",
         )
         .map((thread) => `${thread.id}:${thread.latestTurn?.turnId ?? ""}`)
         .join(","),
-    [sidebarThreads, projectId],
+    [sidebarThreads, projectId, memberThreadIds],
   );
   const lastTurnCompleteSignatureRef = useRef(turnCompleteSignature);
   useEffect(() => {
@@ -386,14 +393,13 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
         <SearchInput
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          maxLength={256}
           placeholder={t("workspace:searchLibrary2")}
           aria-label={t("workspace:searchLibrary")}
         />
       </div>
 
       <div className="flex items-center gap-1.5 px-2 pb-1.5">
-        {/* Ghost select, like the panel's other pickers: the filter reads as a
-            label until it is used, instead of a boxed native control. */}
         <Select
           value={typeFilter}
           onValueChange={(next) => {
@@ -583,8 +589,6 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
       ) : (
         <>
           {viewMode === "list" ? (
-            // Quiet sentence-case sort headers with no rule under them: the rows
-            // below carry the structure.
             <div className="grid grid-cols-[1fr_auto] items-center gap-1 px-3 pb-0.5 text-ui-xs text-muted-foreground">
               {(
                 [
@@ -612,7 +616,21 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-y-auto p-1" data-library-view={viewMode}>
-            {emptyLibrary ? (
+            {searchQuery && (page?.legacy || page?.partial || page?.error) ? (
+              <p role="status" className="px-2 py-1 text-ui-sm text-muted-foreground">
+                {t(page.legacy ? "workspace:libraryLocalSearch" : "workspace:libraryPartialSearch")}
+              </p>
+            ) : null}
+            {page?.cursor != null ? (
+              <Button size="sm" variant="ghost" disabled={page.busy} onClick={() => void more()}>
+                {t("workspace:libraryMore")}
+              </Button>
+            ) : null}
+            {searchQuery && !page ? (
+              <p className="p-2 text-ui-sm text-muted-foreground" role="status">
+                {t("workspace:librarySearching")}
+              </p>
+            ) : emptyLibrary ? (
               <PanelStateMessage density="compact" fill="flex">
                 {query || typeFilter !== "all" ? (
                   <p>{t("workspace:noFilesMatch")}</p>
@@ -665,14 +683,9 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
       <SidePanelOverlay
         open={open}
         variant={variant}
-        // Expanded, the overlay spans the whole chat column so the card's
-        // max width is measured against the column, never the window.
         className={fullHeight ? "left-0 items-end" : undefined}
         cardClassName={cn(
           "transition-[width] duration-200 ease-out motion-reduce:transition-none",
-          // Collapsed is a narrow card capped below the overlay; expanded grows
-          // both ways — full height and a reading width for documents — but
-          // never wider than the chat column it sits in.
           fullHeight ? "h-full w-[48rem] max-w-full" : "w-72 max-h-[70%]",
         )}
       >

@@ -107,10 +107,6 @@ function staleStartingShellSnapshot(): OrchestrationShellSnapshot {
   };
 }
 
-/**
- * Directory fake for reconciliation: it serves per-thread binding reads and
- * fails the test if a tick lists every binding row instead.
- */
 function pointReadBindings(
   bindings: () => ReadonlyArray<{ readonly threadId: ThreadId } & Record<string, unknown>>,
 ) {
@@ -141,10 +137,9 @@ function makePagingLayer(input: {
   const reactor = {
     start: Effect.void,
     reconcileSettledOpenTurns: Effect.void,
+    drainProviderCommands: Effect.void,
   } satisfies OrchestrationReactorShape;
   const query = fakeProjectionSnapshotQuery({
-    // Keep the old API functional in the Before control: it repeatedly sees
-    // healthy owners instead of failing because the new method is absent.
     listStaleInFlightThreadIds: () => Effect.succeed(input.firstPageIds),
     listStaleInFlightThreadPage: input.page,
     getThreadShellsByIds: (threadIds, options) =>
@@ -314,6 +309,7 @@ describe("ProviderRuntimeReconcilerLive", () => {
     const reactor = {
       start: Effect.void,
       reconcileSettledOpenTurns: Effect.void,
+      drainProviderCommands: Effect.void,
     } satisfies OrchestrationReactorShape;
     const snapshotQuery = {
       listStaleInFlightThreadIds: () => Effect.succeed([THREAD_ID]),
@@ -404,6 +400,7 @@ describe("ProviderRuntimeReconcilerLive", () => {
     const reactor = {
       start: Effect.void,
       reconcileSettledOpenTurns: Effect.void,
+      drainProviderCommands: Effect.void,
     } satisfies OrchestrationReactorShape;
     const snapshotQuery = {
       listStaleInFlightThreadIds: () => Effect.succeed([THREAD_ID]),
@@ -440,8 +437,6 @@ describe("ProviderRuntimeReconcilerLive", () => {
       hasPendingEventsForThreads: () => Effect.succeed(false),
     } as unknown as ProviderRuntimeEventRepositoryShape;
 
-    // The start is only a minute old: far short of the 45-minute turn-age
-    // budget, so this can only settle through the injected stalled-start clock.
     const layer = makeProviderRuntimeReconcilerLive({
       staleAfterMs: 1,
       maxStalledStartAgeMs: 30_000,
@@ -487,6 +482,7 @@ describe("ProviderRuntimeReconcilerLive", () => {
         }),
     } as unknown as OrchestrationEngineShape;
     const reactor = {
+      drainProviderCommands: Effect.void,
       start: Effect.void,
       reconcileSettledOpenTurns: Effect.sync(reconcileSettledOpenTurns),
     } satisfies OrchestrationReactorShape;
@@ -546,7 +542,6 @@ describe("ProviderRuntimeReconcilerLive", () => {
     await Effect.gen(function* () {
       const reconciler = yield* ProviderRuntimeReconciler;
       yield* reconciler.reconcileNow;
-      // The projection can remain stale for another observation cycle.
       yield* reconciler.reconcileNow;
       bindingStatus = "error";
       providerSession = {
@@ -558,9 +553,6 @@ describe("ProviderRuntimeReconcilerLive", () => {
       yield* reconciler.reconcileNow;
     }).pipe(Effect.provide(layer), Effect.runPromise);
 
-    // Session repair dispatches first so a partial failure still unsticks the
-    // thread, and `updatedAt` is the dispatch time rather than the terminal
-    // session's original timestamp (which would freeze the staleness clock).
     expect(commands.map((command) => command.type)).toEqual([
       "thread.session.set",
       "thread.activity.append",

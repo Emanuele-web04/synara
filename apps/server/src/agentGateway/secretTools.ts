@@ -1,8 +1,3 @@
-// FILE: secretTools.ts
-// Purpose: Read a GitHub issue with a private, one-use token supplied by the user.
-// Layer: Agent Gateway tool (provider-neutral; every provider with the thread-scoped gateway)
-// Exports: makeAgentGatewaySecretTools
-
 import {
   SECRET_REQUEST_TOOL_NAME,
   SECRET_REQUESTED_ACTIVITY_KIND,

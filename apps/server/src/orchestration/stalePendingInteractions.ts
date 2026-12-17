@@ -1,24 +1,4 @@
-/**
- * stalePendingInteractions - one settlement shape for human requests whose
- * provider callback is provably gone.
- *
- * Approvals and structured user-input requests are answered through an
- * in-memory provider callback. That callback dies with its runtime (turn end,
- * session exit, process exit), while the durable
- * `projection_pending_interactions` row survives. An unsettled row with no
- * live callback is a question the UI keeps showing and no answer can ever
- * reach, so every code path that learns a callback is gone reports the row the
- * same way: a `provider.*.respond.failed` activity carrying the canonical stale
- * detail. The projection recognises that detail and moves the row to
- * terminal `confirmed` with `resolvedAt`, which drops the pending counts and
- * clears the question card even after the failure activity leaves the window.
- *
- * Callers: {@link module:startupTurnReconciliation} (process boundary) and the
- * runtime-event settlement in `Layers/ProviderRuntimeIngestion.ts`
- * (turn/session boundary).
- *
- * @module stalePendingInteractions
- */
+/** Provider callbacks die with their runtime while the durable pending row survives; settle it with a stale-detail failure activity. */
 import type { CommandId, OrchestrationCommand, ThreadId } from "@synara/contracts";
 import { EventId } from "@synara/contracts";
 import {
@@ -33,13 +13,6 @@ export type ThreadActivityAppendCommand = Extract<
   { readonly type: "thread.activity.append" }
 >;
 
-/**
- * True when a durable interaction row still expects an answer.
- *
- * `confirmed` rows are terminal. Everything else, including legacy `uncertain`
- * rows whose callback was invalidated without terminal settlement, still needs
- * to be closed when its runtime is gone.
- */
 export function isUnsettledPendingInteraction(
   row: Pick<ProjectionPendingInteraction, "status">,
 ): boolean {
@@ -52,15 +25,7 @@ export function pendingInteractionRequestKind(
   return interactionKind === "approval" ? "approval" : "user-input";
 }
 
-/**
- * Builds the activity command that settles one unanswerable request.
- *
- * `lifecycleGeneration` is optional and scopes the settlement to a single
- * runtime generation of the request. Omit it when nothing about the thread is
- * answerable any more (process restart): a generation-less settlement closes
- * every open instance of the request id in the timeline summary, whereas a
- * mismatched generation would leave the question card up.
- */
+/** Omit lifecycleGeneration when nothing is answerable (process restart); a mismatched generation would leave the question card up. */
 export function buildStalePendingRequestSettlementCommand(input: {
   readonly threadId: ThreadId;
   readonly commandId: CommandId;

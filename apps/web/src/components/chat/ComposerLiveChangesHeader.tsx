@@ -1,10 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: ComposerLiveChangesHeader.tsx
-// Purpose: Live file-changes capsule above the composer while a turn is running. The
-// caller supplies turn-scoped diff totals (or a null count before they land) and the
-// Review action target; clicking the capsule opens the review.
-// Layer: Chat composer UI
-// Exports: ComposerLiveChangesHeader
 
 import { ChangesIcon } from "~/lib/icons";
 import { ComposerCapsule } from "./ComposerCapsule";
@@ -15,8 +9,7 @@ interface ComposerLiveChangesHeaderProps {
   fileCount: number | null;
   additions: number;
   deletions: number;
-  // Explicit `| undefined` (not just `?`) so callers can pass a conditionally-absent
-  // handler under exactOptionalPropertyTypes; the capsule is static when omitted.
+  // Explicit `| undefined` so callers can pass a conditionally absent handler under exactOptionalPropertyTypes.
   onReview?: (() => void) | undefined;
 }
 

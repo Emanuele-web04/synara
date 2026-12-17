@@ -1,8 +1,3 @@
-// FILE: rpcTransportFailure.test.ts
-// Purpose: Verifies transport-failure classification, delivery tagging, and the
-//          redacted diagnostic shape that must never leak raw causes.
-// Layer: Web transport helper tests
-
 import { RpcClientError } from "effect/unstable/rpc";
 import { Socket } from "effect/unstable/socket";
 import { describe, expect, it } from "vitest";

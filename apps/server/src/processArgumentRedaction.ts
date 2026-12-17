@@ -27,10 +27,7 @@ function redactSensitiveEnvironmentRemainder(args: string): string {
       continue;
     }
 
-    // Process-table APIs flatten argv into one string and may discard the
-    // quotes around a value containing spaces. Once a secret assignment
-    // starts, its true boundary is therefore unknowable; fail closed instead
-    // of exposing a suffix of the credential in diagnostics.
+    // Process-table APIs flatten argv and may drop quotes around values with spaces, so a secret's boundary is unknowable; fail closed.
     return `${args.slice(0, valueStart)}[redacted]`;
   }
   return args;
@@ -157,9 +154,7 @@ function boundedShellAssignmentValueEnd(
         continue;
       }
       if (activeCommandExpansion() && args.startsWith("<<", index)) {
-        // Correctly skipping a heredoc requires parsing its quoted delimiter
-        // and later body. Diagnostics must fail closed instead of treating
-        // shell-looking heredoc data as real command-substitution syntax.
+        // Skipping a heredoc needs parsing its delimiter and body; fail closed rather than treat heredoc data as command substitution.
         return args.length;
       }
       const activeCase = expansion.kind === "command" ? expansion.cases.at(-1) : undefined;
@@ -317,8 +312,6 @@ function boundedShellAssignmentValueEnd(
       continue;
     }
     if (args.startsWith("<(", index) || args.startsWith(">(", index)) {
-      // Parsing process-substitution bodies would require yet another shell
-      // grammar branch. Preserve no suffix when their boundary is ambiguous.
       return args.length;
     }
     if (character === "(") return args.length;

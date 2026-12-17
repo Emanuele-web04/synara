@@ -1,11 +1,3 @@
-// FILE: useProjectAgent.browser.tsx
-// Purpose: Covers the project-agent hook's stream handling — config-upserted
-//          derives `configured` and loads the lists on the first configure,
-//          refreshes only the thread index on later config/task events, and a
-//          second instance's unmount does not unsubscribe the first.
-// Layer: Chat UI hook browser tests
-// Depends on: useProjectAgent plus a stubbed nativeApi.
-
 import "~/index.css";
 
 import {
@@ -15,9 +7,12 @@ import {
   ProjectTask,
   ProjectTaskId,
   ThreadId,
+  type ProjectDocumentHead,
+  type ProjectThreadIndexEntry,
   type ProjectAgentOverview,
   type ProjectAgentStreamEvent,
 } from "@synara/contracts";
+import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
 import { page } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -33,8 +28,8 @@ const harness = vi.hoisted(() => {
         getOverview: vi.fn(),
         listTasks: vi.fn(async () => ({ tasks: [] })),
         listActivity: vi.fn(async () => ({ activity: [], nextCursor: null })),
-        listDocuments: vi.fn(async () => ({ documents: [] })),
-        listThreadIndex: vi.fn(async () => ({ threads: [] })),
+        listDocuments: vi.fn(async () => ({ documents: [] as ProjectDocumentHead[] })),
+        listThreadIndex: vi.fn(async () => ({ threads: [] as ProjectThreadIndexEntry[] })),
         subscribe: vi.fn(async () => undefined),
         unsubscribe: vi.fn(async () => undefined),
         onEvent: vi.fn((listener: (event: unknown) => void) => {
@@ -97,17 +92,41 @@ function emitProjectAgentEvent(event: ProjectAgentStreamEvent) {
   harness.listeners.forEach((listener) => listener(event));
 }
 
-function Probe({ enabled = true }: { enabled?: boolean }) {
-  const agent = useProjectAgent({ projectId: PROJECT_ID, enabled });
+function Probe({
+  enabled = true,
+  projectId = PROJECT_ID,
+}: {
+  enabled?: boolean;
+  projectId?: ProjectId;
+}) {
+  const agent = useProjectAgent({ projectId, enabled });
   return (
     <output data-testid="agent-probe">
       {JSON.stringify({
         configured: agent.overview?.configured ?? null,
         tasks: agent.tasks.length,
         threads: agent.threads.length,
+        revisions: agent.documents.map((doc) => doc.revision),
+        error: agent.error,
       })}
     </output>
   );
+}
+
+function workerIndex(): { threads: ProjectThreadIndexEntry[] } {
+  return {
+    threads: [
+      {
+        projectId: PROJECT_ID,
+        threadId: ThreadId.makeUnsafe("worker-a"),
+        excluded: false,
+        archived: false,
+        summaryStatus: "pending",
+        lastUpdatedAt: null,
+        lastSummarizedAt: null,
+      },
+    ],
+  };
 }
 
 describe("useProjectAgent", () => {
@@ -117,9 +136,80 @@ describe("useProjectAgent", () => {
     harness.api.projectAgent.getOverview.mockResolvedValue(overview());
   });
 
+  it("drops the previous Hub index before a failed switch can expose a foreign worker", async () => {
+    const other = ProjectId.makeUnsafe("hub-b");
+    const api = harness.api.projectAgent;
+    api.getOverview.mockResolvedValueOnce(overview({ configured: true, config: configPayload() }));
+    api.listThreadIndex.mockResolvedValueOnce(workerIndex());
+    const screen = await render(<Probe />);
+    const output = page.getByTestId("agent-probe");
+    await expect.element(output).toHaveTextContent('"threads":1');
+    api.getOverview.mockResolvedValueOnce(
+      overview({ projectId: other, configured: true, config: configPayload(other) }),
+    );
+    api.listTasks.mockRejectedValueOnce(new Error("offline"));
+    api.listThreadIndex.mockRejectedValueOnce(new Error("no index"));
+    await screen.rerender(<Probe projectId={other} />);
+    await expect.element(output).toHaveTextContent("offline");
+    await expect.element(output).toHaveTextContent('"threads":0');
+    await screen.unmount();
+  });
+
+  it("ignores an earlier visit after A to B to A and keeps successful sections on retry", async () => {
+    const api = harness.api.projectAgent;
+    const delayed = deferred<{ threads: ProjectThreadIndexEntry[] }>();
+    const other = ProjectId.makeUnsafe("hub-b");
+    api.getOverview.mockResolvedValue(overview({ configured: true, config: configPayload() }));
+    api.listThreadIndex.mockReturnValueOnce(delayed.promise);
+    const screen = await render(<Probe />);
+    const output = page.getByTestId("agent-probe");
+    await vi.waitFor(() => expect(api.listThreadIndex).toHaveBeenCalledOnce());
+    api.getOverview.mockResolvedValueOnce(overview({ projectId: other }));
+    await screen.rerender(<Probe projectId={other} />);
+    await expect.element(output).toHaveTextContent('"configured":false');
+    api.listTasks.mockRejectedValueOnce(new Error("tasks unavailable"));
+    api.listThreadIndex.mockResolvedValueOnce(workerIndex());
+    await screen.rerender(<Probe />);
+    await expect.element(output).toHaveTextContent("tasks unavailable");
+    delayed.resolve({ threads: [] });
+    await delayed.promise;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await expect.element(output).toHaveTextContent('"threads":1');
+    await screen.unmount();
+    expect(harness.listeners.size).toBe(0);
+  });
+
+  it("keeps the newest revision per document when a listing races streamed edits", async () => {
+    const api = harness.api.projectAgent;
+    const pending = deferred<{ documents: ProjectDocumentHead[] }>();
+    const head = (logicalPath: string, revision: number): ProjectDocumentHead => ({
+      projectId: PROJECT_ID,
+      logicalPath,
+      revision,
+      contentHash: "hash",
+      diskHash: null,
+      conflictPending: false,
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    });
+    api.getOverview.mockResolvedValueOnce(overview({ configured: true, config: configPayload() }));
+    api.listDocuments.mockReturnValueOnce(pending.promise);
+    const screen = await render(<Probe />);
+    await vi.waitFor(() => expect(api.listDocuments).toHaveBeenCalledOnce());
+    for (const [path, revision] of [
+      ["instructions.md", 3],
+      ["decisions.md", 1],
+      ["instructions.md", 2],
+    ] as const) {
+      emitProjectAgentEvent({ type: "document-head-updated", head: head(path, revision) });
+    }
+    const output = page.getByTestId("agent-probe");
+    await expect.element(output).toHaveTextContent('"revisions":[3,1]');
+    pending.resolve({ documents: [head("instructions.md", 2), head("decisions.md", 4)] });
+    await expect.element(output).toHaveTextContent('"revisions":[3,4]');
+    await screen.unmount();
+  });
+
   it("derives configured and loads the lists on the first config-upserted", async () => {
-    // After the configure write the server's getOverview reports configured —
-    // the transition load must not regress to a stale unconfigured payload.
     harness.api.projectAgent.getOverview
       .mockResolvedValueOnce(overview())
       .mockResolvedValue(
@@ -137,7 +227,6 @@ describe("useProjectAgent", () => {
       expect(harness.api.projectAgent.listActivity).toHaveBeenCalledOnce();
       expect(harness.api.projectAgent.listDocuments).toHaveBeenCalledOnce();
     });
-    // The transition load doubles as the second getOverview.
     expect(harness.api.projectAgent.getOverview).toHaveBeenCalledTimes(2);
   });
 

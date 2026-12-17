@@ -1,9 +1,3 @@
-// FILE: AddProviderAccountDialog.tsx
-// Purpose: Collects what a new provider account needs — which provider it runs, its
-//   label, the routing id derived from that label, an accent, and its own paths.
-// Layer: Settings UI components
-// Depends on: dialog primitives, settings select control, account presentation helpers.
-
 import type { ProviderKind } from "@synara/contracts";
 import { type FormEvent, useId, useState } from "react";
 
@@ -31,7 +25,6 @@ import { SettingsSelectControl } from "../SettingControls";
 import { useTranslation } from "~/i18n";
 
 export type AddProviderAccountConfigField = {
-  /** Key written into the account's launch config. */
   readonly key: string;
   readonly label: string;
   readonly placeholder: string;
@@ -43,7 +36,6 @@ export type AddProviderAccountInput = {
   readonly instanceId: string;
   readonly displayName: string;
   readonly accentColor: string | undefined;
-  /** Only the config fields the user filled in. */
   readonly config: Readonly<Record<string, string>>;
 };
 
@@ -52,7 +44,6 @@ export function AddProviderAccountDialog(props: {
   onOpenChange: (open: boolean) => void;
   providers: ReadonlyArray<{ readonly provider: ProviderKind; readonly label: string }>;
   initialProvider: ProviderKind;
-  /** Every account id already in use, across providers. */
   existingIds: ReadonlySet<string>;
   configFieldsFor: (provider: ProviderKind) => ReadonlyArray<AddProviderAccountConfigField>;
   onAdd: (input: AddProviderAccountInput) => void;
@@ -62,13 +53,11 @@ export function AddProviderAccountDialog(props: {
   const formId = useId();
   const [provider, setProvider] = useState(props.initialProvider);
   const [label, setLabel] = useState("");
-  // Null while the id still follows the label; typing in the field detaches it for good.
   const [idOverride, setIdOverride] = useState<string | null>(null);
   const [accentColor, setAccentColor] = useState<string | undefined>(undefined);
   const [config, setConfig] = useState<Record<string, string>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
-  // Start from a blank form every time the dialog opens.
   const [wasOpen, setWasOpen] = useState(props.open);
   if (wasOpen !== props.open) {
     setWasOpen(props.open);

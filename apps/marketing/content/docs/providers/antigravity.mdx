@@ -37,6 +37,9 @@ agy
 
 Antigravity first checks the operating system’s secure keyring. If no valid session exists, it opens Google Sign-In in a browser. In an SSH or remote session, it can print an authorization URL and accept the resulting code in the terminal.
 
+Antigravity 1.5.17 and newer can also sign in with `agy login` without opening the interactive CLI.
+Synara uses it when you sign in to an Antigravity account from **Settings**.
+
 To remove stored credentials from an interactive Antigravity session, use:
 
 ```text
@@ -118,6 +121,12 @@ When the session reports Antigravity 1.5.0 or newer, use **Steer** to send a fol
 Subagent activity shows the role and prompt for each launch. Synara shows child details when the active Antigravity profile identifies which launch owns the child.
 
 Antigravity keeps its own settings and conversation data. Changes to its permission mode, sandbox, model, hooks, or workspace trust can alter behavior even when the same task is opened through Synara.
+
+## Inspect a project in Plan mode
+
+Synara uses native Plan when Antigravity offers it. File reads, searches, supported Synara reads and limited inspection commands such as `pwd` can request one-time permission. A pre-authorized coordinator can perform supported Synara reads directly. Edits and arbitrary shell commands stay blocked. Review the request to leave Plan before implementation begins.
+
+Source evidence: Synara v2.4.0 `docs/providers.md`.
 
 ## Updating
 

@@ -3,11 +3,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { columnExists } from "./schemaHelpers.ts";
 
-/**
- * Standalone sidechats (asked about a GitHub item, with no source thread) store what they are
- * about. Additive and nullable: every existing thread reads back as `null`, and a Stable build
- * that never writes the column ignores it.
- */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

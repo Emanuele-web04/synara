@@ -1,8 +1,3 @@
-/**
- * OmpAdapter - Oh My Pi (OMP) ACP implementation of the generic provider contract.
- *
- * @module OmpAdapter
- */
 import { ServiceMap } from "effect";
 
 import type { ProviderAdapterError } from "../Errors.ts";

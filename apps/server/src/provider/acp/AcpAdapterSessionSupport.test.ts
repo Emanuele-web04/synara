@@ -8,6 +8,11 @@ import {
   forkAcpAdapterTurnIdleWatchdog,
   recordAcpSessionCost,
   resolveAcpSessionCwd,
+  readAcpResumeSessionId,
+  setAcpDiscoveryCacheEntry,
+  isRenderableAcpAssistantDelta,
+  isAcpNestedTaskToolCall,
+  shouldIgnoreAcpInterrupt,
   resolveRequestedAcpSessionModeId,
   resolveAcpTurnInteractionMode,
   scopeAcpRuntimeItemIdForTurn,
@@ -190,30 +195,81 @@ describe("ACP adapter session support", () => {
     ).toBe("  preserve spacing  ");
   });
 
-  it("resolves explicit, session, and server fallback working directories in order", () => {
+  it("resolves explicit, session, server and home working directories in order", () => {
+    const server = { cwd: "/server", homeDir: "/home/test" };
+    expect(resolveAcpSessionCwd("/explicit", server, "/session")).toBe("/explicit");
+    expect(resolveAcpSessionCwd(undefined, server, "/session")).toBe("/session");
+    expect(resolveAcpSessionCwd(undefined, server)).toBe("/server");
+    expect(resolveAcpSessionCwd(" ", { ...server, cwd: "" })).toBe("/home/test");
+  });
+
+  it.each(["droid", "omp", "grok", "devin"])(
+    "scopes reused %s item ids while preserving the original tool id",
+    (provider) => {
+      const id = `assistant:${provider}-session:segment:5`;
+      for (const turn of ["turn-a", "turn-b"]) {
+        expect(scopeAcpRuntimeItemIdForTurn(provider, TurnId.makeUnsafe(turn), id)).toBe(
+          `${provider}:${turn}:${id}`,
+        );
+      }
+      const scoped = scopeAcpToolCallStateForTurn(provider, TurnId.makeUnsafe("turn-a"), {
+        toolCallId: "call-1",
+        kind: "execute",
+        status: "completed",
+        title: "Ran command",
+        data: { toolCallId: "call-1" },
+      });
+      expect(scoped.toolCallId).toBe(`${provider}:turn-a:call-1`);
+      expect(scoped.data).toMatchObject({ toolCallId: "call-1", providerToolCallId: "call-1" });
+    },
+  );
+
+  it.each([
+    ["assistant_text", "done", true],
+    ["assistant_text", "   ", false],
+    ["reasoning_text", "thinking", false],
+  ] as const)("checks visible content of %s %j", (streamKind, text, expected) => {
+    expect(isRenderableAcpAssistantDelta({ streamKind, text })).toBe(expected);
+  });
+
+  it("recognizes parent task rows by title or nested task input", () => {
+    const call = { toolCallId: "task-1", status: "pending" as const, data: {} };
+    expect(isAcpNestedTaskToolCall({ ...call, title: "Task" })).toBe(true);
     expect(
-      resolveAcpSessionCwd({
-        inputCwd: "/explicit",
-        sessionCwd: "/session",
-        serverCwd: "/server",
-        homeDir: "/home/test",
-      }),
-    ).toBe("/explicit");
-    expect(
-      resolveAcpSessionCwd({
-        inputCwd: undefined,
-        sessionCwd: "/session",
-        serverCwd: "/server",
-        homeDir: "/home/test",
-      }),
-    ).toBe("/session");
-    expect(
-      resolveAcpSessionCwd({
-        inputCwd: undefined,
-        serverCwd: "/server",
-        homeDir: "/home/test",
-      }),
-    ).toBe("/server");
+      isAcpNestedTaskToolCall({ ...call, data: { rawInput: { subagent_type: "worker" } } }),
+    ).toBe(true);
+    expect(isAcpNestedTaskToolCall({ ...call, title: "Read" })).toBe(false);
+  });
+
+  it("ignores delayed stops while starting up or working on another turn", () => {
+    const old = TurnId.makeUnsafe("turn-a");
+    const active = TurnId.makeUnsafe("turn-b");
+    expect(shouldIgnoreAcpInterrupt(old, active)).toBe(true);
+    expect(shouldIgnoreAcpInterrupt(old, undefined)).toBe(true);
+    expect(shouldIgnoreAcpInterrupt(active, active)).toBe(false);
+    expect(shouldIgnoreAcpInterrupt(undefined, active)).toBe(false);
+  });
+
+  it("reads only nonempty session ids from matching resume cursor versions", () => {
+    expect(readAcpResumeSessionId({ schemaVersion: 1, sessionId: " id " }, 1)).toBe("id");
+    for (const cursor of [
+      null,
+      [],
+      { schemaVersion: 1, sessionId: " " },
+      { schemaVersion: 2, sessionId: "id" },
+    ]) {
+      expect(readAcpResumeSessionId(cursor, 1)).toBeUndefined();
+    }
+  });
+
+  it("evicts the oldest discovery entry while preserving a refreshed key", () => {
+    const cache = new Map<string, number>();
+    for (let i = 0; i < 16; i++) setAcpDiscoveryCacheEntry(cache, String(i), i);
+    setAcpDiscoveryCacheEntry(cache, "0", 20);
+    setAcpDiscoveryCacheEntry(cache, "16", 16);
+    expect(cache.size).toBe(16);
+    expect(cache.get("0")).toBe(20);
+    expect(cache.has("1")).toBe(false);
   });
 
   it("runs the shared turn watchdog from adapter lifecycle state", async () => {
@@ -263,9 +319,6 @@ describe("ACP adapter session support", () => {
         pollMs: 1,
       }),
     );
-    // Simulate the notification consumer handling queued events asynchronously,
-    // as happens across two consecutive turns whose trailing updates are still
-    // in flight when the prompt response resolves.
     setTimeout(() => {
       processed = 3;
     }, 10);

@@ -218,7 +218,6 @@ describe("account device registration", () => {
       refreshToken: "replacement-refresh",
     };
     const replacementKey = await generateSyncKey();
-    // Exercise the real coordinator while keeping its production feature gate closed.
     const gate = vi
       .spyOn(remoteFeaturePolicy, "requireHostSecretsSync")
       .mockImplementation(() => {});

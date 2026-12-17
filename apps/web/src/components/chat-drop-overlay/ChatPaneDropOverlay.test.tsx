@@ -1,8 +1,3 @@
-// FILE: ChatPaneDropOverlay.test.tsx
-// Purpose: Cover pure drop-zone helpers (hit-test and drag-payload guard) used by the overlay.
-// Layer: UI helpers test
-// Targets: getDropZoneFromPointer, isThreadDragPayloadAllowed.
-
 import { describe, expect, it } from "vitest";
 import { ThreadId } from "@synara/contracts";
 

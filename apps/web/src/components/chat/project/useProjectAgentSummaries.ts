@@ -15,7 +15,6 @@ import { projectAgentOverviewConfigured } from "./projectAgentOverview.logic";
 type ProjectAgentSummariesState = {
   summariesByProjectId: ReadonlyMap<ProjectId, ProjectAgentSummary>;
   loaded: boolean;
-  // Only a completed list carries member lists. Stream rows land without them.
   membersLoaded: boolean;
   setSummaries: (
     summaries: readonly ProjectAgentSummary[],
@@ -41,14 +40,11 @@ function summaryFromOverview(
     revision: overview.config?.revision ?? 0,
     pausedAt: overview.config?.pausedAt ?? null,
     archivedAt: overview.config?.archivedAt ?? null,
-    // The overview has no member-index field; only listSummaries knows it.
     memberThreadIds: previous?.memberThreadIds,
     needsYouThreadIds: overview.workers
       ? overview.workers.filter((worker) => worker.needsYou).map((worker) => worker.threadId)
       : previous?.needsYouThreadIds,
     linkedProjectIds: overview.linkedProjectIds,
-    // The goal text the dialog writes lives on the config; the authorized goal
-    // row is a separate signal — either one counts as "has a goal".
     hasGoal: overview.goal !== null || (overview.config?.goal?.trim().length ?? 0) > 0,
     instructionsConfigured: previous?.instructionsConfigured,
   };
@@ -73,18 +69,13 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
             (Object.keys({ ...baseline, ...summary }) as (keyof ProjectAgentSummary)[]).some(
               (key) => key !== "memberThreadIds" && baseline[key] !== summary[key],
             ));
-        // A member-only patch must not replace fresh list status. Keep newer metadata,
-        // including a row created while the request's older snapshot was loading.
         if (
           newerRevision ||
           (metadataChangedDuringRequest && (!incoming || incoming.revision <= summary.revision))
         ) {
           next.set(projectId, summary);
-          // A Hub created during the request has no member list yet.
           if (!incoming) membersLoaded = false;
         }
-        // Members merge apart from the revision, which index writes do not bump. The list
-        // wins, plus ids a live index row added while it was loading.
         if (incoming) {
           const baselineMembers = new Set(requestBaseline?.get(projectId)?.memberThreadIds ?? []);
           const addedMembers = changedDuringRequest
@@ -113,9 +104,7 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
       );
       return { summariesByProjectId: next, loaded: true };
     }),
-  // Effects (the debounced re-list) stay out of the `set` updaters — a state
-  // updater must be pure; scheduling inside one fires on every re-evaluation
-  // and can loop the refresh it was meant to coalesce.
+  // Keep effects out of `set` updaters: scheduling inside one fires on every re-evaluation and can loop the refresh.
   applyEvent: (event) => {
     if (event.type === "snapshot") {
       set((current) => {
@@ -143,9 +132,13 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
           coordinatorIcon: event.config.coordinatorIcon ?? null,
           coordinatorColor: event.config.coordinatorColor ?? null,
           coordinatorStatus:
-            previous?.coordinatorStatus && previous.coordinatorStatus !== "unconfigured"
-              ? previous.coordinatorStatus
-              : "idle",
+            event.config.pausedAt != null
+              ? "paused"
+              : previous?.coordinatorStatus &&
+                  previous.coordinatorStatus !== "unconfigured" &&
+                  previous.pausedAt == null
+                ? previous.coordinatorStatus
+                : "idle",
           revision: event.config.revision,
           pausedAt: event.config.pausedAt ?? null,
           archivedAt: event.config.archivedAt ?? null,
@@ -169,10 +162,12 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
           pausedAt: previous.pausedAt ?? null,
           archivedAt: previous.archivedAt ?? null,
           coordinatorStatus:
-            event.goal.status === "paused"
+            previous.pausedAt != null || event.goal.status === "paused"
               ? "paused"
               : event.goal.status === "active"
-                ? "running"
+                ? previous.coordinatorStatus === "running"
+                  ? "running"
+                  : "idle"
                 : event.goal.status === "stopped"
                   ? "stopped"
                   : previous.coordinatorStatus,
@@ -180,13 +175,10 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
         });
         return { summariesByProjectId: next };
       });
-      // A goal stop can't see config.goal here — the debounced re-list lands
-      // the authoritative union of both goal signals.
       scheduleProjectAgentSummariesRefresh();
       return;
     }
     if (event.type === "document-head-updated") {
-      // instructions.md content feeds the "Write instructions" chip state.
       if (event.head.logicalPath === "instructions.md") {
         scheduleProjectAgentSummariesRefresh();
       }
@@ -196,9 +188,6 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
       set((current) => {
         const previous = current.summariesByProjectId.get(event.projectId);
         if (!previous) return current;
-        // A live index row is a member now, before the re-list lands. An excluded
-        // or archived row proves nothing: a task assignment can keep the thread,
-        // so the re-list owns removals.
         const memberThreadIds = new Set(previous.memberThreadIds ?? []);
         const known = memberThreadIds.size;
         for (const row of event.threads) {
@@ -213,9 +202,6 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
       return;
     }
     if (event.type === "task-upserted" || event.type === "work-item-upserted") {
-      // Task assignments change member threads; a coalesced re-list picks them
-      // up. activity-appended no longer refreshes — group activity lands dozens
-      // of rows per turn and none of them change the summary row.
       scheduleProjectAgentSummariesRefresh();
     }
   },
@@ -226,8 +212,6 @@ let summariesRefreshConsumers = 0;
 let stopSummariesRefresh: (() => void) | null = null;
 const SUMMARIES_POLL_INTERVAL_MS = 30_000;
 
-// Closed Hubs have no project stream subscription. One shared visible poll keeps
-// their recovery badges current without subscribing every Hub in the workspace.
 function retainSummariesRefresh(): () => void {
   summariesRefreshConsumers += 1;
   if (summariesRefreshConsumers === 1) {
@@ -264,8 +248,6 @@ export function coordinatorThreadIdSet(
   return ids;
 }
 
-// One Set per summaries-map reference: returning a fresh Set each render used to churn
-// every downstream memo dep even when no coordinator id changed.
 const coordinatorThreadIdSetCache = new WeakMap<
   ReadonlyMap<ProjectId, ProjectAgentSummary>,
   ReadonlySet<string>
@@ -281,11 +263,6 @@ function cachedCoordinatorThreadIdSet(
   return next;
 }
 
-/**
- * The hidden coordinator threads, read from the summaries the sidebar keeps loaded and
- * live. For surfaces beside the sidebar that only filter threads; they do not start
- * another load or event subscription.
- */
 export function useCoordinatorThreadIds(): ReadonlySet<string> {
   return cachedCoordinatorThreadIdSet(
     useProjectAgentSummariesStore((state) => state.summariesByProjectId),
@@ -295,9 +272,6 @@ export function useCoordinatorThreadIds(): ReadonlySet<string> {
 const SUMMARIES_REFRESH_DEBOUNCE_MS = 400;
 let summariesRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Summaries feed the sidebar's configured/status affordances even for projects
-// whose panel is closed, where no open project-agent subscription patches them
-// through. The always-on automation stream schedules one coalesced re-list.
 function scheduleProjectAgentSummariesRefresh() {
   if (summariesRefreshTimer !== null) return;
   summariesRefreshTimer = setTimeout(() => {
@@ -317,11 +291,9 @@ export async function loadProjectAgentSummaries(): Promise<void> {
     try {
       const requestBaseline = useProjectAgentSummariesStore.getState().summariesByProjectId;
       const result = await api.projectAgent.listSummaries({});
-      useProjectAgentSummariesStore.getState().setSummaries(result.summaries, requestBaseline);
-    } catch {
-      // Preserve membership and cards through a transient failure. The shared
-      // visible poll (including an unfinished initial load) retries next period.
-    }
+      if (api.projectAgent.listSummaries === readNativeApi()?.projectAgent?.listSummaries)
+        useProjectAgentSummariesStore.getState().setSummaries(result.summaries, requestBaseline);
+    } catch {}
   })().finally(() => {
     summariesLoadPromise = null;
   });

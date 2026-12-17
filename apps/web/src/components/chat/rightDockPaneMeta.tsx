@@ -1,8 +1,3 @@
-// FILE: rightDockPaneMeta.tsx
-// Purpose: Shared semantic metadata (icon + label) for right-dock pane kinds.
-// Layer: Chat right-dock UI primitives
-// Exports: per-kind meta map, launcher items, and pane label/icon resolvers.
-
 import type { ReactNode } from "react";
 import { t } from "~/i18n";
 
@@ -39,9 +34,6 @@ export interface RightDockLauncherItem extends RightDockPaneMeta {
 
 export const RIGHT_DOCK_PANE_META: Record<RightDockPaneKind, RightDockPaneMeta> = {
   browser: { label: "Browser", Icon: GlobeIcon },
-  // The contracts stay platform-neutral ("device") so Android emulators can plug
-  // in later, but the only backend today is the iOS Simulator, so that is what
-  // the label says.
   device: { label: "iOS Simulator", Icon: DeviceMobileIcon },
   diff: { label: "Diff", Icon: DiffIcon },
   explorer: { label: "Explorer", Icon: FoldersIcon },
@@ -51,6 +43,7 @@ export const RIGHT_DOCK_PANE_META: Record<RightDockPaneKind, RightDockPaneMeta> 
   git: { label: "Git Graph", Icon: GitCommitIcon },
   pullRequest: { label: "Pull request", Icon: GitPullRequestIcon },
   subagents: { label: "Subagents", Icon: BotIcon },
+  artifact: { label: "Artifact", Icon: GlobeIcon },
   canvas: { label: "Synara Design", Icon: CanvasIcon },
   backgroundTasks: { label: "Background tasks", Icon: BackgroundTrayIcon },
 };
@@ -66,20 +59,16 @@ const RIGHT_DOCK_PANE_LABEL_KEYS: Record<RightDockPaneKind, string> = {
   git: "chat:git",
   pullRequest: "git:general_environmentPullRequest",
   subagents: "chat:subagents",
+  artifact: "workspace:artifactTitle",
   canvas: "workspace:canvasTitle",
   backgroundTasks: "chat:backgroundTasks",
 };
 
-// Neutral fallback for any pane kind we no longer recognize (e.g. stale
-// persisted state). Persisted dock state is sanitized on rehydrate, so this is
-// only a defensive guard to keep a single bad pane from crashing render.
 const FALLBACK_RIGHT_DOCK_PANE_META: RightDockPaneMeta = {
   label: "Panel",
   Icon: InfoIcon,
 };
 
-// Always resolve pane meta through this helper instead of indexing the map
-// directly, so an unknown kind degrades gracefully rather than throwing.
 export function getRightDockPaneMeta(
   kind: RightDockPaneKind,
   translate: typeof t = t,
@@ -88,10 +77,6 @@ export function getRightDockPaneMeta(
   return { ...meta, label: translate(RIGHT_DOCK_PANE_LABEL_KEYS[kind] ?? "common:panel") };
 }
 
-// Empty-dock launchers prioritize the everyday workspace tools. Review only
-// appears when the selected diff scope contains changes, Git is gated by
-// repository discovery, and Explorer needs a concrete workspace. Context-only
-// file and pull-request panes continue to open from their owning surfaces.
 const RIGHT_DOCK_LAUNCHER_ORDER: readonly RightDockPaneKind[] = [
   "diff",
   "terminal",
@@ -114,11 +99,6 @@ export function resolveRightDockLauncherItems(
     hasWorkspace: boolean;
     hasGitRepository: boolean;
     hasReview: boolean;
-    /**
-     * Simulators need a macOS server with Xcode. Off macOS the entry is hidden
-     * outright rather than shown disabled: there is nothing the user could do
-     * from this machine to make it work.
-     */
     hasDeviceSupport?: boolean;
   },
   translate: typeof t = t,
@@ -148,8 +128,6 @@ export function resolveRightDockLauncherItems(
   });
 }
 
-// Resolves a tab label, preferring caller-provided per-pane overrides (e.g. the
-// embedded sidechat thread title) before falling back to the kind label.
 export function resolveRightDockPaneLabel(
   pane: RightDockPane,
   overrides?: Record<string, string | undefined>,
@@ -183,11 +161,6 @@ export function buildRightDockPaneLabelOverrides(
   return Object.keys(overrides).length > 0 ? overrides : undefined;
 }
 
-// Resolves a tab glyph: file panes show the per-file-type icon (matching the
-// pane header and explorer rows), every other pane uses its kind icon. The file
-// glyph inherits the tab's muted foreground color (colorMode="inherit") instead
-// of its extension color, so dock tabs read like the changed-file rows rather
-// than carrying a loud per-type tint.
 export function resolveRightDockPaneIcon(pane: RightDockPane): ReactNode {
   if (pane.kind === "file" && pane.filePath) {
     return (

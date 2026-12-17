@@ -4,6 +4,10 @@ import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
 import { cn } from "~/lib/utils";
 import { APP_TRANSLUCENT_POPUP_SURFACE_CLASS_NAME } from "../chat/composerPickerStyles";
+import { inPortalContainer } from "./portalContainer";
+
+/** Opens in the trigger's own window (see portalContainer.tsx). */
+const PopoverContainedPortal = inPortalContainer(PopoverPrimitive.Portal);
 
 const PopoverCreateHandle = PopoverPrimitive.createHandle;
 
@@ -41,7 +45,7 @@ function PopoverPopup({
   const alignOffset = alignOffsetProp ?? 0;
   const tooltipStyle = tooltipStyleProp ?? false;
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverContainedPortal>
       <PopoverPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
@@ -75,7 +79,7 @@ function PopoverPopup({
           </PopoverPrimitive.Viewport>
         </PopoverPrimitive.Popup>
       </PopoverPrimitive.Positioner>
-    </PopoverPrimitive.Portal>
+    </PopoverContainedPortal>
   );
 }
 

@@ -1,8 +1,3 @@
-// FILE: SidebarGroupsSurface.browser.tsx
-// Purpose: Verifies the Groups sidebar surface — empty state, group expansion,
-//          coordinator row ordering, and legacy Studio container adoption.
-// Layer: Browser UI test
-
 import "../index.css";
 
 import { ProjectId, ThreadId, type ProjectAgentSummary } from "@synara/contracts";
@@ -11,6 +6,8 @@ import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
 const harness = vi.hoisted(() => ({
+  configure: vi.fn(),
+
   dispatchCommand: vi.fn(async (_command: unknown) => ({ sequence: 1 })),
   listSummaries: vi.fn(
     async (): Promise<{ summaries: ProjectAgentSummary[] }> => ({ summaries: [] }),
@@ -20,6 +17,7 @@ const harness = vi.hoisted(() => ({
 
 const api = {
   projectAgent: {
+    configure: harness.configure,
     listSummaries: harness.listSummaries,
     onEvent: () => () => {},
   },
@@ -31,7 +29,24 @@ const api = {
       };
     },
   },
-  orchestration: { dispatchCommand: harness.dispatchCommand },
+  orchestration: {
+    dispatchCommand: harness.dispatchCommand,
+    getShellSnapshot: async () => {
+      const created = harness.dispatchCommand.mock.calls.at(-1)?.[0] as { projectId: ProjectId };
+      return {
+        projects: [
+          {
+            id: created.projectId,
+            kind: "group",
+            title: "Atlas",
+            workspaceRoot: GROUPS_ROOT + "/atlas",
+          },
+        ],
+        threads: [],
+        snapshotSequence: 1,
+      };
+    },
+  },
 };
 
 vi.mock("../nativeApi", () => ({
@@ -45,6 +60,7 @@ import { useStore } from "../store";
 import { usePinnedProjectAgentsStore } from "../pinnedProjectAgentsStore";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
+
 import { isGroupContainerProject } from "../lib/groupProjects";
 import type { Project, SidebarThreadSummary } from "../types";
 import { SidebarProvider } from "./ui/sidebar";
@@ -140,6 +156,7 @@ function Harness(props: { threadsHydrated: boolean; callbacks: Callbacks }) {
   return (
     <SidebarProvider>
       <SidebarGroupsSurface
+        defaultModelSelection={{ provider: "codex", model: "gpt-5-codex" }}
         groupProjects={groupProjects}
         projectSidebarDataById={props.callbacks.dataById}
         threadsHydrated={props.threadsHydrated}
@@ -229,6 +246,8 @@ let mountedRoot: { unmount(): void | Promise<void> } | null = null;
 
 describe("SidebarGroupsSurface", () => {
   beforeEach(() => {
+    harness.configure.mockReset();
+
     harness.dispatchCommand.mockClear();
     harness.listSummaries.mockReset();
     harness.listSummaries.mockResolvedValue({ summaries: [] });
@@ -241,9 +260,84 @@ describe("SidebarGroupsSurface", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await page.viewport(1280, 800);
     await mountedRoot?.unmount();
     mountedRoot = null;
+  });
+
+  it.each([false, true])(
+    "creates one container without starting a turn (retry after lost setup reply: %s)",
+    async (retry) => {
+      const { callbacks } = await mount({ projects: [], threadsHydrated: true });
+      vi.spyOn(useStore.getState(), "syncServerShellSnapshot").mockImplementation(() => {});
+      harness.configure.mockImplementation(async ({ projectId }) => ({
+        projectId,
+        config: { projectId, coordinatorThreadId: THREAD_A, coordinatorName: "Atlas", revision: 1 },
+        linkedProjectIds: [],
+        coordinatorStatus: "idle",
+      }));
+      if (retry) harness.configure.mockRejectedValueOnce(new Error("Connection lost"));
+      await page.getByRole("button", { name: "New hub", exact: true }).click();
+      await page.getByRole("textbox", { name: "New hub" }).fill("Atlas");
+      await page.getByRole("textbox", { name: "Goal (optional)" }).fill("Ship the guide");
+      await page.getByRole("textbox", { name: "Instructions (optional)" }).fill("Keep it short");
+      await page.getByRole("button", { name: "Create hub" }).click();
+      if (retry) {
+        await vi.waitFor(() => expect(harness.configure).toHaveBeenCalledTimes(1));
+        expect(callbacks.onOpenThread).not.toHaveBeenCalled();
+        await page.getByRole("button", { name: "Create hub" }).click();
+        await vi.waitFor(() =>
+          expect(harness.configure.mock.calls[1]).toEqual(harness.configure.mock.calls[0]),
+        );
+      }
+      await vi.waitFor(() => expect(callbacks.onOpenThread).toHaveBeenCalledWith(THREAD_A));
+      expect(harness.configure).toHaveBeenCalledTimes(retry ? 2 : 1);
+      expect(harness.configure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          goal: "Ship the guide",
+          importedInstructions: "Keep it short",
+          expectedRevision: 0,
+          coordinatorModelSelection: { provider: "codex", model: "gpt-5-codex" },
+        }),
+      );
+      expect(callbacks.onOpenGroupSettings).not.toHaveBeenCalled();
+      expect(harness.dispatchCommand).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "project.create", title: "Atlas" }),
+      );
+    },
+  );
+
+  it("finishes the Hub it already created when setup is retried under a new name", async () => {
+    const { callbacks } = await mount({ projects: [], threadsHydrated: true });
+    vi.spyOn(useStore.getState(), "syncServerShellSnapshot").mockImplementation(() => {});
+    harness.configure.mockImplementation(async ({ projectId }) => ({
+      projectId,
+      config: { projectId, coordinatorThreadId: THREAD_A, coordinatorName: "Atlas", revision: 1 },
+      linkedProjectIds: [],
+      coordinatorStatus: "idle",
+    }));
+    harness.configure.mockRejectedValueOnce(new Error("Connection lost"));
+    await page.getByRole("button", { name: "New hub", exact: true }).click();
+    await page.getByRole("textbox", { name: "New hub" }).fill("Atlas");
+    await page.getByRole("button", { name: "Create hub" }).click();
+    await vi.waitFor(() => expect(harness.configure).toHaveBeenCalledTimes(1));
+    await page.getByRole("textbox", { name: "New hub" }).fill("Atlas Docs");
+    await page.getByRole("button", { name: "Create hub" }).click();
+    await vi.waitFor(() => expect(callbacks.onOpenThread).toHaveBeenCalledWith(THREAD_A));
+
+    const commands = harness.dispatchCommand.mock.calls.map(
+      ([command]) => command as { type: string; projectId: ProjectId; title: string },
+    );
+    const projectId = commands[0]!.projectId;
+    expect(commands.map(({ type, projectId, title }) => ({ type, projectId, title }))).toEqual([
+      { type: "project.create", projectId, title: "Atlas" },
+      { type: "project.meta.update", projectId, title: "Atlas Docs" },
+    ]);
+    expect(harness.configure.mock.calls.map(([input]) => input.projectId)).toEqual([
+      projectId,
+      projectId,
+    ]);
   });
 
   it("shows the Hubs empty state before and after hydration", async () => {
@@ -275,13 +369,11 @@ describe("SidebarGroupsSurface", () => {
     );
     expect(toggle!.getAttribute("aria-expanded")).toBe("false");
 
-    // The group row itself is the (unconfigured) coordinator: no folder row.
     const headerLabel = await waitForText("Team Alpha");
     const headerRow = headerLabel.closest<HTMLElement>("button");
     expect(headerRow?.getAttribute("aria-label")).toBe("Set up coordinator for Team Alpha");
     expect(headerRow?.closest("[inert]")).toBeNull();
 
-    // Chats stay mounted but inert while collapsed.
     const collapsedChat = await waitForText("Chat one");
     expect(collapsedChat.closest("[inert]")).not.toBeNull();
 
@@ -342,7 +434,6 @@ describe("SidebarGroupsSurface", () => {
         expanded: false,
       });
       const data = projectData(makeThreadSummary(THREAD_A, GROUP_A_ID, "Chat one"));
-      // Collapsed hubs omit their rows when no thread inside them is active.
       data.visibleEntries = [];
       await mount({
         projects: [group],
@@ -381,13 +472,10 @@ describe("SidebarGroupsSurface", () => {
 
     const coordinatorRow = await waitForText("Empty Team");
     expect(coordinatorRow.closest("[inert]")).toBeNull();
-    // With no chats the expand chevron is hidden.
     const toggle = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Hide threads in Empty Team"]',
     );
     expect(toggle?.classList.contains("invisible")).toBe(true);
-    // The coordinator starts a group's threads — no per-group new-chat affordance
-    // and no empty-list placeholder row below it.
     expect(
       Array.from(document.querySelectorAll<HTMLElement>("*")).find(
         (el) => el.children.length === 0 && el.textContent?.trim() === "New hub chat",
@@ -490,7 +578,6 @@ describe("SidebarGroupsSurface", () => {
         harness.automationListeners.forEach((listener) => listener({ type }));
       };
       emit("run-upserted");
-      // A burst of events coalesces into a single re-list.
       emit("definition-upserted");
       emit("run-upserted");
       await vi.advanceTimersByTimeAsync(600);
@@ -519,8 +606,6 @@ describe("SidebarGroupsSurface", () => {
       );
     });
 
-    // The adoption marks the id for the session, so unmounting and remounting the
-    // surface must not re-dispatch the rename.
     await mount({ projects: [legacyStudio], threadsHydrated: true });
 
     const calls = harness.dispatchCommand.mock.calls as ReadonlyArray<[unknown]>;

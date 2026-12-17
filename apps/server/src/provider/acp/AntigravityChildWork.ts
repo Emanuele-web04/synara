@@ -43,7 +43,6 @@ interface AntigravityChildSnapshot {
 const SUBAGENT_TOOL_NAME = /^(?:start|invoke)_subagent$/u;
 const LEGACY_SUBAGENT_TITLE = /^(?:Run(?:ning)? )?(?:start|invoke)_subagent\??$/u;
 
-/** Projects native launches onto the existing collab activity shape. */
 export function asAntigravitySubagentCall(
   toolCall: AcpToolCallState,
   previous?: AcpToolCallState,
@@ -90,7 +89,6 @@ export function resolveAntigravityProfile(cwd: string, environment: NodeJS.Proce
   return resolve(cwd, resolvePlatformHomeDirectory(environment), ".gemini");
 }
 
-// Require every managed component to be at its own literal path, including links within the profile.
 async function managedPath(root: string, segments: ReadonlyArray<string>, directory: boolean) {
   let path = root;
   for (const [index, segment] of segments.entries()) {
@@ -106,7 +104,6 @@ async function managedPath(root: string, segments: ReadonlyArray<string>, direct
   return path;
 }
 
-/** Reads a snapshot of detached children and accepts only exact, unambiguous launch receipt IDs. */
 export function readAntigravityChildWork(input: {
   readonly profile: string;
   readonly sessionId: string;
@@ -241,7 +238,6 @@ export function readAntigravityChildWork(input: {
           : {}),
         ...(stopped ? { status: "stopped" as const } : {}),
         ...(latestUpdate ? { latestUpdate } : {}),
-        // A report can mean done or waiting for guidance; don't infer a terminal status.
         atWork: descriptor.state === "SUBAGENT_STATE_ALIVE" && !reported.has(threadId),
       };
       const siblings = children.get(receipt[0]) ?? [];

@@ -1,8 +1,4 @@
 import { executionStorage } from "./hosts/executionStorage";
-// FILE: threadRecap.ts
-// Purpose: Build compact, low-churn inputs and browser persistence for AI-generated chat recaps.
-// Layer: Client utility
-// Exports: recap source derivation plus per-thread executionStorage cache helpers.
 
 import type { ThreadId } from "@synara/contracts";
 import type { Thread, ChatMessage } from "~/types";
@@ -60,7 +56,6 @@ export interface PersistedThreadRecap {
 
 export type PersistedThreadRecapCache = Record<string, PersistedThreadRecap>;
 
-// First recaps should feel responsive; later refreshes wait longer to avoid token churn.
 export function resolveThreadRecapIdleMs(input: {
   readonly hasExistingRecap: boolean;
   readonly idleMsOverride?: number | null | undefined;
@@ -76,7 +71,6 @@ export function resolveThreadRecapIdleMs(input: {
   return scopedOverride ?? input.idleMsOverride ?? defaultIdleMs;
 }
 
-// Recap generation is an opt-in side effect from the open panel, not a transcript hot-path task.
 export function shouldScheduleThreadRecapGeneration(input: {
   readonly cachedSourceSignature?: string | null | undefined;
   readonly cwd: string | null | undefined;
@@ -106,6 +100,15 @@ export function shouldScheduleThreadRecapGeneration(input: {
     input.failedSourceSignature !== input.sourceSignature &&
     input.inFlightSourceSignature !== input.sourceSignature
   );
+}
+
+export function releaseSupersededThreadRecapStatus<
+  TEntry extends { readonly status: "idle" | "pending" | "error" },
+>(entry: TEntry | undefined, newerRequestInFlight: boolean): TEntry | undefined {
+  if (!entry || newerRequestInFlight || entry.status !== "pending") {
+    return entry;
+  }
+  return { ...entry, status: "idle" };
 }
 
 function compactText(value: string, maxChars: number): string {
@@ -190,7 +193,6 @@ function sanitizePersistedThreadRecap(rawEntry: unknown): PersistedThreadRecap |
   };
 }
 
-// Keeps executionStorage bounded while preserving the freshest thread memories.
 export function prunePersistedThreadRecapCache(
   cache: PersistedThreadRecapCache,
 ): PersistedThreadRecapCache {
@@ -247,9 +249,7 @@ export function persistThreadRecapCache(
       return;
     }
     storage.setItem(THREAD_RECAP_STORAGE_KEY, JSON.stringify(prunedCache));
-  } catch {
-    // Best-effort cache only; quota or disabled-storage failures must not affect chat.
-  }
+  } catch {}
 }
 
 function buildNewMaterial(input: {
@@ -317,7 +317,6 @@ function messageSignature(message: ChatMessage): string {
   ].join(":");
 }
 
-// Selects only real transcript messages so tool/work activity cannot trigger recap churn.
 export function deriveThreadRecapSource(input: DeriveThreadRecapSourceInput): ThreadRecapSource {
   const recappableMessages = input.thread.messages.filter(isRecappableMessage);
   const latestMessage = recappableMessages.at(-1) ?? null;

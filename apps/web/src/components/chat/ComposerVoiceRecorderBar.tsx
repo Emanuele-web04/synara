@@ -1,8 +1,3 @@
-// FILE: ComposerVoiceRecorderBar.tsx
-// Purpose: Renders the expanded WhatsApp-style voice recorder UI inside the chat composer.
-// Layer: Chat composer presentation
-// Depends on: live waveform samples and caller-owned record/cancel/send actions.
-
 import { useEffect, useRef, useState } from "react";
 
 import { Loader2Icon, XIcon } from "~/lib/icons";
@@ -15,7 +10,6 @@ interface ComposerVoiceRecorderBarProps {
   disabled?: boolean;
   durationLabel: string;
   isRecording: boolean;
-  // Recording has started but the device has not delivered real audio yet.
   isWaitingForAudio?: boolean;
   isTranscribing: boolean;
   waveformLevels: readonly number[];
@@ -54,12 +48,9 @@ export function ComposerVoiceRecorderBar(props: ComposerVoiceRecorderBarProps) {
 
   const visibleBarCount = Math.min(
     MAX_WAVEFORM_SAMPLES,
-    // There is no gap after the final bar.
     Math.max(8, Math.floor((trackWidth + BAR_GAP_PX) / (BAR_WIDTH_PX + BAR_GAP_PX))),
   );
   const visibleLevels = props.waveformLevels.slice(-visibleBarCount);
-  // The recorder retains a bounded history. Spread that capacity across wide
-  // tracks, keeping partial recordings right-aligned as new samples arrive.
   const barGap = Math.max(
     BAR_GAP_PX,
     (trackWidth - MAX_WAVEFORM_SAMPLES * BAR_WIDTH_PX) / (MAX_WAVEFORM_SAMPLES - 1),

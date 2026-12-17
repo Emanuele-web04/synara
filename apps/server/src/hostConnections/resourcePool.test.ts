@@ -145,11 +145,12 @@ it("streams encrypted resources with client authority, stable attachment ownersh
         response.end(hash(Buffer.concat(chunks)));
         return;
       }
-      if (request.headers.range) {
+      if (request.headers.range && request.headers["if-range"] === '"fixture-video-version"') {
         response.writeHead(206, {
           "content-range": `bytes 11-99/${payload.length}`,
           "content-length": "89",
           "accept-ranges": "bytes",
+          etag: '"fixture-video-version"',
           "set-cookie": "must-not-leak=1",
         });
         response.end(payload.subarray(11, 100));
@@ -242,8 +243,13 @@ it("streams encrypted resources with client authority, stable attachment ownersh
   const downloaded = new Uint8Array(await (await fetchOwned(url())).arrayBuffer());
   expect(downloaded.length).toBe(payload.length);
   expect(hash(downloaded)).toBe(hash(payload));
-  const ranged = await fetchOwned(url(), { headers: { range: "bytes=11-99" } });
+  resource = { kind: "workspace-preview", path: "demo.mp4", cwd: "/tmp/workspace" };
+  const ranged = await fetchOwned(url(), {
+    headers: { range: "bytes=11-99", "if-range": '"fixture-video-version"' },
+  });
   expect(ranged.status).toBe(206);
+  expect(new URL(observed.at(-1)!.path, "http://127.0.0.1").pathname).toBe("/api/local-image");
+  expect(ranged.headers.get("etag")).toBe('"fixture-video-version"');
   expect(ranged.headers.get("content-range")).toBe(`bytes 11-99/${payload.length}`);
   expect(ranged.headers.get("set-cookie")).toBeNull();
   expect(Buffer.from(await ranged.arrayBuffer())).toEqual(payload.subarray(11, 100));
@@ -261,7 +267,6 @@ it("streams encrypted resources with client authority, stable attachment ownersh
   const slowResponse = await fetchOwned(url(), { signal: slowAbort.signal });
   const reader = slowResponse.body!.getReader();
   expect((await reader.read()).value?.length).toBeGreaterThan(0);
-  // Leave the body unread: backpressure must prevent buffering the whole object.
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(slowBytes).toBeLessThan(128 * 1024 * 1024);
   slowAbort.abort();
@@ -311,7 +316,7 @@ it("streams encrypted resources with client authority, stable attachment ownersh
     ),
   );
   await vi.waitFor(() => expect(held.length).toBe(2));
-  expect(fixture.tunnel.connectionCount).toBeLessThanOrEqual(3); // One RPC and two HTTP TLS channels.
+  expect(fixture.tunnel.connectionCount).toBeLessThanOrEqual(3);
   fixture.authorize.mockRejectedValue(new Error("Revoked on host"));
   fixture.sessions.closeDevice(fixture.deviceJkt);
   expect(await Promise.all(transfers.slice(0, 2))).toEqual(["closed", "closed"]);

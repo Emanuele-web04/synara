@@ -25,7 +25,6 @@ interface PersistedDeviceIdentity {
 }
 
 export interface DeviceIdentity {
-  /** Non-extractable runtime signing handle. */
   readonly key: CryptoKey;
   readonly publicJwk: Es256PublicKeyJwk;
   readonly jkt: string;
@@ -138,9 +137,6 @@ export async function readDeviceIdentity(filePath: string): Promise<DeviceIdenti
 }
 
 async function generateAndPersistDeviceIdentity(filePath: string): Promise<DeviceIdentity> {
-  // The generated private key is extractable only long enough to cross the
-  // atomic persistence boundary. `hydrate` immediately turns the durable JWK
-  // back into a non-extractable runtime signer.
   const generated = await generateDeviceKey({ extractable: true });
   const publicKeyJwk = await exportPublicJwk(generated);
   const exportedPrivate = await globalThis.crypto.subtle.exportKey("jwk", generated.privateKey);
@@ -162,7 +158,6 @@ async function generateAndPersistDeviceIdentity(filePath: string): Promise<Devic
   return hydrate(persisted);
 }
 
-/** Serializes registration and replacement of the same durable shell key across processes. */
 export function withDeviceIdentityFile<A>(
   filePath: string,
   use: (file: {
@@ -179,7 +174,6 @@ export function withDeviceIdentityFile<A>(
   );
 }
 
-/** Loads this shell's key, or creates it exactly once across local processes. */
 export async function loadOrCreateDeviceIdentity(filePath: string): Promise<DeviceIdentity> {
   return withDeviceIdentityFile(filePath, async (file) => (await file.read()) ?? file.writeNew());
 }

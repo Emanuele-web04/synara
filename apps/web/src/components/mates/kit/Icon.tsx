@@ -1,9 +1,3 @@
-// FILE: Icon.tsx
-// Purpose: The SynMate kit's icons by name, drawn with the app's own icon set (~/lib/icons) and
-//          its live-work spinner (ui/spinner) for "loading", in the current text color.
-// Layer: SynMate kit
-// Exports: IconName, IconSize, Icon
-
 import { LiveStatusSpinner } from "~/components/ui/spinner";
 import {
   ArrowDownIcon,
@@ -21,7 +15,6 @@ import {
 } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 
-/** Every icon the Mates page draws, by name. */
 const ICONS = {
   "arrow-down": ArrowDownIcon,
   "arrow-right": ChevronRightIcon,
@@ -38,7 +31,6 @@ const ICONS = {
 
 export type IconName = keyof typeof ICONS | "loading";
 
-/** md: buttons; sm: chips and inline text; xs: inside badges. */
 export type IconSize = "md" | "sm" | "xs";
 
 const SIZE_CLASS: Record<IconSize, string> = { md: "size-4", sm: "size-3.5", xs: "size-2.75" };

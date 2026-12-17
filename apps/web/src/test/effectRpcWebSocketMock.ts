@@ -1,8 +1,3 @@
-// FILE: effectRpcWebSocketMock.ts
-// Purpose: Tiny browser-test adapter for Effect RPC's JSON WebSocket frames.
-// Layer: Web test utility
-// Exports: helpers for request parsing plus Exit/Chunk/Pong responses.
-
 import {
   ORCHESTRATION_WS_METHODS,
   WS_BOOTSTRAP_METHOD,
@@ -51,9 +46,7 @@ export function readEffectRpcClientMessage(
   }
 
   if (frame._tag === "Request" && typeof frame.id === "string" && typeof frame.tag === "string") {
-    // The transport probes each feature socket with this server-side no-op.
-    // Schema.Void is null on the JSON wire; generic fixture replies ({}) fail
-    // decoding and would keep every initial connection in recovery.
+    // Schema.Void is null on the JSON wire; generic {} replies fail decoding and would keep every initial connection in recovery.
     if (frame.tag === ORCHESTRATION_WS_METHODS.unsubscribeShell) {
       sendEffectRpcExit(client, frame.id, null);
       return { kind: "handled" };

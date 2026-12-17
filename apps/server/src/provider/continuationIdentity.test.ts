@@ -1,7 +1,3 @@
-// FILE: continuationIdentity.test.ts
-// Purpose: Verifies provider-native storage identities across account path spellings.
-// Layer: Server provider utility tests.
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { homedir } from "node:os";

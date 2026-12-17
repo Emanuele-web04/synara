@@ -1,8 +1,3 @@
-// FILE: diffRendering.ts
-// Purpose: Shared helpers for rendering, caching, copying, and summarizing git patches.
-// Layer: Web diff utilities
-// Depends on: @pierre/diffs patch parsing
-
 import { parsePatchFiles } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import {
@@ -31,14 +26,8 @@ export {
   type FileDiffStat,
 };
 
-// The `unsafeCSS` payload is identical per theme and only ever has two values,
-// so cache it instead of rebuilding the (large) template string per file/render.
 const diffPanelUnsafeCssCache = new Map<"light" | "dark", string>();
 
-// Themed CSS injected into the @pierre/diffs shadow markup so the diff viewer
-// adopts the app's chat code font and themed addition/deletion backgrounds.
-// Shared by every diff surface (turn diffs, repo diffs, the git pane) so they
-// render consistently — previously the git pane omitted this entirely.
 export function buildDiffPanelUnsafeCSS(theme: "light" | "dark"): string {
   const cached = diffPanelUnsafeCssCache.get(theme);
   if (cached) {
@@ -248,9 +237,6 @@ export function buildPatchCacheKey(patch: string, scope = "diff-panel"): string 
 export const PARTIAL_DIFF_COPY_NOTICE =
   "[Synara: partial diff. Output was truncated at the size limit; some files or changes may be missing.]";
 
-// Returns copyable source text for diff surfaces without depending on virtualized DOM rows.
-// A truncation notice travels with partial clipboard content so it cannot be mistaken for a
-// complete patch after it leaves Synara.
 export function resolveDiffCopyText(patch: string | undefined, truncated = false): string | null {
   if (typeof patch !== "string") {
     return null;
@@ -480,18 +466,12 @@ export function getRenderablePatch(
   }
 }
 
-// Resolve the working-tree-relative path for a parsed file diff. The parser has
-// already removed git's own `a/` / `b/` prefixes, so the name is used as-is:
-// stripping again would eat a real top-level `a/` or `b/` folder.
+// The parser already strips git's a/ b/ prefixes; stripping again would eat a real top-level a/ or b/ folder.
 export function resolveFileDiffPath(fileDiff: FileDiffMetadata): string {
   return fileDiff.name ?? fileDiff.prevName ?? "";
 }
 
-// Resolve the pre-change path for a parsed file diff (the old side of a
-// rename/move) exactly as the parser reports it; see `resolveFileDiffPath` for
-// why no prefix stripping happens here. Returns null for files that were not
-// renamed or moved: the parser also fills `prevName` for added files, where it
-// is `/dev/null` or a copy of the new name.
+// The parser also fills prevName for added files, as /dev/null or a copy of the new name.
 export function resolveFileDiffPrevPath(fileDiff: FileDiffMetadata): string | null {
   if (
     fileDiff.prevName === undefined ||
@@ -502,27 +482,20 @@ export function resolveFileDiffPrevPath(fileDiff: FileDiffMetadata): string | nu
   return fileDiff.prevName;
 }
 
-// Resolve every index path a parsed file diff touches. A staged rename/move is
-// the new path's addition plus the old path's deletion, so resetting only the
-// new path would leave the deletion staged. The parser has already removed
-// git's own `a/` / `b/` prefixes, so these paths are used as-is: stripping again
-// would eat a real top-level `a/` or `b/` folder.
+// The parser already strips git's a/ b/ prefixes; stripping again would eat a real top-level a/ or b/ folder.
 export function resolveFileDiffIndexPaths(fileDiff: FileDiffMetadata): string[] {
   const path = fileDiff.name ?? fileDiff.prevName ?? "";
   const isRename = fileDiff.type === "rename-pure" || fileDiff.type === "rename-changed";
   return isRename && fileDiff.prevName !== undefined ? [path, fileDiff.prevName] : [path];
 }
 
-// Symlinks (120000) show their target path but the workspace read/write path
-// follows the link, and gitlinks (160000, submodules) are directories in the
-// working tree: neither can be edited in place as the text the diff shows.
+// Symlinks follow the link on read/write and gitlinks are directories, so neither can be edited as the text the diff shows.
 const UNEDITABLE_GIT_MODES = new Set(["120000", "160000"]);
 
 export function hasUneditableGitMode(fileDiff: FileDiffMetadata): boolean {
   return UNEDITABLE_GIT_MODES.has(fileDiff.mode ?? fileDiff.prevMode ?? "");
 }
 
-// Stable identity for a parsed file diff, used as a React key and selection id.
 export function buildFileDiffRenderKey(fileDiff: FileDiffMetadata): string {
   return fileDiff.cacheKey ?? `${fileDiff.prevName ?? "none"}:${fileDiff.name}`;
 }
@@ -535,7 +508,6 @@ export function sortFileDiffsByPath(files: ReadonlyArray<FileDiffMetadata>): Fil
   return files.toSorted(compareFileDiffByPath);
 }
 
-// Summarize parsed hunks for compact, consistent diff stats across panel chrome.
 export function summarizeFileDiffStats(files: ReadonlyArray<FileDiffMetadata>): {
   additions: number;
   deletions: number;

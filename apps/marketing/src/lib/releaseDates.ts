@@ -1,7 +1,3 @@
-// FILE: lib/releaseDates.ts
-// Purpose: Converts short changelog date labels into stable ISO dates for SEO.
-// Layer: shared utility for sitemaps and structured data.
-
 const DEFAULT_RELEASE_YEAR = 2026;
 
 const MONTHS: Record<string, string> = {
@@ -19,7 +15,6 @@ const MONTHS: Record<string, string> = {
   Dec: "12",
 };
 
-/** Fallbacks only; dynamic route helpers prefer changelog and Git metadata. */
 export const SITE_LATEST_UPDATE = new Date("2026-08-02T00:00:00.000Z");
 export const PRIVACY_LAST_UPDATED = new Date("2026-06-04T00:00:00.000Z");
 export const DOCS_LAST_UPDATED = new Date("2026-08-04T00:00:00.000Z");

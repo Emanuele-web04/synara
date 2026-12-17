@@ -1,34 +1,36 @@
-// Owns bounded reclamation on the live connection and legacy conversion after it closes.
-// The lifecycle layer keeps its lock until the isolated shutdown helper has exited.
 import { Effect } from "effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { runProcess } from "../processRunner.ts";
 
-// Keep each live pass small; unlike FULL, INCREMENTAL does not move pages on every delete.
+export const shrinkSqliteMemory = (sql: SqlClient.SqlClient) =>
+  Effect.gen(function* () {
+    yield* sql`PRAGMA shrink_memory`;
+  });
+
+// INCREMENTAL, unlike FULL, does not move pages on every delete, so keep each live pass small.
 export const reclaimFreedSqlitePages = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const rows = yield* sql<{ readonly freeBytes: number; readonly freePages: number }>`
       SELECT freelist_count * page_size AS "freeBytes", freelist_count AS "freePages"
       FROM pragma_freelist_count(), pragma_page_size()
     `;
-    if ((rows[0]?.freeBytes ?? 0) < 1024 * 1024) return;
-    // node:sqlite's Statement.run() only steps this zero-column PRAGMA once.
-    // One-page statements make the work bound identical under Node and Bun.
-    yield* sql.withTransaction(
-      Effect.gen(function* () {
-        for (let page = 0; page < Math.min(rows[0]?.freePages ?? 0, 256); page += 1) {
-          yield* sql`PRAGMA incremental_vacuum(1)`;
-        }
-      }),
-    );
-    // A completed checkpoint applies the smaller database size to the main file.
-    // PASSIVE never waits for readers; ordinary WAL policy remains unchanged.
-    yield* sql`PRAGMA wal_checkpoint(PASSIVE)`;
+    if ((rows[0]?.freeBytes ?? 0) >= 1024 * 1024) {
+      // node:sqlite's Statement.run() only steps this zero-column PRAGMA once.
+      // One-page statements make the work bound identical under Node and Bun.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          for (let page = 0; page < Math.min(rows[0]?.freePages ?? 0, 256); page += 1) {
+            yield* sql`PRAGMA incremental_vacuum(1)`;
+          }
+        }),
+      );
+      yield* sql`PRAGMA wal_checkpoint(PASSIVE)`;
+    }
+    yield* shrinkSqliteMemory(sql);
   });
 
-// Static source avoids a second packaged entrypoint and runs under both supported runtimes.
-// Filename data is passed in argv, never interpolated into executable source.
+// Filename data goes in argv, never interpolated into the executable source.
 const legacyReclamationSource = String.raw`
 const fs = await import("node:fs/promises");
 const path = await import("node:path");
@@ -71,8 +73,7 @@ try {
 }
 `;
 
-// Called only after successful migration/setup and after the live SQL connection closes.
-// A process (not a worker thread) lets the existing timeout kill native SQLite work.
+// A process, not a worker thread, so the existing timeout can kill native SQLite work.
 export const reclaimLegacySqliteDatabase = (dbPath: string) =>
   Effect.tryPromise(() =>
     runProcess(process.execPath, ["--input-type=module", "-e", legacyReclamationSource, dbPath], {

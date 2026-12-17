@@ -1,8 +1,3 @@
-// FILE: mac-update-zip.ts
-// Purpose: Validates and patches macOS update zip metadata before release publish.
-// Layer: Release/build helper
-// Exports: macOS zip symlink checks and latest-mac.yml update helpers.
-
 export const MAC_UPDATE_ZIP_FRAMEWORK_SYMLINK_SUFFIXES = [
   "Contents/Frameworks/Electron Framework.framework/Electron Framework",
   "Contents/Frameworks/Electron Framework.framework/Helpers",
@@ -130,8 +125,7 @@ export function updateMacUpdateManifestZipEntry(
       return [`    size: ${metadata.size}`];
     }
 
-    // Drop the repacked zip's stale blockMapSize: finalize removes the matching
-    // .zip.blockmap after repack, so the manifest must not keep advertising it.
+    // Drop the stale blockMapSize: finalize removes the .zip.blockmap after repack, so the manifest must not advertise it.
     if (inTargetFile && line.match(/^    blockMapSize:\s*\d+$/)) {
       return [];
     }

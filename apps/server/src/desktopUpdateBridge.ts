@@ -1,5 +1,3 @@
-// Purpose: Correlates updater requests over the backend's private parent IPC channel.
-// Layer: Server desktop bridge; the capability marker is consumed before provider launches.
 import { randomUUID } from "node:crypto";
 
 import {
@@ -24,7 +22,6 @@ export function desktopUpdateBridgeAvailable(): boolean {
   return initialized && process.connected === true && typeof process.send === "function";
 }
 
-// No credential or listener is added to the network; Node's owned-child IPC is the authority.
 export function initializeDesktopUpdateBridge(): void {
   const keys = Object.keys(process.env).filter((key) =>
     process.platform === "win32"

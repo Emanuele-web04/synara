@@ -1,6 +1,3 @@
-// FILE: assistantImageAttachments.test.ts
-// Purpose: Exercise filesystem scope, Markdown selection and managed snapshot recovery.
-// Layer: Server storage boundary tests with the real SQLite attachment repository.
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -38,8 +35,6 @@ it("keeps lexical and real image scope paired after discovering a sibling root",
     for (const name of ["inside space.png", "literal%20.png", "code-only.png"])
       await fs.writeFile(path.join(cwd, name), png);
     await fs.symlink(path.join(sibling, "private.png"), path.join(cwd, "escape.png"));
-    // A literal C: directory exercises drive-alias parsing with real I/O on POSIX;
-    // native Windows uses its temporary drive instead.
     const drivePath =
       process.platform === "win32"
         ? path.join(cwd, "drive shot.png").replaceAll(path.sep, "/")

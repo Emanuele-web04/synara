@@ -41,6 +41,17 @@ describe("threadModelSelectionToPersist", () => {
     ).toBeNull();
   });
 
+  it("stores another provider for a mate's engine", () => {
+    const claude = modelSelection("claudeAgent", "claude-opus-4-8", undefined, "claudeAgent");
+    expect(
+      threadModelSelectionToPersist({
+        serverModelSelection: stored,
+        composerModelSelection: claude,
+        acrossProviders: true,
+      }),
+    ).toBe(claude);
+  });
+
   it("skips an unchanged selection and a chat not created yet", () => {
     expect(
       threadModelSelectionToPersist({
@@ -82,8 +93,9 @@ describe("createThreadModelSelectionSync", () => {
   let sending: boolean;
   let sendListeners: Set<() => void>;
 
-  const makeSync = () =>
+  const makeSync = (options: { acrossProviders?: boolean } = {}) =>
     createThreadModelSelectionSync({
+      ...options,
       persist: (threadId, selection) => {
         persisted.push({ threadId, modelSelection: selection });
         return new Promise<void>((resolve) => {
@@ -120,12 +132,10 @@ describe("createThreadModelSelectionSync", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(persisted).toEqual([{ threadId: threadA, modelSelection: low }]);
 
-    // The phone changes the speed while our write is in flight: held back...
     sync.updateView(view(threadA, fast, low));
     sync.serverChanged(threadA);
     expect(shown).toEqual([]);
 
-    // ...and shown once the write settles, with no later server change needed.
     resolvePersist();
     await vi.advanceTimersByTimeAsync(0);
     expect(shown).toEqual([{ threadId: threadA, modelSelection: fast }]);
@@ -135,7 +145,6 @@ describe("createThreadModelSelectionSync", () => {
     const sync = makeSync();
     sync.updateView(view(threadA, high, low));
     sync.committed(threadA);
-    // The pane moves to another chat before the pause ends.
     sync.updateView(view(threadB, high, high));
     sync.flush(threadA);
     expect(persisted).toEqual([{ threadId: threadA, modelSelection: low }]);
@@ -146,7 +155,6 @@ describe("createThreadModelSelectionSync", () => {
   it("stores the later pick again when a queued turn starts with its older selection", async () => {
     const sync = makeSync();
     sync.updateView(view(threadA, high, high, [high]));
-    // The user picks low while the queued turn (on high) waits.
     sync.updateView(view(threadA, high, low, [high]));
     sync.committed(threadA);
     await vi.advanceTimersByTimeAsync(300);
@@ -157,7 +165,6 @@ describe("createThreadModelSelectionSync", () => {
     persisted = [];
     shown = [];
 
-    // The queue drains: the turn starts on high and the thread is repainted.
     sync.updateView(view(threadA, high, low, []));
     sync.serverChanged(threadA);
     expect(shown).toEqual([]);
@@ -176,6 +183,31 @@ describe("createThreadModelSelectionSync", () => {
     sending = false;
     for (const listener of sendListeners) listener();
     expect(persisted).toEqual([{ threadId: threadA, modelSelection: low }]);
+  });
+
+  it("stores a mate's change of provider after a pause", async () => {
+    const sync = makeSync({ acrossProviders: true });
+    const claude = modelSelection("claudeAgent", "claude-opus-4-8", undefined, "claudeAgent");
+    sync.updateView(view(threadA, high, claude));
+    sync.committed(threadA);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(persisted).toEqual([{ threadId: threadA, modelSelection: claude }]);
+  });
+
+  it("goes back to the stored selection when a pick is refused", async () => {
+    const sync = createThreadModelSelectionSync({
+      acrossProviders: true,
+      persist: () => Promise.reject(new Error("Claude is not installed")),
+      showSelection: (threadId, selection) => shown.push({ threadId, modelSelection: selection }),
+      reportFailure: () => undefined,
+      isSending: () => false,
+      subscribeSends: () => () => undefined,
+    });
+    const claude = modelSelection("claudeAgent", "claude-opus-4-8", undefined, "claudeAgent");
+    sync.updateView(view(threadA, high, claude));
+    sync.committed(threadA);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(shown).toEqual([{ threadId: threadA, modelSelection: high }]);
   });
 
   it("shows a remote change when nothing of ours is pending", () => {

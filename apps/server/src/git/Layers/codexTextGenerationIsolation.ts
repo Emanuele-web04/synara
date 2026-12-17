@@ -1,7 +1,3 @@
-// FILE: codexTextGenerationIsolation.ts
-// Purpose: Builds a non-executable Codex runtime and one-way auth snapshot for text generation.
-// Layer: Server text-generation isolation helpers.
-
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +11,7 @@ import {
   type CodexPreparedAuthSource,
 } from "../../codexProcessEnv.ts";
 import { decodeJwtClaims } from "../../jwtClaims.ts";
+import { compareCodexCliVersions } from "../../provider/codexCliVersion.ts";
 
 const PRIVATE_DIRECTORY_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
@@ -78,11 +75,7 @@ function readMacManagedPreference(
   }
 }
 
-/**
- * Managed/system layers can outrank CLI overrides or add MCP servers through
- * recursive config merging. The auxiliary path therefore fails closed rather
- * than claiming a tool-free runtime when such a layer is present.
- */
+/** Managed/system config layers can outrank CLI overrides or add MCP servers, so fail closed instead of claiming a tool-free runtime. */
 export function assertNoExternalCodexConfigLayers(
   options: {
     readonly platform?: NodeJS.Platform;
@@ -156,8 +149,6 @@ function readOptionalStringList(
   );
 }
 
-// These fields describe transport and credential routing only. Everything
-// else, especially command-backed provider auth, is absent from the child.
 const SAFE_MODEL_PROVIDER_KEYS = [
   "name",
   "base_url",
@@ -303,10 +294,6 @@ function selectedProviderEnvironmentKeys(
   return [...names].sort();
 }
 
-/**
- * Parses the complete TOML document, then constructs a new positive-allowlist
- * document. No source section is copied textually into the executable home.
- */
 export function buildCodexTextGenerationConfig(source: string): CodexTextGenerationConfig {
   let root: UnknownRecord;
   try {
@@ -359,9 +346,7 @@ export function buildCodexTextGenerationConfig(source: string): CodexTextGenerat
     if (hasOwn(root.model_providers, selectedProviderId)) {
       const rawSelectedProvider = root.model_providers[selectedProviderId];
       if (selectedProviderId === "amazon-bedrock") {
-        // Current Codex exposes Bedrock as a built-in provider, while 0.105
-        // rejects provider `aws` fields. Preserve the selected built-in and
-        // carry only its region through the fresh environment.
+        // Current Codex has a built-in Bedrock provider while 0.105 rejects provider `aws` fields; keep the built-in and carry only its region.
         awsRegion = inspectAmazonBedrockProvider(rawSelectedProvider);
       } else {
         selectedProvider = allowSelectedModelProvider(selectedProviderId, rawSelectedProvider);
@@ -442,41 +427,122 @@ const TOOL_FEATURES_DISABLED = [
   "memories",
   "memory_tool",
   "dynamic_tools",
+  "view_image",
+  "goals",
+  "hooks",
+  "shell_snapshot",
+  "multi_agent_v2",
+  "enable_fanout",
+  "request_permissions_tool",
+  "standalone_web_search",
+  "tool_suggest",
+  "code_mode_only",
+  "deferred_executor",
+  "context_management",
+  "current_time_reminder",
+  "token_budget",
 ] as const;
 
-const LEGACY_TOOL_CONFIG_OVERRIDES = [
-  'approval_policy="never"',
-  'sandbox_mode="read-only"',
-  'web_search="disabled"',
-  "tools.web_search=false",
-  "tools.view_image=false",
-  "include_apply_patch_tool=false",
-  "experimental_use_freeform_apply_patch=false",
-  "experimental_use_unified_exec_tool=false",
-] as const;
+type ToolConfigSetting = readonly [key: string, value: string | boolean];
+
+const TOOL_CONFIG_SETTINGS: ReadonlyArray<ToolConfigSetting> = [
+  ["approval_policy", "never"],
+  ["sandbox_mode", "read-only"],
+  ["web_search", "disabled"],
+  ["tools.web_search", false],
+  ["tools.view_image", false],
+  ["tools.experimental_request_user_input.enabled", false],
+  ["tools.update_plan.enabled", false],
+  ["include_apply_patch_tool", false],
+  ["experimental_use_freeform_apply_patch", false],
+  ["experimental_use_unified_exec_tool", false],
+  ["cloud.skills.enabled", false],
+  ["skills.include_instructions", false],
+];
 
 /**
- * Every entry uses Codex's highest-precedence `--config` channel. Unknown
- * feature names are accepted by 0.105 and remain useful as newer tool
- * surfaces appear. The private text-only model catalog additionally prevents
- * 0.105 model metadata from forcing apply_patch or usable image reads.
+ * Before 0.145 `[agents]` maps role names, so `agents.enabled = false` makes the CLI refuse its config.
+ * From 0.145 it holds settings, and since 0.177 `enabled` turns off subagent tools.
  */
+const AGENTS_SETTINGS_TABLE_MINIMUM_CODEX_VERSION = "0.145.0";
+const AGENTS_DISABLED_SETTING: ToolConfigSetting = ["agents.enabled", false];
+
+function toolConfigSettingsFor(codexVersion: string): ReadonlyArray<ToolConfigSetting> {
+  return compareCodexCliVersions(codexVersion, AGENTS_SETTINGS_TABLE_MINIMUM_CODEX_VERSION) >= 0
+    ? [...TOOL_CONFIG_SETTINGS, AGENTS_DISABLED_SETTING]
+    : TOOL_CONFIG_SETTINGS;
+}
+
+function toolConfigOverride([key, value]: ToolConfigSetting): string {
+  return `${key}=${typeof value === "string" ? JSON.stringify(value) : String(value)}`;
+}
+
+function setDottedConfigValue(root: UnknownRecord, key: string, value: unknown): void {
+  const segments = key.split(".");
+  let table = root;
+  for (const segment of segments.slice(0, -1)) {
+    const next = table[segment];
+    if (isRecord(next)) {
+      table = next;
+    } else {
+      const created: UnknownRecord = {};
+      table[segment] = created;
+      table = created;
+    }
+  }
+  table[segments[segments.length - 1]!] = value;
+}
+
+/** Codex 0.177 rejects any `--config` key missing from its schema, so these go only to config.toml, which older CLIs still read. */
+const CONFIG_FILE_ONLY_KEYS: ReadonlySet<string> = new Set([
+  "tools.view_image",
+  "include_apply_patch_tool",
+  "experimental_use_freeform_apply_patch",
+  "features.apps_mcp_gateway",
+  "features.imagegen",
+  "features.artifact_tool",
+  "features.dynamic_tools",
+]);
+
+function configOverrideKey(override: string): string {
+  const separator = override.indexOf("=");
+  return separator === -1 ? override : override.slice(0, separator);
+}
+
+export const CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  ...TOOL_CONFIG_SETTINGS.map(([key]) => key),
+  AGENTS_DISABLED_SETTING[0],
+  ...TOOL_FEATURES_DISABLED.map((feature) => `features.${feature}`),
+  "model_catalog_json",
+]);
+
 export function buildCodexTextGenerationCliConfigArgs(
   modelCatalogPath: string,
+  codexVersion: string,
+  rejectedKeys: ReadonlySet<string> = new Set(),
 ): ReadonlyArray<string> {
   const overrides = [
-    ...LEGACY_TOOL_CONFIG_OVERRIDES,
+    ...toolConfigSettingsFor(codexVersion).map(toolConfigOverride),
     ...TOOL_FEATURES_DISABLED.map((feature) => `features.${feature}=false`),
     `model_catalog_json=${JSON.stringify(modelCatalogPath)}`,
-  ];
+  ].filter((override) => {
+    const key = configOverrideKey(override);
+    return !CONFIG_FILE_ONLY_KEYS.has(key) && !rejectedKeys.has(key);
+  });
   return overrides.flatMap((override) => ["--config", override]);
 }
 
+const REJECTED_CLI_CONFIG_KEY_PATTERN = /unknown configuration field `([^`]+)` for -c\/--config/u;
+
+export function parseDroppableRejectedCodexConfigKey(output: string): string | undefined {
+  const key = REJECTED_CLI_CONFIG_KEY_PATTERN.exec(output)?.[1];
+  return key !== undefined && CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS.has(key)
+    ? key
+    : undefined;
+}
+
 export function buildCodexTextGenerationModelCatalog(model: string): string {
-  // Codex 0.105 advertises a view_image compatibility stub even when its
-  // config flag is false. A text-only catalog makes that handler reject the
-  // call before resolving or reading its path; the explicit config override
-  // remains in place for CLI versions that remove the stub when disabled.
+  // Codex 0.105 advertises a view_image stub even when disabled; a text-only catalog makes it reject before reading the path.
   return JSON.stringify({
     models: [
       {
@@ -508,22 +574,20 @@ export function buildCodexTextGenerationModelCatalog(model: string): string {
   });
 }
 
+/** `codexVersion` must come from the binary that will read this file, since some settings are only valid from a given version. */
 export function buildCodexTextGenerationRuntimeConfig(
   sourceConfig: string,
   modelCatalogPath: string,
+  codexVersion: string,
 ): string {
   const parsed = parseToml(sourceConfig);
   if (!isRecord(parsed)) {
     throw new CodexTextGenerationConfigError("Isolated Codex config root is not a table.");
   }
-  parsed.approval_policy = "never";
-  parsed.sandbox_mode = "read-only";
-  parsed.web_search = "disabled";
-  parsed.include_apply_patch_tool = false;
-  parsed.experimental_use_freeform_apply_patch = false;
-  parsed.experimental_use_unified_exec_tool = false;
+  for (const [key, value] of toolConfigSettingsFor(codexVersion)) {
+    setDottedConfigValue(parsed, key, value);
+  }
   parsed.model_catalog_json = modelCatalogPath;
-  parsed.tools = { web_search: false, view_image: false };
   parsed.features = Object.fromEntries(TOOL_FEATURES_DISABLED.map((feature) => [feature, false]));
   return stringifyToml(parsed);
 }
@@ -729,11 +793,7 @@ export type CodexTextGenerationAuthSnapshot = {
   readonly mode: "api-key" | "chatgpt";
 };
 
-/**
- * Copies credentials one way into the scoped home. ChatGPT refresh tokens are
- * blanked so the auxiliary process cannot redeem or rotate a single-use token,
- * and the independent candidate is discarded with the scoped home.
- */
+/** ChatGPT refresh tokens are blanked so the auxiliary process cannot redeem or rotate a single-use token. */
 export function prepareCodexTextGenerationAuthSnapshot(
   authSource: CodexPreparedAuthSource,
   isolatedHomePath: string,

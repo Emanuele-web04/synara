@@ -62,8 +62,7 @@ async function claimComposerTurn<A>(
   if (activeClaims.has(key)) throw new ComposerTurnOwnershipError();
   activeClaims.add(key);
   try {
-    // Web Locks require a secure context. Plain HTTP LAN clients still coordinate
-    // locally and must leave an apparently live writer in another window alone.
+    // Web Locks need a secure context; plain HTTP LAN clients still coordinate locally and must leave a live writer in another window alone.
     const locks = globalThis.navigator?.locks;
     if (!locks) return await run(false);
     return await locks.request(key, { ifAvailable: true }, async (lock) => {
@@ -130,6 +129,15 @@ function draftSignature(draft: ComposerThreadDraftState): string {
   ]);
 }
 
+export function hasUnsettledComposerTurn(threadId: ThreadId): boolean {
+  try {
+    return readPendingComposerTurn(threadId) !== null;
+  } catch {
+    // Unreadable delivery state is not proof that a retry is safe.
+    return true;
+  }
+}
+
 export function ownsUnsettledComposerTurn(threadId: ThreadId, messageId: MessageId): boolean {
   try {
     return readPendingComposerTurn(threadId, messageId) !== null;
@@ -149,9 +157,7 @@ export function rememberRestoredComposerTurn(threadId: ThreadId, messageId: Mess
     ) {
       writePendingComposerTurn(threadId, { ...pending, restoredDraft: draftSignature(draft) });
     }
-  } catch {
-    // Preserve the live draft when its recovery metadata cannot be persisted.
-  }
+  } catch {}
 }
 
 function commitAcceptedComposerTurn(threadId: ThreadId, pending: PendingComposerTurn) {
@@ -166,12 +172,9 @@ function commitAcceptedComposerTurn(threadId: ThreadId, pending: PendingComposer
     } else if (draft && restoredDraft === draftSignature(draft)) {
       draftStore.clearComposerContent(threadId);
     }
-    // Persist consumption before retiring the original delivery identity.
     flushComposerDraftStorage();
     writePendingComposerTurn(threadId, pending, true);
-  } catch {
-    // Keep the receipt owner until a later settlement can persist consumption.
-  }
+  } catch {}
 }
 
 export function dispatchOwnedComposerTurn(
@@ -199,9 +202,7 @@ export function dispatchOwnedComposerTurn(
         } else {
           try {
             writePendingComposerTurn(threadId, { ...pending, dispatchInProgress: false });
-          } catch {
-            // The earlier record remains owned and can still be checked after reconnect.
-          }
+          } catch {}
         }
         throw error;
       }
@@ -267,7 +268,5 @@ export async function clearDeletedThreadComposerTurnSettlement(threadId: ThreadI
         if (storedKey?.startsWith(prefix)) executionStorage.removeItem(storedKey);
       }
     });
-  } catch {
-    // Keeping the record is safe if a live writer owns it or storage is unavailable.
-  }
+  } catch {}
 }

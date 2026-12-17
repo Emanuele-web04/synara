@@ -1,6 +1,3 @@
-// FILE: EnvironmentUsageSection.browser.tsx
-// Purpose: Browser coverage for provider-account usage rows and multi-window summaries.
-
 import "../../../index.css";
 
 import { DEFAULT_SERVER_SETTINGS_VIEW, type ServerProviderUsageSnapshot } from "@synara/contracts";
@@ -157,7 +154,6 @@ describe("EnvironmentUsageSection", () => {
 
   it("hides the section when only another provider has usage", async () => {
     const queryClient = createQueryClient();
-    // Another provider's cached usage must not make the active provider's section appear.
     queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
       snapshot("codex", [{ window: "Weekly", usedPercent: 18 }]),
     ]);

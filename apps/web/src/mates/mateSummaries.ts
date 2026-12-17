@@ -1,11 +1,3 @@
-// FILE: mateSummaries.ts
-// Purpose: This computer's mates as another computer's Mates sidebar lists them. A connected
-//          computer runs in its own frame with its own SynMate store; the frame publishes these
-//          in its workspace summary, so the controlling window lists every computer's mates
-//          together (as the classic sidebar lists every computer's projects).
-// Layer: SynMate hooks
-// Exports: useFrameMateSummaries
-
 import { useMemo } from "react";
 
 import { MATES_ON } from "~/betaFeatures";
@@ -13,12 +5,11 @@ import type { WorkspaceMateSummary } from "~/lib/hosts/workspaceFrame";
 import { useStore } from "~/store";
 import type { AppState } from "~/storeState";
 
-import { latestMatePreview } from "./matePreview.logic";
+import { latestMateActivityAt, latestMatePreview } from "./matePreview.logic";
 import { isMateUnread, latestMateReplyAt } from "./mateUnread.logic";
 import { delegationBrief } from "./matesState.logic";
 import { useMatesLiveSync, useMatesStore } from "./matesStore";
 
-/** The mates to publish, or undefined while SynMate is off or not loaded. */
 export function useFrameMateSummaries(): readonly WorkspaceMateSummary[] | undefined {
   useMatesLiveSync();
   const status = useMatesStore((store) => store.status);
@@ -45,10 +36,9 @@ export function useFrameMateSummaries(): readonly WorkspaceMateSummary[] | undef
       pinned: mate.pinned,
       threadId: mate.threadId,
       status: mate.status,
-      unread: data.messageState
-        ? isMateUnread(mate, latestMateReplyAt(state, mate.threadId))
-        : false,
+      unread: data.messageState ? isMateUnread(mate, latestMateReplyAt(state, mate)) : false,
       preview: latestMatePreview(state, mate.threadId, briefOf)?.text ?? null,
+      activityAt: latestMateActivityAt(state, mate, briefOf),
     }));
   }, [
     data,

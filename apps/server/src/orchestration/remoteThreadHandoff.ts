@@ -1,5 +1,3 @@
-// Coordinates a transcript copy through verified execution connections.
-// The destination's orchestration transaction owns creation and its retry receipt.
 import { createHash } from "node:crypto";
 import {
   CommandId,
@@ -53,6 +51,22 @@ const invalidDestination = (message: string) =>
   new WsRpcError({ message, code: REMOTE_THREAD_HANDOFF_VALIDATION_ERROR_CODE, retryable: false });
 type ControllerScope = NonNullable<RemoteThreadHandoffInput["controllerScope"]>;
 type PeerCall = (tag: string, payload: unknown) => Effect.Effect<unknown, WsRpcError>;
+
+const SOURCE_SETTLE_POLL = "100 millis";
+export const SOURCE_SETTLE_ATTEMPTS = 30;
+
+/** A settled conversation briefly reports session starting with no turn; wait that out, but real in-flight work stays busy and is refused. */
+export const awaitSettledTranscript = <A extends { readonly status: string }, E, R>(
+  read: () => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    let result = yield* read();
+    for (let attempt = 1; attempt < SOURCE_SETTLE_ATTEMPTS && result.status === "busy"; attempt++) {
+      yield* Effect.sleep(SOURCE_SETTLE_POLL);
+      result = yield* read();
+    }
+    return result;
+  });
 
 const handoffCommandId = (handoff: RemoteThreadHandoffIntent, owner: string) =>
   CommandId.makeUnsafe(
@@ -150,7 +164,9 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
     Effect.gen(function* () {
       if (source.environmentId !== local)
         return yield* refused("The source computer does not match.");
-      const read = yield* input.projection.readThreadForRemoteHandoff(source.threadId);
+      const read = yield* awaitSettledTranscript(() =>
+        input.projection.readThreadForRemoteHandoff(source.threadId),
+      );
       if (read.status !== "ready") {
         return yield* refused(
           {
@@ -214,7 +230,6 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
       if (destination.environmentId !== local || source.environmentId === local)
         return yield* refused("The handoff must target this computer from a different computer.");
 
-      // The operation ID reserves one intent per authenticated peer and destination.
       const commandId = handoffCommandId(handoff, owner);
       const threadId = handoffThreadId(handoff, owner);
       const result = {
@@ -284,7 +299,6 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
         })
         .pipe(
           Effect.as(result),
-          // A concurrent retry may have committed between our receipt read and dispatch.
           Effect.catch((error) =>
             readReceipt().pipe(
               Effect.flatMap((committed) =>
@@ -314,8 +328,6 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
       ),
   });
 
-  // Capture an exact registry relationship before making any calls, including a
-  // source read. An account switch or reconnect under a replacement trust must fail.
   const remotePeer = (environmentId: EnvironmentId, expectedHostId?: string) =>
     Effect.gen(function* () {
       const hosts = input.registry
@@ -449,8 +461,6 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
         )
       : workspace.execute({ handoff, request }, local, "local-owner");
 
-  // The controller relays each bounded chunk directly between peer sessions.
-  // The destination owns the persisted byte offset and verifies the final digest.
   const transferWorkspace = (
     handoff: RemoteThreadHandoffIntent,
     local: EnvironmentId,

@@ -220,7 +220,6 @@ function stageClone(
   });
 }
 
-/** Source messages must already be resolved and authorized by the Hub routing service. */
 export function cloneDelegatedAttachments(input: CloneInput) {
   return Effect.gen(function* () {
     const sources = input.sourceMessages.flatMap((message) =>

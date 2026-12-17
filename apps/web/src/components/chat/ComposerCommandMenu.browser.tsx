@@ -11,6 +11,7 @@ async function mountMenu(input: {
   triggerKind: "mention" | "skill" | "slash-command" | null;
   emptyStateText?: string;
   items?: ComposerCommandItem[];
+  onSelect?: (item: ComposerCommandItem) => void;
 }) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -23,7 +24,7 @@ async function mountMenu(input: {
       {...(input.emptyStateText === undefined ? {} : { emptyStateText: input.emptyStateText })}
       activeItemId={null}
       onHighlightedItemChange={vi.fn()}
-      onSelect={vi.fn()}
+      onSelect={input.onSelect ?? vi.fn()}
     />,
     { container: host },
   );
@@ -92,13 +93,38 @@ describe("ComposerCommandMenu provider command notices", () => {
     });
 
     try {
-      // Readable from the row alone, since keyboard use never focuses the icon.
       await expect.element(page.getByText(summary, { exact: true })).toBeVisible();
       const badge = page.getByRole("img", { name: notice });
       await expect.element(badge).toBeVisible();
       expect(document.querySelectorAll('[role="img"][aria-label]').length).toBe(1);
       await badge.hover();
       await expect.element(page.getByText(notice, { exact: true })).toBeVisible();
+    } finally {
+      await menu.cleanup();
+    }
+  });
+});
+
+describe("ComposerCommandMenu Mate mentions", () => {
+  it("shows a separate Mates group and selects the stored Mate reference", async () => {
+    const onSelect = vi.fn();
+    const item = {
+      id: "mate:design",
+      type: "mate",
+      mention: { name: "Design Engineer", path: "mate://design" },
+      label: "Design Engineer",
+      description: "UI design",
+    } satisfies ComposerCommandItem;
+    const menu = await mountMenu({
+      isLoading: false,
+      triggerKind: "mention",
+      items: [item],
+      onSelect,
+    });
+    try {
+      await expect.element(page.getByText("Mates", { exact: true })).toBeVisible();
+      await page.getByText(item.label, { exact: true }).click();
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(item);
     } finally {
       await menu.cleanup();
     }

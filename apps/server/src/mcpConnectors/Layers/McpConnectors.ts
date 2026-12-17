@@ -1,12 +1,3 @@
-/**
- * McpConnectorsLive - Connectors backed by the server secret store.
- *
- * The whole connector document (names, URLs, OAuth tokens) is one secret-store
- * entry: a 0600 file in this app's data home. Connected connectors are handed
- * to AgentGatewayCredentials so new provider sessions receive their proxies.
- *
- * @module mcpConnectors/Layers/McpConnectors
- */
 import { MCP_CONNECTORS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { Effect, Layer } from "effect";
 
@@ -27,7 +18,6 @@ export const MCP_CONNECTORS_SECRET_NAME = "mcp-connectors";
 const log = createLogger("mcp-connectors");
 export const MCP_CONNECTOR_OAUTH_CALLBACK_PATH = "/oauth/mcp/callback";
 
-/** The redirect URL on the port this server listens on (the gateway's origin). */
 export function mcpConnectorRedirectUrl(mcpEndpointUrl: string): string {
   return `${new URL(mcpEndpointUrl).origin}${MCP_CONNECTOR_OAUTH_CALLBACK_PATH}`;
 }
@@ -62,7 +52,6 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
       clientVersion: version,
       logWarning: (message, fields) => log.warn(message, fields),
     });
-    // Restore only this app's connector document; each flavor has its own home.
     if (enabled) {
       yield* Effect.promise(() => runtime.init());
       yield* Effect.addFinalizer(() => Effect.promise(() => runtime.dispose()));
@@ -116,10 +105,17 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
             })
           : unavailable,
       list: () => (enabled ? Effect.sync(() => runtime.list()) : unavailable),
-      connect: (input) =>
+      connect: (input, options) =>
         enabled
           ? Effect.tryPromise({
-              try: () => runtime.connect(input),
+              try: () => runtime.connect(input, options),
+              catch: toConnectorError("Synara could not connect this server."),
+            })
+          : unavailable,
+      reconnect: (connectorId, options) =>
+        enabled
+          ? Effect.tryPromise({
+              try: () => runtime.reconnect(connectorId, options),
               catch: toConnectorError("Synara could not connect this server."),
             })
           : unavailable,

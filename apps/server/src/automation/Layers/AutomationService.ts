@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   AutomationId,
@@ -6,6 +7,7 @@ import {
   CommandId,
   DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS,
   DEFAULT_AUTOMATION_HEARTBEAT_COOLDOWN_SECONDS,
+  DEFAULT_AUTOMATION_MAX_RUNTIME_SECONDS,
   DEFAULT_AUTOMATION_MINIMUM_INTERVAL_SECONDS,
   DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES,
   MessageId,
@@ -20,6 +22,7 @@ import {
   type AutomationRunStatus,
   type AutomationStreamEvent,
   type AutomationUpdateInput,
+  type AutomationWatchGate,
   type OrchestrationProjectShell,
   type OrchestrationThreadShell,
   type ProviderInstanceId,
@@ -38,7 +41,7 @@ import { isTerminalAutomationRunStatus } from "@synara/shared/automationRunLifec
 import { buildTemporaryWorktreeBranchName } from "@synara/shared/git";
 import { providerStartOptionsFromServerSettings } from "@synara/shared/serverSettings";
 import { autoRuntimeModeSelectionIssue } from "@synara/shared/runtimeMode";
-import { Cause, Effect, Layer, Option, PubSub, Queue, Stream } from "effect";
+import { Cause, Effect, Layer, Option, PubSub, Queue, Semaphore, Stream } from "effect";
 import {
   isUnresolvedAutomationInstanceId,
   providerStartOptionsFromInstance,
@@ -57,10 +60,14 @@ import { OrchestrationEngineService } from "../../orchestration/Services/Orchest
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { providerDisabledSettingsMessage } from "../../provider/enabledProviderAdapter.ts";
 import { threadHasInFlightTurn } from "../../orchestration/commandInvariants.ts";
+import { isServerMatesEnabled } from "../../mates/matesGate.ts";
 import {
   AutomationRepository,
+  type AutomationWatchGateStateWrite,
   type MarkAutomationRunFailedResult,
 } from "../../persistence/Services/AutomationRepository.ts";
+import { MateRepository } from "../../persistence/Services/MateRepository.ts";
+import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { runWorktreeSetupScript } from "../../worktreeSetup.ts";
 import type { ProjectionTurn } from "../../persistence/Services/ProjectionTurns.ts";
@@ -79,7 +86,7 @@ import {
   type AutomationCompletionEvaluation,
   automationCompletionRunResult,
   automationRunResultSummary,
-  automationRunResultSummaryWithNotice,
+  failedRunResult,
   failedAutomationCompletionEvaluation,
   normalizeAutomationCompletionReason,
 } from "../runResult.ts";
@@ -91,17 +98,19 @@ import {
   computeNextAutomationRunAt,
   computeNextAutomationRunAtAfter,
 } from "../schedule.ts";
+import { decideWatchGate, watchGateConfigError } from "../watchGate.ts";
+import { WATCH_GATE_UNAVAILABLE_MESSAGE, hasWatchGateAccess } from "../watchGateAccess.ts";
+import type { WatchGateEvaluator } from "../watchGateProbes.ts";
 
 const AUTOMATION_ERROR_MAX_CHARS = 4_000;
 const FAST_INTERVAL_ACKNOWLEDGED_MINIMUM_SECONDS = 1;
 const AUTOMATION_COMPLETION_EVALUATION_WORKERS = 2;
 const AUTOMATION_COMPLETION_EVALUATION_QUEUE_CAPACITY = 100;
-// Hard ceiling on a single AI stop-evaluation. With only a couple of evaluation
-// workers, a hung provider call would otherwise pin a worker indefinitely and
-// starve stop checks for every other heartbeat automation.
+// A hung provider call would pin one of the few evaluation workers and starve every other heartbeat's stop check.
 const AUTOMATION_COMPLETION_EVALUATION_TIMEOUT_MS = 30_000;
 const AUTOMATION_HEARTBEAT_DEFER_RETRY_MS = 15_000;
 const AUTOMATION_HEARTBEAT_DEFER_WINDOW_MS = 10 * 60_000;
+const AUTOMATION_TIMED_HEARTBEAT_DEFER_WINDOW_MS = 60 * 60_000;
 const AUTOMATION_MEMORY_MAX_BYTES = 32 * 1_024;
 const AUTOMATION_DEFINITION_UPDATE_MAX_ATTEMPTS = 3;
 
@@ -138,7 +147,6 @@ export function resolveAutomationDefinitionProviderOptionsForSettings(
   definition: Pick<AutomationDefinition, "modelSelection" | "providerOptions">,
   settings: ServerSettings,
 ): ProviderStartOptions | undefined {
-  // Automations may outlive provider-instance edits, so turns use the selected live instance.
   if (!definition.modelSelection) {
     return definition.providerOptions;
   }
@@ -182,8 +190,6 @@ export function resolveAutomationCompletionTextGenerationInputForSettings(
   definition: Pick<AutomationDefinition, "modelSelection" | "providerOptions">,
   settings: ServerSettings,
 ): AutomationCompletionTextGenerationInput {
-  // Stored definitions can outlive provider-instance edits, so completion
-  // evaluation launch options come from the live settings snapshot.
   const selectionInstance = definition.modelSelection
     ? resolveEnabledProviderInstance(settings, {
         instanceId: resolveModelSelectionInstanceId(definition.modelSelection),
@@ -267,7 +273,6 @@ function deriveAutomationRunIds(runId: AutomationRunId) {
   };
 }
 
-/** Redact common secret shapes before persisting/surfacing an automation error string. */
 function redactSecrets(text: string): string {
   return text
     .replace(/\b(sk|pk|ghp|gho|ghs|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b/g, "[redacted]")
@@ -283,11 +288,7 @@ function errorMessage(cause: unknown): string {
   return redactSecrets(raw).slice(0, AUTOMATION_ERROR_MAX_CHARS);
 }
 
-// Recovery/reconcile failures arrive multiply wrapped: toServiceError ->
-// AutomationServiceError whose `.cause` is often a PersistenceSqlError whose own `.cause`
-// holds the real driver failure ("database is locked", a constraint, ...). Each layer's
-// own `message` is a generic wrapper string, so walk down the `.cause` chain to the root
-// and log that, otherwise the warning is unactionable. Bounded to avoid a cyclic cause.
+// Recovery errors arrive multiply wrapped; walk the .cause chain (bounded, may be cyclic) to the real driver failure.
 function recoveryErrorMessage(error: unknown): string {
   let current: unknown = error;
   for (let depth = 0; depth < 8; depth += 1) {
@@ -395,13 +396,14 @@ function resultForRunStatus(
         archivedAt: null,
       };
     case "failed":
+      return failedRunResult(input.summary);
     case "interrupted":
     case "cancelled":
     case "waiting-for-approval":
       return {
         outcome: "needs-attention",
         summary: resultSummary(input.summary, "Automation run needs attention."),
-        severity: status === "failed" ? "error" : "warning",
+        severity: "warning",
         unread: true,
         archivedAt: null,
       };
@@ -431,9 +433,7 @@ function hasOwn<T extends object, K extends PropertyKey>(
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-// Instance-backed automations resolve launch options from current server settings.
-// Client-supplied snapshots can be stale or contain secrets, so they never belong
-// in the persisted definition or any definition event sent back to clients.
+// Client-supplied provider options can be stale or hold secrets, so they never enter the persisted definition or events.
 function withoutAutomationProviderOptions<T extends { readonly providerOptions?: unknown }>(
   value: T,
 ): Omit<T, "providerOptions"> {
@@ -490,7 +490,6 @@ function makePermissionSnapshot(
     provider: definition.modelSelection.provider,
     ...(settingsRevision !== undefined ? { settingsRevision } : {}),
     modelSelection: definition.modelSelection,
-    // Instance-backed runs resolve provider options live; snapshots keep only legacy direct options.
     ...(!definition.modelSelection && definition.providerOptions
       ? { providerOptions: definition.providerOptions }
       : {}),
@@ -530,11 +529,6 @@ function effectiveMinimumIntervalSeconds(input: {
   return input.minimumIntervalSeconds;
 }
 
-// Single source of truth for the runtime risks an automation must acknowledge before it can
-// run. Enforced uniformly at create, update, and run (dispatchRun) so an automation can never
-// reach a run unacknowledged. The `local` worktree check applies to every mode: a heartbeat
-// reuses its target thread, but that thread can itself sit on the local checkout, so continuing
-// it still runs the provider against the active project root.
 function riskAcknowledgementError(input: {
   readonly runtimeMode: AutomationDefinition["runtimeMode"];
   readonly worktreeMode: AutomationDefinition["worktreeMode"];
@@ -550,11 +544,6 @@ function riskAcknowledgementError(input: {
   return null;
 }
 
-// Single source of truth for the fast-interval policy: a sub-minute schedule needs the
-// `fast-interval` acknowledgement AND a bounded iteration cap, treated as a pair so an
-// acknowledged loop can't run unbounded. Shared by validateSchedulePolicy (create/update) and
-// the dispatch gate (the run-path backstop). May throw if the schedule has an invalid cron or
-// timezone, so callers must wrap it (Effect.try) to surface a typed error.
 function fastIntervalPolicyError(input: {
   readonly schedule: AutomationDefinition["schedule"];
   readonly enabled: boolean;
@@ -588,6 +577,59 @@ function proposalCreateError(input: AutomationCreateInput): string | null {
     return "Pending automation proposals must be created disabled.";
   }
   return null;
+}
+
+function matchesHeartbeatRequest(
+  definition: AutomationDefinition,
+  input: AutomationCreateInput,
+): boolean {
+  const pendingRequest = input.proposalState === "pending";
+  const matchingState =
+    definition.proposalState === "pending"
+      ? pendingRequest && !definition.enabled
+      : definition.enabled &&
+        (pendingRequest
+          ? definition.proposalState === "accepted"
+          : !definition.proposalState || definition.proposalState === "accepted");
+  return (
+    matchingState &&
+    !definition.managedByProject &&
+    definition.mode === "heartbeat" &&
+    definition.sourceThreadId === input.sourceThreadId &&
+    definition.targetThreadId === input.targetThreadId &&
+    definition.name === input.name &&
+    definition.prompt === input.prompt &&
+    isDeepStrictEqual(definition.schedule, input.schedule) &&
+    isDeepStrictEqual(definition.watchGate ?? null, input.watchGate ?? null) &&
+    isDeepStrictEqual(
+      {
+        ...definition.modelSelection,
+        instanceId: resolveModelSelectionInstanceId(definition.modelSelection),
+      },
+      {
+        ...input.modelSelection,
+        instanceId: resolveModelSelectionInstanceId(input.modelSelection),
+      },
+    ) &&
+    definition.runtimeMode === (input.runtimeMode ?? "approval-required") &&
+    definition.interactionMode === (input.interactionMode ?? "default") &&
+    definition.worktreeMode === (input.worktreeMode ?? "auto") &&
+    definition.notificationPolicy === (input.notificationPolicy ?? "all") &&
+    definition.heartbeatCooldownSeconds ===
+      (input.heartbeatCooldownSeconds ?? DEFAULT_AUTOMATION_HEARTBEAT_COOLDOWN_SECONDS) &&
+    definition.maxIterations === (input.maxIterations ?? null) &&
+    definition.stopAfterConsecutiveFailures === input.stopAfterConsecutiveFailures &&
+    isDeepStrictEqual(definition.completionPolicy, input.completionPolicy ?? { type: "none" }) &&
+    definition.minimumIntervalSeconds ===
+      (input.minimumIntervalSeconds ?? DEFAULT_AUTOMATION_MINIMUM_INTERVAL_SECONDS) &&
+    definition.maxRuntimeSeconds ===
+      (input.maxRuntimeSeconds === undefined
+        ? DEFAULT_AUTOMATION_MAX_RUNTIME_SECONDS
+        : input.maxRuntimeSeconds) &&
+    isDeepStrictEqual(definition.retryPolicy, input.retryPolicy ?? { type: "none" }) &&
+    definition.misfirePolicy === (input.misfirePolicy ?? "coalesce") &&
+    isDeepStrictEqual(definition.acknowledgedRisks, input.acknowledgedRisks ?? [])
+  );
 }
 
 function isBeforeIso(value: string, comparison: string): boolean {
@@ -643,6 +685,10 @@ function scheduledOccurrenceForDefinition(
   };
 }
 
+function isSameWatchGate(a: AutomationWatchGate | null, b: AutomationWatchGate | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function mergeDefinitionUpdate(
   current: AutomationDefinition,
   input: AutomationUpdateInput,
@@ -663,10 +709,6 @@ function mergeDefinitionUpdate(
     currentCompletionPolicy,
     completionPolicy,
   );
-  // A dedicated automation owns its continuation thread, so the caller never picks it and
-  // an update must not move it. Changing mode always releases the previous thread: the new
-  // mode either needs none (standalone), needs a caller-supplied one (heartbeat), or must
-  // create its own on the next run (dedicated).
   const targetThreadId =
     mode !== current.mode
       ? automationRequiresTargetThread(mode)
@@ -677,8 +719,6 @@ function mergeDefinitionUpdate(
         : hasOwn(input, "targetThreadId")
           ? ((input.targetThreadId as AutomationDefinition["targetThreadId"] | undefined) ?? null)
           : current.targetThreadId;
-  // Run caps apply to every mode; chat parsing uses them for bounded requests like
-  // "every 15 seconds for 3 times".
   const maxIterations = hasOwn(input, "maxIterations")
     ? ((input.maxIterations as AutomationDefinition["maxIterations"] | undefined) ?? null)
     : current.maxIterations;
@@ -735,8 +775,21 @@ function mergeDefinitionUpdate(
     iterationCount: userRestartedExhaustedLoop ? 0 : current.iterationCount,
     updatedAt: now,
   };
+  const { watchGate: _gate, watchGateState: _gateState, ...ungated } = nextDefinition;
+  const watchGate = hasOwn(input, "watchGate")
+    ? (input.watchGate ?? null)
+    : (current.watchGate ?? null);
+  const gated: AutomationDefinition = watchGate
+    ? {
+        ...ungated,
+        watchGate,
+        watchGateState: isSameWatchGate(current.watchGate ?? null, watchGate)
+          ? (current.watchGateState ?? null)
+          : null,
+      }
+    : ungated;
 
-  return withoutAutomationProviderOptions(nextDefinition);
+  return withoutAutomationProviderOptions(gated);
 }
 
 type ThreadEnvironment = {
@@ -763,6 +816,15 @@ export const AutomationServiceLive = Layer.effect(
   AutomationService,
   Effect.gen(function* () {
     const automationRepository = yield* AutomationRepository;
+    const mateRepository = yield* MateRepository;
+    const projectAgentRepository = yield* ProjectAgentRepository;
+    const targetsMate = (targetThreadId: ThreadId | null | undefined) =>
+      Effect.gen(function* () {
+        if (!targetThreadId || !isServerMatesEnabled()) return false;
+        const config = yield* projectAgentRepository.getConfigByCoordinatorThread(targetThreadId);
+        if (Option.isNone(config)) return false;
+        return (yield* mateRepository.getProfile(config.value.projectId)) !== null;
+      }).pipe(Effect.mapError(toServiceError("Failed to load the heartbeat's Mate target.")));
     const scheduleInstallSalt = yield* automationRepository
       .getOrCreateInstallSalt()
       .pipe(Effect.mapError(toServiceError("Failed to initialize automation schedule jitter.")));
@@ -848,8 +910,6 @@ export const AutomationServiceLive = Layer.effect(
     // Unbounded so we never silently drop run/definition updates under a burst, matching
     // the rest of the server's PubSub usage.
     const events = yield* PubSub.unbounded<AutomationStreamEvent>();
-    // Stop-condition AI calls can be slow; cap queued+active jobs and let DB
-    // reconciliation rediscover excess pending rows when worker capacity frees up.
     const completionEvaluationQueue = yield* Queue.bounded<AutomationCompletionEvaluationJob>(
       AUTOMATION_COMPLETION_EVALUATION_QUEUE_CAPACITY,
     );
@@ -968,13 +1028,24 @@ export const AutomationServiceLive = Layer.effect(
         }),
       );
 
+    const validateWatchGate = (input: Parameters<typeof watchGateConfigError>[0]) => {
+      const message = watchGateConfigError(input);
+      return message ? Effect.fail(new AutomationServiceError({ message })) : Effect.void;
+    };
+
+    const requireWatchGateAccess = (watchGate: AutomationWatchGate | null | undefined) =>
+      Effect.gen(function* () {
+        if (!watchGate || (yield* hasWatchGateAccess)) return;
+        return yield* Effect.fail(
+          new AutomationServiceError({ message: WATCH_GATE_UNAVAILABLE_MESSAGE }),
+        );
+      });
+
     const validateHeartbeatTarget = (input: {
       readonly mode: AutomationDefinition["mode"];
       readonly projectId: AutomationDefinition["projectId"];
       readonly targetThreadId: AutomationDefinition["targetThreadId"];
     }) => {
-      // Only heartbeat validates a thread here. A dedicated automation's thread is created
-      // by its own first run, so there is nothing to check until then.
       if (!automationRequiresTargetThread(input.mode)) {
         return Effect.void;
       }
@@ -1092,10 +1163,6 @@ export const AutomationServiceLive = Layer.effect(
         : Effect.fail(new AutomationServiceError({ message: issue }));
     };
 
-    // Run-path backstop for the fast-interval policy. validateSchedulePolicy enforces this at
-    // create/update; this guards the run path it never covers. Effect.try converts a throwing
-    // schedule (invalid cron/timezone in a persisted row) into a typed error so the dispatch
-    // failure path records the run as failed instead of dying on a defect.
     const validateFastIntervalPolicy = (input: {
       readonly schedule: AutomationDefinition["schedule"];
       readonly enabled: boolean;
@@ -1224,10 +1291,6 @@ export const AutomationServiceLive = Layer.effect(
         turn?.turnId !== undefined &&
         shell.latestTurn?.turnId === turn.turnId);
 
-    // Dispatch a run: with no thread to continue it creates a fresh thread + turn, otherwise
-    // it appends a turn to the thread the definition continues (the heartbeat target, or the
-    // thread a dedicated automation owns). A failure marks the run failed before re-raising
-    // so the scheduler/caller still observes the error.
     const dispatchRun = (
       definition: AutomationDefinition,
       run: AutomationRun,
@@ -1238,8 +1301,6 @@ export const AutomationServiceLive = Layer.effect(
       }
       return Effect.gen(function* () {
         const plannedIds = deriveAutomationRunIds(run.id);
-        // Read the thread from the definition rather than the run: a dedicated automation can
-        // claim its thread after this run was planned, and continuing it beats creating a second.
         const continuationThreadId = automationContinuationThreadId(definition);
         if (automationRequiresTargetThread(definition.mode) && continuationThreadId === null) {
           return yield* Effect.fail(
@@ -1259,8 +1320,6 @@ export const AutomationServiceLive = Layer.effect(
           );
         }
 
-        // Coordinator check-ins continue the human's current chat permissions.
-        // Ordinary automations retain their independently authorized saved mode.
         let runtimeMode = definition.runtimeMode;
         let modelSelection = definition.modelSelection;
         if (definition.managedByProject && continuationThreadId !== null) {
@@ -1276,8 +1335,6 @@ export const AutomationServiceLive = Layer.effect(
           }
           runtimeMode = thread.value.runtimeMode;
           const liveSelection = thread.value.modelSelection;
-          // The Claude chat has already validated Auto. Reuse that evidence only for
-          // the same model and account; keep the configured model and options.
           if (
             modelSelection.provider === "claudeAgent" &&
             liveSelection.provider === "claudeAgent" &&
@@ -1295,12 +1352,6 @@ export const AutomationServiceLive = Layer.effect(
 
         yield* validateResolvedAutomationIdentity(definition.modelSelection);
 
-        // Enforce the gate at dispatch, not just create/update, so an enabled automation that
-        // reached a run unacknowledged (e.g. inserted via the API/DB without consent) cannot run
-        // on schedule or via Run now. Reuses the same validators as create/update so the backstop
-        // stays consistent with them. Fails before the run is marked started; the catch at the end
-        // of dispatchRun records it as a clean failed run, and the scheduler has already advanced
-        // past this occurrence.
         yield* validateRiskAcknowledgements({
           runtimeMode: definition.runtimeMode,
           worktreeMode: definition.worktreeMode,
@@ -1464,7 +1515,14 @@ export const AutomationServiceLive = Layer.effect(
         if (environment.worktreePath) {
           yield* Effect.tryPromise({
             try: (signal) =>
-              runWorktreeSetupScript(project.scripts, environment.worktreePath!, signal),
+              runWorktreeSetupScript(
+                {
+                  scripts: project.scripts,
+                  projectRoot: project.workspaceRoot,
+                  worktreePath: environment.worktreePath!,
+                },
+                signal,
+              ),
             catch: (cause) =>
               new AutomationServiceError({
                 message: `Automation worktree setup failed: ${errorMessage(cause)}`,
@@ -1489,13 +1547,9 @@ export const AutomationServiceLive = Layer.effect(
             commandId: threadCreateCommandId,
             threadId: plannedThreadId,
             projectId: definition.projectId,
-            // A dedicated thread outlives this run, so it is titled for the automation
-            // rather than for the occurrence that happened to open it.
             title: automationOwnsItsThread(definition.mode)
               ? definition.name
               : `${definition.name} - ${now}`,
-            // A per-run throwaway thread is marked so the sidebar can hide it; a
-            // dedicated thread is a persistent conversation and stays unmarked.
             ...(automationOwnsItsThread(definition.mode)
               ? {}
               : { creationSource: "automation_run" as const }),
@@ -1523,8 +1577,6 @@ export const AutomationServiceLive = Layer.effect(
             ),
           );
 
-        // Claim the thread before the turn starts, so a run dispatched while this one is
-        // still working already sees the thread and continues it instead of opening another.
         if (automationOwnsItsThread(definition.mode)) {
           const attached = yield* automationRepository
             .attachDefinitionThread({
@@ -1577,12 +1629,7 @@ export const AutomationServiceLive = Layer.effect(
                 finishedAt: failedAt,
               })
               .pipe(Effect.mapError(toServiceError("Failed to update automation run.")));
-            if (!failedResult.transitioned) {
-              yield* publish({ type: "run-upserted", run: failedResult.run });
-              return yield* Effect.fail(error);
-            }
-            const updated = yield* publishRunResult(failedResult.run, "failed", failedAt, summary);
-            yield* finishFailedRunAccounting({ ...failedResult, run: updated }, failedAt);
+            yield* publishFailedRun(failedResult, failedAt);
             return yield* Effect.fail(error);
           }).pipe(Effect.catch(() => Effect.fail(error))),
         ),
@@ -1604,10 +1651,6 @@ export const AutomationServiceLive = Layer.effect(
         .pipe(Effect.as(normalized));
     };
 
-    // Create + persist a pending run and return whether it was a fresh insert. Scheduled
-    // occurrences dedupe via INSERT OR IGNORE on (automationId, scheduledFor), so createRun
-    // may return a pre-existing row (inserted === false); callers count + dispatch only
-    // fresh runs, and the schedule is only advanced once the run has durably succeeded.
     const pendingRunInput = (
       definition: AutomationDefinition,
       trigger: AutomationRun["trigger"],
@@ -1622,8 +1665,6 @@ export const AutomationServiceLive = Layer.effect(
     ) => {
       const runId = makeAutomationRunId();
       const ids = deriveAutomationRunIds(runId);
-      // A dedicated automation continues its own thread from the second run on; before that
-      // it plans a thread creation exactly like a standalone run.
       const continuationThreadId = automationContinuationThreadId(definition);
       return {
         excludeProjectManaged: !isServerGroupsEnabled(),
@@ -1688,6 +1729,7 @@ export const AutomationServiceLive = Layer.effect(
         readonly nextRunAt: string | null;
         readonly disable: boolean;
         readonly consumeIteration?: boolean;
+        readonly watchGateState?: AutomationWatchGateStateWrite;
       },
       deferredUntil?: string | null,
       threadIdOverride?: ThreadId | null,
@@ -1724,8 +1766,6 @@ export const AutomationServiceLive = Layer.effect(
         ),
       );
 
-    // Recovery may find a durable run + thread without the queued turn row; retire it so
-    // future heartbeat ticks and scheduled occurrences are not blocked forever.
     const interruptRunForRecovery = (run: AutomationRun, now: string) =>
       automationRepository.markRunInterrupted({ id: run.id, turnId: null, finishedAt: now }).pipe(
         Effect.flatMap((interrupted) =>
@@ -1733,6 +1773,7 @@ export const AutomationServiceLive = Layer.effect(
             ? Effect.succeed(interrupted)
             : automationRepository
                 .markRunResult({
+                  expectedStatus: "interrupted",
                   id: interrupted.id,
                   result: resultForRunStatus("interrupted", {
                     summary: "Automation run was interrupted during recovery.",
@@ -1745,7 +1786,6 @@ export const AutomationServiceLive = Layer.effect(
         Effect.tap((updated) => publish({ type: "run-upserted", run: updated })),
       );
 
-    // Stop checks must only evaluate evidence from the just-finished heartbeat turn.
     const findRunCompletionMessages = (input: {
       readonly run: AutomationRun;
       readonly thread: {
@@ -1797,7 +1837,6 @@ export const AutomationServiceLive = Layer.effect(
         })
         .pipe(Effect.mapError(toServiceError("Failed to disable automation.")));
 
-    // The AI check runs after the run is published; reload so read/archive changes win the race.
     const latestRunForCompletionResult = (run: AutomationRun) =>
       automationRepository.getRunById({ id: run.id }).pipe(
         Effect.mapError(toServiceError("Failed to load automation run.")),
@@ -1821,6 +1860,7 @@ export const AutomationServiceLive = Layer.effect(
         const updatedAt = isoNow();
         const updated = yield* automationRepository
           .markRunResultPreservingTriage({
+            expectedStatus: "succeeded",
             id: latestRun.id,
             result: automationCompletionRunResult({
               baseResult: latestRun.result,
@@ -1849,8 +1889,6 @@ export const AutomationServiceLive = Layer.effect(
       policy: Extract<AutomationCompletionPolicy, { type: "ai-evaluated" }>,
     ): boolean => {
       const currentPolicy = completionPolicyForDefinition(definition);
-      // Mode-independent: a stop clause decides when the automation retires, which is
-      // orthogonal to whether its runs continue a target thread or open a fresh one.
       return (
         definition.enabled &&
         definition.archivedAt === null &&
@@ -1938,11 +1976,8 @@ export const AutomationServiceLive = Layer.effect(
             Effect.timeoutOption(AUTOMATION_COMPLETION_EVALUATION_TIMEOUT_MS),
           );
         if (Option.isNone(evaluationOption)) {
-          // Timed out. Reload the definition first: if the automation was edited, disabled,
-          // archived, or its policy changed while the provider call hung, record the same
-          // stale-check result the success path uses rather than surfacing a misleading live
-          // "Stop check timed out." warning for a policy the user already changed. Either way
-          // keep the heartbeat alive without retrying (a retry would risk another stuck worker).
+          // On timeout reload the definition: a policy edited meanwhile gets the stale-check result, not a misleading timed-out warning.
+          // Keep the heartbeat alive and do not retry, which risks another stuck worker.
           const reason = normalizeAutomationCompletionReason("Stop check timed out.");
           const timedOut = failedAutomationCompletionEvaluation(reason);
           const stillCurrent = Option.isSome(yield* loadCurrentStopDefinition(definition, policy));
@@ -2030,7 +2065,6 @@ export const AutomationServiceLive = Layer.effect(
               runId: run.id,
               error: errorMessage(error),
             });
-            // Keep the heartbeat active, but make the failed stop check visible in run history.
             yield* recordCompletionEvaluation({
               run,
               evaluation: failedAutomationCompletionEvaluation(reason),
@@ -2085,16 +2119,11 @@ export const AutomationServiceLive = Layer.effect(
 
     const enqueueCompletionEvaluationForRun = (
       run: AutomationRun,
-      // Rescans list up to 100 runs that often share a few automations; a
-      // per-scan cache turns the per-run definition query into one per automation.
-      // Runs are processed sequentially, so a plain value cache needs no locking.
       definitionCache?: Map<string, Option.Option<AutomationDefinition>>,
     ) => {
       if (run.status !== "succeeded" || run.result?.completionEvaluation !== undefined) {
         return Effect.void;
       }
-      // Already queued runs are dropped as duplicates after the lookup below;
-      // checking first spares the query entirely on every worker-cycle rescan.
       if (queuedCompletionEvaluationRunIds.has(run.id)) {
         return Effect.void;
       }
@@ -2220,44 +2249,6 @@ export const AutomationServiceLive = Layer.effect(
       Effect.forkScoped,
     );
 
-    const appendFailureAutoDisableResult = (
-      run: AutomationRun,
-      consecutiveFailureCount: number,
-      now: string,
-    ) => {
-      const notice = `Automation was stopped after ${consecutiveFailureCount} consecutive failed runs.`;
-      const baseResult =
-        run.result ??
-        resultForRunStatus("failed", {
-          summary: run.error,
-          now,
-        });
-      if (!baseResult) {
-        return Effect.void;
-      }
-      return automationRepository
-        .markRunResultPreservingTriage({
-          id: run.id,
-          result: {
-            ...baseResult,
-            summary: automationRunResultSummaryWithNotice(baseResult.summary, notice),
-          },
-          updatedAt: now,
-        })
-        .pipe(
-          Effect.mapError(toServiceError("Failed to update automation run result.")),
-          Effect.tap((updated) => publish({ type: "run-upserted", run: updated })),
-          Effect.tap(() =>
-            Effect.logWarning("automation disabled after consecutive failed runs", {
-              automationId: run.automationId,
-              runId: run.id,
-              consecutiveFailureCount,
-            }),
-          ),
-          Effect.asVoid,
-        );
-    };
-
     const disableDefinitionAtMaxIterations = (definition: AutomationDefinition, now: string) =>
       automationRepository
         .disableDefinition({ id: definition.id, now, reason: "max-iterations" })
@@ -2282,17 +2273,18 @@ export const AutomationServiceLive = Layer.effect(
         ),
       );
 
-    const finishFailedRunAccounting = (result: MarkAutomationRunFailedResult, now: string) =>
-      Option.match(result.failureAccounting, {
-        onNone: () => Effect.void,
-        onSome: ({ autoDisabled, consecutiveFailureCount }) =>
-          autoDisabled
-            ? publishDefinition(result.run.automationId).pipe(
-                Effect.andThen(
-                  appendFailureAutoDisableResult(result.run, consecutiveFailureCount, now),
-                ),
-              )
-            : stopFailedRunAtMaxIterations(result.run, now),
+    const publishFailedRun = (result: MarkAutomationRunFailedResult, now: string) =>
+      Effect.gen(function* () {
+        yield* publish({ type: "run-upserted", run: result.run });
+        if (!result.transitioned || Option.isNone(result.failureAccounting)) return;
+        const { autoDisabled, consecutiveFailureCount } = result.failureAccounting.value;
+        if (!autoDisabled) return yield* stopFailedRunAtMaxIterations(result.run, now);
+        yield* publishDefinition(result.run.automationId);
+        yield* Effect.logWarning("automation disabled after consecutive failed runs", {
+          automationId: result.run.automationId,
+          runId: result.run.id,
+          consecutiveFailureCount,
+        });
       });
 
     const processSuccessfulRun = (
@@ -2352,6 +2344,7 @@ export const AutomationServiceLive = Layer.effect(
     ) =>
       automationRepository
         .markRunResult({
+          expectedStatus: status,
           id: run.id,
           result: resultForRunStatus(status, {
             ...(summary !== undefined ? { summary } : {}),
@@ -2395,9 +2388,6 @@ export const AutomationServiceLive = Layer.effect(
       assistantText: string | null,
     ): AutomationRunResult => {
       const reportedDecision = run.result?.decision;
-      // A run that continues a thread is one iteration of a loop the user can already read,
-      // so it stays silent unless it actually said something. A fresh thread per run is the
-      // result itself and always deserves attention.
       const decision =
         reportedDecision ??
         (automationContinuesThread(definition.mode)
@@ -2465,11 +2455,7 @@ export const AutomationServiceLive = Layer.effect(
         }
 
         if (!turn || turn.turnId === null || turn.state === "pending" || turn.state === "running") {
-          // A heartbeat run's turn can be abandoned mid-flight when the user sends a
-          // manual turn on the same thread: the provider session moves on, the run's
-          // turn row stays pending/running forever, and no reconcile event ever flips
-          // the run terminal. Detect the supersession (a strictly newer turn owns the
-          // thread) and close the run out as interrupted instead of looping here.
+          // A manual turn on the same thread can abandon a heartbeat run's turn, leaving it pending forever; close the run as interrupted.
           if (
             runUsesExistingThread(run) &&
             turn !== null &&
@@ -2498,9 +2484,6 @@ export const AutomationServiceLive = Layer.effect(
             run.threadId &&
             run.messageId &&
             run.turnStartCommandId &&
-            // Only resume *our* run: if a later, foreign turn now owns the thread's
-            // pending input, flipping back to running would resurrect a run that no
-            // longer owns the turn (mirrors the entry guard above).
             runTurnOwnsPendingInput(run, shell, turn)
           ) {
             const running = yield* automationRepository
@@ -2515,6 +2498,7 @@ export const AutomationServiceLive = Layer.effect(
               .pipe(Effect.mapError(toServiceError("Failed to update automation run.")));
             const cleared = yield* automationRepository
               .markRunResult({
+                expectedStatus: "running",
                 id: running.id,
                 result: null,
                 updatedAt: now,
@@ -2557,12 +2541,7 @@ export const AutomationServiceLive = Layer.effect(
               finishedAt: now,
             })
             .pipe(Effect.mapError(toServiceError("Failed to update automation run.")));
-          if (!failedResult.transitioned) {
-            yield* publish({ type: "run-upserted", run: failedResult.run });
-            return;
-          }
-          const failed = yield* publishRunResult(failedResult.run, "failed", now, summary);
-          yield* finishFailedRunAccounting({ ...failedResult, run: failed }, now);
+          yield* publishFailedRun(failedResult, now);
           return;
         } else {
           const interrupted = yield* automationRepository
@@ -2589,12 +2568,7 @@ export const AutomationServiceLive = Layer.effect(
         const failedResult = yield* automationRepository
           .markRunFailed({ id: run.id, error: summary, finishedAt: now })
           .pipe(Effect.mapError(toServiceError("Failed to time out automation run.")));
-        if (!failedResult.transitioned) {
-          yield* publish({ type: "run-upserted", run: failedResult.run });
-          return;
-        }
-        const failed = yield* publishRunResult(failedResult.run, "failed", now, summary);
-        yield* finishFailedRunAccounting({ ...failedResult, run: failed }, now);
+        yield* publishFailedRun(failedResult, now);
       });
 
     const reconcileActiveRun = (run: AutomationRun, now: string) =>
@@ -2642,7 +2616,6 @@ export const AutomationServiceLive = Layer.effect(
       const now = isoNow();
       const threadId = run.threadId;
       if (!threadId) {
-        // Orphaned before any thread was created (crash between create and dispatch).
         return interruptRunForRecovery(run, now).pipe(
           Effect.mapError(toServiceError("Failed to recover automation run.")),
           Effect.asVoid,
@@ -2719,9 +2692,6 @@ export const AutomationServiceLive = Layer.effect(
         Effect.mapError(toServiceError("Failed to list automations.")),
       );
 
-    // Resolves the automation run that dispatched the caller's active turn, if any.
-    // This is the only authority a standalone run has over its own automation: its
-    // thread is created per run, so it matches neither sourceThreadId nor targetThreadId.
     const resolveCallerAutomationRun = (input: {
       readonly callerThreadId: ThreadId;
       readonly callerTurnId: TurnId | null;
@@ -2868,13 +2838,14 @@ export const AutomationServiceLive = Layer.effect(
           unread: false,
         };
         const updated = yield* automationRepository
-          .markRunResult({ id: run.id, result, updatedAt: now })
+          .markRunResult({ expectedStatus: run.status, id: run.id, result, updatedAt: now })
           .pipe(Effect.mapError(toServiceError("Failed to report automation result.")));
         yield* publish({ type: "run-upserted", run: updated });
         return updated;
       });
 
-    const create: AutomationServiceShape["create"] = (input) =>
+    const heartbeatCreation = yield* Semaphore.make(1);
+    const create: AutomationServiceShape["create"] = (input, options) =>
       Effect.gen(function* () {
         const now = isoNow();
         if (input.schedule.type === "project-event") {
@@ -2898,7 +2869,13 @@ export const AutomationServiceLive = Layer.effect(
         }
         yield* validateResolvedAutomationIdentity(input.modelSelection);
         yield* requireProject(input.projectId);
-        yield* validateSchedulePolicy({
+        const reuseMatchingHeartbeat =
+          options?.reuseMatchingHeartbeat === true &&
+          input.mode === "heartbeat" &&
+          input.sourceThreadId != null &&
+          (input.enabled !== false || input.proposalState === "pending") &&
+          (yield* targetsMate(input.targetThreadId));
+        const validateSchedule = validateSchedulePolicy({
           schedule: input.schedule,
           enabled: input.enabled ?? true,
           maxIterations: input.maxIterations ?? null,
@@ -2907,6 +2884,7 @@ export const AutomationServiceLive = Layer.effect(
           acknowledgedRisks: input.acknowledgedRisks ?? [],
           now,
         });
+        if (!reuseMatchingHeartbeat) yield* validateSchedule;
         yield* validateExecutionPolicies({
           retryPolicy: input.retryPolicy ?? { type: "none" },
         });
@@ -2924,21 +2902,38 @@ export const AutomationServiceLive = Layer.effect(
           projectId: input.projectId,
           targetThreadId: input.targetThreadId ?? null,
         });
-        const id = makeAutomationId();
-        const initialNextRunAt = computeNextAutomationRunAt(
-          input.schedule,
-          now,
-          jitterContextFor(id),
-        );
-        const persistenceInput = withoutAutomationProviderOptions(normalizedInput);
-        const definition = yield* automationRepository
-          .createDefinition({ id, input: persistenceInput, now, nextRunAt: initialNextRunAt })
-          .pipe(Effect.mapError(toServiceError("Failed to create automation.")));
-        const normalized = yield* normalizeCreatedDefinitionSchedule(definition, now).pipe(
-          Effect.mapError(toServiceError("Failed to initialize automation schedule.")),
-        );
-        yield* publish({ type: "definition-upserted", definition: normalized });
-        return normalized;
+        yield* validateWatchGate({
+          mode: input.mode ?? "standalone",
+          schedule: input.schedule,
+          watchGate: input.watchGate,
+        });
+        yield* requireWatchGateAccess(input.watchGate);
+        const persist = Effect.gen(function* () {
+          if (reuseMatchingHeartbeat) {
+            const { definitions } = yield* list({ projectId: input.projectId });
+            const existing = definitions.find((definition) =>
+              matchesHeartbeatRequest(definition, normalizedInput),
+            );
+            if (existing) return { ...existing, reused: true as const };
+            yield* validateSchedule;
+          }
+          const id = makeAutomationId();
+          const initialNextRunAt = computeNextAutomationRunAt(
+            input.schedule,
+            now,
+            jitterContextFor(id),
+          );
+          const persistenceInput = withoutAutomationProviderOptions(normalizedInput);
+          const definition = yield* automationRepository
+            .createDefinition({ id, input: persistenceInput, now, nextRunAt: initialNextRunAt })
+            .pipe(Effect.mapError(toServiceError("Failed to create automation.")));
+          const normalized = yield* normalizeCreatedDefinitionSchedule(definition, now).pipe(
+            Effect.mapError(toServiceError("Failed to initialize automation schedule.")),
+          );
+          yield* publish({ type: "definition-upserted", definition: normalized });
+          return normalized;
+        });
+        return yield* reuseMatchingHeartbeat ? heartbeatCreation.withPermits(1)(persist) : persist;
       });
 
     const createProjectManaged: AutomationServiceShape["createProjectManaged"] = (input) =>
@@ -2998,6 +2993,7 @@ export const AutomationServiceLive = Layer.effect(
         });
         yield* validateAutoRuntimeMode(definition);
         yield* validateHeartbeatTarget(definition);
+        yield* validateWatchGate(definition);
       });
 
     const validateDedicatedProviderUpdate = (
@@ -3093,7 +3089,9 @@ export const AutomationServiceLive = Layer.effect(
           }),
         );
       }
-      return saveDefinitionUpdate(input, 1);
+      return requireWatchGateAccess(input.watchGate).pipe(
+        Effect.andThen(saveDefinitionUpdate(input, 1)),
+      );
     };
 
     const resolveProposal: AutomationServiceShape["resolveProposal"] = (input) =>
@@ -3230,9 +3228,6 @@ export const AutomationServiceLive = Layer.effect(
         return { activeRuns, pendingCompletionEvaluations };
       });
 
-    // Gate a run that would append to an existing thread. A dedicated automation is the only
-    // writer on its own thread, so in practice it only ever waits for its predecessor; the
-    // same checks still apply, because a user can open and drive that thread by hand.
     const continuationEligibility = (
       definition: AutomationDefinition,
       now: string,
@@ -3279,9 +3274,6 @@ export const AutomationServiceLive = Layer.effect(
             Number.isFinite(nowMs) &&
             nowMs - completedAtMs < cooldownSeconds * 1_000
           ) {
-            // The cooldown protects user/agent activity on the target thread; the
-            // automation's own previous run must not throttle its successor, or every
-            // schedule faster than the cooldown silently degrades to cooldown cadence.
             const ownLatestRun = yield* automationRepository
               .getLatestFinishedRunForDefinition({ automationId: definition.id })
               .pipe(Effect.mapError(toServiceError("Failed to load the automation's latest run.")));
@@ -3298,12 +3290,16 @@ export const AutomationServiceLive = Layer.effect(
         return { eligible: true as const };
       });
 
-    const heartbeatDeferState = (scheduledFor: string, now: string) => {
+    const heartbeatDeferState = (
+      scheduledFor: string,
+      now: string,
+      windowMs = AUTOMATION_HEARTBEAT_DEFER_WINDOW_MS,
+    ) => {
       const scheduledForMs = Date.parse(scheduledFor);
       const nowMs = Date.parse(now);
       const safeScheduledForMs = Number.isFinite(scheduledForMs) ? scheduledForMs : nowMs;
       const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
-      const deadlineMs = safeScheduledForMs + AUTOMATION_HEARTBEAT_DEFER_WINDOW_MS;
+      const deadlineMs = safeScheduledForMs + windowMs;
       return {
         expired: safeNowMs >= deadlineMs,
         deferredUntil: new Date(
@@ -3311,6 +3307,11 @@ export const AutomationServiceLive = Layer.effect(
         ).toISOString(),
       };
     };
+
+    const isTimedMateHeartbeat = (definition: AutomationDefinition) =>
+      definition.mode === "heartbeat" && definition.schedule.type === "once"
+        ? targetsMate(definition.targetThreadId)
+        : Effect.succeed(false);
 
     const restartExhaustedBoundedDefinition = (definition: AutomationDefinition, now: string) =>
       Effect.gen(function* () {
@@ -3332,8 +3333,6 @@ export const AutomationServiceLive = Layer.effect(
                 now,
                 jitterContextFor(definition.id),
               );
-        // Manual reruns should not revive legacy definitions that cannot pass today's
-        // active-schedule policy, such as oversized sub-minute loops.
         let canBecomeEnabled = false;
         if (
           definition.schedule.type === "manual" ||
@@ -3419,8 +3418,6 @@ export const AutomationServiceLive = Layer.effect(
             }),
           );
         }
-        // A dedicated automation that has not opened its thread yet has nothing to wait for:
-        // this run creates the thread, exactly like a standalone one.
         const continuationThreadId = automationContinuationThreadId(definition);
         if (continuationThreadId) {
           heartbeatRunState = yield* heartbeatThreadRunState(continuationThreadId);
@@ -3440,9 +3437,6 @@ export const AutomationServiceLive = Layer.effect(
                   } as const)
                 : yield* continuationEligibility(runnableDefinition, now);
           if (!eligibility.eligible) {
-            // A pending check-in already queued behind the active run is the
-            // newest durable signal a manual Run now could add — coalesce onto
-            // it instead of queueing a second deferred run per request.
             const activeRuns = yield* automationRepository
               .listActiveRunsForDefinition({ automationId: runnableDefinition.id })
               .pipe(Effect.mapError(toServiceError("Failed to load pending automation runs.")));
@@ -3505,7 +3499,9 @@ export const AutomationServiceLive = Layer.effect(
         const skipped = yield* automationRepository
           .markRunSkipped({ id: run.id, reason, finishedAt: now })
           .pipe(Effect.mapError(toServiceError("Failed to skip automation run.")));
-        return yield* publishRunResult(skipped, "skipped", now, reason);
+        return skipped.status === "skipped"
+          ? yield* publishRunResult(skipped, "skipped", now, reason)
+          : skipped;
       });
 
     const advanceScheduledDefinition = (
@@ -3536,11 +3532,41 @@ export const AutomationServiceLive = Layer.effect(
               Effect.andThen(publishDefinition(definition.id)),
             );
 
-    // Run one due definition: enforce the iteration cap, apply misfire policy, skip when a
-    // prior heartbeat run is still in flight, then dispatch. The run row is durable before
-    // schedule advancement, so dispatch failures still leave auditable history.
-    const runDueDefinition = (definition: AutomationDefinition, now: string) =>
+    const checkWatchGate = (
+      definition: AutomationDefinition,
+      gate: AutomationWatchGate,
+      evaluate: WatchGateEvaluator,
+      now: string,
+    ) =>
       Effect.gen(function* () {
+        const observation = yield* evaluate(definition, gate);
+        const decision = decideWatchGate({
+          state: definition.watchGateState ?? null,
+          observation,
+          now,
+        });
+        if (!observation.ok) {
+          yield* Effect.logWarning("automation watch gate check failed", {
+            automationId: definition.id,
+            gate: gate.type,
+            error: observation.error,
+          });
+        }
+        if (!decision.wake) {
+          yield* automationRepository
+            .setWatchGateState({ id: definition.id, gate, state: decision.state })
+            .pipe(Effect.mapError(toServiceError("Failed to record the watch gate check.")));
+        }
+        return decision;
+      });
+
+    const runDueDefinition = (
+      dueDefinition: AutomationDefinition,
+      now: string,
+      evaluateWatchGate: WatchGateEvaluator | undefined,
+    ) =>
+      Effect.gen(function* () {
+        let definition = dueDefinition;
         if (!isAutomationAvailable(definition)) return Option.none<AutomationRunNowResult>();
         if (definition.proposalState === "pending") {
           return Option.none<AutomationRunNowResult>();
@@ -3619,11 +3645,36 @@ export const AutomationServiceLive = Layer.effect(
             }),
           );
         }
+        const watchGate = definition.mode === "heartbeat" ? definition.watchGate : null;
+        let gateWake: AutomationWatchGateStateWrite | null = null;
+        if (watchGate && !(yield* hasWatchGateAccess)) {
+          yield* advanceScheduledDefinition(definition, nextRunAt, now);
+          return Option.none<AutomationRunNowResult>();
+        }
+        if (watchGate && evaluateWatchGate) {
+          const checked = yield* checkWatchGate(definition, watchGate, evaluateWatchGate, now);
+          if (!checked.wake) {
+            yield* advanceScheduledDefinition(definition, nextRunAt, now);
+            return Option.none<AutomationRunNowResult>();
+          }
+          definition = { ...definition, watchGateState: checked.state };
+          gateWake = { gate: watchGate, state: checked.state };
+        }
+        // The changed gate value is committed with the run that delivers it, never with a run
+        // skipped on the spot.
+        const commitGateWake = (skipped = false) =>
+          gateWake && !skipped ? { watchGateState: gateWake } : {};
         const continuationThreadId = automationContinuationThreadId(definition);
         if (continuationThreadId) {
+          const deferState = heartbeatDeferState(
+            scheduledFor,
+            now,
+            (yield* isTimedMateHeartbeat(definition))
+              ? AUTOMATION_TIMED_HEARTBEAT_DEFER_WINDOW_MS
+              : undefined,
+          );
           const runState = yield* heartbeatThreadRunState(continuationThreadId);
           if (runState.pendingCompletionEvaluations > 0) {
-            const deferState = heartbeatDeferState(scheduledFor, now);
             const deferredRun = yield* claimPendingRun(
               definition,
               { type: "scheduled" },
@@ -3631,10 +3682,9 @@ export const AutomationServiceLive = Layer.effect(
               now,
               {
                 nextRunAt,
-                // A deferred one-shot must remain enabled so listDueDeferredRuns
-                // can see it. It is disabled when that durable run is dispatched
-                // or terminally skipped.
+                // A deferred one-shot must stay enabled so listDueDeferredRuns can see it.
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
               null,
@@ -3655,7 +3705,6 @@ export const AutomationServiceLive = Layer.effect(
             return Option.some({ run: deferredRun.value });
           }
           if (runState.activeRuns > 0) {
-            const deferState = heartbeatDeferState(scheduledFor, now);
             const deferredRun = yield* claimPendingRun(
               definition,
               { type: "scheduled" },
@@ -3664,6 +3713,7 @@ export const AutomationServiceLive = Layer.effect(
               {
                 nextRunAt,
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
               null,
@@ -3685,7 +3735,6 @@ export const AutomationServiceLive = Layer.effect(
           }
           const eligibility = yield* continuationEligibility(definition, now);
           if (!eligibility.eligible) {
-            const deferState = heartbeatDeferState(scheduledFor, now);
             const deferredRun = yield* claimPendingRun(
               definition,
               { type: "scheduled" },
@@ -3694,6 +3743,7 @@ export const AutomationServiceLive = Layer.effect(
               {
                 nextRunAt,
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
             );
@@ -3718,14 +3768,12 @@ export const AutomationServiceLive = Layer.effect(
           {
             nextRunAt,
             disable: definition.schedule.type === "once" && nextRunAt === null,
+            ...commitGateWake(),
           },
         );
         yield* publishDefinition(definition.id);
 
         if (Option.isNone(claimedRun)) {
-          // This scheduled occurrence already had a durable row (e.g. a run interrupted by a
-          // crash before the schedule advanced). Don't re-dispatch or double-count it; the
-          // occurrence is already recorded and the schedule has now moved past it.
           return Option.none<AutomationRunNowResult>();
         }
 
@@ -3753,14 +3801,33 @@ export const AutomationServiceLive = Layer.effect(
         if (!definition.enabled) {
           return Option.none<AutomationRunNowResult>();
         }
+        const timedMateHeartbeat =
+          run.trigger.type === "scheduled" && (yield* isTimedMateHeartbeat(definition));
+        const timedDeferState = timedMateHeartbeat
+          ? heartbeatDeferState(run.scheduledFor, now, AUTOMATION_TIMED_HEARTBEAT_DEFER_WINDOW_MS)
+          : null;
+        if (timedDeferState?.expired) {
+          yield* markScheduledRunSkipped(run, "Scheduled occurrence was missed.", now);
+          yield* completeDeferredOneShotDefinition(definition, now);
+          return Option.none<AutomationRunNowResult>();
+        }
+        if (
+          definition.mode === "heartbeat" &&
+          definition.watchGate &&
+          !(yield* hasWatchGateAccess)
+        ) {
+          yield* markScheduledRunSkipped(run, WATCH_GATE_UNAVAILABLE_MESSAGE, now);
+          yield* completeDeferredOneShotDefinition(definition, now);
+          return Option.none<AutomationRunNowResult>();
+        }
         const disabledReason = yield* providerDisabledReason(definition);
         if (disabledReason) {
           const deferred = yield* automationRepository
             .setRunDeferred({
               id: run.id,
-              deferredUntil: new Date(
-                Date.parse(now) + AUTOMATION_HEARTBEAT_DEFER_RETRY_MS,
-              ).toISOString(),
+              deferredUntil:
+                timedDeferState?.deferredUntil ??
+                new Date(Date.parse(now) + AUTOMATION_HEARTBEAT_DEFER_RETRY_MS).toISOString(),
               updatedAt: now,
             })
             .pipe(Effect.mapError(toServiceError("Failed to defer automation run.")));
@@ -3796,7 +3863,15 @@ export const AutomationServiceLive = Layer.effect(
           );
           return Option.some(result);
         }
-        const deferState = heartbeatDeferState(run.scheduledFor, now);
+        const deferState =
+          definition.mode === "heartbeat" && definition.watchGate
+            ? {
+                expired: false,
+                deferredUntil: new Date(
+                  Date.parse(now) + AUTOMATION_HEARTBEAT_DEFER_RETRY_MS,
+                ).toISOString(),
+              }
+            : (timedDeferState ?? heartbeatDeferState(run.scheduledFor, now));
         const continuationThreadId = automationContinuationThreadId(definition);
         const runState = continuationThreadId
           ? yield* heartbeatThreadRunState(continuationThreadId)
@@ -3887,8 +3962,6 @@ export const AutomationServiceLive = Layer.effect(
           })
           .pipe(Effect.mapError(toServiceError("Failed to acquire automation scheduler lease.")));
         if (!acquired) {
-          // Another instance holds the scheduler lease. Expected under multi-instance;
-          // logged at debug so lease contention is observable without log noise.
           yield* Effect.logDebug("automation scheduler lease not acquired", { ownerId });
           return [];
         }
@@ -3929,7 +4002,7 @@ export const AutomationServiceLive = Layer.effect(
         const results = yield* Effect.forEach(
           definitions,
           (definition) =>
-            runDueDefinition(definition, now).pipe(
+            runDueDefinition(definition, now, input.evaluateWatchGate).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("automation scheduled run failed", {
                   automationId: definition.id,

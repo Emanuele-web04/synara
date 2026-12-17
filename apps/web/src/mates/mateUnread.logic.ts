@@ -1,21 +1,13 @@
-// FILE: mateUnread.logic.ts
-// Purpose: When a mate's chat counts as unread (HoloBot's read marks): the user marked it unread,
-//          or the mate said something after the user last read it. A mate never read on this host
-//          (no read mark yet, or a host that keeps none) is not unread.
-// Layer: Web domain logic (pure)
-// Exports: latestMateReplyAt, hasMateReplySince, isMateUnread
-
 import type { Mate, ThreadId } from "@synara/contracts";
 
 import type { AppState } from "../storeState";
 import { isQuietReply } from "./mateThread.logic";
 
-/**
- * When the mate last said something in `threadId`: its newest reply when the thread's messages
- * are loaded, else the end of its latest turn that wrote a reply (from the thread's turn state
- * or its sidebar summary).
- */
-export function latestMateReplyAt(state: AppState, threadId: ThreadId): string | null {
+export function latestMateReplyAt(
+  state: AppState,
+  mate: Pick<Mate, "threadId" | "lastSpokeAt">,
+): string | null {
+  const threadId: ThreadId = mate.threadId;
   const ids = state.messageIdsByThreadId?.[threadId];
   const byId = state.messageByThreadId?.[threadId];
   if (ids && byId) {
@@ -27,6 +19,7 @@ export function latestMateReplyAt(state: AppState, threadId: ThreadId): string |
     }
     return null;
   }
+  if (mate.lastSpokeAt !== undefined) return mate.lastSpokeAt;
   const turn =
     state.threadTurnStateById?.[threadId]?.latestTurn ??
     state.sidebarThreadSummaryById?.[threadId]?.latestTurn;
@@ -34,7 +27,6 @@ export function latestMateReplyAt(state: AppState, threadId: ThreadId): string |
   return turn.completedAt ?? turn.startedAt ?? null;
 }
 
-/** The mate replied after the user last read its chat. */
 export function hasMateReplySince(readAt: string | undefined, lastReplyAt: string | null): boolean {
   if (!readAt || !lastReplyAt) return false;
   const reply = Date.parse(lastReplyAt);

@@ -27,7 +27,6 @@ export interface VerifiedSession {
   readonly expiresAt?: DateTime.DateTime;
   readonly subject: string;
   readonly role: SessionRole;
-  /** Missing on legacy credentials whose local/remote provenance is unproven. */
   readonly accessOrigin?: AuthAccessOrigin | null;
 }
 
@@ -84,7 +83,6 @@ export interface SessionCredentialServiceShape {
   readonly revokeAllExcept: (
     sessionId: AuthSessionId,
   ) => Effect.Effect<number, SessionCredentialError>;
-  /** Session-owned work survives socket loss, but never revocation or durable expiry. */
   readonly runAuthenticatedWork: <A, E, R>(
     sessionId: AuthSessionId,
     effect: Effect.Effect<A, E, R>,

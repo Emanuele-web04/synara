@@ -18,14 +18,8 @@ const DEVICE_LIST_JSON = JSON.stringify({
   },
 });
 
-/**
- * Stands in for the helper process. It models the one behavior this defect is
- * about: an attachment is bound to a boot generation, and a descriptor from a
- * previous boot fails the way the real helper fails.
- */
 class FakeHelper {
   attachCalls: Array<{ readonly udid: string; readonly force: boolean }> = [];
-  /** Bumped by the test to simulate the simulator rebooting underneath us. */
   bootGeneration = 1;
   running = true;
 
@@ -60,7 +54,6 @@ class FakeHelper {
     return this.attachedDevice!;
   }
 
-  /** Set by a test to make the next N injections report non-delivery. */
   undeliverableCalls = 0;
   requestCalls: string[] = [];
 
@@ -102,8 +95,6 @@ function makeBackend() {
       return simctlResult("");
     },
   });
-  // The helper is normally compiled on first attach; the fake stands in for the
-  // compiled binary so these tests never touch the toolchain.
   Object.defineProperty(backend, "compileHelperIfNeeded", {
     value: async () => "/tmp/synara-device-test-cache/synara-device-helper",
   });
@@ -119,8 +110,6 @@ describe("simulator reboot", () => {
     helper.bootGeneration = 2;
     await backend.tap(DEVICE, 20, 20);
 
-    // The shutdown dropped the cached attachment, so this is a clean re-attach
-    // rather than a forced retry.
     expect(helper.attachCalls).toEqual([
       { udid: DEVICE, force: false },
       { udid: DEVICE, force: false },
@@ -131,8 +120,6 @@ describe("simulator reboot", () => {
     const { backend, helper } = makeBackend();
     await backend.tap(DEVICE, 10, 10);
 
-    // No shutdown call to observe: Simulator.app or the agent's own shell did
-    // it, so the only signal is the failure itself.
     helper.bootGeneration = 2;
     await backend.tap(DEVICE, 20, 20);
 
@@ -148,7 +135,6 @@ describe("simulator reboot", () => {
       await backend.shutdown(DEVICE);
     }
 
-    // Every cycle worked; none fell into the permanent-failure state.
     expect(helper.attachCalls).toHaveLength(3);
     expect(helper.attachCalls.every((call) => !call.force)).toBe(true);
   });
@@ -169,13 +155,9 @@ describe("undelivered input recovery", () => {
     await backend.tap(DEVICE, 10, 10);
     helper.attachCalls.length = 0;
 
-    // A stale HID client accepts the call but the event never lands. Before the
-    // fix the helper acked this as success and the tap silently vanished.
     helper.undeliverableCalls = 1;
     await backend.tap(DEVICE, 20, 20);
 
-    // The recovery path re-asserts the attachment and then forces a rebind, so
-    // the retry lands on a freshly built HID client.
     expect(helper.attachCalls.some((call) => call.force)).toBe(true);
   });
 
@@ -188,11 +170,6 @@ describe("undelivered input recovery", () => {
 });
 
 describe("concurrent helper starts", () => {
-  /**
-   * A backend whose helper compile is held open, so two callers can both be
-   * inside `requireHelper` at once: the pane bringing its stream up while an
-   * agent's tap arrives is the everyday shape of this.
-   */
   function makeRacingBackend() {
     const created: FakeHelper[] = [];
     const disposed = new Set<FakeHelper>();
@@ -227,12 +204,9 @@ describe("concurrent helper starts", () => {
       },
     });
 
-    /** Start the pane's stream and an agent's tap together, then let the compile finish. */
     const runConcurrently = async () => {
       const stream = backend.attachStream(DEVICE, () => {});
       const tap = backend.tap(DEVICE, 10, 10);
-      // Give the second caller time to reach the helper too; a backend that
-      // shares the in-flight start never calls compile a second time.
       for (let attempt = 0; attempt < 200 && compile.calls < 2; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 1));
       }
@@ -256,8 +230,6 @@ describe("concurrent helper starts", () => {
 
     await backend.dispose();
 
-    // A helper the backend no longer references is a live process nothing
-    // will ever stop.
     expect(created.filter((helper) => !disposed.has(helper))).toHaveLength(0);
   });
 

@@ -9,11 +9,7 @@ import { readWorkspaceSessions } from "~/lib/hosts/workspaceSessions";
 import { ComputerPicker, useWorkspaceComputers } from "../hosts/ComputerPicker";
 import { toastManager } from "../ui/toast";
 
-/**
- * Resolves the route that recreates the automation draft on computer `id`.
- * Throws a user-facing message when that computer cannot take it. Module-level
- * so the component's try/catch holds no `throw` (React Compiler cannot lower one).
- */
+/** Module-level so the component's try/catch holds no throw, which React Compiler cannot lower. */
 function resolveAutomationPath(
   form: AutomationFormState,
   id: string,

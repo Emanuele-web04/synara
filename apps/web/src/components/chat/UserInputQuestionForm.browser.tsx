@@ -1,6 +1,6 @@
 import "../../index.css";
 import { ApprovalRequestId, MessageId } from "@synara/contracts";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -38,14 +38,24 @@ const props = () => ({
   onHide: vi.fn(),
 });
 
+// A choice advances after 200ms; Playwright clicks can outlast that on loaded CI, so tests needing it pending hold the clock.
+const holdAutoAdvanceTimer = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
 describe("shared question form with blocking prompts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("offers Cancel with choices and stops pending auto-advance", async () => {
     const callbacks = props();
     const screen = await render(<ComposerPendingUserInputPanel {...callbacks} />);
+    holdAutoAdvanceTimer();
     await screen.getByRole("button", { name: /Second/ }).click();
+    expect(vi.getTimerCount()).toBe(1);
     await screen.getByRole("button", { name: "Cancel" }).click();
     expect(callbacks.onCancel).toHaveBeenCalledOnce();
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(250);
     expect(callbacks.onAdvance).not.toHaveBeenCalled();
   });
 
@@ -99,23 +109,29 @@ describe("shared question form with blocking prompts", () => {
   it("cancels delayed choice advancement when a response starts", async () => {
     const callbacks = props();
     const screen = await render(<ComposerPendingUserInputPanel {...callbacks} />);
+    holdAutoAdvanceTimer();
     await screen.getByRole("button", { name: /Second/ }).click();
+    expect(vi.getTimerCount()).toBe(1);
     await screen.rerender(
       <ComposerPendingUserInputPanel {...callbacks} isResponding submissionVersion={1} />,
     );
     await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(250);
     expect(callbacks.onAdvance).not.toHaveBeenCalled();
   });
 
   it("hides the question without answering or cancelling it", async () => {
     const callbacks = props();
     const screen = await render(<ComposerPendingUserInputPanel {...callbacks} />);
+    holdAutoAdvanceTimer();
     await screen.getByRole("button", { name: /Second/ }).click();
+    expect(vi.getTimerCount()).toBe(1);
     await screen.getByRole("button", { name: "Hide question" }).click();
     expect(callbacks.onHide).toHaveBeenCalledOnce();
     expect(callbacks.onCancel).not.toHaveBeenCalled();
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(250);
     expect(callbacks.onAdvance).not.toHaveBeenCalled();
   });
 
@@ -184,8 +200,6 @@ it("lays out Arabic and Hebrew questions from the right while keeping navigation
   expect(getComputedStyle(screen.getByRole("button", { name: "Cancel" }).element()).direction).toBe(
     "ltr",
   );
-  // The hide control sits in the same LTR navigation cluster, after "next", so an RTL
-  // question never mirrors the chevrons or the collapse affordance.
   const hide = screen.getByRole("button", { name: "Hide question" }).element();
   expect(getComputedStyle(hide).direction).toBe("ltr");
   expect(hide.getBoundingClientRect().left).toBeGreaterThan(next.getBoundingClientRect().left);

@@ -5,11 +5,6 @@ import { FakeDeviceBackend } from "./FakeDeviceBackend.ts";
 
 const DEVICE = "FAKE-0001";
 
-/**
- * A manager on a virtual clock: every scheduled wait advances time by exactly
- * its duration and fires on the next macrotask, so settle deadlines are exact
- * and the suite does not sleep.
- */
 async function makeManager() {
   const backend = new FakeDeviceBackend();
   let clock = 0;
@@ -33,7 +28,6 @@ describe("DeviceManager settling", () => {
     const outcome = await manager.waitForSettle(DEVICE, { quietMs: 300, timeoutMs: 2_500 });
 
     expect(outcome.settled).toBe(true);
-    // Start delay, then reads every 100 ms until 300 ms have passed unchanged.
     expect(outcome.waitedMs).toBeGreaterThanOrEqual(300);
     expect(outcome.waitedMs).toBeLessThan(1_000);
     expect(outcome.root?.label).toBe("Fake App");
@@ -46,7 +40,6 @@ describe("DeviceManager settling", () => {
     const outcome = await manager.waitForSettle(DEVICE, { quietMs: 300, timeoutMs: 5_000 });
 
     expect(outcome.settled).toBe(true);
-    // Six changing reads at 100 ms apart push the quiet window past 600 ms.
     expect(outcome.waitedMs).toBeGreaterThanOrEqual(700);
     expect(JSON.stringify(outcome.root)).not.toContain("Loading");
   });
@@ -72,8 +65,6 @@ describe("DeviceManager settling", () => {
       await backend.setFocusedValue(DEVICE, "typed");
       backend.animateFor(2);
     });
-    // A field's new value is a lasting change; the transient spinner is not,
-    // and the settle waits it out before comparing.
     expect(changed.settled).toBe(true);
     expect(changed.changed).toBe(true);
     expect(JSON.stringify(changed.root)).not.toContain("Loading");
@@ -162,8 +153,6 @@ describe("DeviceManager text entry", () => {
 
     const outcome = await manager.enterText(DEVICE, "-Fi");
 
-    // "-" through an Italian hardware layout types an apostrophe; the value
-    // path puts the exact text in instead.
     expect(outcome.method).toBe("value");
     expect(backend.callsOfKind("setFocusedValue").at(-1)?.value).toBe("Wi-Fi");
     expect(backend.callsOfKind("typeText")).toEqual([]);
@@ -184,7 +173,6 @@ describe("DeviceManager text entry", () => {
 
     await manager.enterText(DEVICE, "a@b.co");
 
-    // The empty fake field reports its placeholder "you@example.com" as value.
     expect(backend.callsOfKind("setFocusedValue").at(-1)?.value).toBe("a@b.co");
   });
 
@@ -265,8 +253,6 @@ describe("DeviceManager observing a late transition", () => {
       return { ...tree, root: { ...tree.root, label: "Home Screen", children: [] } };
     };
 
-    // The home press lands, but the screen only starts moving five reads
-    // (about half a second) later: longer than one quiet window.
     const observation = await manager.observe(DEVICE, async () => {
       readsUntilChange = 5;
     });
@@ -283,8 +269,6 @@ describe("DeviceManager observing a late transition", () => {
 
     expect(observation.settled).toBe(true);
     expect(observation.changed).toBe(false);
-    // The grace window already held still for its full length; settling again
-    // would add the start delay and another quiet window on top.
     expect(elapsed() - started).toBeLessThan(1_000 + 120);
   });
 
@@ -307,8 +291,6 @@ describe("DeviceManager observing a late transition", () => {
 
     expect(observation.settled).toBe(true);
     expect(observation.changed).toBe(true);
-    // One read sees the change, then 300 ms of quiet at 100 ms polls, with no
-    // separate 120 ms start delay in between.
     expect(observation.waitedMs).toBeLessThanOrEqual(400);
   });
 });
@@ -344,7 +326,6 @@ describe("DeviceManager fixed chrome", () => {
     const match = await manager.tapElement(DEVICE, { identifier: "BackButton" });
 
     expect(match.point).toEqual({ x: 38, y: 84 });
-    // One probing swipe shows it does not scroll; then it is tapped in place.
     expect(backend.callsOfKind("swipe")).toHaveLength(1);
     expect(backend.calls.at(-1)).toEqual({ kind: "tap", udid: DEVICE, x: 38, y: 84 });
   });

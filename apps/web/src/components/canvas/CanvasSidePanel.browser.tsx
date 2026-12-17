@@ -80,14 +80,12 @@ describe("canvas side panel", () => {
       </QueryClientProvider>,
     );
     try {
-      // The chat is wider; Layers and Comments take 240 px.
       expect(panel().getBoundingClientRect().width).toBe(360);
       const before = frameLeft();
       await page.getByRole("tab", { name: "Layers" }).click();
       await vi.waitFor(() => expect(panel().getBoundingClientRect().width).toBe(240));
       expect(frameLeft()).toBeCloseTo(before, 0);
 
-      // Dragging the edge resizes the open tab only, frames still in place; it is remembered.
       const edge = page.getByRole("separator", { name: "Resize the panel" });
       const box = edge.element().getBoundingClientRect();
       await userEvent.hover(edge);
@@ -158,13 +156,10 @@ describe("canvas side panel", () => {
     try {
       await page.getByRole("tab", { name: "Layers" }).click();
       expect(chatTab.element().querySelector('[role="img"]')).toBeNull();
-      // Working: the sidebar's spinner.
       summary(running);
       await expect.element(chatTab.getByRole("img", { name: "Working" })).toBeVisible();
-      // Waiting for an approval: the sidebar's dot.
       summary({ ...running, hasPendingApprovals: true });
       await expect.element(chatTab.getByRole("img", { name: "Pending approval" })).toBeVisible();
-      // A reply arrived while Layers was open: the unread dot, until the chat is shown.
       summary({
         session: { status: "ready", orchestrationStatus: "idle" },
         latestTurn: { turnId: "turn1", state: "completed", startedAt: now, completedAt: now },

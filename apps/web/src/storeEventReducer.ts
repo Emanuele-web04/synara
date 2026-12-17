@@ -1,7 +1,3 @@
-// FILE: storeEventReducer.ts
-// Purpose: Reduces ordered orchestration domain events into normalized client state.
-// Exports: Normal and hot-path event batch reducers.
-
 import {
   type OrchestrationEvent,
   type OrchestrationPendingInteraction,
@@ -100,8 +96,6 @@ function threadActivityUpdatesSummary(event: ThreadActivityAppendedEvent): boole
   return THREAD_SUMMARY_ACTIVITY_KINDS.has(event.payload.activity.kind);
 }
 
-// Background-work activity changes only the sidebar's "In Background" count, so it
-// refreshes the sidebar summary without re-deriving the thread's summary signals.
 function threadActivityUpdatesSidebarSummary(event: ThreadActivityAppendedEvent): boolean {
   return threadActivityUpdatesSummary(event) || isBackgroundWorkActivity(event.payload.activity);
 }
@@ -147,8 +141,6 @@ function markInteractionResponding(
   return changed ? next : thread.pendingInteractions;
 }
 
-/** Pure reconciliation over the pending-interaction list alone: batch callers thread the
- *  accumulated list through directly instead of cloning the whole `Thread` per event. */
 function reconcilePendingInteractionsFromActivity(
   threadId: ThreadId,
   pendingInteractions: Thread["pendingInteractions"],
@@ -317,26 +309,28 @@ function buildLatestTurn(params: {
   completedAt: string | null;
   assistantMessageId: NonNullable<Thread["latestTurn"]>["assistantMessageId"];
   sourceProposedPlan?: Thread["pendingSourceProposedPlan"];
+  pendingMessageId?: NonNullable<Thread["latestTurn"]>["pendingMessageId"];
 }): NonNullable<Thread["latestTurn"]> {
-  const sourceProposedPlan =
-    params.previous?.turnId === params.turnId
-      ? (params.previous.sourceProposedPlan ?? params.sourceProposedPlan)
-      : params.sourceProposedPlan;
+  const sameTurn = params.previous?.turnId === params.turnId;
+  const sourceProposedPlan = sameTurn
+    ? (params.previous?.sourceProposedPlan ?? params.sourceProposedPlan)
+    : params.sourceProposedPlan;
+  const pendingMessageId = sameTurn
+    ? (params.previous?.pendingMessageId ?? params.pendingMessageId)
+    : params.pendingMessageId;
   return {
     turnId: params.turnId,
     state: params.state,
     requestedAt: params.requestedAt,
     startedAt: params.startedAt,
     completedAt: params.completedAt,
+    ...(pendingMessageId != null ? { pendingMessageId } : {}),
     assistantMessageId: params.assistantMessageId,
     ...(sourceProposedPlan ? { sourceProposedPlan } : {}),
   };
 }
 
-// Mirror of the server turn projection: the latest turn start request names the
-// user message that a newly started turn answers. A queued message is written
-// when it is sent, long before its turn starts, so the transcript can only
-// group that turn under it once the message carries the turn id.
+// A queued message is written long before its turn starts, so the turn can be grouped under it only once the message carries the turn id.
 function bindPendingTurnStartMessage(
   thread: Thread,
   session: NonNullable<ReadModelThread["session"]>,
@@ -344,6 +338,31 @@ function bindPendingTurnStartMessage(
   if (!isSessionRunningTurn(session)) {
     return null;
   }
+  const pendingMessageId = pendingTurnStartRequestId(thread, session);
+  if (pendingMessageId === null) {
+    return null;
+  }
+  // A cancelled prompt can stay unanswered after a cold reload; only an observed request owns a new turn.
+  const messageIndex = thread.messages.findLastIndex((message) => message.id === pendingMessageId);
+  const rest = { ...thread, pendingTurnStartMessageId: null };
+  const message = messageIndex >= 0 ? thread.messages[messageIndex] : undefined;
+  const turnId = session.activeTurnId;
+  if (
+    !message ||
+    !isUnboundTurnRequest(message) ||
+    // Only a turn that has produced nothing yet is the one just started; the shell stream may already have advanced latestTurn.
+    thread.messages.some((candidate) => candidate.turnId === turnId) ||
+    thread.activities.some((activity) => activity.turnId === turnId)
+  ) {
+    return rest;
+  }
+  return { ...rest, messages: thread.messages.with(messageIndex, { ...message, turnId }) };
+}
+
+function pendingTurnStartRequestId(
+  thread: Thread,
+  session: NonNullable<ReadModelThread["session"]>,
+): NonNullable<Thread["pendingTurnStartMessageId"]> | null {
   const pendingMessageId = thread.pendingTurnStartMessageId;
   if (
     pendingMessageId === null ||
@@ -353,24 +372,7 @@ function bindPendingTurnStartMessage(
   ) {
     return null;
   }
-  // A cancelled prompt can remain unanswered after a cold reload. Only an
-  // observed request owns a new turn; late-attached clients get accepted links
-  // from the authoritative detail snapshot's projection_turns mapping.
-  const messageIndex = thread.messages.findLastIndex((message) => message.id === pendingMessageId);
-  const rest = { ...thread, pendingTurnStartMessageId: null };
-  const message = messageIndex >= 0 ? thread.messages[messageIndex] : undefined;
-  const turnId = session.activeTurnId;
-  if (
-    !message ||
-    !isUnboundTurnRequest(message) ||
-    // Only a turn that has produced nothing yet is the one just started for the
-    // request; the shell stream may already have advanced latestTurn to it.
-    thread.messages.some((candidate) => candidate.turnId === turnId) ||
-    thread.activities.some((activity) => activity.turnId === turnId)
-  ) {
-    return rest;
-  }
-  return { ...rest, messages: thread.messages.with(messageIndex, { ...message, turnId }) };
+  return pendingMessageId;
 }
 
 function isUnboundTurnRequest(message: Thread["messages"][number]): boolean {
@@ -405,15 +407,11 @@ function reconcileLatestTurnFromSession(
           ? thread.latestTurn.assistantMessageId
           : null,
       sourceProposedPlan: thread.pendingSourceProposedPlan,
+      pendingMessageId: pendingTurnStartRequestId(thread, session),
     });
   }
 
-  // Mirror of the server projector's settlement rule: once the session leaves
-  // "running", no later event is guaranteed to close the turn (checkpoint diff
-  // events only enrich it), so a still-running latestTurn settles here. A retained
-  // activeTurnId blocks settlement (except on error): stop-requested flows emit
-  // "interrupted" while keeping the turn active until the provider's terminal
-  // event decides the real outcome.
+  // Once the session leaves running no later event is guaranteed to close the turn; a retained activeTurnId blocks settlement except on error.
   const settledState =
     session.status === "error"
       ? ("error" as const)
@@ -422,11 +420,7 @@ function reconcileLatestTurnFromSession(
         : session.status === "ready"
           ? ("completed" as const)
           : null;
-  // A non-error session snapshot whose updatedAt predates the running turn's
-  // start reflects the state from before that turn existed; settling on it
-  // would close a just-started turn with a bogus fresh completedAt (and fire a
-  // phantom completion notification). Errors still settle regardless: an error
-  // snapshot is terminal whatever its ordering.
+  // A non-error snapshot older than the turn's start would close a just-started turn with a bogus completedAt and a phantom notification.
   if (
     settledState !== null &&
     thread.latestTurn?.state === "running" &&
@@ -598,17 +592,12 @@ function applyTurnDiffSummaryToThread(
       )
     : sortTurnDiffSummaries([...thread.turnDiffSummaries, nextSummary]);
 
-  // Mirror of the server projector's placeholder guard: a provider-diff
-  // placeholder only carries live diff totals and must never change the turn
-  // lifecycle — neither close a running turn nor flip an already-settled one
-  // to "interrupted" when it loses the race against session settlement.
+  // A provider-diff placeholder only carries live diff totals and must not change the turn lifecycle (mirrors the server projector).
   const isSameTurnPlaceholder =
     isProviderDiffPlaceholderRef(nextSummary.checkpointRef) &&
     nextSummary.status === "missing" &&
     thread.latestTurn?.turnId === nextSummary.turnId;
-  // A missing capture of any kind (a turn a background task woke has no git
-  // baseline) says nothing about how the turn ended either: like the server
-  // projector, the session stays the lifecycle authority for the latest turn.
+  // A missing capture (e.g. a turn a background task woke has no git baseline) says nothing about how the turn ended; the session decides.
   const keepsLatestTurnLifecycle =
     thread.latestTurn?.turnId === nextSummary.turnId &&
     (thread.latestTurn.state === "interrupted" ||
@@ -621,26 +610,19 @@ function applyTurnDiffSummaryToThread(
         : buildLatestTurn({
             previous: thread.latestTurn,
             turnId: nextSummary.turnId,
-            // Mirror of the server projection: the session already settled an
-            // interrupted or failed turn; its checkpoint does not complete it.
             state:
               keepsLatestTurnLifecycle && thread.latestTurn
                 ? thread.latestTurn.state
                 : checkpointStatusToLatestTurnState(nextSummary.status),
             requestedAt: thread.latestTurn?.requestedAt ?? nextSummary.completedAt,
             startedAt: thread.latestTurn?.startedAt ?? nextSummary.completedAt,
-            // Without a capture the checkpoint's time is not the turn's end
-            // either: a running turn stays open and a settled one keeps its end.
             completedAt:
               nextSummary.status === "missing" && keepsLatestTurnLifecycle && thread.latestTurn
                 ? thread.latestTurn.state === "running"
                   ? null
                   : (thread.latestTurn.completedAt ?? nextSummary.completedAt)
                 : nextSummary.completedAt,
-            // Prefer the incoming assistantMessageId when present; otherwise keep
-            // the previous one from the same turn. Turn-diff events may arrive
-            // before the message has been finalized and carry a null id — they
-            // must not erase a real id already recorded by thread.message-sent.
+            // Turn-diff events may arrive before the message is finalized with a null id; they must not erase a real id from thread.message-sent.
             assistantMessageId:
               nextSummary.assistantMessageId ??
               (thread.latestTurn?.turnId === nextSummary.turnId
@@ -707,9 +689,6 @@ function mergeStreamingMessage(
   } else if (incomingMessage.streaming || incomingMessage.text.length === 0) {
     nextText = `${existingMessage.text}${incomingMessage.text}`;
   } else {
-    // Non-streaming completions carry the server's authoritative accumulated
-    // text. Always prefer them so a duplicated or divergent local stream cannot
-    // survive after the turn settles.
     if (
       import.meta.env.DEV &&
       incomingMessage.text !== existingMessage.text &&
@@ -756,8 +735,6 @@ function mergeStreamingMessage(
       ? incomingMessage.startsNewTurn
       : existingMessage.startsNewTurn;
   const nextSource = incomingMessage.source ?? existingMessage.source;
-  // Segments from a mid-stream snapshot must follow the deltas that land after
-  // it, or a settled reply renders only the text the snapshot had.
   const advancedTextSegments = advanceMessageTextSegments(existingMessage.textSegments, {
     streaming: incomingMessage.streaming,
     deltaText: incomingMessage.text,
@@ -815,9 +792,7 @@ function mergeStreamingMessage(
 
 function applyThreadMessageSentEvent(thread: Thread, event: ThreadMessageSentEvent): Thread {
   const payload = event.payload;
-  // Single backward scan: streaming deltas target the newest message, so walking from the tail
-  // finds it in O(1) instead of scanning the (up to MAX_THREAD_MESSAGES) list front-to-back on
-  // every delta. Message ids are unique per thread, so scan direction cannot change the match.
+  // Streaming deltas target the newest message, so scan from the tail instead of the whole list per delta; ids are unique.
   let existingIndex = -1;
   for (let index = thread.messages.length - 1; index >= 0; index -= 1) {
     if (thread.messages[index]!.id === payload.messageId) {
@@ -854,7 +829,6 @@ function applyThreadMessageSentEvent(thread: Thread, event: ThreadMessageSentEve
       segmentSequence: payload.segmentSequence ?? event.sequence,
     });
     if (mergedMessage !== null) {
-      // Only the affected slot is replaced; every other message stays reference-identical.
       messages = thread.messages.with(existingIndex, mergedMessage);
     }
   } else {
@@ -877,8 +851,7 @@ function applyThreadMessageSentEvent(thread: Thread, event: ThreadMessageSentEve
     (thread.latestTurn === null || thread.latestTurn.turnId === payload.turnId)
   ) {
     const previousTurn = thread.latestTurn;
-    // A settled message is not the end of its turn while the session still runs
-    // it: more tools and messages can follow, and the session settles the turn.
+    // A settled message is not the end of its turn while the session still runs it; the session settles the turn.
     const turnStillRunning =
       payload.streaming ||
       (isSessionRunningTurn(thread.session) && thread.session.activeTurnId === payload.turnId);
@@ -1017,7 +990,6 @@ function applyOrchestrationEvent(
     }
 
     case "thread.deleted":
-      // Deletion is terminal for both active sidebar rows and archived settings rows.
       return removeDeletedThreadFromClientState(state, event.payload.threadId, event.sequence);
 
     case "thread.meta-updated":
@@ -1025,7 +997,6 @@ function applyOrchestrationEvent(
         state,
         event.payload.threadId,
         (thread) => {
-          // Events from before PR links carry only `lastKnownPr` (the old single slot).
           const pullRequests = pullRequestLinksFromEventPayload(
             event.payload,
             event.payload.updatedAt,
@@ -1473,7 +1444,6 @@ function applyOrchestrationEvent(
       );
 
     case "thread.turn-interrupt-requested": {
-      // Record intent for attribution, keeping the turn live until confirmed.
       return applyThreadUpdate(
         state,
         event.payload.threadId,
@@ -1546,9 +1516,7 @@ function applyOrchestrationEvent(
             event.payload.modelSelection !== undefined
               ? normalizeModelSelection(event.payload.modelSelection, thread.modelSelection)
               : thread.modelSelection;
-          // Automation-dispatched turns must not repaint the thread's persisted
-          // modes (mirrors the server projection): the automation's modes govern
-          // its own turn only, while the user's composer selection stays put.
+          // Automation modes govern only its own turn, so adopt turn modes only for non-automation dispatches (mirrors the server).
           const adoptTurnModes = event.payload.dispatchOrigin !== "automation";
           const runtimeMode = adoptTurnModes ? event.payload.runtimeMode : thread.runtimeMode;
           const interactionMode = adoptTurnModes
@@ -1718,8 +1686,6 @@ function applyOrchestrationEvent(
         (thread) =>
           applyTurnDiffSummaryToThread(thread, {
             turnId: event.payload.turnId,
-            // The live event carries no start; the turn it completes is the
-            // latest one, whose start the session already reported.
             ...(thread.latestTurn?.turnId === event.payload.turnId && thread.latestTurn.startedAt
               ? { startedAt: thread.latestTurn.startedAt }
               : {}),
@@ -1934,8 +1900,6 @@ function applyThreadActivityEventBatch(
     state,
     firstEvent.payload.threadId,
     (thread) => {
-      // One accumulator for the whole batch: appending N activities used to re-normalize the
-      // full activity list N times (O(batch x activities)); it is now O(batch) amortised.
       const activityAccumulator = createThreadActivityAccumulator(thread.activities);
       let nextPendingInteractions = thread.pendingInteractions;
       let updatedAt = thread.updatedAt ?? thread.createdAt;

@@ -197,7 +197,6 @@ async function mount({
   );
 }
 
-/** A pin on the canvas, named by its first message. */
 const pin = (name: string) => page.getByTestId("canvas").getByRole("button", { name, exact: true });
 
 type Operation = CanvasCommentChangeInput["operation"];
@@ -304,7 +303,6 @@ describe("canvas comments", () => {
     await pin("Full-width, #1F6F4A fill, unread").click();
     const card = page.getByRole("dialog", { name: "Sign in" });
     await expect.element(card.getByText("Updated fill and label color.")).toBeVisible();
-    // Opening a thread with an unread agent reply reads it.
     await vi.waitFor(() =>
       expect(operations()[0]).toEqual({ type: "mark_read", threadId: "button" }),
     );
@@ -384,9 +382,7 @@ describe("canvas comments", () => {
     localStorage.removeItem("synara:canvas-comments-show-resolved");
     await mount();
     const list = page.getByRole("region", { name: "Comments" });
-    // The agent's reply on "button" has not been read.
     await expect.element(list.getByRole("img", { name: "Unread" })).toBeVisible();
-    // Its pin says so in its name, as its dot shows; a read pin's name is its comment alone.
     await expect.element(pin("Full-width, #1F6F4A fill, unread")).toBeVisible();
     await expect
       .element(
@@ -404,7 +400,6 @@ describe("canvas comments", () => {
     await page.getByRole("menuitemcheckbox", { name: "Show resolved" }).click();
     await expect.element(list.getByText("Add the logo")).not.toBeInTheDocument();
     expect(localStorage.getItem("synara:canvas-comments-show-resolved")).toBe("false");
-    // Only threads an agent started: none here.
     await page.getByRole("menuitemradio", { name: "Agent" }).click();
     await expect.element(list.getByText("No comments match your filters")).toBeVisible();
   });
@@ -433,7 +428,6 @@ describe("canvas comments", () => {
     for (const name of ["Resolve", "Reopen", "More", "Message actions", "Ask agent", "Reply"])
       await expect.element(card.getByRole("button", { name, exact: true })).not.toBeInTheDocument();
     await expect.element(card.getByPlaceholder("Reply")).not.toBeInTheDocument();
-    // The list still opens threads, but resolved ones stay resolved.
     const list = page.getByRole("region", { name: "Comments" });
     await expect.element(list.getByText("Add the logo")).toBeVisible();
     await expect.element(list.getByRole("button", { name: "Reopen" })).not.toBeInTheDocument();

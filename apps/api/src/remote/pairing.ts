@@ -64,7 +64,6 @@ export function createPairingRendezvous(db: NodePgDatabase<typeof schema>, apiIs
               current.ownerOrgId !== host.ownerOrgId
             )
               throw invalid("host_identity_changed");
-            // Explicit renewal cancels the previous rendezvous. Local owner approval remains required.
             await tx
               .update(codes)
               .set({ cancelledAt: new Date(), bundle: null })

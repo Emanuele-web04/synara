@@ -1,10 +1,3 @@
-// FILE: GitHubInboxSidechatDock.tsx
-// Purpose: The inbox page's right dock: the selected item's side chat (Ask), rendered by the
-//          same side chat pane the chat thread's dock uses. With no side chat for the item yet,
-//          an open dock offers "Ask about …" instead.
-// Layer: GitHub inbox presentation
-// Exports: GitHubInboxSidechatDock
-
 import { useMemo } from "react";
 
 import { RightDock } from "~/components/chat/RightDock";
@@ -23,9 +16,6 @@ import { useTranslation } from "~/i18n";
 
 const acceptAnyDockWidth = () => true;
 
-// With Ask open the page is three even columns: list, detail, and this dock each take a third
-// (GitHubInbox keeps the list at half of what the dock leaves). The floor is the narrowest width
-// at which the side chat's composer footer still fits without clipping its controls.
 const CODE_REVIEW_DOCK_OPEN_FRACTION = 1 / 3;
 const CODE_REVIEW_DOCK_MIN_WIDTH = 18 * 16;
 const CODE_REVIEW_DOCK_DEFAULT_WIDTH = "max(18rem, calc(100vw / 3))";
@@ -39,15 +29,13 @@ export function GitHubInboxSidechatDock({
   dockState: RightDockThreadState;
   selection: GitHubInboxSelection;
   onAskSelected: () => void;
-  /** A new side chat about the selected item, beside the one shown. */
   onNewSidechat: () => void;
 }) {
   const { t } = useTranslation();
 
   const closePane = useRightDockStore((store) => store.closePane);
+  const removePane = useRightDockStore((store) => store.removePane);
   const setDockOpen = useRightDockStore((store) => store.setDockOpen);
-  // Tab labels need only titles, so the coarse summary selector keeps streaming tokens in the
-  // side chat from re-rendering the whole inbox.
   const threadSummaries = useStore(useMemo(() => createSidebarThreadSummariesSelector(), []));
   const threadsHydrated = useStore((store) => store.threadsHydrated);
   const existingThreadIds = useMemo(
@@ -59,7 +47,7 @@ export function GitHubInboxSidechatDock({
     dockState,
     existingThreadIds,
     threadsHydrated,
-    closePane,
+    removePane,
   });
   const paneLabelOverrides = useMemo(
     () => buildRightDockPaneLabelOverrides(dockState.panes, threadSummaries),

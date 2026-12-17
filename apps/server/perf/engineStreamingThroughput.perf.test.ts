@@ -1,7 +1,3 @@
-// Perf probe: orchestration engine throughput for streaming assistant deltas across T
-// concurrently streaming threads (file-backed WAL SQLite, real engine + projection pipeline).
-// Capacity probe only: provider journal, transport, renderer and provider children are excluded.
-//   SYNARA_PERF=1 bunx vitest run perf/engineStreamingThroughput.perf.test.ts
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +31,7 @@ const DELTAS_PER_THREAD = Number(process.env.SYNARA_PERF_DELTAS ?? 1_500);
 if (!Number.isInteger(DELTAS_PER_THREAD) || DELTAS_PER_THREAD <= 0) {
   throw new Error("SYNARA_PERF_DELTAS must be a positive integer per thread");
 }
-const DELTA_TEXT = "x".repeat(66); // real DB average: ~66 chars per thread.message-sent event
+const DELTA_TEXT = "x".repeat(66);
 const THREAD_COUNTS = [1, 5, 10];
 
 async function createSystem(dbPath: string) {
@@ -96,8 +92,6 @@ describe.skipIf(!ENABLED)("engine streaming throughput", () => {
             );
           }
           const perThread = repeat < 0 ? 30 : DELTAS_PER_THREAD;
-          // Each thread streams one message of `perThread` deltas; threads stream concurrently,
-          // each as a sequential producer. This bypasses the shared provider journal pump.
           const dispatchMs: number[] = [];
           let peakRss = process.memoryUsage().rss;
           const streamThread = (threadId: ThreadId, threadIndex: number) =>

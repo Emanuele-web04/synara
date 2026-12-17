@@ -1,7 +1,3 @@
-// FILE: FloatingBrowserPanel.browser.tsx
-// Purpose: Verify the floating browser shell's real DOM geometry and pointer interactions.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import { ThreadId } from "@synara/contracts";
@@ -13,6 +9,7 @@ vi.mock("../BrowserPanel", () => ({
   default: () => <div className="h-full min-h-0">Browser viewport</div>,
 }));
 
+import { ComposerColumnFrame } from "./ComposerColumnFrame";
 import { FloatingBrowserPanel } from "./FloatingBrowserPanel";
 
 function panelRect(): DOMRect {
@@ -195,7 +192,6 @@ it("drags from the preview without opening it, and expands only on a click", asy
 it("keeps the card above the composer, including when the composer grows", async () => {
   const mounted = await render(
     <div className="relative h-[600px] w-[900px] overflow-hidden">
-      {/* The chat's composer, bottom-right where the Send button sits. */}
       <form
         data-chat-composer-form="true"
         className="absolute right-4 bottom-4 left-4 h-[120px]"
@@ -213,11 +209,58 @@ it("keeps the card above the composer, including when the composer grows", async
     await vi.waitFor(() => {
       expect(panelRect().bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);
     });
-    // Attachments or approval cards grow the composer upward.
     composer.style.height = "220px";
     await vi.waitFor(() => {
       expect(panelRect().bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);
     });
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+it("drags beside the composer to the bottom and keeps Send clickable when the pane narrows", async () => {
+  const send = vi.fn();
+  const mounted = await render(
+    <div className="relative h-[600px] w-[1100px] overflow-hidden">
+      <form data-chat-composer-form="true" className="absolute inset-x-0 bottom-4 h-[120px]">
+        <ComposerColumnFrame className="relative h-full max-w-[400px]">
+          <button type="button" className="absolute right-0 bottom-0" onClick={send}>
+            Send
+          </button>
+        </ComposerColumnFrame>
+      </form>
+      <FloatingBrowserPanel
+        threadId={ThreadId.makeUnsafe("thread-floating-browser-composer-side")}
+        onClose={() => {}}
+        onPopToSidebar={() => {}}
+      />
+    </div>,
+  );
+  try {
+    const composer = document.querySelector<HTMLElement>("[data-chat-composer-form='true']")!;
+    const pane = composer.parentElement!;
+    const shield = document.querySelector("[data-floating-browser-preview-shield]")!;
+    const start = panelRect();
+    const x = start.left + start.width / 2;
+    const y = start.top + start.height / 2;
+    dispatchPointer(shield, "pointerdown", x, y);
+    const overlay = activePointerOverlay();
+    dispatchPointer(overlay, "pointermove", x, y + 200);
+    dispatchPointer(overlay, "pointerup", x, y + 200);
+
+    const sendButton = mounted.getByRole("button", { name: "Send" });
+    await vi.waitFor(() => {
+      expect(panelRect().bottom).toBeGreaterThan(composer.getBoundingClientRect().top);
+      expect(panelRect().left).toBeGreaterThan(sendButton.element().getBoundingClientRect().right);
+    });
+    await sendButton.click();
+
+    pane.style.width = "900px";
+    await vi.waitFor(() => {
+      expect(panelRect().bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);
+    });
+    await sendButton.click();
+    expect(send).toHaveBeenCalledTimes(2);
   } finally {
     await mounted.unmount();
   }

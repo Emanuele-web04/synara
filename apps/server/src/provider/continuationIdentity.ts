@@ -1,7 +1,3 @@
-// FILE: continuationIdentity.ts
-// Purpose: Identifies provider-native session storage independently from account/runtime options.
-// Layer: Server provider utility.
-
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -116,7 +112,6 @@ function sharedCodexContinuationIdentity(
   )}`;
 }
 
-// Keep the launch bound to the selected account's base home as well as Synara's store.
 function privateCodexStorageIdentity(
   importHome: string,
   input: ReturnType<typeof codexContinuationInput>,
@@ -127,12 +122,6 @@ function privateCodexStorageIdentity(
   ]);
 }
 
-/**
- * Prepares provider-native storage before evaluating whether an existing
- * resume cursor can be reused. Codex account overlays must be materialized
- * first; otherwise a new account temporarily reports its overlay identity
- * even when it safely shares the existing source store.
- */
 export async function prepareProviderContinuationIdentity(
   provider: ProviderKind,
   options: ProviderStartOptions | undefined,
@@ -147,9 +136,6 @@ export async function prepareProviderContinuationIdentity(
       : canonicalStoragePath(
           resolveBaseCodexHomePath(continuationInput.env, continuationInput.homePath),
         );
-    // Only materialize a target overlay when it could satisfy an existing
-    // shared-source identity. Different homes and legacy overlay identities
-    // are already incompatible without creating any new filesystem state.
     if (
       codexImportHome &&
       (!persistedSharedIdentity ||
@@ -182,12 +168,6 @@ export async function prepareProviderContinuationIdentityForExplicitResume(
   return providerContinuationIdentity(provider, options);
 }
 
-/**
- * Prepares provider-native storage for a first external import. Unlike the
- * persisted-resume paths, a fresh import may establish the initial shared
- * source generation; already-prepared sources keep their verified generation
- * and damaged stores still fail instead of being recreated.
- */
 export async function prepareProviderContinuationIdentityForImport(
   provider: ProviderKind,
   options: ProviderStartOptions | undefined,
@@ -202,12 +182,6 @@ export async function prepareProviderContinuationIdentityForImport(
   return providerContinuationIdentity(provider, options, codexImportHome);
 }
 
-/**
- * Returns the identity of the storage that owns a provider-native resume
- * cursor. Account auth, binary paths, and turn settings deliberately do not
- * participate: two Codex account overlays can safely resume the same thread
- * only when they share the same source CODEX_HOME session store.
- */
 export function providerContinuationIdentity(
   provider: ProviderKind,
   options: ProviderStartOptions | undefined,
@@ -226,10 +200,6 @@ export function providerContinuationIdentity(
       if (generation) {
         return sharedCodexContinuationIdentity(continuationInput, generation);
       }
-      // Before shared-state preparation succeeds, bind continuation to the
-      // effective overlay. This lets the same account recover exactly while
-      // preventing another account overlay from claiming access to state it
-      // may not actually share yet.
       const overlayHome = resolveActiveCodexHomeWritePath(continuationInput);
       return `codex:overlay-v1:${canonicalStoragePath(overlayHome)}`;
     }
@@ -238,8 +208,6 @@ export function providerContinuationIdentity(
       const env = { ...process.env, ...claude?.environment };
       const fallbackHome = homedir();
       const explicitHome = claude?.homePath?.trim();
-      // An explicit home deliberately drops an inherited CLAUDE_CONFIG_DIR;
-      // without one, the final merged environment remains authoritative.
       const configuredRoot = explicitHome
         ? claude?.environment?.CLAUDE_CONFIG_DIR?.trim()
         : env.CLAUDE_CONFIG_DIR?.trim();

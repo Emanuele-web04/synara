@@ -20,7 +20,6 @@ import {
   topLayers,
 } from "./canvasSelection";
 
-// page > (hero > (title > "Hello", button > "Go"), footer)
 const tree: DesignLayerTree = {
   roots: ["page"],
   nodes: [
@@ -120,12 +119,10 @@ describe("resolveClickSelection", () => {
       kind: "frame",
       frameId: "f",
     });
-    // Only full-bleed wrappers under the pointer: that is the frame's body too.
     expect(click({ hitLayerId: "page" })).toBeNull();
   });
 
   it("keeps cousins one click away at the selection's depth", () => {
-    // page > (a > (a1, a2), b > (b1)): a1 is selected; b1 is its cousin.
     const cousins: DesignLayerTree = {
       roots: ["a", "b"],
       nodes: [
@@ -147,7 +144,6 @@ describe("resolveClickSelection", () => {
       });
     expect(click("a2")).toEqual({ kind: "layer", frameId: "f", layerId: "a2" });
     expect(click("b1")).toEqual({ kind: "layer", frameId: "f", layerId: "b1" });
-    // The parent's own area selects the parent; a top-level selection stays at the top level.
     expect(click("b")).toEqual({ kind: "layer", frameId: "f", layerId: "b" });
     expect(click("b1", "a")).toEqual({ kind: "layer", frameId: "f", layerId: "b" });
   });
@@ -155,13 +151,10 @@ describe("resolveClickSelection", () => {
 
 describe("hit stack and double-click", () => {
   it("orders hits ancestors first and the deepest last; tolerance only reaches inside", () => {
-    // Under the pointer: page > hero (topmost "hero"). Within 4px: title (inside hero) and
-    // footer (outside it).
     expect(orderHitStack(index, tree.roots, ["hero", "page"], ["title", "footer"])).toEqual({
       stack: ["page", "hero", "title"],
       target: "title",
     });
-    // The layer under the pointer wins over a neighbour a few pixels off.
     expect(orderHitStack(index, tree.roots, ["button", "hero", "page"], ["title"])).toEqual({
       stack: ["page", "hero", "button"],
       target: "button",
@@ -237,7 +230,6 @@ describe("drill, parent and labels", () => {
         { id: "qt", type: "text", text: "word ".repeat(40) },
       ],
     });
-    // The row truncates it to its width (with an ellipsis); the label is never cut mid-word.
     expect(layerLabel(long, "p")).toBe(sentence);
     const cut = layerLabel(long, "q");
     expect(cut.endsWith("…")).toBe(true);
@@ -291,8 +283,6 @@ describe("tree helpers", () => {
 });
 
 describe("marqueeSelection", () => {
-  // page (0,0 1000×800) > hero (0,0 1000×400) > title (10,10 100×40), button (10,60 100×40);
-  // footer (0,700 1000×100). The frame is at the origin at 100%.
   const boxes: Record<string, { x: number; y: number; width: number; height: number }> = {
     page: { x: 0, y: 0, width: 1000, height: 800 },
     hero: { x: 0, y: 0, width: 1000, height: 400 },
@@ -328,7 +318,6 @@ describe("marqueeSelection", () => {
     const { picked, measured } = run({ x: 0, y: 0, width: 200, height: 120 }, true);
     expect(picked).toEqual(["title", "button"]);
     expect(new Set(measured).size).toBe(measured.length);
-    // A contained layer's subtree is not walked: text children are never measured.
     expect(measured).not.toContain("t1");
   });
 
@@ -378,7 +367,6 @@ describe("marqueeSelection", () => {
       layerRect: () => ({ x: 0, y: 0, width: 10, height: 10 }),
       index: () => index,
     });
-    // "a" is not contained (100 tall), so nothing is: the touched layers of both count.
     expect(picked.map((item) => item.frameId)).toEqual(["a", "b"]);
     const whole = marqueeSelection({
       frames,
@@ -396,7 +384,6 @@ describe("marqueeSelection", () => {
 
   it("deep: recurses into containers it only touches and picks touched leaves", () => {
     expect(run({ x: 50, y: 30, width: 20, height: 40 }, true).picked).toEqual(["title", "button"]);
-    // Touching a container's empty area picks the container.
     expect(run({ x: 500, y: 300, width: 20, height: 20 }, true).picked).toEqual(["hero"]);
   });
 
@@ -409,7 +396,6 @@ describe("marqueeSelection", () => {
 });
 
 describe("inline SVG as one layer", () => {
-  // button > (svg > (g > path), "Go")
   const icon: DesignLayerTree = {
     roots: ["button"],
     nodes: [
@@ -476,7 +462,6 @@ describe("inline SVG as one layer", () => {
 });
 
 describe("rich text blocks", () => {
-  // "Build faster today" with "faster" bold, beside a button whose span holds its whole label.
   const rich = indexLayers({
     roots: ["p", "button"],
     nodes: [
@@ -506,7 +491,6 @@ describe("rich text blocks", () => {
     expect(holdsLayers(rich, "p")).toBe(false);
     expect(elementChildren(rich, ["p"], { kind: "layer", frameId: "f", layerId: "p" })).toEqual([]);
     expect(layerLabel(rich, "p")).toBe("Build faster today");
-    // A span holding a whole label stays a layer of its own, as before.
     expect(rich.nodes.has("label")).toBe(true);
     expect(isTextOnly(rich, "button")).toBe(false);
     expect(isTextOnly(rich, "label")).toBe(true);

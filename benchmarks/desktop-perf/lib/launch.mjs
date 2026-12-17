@@ -1,5 +1,3 @@
-// Launches a source desktop build against an isolated data home and Electron profile.
-// Never points at ~/.synara or ~/.synara-beta: the home must live under the bench root.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,7 +11,6 @@ export const BENCH_ROOT = resolve(
   process.env.SYNARA_PERF_BENCH_ROOT ?? join(homedir(), "synara-perf-bench"),
 );
 
-/** Refuses any data home that is not inside the bench root. */
 export function assertIsolatedHome(home) {
   const resolved = resolve(home);
   const forbidden = [
@@ -61,10 +58,6 @@ export async function freePort() {
   });
 }
 
-/**
- * A clean environment: nothing from the launching shell that names another Synara
- * instance, a provider config directory, or an agent session may leak into the app.
- */
 export function isolatedEnvironment({ buildDir, home, profile }) {
   const keep = [
     "HOME",
@@ -85,7 +78,7 @@ export function isolatedEnvironment({ buildDir, home, profile }) {
   return {
     ...environment,
     SYNARA_HOME: home,
-    SYNARA_DESKTOP_FLAVOR: "dev",
+    SYNARA_DESKTOP_FLAVOR: "development",
     SYNARA_DESKTOP_SMOKE_USER_DATA: profile,
     SYNARA_SOURCE_DESKTOP_BUILD_MARKER: sourceBuildMarker(buildDir),
     SYNARA_DISABLE_AUTO_UPDATE: "1",
@@ -100,7 +93,6 @@ function readRuntimeState(home) {
   }
 }
 
-/** Every process descended from `rootPid`, from one `ps` snapshot. */
 export function processTree(rootPid) {
   const output = spawnSync("ps", ["-axo", "pid=,ppid=,rss=,cputime=,command="], {
     encoding: "utf8",
@@ -135,7 +127,6 @@ export function processTree(rootPid) {
 }
 
 function parseCpuTime(text) {
-  // [[dd-]hh:]mm:ss.cc
   const [days, rest] = text.includes("-") ? text.split("-") : ["0", text];
   const parts = rest.split(":").map(Number);
   let seconds = 0;
@@ -165,10 +156,6 @@ export function classifyProcess(row, { rootPid, backendPid }) {
   return "other";
 }
 
-/**
- * Starts the desktop build and returns as soon as the process is spawned.
- * `spawnedAtEpochMs` is the start of every startup timing.
- */
 export function launchDesktop({ buildDir, home, profile, debugPort, extraEnv = {} }) {
   assertIsolatedHome(home);
   assertIsolatedHome(profile);
@@ -205,7 +192,6 @@ export function launchDesktop({ buildDir, home, profile, debugPort, extraEnv = {
   };
 }
 
-/** Attaches to the main window's page target (the app shell, not a guest webview). */
 export async function attachMainPage(app, { timeoutMs = 60_000 } = {}) {
   const target = await waitFor(
     async () => {
@@ -229,11 +215,19 @@ export async function attachMainPage(app, { timeoutMs = 60_000 } = {}) {
   return { session, target };
 }
 
-/** Normal quit (SIGTERM is the app's own quit path), then waits for the whole tree to leave. */
-export async function quitDesktop(app, { timeoutMs = 30_000 } = {}) {
+export async function quitDesktop(app, { timeoutMs = 30_000, requestQuit } = {}) {
   const before = processTree(app.pid).map((row) => row.pid);
-  if (!app.exited()) app.child.kill("SIGTERM");
-  const startedAt = Date.now();
+  let startedAt = Date.now();
+  let failed = null;
+  if (app.exited()) failed = "app exited before quit was requested";
+  else if (requestQuit) {
+    try {
+      startedAt = requestQuit();
+    } catch (error) {
+      failed = error.message.split("\n")[0];
+      app.child.kill("SIGTERM");
+    }
+  } else app.child.kill("SIGTERM");
   let survivors = before;
   while (Date.now() - startedAt < timeoutMs) {
     survivors = before.filter((pid) => {
@@ -244,23 +238,28 @@ export async function quitDesktop(app, { timeoutMs = 30_000 } = {}) {
         return false;
       }
     });
-    if (survivors.length === 0 && app.exited())
-      return { quitMs: Date.now() - startedAt, survivors: [], forced: false };
-    await sleep(100);
+    if (survivors.length === 0 && app.exited()) {
+      const { code, signal } = app.exited();
+      if (code !== 0 || signal) failed ??= `unclean app exit: ${signal ?? code}`;
+      return { quitMs: Date.now() - startedAt, survivors: [], forced: false, failed };
+    }
+    await sleep(8);
   }
+  const quitMs = Date.now() - startedAt;
   for (const pid of survivors) {
     try {
       process.kill(pid, "SIGKILL");
     } catch {}
   }
-  return { quitMs: Date.now() - startedAt, survivors, forced: true };
+  return {
+    quitMs,
+    survivors,
+    forced: true,
+    failed: failed ?? `quit timed out with ${survivors.length} surviving processes`,
+  };
 }
 
-/**
- * Whether the app under test is the frontmost application. Someone using the Mac
- * during a run puts another window in front, which throttles rendering and changes
- * CPU, GPU and frame readings; such a sample is recorded as failed, never kept.
- */
+/** Another window in front throttles rendering and changes CPU, GPU and frame readings, so such a sample is recorded as failed. */
 export function isFrontmost(app) {
   const front = spawnSync("lsappinfo", ["front"], { encoding: "utf8" }).stdout.trim();
   if (!front) return null;
@@ -269,7 +268,6 @@ export function isFrontmost(app) {
   return Number.isFinite(pid) && pid > 0 ? pid === app.pid : null;
 }
 
-/** Seconds since the last keyboard or mouse input from the person at the Mac. */
 export function secondsSinceUserInput() {
   const output =
     spawnSync("ioreg", ["-c", "IOHIDSystem", "-d", "4"], { encoding: "utf8" }).stdout ?? "";
@@ -277,11 +275,6 @@ export function secondsSinceUserInput() {
   return match ? Number(match[1]) / 1e9 : null;
 }
 
-/**
- * Waits until nobody has touched the Mac for `quietSeconds`, so a sample does not start
- * under someone's hands. Gives up after `maxWaitSeconds` and lets the sample's own
- * frontmost check decide whether it is valid.
- */
 export async function waitForQuietMac({
   quietSeconds = 45,
   maxWaitSeconds = 1800,
@@ -302,7 +295,6 @@ export async function waitForQuietMac({
   return { waitedSeconds: maxWaitSeconds, quiet: false };
 }
 
-/** Whether the macOS session is locked (login window in front, nothing of the app visible). */
 export function screenLocked() {
   const output =
     spawnSync("ioreg", ["-n", "Root", "-d", "1", "-a"], {
@@ -312,12 +304,6 @@ export function screenLocked() {
   return /<key>CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(output);
 }
 
-/**
- * A sample needs the app window in front and on screen. With `--allow-locked-screen`
- * (BENCH_ALLOW_LOCKED_SCREEN=1) a locked screen is accepted and stamped on the sample:
- * process-level readings (backend CPU, wake-ups, memory, process counts, log timings)
- * stay meaningful, anything that depends on drawing frames does not.
- */
 export function frontmostProblem(app, when) {
   if (isFrontmost(app) !== false) return null;
   if (screenLocked()) {

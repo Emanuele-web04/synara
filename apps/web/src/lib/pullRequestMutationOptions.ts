@@ -5,6 +5,8 @@ import type {
   PullRequestAutoFixListResult,
   PullRequestAutoFixSetInput,
   PullRequestCommentInput,
+  PullRequestDetail,
+  PullRequestEditTitleInput,
   PullRequestSetPinnedInput,
   PullRequestState,
 } from "@synara/contracts";
@@ -63,6 +65,7 @@ export const pullRequestMutationKeys = {
   action: ["pull-requests", "action"] as const,
   setPinned: ["pull-requests", "set-pinned"] as const,
   comment: ["pull-requests", "comment"] as const,
+  editTitle: ["pull-requests", "edit-title"] as const,
   forceRefresh: ["pull-requests", "force-refresh"] as const,
 };
 
@@ -89,12 +92,11 @@ function optimisticPullRequestActionPatch(
     case "reopen":
       return { state: "open", closedAt: null };
     case "merge":
+    case "approve":
       return null;
   }
 }
 
-// The sidebar review badge reads the open inbox list, so invalidating the open scope (which a
-// state change always touches, as source or target) also refreshes the badge.
 function actionListScopes(
   queryClient: QueryClient,
   input: PullRequestActionInput,
@@ -118,6 +120,7 @@ function pullRequestActionTargetState(
       return "open";
     case "ready":
     case "draft":
+    case "approve":
       return undefined;
   }
 }
@@ -132,9 +135,6 @@ function invalidatePullRequestActionDetails(
       exact: true,
     });
   }
-  // A stacked merge changes every PR through the selected stack position. The action payload is
-  // intentionally small, so invalidate all cached details for this repository; standalone merges
-  // pay the same bounded invalidation and avoid a second pre-merge stack lookup.
   return queryClient.invalidateQueries({
     predicate: (query) => {
       const key = query.queryKey;
@@ -146,7 +146,6 @@ function invalidatePullRequestActionDetails(
 export function pullRequestActionMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationKey: pullRequestMutationKeys.action,
-    // Manual refreshes share this scope, so their snapshot cannot race a PR state action.
     scope: { id: PULL_REQUEST_ACTION_REFRESH_SCOPE_ID },
     networkMode: "always",
     mutationFn: (input: PullRequestActionInput) => ensureNativeApi().pullRequests.action(input),
@@ -204,8 +203,6 @@ export function pullRequestActionMutationOptions(queryClient: QueryClient) {
       }
     },
     onError: async (_error, input, context) => {
-      // Failed intent must stop winning query-result overlays before rollback/refetch restores
-      // the last cache value and then converges on remote truth. finish is idempotent in settled.
       if (context) finishPullRequestActionProtection(queryClient, context.protection, "failed");
       const patch = optimisticPullRequestActionPatch(input.action);
       if (patch && context) {
@@ -229,8 +226,7 @@ export function pullRequestActionMutationOptions(queryClient: QueryClient) {
           rollback: context.gitRollbackByQuery,
         });
       }
-      // The command may have reached GitHub even when transport failed. Mark the rollback
-      // provisional so reconnect/refetch converges on server truth instead of assuming failure.
+      // The command may have reached GitHub even if transport failed, so the rollback is provisional until refetch.
       await Promise.all([
         context
           ? invalidatePullRequestListScopes(queryClient, context.affectedScopes)
@@ -240,9 +236,7 @@ export function pullRequestActionMutationOptions(queryClient: QueryClient) {
       ]);
     },
     onSuccess: async (result, input, context) => {
-      // GitHub already accepted the action. Cache reconciliation is best-effort and must not
-      // reject this callback, because TanStack would route that callback error through onError
-      // and roll back an action that actually succeeded remotely.
+      // A rejection here would route through onError and roll back an action GitHub already accepted.
       await Promise.allSettled([
         invalidatePullRequestListScopes(queryClient, context.affectedScopes),
         invalidatePullRequestActionDetails(queryClient, input),
@@ -298,8 +292,6 @@ function rollbackPullRequestPinInListCaches(
 export function pullRequestSetPinnedMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationKey: pullRequestMutationKeys.setPinned,
-    // Pins no longer block refreshes or unrelated PRs. The coordinator serializes only writes
-    // for the same identity, while the epochs below keep optimistic callbacks field-safe.
     networkMode: "always",
     mutationFn: (input: PullRequestSetPinnedInput) =>
       runPinMutationInIdentityOrder(queryClient, input, () =>
@@ -338,8 +330,6 @@ export function pullRequestSetPinnedMutationOptions(queryClient: QueryClient) {
       const reconcileMembership = isFinalActivePinMutation(queryClient, context);
       const affectedScopes = context.affectedScopes;
       finishPinMutation(queryClient, context);
-      // A row may exist only in an exact truncated query. Revalidate the All/exact siblings
-      // once the rapid-toggle chain settles so pin membership is added or removed correctly.
       if (reconcileMembership) {
         await invalidatePullRequestListScopes(queryClient, affectedScopes);
       }
@@ -357,8 +347,7 @@ export function pullRequestCommentMutationOptions(queryClient: QueryClient) {
       const detailState = queryClient.getQueryData<{ state?: PullRequestState }>(detailKey)?.state;
       const affectedScopes = listScopesContainingPullRequestRepository(queryClient, input);
       if (detailState) {
-        // A new comment updates GitHub's `updatedAt` and can move an out-of-cap PR into the
-        // list. Include that scope even when no cached row proves membership.
+        // A new comment updates GitHub's updatedAt and can move an out-of-cap PR into the list.
         affectedScopes.push({ state: githubInboxStateForPullRequestState(detailState) });
       }
       await Promise.all([
@@ -372,11 +361,46 @@ export function pullRequestCommentMutationOptions(queryClient: QueryClient) {
   });
 }
 
+export function pullRequestEditTitleMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationKey: pullRequestMutationKeys.editTitle,
+    networkMode: "always",
+    mutationFn: (input: PullRequestEditTitleInput) =>
+      ensureNativeApi().pullRequests.editTitle(input),
+    onMutate: async (input) => {
+      const detailKey = pullRequestQueryKeys.detail(input);
+      await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+      const previousTitle = queryClient.getQueryData<PullRequestDetail>(detailKey)?.title ?? null;
+      queryClient.setQueryData<PullRequestDetail>(detailKey, (current) =>
+        current ? { ...current, title: input.title } : current,
+      );
+      return { previousTitle };
+    },
+    onError: (_error, input, context) => {
+      const previousTitle = context?.previousTitle;
+      if (previousTitle == null) return;
+      queryClient.setQueryData<PullRequestDetail>(pullRequestQueryKeys.detail(input), (current) =>
+        current && current.title === input.title ? { ...current, title: previousTitle } : current,
+      );
+    },
+    onSettled: async (_result, _error, input) => {
+      await Promise.all([
+        invalidatePullRequestListScopes(
+          queryClient,
+          listScopesContainingPullRequestRepository(queryClient, input),
+        ),
+        queryClient.invalidateQueries({
+          queryKey: pullRequestQueryKeys.detail(input),
+          exact: true,
+        }),
+      ]);
+    },
+  });
+}
+
 export function pullRequestsForceRefreshMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationKey: pullRequestMutationKeys.forceRefresh,
-    // State-changing actions and snapshots are serialized; pins remain concurrent and are
-    // merged field-by-field through the retained identity protection below.
     scope: { id: PULL_REQUEST_ACTION_REFRESH_SCOPE_ID },
     networkMode: "always",
     mutationFn: (input: { state: GitHubInboxState; sort?: GitHubInboxSort }) =>
@@ -422,12 +446,10 @@ export function pullRequestsForceRefreshMutationOptions(queryClient: QueryClient
   });
 }
 
-/** Auto-fix CI switch; shared by the PR menu checkbox and the composer hint. */
 export function pullRequestSetAutoFixMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: (input: PullRequestAutoFixSetInput) =>
       ensureNativeApi().pullRequests.setAutoFix(input),
-    // Swap this PR's entry in the chat's list so every row and the composer tip update at once.
     onSuccess: (result, input) => {
       queryClient.setQueryData<PullRequestAutoFixListResult>(
         pullRequestQueryKeys.autoFix(input.threadId),

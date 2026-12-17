@@ -1,4 +1,5 @@
 import {
+  type GitBranch,
   type NativeApi,
   type OrchestrationShellSnapshot,
   type ProjectId,
@@ -21,6 +22,7 @@ import { useProjectEnvironmentStore } from "../../projectEnvironmentStore";
 import { useStore } from "../../store";
 import type { Project, Thread } from "../../types";
 import { useWorkspacePathsStore } from "../../workspacePathsStore";
+import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditor";
 const LOCAL_PROJECT_DRAFT_CONTEXT = {
   envMode: "local",
@@ -36,7 +38,6 @@ function waitForDraftProjectSyncDelay(ms: number): Promise<void> {
   });
 }
 
-// Waits for a project to appear in the shell snapshot before a local draft points at it.
 async function waitForShellProjectById(
   api: NativeApi,
   projectId: ProjectId,
@@ -65,6 +66,7 @@ interface ChatWorkspaceSelectionInput {
   activeThread: Thread | undefined;
   activeProject: Project | undefined;
   activeRootBranch: string | null;
+  gitBranches: ReadonlyArray<GitBranch> | undefined;
   isServerThread: boolean;
   isLocalDraftThread: boolean;
   isHomeChatContainer: boolean;
@@ -80,6 +82,7 @@ export function useChatWorkspaceSelection({
   activeThread,
   activeProject,
   activeRootBranch,
+  gitBranches,
   isServerThread,
   isLocalDraftThread,
   isHomeChatContainer,
@@ -103,15 +106,26 @@ export function useChatWorkspaceSelection({
       if (activeProject) {
         useProjectEnvironmentStore.getState().setProjectEnvMode(activeProject.id, mode);
       }
-      const nextBranch =
-        mode === "worktree"
-          ? (activeThread?.branch ?? draftThread?.branch ?? activeRootBranch ?? null)
+      const rememberedBranch = activeProject
+        ? useProjectEnvironmentStore.getState().worktreeBaseBranchByProjectId[activeProject.id]
+        : undefined;
+      // Leave the base unset until the picker or first send can validate the remembered ref.
+      const awaitingWorktreeBase =
+        mode === "worktree" && rememberedBranch !== undefined && gitBranches === undefined;
+      const nextBranch = awaitingWorktreeBase
+        ? null
+        : mode === "worktree"
+          ? resolveDefaultWorktreeBaseBranch({
+              rememberedBranch,
+              branches: gitBranches,
+              fallbackBranch: activeThread?.branch ?? draftThread?.branch ?? activeRootBranch,
+            })
           : (activeThread?.branch ?? draftThread?.branch ?? null);
       if (isLocalDraftThread) {
         setDraftThreadContext(threadId, {
           envMode: mode,
           ...(mode === "local" ? { worktreePath: null } : {}),
-          ...(nextBranch ? { branch: nextBranch } : {}),
+          ...(nextBranch || awaitingWorktreeBase ? { branch: nextBranch } : {}),
         });
       }
       if (isServerThread && activeThread && !hasNativeUserMessages && !activeThread.session) {
@@ -122,7 +136,7 @@ export function useChatWorkspaceSelection({
             commandId: newCommandId(),
             threadId,
             envMode: mode,
-            ...(nextBranch ? { branch: nextBranch } : {}),
+            ...(nextBranch || awaitingWorktreeBase ? { branch: nextBranch } : {}),
             ...(mode === "local" ? { worktreePath: null } : {}),
           });
         }
@@ -134,6 +148,7 @@ export function useChatWorkspaceSelection({
       activeThread,
       activeRootBranch,
       draftThread?.branch,
+      gitBranches,
       hasNativeUserMessages,
       isLocalDraftThread,
       isServerThread,
@@ -150,7 +165,6 @@ export function useChatWorkspaceSelection({
         restoreComposerFocus?: boolean;
       },
     ) => {
-      // Project moves reset branch; the previous project's current branch may not exist here.
       moveDraftThreadToProject(threadId, projectId, LOCAL_PROJECT_DRAFT_CONTEXT);
       if (options?.restoreComposerFocus ?? true) {
         scheduleComposerFocus();
@@ -160,9 +174,7 @@ export function useChatWorkspaceSelection({
   );
 
   const handleResetWorkspaceToHome = useCallback(() => {
-    // The inline reset action prevents pointer-down from stealing editor focus. Avoid refocusing
-    // an already-focused editor: focusAtEnd would move its cursor and schedule a redundant frame.
-    // Picker-menu resets still restore focus because the editor is no longer active in that path.
+    // The inline reset action stops pointer-down stealing focus; skip refocusing a focused editor since focusAtEnd would move its cursor.
     const restoreComposerFocus = !composerEditorRef.current?.isFocused();
     if (isLocalDraftThread) {
       if (isGroupContainer) {

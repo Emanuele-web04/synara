@@ -1,6 +1,3 @@
-// FILE: AppSnapShortcutControl.tsx
-// Purpose: Record, validate, and save AppSnap's global two-key shortcut.
-
 import {
   type DesktopAppSnapKeyChord,
   type DesktopAppSnapShortcut,
@@ -35,16 +32,13 @@ type ShortcutCheckState =
 
 interface CaptureState {
   capturing: boolean;
-  /** Physical modifier codes currently held, in press order. */
   heldModifierCodes: readonly string[];
-  /** Guidance after an invalid press; capture stays active so the user can retry. */
   hint: string | null;
 }
 
 const IDLE_CAPTURE: CaptureState = { capturing: false, heldModifierCodes: [], hint: null };
 
 function heldModifiers(codes: readonly string[]): readonly DesktopAppSnapShortcutModifier[] {
-  // A Set keeps the first-seen order while dropping repeats.
   const modifiers = new Set<DesktopAppSnapShortcutModifier>();
   for (const code of codes) {
     const modifier = appSnapModifierFromEventCode(code);
@@ -75,8 +69,7 @@ export function AppSnapShortcutControl({
     availability: null,
   });
   const checkIdRef = useRef(0);
-  // Source of truth for held modifiers: consecutive keydowns can arrive before
-  // React re-renders, so the render-time capture state may lag one event behind.
+  // Consecutive keydowns can arrive before React re-renders, so the render-time capture state may lag one event behind this ref.
   const heldCodesRef = useRef<string[]>([]);
   const labels = appSnapShortcutLabels(candidate);
   const changed = !sameAppSnapShortcut(candidate, shortcut);
@@ -186,8 +179,6 @@ export function AppSnapShortcutControl({
     const bridge = window.desktopBridge?.appSnap;
     if (!bridge) return;
     const result = await bridge.setShortcut(nextShortcut);
-    // The manager adopts every well-formed shortcut, so keep settings in sync
-    // even if availability regressed between the check and the save.
     onSaved(nextShortcut, result.state);
     if (result.availability.available) {
       toastManager.add({

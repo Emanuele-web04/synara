@@ -63,6 +63,7 @@ const createRuntime = (
       webContents,
     } satisfies BrowserAutomationVisibleRuntime,
     sendCommand,
+    capturePage,
     beginFrameSubscription: webContents.beginFrameSubscription,
     endFrameSubscription: webContents.endFrameSubscription,
   };
@@ -84,6 +85,24 @@ describe("browser screenshot capture", () => {
     });
     expect(beginFrameSubscription).not.toHaveBeenCalled();
     expect(endFrameSubscription).not.toHaveBeenCalled();
+  });
+
+  it("recovers from a rejected first frame after resize", async () => {
+    const { runtime, capturePage } = createRuntime({ viewportPng: png(2880, 1800) });
+    capturePage.mockRejectedValueOnce(new Error("Surface not ready"));
+    await expect(captureBrowserScreenshot(runtime, { fullPage: false })).resolves.toMatchObject({
+      image: { width: 2880, height: 1800 },
+    });
+    expect(capturePage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["empty", "rejected"])("marks repeated %s frames as retryable", async (failure) => {
+    const { runtime, capturePage } = createRuntime({ viewportPng: Buffer.alloc(0) });
+    if (failure === "rejected") capturePage.mockRejectedValue(new Error("Surface not ready"));
+    await expect(captureBrowserScreenshot(runtime, { fullPage: false })).rejects.toMatchObject({
+      browserError: { phase: "snapshot", retryable: true, effectMayHaveCommitted: false },
+    });
+    expect(capturePage).toHaveBeenCalledTimes(2);
   });
 
   it("caps full-page CSS dimensions and reports clipping", async () => {

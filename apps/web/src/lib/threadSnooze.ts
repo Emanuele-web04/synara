@@ -1,10 +1,3 @@
-// FILE: threadSnooze.ts
-// Purpose: Shared snooze deadlines, labels, and the metadata command used by the
-//          sidebar and the in-chat snooze notice.
-// Layer: Web UI utility
-// Exports: SNOOZE_PRESETS, resolveSnoozeDeadline, formatSnoozeDeadline,
-//          toDateTimeLocalValue, parseFutureDateTimeLocalValue, dispatchThreadSnoozedUntil
-
 import type { ThreadId } from "@synara/contracts";
 import { getFormatLocale, t } from "~/i18n";
 
@@ -31,7 +24,6 @@ export const SNOOZE_PRESETS = [
   duration: SnoozeDuration;
 }>;
 
-/** Minute presets are elapsed time; "tomorrow" is 9am in the user's local calendar. */
 export function resolveSnoozeDeadline(duration: SnoozeDuration, nowMs: number): Date {
   if (duration instanceof Date) return new Date(duration.getTime());
   const deadline = new Date(nowMs);
@@ -56,24 +48,18 @@ export function formatSnoozeDeadline(snoozedUntil: string, locale = getFormatLoc
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** `<input type="datetime-local">` value for a local wall-clock time. */
 export function toDateTimeLocalValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
     date.getHours(),
   )}:${pad(date.getMinutes())}`;
 }
 
-/** Parses a datetime-local value; null unless it is a valid time in the future. */
 export function parseFutureDateTimeLocalValue(value: string, nowMs: number): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) || date.getTime() <= nowMs ? null : date;
 }
 
-/**
- * Schedules (or with null, cancels) a snooze. Resolves false after showing an
- * error toast; the projection stays the source of truth for visibility.
- */
 export function dispatchThreadSnoozedUntil(
   threadId: ThreadId,
   snoozedUntil: string | null,

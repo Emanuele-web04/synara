@@ -6,16 +6,23 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { runMigrations } from "../Migrations.ts";
 import { MigrationSchemaTooNewError } from "../Errors.ts";
 import {
+  compressSettledMigrationBackupsEffect,
   inspectPendingMigrationRecovery,
   reclaimOrphanedMigrationArtifacts,
   resumeMarkedMigration,
   runWithPreMigrationBackup,
   type MigrationRecoveryMarker,
+  type MigrationSnapshotCopier,
 } from "../MigrationBackup.ts";
 import { createMigrationSchemaTooNewStartupBlockError } from "../MigrationSchemaTooNewStartupBlock.ts";
+import { platformMigrationSnapshotCopier } from "../MigrationSnapshotCopier.ts";
 import { ensurePrivateFileSync, repairPrivateFile } from "../../privatePathPermissions.ts";
 import { resolveSqliteMemoryBudget } from "../sqliteMemoryBudget.ts";
-import { reclaimFreedSqlitePages, reclaimLegacySqliteDatabase } from "../SqliteReclamation.ts";
+import {
+  reclaimFreedSqlitePages,
+  reclaimLegacySqliteDatabase,
+  shrinkSqliteMemory,
+} from "../SqliteReclamation.ts";
 import { ServerConfig } from "../../config.ts";
 import {
   acquireDatabaseLifecycleLock,
@@ -31,7 +38,7 @@ type Loader = {
   layer: (config: RuntimeSqliteLayerConfig) => Layer.Layer<SqlClient.SqlClient>;
 };
 const defaultSqliteClientLoaders = {
-  bun: () => import("@effect/sql-sqlite-bun/SqliteClient"),
+  bun: () => import("../BunSqliteClient.ts"),
   node: () => import("../NodeSqliteClient.ts"),
 } satisfies Record<string, () => Promise<Loader>>;
 
@@ -66,6 +73,7 @@ interface SqliteSetupOptions {
   readonly dbPath?: string | undefined;
   readonly pendingRecovery?: MigrationRecoveryMarker | null | undefined;
   readonly divergenceConsent?: string | undefined;
+  readonly snapshotCopier?: MigrationSnapshotCopier | null | undefined;
   readonly onSetupComplete?: ((legacyRebuildNeeded: boolean) => void) | undefined;
 }
 
@@ -78,12 +86,6 @@ interface MigratedSchemaSnapshot {
   readonly dependents: ReadonlyArray<string>;
 }
 
-/**
- * In-memory databases are created once per test, and replaying every migration
- * dominates test time. The fully migrated schema (and any rows migrations seed)
- * is captured the first time and replayed as plain DDL afterwards. Only the
- * in-memory layer uses this; file databases always run the real migrator.
- */
 let migratedMemorySnapshot: MigratedSchemaSnapshot | undefined;
 
 const captureMigratedSchema = (sql: SqlClient.SqlClient) =>
@@ -120,7 +122,6 @@ const restoreMigratedSchema = (sql: SqlClient.SqlClient, snapshot: MigratedSchem
       Effect.gen(function* () {
         for (const statement of snapshot.tables) yield* sql.unsafe(statement);
         for (const { table, rows } of snapshot.rows) {
-          // Inserting seed data can advance counters. Copy the original counters exactly.
           if (table === "sqlite_sequence") yield* sql.unsafe("DELETE FROM sqlite_sequence");
           for (const row of rows) {
             const columns = Object.keys(row);
@@ -140,17 +141,14 @@ const makeSetup = ({
   dbPath,
   pendingRecovery = null,
   divergenceConsent,
+  snapshotCopier: requestedSnapshotCopier,
   onSetupComplete,
 }: SqliteSetupOptions = {}) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       if (dbPath) {
-        // The runtime owns this database for its entire lifetime (enforced by
-        // DatabaseLifecycleLock), so make SQLite enforce the same boundary.
-        // This must happen before the first WAL access: SQLite then keeps its
-        // WAL index in heap memory instead of memory-mapping a shared `-shm`
-        // file that an unrelated sqlite client could truncate or rebuild.
+        // Set before first WAL access so SQLite keeps the WAL index in heap, not a shared -shm another client could truncate.
         const lockingModeRows = yield* sql<{ readonly locking_mode: string }>`
           PRAGMA locking_mode = EXCLUSIVE;
         `;
@@ -180,50 +178,30 @@ const makeSetup = ({
           resultingJournalMode: journalMode ?? "unknown",
         });
       }
-      // synchronous = NORMAL under WAL preserves database consistency and is
-      // safe across application crashes (no corruption, no torn writes). The
-      // only accepted risk is that an OS crash or power loss may lose the most
-      // recent committed transaction(s) that had not yet been checkpointed.
-      // That tradeoff is deliberate: at our per-event write rate, FULL's fsync
-      // on every commit is too costly, and losing the last few events on a hard
-      // power loss is acceptable.
+      // synchronous=NORMAL under WAL can lose the last commits on OS crash or power loss; accepted because FULL's per-commit fsync is too costly.
       yield* sql`PRAGMA synchronous = NORMAL;`;
       yield* sql`PRAGMA foreign_keys = ON;`;
-      // The event log alone can exceed a gigabyte, so the 2MB default page
-      // cache thrashes during projector replay and large projection reads.
-      // The page cache (negative value = KiB) keeps the hot b-tree interior
-      // pages resident and is sized to the host's physical memory (see
-      // sqliteMemoryBudget.ts). It is an on-demand ceiling for the single
-      // serialized connection, not an upfront allocation. temp_store stays at
-      // its default deliberately: the snapshot window queries can build
-      // temp b-trees proportional to live-thread history, and MEMORY would
-      // turn those into unbounded native RSS; the disk default already keeps
-      // small temp structures in memory and only spills when they grow.
+      // The default 2MB cache thrashes on huge event logs; temp_store stays default since MEMORY would make temp b-trees unbounded RSS.
       const memoryBudget = resolveSqliteMemoryBudget(totalmem());
       yield* sql`PRAGMA cache_size = ${sql.literal(String(memoryBudget.cacheSizePragma))};`;
       if (dbPath) {
-        // mmap serves large sequential reads (event replay, VACUUM INTO
-        // backups) through the OS page cache without double-buffering into
-        // the SQLite heap cache. In-memory databases have nothing to map.
-        // Accepted tradeoff: with mmap, a device I/O error or an external
-        // process truncating the file surfaces as a signal (SIGBUS) instead
-        // of a recoverable SQLite error. locking_mode=EXCLUSIVE plus the
-        // lifecycle lock make external mutation effectively impossible, and
-        // no internal path truncates the live database.
+        // mmap turns I/O errors or external truncation into SIGBUS; accepted since EXCLUSIVE locking and the lifecycle lock prevent that.
         yield* sql`PRAGMA mmap_size = ${sql.literal(String(memoryBudget.mmapSizeBytes))};`;
-        // Setting locking_mode changes connection policy; this transaction
-        // actually acquires and retains the database lock before startup
-        // continues, closing the window where another client could attach.
+        // BEGIN EXCLUSIVE actually takes the lock now; locking_mode alone only sets policy and leaves a window for another client.
         yield* sql`BEGIN EXCLUSIVE;`;
         yield* sql`COMMIT;`;
       }
-      // A pending marker means an earlier startup was interrupted mid-migration.
-      // Resuming reuses that attempt's snapshot instead of taking a second one,
-      // so the fallback stays the last known-good database.
+      const snapshotCopier =
+        requestedSnapshotCopier === undefined
+          ? platformMigrationSnapshotCopier()
+          : (requestedSnapshotCopier ?? undefined);
       const migrations = dbPath
         ? pendingRecovery
           ? resumeMarkedMigration(dbPath, pendingRecovery, runMigrations(), { divergenceConsent })
-          : runWithPreMigrationBackup(dbPath, runMigrations(), { divergenceConsent })
+          : runWithPreMigrationBackup(dbPath, runMigrations(), {
+              divergenceConsent,
+              snapshotCopier,
+            })
         : undefined;
       if (migrations === undefined) {
         if (migratedMemorySnapshot === undefined) {
@@ -245,29 +223,43 @@ const makeSetup = ({
         ),
       );
       if (dbPath) {
-        const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum;`;
-        onSetupComplete?.(mode[0]?.auto_vacuum === 0);
-        if (mode[0]?.auto_vacuum === 2) {
+        if (snapshotCopier) {
           yield* Effect.forkScoped(
-            Effect.gen(function* () {
-              while (true) {
-                yield* Effect.sleep("30 seconds");
-                yield* reclaimFreedSqlitePages(sql).pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("SQLite incremental reclamation deferred", { cause }),
-                  ),
-                );
-              }
-            }),
+            Effect.sleep("30 seconds").pipe(
+              Effect.andThen(compressSettledMigrationBackupsEffect(dbPath)),
+              Effect.catch((cause) =>
+                Effect.logWarning("Migration backup compression deferred", { cause }),
+              ),
+            ),
           );
         }
+        const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum;`;
+        const incrementalVacuumEnabled = mode[0]?.auto_vacuum === 2;
+        onSetupComplete?.(mode[0]?.auto_vacuum === 0);
+        yield* Effect.forkScoped(
+          Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep("5 minutes");
+              yield* (
+                incrementalVacuumEnabled ? reclaimFreedSqlitePages(sql) : shrinkSqliteMemory(sql)
+              ).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("SQLite incremental reclamation deferred", { cause }),
+                ),
+              );
+            }
+          }),
+        );
       }
     }),
   );
 
 export const makeSqlitePersistenceLive = (
   dbPath: string,
-  options: { readonly divergenceConsent?: string | undefined } = {},
+  options: {
+    readonly divergenceConsent?: string | undefined;
+    readonly snapshotCopier?: MigrationSnapshotCopier | null | undefined;
+  } = {},
 ) =>
   Effect.acquireRelease(acquireDatabaseLifecycleLock(dbPath), (lock) =>
     releaseDatabaseLifecycleLock(lock).pipe(Effect.orDie),
@@ -277,21 +269,13 @@ export const makeSqlitePersistenceLive = (
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
-        // Ahead of the guard on purpose: a database that fails closed below
-        // never reaches the backup path, so this is the only opportunity to
-        // reclaim artifacts stranded by an earlier failed startup or restore.
+        // Runs before the guard: a database that fails closed never reaches backup, so this is the only chance to reclaim stranded artifacts.
         yield* reclaimOrphanedMigrationArtifacts(dbPath);
         const pendingRecovery = yield* inspectPendingMigrationRecovery(dbPath);
-        // Set the mode before SQLite opens the database. Never reopen the
-        // database, WAL, or SHM merely to chmod them while this connection is
-        // live: closing any descriptor for the same inode releases POSIX
-        // process locks and can leave a mapped WAL index vulnerable to SIGBUS.
-        // SQLite creates its sidecars with the database's private mode.
+        // Set the mode before SQLite opens the file; closing any descriptor of the same inode drops POSIX locks and risks SIGBUS on the WAL index.
         yield* Effect.sync(() => ensurePrivateFileSync(dbPath));
         yield* repairSqliteFilePermissions(dbPath);
 
-        // Finalizers unwind in reverse acquisition order: SQL closes first,
-        // maintenance exits second, and only then is the lifecycle lock released.
         let legacyRebuildNeeded = false;
         yield* Effect.addFinalizer(() =>
           legacyRebuildNeeded ? reclaimLegacySqliteDatabase(dbPath) : Effect.void,
@@ -302,6 +286,7 @@ export const makeSqlitePersistenceLive = (
             dbPath,
             pendingRecovery,
             divergenceConsent: options.divergenceConsent,
+            snapshotCopier: options.snapshotCopier,
             onSetupComplete: (needsRebuild) => {
               legacyRebuildNeeded = needsRebuild;
             },

@@ -12,6 +12,14 @@
       "types": "./src/hostUsage.ts",
       "import": "./src/hostUsage.ts"
     },
+    "./releaseHistory": {
+      "types": "./src/releaseHistory.ts",
+      "import": "./src/releaseHistory.ts"
+    },
+    "./profileHeatmap": {
+      "types": "./src/profileHeatmap.ts",
+      "import": "./src/profileHeatmap.ts"
+    },
     "./projectImport": {
       "types": "./src/projectImport.ts",
       "import": "./src/projectImport.ts"
@@ -43,6 +51,10 @@
     "./mcpConnectors": {
       "types": "./src/mcpConnectors.ts",
       "import": "./src/mcpConnectors.ts"
+    },
+    "./htmlFilePreview": {
+      "types": "./src/htmlFilePreview.ts",
+      "import": "./src/htmlFilePreview.ts"
     },
     "./inlineVisual": {
       "types": "./src/inlineVisual.ts",
@@ -201,8 +213,8 @@
       "import": "./src/Net.ts"
     },
     "./KeyedDrainableWorker": {
-      "types": "./src/KeyedDrainableWorker.ts",
-      "import": "./src/KeyedDrainableWorker.ts"
+      "types": "./src/DrainableWorker.ts",
+      "import": "./src/DrainableWorker.ts"
     },
     "./DrainableWorker": {
       "types": "./src/DrainableWorker.ts",
@@ -227,6 +239,10 @@
     "./appSnapShortcut": {
       "types": "./src/appSnapShortcut.ts",
       "import": "./src/appSnapShortcut.ts"
+    },
+    "./quickChat": {
+      "types": "./src/quickChat.ts",
+      "import": "./src/quickChat.ts"
     },
     "./browserSession": {
       "types": "./src/browserSession.ts",
@@ -287,6 +303,10 @@
     "./projectContainers": {
       "types": "./src/projectContainers.ts",
       "import": "./src/projectContainers.ts"
+    },
+    "./projectScripts": {
+      "types": "./src/projectScripts.ts",
+      "import": "./src/projectScripts.ts"
     },
     "./projectDirectoryName": {
       "types": "./src/projectDirectoryName.ts",
@@ -544,6 +564,10 @@
       "types": "./src/cloudflared.ts",
       "import": "./src/cloudflared.ts"
     },
+    "./remotePairing": {
+      "types": "./src/remotePairing.ts",
+      "import": "./src/remotePairing.ts"
+    },
     "./groupThreadState": {
       "types": "./src/groupThreadState.ts",
       "import": "./src/groupThreadState.ts"
@@ -607,6 +631,10 @@
     "./sshRuntime": {
       "types": "./src/sshRuntime.ts",
       "import": "./src/sshRuntime.ts"
+    },
+    "./wsCompactWire": {
+      "types": "./src/wsCompactWire.ts",
+      "import": "./src/wsCompactWire.ts"
     }
   },
   "scripts": {

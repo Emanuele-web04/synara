@@ -1,10 +1,3 @@
-// FILE: share/[format]/route.tsx
-// Purpose: The profile's share images, drawn with next/og: `poster` (a 4:5 feed post: the
-// lifetime token count large, one sentence, the trailing month as a line), `story` (a 9:16
-// receipt of the profile) and `card` (the link preview, the same image as the social
-// preview). Unknown and private handles 404, like the page.
-// Layer: profiles app route.
-
 import { ImageResponse } from "next/og";
 import { SYNARA_LOGO_PATHS } from "@synara/profile-ui/logo";
 import { handleFromParam } from "../../../../lib/handleParam";
@@ -60,7 +53,6 @@ export async function GET(request: Request, { params }: Params) {
       ...SHARE_SIZES[format],
       fonts,
       headers: {
-        // Publication can be revoked at any time, like the page and its preview.
         "Cache-Control": "private, no-store",
         "Content-Disposition": `inline; filename="synara-${profile.handle}-${format}.png"`,
       },
@@ -85,7 +77,6 @@ function Avatar({
   accent,
 }: {
   profile: PublicProfile;
-  /** A drawable data URL from drawableAvatar, or null for the initial. */
   avatar: string | null;
   edge: number;
   accent: string;
@@ -118,8 +109,6 @@ function Avatar({
     </div>
   );
 }
-
-// ── Poster (4:5) ───────────────────────────────────────────────────────
 
 const POSTER_CHART = { width: 888, height: 170 };
 
@@ -226,8 +215,6 @@ function Poster({
   );
 }
 
-// ── Story receipt (9:16) ───────────────────────────────────────────────
-
 const RECEIPT_RULE = "2px dashed #c4c4bf";
 
 function Receipt({ profile, data }: { profile: PublicProfile; data: ShareCardData }) {
@@ -317,7 +304,6 @@ function Receipt({ profile, data }: { profile: PublicProfile; data: ShareCardDat
           <div style={{ display: "flex", alignItems: "flex-end", gap: 5, height: 88 }}>
             {data.hours.map((prompts, hour) => (
               <div
-                // The hour itself, not a list position: the 24 slots never reorder.
                 // oxlint-disable-next-line react/no-array-index-key
                 key={hour}
                 style={{
@@ -365,7 +351,6 @@ function Receipt({ profile, data }: { profile: PublicProfile; data: ShareCardDat
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
-          {/* The last 30 days as a barcode: one bar per day, wider on busier days. */}
           <div style={{ display: "flex", alignItems: "stretch", gap: 3, height: 72 }}>
             {data.month.map(({ day, tokens }) => (
               <div

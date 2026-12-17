@@ -96,6 +96,130 @@ async function fixture() {
 }
 
 describe("automatic private Inbox history", () => {
+  it("verifies once for today plus four historical days and starts fresh on the next flush", async () => {
+    const f = await fixture();
+    vi.mocked(Date.now).mockReturnValue(new Date(2026, 9, 5, 12).getTime());
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO profile_stats_deleted_prompts (thread_id, created_at) VALUES
+          ('one', ${stamp(1)}), ('two', ${stamp(2)}), ('three', ${stamp(3)}),
+          ('four', ${stamp(4)}), ('five', ${stamp(5)})`;
+        const recapQuery = yield* makeRecapStatsQuery();
+        const reporter = createAccountInboxReporter({ baseDir: f.home, sql, recapQuery });
+        try {
+          yield* Effect.promise(() => reporter.flushNow());
+          expect(f.pushes.map((p) => p.day)).toEqual([
+            "2026-10-05",
+            "2026-10-01",
+            "2026-10-02",
+            "2026-10-03",
+            "2026-10-04",
+          ]);
+          expect(f.fetch).toHaveBeenCalledTimes(6);
+          expect(f.fetch.mock.calls[0]?.[0]).toMatch(/\/me$/);
+          f.fetch.mockClear();
+          yield* Effect.promise(() => reporter.flushNow());
+          expect(f.fetch).not.toHaveBeenCalled();
+          yield* sql`INSERT INTO profile_stats_deleted_prompts (thread_id, created_at) VALUES ('more', ${stamp(5)})`;
+          yield* Effect.promise(() => reporter.flushNow());
+          expect(f.fetch).toHaveBeenCalledTimes(2);
+          expect(f.fetch.mock.calls[0]?.[0]).toMatch(/\/me$/);
+          expect(f.pushes.at(-1)?.recap.totals.prompts).toBe(2);
+        } finally {
+          reporter.stop();
+        }
+      }),
+    );
+  });
+
+  it("checks a replacement token before retrying a 401 and never uploads to a mismatched workspace", async () => {
+    const f = await fixture();
+    const send = f.fetch.getMockImplementation()!;
+    const rotated = { ...account, accessToken: "rotated", refreshToken: "next-refresh" };
+    f.fetch.mockImplementation(async (url, init) => {
+      const auth = new Headers(init?.headers).get("authorization");
+      if (url.endsWith("/sync") && f.pushes.length === 1 && auth === "Bearer test-access") {
+        await writeAccountCredentials(f.home, rotated);
+        return Response.json({ error: "unauthorized", message: "Expired" }, { status: 401 });
+      }
+      if (url.endsWith("/me") && auth === "Bearer rotated") {
+        return Response.json({
+          id: account.userId,
+          name: "Test",
+          email: "test@example.test",
+          organization: { id: "org_other", name: "Other" },
+        });
+      }
+      return send(url, init);
+    });
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO profile_stats_deleted_prompts (thread_id, created_at) VALUES
+          ('one', ${stamp(1)}), ('today', ${stamp(3)})`;
+        const recapQuery = yield* makeRecapStatsQuery();
+        const reporter = createAccountInboxReporter({ baseDir: f.home, sql, recapQuery });
+        try {
+          yield* Effect.promise(() => reporter.flushNow());
+          expect(
+            f.fetch.mock.calls.map(([url, init]) => [
+              url.split("/").at(-1),
+              new Headers(init?.headers).get("authorization"),
+            ]),
+          ).toEqual([
+            ["me", "Bearer test-access"],
+            ["sync", "Bearer test-access"],
+            ["sync", "Bearer test-access"],
+            ["me", "Bearer rotated"],
+          ]);
+          expect(f.pushes.map((p) => p.day)).toEqual(["2026-10-03"]);
+          f.fetch.mockImplementation(send);
+          yield* Effect.promise(() => reporter.flushNow());
+          expect(f.pushes.map((p) => p.day)).toEqual(["2026-10-03", "2026-10-01"]);
+        } finally {
+          reporter.stop();
+        }
+      }),
+    );
+  });
+
+  it.each([
+    { hostId: "00000000-0000-4000-8000-000000000002" },
+    { userId: "user_2" },
+    { organizationId: "org_2" },
+    { accountUrl: "https://other.example.test" },
+  ])("stops a batch on an identity change with the same token (%o)", async (change) => {
+    const f = await fixture();
+    const send = f.fetch.getMockImplementation()!;
+    f.fetch.mockImplementation(async (url, init) => {
+      const response = await send(url, init);
+      if (url.endsWith("/sync")) {
+        await writeAccountCredentials(f.home, { ...account, ...change });
+      }
+      return response;
+    });
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO profile_stats_deleted_prompts (thread_id, created_at) VALUES
+          ('one', ${stamp(1)}), ('today', ${stamp(3)})`;
+        const recapQuery = yield* makeRecapStatsQuery();
+        const reporter = createAccountInboxReporter({ baseDir: f.home, sql, recapQuery });
+        try {
+          yield* Effect.promise(() => reporter.flushNow());
+          expect(f.fetch).toHaveBeenCalledTimes(2);
+          expect(f.pushes.map((p) => p.day)).toEqual(["2026-10-03"]);
+          yield* Effect.promise(() => writeAccountCredentials(f.home, account));
+          yield* Effect.promise(() => reporter.flushNow());
+          expect(f.pushes.map((p) => p.day)).toEqual(["2026-10-03", "2026-10-01"]);
+        } finally {
+          reporter.stop();
+        }
+      }),
+    );
+  });
+
   it.each([503, 200])(
     "catches up after restart without advancing on a failed or unacknowledged save (%i)",
     async (status) => {
@@ -129,7 +253,6 @@ describe("automatic private Inbox history", () => {
             "2026-10-03",
             "2026-10-02",
           ]);
-          // Unchanged live data is not uploaded twice, but a new prompt updates the same day.
           yield* Effect.promise(() => restarted.flushNow());
           expect(f.pushes).toHaveLength(5);
           yield* sql`INSERT INTO profile_stats_deleted_prompts (thread_id, created_at) VALUES ('four', ${stamp(3)})`;
@@ -159,7 +282,6 @@ describe("automatic private Inbox history", () => {
         initial.stop();
         const [file] = yield* Effect.promise(() => readdir(join(f.home, "inbox-sync")));
         const cursorPath = join(f.home, "inbox-sync", file!);
-        // Upgrade an already caught-up installation's original numeric cursor.
         yield* Effect.promise(() =>
           writeFile(cursorPath, JSON.stringify(new Date(2026, 9, 10, 4).getTime())),
         );
@@ -174,7 +296,6 @@ describe("automatic private Inbox history", () => {
         yield* sql`INSERT INTO projection_thread_messages
         (message_id, thread_id, role, text, is_streaming, source, created_at, updated_at)
         VALUES ('import-message', 'import-thread', 'user', 'historical prompt', 0, 'native', ${stamp(1)}, ${stamp(1)})`;
-        // Import events keep historical occurred_at, not the time they reached this DB.
         const payload = JSON.stringify({
           threadId: "import-thread",
           messageId: "import-message",
@@ -204,7 +325,6 @@ describe("automatic private Inbox history", () => {
         ]);
         const saved = JSON.parse(yield* Effect.promise(() => readFile(cursorPath, "utf8")));
         expect(saved.cursor).toBe(new Date(2026, 9, 5, 4).getTime());
-        // Reusing the machine under another source identity gets independent catch-up.
         const otherHost = "00000000-0000-4000-8000-000000000002";
         yield* Effect.promise(() =>
           writeAccountCredentials(f.home, { ...account, hostId: otherHost }),
@@ -230,8 +350,6 @@ describe("automatic private Inbox history", () => {
         vi.setSystemTime(now);
         const reporter = createAccountInboxReporter({ baseDir: f.home, sql, recapQuery });
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-        // Wait for the timer's own upload before joining it; a manual flush must
-        // not make this test pass if automatic scheduling is accidentally removed.
         yield* Effect.promise(() => vi.waitFor(() => expect(f.pushes).toHaveLength(1)));
         yield* Effect.promise(() => reporter.flushNow());
         expect(f.pushes).toHaveLength(1);

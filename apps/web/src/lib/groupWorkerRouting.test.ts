@@ -288,8 +288,6 @@ describe("applyGroupWorkerRoutingDefaults", () => {
   });
 
   it("keeps the usable fallback active when the group's provider is not installed", () => {
-    // The composer's usable-provider fallback already ran (sticky mint): the
-    // draft is on codex because claudeAgent is not installed.
     useComposerDraftStore
       .getState()
       .setModelSelection(THREAD_ID, { provider: "codex", model: "gpt-5.4" });
@@ -315,8 +313,6 @@ describe("applyGroupWorkerRoutingDefaults", () => {
     });
 
     const draft = useComposerDraftStore.getState().draftsByThreadId[THREAD_ID];
-    // The configured model stays as the per-provider default, but the active
-    // provider is not pinned to an unusable one — a send would dispatch codex.
     expect(draft?.activeProvider).toBe("codex");
     expect(draft?.modelSelectionByProvider.codex?.model).toBe("gpt-5.4");
     expect(draft?.modelSelectionByProvider.claudeAgent?.model).toBe("claude-opus-4-5");

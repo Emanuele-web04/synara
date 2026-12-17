@@ -1,28 +1,17 @@
-// FILE: runningChatsQuitGuard.ts
-// Purpose: Coordinates the renderer Stay/Quit handshake before a user-initiated desktop quit.
-// Layer: Desktop quit policy
-// Depends on: Quit confirmation IPC payloads from the renderer.
-
 import type {
-  DesktopQuitConfirmationChat,
-  DesktopQuitConfirmationPresentation,
-  DesktopQuitConfirmationRequest,
+  DesktopQuitConfirmationReference,
   DesktopQuitConfirmationResponse,
 } from "@synara/contracts";
 
-const DEFAULT_READY_TIMEOUT_MS = 3000;
+const DEFAULT_TIMEOUT_MS = 3000;
 
 export function shouldPromptForRunningChatsBeforeQuit(reason: string): boolean {
   return reason === "window-close" || reason === "before-quit";
 }
 
-export function quitConfirmationPresentationForPlatform(): DesktopQuitConfirmationPresentation {
-  return "in-app";
-}
-
-export function parseQuitConfirmationRequest(
+export function parseQuitConfirmationReference(
   payload: unknown,
-): DesktopQuitConfirmationRequest | null {
+): DesktopQuitConfirmationReference | null {
   if (payload == null || typeof payload !== "object") {
     return null;
   }
@@ -30,33 +19,7 @@ export function parseQuitConfirmationRequest(
   if (typeof requestId !== "string" || requestId.trim().length === 0) {
     return null;
   }
-  const presentationRaw = (payload as { readonly presentation?: unknown }).presentation;
-  return {
-    requestId,
-    presentation: presentationRaw === "native" ? "native" : "in-app",
-  };
-}
-
-function parseQuitConfirmationChats(value: unknown): DesktopQuitConfirmationChat[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const chats: DesktopQuitConfirmationChat[] = [];
-  for (const item of value) {
-    if (item == null || typeof item !== "object") {
-      continue;
-    }
-    const id = (item as { readonly id?: unknown }).id;
-    const title = (item as { readonly title?: unknown }).title;
-    if (typeof id !== "string" || id.trim().length === 0) {
-      continue;
-    }
-    chats.push({
-      id,
-      title: typeof title === "string" ? title : "",
-    });
-  }
-  return chats;
+  return { requestId };
 }
 
 export function parseQuitConfirmationResponse(
@@ -68,23 +31,13 @@ export function parseQuitConfirmationResponse(
   const record = payload as {
     readonly requestId?: unknown;
     readonly phase?: unknown;
-    readonly runningCount?: unknown;
-    readonly chats?: unknown;
     readonly allow?: unknown;
   };
   if (typeof record.requestId !== "string" || record.requestId.trim().length === 0) {
     return null;
   }
   if (record.phase === "ready") {
-    if (typeof record.runningCount !== "number" || !Number.isFinite(record.runningCount)) {
-      return null;
-    }
-    return {
-      requestId: record.requestId,
-      phase: "ready",
-      runningCount: record.runningCount,
-      chats: parseQuitConfirmationChats(record.chats),
-    };
+    return { requestId: record.requestId, phase: "ready" };
   }
   if (record.phase === "decision" && typeof record.allow === "boolean") {
     return {
@@ -100,34 +53,37 @@ export interface RunningChatsQuitGuard {
   readonly hasAllowedQuit: () => boolean;
   readonly hasPendingAsk: () => boolean;
   readonly cancelPending: () => void;
-  /**
-   * Resolve the pending ask as allowed WITHOUT latching `allowed` — a dead
-   * renderer proved the ask can never be answered, not that the user said
-   * yes, so a later quit must still get to ask.
-   */
   readonly allowPending: () => void;
+  readonly repeatQuit: (notify: (requestId: string) => void) => void;
   readonly receiveResponse: (payload: unknown) => void;
+  readonly beginCommit: (requestId: string) => boolean;
   readonly askRenderer: (input: {
-    readonly send: (request: DesktopQuitConfirmationRequest) => void;
+    readonly send: (request: DesktopQuitConfirmationReference) => void;
     readonly isRendererAvailable: () => boolean;
-    readonly readyTimeoutMs?: number;
-    readonly presentation?: DesktopQuitConfirmationPresentation;
-    readonly presentNativeConfirmation?: (
-      chats: ReadonlyArray<DesktopQuitConfirmationChat>,
-    ) => boolean | Promise<boolean>;
+    readonly onReady?: () => void;
+    readonly timeoutMs?: number;
+    readonly withdraw?: (requestId: string) => void;
   }) => Promise<boolean>;
 }
 
 interface PendingQuitConfirmation {
   readonly requestId: string;
-  readonly presentation: DesktopQuitConfirmationPresentation;
-  readonly presentNativeConfirmation:
-    | ((chats: ReadonlyArray<DesktopQuitConfirmationChat>) => boolean | Promise<boolean>)
-    | undefined;
+  readonly withdraw: ((requestId: string) => void) | undefined;
+  readonly onReady: (() => void) | undefined;
+  readonly timeoutMs: number;
   waitingForDecision: boolean;
-  readyTimer: ReturnType<typeof setTimeout> | null;
+  notifyRepeat: ((requestId: string) => void) | null;
+  deadline: ReturnType<typeof setTimeout> | null;
+  committed: boolean;
   readonly resolve: (allow: boolean) => void;
 }
+
+const clearDeadline = (current: PendingQuitConfirmation | null): void => {
+  if (current?.deadline) {
+    clearTimeout(current.deadline);
+    current.deadline = null;
+  }
+};
 
 export function makeRunningChatsQuitGuard(
   createRequestId: () => string = () => crypto.randomUUID(),
@@ -136,57 +92,75 @@ export function makeRunningChatsQuitGuard(
   let inFlight: Promise<boolean> | null = null;
   let pending: PendingQuitConfirmation | null = null;
 
-  const finish = (allow: boolean): void => {
+  const notifyOrQuit = (
+    current: PendingQuitConfirmation,
+    notify: (requestId: string) => void,
+  ): void => {
+    try {
+      notify(current.requestId);
+    } catch {
+      finish(true);
+    }
+  };
+
+  const finish = (allow: boolean, options?: { readonly withdraw?: boolean }): void => {
     const current = pending;
     pending = null;
-    if (current?.readyTimer) {
-      clearTimeout(current.readyTimer);
-    }
+    clearDeadline(current);
     if (allow) {
       allowed = true;
+    }
+    if (options?.withdraw && current) {
+      try {
+        current.withdraw?.(current.requestId);
+      } catch {}
     }
     current?.resolve(allow);
   };
 
-  const presentNativeSheet = (
-    current: PendingQuitConfirmation,
-    chats: ReadonlyArray<DesktopQuitConfirmationChat>,
-  ): void => {
-    const presenter = current.presentNativeConfirmation;
-    if (!presenter) {
-      finish(true);
-      return;
-    }
-    const requestId = current.requestId;
-    void Promise.resolve()
-      .then(() => presenter(chats))
-      .then(
-        (allow) => {
-          if (pending?.requestId === requestId) {
-            finish(allow);
-          }
-        },
-        () => {
-          if (pending?.requestId === requestId) {
-            finish(true);
-          }
-        },
-      );
+  const armDeadline = (current: PendingQuitConfirmation): void => {
+    clearDeadline(current);
+    current.deadline = setTimeout(() => {
+      if (pending?.requestId === current.requestId) {
+        finish(true);
+      }
+    }, current.timeoutMs);
   };
 
   return {
     hasAllowedQuit: () => allowed,
     hasPendingAsk: () => pending !== null,
     cancelPending(): void {
-      finish(false);
+      if (pending?.committed) {
+        return;
+      }
+      finish(false, { withdraw: true });
     },
     allowPending(): void {
       const current = pending;
       pending = null;
-      if (current?.readyTimer) {
-        clearTimeout(current.readyTimer);
-      }
+      clearDeadline(current);
       current?.resolve(true);
+    },
+    repeatQuit(notify): void {
+      const current = pending;
+      if (!current) {
+        return;
+      }
+      if (!current.waitingForDecision) {
+        current.notifyRepeat = notify;
+        return;
+      }
+      armDeadline(current);
+      notifyOrQuit(current, notify);
+    },
+    beginCommit(requestId: string): boolean {
+      if (pending?.requestId !== requestId) {
+        return false;
+      }
+      pending.committed = true;
+      armDeadline(pending);
+      return true;
     },
     receiveResponse(payload: unknown): void {
       const response = parseQuitConfirmationResponse(payload);
@@ -194,20 +168,20 @@ export function makeRunningChatsQuitGuard(
         return;
       }
       if (response.phase === "decision") {
+        if (pending.committed && !response.allow) {
+          return;
+        }
         finish(response.allow);
         return;
       }
-      if (pending.readyTimer) {
-        clearTimeout(pending.readyTimer);
-        pending.readyTimer = null;
-      }
-      if (response.runningCount <= 0 && pending.presentation === "native") {
-        finish(true);
-        return;
-      }
+      clearDeadline(pending);
       pending.waitingForDecision = true;
-      if (pending.presentation === "native") {
-        presentNativeSheet(pending, response.chats);
+      pending.onReady?.();
+      const notifyRepeat = pending.notifyRepeat;
+      if (notifyRepeat) {
+        pending.notifyRepeat = null;
+        armDeadline(pending);
+        notifyOrQuit(pending, notifyRepeat);
       }
     },
     askRenderer(input): Promise<boolean> {
@@ -223,24 +197,23 @@ export function makeRunningChatsQuitGuard(
 
       inFlight = new Promise<boolean>((resolve) => {
         const requestId = createRequestId();
-        const presentation = input.presentation ?? "in-app";
         pending = {
           requestId,
-          presentation,
-          presentNativeConfirmation: input.presentNativeConfirmation,
+          withdraw: input.withdraw,
+          onReady: input.onReady,
+          timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           waitingForDecision: false,
-          readyTimer: setTimeout(() => {
-            if (pending?.requestId === requestId && !pending.waitingForDecision) {
-              finish(true);
-            }
-          }, input.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS),
+          notifyRepeat: null,
+          deadline: null,
+          committed: false,
           resolve: (allow) => {
             inFlight = null;
             resolve(allow);
           },
         };
+        armDeadline(pending);
         try {
-          input.send({ requestId, presentation });
+          input.send({ requestId });
         } catch {
           finish(true);
         }

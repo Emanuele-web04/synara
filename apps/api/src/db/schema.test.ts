@@ -6,13 +6,13 @@ import pg from "pg";
 import { createDb } from "./index";
 import { runMigrations } from "./migrate";
 import { devices, hosts, revocationEvents } from "./schema";
+import { createIsolatedTestDatabase } from "../testing/isolatedDatabase";
 import * as schema from "./schema";
 
 const url = process.env.TEST_DATABASE_URL;
 
 function hostRow(overrides: Partial<typeof hosts.$inferInsert> = {}) {
   return {
-    // WorkOS ids are opaque strings with no local row behind them.
     ownerOrgId: `org_${crypto.randomUUID()}`,
     ownerUserId: `user_${crypto.randomUUID()}`,
     environmentId: "env-1",
@@ -27,6 +27,43 @@ function hostRow(overrides: Partial<typeof hosts.$inferInsert> = {}) {
 describe.skipIf(!url)("schema", () => {
   beforeAll(async () => {
     await runMigrations(url!);
+  });
+
+  it("keeps the unique usage key and defers index retirement on populated upgrades", async () => {
+    const isolated = await createIsolatedTestDatabase(url!);
+    const client = new pg.Client({ connectionString: isolated.url });
+    await client.connect();
+    try {
+      await client.query("BEGIN");
+      const migration = await readFile(
+        new URL("../../drizzle/0030_usage_bucket_index.sql", import.meta.url),
+        "utf8",
+      );
+      const check = () =>
+        client.query(
+          "SELECT indexname FROM pg_indexes WHERE schemaname='public' AND tablename='usage_model_stats' ORDER BY indexname",
+        );
+      expect((await check()).rows).toEqual([{ indexname: "usage_model_stats_bucket_unique" }]);
+      await client.query(
+        "CREATE INDEX usage_model_stats_user_minute ON usage_model_stats(user_id,minute)",
+      );
+      const insert =
+        "INSERT INTO usage_model_stats(user_id,org_id,environment_id,minute,provider,model) VALUES ($1,'org','env',now(),'provider','model')";
+      const userId = crypto.randomUUID();
+      await client.query(insert, [userId]);
+      await client.query(migration);
+      expect((await check()).rows).toHaveLength(2);
+      await client.query("DROP INDEX public.usage_model_stats_user_minute");
+      expect(
+        (await client.query("SELECT user_id FROM usage_model_stats WHERE user_id=$1", [userId]))
+          .rowCount,
+      ).toBe(1);
+      await expect(client.query(insert, [userId])).rejects.toMatchObject({ code: "23505" });
+    } finally {
+      await client.query("ROLLBACK");
+      await client.end();
+      await isolated.close();
+    }
   });
 
   it("blocks untrusted table access while preserving the account API owner", async () => {
@@ -47,8 +84,6 @@ describe.skipIf(!url)("schema", () => {
       );
       expect(flags.rows).toEqual(tables.map((name) => ({ name, enabled: true })));
 
-      // Mimic an exposed Data API role even when it has ordinary table grants.
-      // All setup is transactional: rollback removes roles, grants and data.
       await client.query(`CREATE ROLE "${reader}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
       await client.query(`CREATE ROLE "${owner}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
       await client.query(`GRANT USAGE, CREATE ON SCHEMA public TO "${owner}"`);
@@ -152,9 +187,6 @@ describe.skipIf(!url)("schema", () => {
     }
   });
 
-  // The key that changed in 0002. Two organizations describing the same
-  // machine is the ordinary case once a machine can be linked from more than
-  // one workspace, and the old (user, environment) index did not allow it.
   it("lets two organizations register the same environment id", async () => {
     const { db, pool } = createDb(url!);
     try {
@@ -231,8 +263,7 @@ describe.skipIf(!url)("schema", () => {
     let target: pg.Client | undefined;
     try {
       await admin.query(`CREATE DATABASE "${databaseName}"`);
-      // One connection owns this migration fixture; end() awaits its socket
-      // before DROP, unlike a pool whose idle removals can still be closing.
+      // Single client: end() awaits its socket before DROP, unlike a pool whose idle removals may still be closing.
       target = new pg.Client({ connectionString: targetUrl.toString() });
       await target.connect();
       const migrations = fileURLToPath(new URL("../../drizzle/", import.meta.url));

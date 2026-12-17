@@ -1,10 +1,3 @@
-// FILE: ProviderAgentRow.tsx
-// Purpose: One enabled agent in the Agents list: drag handle, setup and CLI version
-//          status, enable switch, and the disclosure with picker visibility, docs,
-//          update details, provider-wide CLI fields, and the link to its accounts.
-// Layer: Settings UI
-// Exports: ProviderAgentRow
-
 import { FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import type {
   ProviderInstanceId,
@@ -14,10 +7,12 @@ import type {
 } from "@synara/contracts";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useState } from "react";
 
 import type { AppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
 import { CentralIcon } from "~/lib/central-icons";
+import { ExternalLinkIcon } from "~/lib/icons";
 import { providerStatusInstanceKey } from "~/lib/providerAvailability";
 import { providerSetupStatusLabel } from "~/lib/providerSetupStatus";
 import { cn } from "~/lib/utils";
@@ -36,6 +31,7 @@ import {
 import { ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME } from "~/surfaceStyles";
 
 import { ProviderIcon } from "../../ProviderIcon";
+import { ProviderGuidedSignIn } from "../accounts/ProviderGuidedSignIn";
 import { Button } from "../../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { DisclosureChevron } from "../../ui/DisclosureChevron";
@@ -51,6 +47,17 @@ import {
 import { ProviderUpdateAction } from "./ProviderUpdateAction";
 import { formatProviderVersion, providerUpdateStatusLabel } from "./providerUpdateLabels";
 
+const ROW_SETUP_ACTION_PROVIDERS: ReadonlySet<ProviderKind> = new Set(["antigravity"]);
+
+function rowSetupAction(
+  status: ServerProviderStatus | undefined,
+  reconciled: boolean,
+): "install" | "signIn" | null {
+  if (!reconciled || !status) return null;
+  if (status.installed === false) return "install";
+  return status.available && status.authStatus !== "authenticated" ? "signIn" : null;
+}
+
 function isProviderPickerProviderEnabled(
   providerStatus: Pick<ServerProviderStatus, "available"> | null | undefined,
   isHidden: boolean,
@@ -58,11 +65,6 @@ function isProviderPickerProviderEnabled(
   return providerStatus?.available === true && !isHidden;
 }
 
-/**
- * One enabled agent in the Agents list: a drag-sortable row with its setup and CLI
- * version status, the enable switch, and a disclosure holding the picker switch, docs,
- * update details, provider-wide CLI fields, and the link to its accounts.
- */
 export function ProviderAgentRow(props: {
   option: ProviderVisibilityOption;
   config: ProviderInstallSettings | undefined;
@@ -73,9 +75,7 @@ export function ProviderAgentRow(props: {
     ServerSettings,
     "providers" | "providerInstances" | "enableProviderUpdateChecks"
   > | null;
-  /** The provider's best usable status across its accounts; drives setup and the picker. */
   setupStatus: ServerProviderStatus | undefined;
-  /** The default instance's status; drives the CLI version and updates. */
   providerStatus: ServerProviderStatus | undefined;
   statusReconciled: boolean;
   enablementDisabled: boolean;
@@ -137,12 +137,17 @@ export function ProviderAgentRow(props: {
     ? shouldPromptProviderUpdate(props.providerStatus) &&
       (showProviderUpdateStatus || updateAdvisory?.status === "unknown")
     : false;
-  // Self-updating CLIs never report a latest version, so the update stays available
-  // inside the panel rather than as a header badge that can never be satisfied.
   const showSelfManagedUpdate = props.providerStatus
     ? shouldOfferProviderUpdateAction(props.providerStatus) &&
       !isProviderLatestVersionKnowable(props.providerStatus)
     : false;
+  const setupAction = ROW_SETUP_ACTION_PROVIDERS.has(provider)
+    ? rowSetupAction(props.providerStatus, props.statusReconciled)
+    : null;
+  const installHref = props.config?.docs.find(
+    (doc) => doc.label === "settings:providers_docInstall",
+  )?.href;
+  const [signingIn, setSigningIn] = useState(false);
   const setupMessage =
     props.statusReconciled &&
     props.setupStatus?.message &&
@@ -204,6 +209,27 @@ export function ProviderAgentRow(props: {
               ) : null}
             </div>
           </div>
+          {setupAction === "signIn" ? (
+            <Button
+              type="button"
+              size="xs"
+              disabled={signingIn}
+              aria-label={t("settings:signInTo2", { value0: title })}
+              onClick={() => setSigningIn(true)}
+            >
+              {t("chat:providerModelPicker_signIn")}
+            </Button>
+          ) : setupAction === "install" && installHref ? (
+            <Button
+              size="xs"
+              variant="outline"
+              render={<a href={installHref} target="_blank" rel="noreferrer" />}
+              aria-label={t("settings:providers_installAgent", { provider: title })}
+            >
+              <span>{t("settings:providers_docInstall")}</span>
+              <ExternalLinkIcon className="size-3" />
+            </Button>
+          ) : null}
           {showUpdateButton && props.providerStatus ? (
             <ProviderUpdateAction
               providerStatus={props.providerStatus}
@@ -234,8 +260,6 @@ export function ProviderAgentRow(props: {
 
         <CollapsiblePanel>
           <div className="mt-2.5 space-y-3 border-t border-border pt-3">
-            {/* A div, not a label: a wrapping label would give the switch its
-                text as the accessible name instead of the provider-specific one. */}
             <div className="flex items-center justify-between gap-3">
               <span className="min-w-0 text-ui leading-snug font-medium text-foreground">
                 {t("settings:providers_showInModelPicker")}
@@ -312,6 +336,16 @@ export function ProviderAgentRow(props: {
           </div>
         </CollapsiblePanel>
       </Collapsible>
+      {signingIn ? (
+        <ProviderGuidedSignIn
+          account={{
+            provider,
+            instanceId: props.providerStatus?.instanceId ?? provider,
+            label: title,
+          }}
+          onClosed={() => setSigningIn(false)}
+        />
+      ) : null}
     </div>
   );
 }

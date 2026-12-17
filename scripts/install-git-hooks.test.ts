@@ -1,8 +1,3 @@
-// FILE: install-git-hooks.test.ts
-// Purpose: Verifies the pre-push hook wiring is developer-only and the hook's push handling.
-// Layer: Repository tooling tests
-// Depends on: scripts/install-git-hooks.ts, .githooks/pre-push and a `git` executable.
-
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -148,7 +143,6 @@ describe.skipIf(process.platform === "win32")("pre-push hook", () => {
     const gitPath = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
     symlinkSync(gitPath, join(bin, "git"));
     if (node !== "missing") {
-      // Records each `node <script>` call with the refs it read, then passes or fails.
       writeFileSync(
         join(bin, "node"),
         `#!/bin/sh\necho "$* $(/bin/cat)" >> "${join(bin, "calls")}"\nexit ${node === "pass" ? 0 : 1}\n`,

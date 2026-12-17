@@ -1,4 +1,3 @@
-// Prevent new main-thread filesystem blocking without banning harmless Node builtins.
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -41,8 +40,6 @@ export function countSyncFsReferences(source: string): Record<string, number> {
       }
     }
   }
-  // Resolve simple namespace aliases to a fixed point, including aliases declared
-  // before their source. This is a syntax guard, not interprocedural type analysis.
   let addedAlias = true;
   while (addedAlias) {
     addedAlias = false;

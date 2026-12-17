@@ -1,9 +1,3 @@
-// FILE: ConnectionsAddDeviceHero.tsx
-// Purpose: The decorative band above the Add a device dialog: the phone screen a
-//          scan opens, the other computer's Add button, or the two devices linked.
-// Layer: Settings UI components
-// Exports: ConnectionsAddDeviceHero, AddDeviceHeroVariant
-
 import type { ReactNode } from "react";
 
 import { CheckIcon, DeviceComputerIcon, DeviceMobileIcon } from "~/lib/icons";

@@ -4,12 +4,28 @@ inputs:
   source-commit:
     required: true
     description: Exact checked-out candidate
+  artifact-id:
+    required: false
+    default: ""
+    description: >-
+      The portable-build artifact ID packaging resolved without `needs`, so every
+      leg of one attempt imports the same upload. Jobs that `need` build_portable
+      omit it and download by name.
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@v8
+    - if: inputs.artifact-id == ''
+      uses: actions/download-artifact@v8
       with:
         name: portable-build
+        path: ${{ runner.temp }}/portable-build
+    - if: inputs.artifact-id != ''
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        github-token: ${{ github.token }}
+        repository: ${{ github.repository }}
+        run-id: ${{ github.run_id }}
         path: ${{ runner.temp }}/portable-build
     - name: Verify and import portable output
       shell: bash

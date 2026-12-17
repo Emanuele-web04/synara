@@ -259,6 +259,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:expireASideChatAfterItSitsIdleUnviewed",
   },
   {
+    target: "setting-background-compaction",
+    section: "behavior",
+    title: "settings:backgroundCompaction",
+    description: "settings:backgroundCompactionDescription",
+  },
+  {
     target: "setting-thread-title-max-words",
     section: "behavior",
     title: "settings:maxTitleWords",
@@ -361,6 +367,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:askBeforeClosingATerminalTabAndClearingIts",
   },
   {
+    target: "setting-fetch-before-creating-worktree",
+    section: "worktrees",
+    title: "settings:worktrees_fetchBeforeCreating",
+    description: "settings:worktrees_fetchBeforeCreatingDescription",
+  },
+  {
     target: "setting-delete-worktree-on-archive",
     section: "worktrees",
     title: "settings:deleteWorktreeOnArchive",
@@ -409,6 +421,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:alertOnceTheAgentAndAllOfItsBackground",
   },
   {
+    target: "setting-notch-island",
+    section: "notifications",
+    title: "settings:notchIsland",
+    description: "settings:notchIslandAltoDescription",
+  },
+  {
     target: "setting-enable-appsnap",
     section: "appsnap",
     title: "settings:enableAppSnap",
@@ -455,6 +473,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     section: "about",
     title: "common:advanced_releaseHistory",
     description: "settings:advanced_releaseHistoryDescription",
+  },
+  {
+    target: "setting-ask-before-quitting",
+    section: "advanced",
+    title: "settings:quit_askBeforeQuitting",
+    description: "settings:quit_askBeforeQuittingDescription",
   },
   {
     target: "setting-this-browser",

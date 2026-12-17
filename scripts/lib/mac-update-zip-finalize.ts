@@ -1,8 +1,3 @@
-// FILE: mac-update-zip-finalize.ts
-// Purpose: Rebuilds and validates macOS Squirrel update zip artifacts before publishing.
-// Layer: Release/build helper
-// Exports: finalizeMacUpdateZip for build scripts and smoke checks.
-
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -39,9 +34,7 @@ export interface FinalizeMacUpdateZipOptions {
   readonly stageDistDir: string;
   readonly signed: boolean;
   readonly verbose?: boolean;
-  /** Scripted-update flavors have no updater feed; artifact checks still run. */
   readonly requireUpdateManifest?: boolean;
-  /** Also require a sealed app with this code and Info.plist identity. */
   readonly expectedBundleIdentifier?: string;
 }
 
@@ -89,8 +82,7 @@ function findFirstMacAppBundle(root: string): string | null {
   return null;
 }
 
-// Keep signature verification output well past spawnSync's 1 MB default to
-// avoid spurious ENOBUFS failures. The archive listing below is streamed.
+// Keep verification output well past spawnSync's 1 MB default to avoid spurious ENOBUFS failures.
 const COMMAND_OUTPUT_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
 function runTextCommand(
@@ -117,9 +109,7 @@ function runTextCommand(
   return result.stdout;
 }
 
-// Archive commands run asynchronously and stream a listing of thousands of
-// entries: the release build packs this ZIP while it awaits DMG notarization,
-// whose wait must not be blocked by a long ditto.
+// Archive commands run asynchronously so a long ditto never blocks the DMG notarization wait.
 function runArchiveCommand(
   command: string,
   args: ReadonlyArray<string>,
@@ -206,9 +196,6 @@ function computeSha512Base64(filePath: string): Promise<string> {
 }
 
 function readMacPackagingStage(stageDistDir: string) {
-  // The retained stage owns the package identity, including recovery after a
-  // failed DMG notarization or an interrupted ZIP/manifest finalization.
-  // Legacy ZIP stages cannot reconstruct a missing manifest from this identity.
   const packagePath = join(dirname(stageDistDir), "package.json");
   if (!existsSync(packagePath)) return undefined;
   return JSON.parse(readFileSync(packagePath, "utf8")) as {
@@ -246,8 +233,6 @@ function resolveDmgUpdateZip(
   };
 }
 
-// Recreates the update zip with macOS-native metadata, then validates the same
-// extracted app shape Squirrel.Mac will hand to ShipIt during installation.
 export async function finalizeMacUpdateZip(
   options: FinalizeMacUpdateZipOptions,
 ): Promise<FinalizedMacUpdateZip> {

@@ -116,17 +116,14 @@ describe("evaluateDelegationSettlement", () => {
 
     it("stays working while a hand-off from the delegated turn is not reported", () => {
       expect(evaluateChain([turn({})], [onward({})]).state).toBe("working");
-      // A hand-off from another turn of the target's is not this delegation's work.
       expect(evaluateChain([turn({})], [onward({ fromTurnId: "t-other" })]).state).toBe("settled");
     });
 
     it("waits for the turn the report wakes, then settles with its answer", () => {
       const reported = onward({ reportMessageId: "mates:report:r1", reportedAt: at(250) });
-      // Reported a moment ago, and the wake has not started yet.
       expect(evaluateChain([turn({})], [{ ...reported, reportedAt: at(30) }]).state).toBe(
         "working",
       );
-      // The wake runs: still working, and it counts as the delegation's turn.
       const running = evaluateChain(
         [
           turn({}),
@@ -136,7 +133,6 @@ describe("evaluateDelegationSettlement", () => {
       );
       expect(running.state).toBe("working");
       expect(running.turnIds).toEqual(["t1", "t2"]);
-      // The wake answered: the delegation settles with that answer.
       const settled = evaluateChain([turn({}), reportWake], [reported]);
       expect(settled.state).toBe("settled");
       expect(settled.outcome).toBe("completed");
@@ -150,9 +146,7 @@ describe("evaluateDelegationSettlement", () => {
     });
 
     it("stops holding on for a stopped hand-off or a report that never woke anyone", () => {
-      // Stopped by the user: closed without a report message.
       expect(evaluateChain([turn({})], [onward({ reportedAt: at(250) })]).state).toBe("settled");
-      // Reported long ago, and no wake ever showed up.
       expect(
         evaluateChain(
           [turn({})],
@@ -240,7 +234,6 @@ describe("evaluateDelegationSettlement", () => {
         graceMs: 60_000,
       });
       expect(result.state).toBe("settled");
-      // Nor for a turn the projection never had.
       expect(
         evaluateDelegationSettlement({
           messageId: "mates:delegation:d1",
@@ -274,7 +267,6 @@ describe("evaluateDelegationSettlement", () => {
         nowMs: NOW,
         graceMs: 60_000,
       });
-      // The Hub's wake has not rolled the task up yet: keep waiting out the grace window.
       expect(result.state).toBe("working");
     });
 

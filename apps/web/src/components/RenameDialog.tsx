@@ -1,8 +1,3 @@
-// FILE: RenameDialog.tsx
-// Purpose: Shared single-field dialog for thread/project rename and snooze date entry.
-// Layer: Shared UI component
-// Exports: RenameDialog
-
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import {
@@ -18,28 +13,21 @@ import { Input } from "./ui/input";
 import { useTranslation } from "~/i18n";
 
 export interface RenameDialogProps {
+  children?: React.ReactNode;
   open: boolean;
   title: string;
   description?: string | undefined;
   initialValue: string;
-  /** Projects pass empty names to clear the local alias and fall back to folder name. */
   allowEmpty?: boolean | undefined;
   placeholder?: string | undefined;
   maxLength?: number | undefined;
   saveLabel?: string | undefined;
-  /** Snooze reuses this dialog with a native date-time field. */
   inputType?: "text" | "datetime-local" | undefined;
-  /** Extra gate on Save beyond the empty check, e.g. a date in the future. */
   isValueValid?: ((value: string) => boolean) | undefined;
   onOpenChange: (open: boolean) => void;
   onSave: (next: string) => Promise<void> | void;
 }
 
-/**
- * Minimal centered rename dialog with a single text field and Cancel/Save
- * actions. Shared by chat-thread and project rename so both flows look and
- * behave identically instead of one being an inline input.
- */
 export function RenameDialog({
   open,
   title,
@@ -52,6 +40,7 @@ export function RenameDialog({
   inputType,
   isValueValid,
   onOpenChange,
+  children,
   onSave,
 }: RenameDialogProps) {
   const { t } = useTranslation();
@@ -65,9 +54,6 @@ export function RenameDialog({
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
-        {/* Field state lives below DialogPopup, which unmounts its children
-            after the close transition — each open seeds a fresh value from
-            initialValue without a reset effect. */}
         <RenameDialogForm
           inputLabel={title}
           initialValue={initialValue}
@@ -79,7 +65,9 @@ export function RenameDialog({
           isValueValid={isValueValid}
           onOpenChange={onOpenChange}
           onSave={onSave}
-        />
+        >
+          {children}
+        </RenameDialogForm>
       </DialogPopup>
     </Dialog>
   );
@@ -95,8 +83,10 @@ function RenameDialogForm({
   inputType,
   isValueValid,
   onOpenChange,
+  children,
   onSave,
 }: {
+  children?: React.ReactNode;
   inputLabel: string;
   initialValue: string;
   allowEmpty: boolean;
@@ -165,6 +155,7 @@ function RenameDialogForm({
               }
             }}
           />
+          {children}
         </form>
       </DialogPanel>
       <DialogFooter>

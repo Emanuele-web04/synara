@@ -35,6 +35,13 @@ vi.mock("~/hooks/useProviderStatusesForLocalConfig", () => ({
 vi.mock("~/hooks/useProviderStatusRefresh", () => ({
   useRefreshProviderStatusesNow: () => harness.refresh,
 }));
+const guidedSignIn = vi.hoisted(() => vi.fn());
+vi.mock("../accounts/ProviderGuidedSignIn", () => ({
+  ProviderGuidedSignIn: (props: { account: { instanceId: string } }) => {
+    guidedSignIn(props.account);
+    return null;
+  },
+}));
 
 import { AppSettingsSchema, type AppSettings } from "~/appSettings";
 import { ProvidersSettingsPanel } from "./ProvidersSettingsPanel";
@@ -53,6 +60,7 @@ const props = {
 beforeEach(() => {
   harness.reconciled = true;
   harness.refresh.mockReset();
+  guidedSignIn.mockReset();
   harness.statuses = PROVIDER_DESCRIPTORS.map(({ kind }) => ({
     provider: kind,
     instanceId: kind,
@@ -123,9 +131,7 @@ it("shows installation and auth beside activity switches with visible setup guid
   expect(activityRow("OpenCode").textContent).toContain("Unavailable");
   expect(activityRow("Claude").textContent).toContain("Needs sign-in");
   expect(activityRow("Codex").textContent).toContain("Connected");
-  // The server's diagnosis and the setup guide live in each agent's expanded row.
   for (const descriptor of PROVIDER_DESCRIPTORS) {
-    // Grok is disabled in these props and lives in the recovery list instead.
     if (descriptor.kind === "grok") continue;
     await agentOptions(descriptor.displayName).click();
   }
@@ -137,7 +143,6 @@ it("shows installation and auth beside activity switches with visible setup guid
       .element()
       .closest('[data-slot="settings-row"]')?.textContent,
   ).toContain("Disabled · enable to check setup");
-  // Permission to run remains enabled even if the CLI is missing.
   await expect
     .element(page.getByRole("switch", { name: "Disable OpenCode", exact: true }))
     .toBeChecked();
@@ -193,7 +198,6 @@ it("reports Claude as connected and visible when only a secondary account is rea
   await expect
     .element(page.getByRole("switch", { name: "Show Claude in the provider picker" }))
     .toBeChecked();
-  // Accounts are managed on the Accounts page; Providers links there.
   expect(page.getByRole("switch", { name: "Enable Privat" }).elements()).toHaveLength(0);
   await page.getByRole("button", { name: "Manage accounts" }).first().click();
   expect(props.onManageAccounts).toHaveBeenCalledWith("claudeAgent");
@@ -250,9 +254,7 @@ it("restores provider options and saved configuration after re-enabling", async 
   await expect
     .element(page.getByRole("switch", { name: "Show Codex in the provider picker", exact: true }))
     .not.toBeChecked();
-  // Re-enabling keeps the row's disclosure as it was.
   await expect.element(agentOptions("Codex")).toHaveAttribute("aria-expanded", "true");
-  // The binary path is a provider-wide CLI option, so it sits in the Codex row itself.
   const binaryPath = page.getByRole("textbox", { name: /^Codex binary path/u });
   await expect.element(binaryPath).toHaveValue("/custom/codex");
 });
@@ -281,7 +283,6 @@ it("expands an agent row to its picker switch, provider-wide fields, and account
   const binaryPath = page.getByRole("textbox", { name: /^Codex binary path/u });
   await expect.element(binaryPath).toBeVisible();
   expect(row.contains(binaryPath.element())).toBe(true);
-  // The default account's sign-in folder stays on the Accounts page.
   expect(page.getByRole("textbox", { name: /CODEX_HOME/u }).elements()).toHaveLength(0);
   await picker.click();
   expect(updateSettings).toHaveBeenLastCalledWith({ hiddenProviders: ["codex"] });
@@ -392,7 +393,6 @@ it("resets the agents list without touching accounts or the default account's si
 
   await expect.poll(() => latest.hiddenProviders).toEqual(defaults.hiddenProviders);
   expect(latest.codexBinaryPath).toBe(defaults.codexBinaryPath);
-  // Accounts belong to the Accounts page and survive the Agents reset.
   expect(latest.providerInstances).toEqual({
     codex_team: { driver: "codex", displayName: "Team", enabled: true, config: {} },
   });
@@ -401,7 +401,6 @@ it("resets the agents list without touching accounts or the default account's si
   ]);
   expect(latest.selectedCodexAccountId).toBe("work");
   expect(latest.codexHomePath).toBe("~/.codex-personal");
-  // Nothing the Agents list resets is left, so its reset goes away.
   await expect
     .element(page.getByRole("button", { name: "Reset agents to default", exact: true }))
     .not.toBeInTheDocument();
@@ -424,5 +423,53 @@ it("offers no agents reset for account-only changes", async () => {
   await expect.element(page.getByRole("button", { name: "Refresh status" })).toBeVisible();
   expect(
     page.getByRole("button", { name: "Reset agents to default", exact: true }).elements(),
+  ).toHaveLength(0);
+});
+
+function withAntigravity(patch: Partial<ServerProviderStatus>) {
+  const index = harness.statuses.findIndex((status) => status.provider === "antigravity");
+  harness.statuses[index] = { ...harness.statuses[index]!, ...patch };
+}
+
+it.each([
+  { case: "signed out", status: "error", authStatus: "unauthenticated" },
+  { case: "unverified", status: "warning", authStatus: "unknown" },
+] as const)("offers Antigravity's sign-in on its row when agy is $case", async (patch) => {
+  withAntigravity({ status: patch.status, available: true, authStatus: patch.authStatus });
+  await render(<ProvidersSettingsPanel {...props} />);
+
+  await page.getByRole("button", { name: "Sign in to Antigravity", exact: true }).click();
+  expect(guidedSignIn).toHaveBeenCalledWith({
+    provider: "antigravity",
+    instanceId: "antigravity",
+    label: "Antigravity",
+  });
+  expect(activityRow("Claude").textContent).toContain("Needs sign-in");
+  expect(
+    page.getByRole("button", { name: "Sign in to Claude", exact: true }).elements(),
+  ).toHaveLength(0);
+});
+
+it("offers agy's installer on Antigravity's row while agy is missing", async () => {
+  withAntigravity({ status: "error", available: false, authStatus: "unknown", installed: false });
+  await render(<ProvidersSettingsPanel {...props} />);
+
+  const install = page.getByRole("link", { name: "Install Antigravity", exact: true });
+  await expect.element(install).toBeVisible();
+  expect(install.element().getAttribute("href")).toBe("https://antigravity.google/docs/cli-using");
+  expect(
+    page.getByRole("button", { name: "Sign in to Antigravity", exact: true }).elements(),
+  ).toHaveLength(0);
+});
+
+it("offers nothing extra on Antigravity's row once agy is signed in", async () => {
+  await render(<ProvidersSettingsPanel {...props} />);
+
+  await expect.element(agentOptions("Antigravity")).toBeVisible();
+  expect(
+    page.getByRole("button", { name: "Sign in to Antigravity", exact: true }).elements(),
+  ).toHaveLength(0);
+  expect(
+    page.getByRole("link", { name: "Install Antigravity", exact: true }).elements(),
   ).toHaveLength(0);
 });

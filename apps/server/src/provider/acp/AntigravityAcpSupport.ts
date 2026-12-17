@@ -1,13 +1,3 @@
-/**
- * Antigravity ACP support - builds the `agy acp` stdio command, resolves auth,
- * applies model selection, and normalizes Antigravity's tool-call quirks.
- *
- * `agy acp` (Antigravity CLI 1.5.0+) accepts MCP servers per session, so
- * Synara's gateway and connector servers reach the agent without touching the
- * user's global or plugin MCP configuration.
- *
- * @module AntigravityAcpSupport
- */
 import { Effect, Layer, Scope, ServiceMap } from "effect";
 import type { UserInputQuestion } from "@synara/contracts";
 import type * as Acp from "@agentclientprotocol/sdk";
@@ -16,7 +6,7 @@ import { resolveExecutionWorkspacePath } from "@synara/shared/wslBridge";
 
 import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
 import * as AcpErrors from "./AcpErrors.ts";
-import { parseAntigravityCliModelLabel } from "../antigravityCli.ts";
+import { parseAntigravityCliModelLabel, withAntigravityFileTokenStore } from "../antigravityCli.ts";
 import {
   availableAuthMethodIds,
   findSelectConfig,
@@ -44,7 +34,6 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly additionalDirectories?: ReadonlyArray<string>;
 }
 
-/** One entry of the model list `agy acp` returns from session setup. */
 export interface AntigravityAcpModel {
   readonly modelId: string;
   readonly name: string;
@@ -56,7 +45,6 @@ export const antigravityModelConfig = (options: ReadonlyArray<Acp.SessionConfigO
 export const antigravityThoughtLevelConfig = (options: ReadonlyArray<Acp.SessionConfigOption>) =>
   findSelectConfig(options, { id: "thought_level", category: "thought_level" });
 
-/** The config option is authoritative whenever the agent advertises it. */
 export function readAntigravityConfigModels(
   config: NonNullable<ReturnType<typeof antigravityModelConfig>>,
 ) {
@@ -91,14 +79,15 @@ export function buildAntigravityAcpSpawnInput(
     command: settings?.binaryPath?.trim() || "agy",
     args: [
       "acp",
-      // ACP workspace roots are process-scoped; the adapter supplies only project grants.
       ...additionalDirectories.flatMap((directory) => [
         "--add-dir",
         resolveExecutionWorkspacePath(directory, cwd),
       ]),
     ],
     cwd,
-    env: buildProviderChildEnvironment({ provider: "antigravity", baseEnv }),
+    env: withAntigravityFileTokenStore(
+      buildProviderChildEnvironment({ provider: "antigravity", baseEnv }),
+    ),
   };
 }
 
@@ -132,7 +121,6 @@ function stringField(record: Record<string, unknown>, key: string): string | und
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-/** Agy sends native questions through request_permission even in full-access mode. */
 export function antigravityInteractionQuestion(
   request: Acp.RequestPermissionRequest,
 ): UserInputQuestion | undefined {
@@ -153,13 +141,7 @@ export function antigravityInteractionQuestion(
   };
 }
 
-/**
- * Native identifier for an Antigravity MCP call in the `mcp__<server>__<tool>`
- * form Claude uses, which the timeline splits into "Server: Tool". Antigravity
- * names eager MCP tools `mcp_<server>_<tool>` (server names may contain `_`,
- * so the session's own server names find the boundary) and calls lazy ones
- * through `call_mcp_tool` with `ServerName` and `ToolName`.
- */
+/** Antigravity names eager MCP tools mcp_<server>_<tool> (server names may contain _) and calls lazy ones via call_mcp_tool. */
 function antigravityMcpToolName(
   name: string,
   rawInput: Record<string, unknown>,
@@ -178,20 +160,78 @@ function antigravityMcpToolName(
   return server ? `mcp__${server}__${rest.slice(server.length + 1)}` : undefined;
 }
 
-/**
- * Rewrites Antigravity's tool-call quirks into the shapes the shared ACP model
- * and timeline already present for Claude, Codex, and other ACP agents:
- * - the non-standard `name` becomes `rawInput._toolName`, where native names
- *   are read (image generation, Computer tools, subagents);
- * - MCP calls are named `mcp__<server>__<tool>` instead of "Run mcp_...";
- * - `run_command` exposes its `CommandLine` as `command` ("Ran `ls -la`");
- * - "File <name>" titles on located read/edit calls are dropped so the row
- *   reads "Read"/"Edited" with the path, like other providers.
- */
+// A plan may ask for one read. Never infer permission from a display title,
+// an agent-provided safety flag, or a persistent approval option.
+export function antigravityPlanRequest(
+  call: Acp.RequestPermissionRequest["toolCall"],
+  gateway: boolean,
+) {
+  const raw = isRecord(call.rawInput) ? call.rawInput : {};
+  const name = stringField(raw, "_toolName");
+  if (call.kind === "execute") {
+    const command = raw.CommandLine ?? raw.command;
+    if (
+      raw.CommandLine !== undefined &&
+      raw.command !== undefined &&
+      raw.CommandLine !== raw.command
+    )
+      return;
+    if (
+      (!name || name === "run_command") &&
+      typeof command === "string" &&
+      /^(?:pwd|ls(?: +-[alh]+)?|git +status(?: +--short)?)$/u.test(command)
+    )
+      return "read";
+    return;
+  }
+  if (call.kind && !["read", "search", "other"].includes(call.kind)) return;
+  if (name === "exit_plan_mode") return "exit";
+  if (
+    name?.startsWith("mcp_") ||
+    name?.startsWith("synara_") ||
+    name === "call_mcp_tool" ||
+    raw.ServerName !== undefined
+  ) {
+    if (
+      gateway &&
+      name &&
+      /^(?:mcp__synara__)?synara_(?:context|capabilities|list_projects|list_threads|read_thread|read_kanban_board|read_kanban_card|list_todos|read_artifact)$/u.test(
+        name,
+      )
+    )
+      return "gateway";
+    return;
+  }
+  if (call.kind === "read" || call.kind === "search") return "read";
+}
+
 export function normalizeAntigravityToolCallUpdate(
   message: unknown,
   serverNames: ReadonlyArray<string> = [],
 ): unknown {
+  if (
+    isRecord(message) &&
+    message.method === "session/request_permission" &&
+    isRecord(message.params) &&
+    isRecord(message.params.toolCall)
+  ) {
+    // The ACP SDK strips the non-standard name field before dispatch.
+    const call = message.params.toolCall;
+    const raw = isRecord(call.rawInput) ? call.rawInput : {};
+    const name =
+      stringField(call, "name") ?? (raw.ServerName && raw.ToolName ? "call_mcp_tool" : undefined);
+    if (!name) return message;
+    return {
+      ...message,
+      params: {
+        ...message.params,
+        toolCall: {
+          ...call,
+          rawInput: { ...raw, _toolName: antigravityMcpToolName(name, raw, serverNames) ?? name },
+        },
+      },
+    };
+  }
   if (!isRecord(message) || message.method !== "session/update" || !isRecord(message.params)) {
     return message;
   }
@@ -212,6 +252,7 @@ export function normalizeAntigravityToolCallUpdate(
     title = mcpName ?? name;
   }
   if (
+    update.sessionUpdate === "tool_call_update" &&
     title &&
     /^File\s/u.test(title) &&
     Array.isArray(update.locations) &&
@@ -219,6 +260,7 @@ export function normalizeAntigravityToolCallUpdate(
   ) {
     title = undefined;
   }
+  if (update.sessionUpdate === "tool_call" && !title?.trim()) title = mcpName ?? name;
   const commandLine = stringField(rawInput, "CommandLine");
   return {
     ...message,
@@ -237,10 +279,6 @@ export function normalizeAntigravityToolCallUpdate(
   };
 }
 
-/**
- * Antigravity's own one-line description of a call (`toolSummary`), used as
- * the row preview when the shared model has nothing better than the title.
- */
 export function withAntigravityToolSummary<T extends AcpToolCallState>(toolCall: T): T {
   const rawInput = toolCall.data.rawInput;
   const summary = isRecord(rawInput) ? stringField(rawInput, "toolSummary") : undefined;
@@ -250,7 +288,6 @@ export function withAntigravityToolSummary<T extends AcpToolCallState>(toolCall:
   return { ...toolCall, detail: summary };
 }
 
-/** The native tool name `normalizeAntigravityToolCallUpdate` keeps in `rawInput._toolName`. */
 function antigravityToolName(toolCall: AcpToolCallState): string | undefined {
   const rawInput = toolCall.data.rawInput;
   return isRecord(rawInput) ? stringField(rawInput, "_toolName") : undefined;
@@ -258,7 +295,6 @@ function antigravityToolName(toolCall: AcpToolCallState): string | undefined {
 
 const COMMAND_EXIT_LINE = /^\s*Command exited with code (-?\d+)\b/u;
 
-/** The exit code of a finished `run_command`, from its result text or a structured field. */
 function antigravityCommandExitCode(rawOutput: unknown): number | undefined {
   if (!isRecord(rawOutput)) return undefined;
   for (const key of ["exitCode", "exit_code"]) {
@@ -270,11 +306,7 @@ function antigravityCommandExitCode(rawOutput: unknown): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
-/**
- * agy reports `run_command` as completed whatever the shell's exit code, and only states the
- * code in the result ("Command exited with code 1."). Such a command shows as failed. Only the
- * row changes: the turn's own outcome still reads the status agy sent.
- */
+/** agy reports run_command as completed whatever the exit code and states the code only in the result text. */
 function withAntigravityCommandOutcome<T extends AcpToolCallState>(toolCall: T): T {
   const toolName = antigravityToolName(toolCall);
   const isCommand =
@@ -294,10 +326,6 @@ const OTHER_BACKGROUND_TASK_TITLES = [
   "Managed background task",
 ] as const;
 
-/**
- * agy checks, lists, and stops its background commands with `manage_task`, which otherwise
- * shows as a bare "manage_task" row each time it polls.
- */
 function withAntigravityBackgroundTaskTitle<T extends AcpToolCallState>(toolCall: T): T {
   const toolName = antigravityToolName(toolCall) ?? toolCall.title;
   if (toolName !== "manage_task") return toolCall;
@@ -316,7 +344,6 @@ function withAntigravityBackgroundTaskTitle<T extends AcpToolCallState>(toolCall
   } as T;
 }
 
-/** Presents an Antigravity tool call in the transcript; the runtime keeps the call as agy sent it. */
 export function presentAntigravityToolCall<T extends AcpToolCallState>(toolCall: T): T {
   return withAntigravityToolSummary(
     withAntigravityCommandOutcome(withAntigravityBackgroundTaskTitle(toolCall)),
@@ -335,10 +362,6 @@ function recordField(record: Record<string, unknown>, ...keys: string[]): unknow
   return undefined;
 }
 
-/**
- * The plan an `update_steps` call carries. Each call sends the whole list. Steps agy marks
- * "skipped" or "failed" are no longer open, so they count as finished and say why.
- */
 export function antigravityUpdateStepsPlan(toolCall: AcpToolCallState): AcpPlanUpdate | undefined {
   const rawInput = toolCall.data.rawInput;
   const steps = isRecord(rawInput) ? recordField(rawInput, "steps", "Steps") : undefined;
@@ -383,8 +406,6 @@ export const makeAntigravityAcpRuntime = (
             cause instanceof Error ? cause.message : "Invalid Antigravity folder access.",
         }),
     });
-    // The normalizer needs this session's MCP server names to split
-    // `mcp_<server>_<tool>`; they are known once session setup builds them.
     const serverNames: string[] = [];
     const buildMcpServers = input.buildMcpServers;
     const acpContext = yield* Layer.build(
@@ -417,7 +438,6 @@ export const makeAntigravityAcpRuntime = (
     return ServiceMap.getUnsafe(acpContext, AcpSessionRuntime);
   });
 
-/** Reads the `models` block `agy acp` attaches to session/new, load, and resume. */
 export function readAntigravityAcpModels(setupResult: unknown): {
   readonly currentModelId?: string;
   readonly availableModels: ReadonlyArray<AntigravityAcpModel>;
@@ -436,11 +456,6 @@ export function readAntigravityAcpModels(setupResult: unknown): {
   };
 }
 
-/**
- * Finds the ACP model id for a Synara selection. Selections use the CLI
- * display label ("Gemini 4 Neon (High)"), which `agy acp` reports verbatim as
- * each model's name; a raw model id is accepted as well.
- */
 export function resolveAntigravityAcpModelId(
   availableModels: ReadonlyArray<AntigravityAcpModel>,
   cliModelLabel: string,
@@ -455,9 +470,7 @@ export function resolveAntigravityAcpModelId(
 }
 
 export type AntigravityAcpModelChoice =
-  /** An exact model (model + thinking level), applied with `session/set_model`. */
   | { readonly kind: "model"; readonly modelId: string }
-  /** Only the base model is known; agy applies its default thinking level. */
   | { readonly kind: "base"; readonly baseName: string }
   | { readonly kind: "unavailable" };
 
@@ -465,13 +478,6 @@ function baseModelName(label: string): string {
   return (parseAntigravityCliModelLabel(label)?.model ?? label).trim();
 }
 
-/**
- * Picks the ACP model for a Synara selection. A selection without a usable
- * thinking level (a resumed thread before model discovery ran, or a level the
- * model no longer offers) keeps the session's current level of the same base
- * model, or lets agy choose its default, instead of failing or substituting
- * another model.
- */
 export function chooseAntigravityAcpModel(
   availableModels: ReadonlyArray<AntigravityAcpModel>,
   cliModelLabel: string,
@@ -480,7 +486,6 @@ export function chooseAntigravityAcpModel(
   const exact = resolveAntigravityAcpModelId(availableModels, cliModelLabel);
   if (exact) return { kind: "model", modelId: exact };
   const base = baseModelName(cliModelLabel).toLowerCase();
-  // Orchestrator's parenthesized name identifies the planner, not a thinking level.
   if (base === "orchestrator" && cliModelLabel.trim().toLowerCase() !== base) {
     return { kind: "unavailable" };
   }
@@ -497,7 +502,6 @@ export function chooseAntigravityAcpModel(
   return { kind: "base", baseName: baseModelName(sameBase[0]!.name) };
 }
 
-/** Switches the session model with ACP's `session/set_model`, which `agy acp` implements. */
 export function setAntigravityAcpModel(
   runtime: Pick<AcpSessionRuntimeShape, "request">,
   sessionId: string,

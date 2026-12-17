@@ -1,7 +1,6 @@
 import type { ComputerRect, ComputerTarget, ComputerUiNode } from "@synara/contracts";
 
-// Native handles stay inside the server. Neither the provider-facing ref nor
-// the public ComputerTarget schema exposes an actuator token.
+// Native handles stay inside the server; neither the provider-facing ref nor the public ComputerTarget schema exposes an actuator token.
 interface NativeIdentity {
   readonly token: string;
   readonly generation: string | undefined;
@@ -22,7 +21,6 @@ type ObservedComputerTarget = ComputerTarget & {
 export function registerNativeComputerElement(
   node: ComputerUiNode,
   identity: NativeIdentity,
-  // null marks a clipped center that needs an explicit screenshot point.
   scrollObservation: ScrollObservation | null | undefined,
 ): void {
   nativeIdentities.set(node, identity);
@@ -58,8 +56,7 @@ export function computerElementRefIdentity(ref: object): NativeIdentity | undefi
 
 export function bindComputerTargetRef(target: ComputerTarget, ref: object): ComputerTarget {
   const node = observedRefs.get(ref);
-  // Enumerable symbols survive internal object spreads, but JSON/provider
-  // serialization cannot carry or manufacture this server-owned binding.
+  // Enumerable symbols survive internal object spreads, but JSON/provider serialization cannot carry or forge this binding.
   if (!node) return target;
   const bound: ObservedComputerTarget = { ...target, [observedElement]: node };
   return bound;

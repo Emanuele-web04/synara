@@ -1,8 +1,4 @@
-// macOS live fixture: cold launch, reuse, hidden recovery and URL handoff.
-// It never activates an app or writes to user windows. Temporary apps must live
-// outside the system temp directory: LaunchServices excludes those from bundle
-// lookup. The unique ignored build directory and its registration are removed.
-// Usage: node scripts/computer-use-fixtures/verify-background-launch.mjs /absolute/cua-driver
+// Temporary apps must live outside the system temp directory because LaunchServices excludes those from bundle lookup.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createConnection } from "node:net";
@@ -44,7 +40,6 @@ function launch(path, args, options = {}) {
       child.lines.push(JSON.parse(line));
     } catch {}
   });
-  // Consume diagnostics without persisting user window titles or payloads.
   child.stderr.resume();
   return child;
 }
@@ -256,8 +251,6 @@ try {
     } catch {}
   }
   if (registered) {
-    // A timed-out OS launch can still have started a process without returning
-    // its PID. Cleanup is bound to both our unique identity and exact bundle.
     try {
       execFileSync(executable, ["--terminate-bundle", bundleId, appPath]);
     } catch {}

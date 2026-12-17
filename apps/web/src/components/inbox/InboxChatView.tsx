@@ -1,17 +1,3 @@
-// FILE: InboxChatView.tsx
-// Purpose: What the Inbox chat draws, from plain view data (InboxChat feeds it real data). The
-//          Inbox writes to the user like a mate in a messaging app, on the Mates page's pieces:
-//          - under the top strip, the chats that wait on the user, pinned as cards with Open;
-//          - the messages, one per finished turn: the chat's face, title and how it ended, the
-//            short recap, what it touched and how long it took; a click opens the chat, Reply
-//            under it answers that chat from here;
-//          - at the end, the chats still working as typing rows (their face, "<chat> is
-//            working · 2m"), which turn into their message when they finish;
-//          - a composer floating over the end that sends the reply into the chosen chat.
-// Layer: Inbox UI (presentational)
-// Exports: InboxChatView, InboxChatFace, InboxChatFaceView, InboxChatMessageView,
-//          InboxChatRowView, InboxRunningView, InboxWaitingView, InboxReplyTarget
-
 import type { Mate, ChatRecapOutcome } from "@synara/contracts";
 import {
   useLayoutEffect,
@@ -37,8 +23,8 @@ import {
   RAISED_SURFACE_BORDER_CLASS_NAME,
 } from "../chat/composerPickerStyles";
 import { MateFace } from "../mates/MateFace";
-import { CapsuleButton, Chip, IconButton, Strip, type Tone } from "../mates/kit/controls";
-import { useBarHeights } from "../mates/thread/ThreadPane";
+import { CapsuleButton, IconButton, StatusChip, type Tone } from "../mates/kit/controls";
+import { ThreadStrip, useBarHeights } from "../mates/thread/ThreadPane";
 import { Transcript, type TranscriptEdges } from "../mates/thread/Transcript";
 import { Typing } from "../mates/thread/Typing";
 import { Badge } from "../ui/badge";
@@ -49,7 +35,6 @@ import "../mates/shell/shell.css";
 import "../mates/thread/thread.css";
 import "./inboxChat.css";
 
-/** Who a row is about: a mate's chat shows its mascot, any other chat its provider. */
 export type InboxChatFaceView =
   | { readonly kind: "mate"; readonly mate: Pick<Mate, "id" | "kind" | "mascot"> }
   | {
@@ -61,16 +46,13 @@ export interface InboxChatMessageView {
   readonly key: string;
   readonly face: InboxChatFaceView;
   readonly title: string | null;
-  /** The other computer it ran on; null on this one. */
   readonly host: string | null;
   readonly outcome: ChatRecapOutcome;
   readonly needsYou: boolean;
   readonly recap: string;
   readonly at: string;
   readonly unread: boolean;
-  /** Files the turn changed, when known. */
   readonly filesChanged: number | null;
-  /** How long the turn ran, when known. */
   readonly durationMs: number | null;
 }
 
@@ -96,13 +78,11 @@ export interface InboxWaitingView {
   readonly kind: InboxWaitingKind;
 }
 
-/** The chat a reply goes to. */
 export interface InboxReplyTarget {
   readonly key: string;
   readonly title: string | null;
 }
 
-/** The Inbox's own face where a mate shows its mascot. */
 export function InboxFace({ large }: { readonly large?: boolean }) {
   return (
     <span className={cn("inbox-chat__face", large && "inbox-chat__face--large")} aria-hidden>
@@ -126,7 +106,6 @@ export function InboxChatFace({
   );
 }
 
-/** "2m 14s", "45s", "1h 3m". */
 function formatSpan(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 60) return `${seconds}s`;
@@ -181,9 +160,7 @@ function Message({
           <span className="inbox-message__head">
             <InboxChatFace face={message.face} size={20} />
             <span className="inbox-message__title">{title}</span>
-            <Chip tone={status.tone} dot>
-              {status.label}
-            </Chip>
+            <StatusChip tone={status.tone} label={status.label} />
           </span>
           <span className="inbox-message__text">{message.recap}</span>
           {facts.length > 0 ? (
@@ -278,7 +255,6 @@ function WaitingCards({
   );
 }
 
-/** The floating composer: a reply goes to the chat chosen with Reply. */
 function Composer({
   target,
   onClear,
@@ -302,7 +278,6 @@ function Composer({
   const send = () => {
     if (!canSend) return;
     setSending(true);
-    // The container reports a failed send; the text stays for another try.
     void onSend(text.trim()).then((sent) => {
       setSending(false);
       if (sent) setText("");
@@ -391,7 +366,6 @@ export function InboxChatView({
   readonly running: readonly InboxRunningView[];
   readonly waiting: readonly InboxWaitingView[];
   readonly nowMs: number;
-  /** Drawn instead of the conversation (loading, a failed load, no recaps on this host). */
   readonly placeholder: ReactNode | null;
   readonly hasEarlier: boolean;
   readonly loadingEarlier: boolean;
@@ -431,14 +405,15 @@ export function InboxChatView({
         data-under-bottom={edges.bottom || undefined}
       >
         <div className="thread-pane__top" ref={top}>
-          <Strip
-            className="thread-strip"
+          <ThreadStrip
+            mobileNavigation={
+              <SidebarTrigger
+                aria-label={t("workspace:sidebar_toggleThreadSidebar")}
+                className="size-11 shrink-0"
+              />
+            }
             leading={
               <>
-                <SidebarTrigger
-                  aria-label={t("workspace:sidebar_toggleThreadSidebar")}
-                  className="size-11 shrink-0 md:hidden"
-                />
                 <span className="thread-pill inbox-chat__pill">
                   <InboxFace />
                   <span className="thread-pill__name">{t("workspace:inboxChat_name")}</span>

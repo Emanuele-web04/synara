@@ -1,9 +1,6 @@
-// The avatar as next/og can draw it. Its renderer decodes PNG and JPEG only, while
-// uploaded avatars are WebP; handing it one draws nothing at all. So the image routes
-// embed a PNG/JPEG avatar as a data URL and fall back to the initials otherwise.
+// next/og decodes only PNG and JPEG while uploaded avatars are WebP and would draw nothing; embed PNG/JPEG as a data URL, else use initials.
 
 const DRAWABLE_TYPES = new Set(["image/png", "image/jpeg"]);
-/** Well above a real avatar (the API caps uploads at 300KB); bounds a hostile response. */
 const MAX_AVATAR_BYTES = 2_000_000;
 const MAX_AVATAR_EDGE = 2_048;
 const MAX_AVATAR_PIXELS = 4_000_000;
@@ -71,12 +68,9 @@ function hasSafeDimensions(dimensions: { width: number; height: number } | null)
 async function discardBody(response: Response): Promise<void> {
   try {
     await response.body?.cancel();
-  } catch {
-    // A body that cannot be cancelled is already unusable.
-  }
+  } catch {}
 }
 
-/** Reads at most MAX_AVATAR_BYTES, so a hostile body is never buffered whole. */
 async function readBounded(body: ReadableStream<Uint8Array> | null): Promise<Buffer | null> {
   if (!body) return null;
   const reader = body.getReader();
@@ -99,7 +93,6 @@ async function readBounded(body: ReadableStream<Uint8Array> | null): Promise<Buf
   return Buffer.concat(chunks, total);
 }
 
-/** A data URL next/og can draw, or null to draw the initials instead. */
 export async function drawableAvatar(url: string | null | undefined): Promise<string | null> {
   if (!url) return null;
   try {

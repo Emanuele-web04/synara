@@ -80,7 +80,6 @@ const readRawKeybindingsConfig = (configPath: string) =>
     return JSON.parse(yield* fileSystem.readFileString(configPath)) as unknown[];
   });
 
-// Project script rules, which no shipped default or reset touches.
 const scriptRules = (count: number): KeybindingRule[] =>
   Array.from({ length: count }, (_, index) => ({
     key: "mod+shift+r",
@@ -143,6 +142,25 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           },
         },
       });
+    }),
+  );
+
+  it.effect("splits mod+s between the sidebar and the code editor", () =>
+    Effect.sync(() => {
+      const modSRules = DEFAULT_KEYBINDINGS.filter((rule) => rule.key === "mod+s");
+      assert.deepEqual(
+        modSRules.map((rule) => [rule.command, rule.when] as const),
+        [
+          ["sidebar.toggle", "!editorFocus && (!terminalFocus || isMac)"],
+          ["editor.file.save", "editorFocus"],
+        ],
+      );
+      assert.deepEqual(
+        DEFAULT_KEYBINDINGS.filter((rule) => rule.command === "sidebar.toggle").map(
+          (rule) => rule.key,
+        ),
+        ["mod+b", "mod+s"],
+      );
     }),
   );
 
@@ -635,6 +653,107 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(makeKeybindingsLayer())),
   );
 
+  it.effect.each(["default", "duplicated", "at capacity"] as const)(
+    "upgrades and reloads the shipped save chord in a %s legacy file",
+    (shape) =>
+      Effect.gen(function* () {
+        const { keybindingsConfigPath } = yield* ServerConfig;
+        const withoutSidebarSave = DEFAULT_KEYBINDINGS.filter(
+          (rule) => rule.command !== "sidebar.toggle" || rule.key !== "mod+s",
+        );
+        const legacy = withoutSidebarSave.map((rule) =>
+          rule.command === "editor.file.save"
+            ? { key: rule.key, command: rule.command, when: "!terminalFocus" }
+            : rule,
+        );
+        const customAtCapacity = scriptRules(MAX_KEYBINDINGS_COUNT - legacy.length);
+        const withDuplicates = legacy.flatMap((rule) =>
+          rule.command === "editor.file.save" || rule.command === "sidebar.toggle"
+            ? [rule, rule]
+            : [rule],
+        );
+        const installed =
+          shape === "duplicated"
+            ? withDuplicates
+            : shape === "at capacity"
+              ? [...legacy, ...customAtCapacity]
+              : legacy;
+        yield* writeKeybindingsConfig(keybindingsConfigPath, installed);
+
+        const keybindings = yield* Keybindings;
+        const migrated =
+          shape === "at capacity"
+            ? [...withoutSidebarSave, ...customAtCapacity]
+            : DEFAULT_KEYBINDINGS;
+        const resolved = compileResolvedKeybindingsConfig(migrated);
+        assert.deepEqual((yield* keybindings.loadConfigState).keybindings, resolved);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), migrated);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), migrated);
+        assert.deepEqual((yield* keybindings.loadConfigState).keybindings, resolved);
+      }).pipe(Effect.provide(makeKeybindingsLayer())),
+  );
+
+  it.effect("preserves changed, removed, and overlapping save chord bindings", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig;
+      const keybindings = yield* Keybindings;
+      const sidebar = { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" } as const;
+      const legacySave = {
+        key: "mod+s",
+        command: "editor.file.save",
+        when: "!terminalFocus",
+      } as const;
+      const save = { ...legacySave, when: "editorFocus" } as const;
+      const custom = { key: "ctrl+s", command: "chat.find", when: "!terminalFocus" } as const;
+      const unassigned = { key: "unassigned", command: "sidebar.toggle" } as const;
+      const rebound = { key: "mod+shift+s", command: "editor.file.save" } as const;
+      const currentSidebarChord = {
+        key: "mod+s",
+        command: "sidebar.toggle",
+        when: "!editorFocus && (!terminalFocus || isMac)",
+      } as const;
+      const remainingDefaults = DEFAULT_KEYBINDINGS.filter(
+        (rule) =>
+          rule.command !== "sidebar.toggle" &&
+          rule.command !== "editor.file.save" &&
+          rule.command !== custom.command,
+      );
+      const cases = [
+        { old: [sidebar, custom, legacySave], expected: [sidebar, custom, save] },
+        { old: [unassigned, custom, legacySave], expected: [unassigned, custom, save] },
+        { old: [sidebar, custom, rebound], expected: [sidebar, custom, rebound] },
+        { old: [sidebar, custom, save], expected: [sidebar, custom, save] },
+        {
+          old: [sidebar, currentSidebarChord, custom, legacySave],
+          expected: [sidebar, currentSidebarChord, custom, save],
+        },
+      ];
+      for (const { old, expected } of cases) {
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [...remainingDefaults, ...old]);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), [
+          ...remainingDefaults,
+          ...expected,
+        ]);
+      }
+
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [...remainingDefaults, custom]);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), [
+        ...remainingDefaults,
+        custom,
+        sidebar,
+      ]);
+      const resolved = (yield* keybindings.loadConfigState).keybindings;
+      const fallbackIndex = resolved.findIndex((rule) => rule.command === "editor.file.save");
+      const customIndex = resolved.findIndex((rule) => rule.command === custom.command);
+      assert.isAtLeast(fallbackIndex, 0);
+      assert.isAbove(customIndex, fallbackIndex);
+    }).pipe(Effect.provide(makeKeybindingsLayer())),
+  );
+
   it.effect("migrates old recent-view defaults to work with terminal focus", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig;
@@ -753,8 +872,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
   it.effect("preserves new-chat Cmd/Option/N while relaxing its terminal guard", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig;
-      // Existing configs already persisted the old shipped keys. Startup should only
-      // relax the creation guard; it must not move new-chat away from Cmd/Option/N.
       yield* writeKeybindingsConfig(keybindingsConfigPath, [
         { key: "mod+shift+o", command: "sidebar.addProject", when: "!terminalFocus" },
         { key: "mod+alt+n", command: "chat.newChat", when: "!terminalFocus" },
@@ -796,8 +913,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
   it.effect("relaxes creation-command terminal guards so macOS can create from the terminal", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig;
-      // A config still carrying the old bare `!terminalFocus` guard on creation commands,
-      // including one the user rebound to a custom key, plus a non-creation command.
       yield* writeKeybindingsConfig(keybindingsConfigPath, [
         { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
         { key: "mod+shift+k", command: "chat.newTerminal", when: "!terminalFocus" },
@@ -810,7 +925,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       });
 
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
-      // Creation commands gain the `|| isMac` escape hatch, even on a rebound key.
       assert.isTrue(
         persisted.some(
           (entry) =>
@@ -827,7 +941,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
             entry.when === "!terminalFocus || isMac",
         ),
       );
-      // Non-creation commands keep their original guard untouched.
       assert.isTrue(
         persisted.some(
           (entry) => entry.command === "settings.usage" && entry.when === "!terminalFocus",
@@ -1367,8 +1480,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), [
         { key: "unassigned", command: "terminal.toggle" },
       ]);
-      // The marker is the command's only resolved rule: the shipped Mod+J is not merged
-      // back in, and the web fallback table sees the command as configured.
       assert.deepEqual(
         resolved
           .filter((entry) => entry.command === "terminal.toggle")
@@ -1460,7 +1571,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ]),
         { _tag: "success", rules: [{ key: "mod+g", command: "terminal.toggle" }] },
       );
-      // The marker itself is not a shortcut a command can be given.
       assert.deepEqual(
         applyKeybindingEdits(
           [],
@@ -1491,8 +1601,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
 
   it.effect("writes out a command's shipped bindings before editing one of them", () =>
     Effect.sync(() => {
-      // Startup can leave a shipped command off disk; it is still live through the merge
-      // with the defaults, so removing one binding must not take its sibling along.
       const result = applyKeybindingEdits(
         [],
         [{ type: "remove", rule: { key: "meta+k", command: "sidebar.search" } }],
@@ -1519,8 +1627,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
 
   it.effect("resets one command to its shipped position", () =>
     Effect.sync(() => {
-      // Mod+W closes a terminal tab or the workspace panel depending on which rule is
-      // last; restoring the first must not move it after the second.
       const result = applyKeybindingEdits(
         [
           {
@@ -1592,7 +1698,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ]),
         stale,
       );
-      // One stale edit refuses the whole batch, including the valid edits before it.
       assert.deepEqual(
         applyKeybindingEdits(rules, [
           { type: "remove", rule: { key: "mod+g", command: "terminal.toggle" } },
@@ -1600,7 +1705,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ]),
         stale,
       );
-      // Identity is resolved, so another spelling of a live rule is not stale.
       assert.deepEqual(
         applyKeybindingEdits(
           [{ key: "cmd+k", command: "sidebar.search" }],
@@ -1608,7 +1712,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ),
         { _tag: "success", rules: [{ key: "unassigned", command: "sidebar.search" }] },
       );
-      // A reset names no rule, so it is never stale.
       assert.equal(
         applyKeybindingEdits([], [{ type: "reset", command: "terminal.toggle" }])._tag,
         "success",
@@ -1633,7 +1736,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ]);
       }).pipe(Effect.flip);
 
-      // The web toasts `error.message` as is.
       assert.instanceOf(error, KeybindingsEditRejectedError);
       assert.instanceOf(error, Error);
       assert.equal(error.message, KEYBINDING_EDIT_STALE_DETAIL);
@@ -1650,7 +1752,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const keybindings = yield* Keybindings;
       yield* keybindings.loadConfigState;
 
-      // Changed on disk without the cache hearing about it.
       yield* writeKeybindingsConfig(keybindingsConfigPath, [
         { key: "mod+l", command: "terminal.toggle" },
       ]);
@@ -1677,7 +1778,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       ]);
       const keybindings = yield* Keybindings;
 
-      // Cmd+K recorded on macOS arrives as the old portable default, `mod+k`.
       yield* keybindings.editKeybindings([
         {
           type: "set",
@@ -1690,7 +1790,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         { key: "ctrl+k", command: "sidebar.search", when: "!isMac" },
       ]);
 
-      // What was cached matches the file, so the next edit is not refused as stale.
       yield* keybindings.editKeybindings([
         { type: "remove", rule: { key: "cmd+k", command: "sidebar.search" } },
       ]);
@@ -1713,7 +1812,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
   it.effect("edits the migrated rules the runtime shows", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig;
-      // The old sidebar search default, which the runtime shows as Cmd+K and Ctrl+K.
       yield* writeKeybindingsConfig(keybindingsConfigPath, [
         { key: "mod+k", command: "sidebar.search" },
       ]);

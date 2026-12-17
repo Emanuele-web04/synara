@@ -2,7 +2,6 @@ import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { ApiConfigError, loadApiConfig, type WorkosApiConfig } from "./config";
 
-/** The default (WorkOS) shape, narrowed so field assertions typecheck. */
 function loadWorkosConfig(env: Record<string, string | undefined>): WorkosApiConfig {
   const config = loadApiConfig(env);
   if (config.identityProvider !== "workos") throw new Error("expected the workos provider");
@@ -19,7 +18,103 @@ const base = {
   RELAY_SERVICE_TOKEN: "relay-secret",
 };
 
+const r2AccountId = "a".repeat(32);
+const r2Origin = `https://${r2AccountId}.r2.cloudflarestorage.com`;
+const artifactEnv = {
+  ARTIFACT_R2_ENDPOINT: r2Origin,
+  ARTIFACT_R2_BUCKET: "private-artifacts",
+  ARTIFACT_R2_ACCESS_KEY_ID: "test-access",
+  ARTIFACT_R2_SECRET_ACCESS_KEY: "test-secret",
+};
+
+describe("private artifact R2 configuration", () => {
+  it("keeps R2 off when unset and defaults a complete configuration to read mode", () => {
+    expect(loadApiConfig(base).artifactStorage).toBeUndefined();
+    const config = loadApiConfig({ ...base, ...artifactEnv });
+    expect(config.avatarStorage).toBeUndefined();
+    expect(config.artifactStorage).toEqual({
+      mode: "read",
+      endpoint: r2Origin,
+      bucket: artifactEnv.ARTIFACT_R2_BUCKET,
+      accessKeyId: artifactEnv.ARTIFACT_R2_ACCESS_KEY_ID,
+      secretAccessKey: artifactEnv.ARTIFACT_R2_SECRET_ACCESS_KEY,
+    });
+  });
+
+  it.each(["read", "copy", "migrate", "restore"])("accepts explicit %s mode", (mode) => {
+    expect(
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_MODE: mode }).artifactStorage?.mode,
+    ).toBe(mode);
+  });
+
+  it.each(["eu", "us", "fedramp"])("accepts the %s jurisdiction origin", (jurisdiction) => {
+    const origin = `https://${r2AccountId}.${jurisdiction}.r2.cloudflarestorage.com`;
+    expect(
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_ENDPOINT: `${origin}/` }).artifactStorage
+        ?.endpoint,
+    ).toBe(origin);
+  });
+
+  it.each([
+    r2Origin.replace("https", "http"),
+    `${r2Origin}.example.com`,
+    `${r2Origin}/bucket`,
+    `${r2Origin}/a/..`,
+    `${r2Origin}:443`,
+    `${r2Origin}?`,
+    `${r2Origin}#`,
+    `${r2Origin}\n`,
+    `https://user:password@${r2AccountId}.r2.cloudflarestorage.com`,
+    "https://private-artifacts.r2.dev",
+  ])("rejects non-origin or non-R2 destination %j", (endpoint) => {
+    expect(() =>
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_ENDPOINT: endpoint }),
+    ).toThrow("ARTIFACT_R2_ENDPOINT must be an HTTPS Cloudflare R2 account origin");
+  });
+
+  it("rejects partial, malformed, or ambiguous configuration without displaying credentials", () => {
+    expect(() => loadApiConfig({ ...base, ARTIFACT_R2_MODE: "copy" })).toThrow(
+      "ARTIFACT_R2_ACCESS_KEY_ID",
+    );
+    expect(() => loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_MODE: "" })).toThrow(
+      "ARTIFACT_R2_MODE must be read, copy, migrate, or restore",
+    );
+    expect(() =>
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_BUCKET: "../private" }),
+    ).toThrow("ARTIFACT_R2_BUCKET must be a Cloudflare R2 bucket name");
+    expect(() =>
+      loadApiConfig({ ...base, ...artifactEnv, ARTIFACT_R2_SECRET_ACCESS_KEY: "sensitive\n" }),
+    ).toThrow("Invalid ARTIFACT_R2 credentials");
+  });
+});
+
 describe("loadApiConfig", () => {
+  it("accepts only an exact digest and canonical UTC expiry for complimentary access", () => {
+    const digest = "a".repeat(64);
+    const expiry = "2027-01-01T00:00:00.000Z";
+    expect(
+      loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: digest + ":" + expiry })
+        .complimentaryAccess,
+    ).toEqual(new Map([[digest, new Date(expiry)]]));
+    const first = digest + ":" + expiry;
+    const second = "b".repeat(64) + ":" + expiry;
+    expect(
+      loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: first + "," + second })
+        .complimentaryAccess?.size,
+    ).toBe(2);
+    expect(loadApiConfig(base).complimentaryAccess).toBeUndefined();
+    for (const value of [
+      first + "," + first,
+      first + ",invalid",
+      "*:" + expiry,
+      digest + ":never",
+      digest + ":2027-02-31T00:00:00.000Z",
+    ]) {
+      expect(() => loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: value })).toThrow(
+        "ALTO_COMPLIMENTARY_ACCESS",
+      );
+    }
+  });
   it("requires explicit configured billing for paid Remote access in both identity modes", () => {
     expect(loadApiConfig(base).remoteBillingEnforced).toBe(false);
     expect(
@@ -89,7 +184,6 @@ describe("loadApiConfig", () => {
       POLAR_CHECKOUT_SUCCESS_URL: "http://127.0.0.1:8788/billing/return",
       POLAR_PORTAL_RETURN_URL: "http://127.0.0.1:8788/settings",
     });
-    // Independent of the remote switch: either can roll out alone.
     expect(config).toMatchObject({ profileBillingEnforced: true, remoteBillingEnforced: false });
   });
 
@@ -226,17 +320,12 @@ describe("loadApiConfig", () => {
     }
   });
 
-  // Both are resolved from WorkOS's OIDC metadata at verification time, not
-  // guessed here. A hand-derived issuer was wrong for every real token: WorkOS
-  // scopes `iss` to the environment's client id, which is not WORKOS_CLIENT_ID.
   it("leaves the issuer and JWKS url unset so they are discovered", () => {
     const config = loadWorkosConfig(base);
     expect(config.workosIssuer).toBeUndefined();
     expect(config.workosJwksUrl).toBeUndefined();
   });
 
-  // The no-proxy default: a direct/Docker self-host must not trust a header
-  // any caller can forge. Proxied deployments (Railway) opt in with 1.
   it("defaults trusted proxy hops to zero and honours an explicit value", () => {
     expect(loadApiConfig(base).trustedProxyHops).toBe(0);
     expect(loadApiConfig({ ...base, TRUSTED_PROXY_HOPS: "1" }).trustedProxyHops).toBe(1);

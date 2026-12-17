@@ -1,7 +1,3 @@
-// FILE: claudeProcessEnv.test.ts
-// Purpose: Covers Claude env sanitization so stale process tokens do not shadow CLI OAuth.
-// Layer: Provider utility tests.
-// Exports: Vitest coverage for apps/server/src/provider/claudeProcessEnv.ts.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -73,6 +69,47 @@ describe("claudeProcessEnv", () => {
     assert.equal(custom.HOME, "/home/server");
     assert.equal(custom.CLAUDE_CONFIG_DIR, "/selected/config");
     assert.equal(custom.CLAUDE_SECURESTORAGE_CONFIG_DIR, "/selected/credentials");
+  });
+
+  it("gives a macOS home path its own Keychain sign-in instead of replacing HOME", () => {
+    const baseEnvironment = {
+      HOME: "/home/server",
+      CLAUDE_CONFIG_DIR: "/ambient/config",
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/ambient/credentials",
+      ANTHROPIC_API_KEY: "ambient-key",
+    };
+    const options = {
+      homeDir: "/home/server",
+      isolationRootDir: "/synara/state",
+      providerInstanceId: "claudeAgent",
+      baseEnvironment,
+    };
+
+    const mac = buildClaudeInstanceProcessEnv("~/claude-default", undefined, {
+      ...options,
+      platform: "darwin",
+    });
+    assert.equal(mac.HOME, "/home/server");
+    assert.equal(mac.CLAUDE_CONFIG_DIR, path.join("/home/server", "claude-default", ".claude"));
+    assert.equal(mac.CLAUDE_SECURESTORAGE_CONFIG_DIR, mac.CLAUDE_CONFIG_DIR);
+    assert.equal(mac.ANTHROPIC_API_KEY, undefined);
+
+    const selected = buildClaudeInstanceProcessEnv(
+      "/accounts/default",
+      { CLAUDE_CONFIG_DIR: "/selected/config" },
+      { ...options, platform: "darwin" },
+    );
+    assert.equal(selected.HOME, "/home/server");
+    assert.equal(selected.CLAUDE_CONFIG_DIR, "/selected/config");
+    assert.equal(selected.CLAUDE_SECURESTORAGE_CONFIG_DIR, "/selected/config");
+
+    const linux = buildClaudeInstanceProcessEnv("/accounts/default", undefined, {
+      ...options,
+      platform: "linux",
+    });
+    assert.equal(linux.HOME, "/accounts/default");
+    assert.equal(linux.CLAUDE_CONFIG_DIR, undefined);
+    assert.equal(linux.CLAUDE_SECURESTORAGE_CONFIG_DIR, undefined);
   });
 
   const dynamicAccountEnvironment = {
@@ -517,7 +554,9 @@ describe("claudeProcessEnv", () => {
       NODE_EXTRA_CA_CERTS: "/shared/network-ca.pem",
     };
     withAmbientEnvironment(inherited, () => {
-      const result = buildClaudeInstanceProcessEnv("/home/account-b");
+      const result = buildClaudeInstanceProcessEnv("/home/account-b", undefined, {
+        platform: "linux",
+      });
 
       assert.equal(result.HOME, "/home/account-b");
       assert.equal(result.CLAUDE_CONFIG_DIR, undefined);
@@ -538,7 +577,9 @@ describe("claudeProcessEnv", () => {
       CLAUDE_ACCOUNT_ISOLATION_ENV_KEYS.map((key) => [key, `account-b-${key}`]),
     );
     Object.assign(instanceEnvironment, dynamicAccountEnvironment);
-    const result = buildClaudeInstanceProcessEnv("/home/account-b", instanceEnvironment);
+    const result = buildClaudeInstanceProcessEnv("/home/account-b", instanceEnvironment, {
+      platform: "linux",
+    });
 
     assert.equal(result.HOME, "/home/account-b");
     for (const key of CLAUDE_ACCOUNT_ISOLATION_ENV_KEYS) {
@@ -550,14 +591,18 @@ describe("claudeProcessEnv", () => {
   });
 
   it("expands tilde provider instance homes", () => {
-    const result = buildClaudeInstanceProcessEnv("~/.claude-work");
+    const result = buildClaudeInstanceProcessEnv("~/.claude-work", undefined, {
+      platform: "linux",
+    });
 
     assert.equal(result.HOME?.endsWith("/.claude-work"), true);
     assert.equal(result.HOME?.includes("~"), false);
   });
 
   it("expands Windows-style tilde instance homes", () => {
-    const result = buildClaudeInstanceProcessEnv("~\\.claude-work");
+    const result = buildClaudeInstanceProcessEnv("~\\.claude-work", undefined, {
+      platform: "linux",
+    });
 
     assert.equal(result.HOME?.endsWith(`${path.sep}.claude-work`), true);
     assert.equal(result.HOME?.includes("~"), false);

@@ -1,7 +1,3 @@
-// FILE: src/App.tsx
-// Purpose: Auth gate, hash router, underline nav, filter row, and the shared
-// page shell for the desktop diagnostics dashboard.
-
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "./api";
@@ -16,7 +12,6 @@ import { Product } from "./views/Product";
 import { Releases } from "./views/Releases";
 import { AuthError } from "./api";
 
-/** Last diagnostics event as plain header meta; polls /api/status. */
 function LastEvent({ onAuthError }: { onAuthError: () => void }) {
   const [lastEventAt, setLastEventAt] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
@@ -146,6 +141,7 @@ export function App() {
         )}
         {route.view === "issue" && (
           <IssueDetail
+            key={route.key}
             issueKey={route.key}
             filters={filters}
             onFilterChange={setFilters}

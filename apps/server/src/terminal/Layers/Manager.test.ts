@@ -8,7 +8,7 @@ import {
   type TerminalOpenInput,
   type TerminalRestartInput,
 } from "@synara/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   PtySpawnError,
@@ -30,6 +30,15 @@ import {
   type ProcessChildrenSnapshotObserver,
 } from "../windowsProcessSnapshot";
 import { Effect, Encoding } from "effect";
+
+const snapshotCaptures = vi.hoisted(() => ({
+  captureLinuxProcChildrenMap: vi.fn(),
+  captureProcessChildrenMap: vi.fn(),
+}));
+vi.mock("../subprocessActivity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../subprocessActivity")>()),
+  ...snapshotCaptures,
+}));
 
 class FakePtyProcess implements PtyProcess {
   readonly writes: string[] = [];
@@ -191,6 +200,17 @@ function multiTerminalHistoryLogPath(
 
 describe("TerminalManager", () => {
   const tempDirs: string[] = [];
+
+  beforeEach(async () => {
+    const actual =
+      await vi.importActual<typeof import("../subprocessActivity")>("../subprocessActivity");
+    snapshotCaptures.captureLinuxProcChildrenMap
+      .mockReset()
+      .mockImplementation(actual.captureLinuxProcChildrenMap);
+    snapshotCaptures.captureProcessChildrenMap
+      .mockReset()
+      .mockImplementation(actual.captureProcessChildrenMap);
+  });
 
   afterEach(() => {
     vi.useRealTimers();
@@ -596,6 +616,45 @@ describe("TerminalManager", () => {
     manager.dispose();
   });
 
+  it("sends output after a quiet frame at once and coalesces the rest at most every 16ms", async () => {
+    const { manager, ptyAdapter } = makeManager(5, {
+      subprocessChecker: async () => false,
+      subprocessPollIntervalMs: 60_000,
+    });
+    const outputs: Array<{ data: string; at: number }> = [];
+    manager.on("event", (event) => {
+      if (event.type === "output") outputs.push({ data: event.data, at: performance.now() });
+    });
+    try {
+      await manager.open(openInput());
+      const pty = ptyAdapter.processes[0]!;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      await vi.advanceTimersByTimeAsync(100);
+
+      pty.emitData("a");
+      expect(outputs.map((output) => output.data)).toEqual(["a"]);
+
+      pty.emitData("b");
+      await vi.advanceTimersByTimeAsync(5);
+      pty.emitData("c");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(outputs.map((output) => output.data)).toEqual(["a"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc"]);
+
+      await vi.advanceTimersByTimeAsync(4);
+      pty.emitData("d");
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc"]);
+      await vi.advanceTimersByTimeAsync(12);
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc", "d"]);
+
+      const gaps = outputs.slice(1).map((output, index) => output.at - outputs[index]!.at);
+      expect(gaps).toEqual([16, 16]);
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it("drains output into history without emitting output events when streamOutput is false", async () => {
     const { manager, ptyAdapter, logsDir } = makeManager();
     const events: TerminalEvent[] = [];
@@ -608,17 +667,13 @@ describe("TerminalManager", () => {
     if (!process) return;
 
     process.emitData("dev server listening\n");
-    // History is still drained and persisted even though nothing is broadcast.
     await waitFor(() => fs.existsSync(historyLogPath(logsDir)));
     await waitFor(() =>
       fs.readFileSync(historyLogPath(logsDir), "utf8").includes("dev server listening"),
     );
 
-    // No live output event ever reaches the WebSocket fanout for a headless session.
     expect(events.some((event) => event.type === "output")).toBe(false);
 
-    // Re-opening with streamOutput:true flips the session back to live mode (e.g. a
-    // log viewer attaching later); omitting the flag would preserve headless mode.
     await manager.open(openInput({ streamOutput: true }));
     process.emitData("after attach\n");
     await waitFor(() => events.some((event) => event.type === "output"));
@@ -633,14 +688,10 @@ describe("TerminalManager", () => {
     expect(process).toBeDefined();
     if (!process) return;
 
-    // Renderer proves ACK support, then a burst pauses reads without draining.
     await manager.ackOutput({ threadId: "thread-1", terminalId: "default", bytes: 1 });
     process.emitData("x".repeat(120_000));
     await waitFor(() => process.paused);
 
-    // Renderer disconnects while paused and reattaches (open on a running session).
-    // Without resetting the previous client's ACK accounting the PTY would stay
-    // paused forever, since the fresh renderer never ACKs output it never received.
     await manager.open(openInput());
 
     expect(process.paused).toBe(false);
@@ -1035,9 +1086,6 @@ describe("TerminalManager", () => {
       __terminalHistorySanitizeTesting;
     const chunkLength = 4096;
 
-    // An OSC with no BEL/ST terminator (truncated program, crashed TUI, `cat` on a
-    // binary) used to make every later byte accumulate in the carry-over buffer
-    // forever: nothing reached scrollback and each flush rescanned the whole buffer.
     let pending = `\u001b]0;${"a".repeat(chunkLength)}`;
     let emitted = "";
     let flushes = 0;
@@ -1053,7 +1101,6 @@ describe("TerminalManager", () => {
 
     expect(flushes).toBeGreaterThan(0);
     expect(emitted.length).toBeGreaterThan(maxPendingControlSequenceLength);
-    // Parser state is reset, so ordinary output flows into history again.
     const recovered = sanitizeTerminalHistoryChunk(pending, "recovered\n");
     expect(recovered.visibleText.endsWith("recovered\n")).toBe(true);
     expect(recovered.pendingControlSequence).toBe("");
@@ -1069,7 +1116,6 @@ describe("TerminalManager", () => {
     process.emitData(
       `\u001b]0;${"x".repeat(__terminalHistorySanitizeTesting.maxPendingControlSequenceLength + 1)}`,
     );
-    // Let the runaway sequence flush on its own batch before the next output.
     await new Promise((resolve) => setTimeout(resolve, 60));
     process.emitData("visible after overflow\n");
 
@@ -1089,7 +1135,6 @@ describe("TerminalManager", () => {
     if (!process) return;
 
     process.emitData("archived output\n");
-    // Archiving closes terminals but keeps their transcripts on disk.
     await manager.close({ threadId: "thread-1" });
 
     const persistedHistoryByKey = (
@@ -1186,6 +1231,47 @@ describe("TerminalManager", () => {
     manager.dispose();
   });
 
+  it("guards Linux idle-only closes with the ps snapshot and reads /proc only for polling", async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...originalPlatform, value: "linux" });
+    snapshotCaptures.captureLinuxProcChildrenMap.mockResolvedValue(new Map());
+    snapshotCaptures.captureProcessChildrenMap.mockResolvedValue(null);
+    const { manager, ptyAdapter } = makeManager(5, { subprocessPollIntervalMs: 60_000 });
+    try {
+      const opened = await manager.open(openInput());
+      await waitFor(() => snapshotCaptures.captureLinuxProcChildrenMap.mock.calls.length === 1);
+      expect(snapshotCaptures.captureLinuxProcChildrenMap).toHaveBeenCalledWith([opened.pid]);
+      expect(snapshotCaptures.captureProcessChildrenMap).not.toHaveBeenCalled();
+
+      await expect(
+        manager.close({ threadId: "thread-1", terminalId: "default", onlyIfIdle: true }),
+      ).rejects.toThrow(/unable to verify terminal activity/i);
+      expect(snapshotCaptures.captureLinuxProcChildrenMap).toHaveBeenCalledTimes(1);
+      expect(snapshotCaptures.captureProcessChildrenMap).toHaveBeenCalledTimes(1);
+      expect(ptyAdapter.processes[0]?.killed).toBe(false);
+    } finally {
+      manager.dispose();
+      Object.defineProperty(process, "platform", originalPlatform);
+    }
+  });
+
+  it("keeps polling after a process snapshot capture throws", async () => {
+    const capture = vi
+      .fn<ProcessChildrenSnapshotObserver["capture"]>()
+      .mockRejectedValueOnce(new Error("snapshot failed"))
+      .mockResolvedValue(new Map());
+    const { manager } = makeManager(5, {
+      processSnapshotObserver: { capture, retryDelayMs: () => 0, dispose: vi.fn() },
+      subprocessPollIntervalMs: 10,
+    });
+    try {
+      await manager.open(openInput());
+      await waitFor(() => capture.mock.calls.length >= 2);
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it("checks current processes before an idle-only close, even without an activity event", async () => {
     let busy = false;
     const { manager, ptyAdapter } = makeManager(5, {
@@ -1224,7 +1310,6 @@ describe("TerminalManager", () => {
       expect(ptyAdapter.processes[0]?.killed).toBe(false);
       expect(ptyAdapter.processes[0]?.writes).toEqual(["sleep 120\r"]);
 
-      // Once input has settled, a fresh empty snapshot still permits normal reuse.
       vi.setSystemTime(new Date("2026-01-01T00:00:02Z"));
       await manager.close(close);
       expect(ptyAdapter.processes[0]?.killed).toBe(true);
@@ -1257,7 +1342,6 @@ describe("TerminalManager", () => {
           manager.close({ threadId: "thread-1", terminalId: "default", onlyIfIdle: true }),
         ).rejects.toThrow();
         expect(ptyAdapter.processes[0]?.killed).toBe(false);
-        // Explicit user closes retain their existing semantics.
         await manager.close({ threadId: "thread-1", terminalId: "default" });
         expect(ptyAdapter.processes[0]?.killed).toBe(true);
       } finally {

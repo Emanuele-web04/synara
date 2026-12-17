@@ -1,7 +1,3 @@
-// FILE: MateRepository.ts (layer)
-// Purpose: SQLite implementation of MateRepository over the migration 148, 149 and 150 tables.
-// Layer: Persistence layer
-
 import {
   MateApprovalRuleKind,
   MateAutonomy,
@@ -38,7 +34,6 @@ const decodeJson = <S extends Schema.Top>(schema: S) =>
   Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
 
 const decodeMascot = decodeJson(MateMascot);
-// The legacy scope JSON reader ignores extra fields, so no migration is needed for the variant.
 const decodeProfileScope = decodeJson(
   Schema.Struct({ ...MateScope.fields, mascotVariant: Schema.optional(Schema.String) }),
 );
@@ -143,6 +138,20 @@ const decodeDelegation = (row: DelegationRow) =>
   });
 
 const first = <A>(rows: readonly A[]) => rows[0] ?? null;
+
+export const makeMateCoordinatorLookup = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return (threadId: ThreadId) =>
+    sql`
+      SELECT 1 FROM project_agent_configs config
+      JOIN mate_profiles mate ON mate.project_id = config.project_id
+      WHERE config.coordinator_thread_id = ${threadId}
+      LIMIT 1
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(storageError),
+    );
+});
 
 export const makeMateRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -394,6 +403,38 @@ export const makeMateRepository = Effect.gen(function* () {
         Effect.mapError(storageError),
       ),
 
+    getMemoryCaptureCursor: (projectId) =>
+      sql<{
+        readonly messageId: string;
+        readonly messageCreatedAt: string;
+        readonly reviewedAt: string;
+      }>`
+        SELECT message_id AS "messageId", message_created_at AS "messageCreatedAt",
+          reviewed_at AS "reviewedAt"
+        FROM mate_memory_capture WHERE project_id = ${projectId}
+      `.pipe(
+        Effect.map((rows) => {
+          const row = rows[0];
+          return row ? { projectId, ...row } : null;
+        }),
+        Effect.mapError(storageError),
+      ),
+    putMemoryCaptureCursor: (record) =>
+      sql`
+        INSERT INTO mate_memory_capture (project_id, message_id, message_created_at, reviewed_at)
+        VALUES (${record.projectId}, ${record.messageId}, ${record.messageCreatedAt},
+          ${record.reviewedAt})
+        ON CONFLICT (project_id) DO UPDATE SET
+          message_id = excluded.message_id,
+          message_created_at = excluded.message_created_at,
+          reviewed_at = excluded.reviewed_at
+      `.pipe(Effect.asVoid, Effect.mapError(storageError)),
+    deleteMemoryCaptureCursor: (projectId) =>
+      sql`DELETE FROM mate_memory_capture WHERE project_id = ${projectId}`.pipe(
+        Effect.asVoid,
+        Effect.mapError(storageError),
+      ),
+
     listRules: (projectId) =>
       sql<{ readonly kind: string; readonly command: string; readonly createdAt: string }>`
         SELECT request_kind AS "kind", command, created_at AS "createdAt"
@@ -450,7 +491,6 @@ export const makeMateRepository = Effect.gen(function* () {
         }>`SELECT settings_json AS "settingsJson" FROM mate_settings WHERE id = 1`;
         const row = rows[0];
         if (!row) return DEFAULT_MATE_SETTINGS;
-        // Unknown or damaged rows fall back to the defaults instead of breaking SynMate.
         return yield* decodeSettings(row.settingsJson).pipe(
           Effect.orElseSucceed(() => DEFAULT_MATE_SETTINGS),
         );

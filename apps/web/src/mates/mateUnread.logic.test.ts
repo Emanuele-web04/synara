@@ -6,6 +6,7 @@ import type { ChatMessage } from "../types";
 import { hasMateReplySince, isMateUnread, latestMateReplyAt } from "./mateUnread.logic";
 
 const thread = ThreadId.makeUnsafe("mate-thread");
+const mate = { threadId: thread };
 
 function stateWith(messages: readonly Partial<ChatMessage>[]): AppState {
   const byId: Record<string, ChatMessage> = {};
@@ -35,16 +36,16 @@ describe("latestMateReplyAt", () => {
       { role: "user" },
       { text: "SILENT" },
     ]);
-    expect(latestMateReplyAt(state, thread)).toBe("2026-11-05T09:01:00.000Z");
+    expect(latestMateReplyAt(state, mate)).toBe("2026-11-05T09:01:00.000Z");
   });
 
   it("counts a reply still streaming", () => {
     const state = stateWith([{ text: "Old" }, { text: "", streaming: true }]);
-    expect(latestMateReplyAt(state, thread)).toBe("2026-11-05T09:01:00.000Z");
+    expect(latestMateReplyAt(state, mate)).toBe("2026-11-05T09:01:00.000Z");
   });
 
   it("is null when the loaded thread has no reply", () => {
-    expect(latestMateReplyAt(stateWith([{ role: "user" }]), thread)).toBeNull();
+    expect(latestMateReplyAt(stateWith([{ role: "user" }]), mate)).toBeNull();
   });
 
   it("falls back to the latest turn when the thread is not loaded", () => {
@@ -57,13 +58,13 @@ describe("latestMateReplyAt", () => {
           startedAt: "2026-11-05T09:00:00.000Z",
           completedAt: "2026-11-05T09:05:00.000Z",
         }),
-        thread,
+        mate,
       ),
     ).toBe("2026-11-05T09:05:00.000Z");
     expect(
       latestMateReplyAt(
         shell({ assistantMessageId: null, completedAt: "2026-11-05T09:05:00Z" }),
-        thread,
+        mate,
       ),
     ).toBeNull();
     expect(
@@ -75,10 +76,31 @@ describe("latestMateReplyAt", () => {
             },
           },
         } as unknown as AppState,
-        thread,
+        mate,
       ),
     ).toBe("2026-11-05T09:07:00.000Z");
-    expect(latestMateReplyAt({} as AppState, thread)).toBeNull();
+    expect(latestMateReplyAt({} as AppState, mate)).toBeNull();
+  });
+
+  it("takes the host's last word for a chat that is not loaded, past a silent wake", () => {
+    const state = {
+      threadTurnStateById: {
+        [thread]: {
+          latestTurn: { assistantMessageId: "silent", completedAt: "2026-11-05T12:00:00.000Z" },
+        },
+      },
+    } as unknown as AppState;
+    const spoke = "2026-11-05T09:00:00.000Z";
+    expect(latestMateReplyAt(state, { threadId: thread, lastSpokeAt: spoke })).toBe(spoke);
+    expect(latestMateReplyAt(state, { threadId: thread, lastSpokeAt: null })).toBeNull();
+    const readAt = "2026-11-05T10:00:00.000Z";
+    expect(
+      isMateUnread({ readAt }, latestMateReplyAt(state, { threadId: thread, lastSpokeAt: spoke })),
+    ).toBe(false);
+    expect(isMateUnread({ readAt }, latestMateReplyAt(state, mate))).toBe(true);
+    expect(
+      latestMateReplyAt(stateWith([{ text: "Hi" }]), { threadId: thread, lastSpokeAt: null }),
+    ).toBe("2026-11-05T09:00:00.000Z");
   });
 });
 

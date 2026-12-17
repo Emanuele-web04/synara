@@ -126,10 +126,6 @@ import {
 import { mateById } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
-/**
- * Sends a project pin change while it is marked pending. A failed write restores the
- * local pin to the server's value and rethrows; the pending mark clears either way.
- */
 async function persistProjectPin(
   projectId: ProjectId,
   isPinned: boolean,
@@ -154,8 +150,6 @@ async function persistProjectPin(
   }
 }
 
-/** Runs a mate action here and hands its toasts back to the window that asked: this frame may
- * be hidden behind another page. */
 async function collectMateNotices(
   run: (notify: MatesNotify) => Promise<void>,
 ): Promise<WorkspaceMateNotice[]> {
@@ -432,7 +426,6 @@ function WorkspacePanel({
 const subscribeWithoutFrame = () => () => {};
 const readWithoutFrame = () => null;
 
-/** Only shell controls cross this bridge; execution state remains owned by the frame. */
 export function useWorkspaceSidebarControls() {
   const sidebar = readWorkspaceFrame()?.controller.sidebar;
   return useSyncExternalStore(
@@ -442,7 +435,6 @@ export function useWorkspaceSidebarControls() {
   );
 }
 
-/** Each connected execution owns a permanent realm: async callbacks cannot change destinations. */
 export function WorkspacePanels() {
   const sessions = useWorkspaceSessions();
   const controller =
@@ -496,7 +488,6 @@ const readServerGitHubProvisioningCapability = () => false;
 const readFolderCreationCapability = () =>
   readNativeApiServerCapability(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY);
 
-/** Runs inside the host's own router, stores, query client, event router, and transport. */
 export function WorkspaceFrameNavigation() {
   const frame = readWorkspaceFrame();
   const githubProvisioningAvailable = useSyncExternalStore(
@@ -608,7 +599,6 @@ export function WorkspaceFrameNavigation() {
   const [state, setState] = useState<WsTransportState>("connecting");
   const [remoteThreadHandoff, setRemoteThreadHandoff] = useState(false);
   const stateRef = useRef(state);
-  // Latest values for the frame's bridge callbacks, published after each commit.
   useLayoutEffect(() => {
     threadActionsRef.current = threadActions;
     homeChatRef.current = handleNewChat;
@@ -800,8 +790,7 @@ export function WorkspaceFrameNavigation() {
           )
             throw new Error("Only projects without chats or unsent drafts can be removed.");
 
-          // The owner server rechecks persisted chats, including any created
-          // while the confirmation was open. Never cascade thread deletion.
+          // The owner server rechecks persisted chats, including any created while the confirmation was open; never cascade thread deletion.
           await deleteProjectFromClient({
             api: ensureNativeApi().orchestration,
             projectId,

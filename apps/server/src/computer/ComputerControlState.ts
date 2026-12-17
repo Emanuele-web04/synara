@@ -10,18 +10,10 @@ interface ThreadControlState {
   readonly chatGeneration?: number;
 }
 
-/** Frozen request generations prevent old queued consent from surviving a disable. */
 export class ComputerControlState {
   private readonly threads = new Map<string, ThreadControlState>();
   private writes = Promise.resolve();
-  /**
-   * Per-thread operation chain. Queued-dispatch and edit-resend admissions for
-   * the same thread race through admitControl concurrently; without
-   * serialization their read-modify-write sequences interleave and the last
-   * writer silently wins. Chaining keeps every mutation ordered per thread
-   * while reads stay synchronous. Entries are removed once their tail settles
-   * so threads do not accumulate here beyond the threads map itself.
-   */
+  /** Admissions for one thread race; without this chain their read-modify-write sequences interleave and lose updates. */
   private readonly threadChains = new Map<string, Promise<void>>();
   private loadError: Error | undefined;
 
@@ -101,12 +93,7 @@ export class ComputerControlState {
     });
   }
 
-  /**
-   * Runs the operation after every earlier operation for this thread settles,
-   * successfully or not. The returned promise settles exactly like the
-   * operation itself; the stored tail never rejects so a failure cannot stall
-   * later work.
-   */
+  /** The stored tail never rejects, so a failed operation cannot stall later work. */
   private serialize(threadId: string, operation: () => Promise<void>): Promise<void> {
     const previous = this.threadChains.get(threadId) ?? Promise.resolve();
     const next = previous.then(operation, operation);

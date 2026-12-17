@@ -1,7 +1,3 @@
-// Hub-only UI: reads the worker's existing detail stream and sends human choices
-// through the same command helper as the thread. No agent-facing approval API.
-// The hooks (which workers wait, a worker's pending approvals, answering them) are
-// shared with SynMate's approval tray and task cards.
 import type {
   ApprovalRequestId,
   ProjectId,
@@ -31,19 +27,16 @@ export interface HubPendingApprovalsProps {
   threadIds: readonly ThreadId[];
   hubProjectId?: ProjectId;
   coordinatorThreadId?: ThreadId;
+  visibleThreads?: ReadonlySet<ThreadId | null> | undefined;
   openWorkerThreadId?: ThreadId | null;
   onOpenThread: (threadId: ThreadId) => void;
 }
 
-/**
- * The Hub's worker threads that wait on an approval, except the coordinator and the worker
- * already open in its pane. Shell attention arrives even for workers never opened in this
- * client.
- */
 export function useHubPendingApprovalThreadIds({
   threadIds,
   hubProjectId,
   coordinatorThreadId,
+  visibleThreads,
   openWorkerThreadId,
 }: Omit<HubPendingApprovalsProps, "onOpenThread">): ThreadId[] {
   return useStore(
@@ -62,6 +55,7 @@ export function useHubPendingApprovalThreadIds({
         (id) =>
           id !== coordinatorThreadId &&
           id !== openWorkerThreadId &&
+          !visibleThreads?.has(id) &&
           (state.sidebarThreadSummaryById[id]?.hasPendingApprovals ??
             state.threadShellById?.[id]?.hasPendingApprovals),
       ),
@@ -69,11 +63,6 @@ export function useHubPendingApprovalThreadIds({
   );
 }
 
-/**
- * A thread's pending approvals, its detail kept streaming while asked for (`threadId` null
- * asks for nothing). `approvals` is null while the thread cannot answer them (not loaded, or
- * its session cannot take an answer).
- */
 export function useThreadPendingApprovals(threadId: ThreadId | null): {
   readonly thread: Thread | null;
   readonly approvals: PendingApproval[] | null;
@@ -93,10 +82,7 @@ export function useThreadPendingApprovals(threadId: ThreadId | null): {
   return { thread, approvals };
 }
 
-/**
- * Sends an answer: a failure is reported and rethrown, and `settle` runs however it ends.
- * Kept outside the component because React Compiler cannot lower try/finally.
- */
+/** React Compiler cannot lower try/finally, so this lives outside the component. */
 async function respondReportingFailure(
   respond: () => Promise<unknown>,
   report: (error: unknown) => void,
@@ -112,7 +98,6 @@ async function respondReportingFailure(
   }
 }
 
-/** Answers `thread`'s approvals from outside its own chat (a toast says when one failed). */
 export function useThreadApprovalResponder(thread: Thread | null) {
   const { t } = useTranslation();
   const [responding, setResponding] = useState(false);

@@ -8,7 +8,6 @@
 
 #pragma pack(push, 4)
 
-// Mirrors the mach_msg_header_t prefix Indigo messages carry.
 typedef struct {
   unsigned int msgh_bits;
   unsigned int msgh_size;
@@ -76,10 +75,7 @@ static const int kButtonSourceLock = 0x1;
 static const int kButtonSourceSide = 0xbb8;
 static const int kButtonSourceSiri = 0x400002;
 
-// Volume is not a button. Indigo's button sources are a sparse enum with no
-// volume member; the guest receives volume as a HID Consumer-page event, which
-// is how Simulator.app's own Increase/Decrease Volume menu items send it. Only
-// the button-shaped controls above go through IndigoHIDMessageForButton.
+// Indigo's button sources have no volume member; the guest receives volume as a HID Consumer-page event, as Simulator.app sends it.
 static const uint32_t kHIDPageConsumer = 0x0c;
 static const uint32_t kHIDUsageVolumeIncrement = 0xe9;
 static const uint32_t kHIDUsageVolumeDecrement = 0xea;
@@ -129,8 +125,6 @@ static int SynaraButtonSource(SynaraHardwareButton button) {
   return kButtonSourceHome;
 }
 
-/// Consumer-page usage for the two volume keys, or 0 for the buttons that
-/// travel as Indigo button events instead.
 static uint32_t SynaraConsumerUsage(SynaraHardwareButton button) {
   switch (button) {
     case SynaraHardwareButtonVolumeUp: return kHIDUsageVolumeIncrement;
@@ -139,8 +133,6 @@ static uint32_t SynaraConsumerUsage(SynaraHardwareButton button) {
   }
 }
 
-/// USB HID usage for a printable ASCII character, plus whether shift is needed.
-/// Returns 0 for characters with no mapping.
 static uint32_t SynaraUsageForCharacter(unichar c, BOOL *outShift) {
   BOOL shift = NO;
   uint32_t usage = 0;
@@ -156,9 +148,9 @@ static uint32_t SynaraUsageForCharacter(unichar c, BOOL *outShift) {
     usage = 39;
   } else {
     switch (c) {
-      case '\n': case '\r': usage = 40; break;  // Return
-      case 0x1b: usage = 41; break;             // Escape
-      case 0x08: case 0x7f: usage = 42; break;  // Delete
+      case '\n': case '\r': usage = 40; break;
+      case 0x1b: usage = 41; break;
+      case 0x08: case 0x7f: usage = 42; break;
       case '\t': usage = 43; break;
       case ' ': usage = 44; break;
       case '-': usage = 45; break;
@@ -205,21 +197,18 @@ static uint32_t SynaraUsageForCharacter(unichar c, BOOL *outShift) {
 
 static const uint32_t kUsageLeftShift = 225;
 
-// How long one input call waits for `dtuhidd` before reporting that nothing was
-// sent. Inside the server's 15 s RPC deadline; the connection keeps warming in
-// the background, so the next call usually finds it ready.
+// Wait for dtuhidd before reporting nothing was sent; inside the server's 15 s RPC deadline, and the connection keeps warming.
 static const NSTimeInterval kDTUHIDReadyTimeout = 9.0;
 static const NSTimeInterval kDTUHIDFlushTimeout = 2.0;
 
-// Consumer-page usages for the hardware buttons on the DTUHID transport.
 static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
   switch (button) {
-    case SynaraHardwareButtonHome: return 0x40;        // Menu
-    case SynaraHardwareButtonLock: return 0x30;        // Power
-    case SynaraHardwareButtonSide: return 0x30;        // Power: same physical button
-    case SynaraHardwareButtonSiri: return 0xcf;        // Voice Command
-    case SynaraHardwareButtonVolumeUp: return 0xe9;    // Volume Increment
-    case SynaraHardwareButtonVolumeDown: return 0xea;  // Volume Decrement
+    case SynaraHardwareButtonHome: return 0x40;
+    case SynaraHardwareButtonLock: return 0x30;
+    case SynaraHardwareButtonSide: return 0x30;
+    case SynaraHardwareButtonSiri: return 0xcf;
+    case SynaraHardwareButtonVolumeUp: return 0xe9;
+    case SynaraHardwareButtonVolumeDown: return 0xea;
   }
   return 0x40;
 }
@@ -269,8 +258,6 @@ static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
   }
 }
 
-/// Record an event that never reached the guest. Every early return in the
-/// injection paths below funnels through here, so no failure stays invisible.
 - (void)noteUndelivered {
   [self noteUndeliveredBecause:nil];
 }
@@ -282,8 +269,6 @@ static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
   }
 }
 
-/// Waits for the DTUHID connection; NO (with the reason recorded) when input
-/// cannot be sent, so the caller stops before emitting half a gesture.
 - (BOOL)dtuhidReady {
   NSTimeInterval remaining = [self remainingInputTime];
   if (remaining <= 0) {
@@ -313,8 +298,7 @@ static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
 }
 
 - (BOOL)attachToDevice:(id)device error:(NSError **)error {
-  // From Xcode 27 the guest ignores Indigo input while accepting the send, so a
-  // legacy client there only produces taps that are acked and never land.
+  // From Xcode 27 the guest ignores Indigo input while acking the send, so a legacy client's taps are acked but never land.
   if (SynaraCoreSimulatorUsesDTUHID()) {
     [_dtuhid invalidate];
     _dtuhid = [[SynaraDTUHIDTransport alloc] initWithDevice:device];
@@ -324,9 +308,6 @@ static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
   if (developerDir.length == 0) {
     developerDir = @"/Applications/Xcode.app/Contents/Developer";
   }
-  // Same candidate order as simulatorKitCandidatePaths in CoreSimulatorBridge:
-  // Xcode ≤26 keeps SimulatorKit under the developer dir, Xcode 27 beta 4 moved
-  // it to Contents/SharedFrameworks.
   NSArray<NSString *> *kitPaths = @[
     [developerDir
         stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"],
@@ -425,8 +406,7 @@ static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
     return;
   }
 
-  // A touch is delivered as two payloads in one message; the seed only supplies
-  // the first, so it is duplicated and the digitizer fields fixed up.
+  // A touch is two payloads in one message; the seed supplies only the first, so it is duplicated and digitizer fields fixed up.
   size_t stride = sizeof(SynaraIndigoPayload);
   SynaraIndigoMessage *message = calloc(1, sizeof(SynaraIndigoMessage) + stride);
   if (message == NULL) {
@@ -472,7 +452,6 @@ static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
        durationMs:(NSInteger)durationMs
              edge:(SynaraTouchEdge)edge {
   NSInteger duration = MAX(durationMs, 1);
-  // ~120Hz of interpolation, bounded so a long drag stays cheap.
   NSInteger steps = MIN(MAX(duration / 8, 2), 240);
 
   if (_dtuhid != nil) {
@@ -503,7 +482,6 @@ static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
     double x = startX + (endX - startX) * progress;
     double y = startY + (endY - startY) * progress;
     usleep(stepDelay);
-    // A move is a touch-down at the new point: the finger stays on screen.
     [self sendTouchAtX:x y:y down:YES];
   }
   [self sendTouchAtX:endX y:endY down:NO];
@@ -567,8 +545,7 @@ static uint16_t SynaraConsumerUsageForButton(SynaraHardwareButton button) {
     }
     usleep(18000);
   }
-  // A failed key-up must not leave Shift or the last character held. Reserve
-  // at most one extra second for releases; 13s input + 1s cleanup < 15s RPC.
+  // A failed key-up must not leave Shift or the last character held; 13s input + 1s cleanup stays under the 15s RPC deadline.
   if (heldKey != 0 || shiftHeld) {
     if (_dtuhid != nil) {
       NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 1.0;

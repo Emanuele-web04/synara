@@ -1,10 +1,3 @@
-// FILE: sidebarSearchPaletteStyles.ts
-// Purpose: Class names of the sidebar command palette, shared by its modes and the
-//          single-chat import that renders inside it.
-// Layer: Web UI styles
-
-// Palette skin — shared with the ⌘P workspace palette so both surfaces read as one
-// menu: 44px bare input, settings-scale type, 30px squircle rows, single keycap pills.
 export const PALETTE_INPUT_CLASS =
   "font-system-ui h-11 w-full min-w-0 bg-transparent px-3.5 text-ui-lg text-foreground outline-none placeholder:text-[var(--color-text-foreground-tertiary)]";
 export const PALETTE_GROUP_LABEL_CLASS =

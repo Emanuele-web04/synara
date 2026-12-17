@@ -66,7 +66,6 @@ describe("evaluateRendererIdleReclamation", () => {
       jsHeapTotalBytes: 60 * MB,
       blinkTotalBytes: 12 * MB,
     });
-    // 120ms * 500 = 60_000ms cooldown
     expect(after.nextAllowedAtMs).toBe(70_000);
 
     const duringCooldown = evaluateRendererIdleReclamation(after, {
@@ -109,7 +108,6 @@ describe("createRendererIdleMemoryReclamation", () => {
       now: () => Date.now(),
     });
 
-    // Bare user input without a candidate must not arm any timer.
     controller.recordUserInput();
     vi.advanceTimersByTime(120_000);
     expect(setTimeoutSpy).not.toHaveBeenCalled();
@@ -144,25 +142,21 @@ describe("createRendererIdleMemoryReclamation", () => {
       },
     });
 
-    // While busy (active streaming turns), notifyCandidate does not compact.
     controller.setBusy(true);
     controller.notifyCandidate();
     vi.advanceTimersByTime(60_000);
     expect(collectGarbage).not.toHaveBeenCalled();
 
-    // Settling arms one quiet window; user input postpones it.
     controller.setBusy(false);
     vi.advanceTimersByTime(15_000);
     controller.recordUserInput();
     vi.advanceTimersByTime(15_000);
     expect(collectGarbage).not.toHaveBeenCalled();
 
-    // After the postponed 20s quiet window completes, it compacts once and disarms.
     vi.advanceTimersByTime(5_000);
     expect(clearCache).toHaveBeenCalledTimes(1);
     expect(collectGarbage).toHaveBeenCalledTimes(1);
 
-    // Remaining idle schedules no further work.
     vi.advanceTimersByTime(300_000);
     expect(collectGarbage).toHaveBeenCalledTimes(1);
 
@@ -191,24 +185,20 @@ describe("createRendererIdleMemoryReclamation", () => {
       },
     });
 
-    // A turn streams in the background while the window is hidden.
     controller.setBusy(true);
     controller.onVisibilityChange(true);
     vi.advanceTimersByTime(30_000);
-    // The cache purge a hidden window always had still runs; the collection waits.
     expect(clearCache).toHaveBeenCalledTimes(1);
     expect(collectGarbage).not.toHaveBeenCalled();
     vi.advanceTimersByTime(300_000);
     expect(collectGarbage).not.toHaveBeenCalled();
 
-    // The turn settles with the window still hidden: one quiet window, then it collects.
     controller.setBusy(false);
     vi.advanceTimersByTime(29_999);
     expect(collectGarbage).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(collectGarbage).toHaveBeenCalledTimes(1);
 
-    // Nothing stays armed afterwards.
     vi.advanceTimersByTime(300_000);
     expect(collectGarbage).toHaveBeenCalledTimes(1);
 
@@ -242,7 +232,6 @@ describe("createRendererIdleMemoryReclamation", () => {
       controller.onVisibilityChange(false);
       controller.recordUserInput();
 
-      // The hidden timer queued a pass, but its idle callback had not run.
       vi.advanceTimersByTime(1_000);
       expect(clearCache).not.toHaveBeenCalled();
       expect(collectGarbage).not.toHaveBeenCalled();

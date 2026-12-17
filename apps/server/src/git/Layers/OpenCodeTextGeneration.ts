@@ -1,8 +1,3 @@
-// FILE: OpenCodeTextGeneration.ts
-// Purpose: Runs OpenCode-compatible one-shot text generation for titles, branches, recaps, and release text.
-// Layer: Server git/text-generation adapter
-// Depends on: OpenCode SDK runtime, prompt builders, attachment projection, and server config.
-
 import { Effect, Exit, Fiber, Layer, Schema, Scope } from "effect";
 import * as Semaphore from "effect/Semaphore";
 import { createHash } from "node:crypto";
@@ -40,6 +35,7 @@ import {
 import {
   buildAutomationIntentPrompt,
   buildAutomationCompletionEvaluationPrompt,
+  buildMemoryNotesExtractionPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildComposerPredictionPrompt,
@@ -847,6 +843,27 @@ const makeOpenCodeCompatibleTextGeneration = (config: OpenCodeCompatibleTextGene
         });
       });
 
+    const extractMemoryNotes: TextGenerationShape["extractMemoryNotes"] = Effect.fn(
+      `${config.serviceName}.extractMemoryNotes`,
+    )(function* (input) {
+      const modelSelection = resolveOpenCodeCompatibleModelSelection(config, input);
+      if (!modelSelection) {
+        return yield* new TextGenerationError({
+          operation: "extractMemoryNotes",
+          detail: `Invalid ${config.displayName} model selection.`,
+        });
+      }
+      const { prompt, outputSchemaJson } = buildMemoryNotesExtractionPrompt(input);
+      return yield* runOpenCodeJson({
+        operation: "extractMemoryNotes",
+        cwd: input.cwd,
+        prompt,
+        outputSchemaJson,
+        modelSelection,
+        ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+      });
+    });
+
     return {
       generateCommitMessage,
       generatePrContent,
@@ -858,6 +875,7 @@ const makeOpenCodeCompatibleTextGeneration = (config: OpenCodeCompatibleTextGene
       generateProjectDigest,
       generateAutomationIntent,
       evaluateAutomationCompletion,
+      extractMemoryNotes,
     } satisfies TextGenerationShape;
   });
 

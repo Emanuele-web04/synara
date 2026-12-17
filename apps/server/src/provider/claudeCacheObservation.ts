@@ -23,8 +23,7 @@ export function claudeCacheContextTokens(usage: {
     raw.cache_creation_input_tokens,
   ].map(tokenCount);
   const output = tokenCount(raw.output_tokens);
-  // The summary's total can be the last prompt alone. Add its output only when
-  // the native usage proves that correspondence, never to a newer estimate.
+  // The summary's total can be the last prompt alone; add output only when native usage proves that correspondence.
   return counts.every((count) => count !== undefined) &&
     output !== undefined &&
     counts.reduce<number>((sum, count) => sum + count!, 0) === total
@@ -36,7 +35,6 @@ export function observedClaudeCacheTtl(usage: Record<string, unknown>): number |
   const creation = usage.cache_creation;
   if (!creation || typeof creation !== "object") return undefined;
   const fields = creation as Record<string, unknown>;
-  // A short-lived tail does not expire a longer-lived prefix.
   if ((tokenCount(fields.ephemeral_1h_input_tokens) ?? 0) > 0) return 3_600;
   if ((tokenCount(fields.ephemeral_5m_input_tokens) ?? 0) > 0) return 300;
   return undefined;
@@ -60,10 +58,6 @@ export function claudeCacheFromSessionStart(
       ? new Date(Date.parse(observedAt) - idle * 1_000).toISOString()
       : undefined;
   const restored = previous?.nativeSessionId === input.session_id ? previous : undefined;
-  // Native idle seconds are rounded. Retain a known request-start timestamp
-  // only for the same response, including a long response whose cache has expired.
-  // A newer native response may have run outside this adapter; its start and TTL
-  // are unknown, so an older request cannot establish its expiry.
   const sameResponse =
     lastResponseAt !== undefined &&
     restored?.lastResponseAt !== undefined &&
@@ -156,7 +150,6 @@ export function claudeCacheFromRequest(input: {
   };
 }
 
-/** Model changes invalidate the prefix even if its time-based lease is fresh. */
 export function claudeCacheForModel(
   observation: ClaudeCacheObservation | undefined,
   model: string | undefined,

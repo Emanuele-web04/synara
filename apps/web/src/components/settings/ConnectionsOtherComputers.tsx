@@ -1,9 +1,3 @@
-// FILE: ConnectionsOtherComputers.tsx
-// Purpose: "Control other devices" — confirmed pairings on this controller,
-//          the window's current destination, and adding a computer.
-// Layer: Settings UI components
-// Exports: ConnectionsOtherComputers
-
 import type { AccountHost } from "@synara/contracts";
 import { useCallback, useState } from "react";
 
@@ -34,14 +28,11 @@ function fail(title: string, cause: unknown, fallback = "Try again in a moment."
   });
 }
 
-/** Rendered only when signed in with remote connections available. */
 export function ConnectionsOtherComputers() {
   const remote = useHosts({ enabled: true });
   const connections = useHostConnections({ enabled: true });
   const activeHost = readActiveHost();
   const [addOpen, setAddOpen] = useState(false);
-  // Reachability is attempt-based (ADR 0010): the map holds what the LAST
-  // probe said, per host, and a host nobody probed simply is not in it.
   const [reachability, setReachability] = useState<Readonly<Record<string, HostReachability>>>({});
   const check = readHostsApi()?.checkReachability;
 
@@ -68,7 +59,6 @@ export function ConnectionsOtherComputers() {
     [check],
   );
 
-  /** Open a session to the host and add its projects alongside the local workspace. */
   const connectToHost = async (host: AccountHost) => {
     try {
       const connection = await connections.connect.mutateAsync({ hostId: host.id });
@@ -132,8 +122,6 @@ export function ConnectionsOtherComputers() {
   const hostsError = remote.hostsQuery.error ?? connections.connectionsQuery.error;
   const localHostId = remote.enrollment?.host?.id;
   const localEnvironmentId = readExecutionContext()?.controller.environmentId;
-  // Account registration is not pairing. Only show identities trusted by this
-  // controller; never collapse independent installations by their display name.
   const pairedHosts = connections.pairedHosts;
   const hosts = remote.hosts.filter(
     (host) =>

@@ -3,6 +3,8 @@ import {
   type ComposerComputerControlMode,
 } from "../computerControlMode";
 import {
+  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
   ProjectId,
   ThreadId,
   type AssistantDeliveryMode,
@@ -45,6 +47,7 @@ import {
   type QueuedComposerTurn,
 } from "../composerDraftStore";
 import { Schema } from "effect";
+import { resolveFollowUpDispatchMode, type FollowUpBehavior } from "../appSettings";
 import {
   filterTerminalContextsWithText,
   deriveDisplayedUserMessageState,
@@ -68,6 +71,7 @@ import {
   type WorkLogEntry,
 } from "../session-logic";
 import { localSubagentThreadId } from "./ChatView.selectors";
+import type { TimelineEntry } from "../workLog";
 import type { ComposerCommandKey } from "../composer-logic";
 import { type ProviderModelOption } from "../providerModelOptions";
 import { resolvePromptEffortFromModelSelection } from "../lib/composerSend";
@@ -90,8 +94,7 @@ export function canApplyComposerFocus(input: {
 
 export interface PendingFileUndo {
   readonly threadId: ThreadIdType;
-  // A changes card can merge several turns; one Undo reverts all of them, so the
-  // request only settles once every targeted turn has settled (or one failed).
+  // One Undo reverts every turn a changes card merged, so the request settles only once every targeted turn has settled (or one failed).
   readonly turnCounts: readonly number[];
   readonly existingFailureActivityIds: readonly string[];
 }
@@ -120,7 +123,7 @@ export function hasFileUndoSettled(input: {
   const existingFailureActivityIdSet = new Set(input.pending.existingFailureActivityIds);
   return input.thread.activities.some((activity) => {
     if (
-      activity.kind !== "checkpoint.revert.failed" ||
+      activity.kind !== CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND ||
       existingFailureActivityIdSet.has(activity.id) ||
       typeof activity.payload !== "object" ||
       activity.payload === null ||
@@ -133,24 +136,13 @@ export function hasFileUndoSettled(input: {
   });
 }
 
-/**
- * "Always allow" (acceptForSession) only auto-approves the live provider turn.
- * Because the client is the source of truth for runtime mode (it sends it with
- * every turn), a supervised thread must also flip to full-access so the choice
- * survives idle-stop and runtime restarts. Auto is different: its AI reviewer
- * remains the durable policy, while acceptForSession applies only to the current
- * live provider session. Returns the runtime mode to persist, or null when
- * nothing changes.
- */
+/** acceptForSession only covers the live turn, so a supervised thread flips to full-access to persist; Auto keeps its AI reviewer. */
 export function resolveRuntimeModeAfterApprovalDecision(
   currentRuntimeMode: RuntimeMode,
   decision: ProviderApprovalDecision,
   requestKind?: ProviderRequestKind,
 ): RuntimeMode | null {
-  // Permission-profile and tool grants are narrower than a runtime-mode
-  // override: the provider remembers that exact permission set or tool, and
-  // widening them here would un-supervise commands and file changes the user
-  // never saw.
+  // Permission-profile and tool grants are narrower than a runtime-mode override; widening would un-supervise commands the user never saw.
   if (!approvalSessionGrantWidensSessionPolicy(requestKind)) {
     return null;
   }
@@ -184,11 +176,7 @@ export interface RuntimeModePersistenceQueue {
   ) => Promise<boolean>;
 }
 
-/**
- * Serializes access-mode writes for one thread. Equality is checked only when a
- * queued choice starts, after earlier choices have settled, so Auto → Full
- * access → Auto cannot drop the final Auto choice against a stale render.
- */
+/** Equality is checked only when a queued choice starts, so Auto, Full access, Auto cannot drop the final Auto against a stale render. */
 export function createRuntimeModePersistenceQueue(
   initialMode: RuntimeMode,
 ): RuntimeModePersistenceQueue {
@@ -236,11 +224,7 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
   );
 }
 
-/**
- * Runtime-mode validation uses the canonical thread model. Persist a changed
- * model first when enabling Auto, but downgrade from Auto first so an
- * incompatible replacement model is not rejected by the old policy.
- */
+/** Persist a changed model first when enabling Auto, but downgrade from Auto first so an incompatible model is not rejected by the old policy. */
 export async function persistModelSelectionBeforeRuntimeMode(input: {
   currentModelSelection: ModelSelection;
   nextModelSelection?: ModelSelection;
@@ -268,13 +252,6 @@ export async function persistModelSelectionBeforeRuntimeMode(input: {
   }
 }
 
-/**
- * Whether an empty composer's Send becomes Resume. The newest
- * request never reached the provider, or the latest turn was interrupted (Stop,
- * quit, crash, restart). A failed turn keeps its banner's Continue task. Live
- * work, a pending request, a usage-limit wait, queued follow-ups, a held cache
- * review or a delivery quarantine decide what runs next instead.
- */
 export function shouldOfferComposerResume(input: {
   isServerThread: boolean;
   messages: ReadonlyArray<TurnResumeMessage>;
@@ -288,7 +265,6 @@ export function shouldOfferComposerResume(input: {
 }): boolean {
   if (
     !input.isServerThread ||
-    // A thread restored without any message has no task to resume.
     input.messages.length === 0 ||
     input.hasLiveWork ||
     input.hasPendingRequests ||
@@ -310,8 +286,6 @@ export function shouldRenderProviderHealthBanner(input: {
   return input.threadEntryPoint === "chat" && !input.terminalWorkspaceTerminalTabActive;
 }
 
-// Big-paste cards are sent only by the normal chat path; non-chat composer flows
-// read plain editor text, so they must let Lexical insert pasted text normally.
 export function shouldEnableComposerPastedTextCollapse(input: {
   isComposerApprovalState: boolean;
   hasPendingUserInput: boolean;
@@ -322,8 +296,6 @@ export function shouldEnableComposerPastedTextCollapse(input: {
   );
 }
 
-// A pending approval takes the coding composer over ("Resolve this approval request…").
-// A mate chat answers it from its own approval card, so its composer keeps "Message <mate>".
 export function shouldShowResolveApprovalPlaceholder(input: {
   isComposerApprovalState: boolean;
   isMateChat: boolean;
@@ -338,13 +310,7 @@ export function buildTranscriptAutoFollowSignal(input: {
   return `${input.messageCount}\u001f${input.tailKey}`;
 }
 
-// Deliberately excludes the tail message's text length: while a streamed
-// message grows, LegendList's own `maintainScrollAtEnd` keeps the bottom
-// stick, and re-arming the auto-follow re-snap on every store flush would
-// schedule a redundant scrollToEnd per flush for the whole stream. The key
-// still moves on every transition that needs an explicit re-snap: a new tail
-// message, role change, stream start/settle, first content landing, and
-// completion.
+// Excludes the tail text length: maintainScrollAtEnd covers stream growth; re-snapping per flush adds redundant scrollToEnd.
 export function buildTranscriptTailKey(
   tailMessage: {
     readonly id: string;
@@ -361,10 +327,6 @@ export function buildTranscriptTailKey(
     tailMessage.id,
     tailMessage.role,
     tailMessage.streaming ? "streaming" : "settled",
-    // While streaming, per-token growth is owned by LegendList's
-    // maintainScrollAtEnd — only the empty->content transition matters here.
-    // Once settled, a projection repair can replace the text under the same id
-    // with nothing else changing, so length is back in the key.
     tailMessage.streaming
       ? tailMessage.text.length > 0
         ? "content"
@@ -382,15 +344,9 @@ export function resolveThreadArtifactWorkspaceRoot(input: {
   if (input.threadWorkspaceCwd) {
     return input.threadWorkspaceCwd;
   }
-  // A normal thread can expose project files while a requested worktree is
-  // still being materialized. Groups has no equivalent project-root fallback:
-  // its selected working directory is the artifact boundary.
   return input.isGroupContainer ? null : input.projectCwd;
 }
 
-// Accounts are chosen in the model picker (one tab each). The standalone account menu
-// only steps in when the selected account no longer exists, to name it and offer a
-// replacement.
 export function shouldShowComposerProviderInstancePicker(input: {
   selectedProviderInstanceId: ProviderInstanceId;
   providerInstances: ReadonlyArray<{ readonly instanceId: ProviderInstanceId }>;
@@ -429,11 +385,7 @@ export interface PromptHistoryNavigationState {
 
 export type PromptHistoryDirection = "older" | "newer";
 
-// All cursor values in prompt history navigation are EXPANDED offsets — raw
-// indices into the prompt string. Collapsed composer cursors (where inline
-// token chips like mentions count as a single unit) must be expanded before
-// calling in and collapsed again before being applied to composer state, or
-// the line-boundary math below misfires on any prompt containing a chip.
+// Cursors here are expanded raw string indices; collapsed chip cursors must be expanded first or line math misfires.
 export interface PromptHistoryNavigationResult {
   handled: boolean;
   prompt: string;
@@ -441,8 +393,27 @@ export interface PromptHistoryNavigationResult {
   state: PromptHistoryNavigationState | null;
 }
 
+type PromptHistoryMessage = Pick<ChatMessage, "id" | "role" | "source" | "text">;
+
+// A history entry never changes while its message object lives; caching avoids re-running trailing-block extractors on every streaming flush.
+const promptHistoryEntryByMessage = new WeakMap<object, string | null>();
+
+function derivePromptHistoryEntry(message: PromptHistoryMessage): string | null {
+  const cached = promptHistoryEntryByMessage.get(message);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const prompt = deriveDisplayedUserMessageState(message.text, {
+    hideImageOnlyBootstrapPrompt: true,
+    messageId: message.id,
+  }).copyText.trim();
+  const entry = prompt.length === 0 ? null : prompt;
+  promptHistoryEntryByMessage.set(message, entry);
+  return entry;
+}
+
 export function derivePromptHistoryFromMessages(
-  messages: ReadonlyArray<Pick<ChatMessage, "id" | "role" | "source" | "text">>,
+  messages: ReadonlyArray<PromptHistoryMessage>,
   limit: number = PROMPT_HISTORY_MAX_ENTRIES,
 ): string[] {
   if (limit <= 0) {
@@ -454,11 +425,8 @@ export function derivePromptHistoryFromMessages(
     if (!message || message.role !== "user" || (message.source ?? "native") !== "native") {
       continue;
     }
-    const prompt = deriveDisplayedUserMessageState(message.text, {
-      hideImageOnlyBootstrapPrompt: true,
-      messageId: message.id,
-    }).copyText.trim();
-    if (prompt.length === 0) {
+    const prompt = derivePromptHistoryEntry(message);
+    if (prompt === null) {
       continue;
     }
     history.push(prompt);
@@ -503,14 +471,12 @@ export function shouldHandlePromptHistoryNavigationKey(input: {
   );
 }
 
-// `expandedCursor` is a raw index into `prompt` (see PromptHistoryNavigationResult).
 function isComposerCursorOnFirstLine(prompt: string, expandedCursor: number): boolean {
   const boundedCursor = Math.max(0, Math.min(prompt.length, expandedCursor));
   const firstLineEnd = prompt.indexOf("\n");
   return firstLineEnd < 0 || boundedCursor <= firstLineEnd;
 }
 
-// `expandedCursor` is a raw index into `prompt` (see PromptHistoryNavigationResult).
 function isComposerCursorOnLastLine(prompt: string, expandedCursor: number): boolean {
   const boundedCursor = Math.max(0, Math.min(prompt.length, expandedCursor));
   const lastLineStart = prompt.lastIndexOf("\n") + 1;
@@ -547,17 +513,11 @@ export function resolvePromptHistoryNavigation(input: {
   if (!input.selectionCollapsed || input.history.length === 0) {
     return notHandled(input.state);
   }
-  // The active history entry the composer should still be showing. When it no
-  // longer matches (history changed under us or the index fell out of range),
-  // the browse lost its place: never keep navigating from a bogus index, and
-  // never abandon the saved draft — restart from the newest entry when going
-  // older, or restore the draft when going newer.
   const activeEntry = input.state ? input.history[input.state.index] : undefined;
   const stateIsStale =
     input.state !== null && (activeEntry === undefined || input.currentPrompt !== activeEntry);
 
   if (input.direction === "older") {
-    // Starting history must never replace text the user is still editing.
     if (input.state === null && input.currentPrompt.length > 0) {
       return notHandled(null);
     }
@@ -621,9 +581,6 @@ export function resolvePromptHistoryNavigation(input: {
   };
 }
 
-// Default-open policy for the Environment panel; render-time visibility is resolved separately.
-// `settingsDefaultOpen` is the user preference (Settings → Environment panel). Landing,
-// terminal-primary, and constrained layouts always start closed regardless of that setting.
 export function resolveDefaultEnvironmentPanelOpen(input: {
   environmentEnabled: boolean;
   isCenteredEmptyLanding: boolean;
@@ -641,9 +598,6 @@ export function resolveDefaultEnvironmentPanelOpen(input: {
   );
 }
 
-// Build the ordered model list used by model.next / model.previous: favorites first
-// (stable user order), then remaining discovered options. Returns null when cycling is
-// a no-op (fewer than two selectable models).
 export function resolveCycledModelSlug(input: {
   currentModel: string;
   options: ReadonlyArray<{ slug: string }>;
@@ -719,8 +673,6 @@ export function resolveEnvironmentPanelVisible(input: {
   return input.environmentEnabled && input.environmentPanelOpen;
 }
 
-// Normal project toolbars stay stable while repository discovery is pending. Group folders are
-// casual context, however, so they must opt into Git UI only after a positive repository result.
 export function resolveGitRepoUiState(input: {
   isGroupContainer: boolean;
   queriedIsRepo: boolean | undefined;
@@ -752,12 +704,6 @@ export function resolveSettledThreadBranchMismatch(input: {
   return { threadBranch, currentBranch };
 }
 
-// The composer live strip prefers the turn's computed diff (the
-// `thread.turn-diff-completed` event) so it can show real per-file +/- stats.
-// Before that lands, it falls back to mid-turn file-edit work-log activity so
-// the strip can appear while the turn is running, but without a reviewable
-// turn id. Once a turn diff exists, its empty file list is authoritative and
-// must not be overwritten by tool metadata.
 export function resolveActiveTurnLiveDiffState(input: {
   latestTurnId: TurnDiffSummary["turnId"] | null | undefined;
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
@@ -794,8 +740,6 @@ export function resolveActiveTurnLiveDiffState(input: {
     };
   }
 
-  // No diff totals yet: keep the strip visible from in-turn file-edit work so it
-  // does not vanish between the first edit and the turn-diff-completed event.
   const workLogFilePaths = new Set<string>();
   let hasFileEditWork = false;
   if (input.latestTurnId) {
@@ -831,12 +775,117 @@ export function resolveActiveTurnLiveDiffState(input: {
 
 export type ThreadDetailHydration = "ready" | "loading" | "failed";
 
-/**
- * A server thread's shell row alone cannot distinguish "no messages" from
- * "history not loaded yet", so an empty timeline only counts as a genuine empty
- * landing once the detail snapshot has been applied. Local draft threads have no
- * server detail to wait for and are always ready.
- */
+export interface RevertTurnCountIndex {
+  readonly byUserMessageId: Map<ChatMessage["id"], number>;
+  readonly turnDiffSummaryByAssistantMessageId: ReadonlyMap<ChatMessage["id"], TurnDiffSummary>;
+  readonly inferredCheckpointTurnCountByTurnId: Readonly<Record<string, number | undefined>>;
+  readonly userMessageIds: ReadonlyArray<ChatMessage["id"]>;
+}
+
+const revertTurnCountIndexByThreadId = new Map<ThreadIdType, RevertTurnCountIndex>();
+const MAX_CACHED_REVERT_TURN_COUNT_INDEXES = 8;
+
+function rememberRevertTurnCountIndex(
+  threadId: ThreadIdType,
+  index: RevertTurnCountIndex,
+): RevertTurnCountIndex {
+  revertTurnCountIndexByThreadId.delete(threadId);
+  revertTurnCountIndexByThreadId.set(threadId, index);
+  if (revertTurnCountIndexByThreadId.size > MAX_CACHED_REVERT_TURN_COUNT_INDEXES) {
+    const oldestThreadId = revertTurnCountIndexByThreadId.keys().next().value;
+    if (oldestThreadId !== undefined) {
+      revertTurnCountIndexByThreadId.delete(oldestThreadId);
+    }
+  }
+  return index;
+}
+
+function sameCheckpointTurnCounts(
+  left: Readonly<Record<string, number | undefined>>,
+  right: Readonly<Record<string, number | undefined>>,
+): boolean {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  if (leftKeys.length !== Object.keys(right).length) return false;
+  return leftKeys.every((key) => Object.hasOwn(right, key) && left[key] === right[key]);
+}
+
+export function deriveRevertTurnCountIndex(input: {
+  threadId: ThreadIdType;
+  entries: ReadonlyArray<TimelineEntry>;
+  turnDiffSummaryByAssistantMessageId: ReadonlyMap<ChatMessage["id"], TurnDiffSummary>;
+  inferredCheckpointTurnCountByTurnId: Readonly<Record<string, number | undefined>>;
+}): RevertTurnCountIndex {
+  const previous = revertTurnCountIndexByThreadId.get(input.threadId) ?? null;
+  if (
+    previous &&
+    previous.turnDiffSummaryByAssistantMessageId === input.turnDiffSummaryByAssistantMessageId &&
+    sameCheckpointTurnCounts(
+      previous.inferredCheckpointTurnCountByTurnId,
+      input.inferredCheckpointTurnCountByTurnId,
+    )
+  ) {
+    let matched = 0;
+    for (const entry of input.entries) {
+      if (entry.kind !== "message" || entry.message.role !== "user") {
+        continue;
+      }
+      if (previous.userMessageIds[matched] !== entry.message.id) {
+        matched = -1;
+        break;
+      }
+      matched += 1;
+    }
+    if (matched === previous.userMessageIds.length) {
+      return rememberRevertTurnCountIndex(input.threadId, previous);
+    }
+  }
+
+  const userMessageIds: ChatMessage["id"][] = [];
+  for (const entry of input.entries) {
+    if (entry.kind === "message" && entry.message.role === "user") {
+      userMessageIds.push(entry.message.id);
+    }
+  }
+
+  const byUserMessageId = new Map<ChatMessage["id"], number>();
+  for (let index = 0; index < input.entries.length; index += 1) {
+    const entry = input.entries[index];
+    if (!entry || entry.kind !== "message" || entry.message.role !== "user") {
+      continue;
+    }
+
+    for (let nextIndex = index + 1; nextIndex < input.entries.length; nextIndex += 1) {
+      const nextEntry = input.entries[nextIndex];
+      if (!nextEntry || nextEntry.kind !== "message") {
+        continue;
+      }
+      if (nextEntry.message.role === "user") {
+        break;
+      }
+      const summary = input.turnDiffSummaryByAssistantMessageId.get(nextEntry.message.id);
+      if (!summary) {
+        continue;
+      }
+      const turnCount =
+        summary.checkpointTurnCount ?? input.inferredCheckpointTurnCountByTurnId[summary.turnId];
+      if (typeof turnCount !== "number") {
+        break;
+      }
+      byUserMessageId.set(entry.message.id, Math.max(0, turnCount - 1));
+      break;
+    }
+  }
+
+  return rememberRevertTurnCountIndex(input.threadId, {
+    byUserMessageId,
+    turnDiffSummaryByAssistantMessageId: input.turnDiffSummaryByAssistantMessageId,
+    inferredCheckpointTurnCountByTurnId: input.inferredCheckpointTurnCountByTurnId,
+    userMessageIds,
+  });
+}
+
+/** A shell row cannot tell "no messages" from "history not loaded", so an empty timeline counts as empty only after detail is applied. */
 export function resolveThreadDetailHydration(input: {
   readonly isServerThread: boolean;
   readonly hasTimelineEntries: boolean;
@@ -848,7 +897,6 @@ export function resolveThreadDetailHydration(input: {
   return input.detailSyncState === "failed" ? "failed" : "loading";
 }
 
-/** Placeholder title for a thread that has not been sent yet (header, open-thread tabs). */
 export function resolveDraftThreadTitle(entryPoint: DraftThreadState["entryPoint"]): string {
   return entryPoint === "terminal" ? "New terminal" : "New thread";
 }
@@ -901,8 +949,6 @@ export function resolveActiveThreadTitle(input: {
   return input.title;
 }
 
-// Sidechats carry imported fork history for provider context, but their transcript should start
-// visually clean so only new sidechat turns appear in the pane.
 export function filterSidechatTranscriptMessages(
   messages: readonly ChatMessage[],
   isSidechat: boolean,
@@ -912,7 +958,6 @@ export function filterSidechatTranscriptMessages(
     : [...messages];
 }
 
-// Imported fork history should not lock a Side chat's provider before its first native turn.
 export function threadHasProviderLockingMessages(
   thread: Pick<Thread, "messages" | "sidechatSourceThreadId">,
 ): boolean {
@@ -937,11 +982,6 @@ type ProviderLockingThread = Pick<
   "messages" | "sidechatSourceThreadId" | "latestTurn" | "session" | "modelSelection"
 >;
 
-/**
- * A send whose provider or account differs from the one an already-running
- * thread uses. It must hand the thread off first: Hand off checks background
- * tasks and records the switch, which a plain settings save would skip.
- */
 export function turnNeedsProviderHandoff(input: {
   readonly thread: ProviderLockingThread;
   readonly modelSelection: ModelSelection;
@@ -955,10 +995,7 @@ export function turnNeedsProviderHandoff(input: {
   );
 }
 
-/**
- * A message sent right after a handoff was stamped before the target started.
- * Move it after the handoff row, even when the server clock runs ahead.
- */
+/** A message sent right after a handoff is stamped before the target started; move it after the handoff row. */
 export function createdAtAfterProviderHandoff(input: {
   readonly activities:
     | ReadonlyArray<{ readonly kind: string; readonly createdAt: string }>
@@ -966,19 +1003,14 @@ export function createdAtAfterProviderHandoff(input: {
   readonly createdAt: string;
 }): string {
   const handoffCreatedAt = input.activities?.findLast(
-    (activity) => activity.kind === "provider.handoff",
+    (activity) => activity.kind === PROVIDER_HANDOFF_ACTIVITY_KIND,
   )?.createdAt;
   return new Date(
     Math.max(Date.now(), Date.parse(handoffCreatedAt ?? input.createdAt) + 1),
   ).toISOString();
 }
 
-/**
- * The model selection an access-mode change may save with it. A provider or
- * account picked in the composer over a thread that already runs on another
- * one is a pending Hand off, which only Send performs; saving it here would
- * switch the thread's provider without one.
- */
+/** A provider or account picked over a running thread is a pending Hand off that only Send performs, not an access-mode save. */
 export function accessModeModelSelectionToPersist(input: {
   readonly thread: ProviderLockingThread;
   readonly selectedModelSelection: ModelSelection;
@@ -991,10 +1023,6 @@ export function accessModeModelSelectionToPersist(input: {
     : input.selectedModelSelection;
 }
 
-/**
- * Auto picked for a pending provider switch that the thread's current model
- * cannot run. It can only be chosen once Send has handed the thread off.
- */
 export function autoWaitsForProviderHandoff(input: {
   readonly thread: ProviderLockingThread;
   readonly selectedModelSelection: ModelSelection;
@@ -1008,11 +1036,7 @@ export function autoWaitsForProviderHandoff(input: {
   );
 }
 
-/**
- * A queued turn follows the thread when its provider changed after the turn
- * was queued (a Hand off while the queue was paused). Sending the queued
- * provider would quietly switch the thread back.
- */
+/** A queued turn follows the thread's provider if it changed after queuing; sending the queued provider would quietly switch the thread back. */
 export function retargetQueuedTurnToThreadProvider<T extends QueuedComposerTurn>(
   queuedTurn: T,
   thread: ProviderLockingThread,
@@ -1021,8 +1045,7 @@ export function retargetQueuedTurnToThreadProvider<T extends QueuedComposerTurn>
     return queuedTurn;
   }
   const { providerOptionsForDispatch: _queuedProviderOptions, ...rest } = queuedTurn;
-  // Auto is provider-specific too. A model that cannot run it would make the
-  // server reject the turn on every retry, so fall back to asking for approval.
+  // Auto is provider-specific: a model that cannot run it makes the server reject the turn on every retry, so fall back to approval.
   const runtimeMode =
     autoRuntimeModeSelectionIssue({
       runtimeMode: queuedTurn.runtimeMode,
@@ -1209,7 +1232,6 @@ export function resolveCommittedProviderModel(input: {
   return directRuntimeOption?.slug ?? input.fallback();
 }
 
-// Lets a pending custom binary path re-check a session that was already observed ready.
 export function shouldConsumePendingCustomBinaryConfirmation(input: {
   sessionAlreadyChecked: boolean;
   pendingCustomBinaryPath: string | null | undefined;
@@ -1222,9 +1244,6 @@ export interface PullRequestDialogState {
   key: number;
 }
 
-// Labels for the "New worktree" first-send setup steps, surfaced verbatim in
-// the transcript's transient setup row. Single source — the ordered step list
-// is assembled in `worktreeSetupStepDefinitions`.
 const WORKTREE_SETUP_STEP_LABELS: Record<WorktreeSetupStepId, string> = {
   "create-branch": "Creating branch",
   "create-worktree": "Creating worktree",
@@ -1235,9 +1254,6 @@ const WORKTREE_SETUP_STEP_LABELS: Record<WorktreeSetupStepId, string> = {
   "start-session": "Starting session",
 };
 
-// Creation phases mirror the server's real worktree setup progress events, so
-// each row completes on an actual boundary instead of one row spinning through
-// all of them.
 export const WORKTREE_SETUP_STEP_ID_BY_PHASE: Record<GitWorktreeSetupPhase, WorktreeSetupStepId> = {
   branch: "create-branch",
   worktree: "create-worktree",
@@ -1248,7 +1264,6 @@ export const WORKTREE_SETUP_STEP_ID_BY_PHASE: Record<GitWorktreeSetupPhase, Work
 export interface WorktreeSetupSnapshotOptions {
   setupScriptName?: string | null;
   copyLocalChanges?: boolean;
-  /** The server started cloning dependency trees; keeps that row once it is done. */
   copyDependencies?: boolean;
 }
 
@@ -1264,8 +1279,7 @@ function worktreeSetupStepDefinitions(
   const setupScriptName = options?.setupScriptName?.trim();
   const includeSetupStep = activeStepId === "run-setup-action" || Boolean(setupScriptName);
   const includeCopyStep = activeStepId === "copy-changes" || Boolean(options?.copyLocalChanges);
-  // The server reports this phase only when a clone actually starts (macOS, matching
-  // lockfiles), so the row appears then instead of being announced up front.
+  // The server reports this phase only when a clone actually starts (macOS, matching lockfiles).
   const includeDependenciesStep =
     activeStepId === "copy-dependencies" || Boolean(options?.copyDependencies);
   const stepIds: WorktreeSetupStepId[] = ["create-branch", "create-worktree"];
@@ -1289,8 +1303,7 @@ function worktreeSetupStepDefinitions(
   }));
 }
 
-// How long a failed setup step stays visible before the row is dismissed, so
-// the error state can paint instead of being batched away with the reset.
+// Hold a failed step so the error state can paint instead of being batched away with the reset.
 export const WORKTREE_SETUP_ERROR_HOLD_MS = 1200;
 
 export function createWorktreeSetupSnapshot(
@@ -1323,11 +1336,6 @@ export function worktreeSetupHasError(snapshot: WorktreeSetupSnapshot | null): b
   return snapshot?.steps.some((step) => step.status === "error") ?? false;
 }
 
-/**
- * Thrown by the send pipeline when the user cancels worktree preparation from
- * the setup card. The shared send-failure path treats it as a silent rollback:
- * no error styling on the step row and no thread error banner.
- */
 export class WorktreeSetupCancelledError extends Error {
   constructor() {
     super("Worktree preparation cancelled.");
@@ -1335,13 +1343,6 @@ export class WorktreeSetupCancelledError extends Error {
   }
 }
 
-/**
- * Single-shot resolution of an in-flight worktree preparation. The setup
- * card's "Cancel" / "Work locally" buttons resolve it; the send pipeline races
- * `promise` against slow steps (worktree creation, setup scripts) and checks
- * `action` at step boundaries, honoring the choice at the next checkpoint
- * before the turn is dispatched. Only the first resolve wins.
- */
 export interface WorktreeSetupResolution {
   readonly promise: Promise<WorktreeSetupResolutionAction>;
   readonly action: WorktreeSetupResolutionAction | null;
@@ -1373,12 +1374,10 @@ export function createWorktreeSetupResolution(): WorktreeSetupResolution {
 }
 
 export interface WorktreeCreationFlowDeps<Result extends { worktree: { path: string } }> {
-  /** Correlates streamed progress events with this creation request. */
   progressId: string;
   subscribeToProgress: (listener: (event: GitWorktreeSetupProgressEvent) => void) => () => void;
   startCreation: () => Promise<Result>;
   resolution: WorktreeSetupResolution;
-  /** Advances the setup card to the step matching a streamed creation phase. */
   onCreationStep: (stepId: WorktreeSetupStepId) => void;
   removeWorktree: (worktreePath: string) => Promise<unknown>;
 }
@@ -1387,13 +1386,6 @@ export type WorktreeCreationFlowOutcome<Result> =
   | { outcome: "resolved" }
   | { outcome: "created"; result: Result };
 
-/**
- * Runs one worktree creation while the setup card is showing: subscribes to
- * the server's streamed setup phases, races the creation against the card's
- * "Cancel" / "Work locally" resolution, and — when the user resolves first —
- * tears the (possibly still materializing) worktree down once the creation
- * lands so a resolved send leaves no stray checkout.
- */
 export async function runWorktreeCreationFlow<Result extends { worktree: { path: string } }>(
   deps: WorktreeCreationFlowDeps<Result>,
 ): Promise<WorktreeCreationFlowOutcome<Result>> {
@@ -1410,8 +1402,6 @@ export async function runWorktreeCreationFlow<Result extends { worktree: { path:
   });
   try {
     const creation = deps.startCreation();
-    // `git worktree add` is the longest step; let the card's buttons win the
-    // wait instead of only taking effect once the creation finishes.
     await Promise.race([creation, deps.resolution.promise]);
     if (deps.resolution.action !== null) {
       void creation
@@ -1425,12 +1415,7 @@ export async function runWorktreeCreationFlow<Result extends { worktree: { path:
   }
 }
 
-// Once the turn RPC has resolved the server provably owns the turn; the
-// dispatch marker then only waits for the thread stream to echo the change
-// (session running / message echo / turn change). A dead or stalled stream
-// would otherwise leave the composer spinner stuck forever, so the marker is
-// force-cleared after this bound and the catch-up watchdog re-syncs the real
-// thread state.
+// A dead or stalled stream would leave the spinner stuck after the turn RPC resolves, so the marker is force-cleared after this bound.
 export const LOCAL_DISPATCH_ACK_TIMEOUT_MS = 10_000;
 
 export interface LocalDispatchSnapshot {
@@ -1474,8 +1459,6 @@ export function createLocalDispatchSnapshot(
   };
 }
 
-// Computes the next client-side dispatch marker while preserving in-flight setup
-// progress and dropping failed setup rows that are only being held for display.
 export function resolveNextLocalDispatchSnapshot(input: {
   current: LocalDispatchSnapshot | null;
   activeThread: Thread | undefined;
@@ -1487,9 +1470,6 @@ export function resolveNextLocalDispatchSnapshot(input: {
   }
 
   if (!worktreeSetupStepId) {
-    // Same in-flight send may call beginLocalDispatch() with no options to keep
-    // the marker. A new expectedUserMessageId means a fresh send — replace the
-    // snapshot so the awaiting-turn bridge and send-busy gate track the new one.
     if (
       input.options?.expectedUserMessageId != null &&
       input.options.expectedUserMessageId !== input.current.expectedUserMessageId
@@ -1570,10 +1550,8 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   return false;
 }
 
-/** Fail-open bound for the post-ack "awaiting turn start" Thinking bridge. */
 export const LOCAL_DISPATCH_TURN_TAKEOVER_TIMEOUT_MS = 60_000;
 
-/** The exact label set the transcript's working indicator can render. */
 export type WorkingLabel =
   | "Loading"
   | "Thinking"
@@ -1581,7 +1559,6 @@ export type WorkingLabel =
   | `Starting ${string}…`
   | WaitingOnUserWorkingLabel;
 
-/** Labels for a turn stopped until the user acts; they never shimmer. */
 export type WaitingOnUserWorkingLabel = "Waiting for approval" | "Waiting for your answer";
 
 export function isWaitingOnUserWorkingLabel(
@@ -1590,10 +1567,7 @@ export function isWaitingOnUserWorkingLabel(
   return label === "Waiting for approval" || label === "Waiting for your answer";
 }
 
-// Delivery checks, the local send and provider startup come first: the turn is
-// not running yet, so nothing can be waiting on the user. Once it runs, a
-// pending approval or question stops it, and the indicator says so instead of
-// "Thinking".
+// Delivery checks, local send and provider startup come first: the turn is not running, so nothing can be waiting on the user.
 export function resolveWorkingLabel(input: {
   isSendBusy: boolean;
   turnTakenOver: boolean;
@@ -1615,12 +1589,7 @@ export function resolveWorkingLabel(input: {
   return "Thinking";
 }
 
-/**
- * True once a locally dispatched turn is observably live, finished, or blocked
- * on user interaction. Echo of the user message and a mere
- * `latestTurn.requestedAt`/`turnId` bump are NOT takeover — those arrive in the
- * gap before the provider session is actually running.
- */
+/** A user-message echo or a latestTurn requestedAt/turnId bump is not takeover; those arrive before the provider session runs. */
 export function hasLiveTurnTakenOver(input: {
   localDispatch: LocalDispatchSnapshot | null;
   phase: SessionPhase;
@@ -1660,9 +1629,7 @@ export function hasLiveTurnTakenOver(input: {
     return true;
   }
 
-  // Fail-open so Thinking cannot stick forever when a turn is requested but
-  // never becomes live and never surfaces an error. Worktree setup has its own
-  // lifecycle and must not be cut short by this bound.
+  // Fail open so Thinking cannot stick when a turn never becomes live or errors; worktree setup has its own lifecycle.
   if (!input.localDispatch.worktreeSetup && input.now !== undefined) {
     const startedAtMs = Date.parse(input.localDispatch.startedAt);
     if (
@@ -1676,24 +1643,13 @@ export function hasLiveTurnTakenOver(input: {
   return false;
 }
 
-/**
- * Steering a provider without native mid-turn steering interrupts the live
- * turn and lets the server re-dispatch the steer text as a fresh turn.
- * Between the abort and the steered turn's start the thread briefly looks
- * idle, which would otherwise let the queued-composer auto-dispatch race the
- * steered turn (and fire every queued message at once). The gate holds
- * auto-dispatch through that gap.
- */
+/** Steering without native mid-turn steering leaves the thread looking idle until the steer starts; hold auto-dispatch. */
 export interface QueuedSteerGate {
-  /** The abort gap has been observed (phase left "running" after the steer). */
   sawInterruptGap: boolean;
-  /** Epoch ms when the gap started; null while the original turn still runs. */
   gapStartedAt: number | null;
-  /** Active turn id at steer time; a different live id means the steered turn started. */
   armedActiveTurnId: string | null;
 }
 
-/** Recovery bound: a healthy interrupt→steered-turn handoff takes ~1-2s. */
 export const QUEUED_STEER_GATE_TIMEOUT_MS = 15_000;
 
 export type QueuedSteerGateTransition =
@@ -1708,16 +1664,13 @@ export function resolveQueuedSteerGateTransition(input: {
   now: number;
 }): QueuedSteerGateTransition {
   if (input.phase === "disconnected" || input.sessionErrored) {
-    // The steer will not produce a follow-up turn; release the queue.
     return { kind: "clear" };
   }
   if (input.phase === "running") {
     if (input.gate.sawInterruptGap) {
-      // The steered turn is live; normal live-turn guards take over from here.
       return { kind: "clear" };
     }
-    // A fast interrupt→steered-turn handoff may never render an idle gap: the
-    // active turn id flipping while still "running" is the same signal.
+    // A fast interrupt-to-steered-turn handoff may never show an idle gap; the active turn id changing while running is the same signal.
     if (
       input.gate.armedActiveTurnId !== null &&
       input.activeTurnId !== null &&
@@ -1725,7 +1678,6 @@ export function resolveQueuedSteerGateTransition(input: {
     ) {
       return { kind: "clear" };
     }
-    // Original turn still running (interrupt not processed yet): keep holding.
     return {
       kind: "hold",
       gate: {
@@ -1739,19 +1691,46 @@ export function resolveQueuedSteerGateTransition(input: {
   const gapStartedAt = input.gate.gapStartedAt ?? input.now;
   const expiresInMs = QUEUED_STEER_GATE_TIMEOUT_MS - (input.now - gapStartedAt);
   if (expiresInMs <= 0) {
-    // The steered turn never started (lost interrupt, provider failure that
-    // didn't surface as a session error). Fail open so the queue can't stall.
     return { kind: "clear" };
   }
   return {
     kind: "hold",
     gate: {
-      sawInterruptGap: true,
+      // A steer sent before its turn started has no turn to interrupt: this idle phase waits for that turn, not the interrupt gap.
+      sawInterruptGap: input.gate.sawInterruptGap || input.gate.armedActiveTurnId !== null,
       gapStartedAt,
       armedActiveTurnId: input.gate.armedActiveTurnId,
     },
     expiresInMs,
   };
+}
+
+export type MateFollowUpMode = "steer" | "queue";
+
+export function resolveMateFollowUpMode(provider: string): MateFollowUpMode {
+  return provider === "cursor" ? "queue" : "steer";
+}
+
+export function resolveComposerSendDispatchMode(input: {
+  mateFollowUpMode: MateFollowUpMode | null;
+  requestedDispatchMode: "queue" | "steer" | undefined;
+  isQueuedTurn: boolean;
+  hasLiveTurn: boolean;
+  turnStarting: boolean;
+  behavior: FollowUpBehavior;
+}): "queue" | "steer" {
+  if (!input.isQueuedTurn && input.mateFollowUpMode === "queue") return "queue";
+  if (!input.isQueuedTurn && input.mateFollowUpMode === "steer" && input.hasLiveTurn) {
+    return "steer";
+  }
+  return (
+    input.requestedDispatchMode ??
+    resolveFollowUpDispatchMode({
+      behavior: input.behavior,
+      hasLiveTurn: input.hasLiveTurn,
+      turnStarting: input.turnStarting,
+    })
+  );
 }
 
 export function shouldHoldQueuedComposerAutoDispatch(input: {
@@ -1780,7 +1759,6 @@ export function shouldHoldQueuedComposerAutoDispatch(input: {
   );
 }
 
-/** The post-ack gap is not live-turn takeover, so hold until `hasLiveTurnTakenOver` or fail-open. */
 export function resolveQueuedComposerAutoDispatchHold(input: {
   localDispatch: LocalDispatchSnapshot | null;
   phase: SessionPhase;
@@ -1896,19 +1874,9 @@ export function deriveComposerSendState(options: {
   };
 }
 
-/**
- * Everything a dispatched turn carries besides its message: the composer's model
- * choice, the provider start options, and the per-turn mode flags.
- *
- * ChatView assembles this once per render and every dispatch site spreads a
- * projection of it. Before, each site re-derived the same six values inline and
- * listed them one by one in its `useCallback` deps; a single missed dep shipped
- * a stale computer-control flag (commit ca0e72f3e) and cost React Compiler the
- * whole component. One object means one dep.
- */
+/** One object means one dep: per-site derivations once missed a dep (commit ca0e72f3e) and cost React Compiler the whole component. */
 export interface TurnDispatchSettings {
   readonly modelSelection: ModelSelection;
-  /** Absent when the user has configured no provider overrides at all. */
   readonly providerOptions: ProviderStartOptions | undefined;
   readonly enableComputerControl: boolean;
   readonly computerControlMode?: ComposerComputerControlMode | undefined;
@@ -1919,16 +1887,7 @@ export interface TurnDispatchSettings {
   readonly envMode: DraftThreadEnvMode;
 }
 
-/**
- * A queued turn froze its dispatch settings when it was queued, so dispatching
- * it later must replay those, not whatever the composer shows now. Every field
- * falls back to the live settings except Computer access: request mode remains
- * a frozen one-turn choice, while chat mode still needs the Settings default.
- * Stop/disable revoke queued generations rather than depending on draft text.
- *
- * `interactionMode` is deliberately included here but overridden by the
- * plan-follow-up path, which decides the mode from the follow-up itself.
- */
+/** A queued turn replays settings frozen at queue time except Computer access; interactionMode is overridden by the plan-follow-up path. */
 export function resolveQueuedTurnDispatchSettings(
   settings: TurnDispatchSettings,
   queuedTurn: QueuedComposerTurn | null | undefined,
@@ -1959,8 +1918,6 @@ export function resolveQueuedTurnDispatchSettings(
     computerControlMode,
     runtimeMode: queuedTurn.runtimeMode ?? settings.runtimeMode,
     interactionMode: queuedTurn.interactionMode ?? settings.interactionMode,
-    // Plan follow-ups carry no environment of their own; they run wherever the
-    // thread already is.
     envMode: (queuedTurn.kind === "chat" ? queuedTurn.envMode : undefined) ?? settings.envMode,
   };
 }
@@ -1986,7 +1943,6 @@ function turnDispatchModeFields(settings: TurnDispatchSettings) {
   };
 }
 
-/** Settings half of a `thread.turn.start` command payload. */
 export function turnStartDispatchFields(
   settings: TurnDispatchSettings,
   dispatchMode: "queue" | "steer",
@@ -1998,11 +1954,6 @@ export function turnStartDispatchFields(
   };
 }
 
-/**
- * Settings half of a `thread.message.edit-and-resend` command payload. Same
- * fields as a turn start minus `dispatchMode`, which that command has no
- * concept of.
- */
 export function editAndResendDispatchFields(settings: TurnDispatchSettings) {
   return {
     ...turnDispatchIdentityFields(settings),
@@ -2010,7 +1961,6 @@ export function editAndResendDispatchFields(settings: TurnDispatchSettings) {
   };
 }
 
-/** Settings half of a queued chat turn stored in the composer draft. */
 export function queuedChatTurnDispatchFields(
   settings: TurnDispatchSettings,
   sourceProposedPlan: QueuedComposerChatTurn["sourceProposedPlan"],
@@ -2030,10 +1980,6 @@ export function queuedChatTurnDispatchFields(
   };
 }
 
-/**
- * Settings half of a queued plan follow-up. It carries no `interactionMode`
- * (the follow-up itself decides that) and no `envMode`.
- */
 export function queuedPlanFollowUpDispatchFields(settings: TurnDispatchSettings) {
   return {
     modelSelection: settings.modelSelection,
@@ -2048,11 +1994,6 @@ export function queuedPlanFollowUpDispatchFields(settings: TurnDispatchSettings)
   };
 }
 
-/**
- * The thread-level half of the settings: what `thread.create` records on a new
- * thread and what the pre-turn persistence call writes back to an existing one.
- */
-/** A new implementation thread starts its own revocation generation. */
 export function planImplementationDispatchSettings(
   settings: TurnDispatchSettings,
 ): TurnDispatchSettings {
@@ -2087,12 +2028,9 @@ export function buildExpiredTerminalContextToastCopy(
 export type BlockedComposerSendReason = "send-in-flight" | "session-starting" | "no-project";
 
 // A user send refused by a guard must say why; a silent no-op makes people send again.
-// Expected no-ops (empty prompt, held cache review, expired sidechat, voice note still
-// transcribing) keep their own UI and are not reported here.
 export function resolveBlockedComposerSendReason(input: {
   readonly sendInFlight: boolean;
   readonly sessionStarting: boolean;
-  /** An empty composer has nothing to send, so pressing Send again needs no notice. */
   readonly hasComposerContent: boolean;
 }): BlockedComposerSendReason | null {
   if (!input.hasComposerContent) return null;
@@ -2128,8 +2066,7 @@ export function buildBlockedComposerSendToastCopy(reason: BlockedComposerSendRea
   }
 }
 
-// The server already holds the user message, so a later failure in the send attempt
-// must not hand the prompt back to the composer or roll back the promoted thread.
+// The server already holds the message, so a later failure must not hand the prompt back or roll back the promoted thread.
 export function hasServerReceivedSentMessage(
   thread: Pick<Thread, "messages"> | null | undefined,
   messageId: ChatMessage["id"],
@@ -2141,8 +2078,7 @@ export function shouldRenderTerminalWorkspace(options: {
   presentationMode: "drawer" | "workspace";
   terminalOpen: boolean;
 }): boolean {
-  // The workspace shell should paint immediately; the terminal viewport gates the
-  // backend attach until a valid cwd is available.
+  // The terminal viewport gates the backend attach until a valid cwd is available.
   return options.terminalOpen && options.presentationMode === "workspace";
 }
 
@@ -2271,10 +2207,7 @@ function humanizeSubagentRawStatus(rawStatus: string | undefined): string | unde
   return humanizeSubagentStatus(rawStatus);
 }
 
-// Terminal work-log statuses are authoritative over child-thread session state:
-// a finished subagent's thread merely parks in an "Idle"/"Closed" session status,
-// which must not mask Completed/Failed/Stopped. The per-agent rawStatus wins over
-// the collab item's own status, which only covers the whole tool call.
+// Terminal statuses beat child-thread session state: a finished subagent parks as Idle/Closed, which must not mask them.
 function terminalSubagentStatusLabel(
   rawStatus: string | undefined,
   entryStatus: string | undefined,
@@ -2410,8 +2343,7 @@ export function enrichSubagentWorkEntries(
       });
       const confirmation = confirmedTasks.get(subagent.providerThreadId ?? subagent.threadId);
       const taskEnd = entry.toolCallId ? taskEnds?.get(entry.toolCallId) : undefined;
-      // Only native replay of this exact launch can outlive a synthetic child's
-      // local shutdown marker. A linked child's own runtime stays authoritative.
+      // Only native replay of this exact launch can outlive a synthetic child's local shutdown marker.
       const confirmedRunning =
         confirmation?.confirmed === true &&
         confirmation.toolUseId === entry.toolCallId &&
@@ -2459,11 +2391,6 @@ export function enrichSubagentWorkEntries(
   });
 }
 
-/**
- * Keeps the composer menu's highlighted item valid: no menu means no highlight, an
- * item that still exists keeps its highlight, and anything else falls back to the
- * first item. Lives here so the rule is testable without rendering the chat.
- */
 export function resolveComposerHighlightedItemId<Item extends { readonly id: string }>(input: {
   readonly menuOpen: boolean;
   readonly highlightedItemId: string | null;

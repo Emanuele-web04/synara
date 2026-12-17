@@ -128,8 +128,6 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
           try {
             denied.accept(socket);
             expect(socket.readyState).toBe(WebSocket.CLOSING);
-            // A real ws Receiver forwards errors to this emitter even during
-            // its close handshake. Inject at that dependency boundary.
             expect(() => socket.emit("error", new Error("closing transport failed"))).not.toThrow();
             expect(socket.readyState).toBe(WebSocket.CLOSING);
             resolve();
@@ -155,12 +153,14 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
 
   it("preserves the first text frame and binary boundaries without exposing plaintext to the outer socket", async () => {
     await fixture(async (url, tunnel, captured) => {
-      const socket = await connectRemoteWebSocket(await outer(url), remoteTlsAnchor(identity));
+      const transport = await outer(url);
+      const socket = await connectRemoteWebSocket(transport, remoteTlsAnchor(identity));
       const marker = `private-coding-payload-${randomBytes(32).toString("hex")}`;
       await echo(socket, marker, false);
       await echo(socket, randomBytes(512 * 1024), true);
       expect(Buffer.concat(captured).includes(Buffer.from(marker))).toBe(false);
-      expect(socket.extensions).toBe("");
+      expect(transport.extensions).toBe("");
+      expect(socket.extensions).toContain("permessage-deflate");
       const closed = once(socket, "close");
       tunnel.close();
       await closed;
@@ -256,7 +256,6 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
         socket.on("message", (data) => {
           if (data.toString() === "snapshot") socket.send(snapshot);
           else if (data.toString() === "oversized-response") {
-            // Each fragment fits; the assembled response must still stay bounded.
             const part = Buffer.alloc(1024 * 1024, 97);
             for (let index = 0; index < 32; index++)
               socket.send(part, { binary: false, fin: false });
@@ -385,8 +384,6 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
                 }
               });
             });
-            // Both replies can reach the bridge while the large message is draining.
-            // They must remain separate UTF-8 text messages in their original order.
             socket.send("snapshot");
             socket.send("following-small");
             await replies;
@@ -401,8 +398,6 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
             const admission = new URL(admissions[0]!, "http://127.0.0.1");
             expect(admission.pathname).toBe(WS_FEATURE_PATH);
             expect(admission.searchParams.get("wsToken")).toBe("large-response-ws-token");
-            // The real bridge may stream a valid large reply, but must still
-            // refuse an aggregate above the independent 32 MiB response cap.
             const closed = once(socket, "close");
             socket.send("oversized-response");
             expect((await closed)[0]).toBe(1009);

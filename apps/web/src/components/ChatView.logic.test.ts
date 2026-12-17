@@ -12,7 +12,8 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import type { QueuedComposerChatTurn } from "../composerDraftStore";
-import type { WorkLogEntry } from "../session-logic";
+import type { TimelineEntry, WorkLogEntry } from "../session-logic";
+import type { TurnDiffSummary } from "../types";
 
 import {
   accessModeModelSelectionToPersist,
@@ -32,6 +33,7 @@ import {
   createWorktreeSetupSnapshot,
   WORKTREE_SETUP_STEP_ID_BY_PHASE,
   derivePromptHistoryFromMessages,
+  deriveRevertTurnCountIndex,
   failWorktreeSetupSnapshot,
   filterSidechatTranscriptMessages,
   threadHasProviderLockingActivity,
@@ -157,7 +159,6 @@ describe("composer strip work-log derivation", () => {
         providerInstances: [{ instanceId: "cursor" }],
       }),
     ).toBe(true);
-    // Configured accounts are picked in the model picker's own tabs.
     expect(
       shouldShowComposerProviderInstancePicker({
         selectedProviderInstanceId: "codex_work",
@@ -334,8 +335,6 @@ describe("transcript tail key", () => {
     };
     const before = buildTranscriptTailKey(settledTail);
 
-    // Projection repair can rewrite a settled message in place; the follow
-    // effect must re-stick because maintainScrollAtEnd is off once settled.
     expect(buildTranscriptTailKey({ ...settledTail, text: "hello, repaired" })).not.toBe(before);
   });
 });
@@ -515,6 +514,21 @@ describe("prompt history navigation", () => {
     ] as const;
 
     expect(derivePromptHistoryFromMessages(messages, 2)).toEqual(["repeat", "repeat"]);
+  });
+
+  it("re-reads an edited prompt instead of reusing the cached history entry", () => {
+    const original = {
+      id: MessageId.makeUnsafe("message-edited"),
+      role: "user" as const,
+      text: "First draft of the prompt",
+      source: "native" as const,
+    };
+
+    expect(derivePromptHistoryFromMessages([original])).toEqual(["First draft of the prompt"]);
+
+    const edited = { ...original, text: "Edited prompt" };
+    expect(derivePromptHistoryFromMessages([edited])).toEqual(["Edited prompt"]);
+    expect(derivePromptHistoryFromMessages([original])).toEqual(["First draft of the prompt"]);
   });
 
   it("keeps history browse state for cursor-only movement inside the recalled prompt", () => {
@@ -737,10 +751,6 @@ describe("prompt history navigation", () => {
   });
 
   it("does not navigate from lower lines even when the first line is long", () => {
-    // Cursor offsets are expanded (raw string indices). A collapsed cursor —
-    // where an inline chip like "@apps/web/src/components/ChatView.tsx" counts
-    // as one unit — would sit below the first line's raw end and wrongly hijack
-    // ArrowUp from the second line; expanded offsets must be used instead.
     const prompt = "@apps/web/src/components/ChatView.tsx fix this\nplease keep the draft";
     const secondLineCursor = prompt.indexOf("please") + "plea".length;
 
@@ -916,7 +926,6 @@ describe("voice helpers", () => {
   };
 
   it("leaves a pending provider switch out of an access-mode save", () => {
-    // Switching providers on a thread that already ran belongs to Hand off at Send.
     expect(
       accessModeModelSelectionToPersist({
         thread: codexThreadWithTurn,
@@ -930,7 +939,6 @@ describe("voice helpers", () => {
         selectedModelSelection: codexSelection,
       }),
     ).toBe(codexSelection);
-    // A thread that has not run yet still adopts the picked provider.
     expect(
       accessModeModelSelectionToPersist({
         thread: { ...codexThreadWithTurn, latestTurn: null },
@@ -972,7 +980,6 @@ describe("voice helpers", () => {
       queued,
     );
 
-    // Auto travels only to a model that can run it.
     const queuedAuto = { ...queued, runtimeMode: "auto" as const };
     const openCodeThread = {
       ...codexThreadWithTurn,
@@ -1054,7 +1061,6 @@ describe("voice helpers", () => {
         selectedModelSelection: codexSelection,
       }),
     ).toBe(true);
-    // The current provider can run Auto, so it is saved against it now.
     expect(
       autoWaitsForProviderHandoff({
         thread: codexThreadWithTurn,
@@ -1302,7 +1308,6 @@ describe("resolveCycledModelSlug", () => {
   });
 
   it("puts favorites first and cycles within that ordered list", () => {
-    // Ordered: d, b, a, c — from c next wraps to d; from d next is b
     expect(
       resolveCycledModelSlug({
         currentModel: "c",
@@ -1495,7 +1500,6 @@ describe("resolveActiveTurnLiveDiffState", () => {
         latestTurnId: activeTurnId,
         turnDiffSummaries: [],
         workLogEntries: [
-          // Other turn / non-edit work is ignored.
           { turnId: TurnId.makeUnsafe("turn-previous"), itemType: "file_change" },
           { turnId: activeTurnId, requestKind: "command" },
           {
@@ -1578,7 +1582,6 @@ describe("shouldShowComposerModelBootstrapSkeleton", () => {
     ).toBe(false);
   });
 
-  // #103: Cursor CLI missing must not leave the whole model control in a permanent loading state.
   it("does not keep the Cursor bootstrap skeleton after discovery is no longer loading", () => {
     expect(
       shouldShowComposerModelBootstrapSkeleton({
@@ -2757,6 +2760,53 @@ describe("resolveQueuedSteerGateTransition", () => {
     expect(transition).toEqual({ kind: "clear" });
   });
 
+  it("keeps holding through the interrupt when the steer was sent before its turn started", () => {
+    const preStart = { sawInterruptGap: false, gapStartedAt: null, armedActiveTurnId: null };
+    const waiting = resolveQueuedSteerGateTransition({
+      gate: preStart,
+      phase: "ready",
+      sessionErrored: false,
+      activeTurnId: null,
+      now,
+    });
+    expect(waiting).toMatchObject({ kind: "hold", gate: { sawInterruptGap: false } });
+    if (waiting.kind !== "hold") throw new Error("expected hold");
+
+    const firstTurn = resolveQueuedSteerGateTransition({
+      gate: waiting.gate,
+      phase: "running",
+      sessionErrored: false,
+      activeTurnId: "turn-1",
+      now: now + 100,
+    });
+    expect(firstTurn).toEqual({
+      kind: "hold",
+      gate: { sawInterruptGap: false, gapStartedAt: null, armedActiveTurnId: "turn-1" },
+      expiresInMs: null,
+    });
+    if (firstTurn.kind !== "hold") throw new Error("expected hold");
+
+    const interruptGap = resolveQueuedSteerGateTransition({
+      gate: firstTurn.gate,
+      phase: "ready",
+      sessionErrored: false,
+      activeTurnId: null,
+      now: now + 200,
+    });
+    expect(interruptGap).toMatchObject({ kind: "hold", gate: { sawInterruptGap: true } });
+    if (interruptGap.kind !== "hold") throw new Error("expected hold");
+
+    expect(
+      resolveQueuedSteerGateTransition({
+        gate: interruptGap.gate,
+        phase: "running",
+        sessionErrored: false,
+        activeTurnId: "turn-2",
+        now: now + 300,
+      }),
+    ).toEqual({ kind: "clear" });
+  });
+
   it("clears on session error or disconnect so the queue cannot stall", () => {
     expect(
       resolveQueuedSteerGateTransition({
@@ -2838,9 +2888,6 @@ describe("turn dispatch settings", () => {
     envMode: "local",
   } as const satisfies QueuedComposerChatTurn;
 
-  // Every dispatch site spreads one of these projections. The key lists below are
-  // the wire shape: they must stay exactly what the hand-written payloads sent
-  // before the projections existed, in the same order.
   it("projects a thread.turn.start payload", () => {
     const fields = turnStartDispatchFields(LIVE_SETTINGS, "steer");
     expect(Object.keys(fields)).toEqual([
@@ -2883,8 +2930,6 @@ describe("turn dispatch settings", () => {
       "interactionMode",
       "envMode",
     ]);
-    // The workflow-resume site passes no plan; the key must stay absent rather
-    // than land on the persisted draft as `undefined`.
     const withoutPlan = queuedChatTurnDispatchFields(LIVE_SETTINGS, undefined);
     expect(Object.keys(withoutPlan)).toEqual([
       "modelSelection",
@@ -2918,7 +2963,6 @@ describe("turn dispatch settings", () => {
       enableComputerControl: false,
       computerControlGeneration: 0,
       computerControlMode: "off",
-      // Not carried by a queued turn: it follows the live app setting.
       assistantDeliveryMode: "streaming",
       runtimeMode: "approval-required",
       interactionMode: "default",
@@ -3134,6 +3178,187 @@ describe("resolveComposerHighlightedItemId", () => {
     expect(
       resolveComposerHighlightedItemId({ menuOpen, highlightedItemId, items: menuItems }),
     ).toBe(expected);
+  });
+});
+
+describe("deriveRevertTurnCountIndex", () => {
+  const messageEntry = (id: string, role: "user" | "assistant" | "system", turnId: string | null) =>
+    ({
+      id: `entry-${id}`,
+      kind: "message" as const,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      message: {
+        id: MessageId.makeUnsafe(id),
+        role,
+        text: `${role} ${id}`,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        turnId: turnId === null ? null : TurnId.makeUnsafe(turnId),
+        streaming: false,
+      },
+    }) as unknown as TimelineEntry;
+  const workEntry = {
+    id: "entry-work",
+    kind: "work" as const,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  } as unknown as TimelineEntry;
+  const summaryFor = (turnId: string, checkpointTurnCount: number | undefined) =>
+    ({
+      turnId: TurnId.makeUnsafe(turnId),
+      completedAt: "2026-01-01T00:00:10.000Z",
+      files: [],
+      checkpointTurnCount,
+    }) as unknown as TurnDiffSummary;
+  const diffMap = (entries: [string, string, number | undefined][]) =>
+    new Map<MessageId, TurnDiffSummary>(
+      entries.map(([assistantMessageId, turnId, count]) => [
+        MessageId.makeUnsafe(assistantMessageId),
+        summaryFor(turnId, count),
+      ]),
+    );
+
+  const entries = () => [
+    messageEntry("u-1", "user", null),
+    workEntry,
+    messageEntry("a-1", "assistant", "turn-1"),
+    messageEntry("u-2", "user", null),
+    messageEntry("a-2", "assistant", "turn-2"),
+    messageEntry("u-3", "user", null),
+    messageEntry("a-3", "assistant", "turn-3"),
+  ];
+
+  it("keys each user message to the revert count of the diff in its own turn", () => {
+    const index = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-basic"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId: diffMap([
+        ["a-1", "turn-1", 1],
+        ["a-3", "turn-3", 3],
+      ]),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect([...index.byUserMessageId]).toEqual([
+      [MessageId.makeUnsafe("u-1"), 0],
+      [MessageId.makeUnsafe("u-3"), 2],
+    ]);
+  });
+
+  it("reuses the previous index when only assistant text streamed", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-1", "turn-1", 1]]);
+    const first = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-reuse"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+    const second = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-reuse"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect(second).toBe(first);
+  });
+
+  it("re-derives when an inferred checkpoint count changes", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-1", "turn-1", undefined]]);
+    const first = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-inferred-count"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 1 },
+    });
+    const second = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-inferred-count"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 3 },
+    });
+
+    expect(second).not.toBe(first);
+    expect(second.byUserMessageId.get(MessageId.makeUnsafe("u-1"))).toBe(2);
+  });
+
+  it("re-derives when a turn's diff lands so the revert affordance appears", () => {
+    const withoutDiff = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-late-diff"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+    const withDiff = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-late-diff"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId: diffMap([["a-2", "turn-2", 2]]),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect(withDiff).not.toBe(withoutDiff);
+    expect(withDiff.byUserMessageId.get(MessageId.makeUnsafe("u-2"))).toBe(1);
+  });
+
+  it("re-derives when a new user message starts a turn", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-2", "turn-2", 2]]);
+    const first = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-new-user"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+    const second = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-new-user"),
+      entries: [...entries(), messageEntry("u-4", "user", null)],
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect(second).not.toBe(first);
+    expect(second.userMessageIds).toContain(MessageId.makeUnsafe("u-4"));
+  });
+
+  it("never hands one thread's cached index to another", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-1", "turn-1", 1]]);
+    const input = {
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: {},
+    };
+    const firstThread = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-cross-a"),
+      ...input,
+    });
+    const otherThread = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-cross-b"),
+      ...input,
+    });
+    const firstThreadAgain = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-cross-a"),
+      ...input,
+    });
+
+    expect(otherThread).not.toBe(firstThread);
+    expect(firstThreadAgain).toBe(firstThread);
+  });
+
+  it("falls back to the inferred checkpoint count when a summary carries none", () => {
+    const index = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-inferred"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId: new Map([
+        [
+          MessageId.makeUnsafe("a-1"),
+          {
+            turnId: TurnId.makeUnsafe("turn-1"),
+            completedAt: "2026-01-01T00:00:10.000Z",
+            files: [],
+          } as unknown as TurnDiffSummary,
+        ],
+      ]),
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 4 },
+    });
+
+    expect(index.byUserMessageId.get(MessageId.makeUnsafe("u-1"))).toBe(3);
   });
 });
 

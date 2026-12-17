@@ -1,8 +1,3 @@
-// FILE: useSidebarThreadActions.ts
-// Purpose: Owns Sidebar thread pinning, Done/undo, snooze, archive/undo, deletion, and project-batch actions.
-// Layer: Web Sidebar controller hook
-// Exports: useSidebarThreadActions
-
 import { type ProjectId, ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,11 +8,14 @@ import type { AppSettings } from "../appSettings";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { showConfirmDialogFallback } from "../confirmDialogFallback";
 import {
+  collectChildThreadsArchivedWith,
+  collectNestedChildThreads,
   getFallbackThreadIdAfterDelete,
   getFallbackThreadIdAfterSnooze,
   derivePinnedThreadIdsForSidebar,
   excludeHiddenProjectAgentCoordinatorThreads,
   isLatestPinnedThreadMutation,
+  orderAgentCreatedChildrenFirst,
 } from "../components/Sidebar.logic";
 import {
   isThreadSettledForActivity,
@@ -71,23 +69,13 @@ import { getThreadFromState } from "../threadDerivation";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project, SidebarThreadSummary } from "../types";
 import { t, useTranslation } from "~/i18n";
+import { requestShellSnapshotRefresh } from "~/routeRestoreRefreshCoordinator";
+import { settleAfter } from "~/lib/settle";
 
-/**
- * How long a confirmed settle override may outlive its projection push. Well
- * past normal push latency: the expiry is a last resort against a lost or
- * reordered push, not part of the happy path, where reconciliation clears the
- * override as soon as the projection agrees.
- */
+/** The expiry is a last resort against a lost or reordered projection push, set well past normal push latency. */
 const SETTLE_OVERRIDE_MAX_LIFETIME_MS = 15_000;
 
-/**
- * Unarchives a thread, treating "it was already unarchived" as success.
- *
- * The undo toast can fire after the thread came back some other way (a second client, a replayed
- * command), and that race is not an error worth showing. Kept at module scope because React Compiler
- * cannot lower a `throw` inside a `try`/`catch`, and inlining this would cost the whole sidebar
- * actions hook its compilation.
- */
+/** Module scope: React Compiler cannot lower a throw inside try/catch; an already-unarchived thread (second client, replay) is not an error. */
 async function unarchiveThreadIgnoringAlreadyRestored(threadId: ThreadId): Promise<void> {
   try {
     const api = readNativeApi();
@@ -115,11 +103,11 @@ export function useSidebarThreadActions(input: {
     | "archiveDeletesOrphanedWorktree"
     | "confirmThreadArchive"
     | "confirmThreadDelete"
+    | "nestAgentCreatedThreads"
     | "sidebarThreadAttentionFirst"
     | "sidebarThreadSortOrder"
   >;
   readonly clearTerminalState: (threadId: ThreadId) => void;
-  /** Limits the focus fallback after snooze, Done and archive to chats reachable from the active Space. */
   readonly filterThreadsToActiveSpace?: (
     threads: readonly SidebarThreadSummary[],
   ) => readonly SidebarThreadSummary[];
@@ -340,7 +328,6 @@ export function useSidebarThreadActions(input: {
       routeVersionAtDispatch: number | null,
       excludedThreadIds?: ReadonlySet<ThreadId>,
     ) => {
-      // A preceding Space move can be durable before its membership reaches this window.
       const beforeRefresh = closeNavigationInputRef.current;
       if (
         beforeRefresh.routeThreadId !== threadId ||
@@ -349,7 +336,6 @@ export function useSidebarThreadActions(input: {
         return;
       if (beforeRefresh.filterThreadsToActiveSpace && !(await reconcilePendingProjectSpaceMoves()))
         return;
-      // Read after the command is accepted: a newer route or thread list wins.
       const current = closeNavigationInputRef.current;
       if (current.routeThreadId !== threadId || current.routeVersion !== routeVersionAtDispatch)
         return;
@@ -361,7 +347,6 @@ export function useSidebarThreadActions(input: {
       )
         .filter((thread) => {
           const archiveSequence = acceptedArchiveSequenceByThreadIdRef.current.get(thread.id);
-          // A receipt can arrive before the archive disappears from the sidebar.
           return (
             thread.id !== threadId &&
             thread.archivedAt == null &&
@@ -448,14 +433,11 @@ export function useSidebarThreadActions(input: {
           });
         }
       } catch (error) {
-        // A newer toggle owns the override now; dropping it here would revert to
-        // a state the user has already moved on from.
+        // A newer toggle owns the override; dropping it would revert to a state the user has moved on from.
         if (isLatestRequest()) clearOptimisticThreadSettled(threadId);
         throw error;
       }
-      // The command is durable, so the override only bridges the gap until the
-      // projection push lands. Expiring it keeps a lost or reordered push from
-      // pinning the row to a stale state forever.
+      // The command is durable, so the override only bridges until the projection push; expiry stops a lost push pinning a stale state.
       if (!isLatestRequest()) return false;
       const expiry = window.setTimeout(() => {
         settleOverrideExpiryTimeoutsRef.current.delete(threadId);
@@ -517,7 +499,6 @@ export function useSidebarThreadActions(input: {
           : null;
       void setThreadSnoozedUntil(threadId, deadline.toISOString()).then(async (confirmed) => {
         if (!confirmed) return;
-        // Same compact Undo toast as archive, so chat-level undo reads alike.
         toastManager.add({
           id: `snooze-undo:${threadId}:${randomUUID()}`,
           timeout: 0,
@@ -534,7 +515,6 @@ export function useSidebarThreadActions(input: {
         });
         if (routeVersionAtDispatch === null) return;
         if (filterThreadsToActiveSpace && !(await reconcilePendingProjectSpaceMoves())) return;
-        // A split opening or an away-and-back visit is newer navigation too.
         const currentNavigation = closeNavigationInputRef.current;
         if (
           routeVersionAtDispatch === null ||
@@ -573,8 +553,6 @@ export function useSidebarThreadActions(input: {
     ],
   );
 
-  // Drop optimistic settle entries once the server-confirmed state agrees, so
-  // later pushes from other clients are no longer masked by a stale override.
   useEffect(() => {
     if (optimisticSettledMutationByThreadId.size === 0) return;
     let settle: number | undefined;
@@ -688,10 +666,15 @@ export function useSidebarThreadActions(input: {
         deletedThreadIds?: ReadonlySet<ThreadId>;
         reconcileDeletedThread?: boolean;
         worktreeCleanupMode?: "prompt" | "skip";
+        deferredWorktreeRemovals?: Map<string, (() => Promise<void>) | null>;
+        onThreadDeleted?: (id: ThreadId) => void;
       } = {},
     ): Promise<void> => {
       await deleteActiveThreadFromClient({
         threadId,
+        ...(opts.deferredWorktreeRemovals
+          ? { deferredWorktreeRemovals: opts.deferredWorktreeRemovals }
+          : {}),
         ...(opts.deletedThreadIds !== undefined ? { deletedThreadIds: opts.deletedThreadIds } : {}),
         ...(opts.reconcileDeletedThread !== undefined
           ? { reconcileDeletedThread: opts.reconcileDeletedThread }
@@ -713,6 +696,7 @@ export function useSidebarThreadActions(input: {
             : null,
         }),
         onDeleted: ({ thread, prepared }) => {
+          opts.onThreadDeleted?.(thread.id);
           unpinThread(threadId);
           clearComposerDraftForThread(threadId);
           clearProjectDraftThreadById(thread.projectId, thread.id);
@@ -777,23 +761,71 @@ export function useSidebarThreadActions(input: {
   );
 
   const confirmAndDeleteThread = useCallback(
-    async (threadId: ThreadId) => {
+    async (threadId: ThreadId, options?: { childThreadIds?: readonly ThreadId[] }) => {
       const thread = sidebarThreadSummaryById[threadId];
       if (!thread) return;
+      const childThreadIds = options?.childThreadIds ?? [];
       if (appSettings.confirmThreadDelete) {
         const api = readNativeApi();
-        const confirmationMessage = [
-          t("workspace:deleteThread", { value0: thread.title }),
-          t("common:thisPermanentlyClearsConversationHistoryForThisThread"),
-        ].join("\n");
+        const confirmationMessage =
+          childThreadIds.length > 0
+            ? [
+                t("workspace:deleteThreadWithChildren", {
+                  value0: thread.title,
+                  count: childThreadIds.length,
+                }),
+                t("workspace:thisPermanentlyClearsConversationHistoryForTheseThreads"),
+              ].join("\n")
+            : [
+                t("workspace:deleteThread", { value0: thread.title }),
+                t("common:thisPermanentlyClearsConversationHistoryForThisThread"),
+              ].join("\n");
         const confirmed = api
           ? await api.dialogs.confirm(confirmationMessage)
           : await showConfirmDialogFallback(confirmationMessage);
         if (!confirmed) return;
       }
-      await deleteThread(threadId);
+      if (childThreadIds.length === 0) {
+        await deleteThread(threadId);
+        return;
+      }
+      const deletionOrder = [...childThreadIds.toReversed(), threadId];
+      const deletedThreadIds = new Set(deletionOrder);
+      const successfullyDeletedIds: ThreadId[] = [];
+      const deferredWorktreeRemovals = new Map<string, (() => Promise<void>) | null>();
+      await settleAfter(
+        async () => {
+          for (const id of deletionOrder) {
+            await deleteThread(id, {
+              deletedThreadIds,
+              reconcileDeletedThread: false,
+              deferredWorktreeRemovals,
+              onThreadDeleted: (deletedId) => successfullyDeletedIds.push(deletedId),
+            });
+          }
+          if (successfullyDeletedIds.length === deletedThreadIds.size) {
+            for (const removeWorktree of deferredWorktreeRemovals.values()) {
+              await removeWorktree?.();
+            }
+          }
+        },
+        () => {
+          removeFromSelection(successfullyDeletedIds);
+          void reconcileDeletedThreadsFromClient({
+            threadIds: successfullyDeletedIds,
+            removeDeletedThreadFromClientState:
+              useStore.getState().removeDeletedThreadFromClientState,
+          });
+        },
+      );
     },
-    [deleteThread, appSettings.confirmThreadDelete, sidebarThreadSummaryById, t],
+    [
+      deleteThread,
+      appSettings.confirmThreadDelete,
+      removeFromSelection,
+      sidebarThreadSummaryById,
+      t,
+    ],
   );
 
   const releaseArchivedWorktree = useCallback(
@@ -812,6 +844,17 @@ export function useSidebarThreadActions(input: {
     [appSettings.archiveDeletesOrphanedWorktree, removeWorktreeMutation],
   );
 
+  const collectChildThreadIdsArchivedWith = useCallback(
+    (threadId: ThreadId): ThreadId[] =>
+      appSettings.nestAgentCreatedThreads
+        ? collectChildThreadsArchivedWith(
+            threadId,
+            closeNavigationInputRef.current.sidebarTreeThreads,
+          ).map((child) => child.id)
+        : [],
+    [appSettings.nestAgentCreatedThreads],
+  );
+
   const archiveThread = useCallback(
     async (
       threadId: ThreadId,
@@ -823,29 +866,62 @@ export function useSidebarThreadActions(input: {
       if (!thread) return false;
       const pendingThreadIds = archivePendingThreadIdsRef.current;
       if (pendingThreadIds.has(threadId)) return false;
-      const routeVersionAtDispatch =
-        closeNavigationInputRef.current.routeThreadId === threadId
-          ? closeNavigationInputRef.current.routeVersion
-          : null;
+      const { routeThreadId: openThreadId, routeVersion: routeVersionAtDispatch } =
+        closeNavigationInputRef.current;
+
+      const includeAgentCreatedChildren = appSettings.nestAgentCreatedThreads;
+      const childThreadIds = collectChildThreadIdsArchivedWith(threadId);
+      const potentialChildThreadIds =
+        includeAgentCreatedChildren && openThreadId && openThreadId !== threadId
+          ? collectNestedChildThreads(
+              threadId,
+              closeNavigationInputRef.current.sidebarTreeThreads,
+            ).map((child) => child.id)
+          : [];
 
       pendingThreadIds.add(threadId);
       const runArchive = async (): Promise<boolean> => {
-        const archiveSequence = await archiveThreadFromClient(api.orchestration, threadId);
+        const archiveSequence = await archiveThreadFromClient(api.orchestration, threadId, {
+          includeAgentCreatedChildren,
+        });
         archiveCleanupSequenceByThreadIdRef.current.set(threadId, archiveSequence);
-        acceptedArchiveSequenceByThreadIdRef.current.set(threadId, archiveSequence);
-        // Undo owns its visible lifetime. Other archive entry points get the
-        // same grace period, allowing provider and terminal cleanup to settle.
+        for (const id of [...childThreadIds, threadId]) {
+          acceptedArchiveSequenceByThreadIdRef.current.set(id, archiveSequence);
+        }
         if (appSettings.archiveDeletesOrphanedWorktree && !options?.waitForUndo) {
           globalThis.setTimeout(
             () => releaseArchivedWorktree(threadId, archiveSequence),
             ARCHIVE_UNDO_TOAST_DURATION_MS,
           );
         }
-        await navigateAfterThreadClosed(
-          threadId,
-          routeVersionAtDispatch,
-          options?.excludedThreadIds,
-        );
+        if (openThreadId === threadId) {
+          await navigateAfterThreadClosed(
+            threadId,
+            routeVersionAtDispatch,
+            options?.excludedThreadIds,
+          );
+        } else if (
+          openThreadId &&
+          potentialChildThreadIds.includes(openThreadId) &&
+          closeNavigationInputRef.current.routeVersion === routeVersionAtDispatch
+        ) {
+          const isCurrent =
+            (useStore.getState().shellSnapshotSequence ?? 0) >= archiveSequence ||
+            (await requestShellSnapshotRefresh(archiveSequence).catch(() => false));
+          if (isCurrent) {
+            const state = useStore.getState();
+            const archivedChildren = potentialChildThreadIds.filter(
+              (id) => getThreadFromState(state, id)?.archivedAt != null,
+            );
+            if (archivedChildren.includes(openThreadId)) {
+              await navigateAfterThreadClosed(
+                openThreadId,
+                routeVersionAtDispatch,
+                new Set([...(options?.excludedThreadIds ?? []), threadId, ...archivedChildren]),
+              );
+            }
+          }
+        }
         return true;
       };
       return runArchive().finally(() => {
@@ -854,6 +930,8 @@ export function useSidebarThreadActions(input: {
     },
     [
       appSettings.archiveDeletesOrphanedWorktree,
+      appSettings.nestAgentCreatedThreads,
+      collectChildThreadIdsArchivedWith,
       releaseArchivedWorktree,
       navigateAfterThreadClosed,
     ],
@@ -907,12 +985,16 @@ export function useSidebarThreadActions(input: {
   );
 
   const showArchiveUndoToast = useCallback(
-    (threadId: ThreadId, archiveSequence: number, options?: { returnToThreadOnUndo?: boolean }) => {
+    (
+      threadId: ThreadId,
+      archiveSequence: number,
+      options?: { returnToThreadOnUndo?: boolean; childThreadCount?: number },
+    ) => {
+      const childThreadCount = options?.childThreadCount ?? 0;
       toastManager.add({
         id: `archive-undo:${threadId}:${randomUUID()}`,
         timeout: 0,
-        // Covers swipe/Escape dismissal as well as the visible timer. A pending
-        // Undo must never turn a disappearing toast into a cleanup request.
+        // Covers swipe/Escape dismissal too; a pending Undo must never turn a disappearing toast into a cleanup request.
         onClose: () => {
           if (archiveUndoPendingThreadIdsRef.current.has(threadId)) return;
           releaseArchivedWorktree(threadId, archiveSequence);
@@ -921,6 +1003,13 @@ export function useSidebarThreadActions(input: {
           allowCrossThreadVisibility: true,
           dismissAfterVisibleMs: ARCHIVE_UNDO_TOAST_DURATION_MS,
           archiveUndo: {
+            ...(childThreadCount > 0
+              ? {
+                  message: t("workspace:toast_archivedWithChildThreads", {
+                    count: childThreadCount,
+                  }),
+                }
+              : {}),
             onNoUndo: () => releaseArchivedWorktree(threadId, archiveSequence),
             onUndo: () =>
               restoreArchivedThreadFromToast({
@@ -934,18 +1023,22 @@ export function useSidebarThreadActions(input: {
         },
       });
     },
-    [navigate, releaseArchivedWorktree, restoreArchivedThreadFromToast],
+    [navigate, releaseArchivedWorktree, restoreArchivedThreadFromToast, t],
   );
 
   const archiveThreadWithUndo = useCallback(
     async (threadId: ThreadId) => {
       try {
         const returnToThreadOnUndo = routeThreadId === threadId;
+        const childThreadCount = collectChildThreadIdsArchivedWith(threadId).length;
         const archived = await archiveThread(threadId, { waitForUndo: true });
         if (archived) {
           const archiveSequence = archiveCleanupSequenceByThreadIdRef.current.get(threadId);
           if (archiveSequence !== undefined) {
-            showArchiveUndoToast(threadId, archiveSequence, { returnToThreadOnUndo });
+            showArchiveUndoToast(threadId, archiveSequence, {
+              returnToThreadOnUndo,
+              childThreadCount,
+            });
           }
         }
       } catch (error) {
@@ -957,7 +1050,7 @@ export function useSidebarThreadActions(input: {
         });
       }
     },
-    [archiveThread, routeThreadId, showArchiveUndoToast, t],
+    [archiveThread, collectChildThreadIdsArchivedWith, routeThreadId, showArchiveUndoToast, t],
   );
 
   const confirmAndArchiveThread = useCallback(
@@ -966,8 +1059,14 @@ export function useSidebarThreadActions(input: {
       if (!thread) return;
       if (appSettings.confirmThreadArchive) {
         const api = readNativeApi();
+        const childThreadCount = collectChildThreadIdsArchivedWith(threadId).length;
         const confirmationMessage = [
-          t("workspace:archiveThread", { value0: thread.title }),
+          childThreadCount > 0
+            ? t("workspace:archiveThreadWithChildren", {
+                value0: thread.title,
+                count: childThreadCount,
+              })
+            : t("workspace:archiveThread", { value0: thread.title }),
           t("workspace:confirmation_bulkArchiveDescription"),
         ].join("\n");
         const confirmed = api
@@ -979,7 +1078,13 @@ export function useSidebarThreadActions(input: {
         throw new Error("This computer is no longer available. Reconnect before archiving.");
       await archiveThreadWithUndo(threadId);
     },
-    [archiveThreadWithUndo, appSettings.confirmThreadArchive, sidebarThreadSummaryById, t],
+    [
+      archiveThreadWithUndo,
+      appSettings.confirmThreadArchive,
+      collectChildThreadIdsArchivedWith,
+      sidebarThreadSummaryById,
+      t,
+    ],
   );
 
   const archiveAllThreadsInProject = useCallback(
@@ -1017,14 +1122,18 @@ export function useSidebarThreadActions(input: {
       let archivedCount = 0;
       let failureCount = 0;
       const excludedThreadIds = new Set(projectThreads.map((thread) => thread.id));
-      for (const thread of projectThreads) {
+      // Children first: a creator's archive would take them along and fail theirs.
+      for (const threadId of orderAgentCreatedChildrenFirst(
+        [...excludedThreadIds],
+        sidebarThreads,
+      )) {
         try {
-          if (await archiveThread(thread.id, { excludedThreadIds })) archivedCount += 1;
+          if (await archiveThread(threadId, { excludedThreadIds })) archivedCount += 1;
           else failureCount += 1;
         } catch (error) {
           failureCount += 1;
           console.error("Failed to archive thread during bulk archive", {
-            threadId: thread.id,
+            threadId,
             projectId,
             error,
           });
@@ -1105,8 +1214,7 @@ export function useSidebarThreadActions(input: {
       }
 
       const deletedIds = new Set<ThreadId>(projectThreads.map((thread) => thread.id));
-      // Built once, outside the loop's `try`: React Compiler cannot lower a conditional spread
-      // inside a try block and would skip this hook entirely.
+      // Built outside the try: React Compiler cannot lower a conditional spread inside a try and would skip this hook.
       const worktreeCleanupOverride = options?.worktreeCleanupMode
         ? { worktreeCleanupMode: options.worktreeCleanupMode }
         : {};

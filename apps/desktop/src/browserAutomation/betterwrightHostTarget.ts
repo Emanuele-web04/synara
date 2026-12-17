@@ -10,15 +10,9 @@ type OpenedConnection = Awaited<ReturnType<typeof openBetterwrightConnection>>;
 
 export interface SynaraHostTarget extends HostTarget {
   run: NonNullable<HostTarget["run"]>;
-  /** Immediately revoke every transport this adapter vended; callers race worker shutdown. */
   revokeAll(cancel?: boolean): Promise<void>;
 }
 
-/**
- * Synara's HostTarget adapter. Browser tabs share a persistent Electron
- * session, whose persistent guard covers navigations, subresources, WebSockets,
- * and workers. Worker rotation revokes control without closing page requests.
- */
 export function synaraHostTarget(
   contents: WebContents,
   options: {
@@ -72,9 +66,6 @@ export function synaraHostTarget(
 
   return {
     connect({ proxyUrl }) {
-      // Serializing connects prevents parallel opens from overwriting lease
-      // ownership. Revocation uses the separate lease queue so a stalled CDP
-      // open cannot prevent teardown.
       const result = connecting.then(async () => {
         if (!proxyUrl) throw new Error("Browser network guard is unavailable.");
         assertAvailable();
@@ -111,7 +102,6 @@ export function synaraHostTarget(
             close: () => closeConnection(connection, false),
           };
         } catch (error) {
-          // Failed setup or open must not strand the session's turn.
           await changeLease(async () => {
             if (connections.size === 0) await releaseLease();
           });
@@ -140,9 +130,6 @@ export function synaraHostTarget(
     revokeAll(cancel = true) {
       revoked = true;
       lifetime.abort(new Error("Browser control was interrupted."));
-      // Cancel in-flight leases without waiting for them: a never-settling
-      // open must not stall teardown. connect() refuses to vend once its
-      // opening settles. No later connect may revive this target.
       for (const opening of pending) {
         void opening.then(
           (connection) => connection.close(true).catch(() => {}),

@@ -1,11 +1,11 @@
 import "../../index.css";
 
-import { useState } from "react";
+import { type ReactNode, Suspense, use, useState } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { ChatPaneKeepAliveProvider, KeptChatPane } from "./ChatPaneKeepAlive";
+import { ChatPaneKeepAliveProvider, KeptChatPane, KeptChatPanesHold } from "./ChatPaneKeepAlive";
 
 let mounts = 0;
 
@@ -22,31 +22,46 @@ function Chat({ label }: { label: string }) {
   );
 }
 
-// Two surfaces with unrelated element structures around the slot, like the single chat
-// surface and the split view.
 function Harness({
   surface = "single",
   splitThreadId = "thread-a",
+  splitReady,
 }: {
   surface?: "single" | "split" | "parked";
   splitThreadId?: string;
+  splitReady?: Promise<void>;
 }) {
   return (
     <ChatPaneKeepAliveProvider>
       {surface === "parked" ? null : surface === "split" ? (
-        <section>
-          <div>
+        <Suspense fallback={<KeptChatPanesHold />}>
+          <SplitSurface ready={splitReady}>
             <KeptChatPane slotKey="pane-1" threadId={splitThreadId}>
               <Chat label="split" />
             </KeptChatPane>
-          </div>
-        </section>
+          </SplitSurface>
+        </Suspense>
       ) : (
         <KeptChatPane slotKey="single" threadId="thread-a">
           <Chat label="single" />
         </KeptChatPane>
       )}
     </ChatPaneKeepAliveProvider>
+  );
+}
+
+function SplitSurface({
+  ready,
+  children,
+}: {
+  ready: Promise<void> | undefined;
+  children: ReactNode;
+}) {
+  if (ready) use(ready);
+  return (
+    <section>
+      <div>{children}</div>
+    </section>
   );
 }
 
@@ -77,8 +92,7 @@ async function handoff(
 ) {
   if (move === "moveBefore") {
     await screen.rerender(<Harness surface="parked" />);
-    // Give Chromium a paint to apply inert before adoption. Vitest's polling
-    // matchers advance fake timers, so wait for these real frames directly.
+    // Chromium needs a paint to apply inert before adoption; polling matchers advance fake timers, so wait for real frames.
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     });
@@ -157,13 +171,32 @@ describe("chat pane keep-alive", () => {
     },
   );
 
+  it("keeps the pane for a replacing surface that suspends past the grace period", async () => {
+    const screen = await render(<Harness />);
+    try {
+      const before = chat();
+      let load!: () => void;
+      const splitReady = new Promise<void>((resolve) => {
+        load = resolve;
+      });
+      await screen.rerender(<Harness surface="split" splitReady={splitReady} />);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(document.querySelector('[aria-label="chat"]')).toBe(before);
+      load();
+      await expect.element(page.getByText("split")).toBeInTheDocument();
+      expect(chat()).toBe(before);
+      expect(page.getByLabelText("chat").all()).toHaveLength(1);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("mounts a fresh pane when the replacing slot shows another thread", async () => {
     const screen = await render(<Harness />);
     try {
       const before = chat().dataset.mount;
       await screen.rerender(<Harness surface="split" splitThreadId="thread-b" />);
       await expect.element(page.getByText("split")).toBeInTheDocument();
-      // The released pane waits out its grace period, then is unmounted.
       await expect.poll(() => page.getByLabelText("chat").all().length).toBe(1);
       expect(chat().dataset.mount).not.toBe(before);
     } finally {

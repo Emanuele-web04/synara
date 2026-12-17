@@ -1,10 +1,3 @@
-/**
- * Provider event logger helper.
- *
- * Best-effort writer for observability logs. Each record is formatted as a
- * single effect-style text line in a thread-scoped file. Failures are
- * downgraded to warnings so provider runtime behavior is unaffected.
- */
 import path from "node:path";
 
 import type { ThreadId } from "@synara/contracts";
@@ -129,8 +122,7 @@ function makeThreadWriter(input: {
     }
 
     const sink = sinkResult.sink;
-    // Batch writes with a one-shot timer armed only while lines are buffered,
-    // avoiding a perpetual per-thread 200ms Effect fiber once a thread goes idle.
+    // One-shot timer armed only while lines are buffered avoids a perpetual per-thread 200ms fiber once a thread goes idle.
     let pending: string[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     let closed = false;

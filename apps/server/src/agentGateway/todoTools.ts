@@ -36,12 +36,7 @@ export interface TodoToolsInput {
   ) => Effect.Effect<OrchestrationThreadShell, unknown, never>;
 }
 
-/**
- * Hard cap on the to-dos one `synara_list_todos` response carries. Past it the
- * read reports `truncated: true` so the caller narrows by project instead.
- */
 const MAX_LISTED_TODOS = 200;
-/** A list row carries a notes preview; selecting one to-do by id returns its notes whole. */
 const LISTED_NOTES_PREVIEW_CHARS = 500;
 
 const TODO_FIELD_PROPERTIES = {
@@ -58,17 +53,11 @@ const TODO_FIELD_PROPERTIES = {
   priority: { type: "string", enum: TodoPriority.literals },
 } as const;
 
-/**
- * The to-do id a create request maps to. Derived from the caller's thread and its
- * requestId, so a retried call lands on the to-do the first one stored instead of
- * adding a second.
- */
 function todoIdForRequest(callerThreadId: string, requestId: string): TodoId {
   const digest = createHash("sha256").update(`${callerThreadId}\n${requestId}`).digest("hex");
   return TodoId.makeUnsafe(`todo:${digest.slice(0, 32)}`);
 }
 
-/** Copies the listed args that were sent; null counts as sent only for `nullable` keys. */
 function pickSentArgs(
   args: Record<string, unknown>,
   keys: ReadonlyArray<string>,
@@ -94,7 +83,6 @@ function toToolTodo(todo: Todo, options?: { readonly previewNotes?: boolean }) {
     priority: todo.priority,
     projectId: todo.projectId,
     dueDate: todo.dueDate,
-    // The chat the user handed this to-do to, when there is one.
     threadId: todo.threadId,
     completed: todo.completedAt !== null,
     completedAt: todo.completedAt,
@@ -106,8 +94,6 @@ function toToolTodo(todo: Todo, options?: { readonly previewNotes?: boolean }) {
 export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<ToolEntry> {
   const { todos, snapshotQuery, workspacePaths, requireThreadShell } = input;
 
-  // Tool args are untrusted agent input: the arg readers and the contract schemas
-  // throw on a bad value, and this turns that into a tool error.
   const readArgs = <A>(read: () => A): Effect.Effect<A, ToolInputError> =>
     Effect.try({
       try: read,
@@ -119,7 +105,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
 
   const toToolError = (error: unknown) => new ToolInputError(errorText(error));
 
-  /** The project when it is one the Tasks view lists; null for a container or a missing row. */
   const findOrdinaryProject = (projectId: ProjectId) =>
     snapshotQuery.getProjectShellById(projectId).pipe(
       Effect.mapError(toToolError),
@@ -136,7 +121,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
       ),
     );
 
-  /** A project the caller named must be one the user can see a to-do filed under. */
   const requireOrdinaryProject = (rawProjectId: unknown) =>
     Effect.gen(function* () {
       if (typeof rawProjectId !== "string" || rawProjectId.trim().length === 0) {
@@ -155,11 +139,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
       return projectId;
     });
 
-  /**
-   * Where a new to-do is filed: the named project, none when the caller passed null,
-   * and otherwise the caller's own project. A caller in a managed chat or Studio
-   * container has no project the Tasks view lists, so its to-dos are filed under none.
-   */
   const resolveNewTodoProject = (rawProjectId: unknown, callerThreadId: string) => {
     if (rawProjectId === null) return Effect.succeed(null);
     if (rawProjectId !== undefined) return requireOrdinaryProject(rawProjectId);
@@ -217,8 +196,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
           }),
         );
         const todo = yield* todos.create(fields).pipe(Effect.mapError(toToolError));
-        // A retried create returns the stored to-do. A different title means the
-        // requestId was reused for another to-do, which would otherwise vanish silently.
         if (todo.title !== fields.title) {
           return yield* Effect.fail(
             new ToolInputError(
@@ -316,8 +293,6 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
     handler: (args) =>
       Effect.gen(function* () {
         const todoId = yield* readArgs(() => readStringArg(args, "todoId", { required: true })!);
-        // Only these fields are the agent's to change: the chat link and its delegation
-        // state are set by the user handing the to-do over in the Tasks view.
         const changes = pickSentArgs(
           args,
           ["title", "notes", "priority", "dueDate", "projectId", "completed"],

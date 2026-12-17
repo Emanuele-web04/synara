@@ -17,7 +17,10 @@ import {
 } from "react";
 import type { EditorLeaveGuard } from "../EditorWorkspaceView";
 
-import { closeDockTerminalPane } from "../../hooks/useTerminalSurfaceController";
+import {
+  closeDockTerminalPane,
+  toggleDockTerminalPane,
+} from "../../hooks/useTerminalSurfaceController";
 import { useAppSettings } from "../../appSettings";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import type { DiffRouteSearch } from "../../diffRouteSearch";
@@ -143,6 +146,7 @@ const EditorWorkspaceView = lazy(() =>
   })),
 );
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
+const ArtifactDockPane = lazy(() => import("../artifacts/ArtifactDockPane"));
 const CanvasDockPane = lazy(() => import("../canvas/CanvasDockPane"));
 const GitPanel = lazy(() => import("./GitPanel"));
 const DockExplorerPane = lazy(() =>
@@ -171,9 +175,7 @@ function shouldAcceptDockWidth({
   const previousSidebarWidth = wrapper.style.getPropertyValue("--sidebar-width");
   return canComposerHandlePanelWidth({
     nextWidth,
-    // The dock coexists only with the single-pane chat, but dock sidechat
-    // panes mount their own composer forms — scope the probe so it always
-    // measures the main composer instead of "first form in the document".
+    // Dock sidechat panes mount their own composer forms, so the probe is scoped to the main composer.
     paneScopeId: SINGLE_CHAT_PANE_SCOPE_ID,
     applyWidth: (width) => {
       wrapper.style.setProperty("--sidebar-width", `${width}px`);
@@ -215,6 +217,7 @@ export function SingleChatSurface(props: {
   const openPane = useRightDockStore((store) => store.openPane);
   const toggleSingletonPane = useRightDockStore((store) => store.toggleSingletonPane);
   const closePane = useRightDockStore((store) => store.closePane);
+  const removePane = useRightDockStore((store) => store.removePane);
   const movePane = useRightDockStore((store) => store.movePane);
   const setActivePane = useRightDockStore((store) => store.setActivePane);
   const setDockOpen = useRightDockStore((store) => store.setDockOpen);
@@ -228,11 +231,7 @@ export function SingleChatSurface(props: {
   const draftThread = useComposerDraftStore(
     (store) => store.draftThreadsByThreadId[props.threadId] ?? null,
   );
-  // Defer a draft on the first mount so the shell can paint. Once mounted,
-  // DeferredChatView keeps the view alive when navigating between tabs.
   const isDraftThread = draftThread !== null;
-  // File preview must follow the same runtime cwd as chat markdown, diffs, and git:
-  // worktree-backed threads resolve links against their materialized worktree.
   const workspaceRoot = resolveFilePreviewWorkspaceRoot({
     projectCwd: activeProject?.cwd ?? null,
     threadEnvMode: threadWorkspaceMetadata.envMode ?? draftThread?.envMode ?? null,
@@ -278,8 +277,6 @@ export function SingleChatSurface(props: {
     baseRev: DiffEditBaseRev;
     returnMode: "file" | "diff";
   } | null>(null);
-  // This route component is reused across thread navigations; reload the
-  // persisted editor view state when the thread changes.
   const editorViewStateThreadIdRef = useRef(props.threadId);
   useEffect(() => {
     if (editorViewStateThreadIdRef.current === props.threadId) {
@@ -287,12 +284,8 @@ export function SingleChatSurface(props: {
     }
     editorViewStateThreadIdRef.current = props.threadId;
     const persisted = readEditorViewState(props.threadId);
-    // Re-seed editor view state from storage asynchronously so the reset is not a
-    // synchronous setState in the effect body; both setters are user-mutable
-    // elsewhere, so deriving here would mean stamping the thread key in every one.
+    // Re-seeded asynchronously: both setters are user-mutable elsewhere, so deriving would mean stamping the thread key in each.
     const timer = window.setTimeout(() => {
-      // Keep the current set when the persisted one matches (usually both empty): a fresh
-      // identity would re-render this surface and the chat on every thread switch.
       setEditorExpandedDirectories((current) => {
         const next = persisted?.expandedDirectories ?? [];
         return current.size === next.length && next.every((directory) => current.has(directory))
@@ -350,8 +343,6 @@ export function SingleChatSurface(props: {
     activePane,
   });
 
-  // Bridge the dock's active browser/diff pane back into the panelState shape the
-  // chat shell still consumes (diff badge, toggle pressed state, transcript gating).
   const chatPanelState: SplitViewPanePanelState = {
     panel:
       activePane && (activePane.kind === "browser" || activePane.kind === "diff")
@@ -382,6 +373,10 @@ export function SingleChatSurface(props: {
   const handleToggleRightDock = () => {
     setDockOpen(props.threadId, !dockState.open);
   };
+  const handleToggleDockTerminal = () => {
+    requestImmediateDockHydration("terminal");
+    toggleDockTerminalPane(props.threadId);
+  };
   const handleOpenBrowserUrl = () => {
     requestImmediateDockHydration("browser");
     openPane(props.threadId, { kind: "browser" });
@@ -394,8 +389,6 @@ export function SingleChatSurface(props: {
       diffFilePath: filePath ?? null,
     });
   };
-  // Stable identities: these feed memoized result rows in the search palette,
-  // so recreating them per render would defeat the rows' React.memo bailout.
   const handleOpenWorkspaceSearchFile = useCallback(
     (relativePath: string) => {
       requestImmediateDockHydration("file");
@@ -413,16 +406,10 @@ export function SingleChatSurface(props: {
     [requestImmediateDockHydration, openPane, props.threadId],
   );
 
-  // Ctrl/Cmd+P opens the file-name search palette; Ctrl/Cmd+Shift+F opens the
-  // snippet (content) search. Registered with capture so it wins over page-level
-  // defaults (print, browser find) while the chat surface is mounted. Resolve through
-  // the configured keybindings so Settings and keybindings.json can rebind or unassign
-  // these actions, while the shipped !terminalFocus guard keeps shell input intact.
+  // Registered with capture so it wins over page-level defaults (print, browser find) while the chat surface is mounted.
   const shortcutConfig = useQuery(serverConfigQueryOptions());
   const searchKeybindings = shortcutConfig.data?.keybindings ?? EMPTY_KEYBINDINGS;
   useEffect(() => {
-    // Editor view returns before rendering the palette, so leave its shortcuts
-    // available to the editor instead of swallowing them invisibly.
     if (editorViewActive) return;
 
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -454,9 +441,7 @@ export function SingleChatSurface(props: {
     });
   };
 
-  // Chat-owned actions that replace the editor (file links, diff toggles,
-  // turn diffs) run through the editor's own dirty/saving guard, since they
-  // change state on the same route and the router blocker cannot see them.
+  // These chat actions change state on the same route, so the router blocker cannot see them and the editor's dirty guard runs.
   const editorLeaveGuardRef = useRef<EditorLeaveGuard | null>(null);
   const guardEditorLeave = (run: () => void) => {
     const guard = editorLeaveGuardRef.current;
@@ -604,9 +589,6 @@ export function SingleChatSurface(props: {
     addChatFileComment(props.threadId, comment);
   };
 
-  // Hover warm-up shared by both surfaces' file openers: file contents land in
-  // the React Query cache and the matching Shiki highlighter loads, so the
-  // preview paints instantly on click.
   const prefetchOpenerFile = (path: string) => {
     if (!workspaceRoot || resolveWorkspaceDirectoryOpenTarget(path, workspaceRoot) !== null) {
       return;
@@ -616,10 +598,6 @@ export function SingleChatSurface(props: {
       prefetchWorkspaceFile(queryClient, workspaceRoot, relativePath);
     }
   };
-  // Chat surface: file references open in the right-dock file pane, while the
-  // workspace root and explicit directory references open in Explorer.
-  // Other references retain the existing dock file preview and external-editor
-  // fallback behavior.
   const handoffFolderExternally = (path: string, position?: { x: number; y: number }): void => {
     void showExternalFolderMenu({ path, position });
   };
@@ -644,9 +622,6 @@ export function SingleChatSurface(props: {
         requestExplorerReveal(props.threadId, directoryPath);
         return true;
       }
-      // In-workspace references map to relative paths for the file-read RPC;
-      // binary previews in a session's scratch workspace (outside the chat
-      // workspace) open by absolute path through the local-image route.
       const targetPath = resolveDockFileOpenTarget(path, workspaceRoot);
       if (!targetPath) {
         return false;
@@ -656,8 +631,6 @@ export function SingleChatSurface(props: {
       openPane(props.threadId, { kind: "file", filePath: targetPath });
       return true;
     },
-    // Stat the reference before opening a file tab so folders route to Explorer
-    // or the external editor without ever flashing a file pane.
     openFileReference: async (path, beforeOpen, position) => {
       const directoryPath = resolveWorkspaceDirectoryOpenTarget(path, workspaceRoot);
       if (directoryPath !== null) {
@@ -689,28 +662,16 @@ export function SingleChatSurface(props: {
         if (entry.kind === "directory") {
           return openDockDirectory(path, position);
         }
-      } catch {
-        // Older hosts or a transient stat failure: let the file pane surface
-        // the real read/grant error instead of blocking the reference.
-      }
+      } catch {}
       openFilePane();
       return true;
     },
     prefetchFile: prefetchOpenerFile,
   };
-  // Folder references without a trailing separator reach the file preview as a
-  // normal read. The preview reports the directory error here so the dock can
-  // replace that tab with Explorer, or hand an out-of-workspace folder to the
-  // external editor instead of leaving a read error on screen.
   const handleDockOpenDirectory = (paneId: string, path: string): boolean => {
-    // The destination is Explorer or the external editor, never this file tab.
-    // Close it before the handoff so a slow or failed editor launch cannot
-    // leave a stale loading/error pane that later clicks only re-focus.
     closePane(props.threadId, paneId);
     return openDockDirectory(path);
   };
-  // Editor surface: the center file pane is already the file viewer, so file
-  // references select into it instead of opening a dock pane.
   const editorFileOpener: WorkspaceFileOpener = {
     openFile: (path, beforeOpen) => {
       if (!workspaceRoot) {
@@ -742,9 +703,7 @@ export function SingleChatSurface(props: {
             handoffFolderExternally(path, position);
             return true;
           }
-        } catch {
-          // Fall through to the normal file selection.
-        }
+        } catch {}
       }
       handleSelectEditorFile(relativePath, beforeOpen);
       return true;
@@ -860,8 +819,6 @@ export function SingleChatSurface(props: {
           }
         : null,
   });
-  // An agent's canvas work opens the canvas beside its chat, like its browser and device work;
-  // never without Synara Pro (the host sends no canvas activity then either).
   const canvasAccess = useDesignCanvasAccess();
   useCanvasPaneOpenRequests({
     onOpenPaneRequested:
@@ -876,10 +833,7 @@ export function SingleChatSurface(props: {
   });
   const excludedThreadIds = new Set<ThreadId>([props.threadId]);
 
-  // Sidechat tab labels only need thread titles, so subscribe to the coarse
-  // sidebar-summary selector (turn-level changes) instead of the full thread
-  // selector, which re-emits on every streaming token of any thread and would
-  // otherwise re-render the entire chat surface + right dock + active pane.
+  // Use the coarse sidebar-summary selector: the full thread selector re-emits on every streaming token of any thread.
   const threadSummaries = useStore(useMemo(() => createSidebarThreadSummariesSelector(), []));
   const existingThreadIds = useMemo(
     () => new Set(threadSummaries.map((thread) => thread.id)),
@@ -890,7 +844,7 @@ export function SingleChatSurface(props: {
     dockState,
     existingThreadIds,
     threadsHydrated,
-    closePane,
+    removePane,
   });
   const editorProjectOptions = projects.flatMap((project) =>
     project.kind === "project" ? [{ id: project.id, name: project.name }] : [],
@@ -935,14 +889,12 @@ export function SingleChatSurface(props: {
     [dockState.panes, threadSummaries],
   );
 
-  // The pull request pane is a singleton, so at most one tab needs the live state glyph.
   const pullRequestPane = dockState.panes.find(
     (pane) => pane.kind === "pullRequest" && pullRequestDetailInputFromPane(pane) !== null,
   );
   const pullRequestPaneStateIcon = usePullRequestPaneStateIcon(
     pullRequestPane ? pullRequestDetailInputFromPane(pullRequestPane) : null,
   );
-  // The canvas tab shows when an agent is working on its work, even from behind another tab.
   const canvasPaneIcons = useMemo(
     () => (canvasAccess === "granted" ? canvasDockPaneIcons(dockState.panes) : undefined),
     [canvasAccess, dockState.panes],
@@ -953,7 +905,6 @@ export function SingleChatSurface(props: {
       : canvasPaneIcons;
 
   const createDockSidechat = async () => {
-    // Reuse /side so the current model, permissions and workspace stay inherited.
     requestImmediateDockHydration("sidechat");
     try {
       const createSidechat = await waitForSidechatCreator(props.threadId);
@@ -1076,11 +1027,7 @@ export function SingleChatSurface(props: {
             <PanelStateMessage>{t("chat:terminalIsSleepingRestoringShortly")}</PanelStateMessage>
           );
         }
-        // Kept mounted across tab switches; visibility toggles the xterm runtime
-        // instead of detaching/reattaching it (avoids the open-lag + fit flicker).
-        // Also sleep it while the dock is collapsed: a closed dock keeps the pane
-        // mounted (offcanvas is CSS-only), so without this the off-screen terminal
-        // would keep WebGL + resize observers alive for nothing.
+        // A closed dock keeps the pane mounted (offcanvas is CSS-only), so sleep the terminal or WebGL and resize observers stay alive.
         return (
           <Suspense fallback={<PanelStateMessage>{t("chat:loadingTerminal")}</PanelStateMessage>}>
             <DockTerminalPane
@@ -1088,7 +1035,7 @@ export function SingleChatSurface(props: {
               hostThreadId={props.threadId}
               projectId={props.projectId}
               isActive={context.isActive && dockState.open}
-              onClosePanel={() => closePane(props.threadId, pane.id)}
+              onClosePanel={() => removePane(props.threadId, pane.id)}
             />
           </Suspense>
         );
@@ -1131,8 +1078,21 @@ export function SingleChatSurface(props: {
         );
       case "subagents":
         return <SubagentsDockPane hostThreadId={props.threadId} />;
+      case "artifact":
+        return pane.artifactId ? (
+          <Suspense
+            fallback={<PanelStateMessage>{t("workspace:artifactLoading")}</PanelStateMessage>}
+          >
+            <ArtifactDockPane
+              threadId={props.threadId}
+              artifactId={pane.artifactId}
+              onClose={() => closePane(props.threadId, pane.id)}
+            />
+          </Suspense>
+        ) : (
+          <RightDockPanePlaceholder kind={pane.kind} />
+        );
       case "canvas":
-        // Without Synara Pro the pane shows the locked view; the canvas itself never mounts.
         if (canvasAccess !== "granted")
           return (
             <CanvasDockPaneLocked
@@ -1174,9 +1134,7 @@ export function SingleChatSurface(props: {
     setActivePane(props.threadId, paneId);
   };
 
-  // The editor file path arrives via the URL, so an attacker-crafted link can
-  // carry traversal segments ("../../etc"). Treat unsafe values as no selection
-  // so neither the ancestor prefetch nor the preview ever queries them.
+  // The editor file path comes from the URL, so a crafted link can carry "../" segments; unsafe values count as no selection.
   const rawEditorFilePath = props.search.editorFilePath ?? null;
   const selectedEditorFilePath =
     rawEditorFilePath !== null && isWorkspaceRelativePathSafe(rawEditorFilePath)
@@ -1192,9 +1150,6 @@ export function SingleChatSurface(props: {
       return;
     }
 
-    // Prefetch every ancestor listing in parallel: the explorer renders one
-    // directory level at a time, so without this each depth waits for the
-    // previous level's response (a per-level request waterfall).
     if (workspaceRoot) {
       for (const parentPath of parentPaths) {
         void queryClient.prefetchQuery(
@@ -1207,8 +1162,6 @@ export function SingleChatSurface(props: {
       }
     }
 
-    // Auto-expand the ancestors a tick later so this is not a synchronous setState
-    // in the effect body; the functional update still merges with any user toggles.
     const expandTimer = window.setTimeout(() => {
       setEditorExpandedDirectories((previous) => {
         let changed = false;
@@ -1277,8 +1230,6 @@ export function SingleChatSurface(props: {
                   onUpdatePanelState={handleUpdateEditorDiffPanelState}
                   liveRefreshEnabled={editorCenterMode === "diff"}
                   onEditFile={handleEditDiffFileInEditorView}
-                  // Keep diff data warm while browsing files so switching to the
-                  // diff tab renders instantly instead of cold-fetching.
                   queriesEnabled
                   hideHeader
                   onRenderableFilesChange={handleEditorDiffFilesChange}
@@ -1318,8 +1269,6 @@ export function SingleChatSurface(props: {
       <div
         className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}
       >
-        {/* Kept alive across the swap with SplitChatSurface: the pane showing this thread
-            there takes the same chat over instead of mounting a new one. */}
         <KeptChatPane slotKey={SINGLE_CHAT_PANE_SCOPE_ID} threadId={props.threadId}>
           <ChatPaneBody
             fileOpener={dockFileOpener}
@@ -1343,6 +1292,7 @@ export function SingleChatSurface(props: {
               panelState={chatPanelState}
               onToggleDiff={handleToggleDiff}
               onToggleRightDock={handleToggleRightDock}
+              onToggleDockTerminal={handleToggleDockTerminal}
               onToggleBrowser={handleToggleBrowser}
               onOpenGitHistory={handleOpenGitHistory}
               onOpenBrowserUrl={handleOpenBrowserUrl}

@@ -131,8 +131,6 @@ const make = Effect.gen(function* () {
         toCheckpoint.status === "missing" &&
         toCheckpoint.checkpointRef.startsWith("provider-diff:") &&
         input.toTurnCount === input.fromTurnCount + 1;
-      // An interrupted turn may have a captured canonical ref while retaining
-      // status missing. Its exact start/ref pair remains a readable single turn.
       const isCapturedInterruptedSnapshot =
         toCheckpoint.status === "missing" &&
         input.toTurnCount === input.fromTurnCount + 1 &&
@@ -193,8 +191,6 @@ const make = Effect.gen(function* () {
               checkpointRef: turnStartCheckpointRef,
             })
           : false;
-      // Missing metadata alone never proves a patch: both an exact turn baseline
-      // and its immutable live/captured ref must exist. Never read today's tree.
       const missingSnapshotExists =
         isLiveSnapshot || isCapturedInterruptedSnapshot
           ? yield* checkpointStore.hasCheckpointRef({
@@ -221,8 +217,6 @@ const make = Effect.gen(function* () {
           typeof raw === "object" &&
           "synaraTruncated" in raw &&
           raw.synaraTruncated === true;
-        // Codex cumulative patches are journal-owned. Other providers keep their
-        // existing captured-ref path; never substitute a newer/other-turn event.
         const originalBytes =
           raw !== null && typeof raw === "object" && "unifiedDiffBytes" in raw
             ? raw.unifiedDiffBytes

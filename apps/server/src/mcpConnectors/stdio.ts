@@ -6,9 +6,7 @@ import { jsonRpcErrorResult, type McpConnectorProxyResult } from "./proxy.ts";
 import type { McpConnectorForwardRequest } from "./runtime.ts";
 import { lazyModule } from "../lazyModule.ts";
 
-// The MCP client and its schemas (with their validators, about 200 modules) are needed
-// only once a local MCP server is actually used, so they load on first use instead of
-// at every backend start.
+// The MCP client and its schemas (about 200 modules) load on first use, not at every backend start.
 const loadMcpSdk = lazyModule(async () => {
   const [client, types] = await Promise.all([
     import("@modelcontextprotocol/sdk/client/index.js"),
@@ -36,14 +34,13 @@ interface StdioSession {
   touched: number;
   active: number;
   stopping: boolean;
+  closing?: Promise<void> | undefined;
   readonly requests: Map<string, AbortController>;
 }
 
 type McpClientConstructor = typeof Client;
 
-// Takes the already-loaded client class: nothing may be awaited between the caller's
-// retirement checks and `owned.add`, or a disconnect could finish in between and the
-// connection would start after its connector was reported removed.
+// Nothing may be awaited between the caller's retirement checks and owned.add, or a disconnect could finish in between.
 async function open(
   config: StdioConfig,
   owned: Set<StdioConnection>,
@@ -64,7 +61,6 @@ async function open(
   }
 }
 
-/** A separate subprocess per provider MCP session; credentials never cross session owners. */
 export class StdioConnectorSessions {
   private readonly sessions = new Map<string, StdioSession>();
   private readonly retired = new Set<string>();
@@ -80,7 +76,6 @@ export class StdioConnectorSessions {
   ) {}
 
   async probe(config: StdioConfig, connectorId: string | null = null): Promise<boolean> {
-    // Before the checks, so they see the state as it is once the library has loaded.
     const { Client: McpClient } = await loadMcpSdk();
     if (this.disposed) throw new StdioUnavailable("The connector runtime is closed.");
     if (connectorId && this.retired.has(connectorId)) return false;
@@ -105,7 +100,6 @@ export class StdioConnectorSessions {
       if (error instanceof StdioUnavailable) return false;
       throw error;
     }
-    // Cleanup failure is not a successful connection or an ordinary offline server.
     await connection.transport.close();
     await connection.client.close();
     this.owned.delete(connection);
@@ -117,7 +111,6 @@ export class StdioConnectorSessions {
     config: StdioConfig,
     request: McpConnectorForwardRequest,
   ): Promise<McpConnectorProxyResult> {
-    // Before any check, so every decision below sees the state as it is after the load.
     const { Client: McpClient, JSONRPCMessageSchema, ResultSchema } = await loadMcpSdk();
     const owner = request.ownerToken;
     if (!owner || !this.ownerActive(owner) || this.disposed || this.retired.has(connectorId))
@@ -158,7 +151,12 @@ export class StdioConnectorSessions {
       }
     }
     const session = request.sessionId ? this.sessions.get(request.sessionId) : undefined;
-    if (!session || session.owner !== owner || session.connectorId !== connectorId)
+    if (
+      !session ||
+      session.stopping ||
+      session.owner !== owner ||
+      session.connectorId !== connectorId
+    )
       return jsonRpcErrorResult(body, "The local MCP session expired. Start a new chat.", 404);
     session.touched = Date.now();
     if (message.id === undefined) {
@@ -268,9 +266,17 @@ export class StdioConnectorSessions {
     };
   }
 
-  private async close(id: string): Promise<void> {
+  private close(id: string): Promise<void> {
     const session = this.sessions.get(id);
-    if (!session) return;
+    if (!session) return Promise.resolve();
+    session.closing ??= this.closeSession(id, session).catch((error: unknown) => {
+      session.closing = undefined;
+      throw error;
+    });
+    return session.closing;
+  }
+
+  private async closeSession(id: string, session: StdioSession): Promise<void> {
     session.stopping = true;
     for (const controller of session.requests.values()) controller.abort();
     await session.transport.close();
@@ -288,7 +294,6 @@ export class StdioConnectorSessions {
         .filter(([, session]) => session.connectorId === connectorId)
         .map(([id]) => this.close(id)),
     );
-    // Also retain and retry handles from failed initialization or health probes.
     await Promise.all(
       [...this.owned]
         .filter((connection) => connection.connectorId === connectorId)
@@ -314,7 +319,6 @@ export class StdioConnectorSessions {
 
   async dispose(): Promise<void> {
     this.disposed = true;
-    // Keep every handle until teardown is proven, including failed initialization/probes.
     await Promise.allSettled([...this.starting.values()].flatMap((starts) => [...starts]));
     await Promise.allSettled([...this.probes]);
     await Promise.all(

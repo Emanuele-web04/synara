@@ -1,6 +1,7 @@
 import {
   AutomationId,
   AutomationSchedule,
+  AutomationWatchGate,
   DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS,
   DEFAULT_AUTOMATION_HEARTBEAT_COOLDOWN_SECONDS,
   DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES,
@@ -25,6 +26,7 @@ import { Effect, Option, Schema } from "effect";
 import type { AutomationServiceShape } from "../automation/Services/AutomationService.ts";
 import { automationMemoryForEnvelope } from "../automation/runEnvelope.ts";
 import { computeAutomationScheduleSpacingSeconds } from "../automation/schedule.ts";
+import { hasWatchGateAccess } from "../automation/watchGateAccess.ts";
 import {
   AUTOMATION_AUTHORING_GUIDANCE,
   AUTOMATION_NAME_AUTHORING_GUIDANCE,
@@ -49,8 +51,6 @@ import {
   type ToolEntry,
 } from "./toolRuntime.ts";
 
-// Target resolution failures keep their structured { code, details } envelope;
-// every other tool failure keeps the established plain-text result.
 const automationToolFailure = (error: unknown) =>
   error instanceof AgentGatewayTargetError
     ? gatewayToolErrorResult(error)
@@ -136,6 +136,76 @@ const COMPLETION_POLICY_INPUT_SCHEMA = {
   ],
 } as const;
 
+const WATCH_GATE_INPUT_SCHEMA = {
+  oneOf: [
+    {
+      type: "object",
+      properties: {
+        type: { const: "pr-checks" },
+        repository: { type: "string", description: '"owner/name" on GitHub.' },
+        number: { type: "number", minimum: 1 },
+      },
+      required: ["type", "repository", "number"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      properties: {
+        type: { const: "branch-head" },
+        branch: { type: "string" },
+        remote: {
+          type: "string",
+          description: "A configured remote's name (e.g. origin); omitted reads the local branch.",
+        },
+        projectId: {
+          type: "string",
+          description:
+            "The repository's project: this chat's project or one linked to it. Omitted tries them in order.",
+        },
+      },
+      required: ["type", "branch"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      properties: {
+        type: { const: "url" },
+        url: { type: "string", description: "A public https URL." },
+      },
+      required: ["type", "url"],
+      additionalProperties: false,
+    },
+  ],
+  description:
+    "Heartbeat only, with a repeating schedule. Synara checks this itself before each tick and wakes the run only when the value changed since the last check (the first check records a baseline; at most 4 wakes a day); the run is told what changed. pr-checks: a PR's state, checks and merge state. branch-head: a branch's head commit. url: an https page's status and content hash. Prefer it over a prompt that polls.",
+} as const;
+
+const requireWatchGateAccess = (watchGate: AutomationWatchGate | null | undefined) =>
+  Effect.gen(function* () {
+    if (!watchGate) return;
+    if (!(yield* hasWatchGateAccess)) {
+      return yield* Effect.fail(
+        new ToolInputError('Argument "watchGate" is only available to Mates on this host.'),
+      );
+    }
+  });
+
+function decodeWatchGate(args: Record<string, unknown>): AutomationWatchGate | null | undefined {
+  if (!hasOwnArg(args, "watchGate")) return undefined;
+  if (args.watchGate === null) return null;
+  const raw = readRecordArg(args, "watchGate");
+  if (!raw) throw new ToolInputError('Argument "watchGate" must be an object or null.');
+  try {
+    return Schema.decodeUnknownSync(AutomationWatchGate)(raw);
+  } catch (error) {
+    throw new ToolInputError(`Invalid watch gate: ${errorText(error)}`);
+  }
+}
+
+function hasOwnArg(args: Record<string, unknown>, name: string): boolean {
+  return Object.prototype.hasOwnProperty.call(args, name) && args[name] !== undefined;
+}
+
 interface AutomationToolDependencies {
   readonly automationService: AutomationServiceShape;
   readonly requireThreadShell: (
@@ -145,7 +215,6 @@ interface AutomationToolDependencies {
     caller: OrchestrationThreadShell,
     target: OrchestrationThreadShell,
   ) => Effect.Effect<void, ToolInputError>;
-  /** Validate an exact target against live discovery and the automation project's workspace. */
   readonly resolveAutomationTarget: (input: {
     readonly target: ModelSelection;
     readonly projectId: ProjectId;
@@ -235,7 +304,6 @@ function readWorktreeMode(args: Record<string, unknown>): AutomationWorktreeMode
 }
 
 function readMode(args: Record<string, unknown>): AutomationDefinition["mode"] {
-  // The default stays "heartbeat" for callers written before modes existed.
   const raw = readStringArg(args, "mode") ?? "heartbeat";
   if (raw !== "heartbeat" && raw !== "standalone" && raw !== "dedicated") {
     throw new ToolInputError('Argument "mode" must be "heartbeat", "standalone", or "dedicated".');
@@ -244,7 +312,6 @@ function readMode(args: Record<string, unknown>): AutomationDefinition["mode"] {
 }
 
 function readMemoryContent(args: Record<string, unknown>): string {
-  // "content" is the legacy name of "memory"; accept both so older callers keep working.
   const value = args.memory ?? args.content;
   if (typeof value !== "string") {
     throw new ToolInputError('Argument "memory" must be a string.');
@@ -286,8 +353,7 @@ export function makeAgentGatewayAutomationTools(
   ) =>
     Effect.gen(function* () {
       if (definition.sourceThreadId === caller.id) return;
-      // A standalone run executes in a per-run thread that matches neither source nor
-      // target, so without this branch an automation could never retire itself.
+      // A standalone run's per-run thread matches neither source nor target, so this lets an automation retire itself.
       const callerRun = yield* automationService
         .resolveCallerRun({
           callerThreadId: ThreadId.makeUnsafe(context.callerThreadId),
@@ -361,6 +427,7 @@ export function makeAgentGatewayAutomationTools(
               "Idle seconds required on the continued thread (excluding this automation's own runs) before a heartbeat or dedicated run may start. Defaults to min(60, schedule spacing).",
           },
           maxIterations: { type: "number", minimum: 1 },
+          watchGate: WATCH_GATE_INPUT_SCHEMA,
           stopAfterConsecutiveFailures: {
             type: ["number", "null"],
             minimum: 1,
@@ -424,8 +491,6 @@ export function makeAgentGatewayAutomationTools(
         const explicitMaxIterations = readNullablePositiveInteger(args, "maxIterations");
         const maxIterations =
           explicitMaxIterations ??
-          // A run that keeps appending to one thread is a loop, so it gets a default cap;
-          // a fresh thread per run is a recurring task and stays unbounded.
           (fastSchedule
             ? DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS
             : automationContinuesThread(mode)
@@ -440,6 +505,8 @@ export function makeAgentGatewayAutomationTools(
             ? DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES
             : requestedFailureThreshold;
         const completionPolicy = decodeCompletionPolicy(args) ?? { type: "none" as const };
+        const watchGate = decodeWatchGate(args) ?? null;
+        yield* requireWatchGateAccess(watchGate);
         const notificationPolicy = readNotificationPolicy(args) ?? "all";
         const suggested = readBooleanArg(args, "suggested") ?? false;
         const requestedEnabled = readBooleanArg(args, "enabled");
@@ -450,8 +517,6 @@ export function makeAgentGatewayAutomationTools(
         }
         const enabled = requestedEnabled ?? !suggested;
         const explicitTarget = readModelSelectionArg(args, "target");
-        // A cooldown longer than the schedule spacing would silently degrade the
-        // requested cadence to cooldown cadence, so the default is capped at the spacing.
         const defaultCooldownSeconds =
           scheduleSpacingSeconds === null
             ? DEFAULT_AUTOMATION_HEARTBEAT_COOLDOWN_SECONDS
@@ -471,8 +536,6 @@ export function makeAgentGatewayAutomationTools(
         let targetThreadId: ThreadId | null;
         let worktreeMode: AutomationWorktreeMode;
         let executionThread: OrchestrationThreadShell;
-        // Only heartbeat takes an existing thread. Standalone and dedicated both open their
-        // own, so both configure a project and a worktree mode.
         if (automationRequiresTargetThread(mode)) {
           if (args.projectId !== undefined || args.worktreeMode !== undefined) {
             throw new ToolInputError(
@@ -518,9 +581,6 @@ export function makeAgentGatewayAutomationTools(
           executionThread = caller;
         }
 
-        // An explicit standalone/dedicated target is validated against live provider
-        // availability, discovery, and the automation project's workspace before create.
-        // Heartbeats already rejected an explicit target above.
         const modelSelection =
           explicitTarget === undefined
             ? executionThread.modelSelection
@@ -539,29 +599,33 @@ export function makeAgentGatewayAutomationTools(
         if (fastSchedule) acknowledgedRisks.push("fast-interval");
 
         const definition = yield* automationService
-          .create({
-            projectId,
-            sourceThreadId: ThreadId.makeUnsafe(context.callerThreadId),
-            name,
-            prompt,
-            schedule,
-            enabled,
-            modelSelection,
-            runtimeMode: executionThread.runtimeMode,
-            interactionMode: executionThread.interactionMode === "plan" ? "plan" : "default",
-            mode,
-            targetThreadId,
-            proposalState: suggested ? "pending" : null,
-            notificationPolicy,
-            heartbeatCooldownSeconds,
-            maxIterations,
-            stopAfterConsecutiveFailures,
-            completionPolicy,
-            worktreeMode,
-            acknowledgedRisks,
-          })
+          .create(
+            {
+              projectId,
+              sourceThreadId: ThreadId.makeUnsafe(context.callerThreadId),
+              name,
+              prompt,
+              schedule,
+              enabled,
+              modelSelection,
+              runtimeMode: executionThread.runtimeMode,
+              interactionMode: executionThread.interactionMode === "plan" ? "plan" : "default",
+              mode,
+              targetThreadId,
+              proposalState: suggested ? "pending" : null,
+              notificationPolicy,
+              heartbeatCooldownSeconds,
+              maxIterations,
+              stopAfterConsecutiveFailures,
+              completionPolicy,
+              worktreeMode,
+              acknowledgedRisks,
+              ...(watchGate ? { watchGate } : {}),
+            },
+            { reuseMatchingHeartbeat: true },
+          )
           .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
-        if (suggested) {
+        if (definition.proposalState === "pending") {
           yield* surfaceAutomationProposal({
             callerThreadId: caller.id,
             definition,
@@ -577,6 +641,7 @@ export function makeAgentGatewayAutomationTools(
         return mcpToolResultJson({
           automationId: definition.id,
           name: definition.name,
+          ...(definition.reused ? { reused: true } : {}),
           mode: definition.mode,
           schedule: definition.schedule,
           targetThreadId: definition.targetThreadId,
@@ -586,6 +651,7 @@ export function makeAgentGatewayAutomationTools(
           proposalState: definition.proposalState ?? null,
           enabled: definition.enabled,
           modelSelection: definition.modelSelection,
+          watchGate: definition.watchGate ?? null,
         });
       }).pipe(Effect.catch((error) => Effect.succeed(automationToolFailure(error)))),
   };
@@ -626,6 +692,7 @@ export function makeAgentGatewayAutomationTools(
             maxIterations: definition.maxIterations,
             notificationPolicy: definition.notificationPolicy ?? "all",
             modelSelection: definition.modelSelection,
+            watchGate: definition.watchGate ?? null,
           })),
         });
       }).pipe(Effect.catch((error) => Effect.succeed(automationToolFailure(error)))),
@@ -653,9 +720,6 @@ export function makeAgentGatewayAutomationTools(
         const automationId = readStringArg(args, "automationId", { required: true })!;
         const caller = yield* requireThreadShell(context.callerThreadId);
         const { definition } = yield* requireAutomationDefinition(automationId);
-        // Automations that run in their own threads are project resources, so any caller in
-        // the project may read one. Heartbeat automations write into somebody's thread and
-        // stay restricted to callers authorized for that thread.
         const projectScopedRead =
           !automationRequiresTargetThread(definition.mode) &&
           definition.projectId === caller.projectId;
@@ -711,6 +775,11 @@ export function makeAgentGatewayAutomationTools(
               'Declarative retirement rule, available in every mode. "ai-evaluated" checks stopWhen against each successful run and disables the automation when it matches, so the stop condition does not depend on the run remembering to cancel itself. Defaults to {"type":"none"}.',
           },
           fastInterval: { type: "boolean" },
+          watchGate: {
+            ...WATCH_GATE_INPUT_SCHEMA,
+            oneOf: [...WATCH_GATE_INPUT_SCHEMA.oneOf, { type: "null" }],
+            description: `${WATCH_GATE_INPUT_SCHEMA.description} Omitted keeps the current gate; null removes it.`,
+          },
         },
         required: [
           "automationId",
@@ -775,6 +844,8 @@ export function makeAgentGatewayAutomationTools(
         if (notificationPolicy === undefined) {
           throw new ToolInputError('Missing required argument "notificationPolicy".');
         }
+        const watchGate = decodeWatchGate(args);
+        yield* requireWatchGateAccess(watchGate);
         const explicitTarget = readModelSelectionArg(args, "target");
         if (explicitTarget !== undefined && automationRequiresTargetThread(definition.mode)) {
           throw new ToolInputError(
@@ -801,6 +872,7 @@ export function makeAgentGatewayAutomationTools(
             completionPolicy,
             acknowledgedRisks,
             ...(modelSelection !== undefined ? { modelSelection } : {}),
+            ...(watchGate !== undefined ? { watchGate } : {}),
           })
           .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
         return mcpToolResultJson({ definition: updated });

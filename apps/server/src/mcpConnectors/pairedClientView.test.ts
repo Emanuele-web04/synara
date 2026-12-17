@@ -83,7 +83,6 @@ describe("proposalForPairedClient", () => {
       state: "pending",
       name: "Vercel",
       presetId: "vercel",
-      // Older hosts omit transport for remote HTTP connectors.
       transport: "remote-http",
       origin: "https://mcp.example.com",
       authKind: "oauth",

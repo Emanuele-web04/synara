@@ -22,7 +22,6 @@ const SavedRecapSlot = Schema.Struct({
   to: RecapDateTime,
 });
 
-/** Account-private snapshots; never exposed by public profile routes. */
 export const SavedInboxRecapPayload = Schema.Struct({
   ...StatsGetRecapResult.fields,
   generatedAt: RecapDateTime,
@@ -67,7 +66,6 @@ export const SavedInboxRecapPayload = Schema.Struct({
 
 export const SaveInboxRecapRequest = Schema.Struct({
   sourceHostId: Schema.String.check(Schema.isUUID(undefined)),
-  /** The working day in the source timezone (Inbox starts its day at 04:00). */
   day: Schema.String.check(
     Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
     Schema.makeFilter(
@@ -124,7 +122,6 @@ export const SaveInboxRecapRequest = Schema.Struct({
 );
 export type SaveInboxRecapRequest = typeof SaveInboxRecapRequest.Type;
 
-/** The desktop broker must not upload a pending save under a different login. */
 export const AccountSaveInboxRecapInput = Schema.Struct({
   request: SaveInboxRecapRequest,
   expectedUserId: boundedTrimmedNonEmptyString(256),

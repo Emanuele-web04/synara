@@ -1,12 +1,3 @@
-// FILE: codexHomePaths.ts
-// Purpose: Pure helpers that mirror how codexAppServerManager.ts decides which
-//          CODEX_HOME directory the codex app-server child process runs against.
-//          Centralizing this lets consumers outside the manager (the local image
-//          allowlist, image-path predictions, etc.) stay in sync with the actual
-//          runtime so they don't 404 paths Codex legitimately wrote.
-// Layer: Server utility for paths and account-home identity.
-// Exports: overlay constants, base/overlay home resolvers, write-home + allowlist helpers.
-
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -18,12 +9,10 @@ export const SYNARA_CODEX_HOME_OVERLAY_DIR = "codex-home-overlay";
 export const SYNARA_CODEX_HOME_ACCOUNT_OVERLAYS_DIR = "accounts";
 const CODEX_IMPORT_HOME_NAME = "codex-imports";
 
-/** Native history created by external Codex imports lives under this server's state. */
 export function resolveCodexImportHome(stateDir: string): string {
   return path.join(stateDir, CODEX_IMPORT_HOME_NAME);
 }
 
-/** Each account uses its own config and auth overlay over Synara's import store. */
 export function resolveCodexImportOverlayPath(
   importHome: string,
   sourceConfigPath: string,
@@ -37,7 +26,6 @@ export function resolveCodexImportOverlayPath(
   return path.join(importHome, "overlays", accountKey);
 }
 
-/** A nested Synara must never use the parent instance's private Codex history as an account. */
 export function withoutInheritedCodexImportHome(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const overlay = env.CODEX_HOME?.trim();
   const sqliteHome = env.CODEX_SQLITE_HOME?.trim();
@@ -105,11 +93,6 @@ export function resolveCodexHomeOverlayAccountSegment(
   return `${label}-${digest}`;
 }
 
-/**
- * Returns the home directory that the codex app-server child process actually
- * writes under. Synara keeps its generated config isolated from the user's
- * source Codex home while linking shared state such as authentication.
- */
 export function resolveActiveCodexHomeWritePath(input: CodexHomePathsInput = {}): string {
   const env = input.env ?? process.env;
   const source = resolveBaseCodexHomePath(env, input.homePath);
@@ -136,14 +119,6 @@ export function resolveActiveCodexHomeWritePath(input: CodexHomePathsInput = {})
   return path.resolve(source) === path.resolve(overlay) ? source : overlay;
 }
 
-/**
- * Returns every Codex home directory we should treat as legitimate when
- * allowlisting locally-generated image files: the source home and the overlay
- * home if they are distinct. Callers pre-`realpath`-resolve these as needed.
- *
- * The overlay candidate remains included so generated images from earlier
- * sessions stay serveable until they are removed.
- */
 export function resolveCodexHomeAllowlistCandidates(
   input: CodexHomePathsInput = {},
 ): readonly string[] {

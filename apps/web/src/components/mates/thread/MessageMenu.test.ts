@@ -5,7 +5,6 @@ import { selectedTextIn, type SelectionLike } from "./MessageMenu";
 const row = { id: "row" } as unknown as Node;
 const otherRow = { id: "other" } as unknown as Node;
 
-/** A selection whose one range covers `covers`. */
 function selection(text: string, covers: readonly Node[]): SelectionLike {
   return {
     isCollapsed: text.length === 0,

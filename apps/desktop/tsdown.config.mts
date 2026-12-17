@@ -1,8 +1,3 @@
-// FILE: tsdown.config.ts
-// Purpose: Builds Electron main/preload code and controls diagnostic source maps.
-// Layer: Desktop build config
-// Depends on: tsdown.
-
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -27,8 +22,6 @@ if (
 ) {
   throw new Error("SYNARA_STABLE_ACCOUNT_URL must be an HTTPS account API origin.");
 }
-// The API issuer bound to SYNARA_STABLE_ACCOUNT_URL when the service moved to
-// that address but kept its issuer; stored sign-ins and pairings name it.
 const configuredStableAccountIssuer = process.env.SYNARA_STABLE_ACCOUNT_ISSUER?.trim();
 const stableAccountIssuer = configuredStableAccountIssuer
   ? URL.parse(configuredStableAccountIssuer.replace(/\/+$/, ""))
@@ -57,10 +50,7 @@ const migrationRuntimeSourceDigest = createHash("sha256")
   .update(migrationRuntimeSource, "utf8")
   .digest("hex");
 
-// Only package.json `dependencies` stay external and ship in app.asar (betterwright,
-// electron-updater, undici, ws: none imports Effect or i18next). Everything else,
-// including Effect and i18next, is bundled, which also removes ~150 module loads
-// from Electron main startup.
+// Only package.json `dependencies` stay external; bundling the rest removes ~150 module loads from Electron main startup.
 const shared = {
   format: "cjs" as const,
   outDir: "dist-electron",
@@ -77,6 +67,11 @@ export default defineConfig([
     // Electron exposes this builtin only at runtime; keeping it external avoids
     // asking Rolldown to resolve a package that intentionally does not exist.
     external: ["original-fs"],
+    treeshake: {
+      moduleSideEffects: [
+        { test: /[/\\]packages[/\\]contracts[/\\]src[/\\]index\.ts$/u, sideEffects: false },
+      ],
+    },
     define: {
       // Effect's ConfigProvider reads import.meta; CommonJS has none, which
       // Rolldown would otherwise warn about while emitting the same `{}`.
@@ -101,9 +96,6 @@ export default defineConfig([
   },
   {
     ...shared,
-    // The cross-platform driver host, deployable to a Windows/Linux target:
-    // `node dist-electron/cuaDriverHostStandalone.js --driver <path>`. It
-    // must bundle the shared protocol (no node_modules on the target).
     entry: ["src/cuaDriverHostStandalone.ts"],
     noExternal: (id) => id.startsWith("@synara/"),
     inlineOnly: false,

@@ -201,7 +201,6 @@ describe("project import panel", () => {
       providerInstanceId: "codex",
       externalId: "first-native",
     });
-    // Each batch rescans so counts and "already imported" stay current.
     await vi.waitFor(() => expect(api.listProjectImports).toHaveBeenCalledTimes(2));
     await page.getByRole("button", { name: "Retry failed (1)" }).click();
     await expect
@@ -215,23 +214,26 @@ describe("project import panel", () => {
     expect(onResult).toHaveBeenCalledTimes(2);
   });
 
-  it("finishes the in-flight conversation before stopping and keeps the dialog busy until then", async () => {
-    let finishImport: ((value: typeof imported) => void) | undefined;
-    api.importProject.mockImplementationOnce(
+  it("finishes the in-flight conversations before stopping and keeps the dialog busy until then", async () => {
+    const finishImports: Array<(value: typeof imported) => void> = [];
+    api.importProject.mockImplementation(
       () =>
         new Promise((resolve) => {
-          finishImport = resolve;
+          finishImports.push(resolve);
         }),
     );
     const onBusyChange = vi.fn();
     await render(<ProjectImportPanel onBusyChange={onBusyChange} />);
     await page.getByRole("button", { name: "Import 1 project" }).click();
+    await vi.waitFor(() => expect(api.importProject).toHaveBeenCalledTimes(2));
     await page.getByRole("button", { name: "Stop after current" }).click();
     await expect.element(page.getByRole("status")).toHaveTextContent("Stopping after this");
+    finishImports[0]!(imported);
+    await expect.element(page.getByRole("status")).toHaveTextContent("Stopping after this");
     expect(onBusyChange).toHaveBeenLastCalledWith(true);
-    finishImport?.(imported);
+    finishImports[1]!(imported);
     await expect.element(page.getByRole("status")).toHaveTextContent("Import stopped");
-    expect(api.importProject).toHaveBeenCalledTimes(1);
+    expect(api.importProject).toHaveBeenCalledTimes(2);
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
   });
 
@@ -286,7 +288,6 @@ describe("project import panel", () => {
     await page.getByRole("button", { name: "Refresh" }).click();
     const control = page.getByRole("button", { name: "Continues with Claude Code", exact: true });
     await expect.element(control).toBeVisible();
-    // One control per store that has a choice: Codex has a single account here.
     await expect.element(page.getByRole("button", { name: /^Continues with/ })).toBeVisible();
     await control.click();
     await page.getByRole("menuitemradio", { name: "Claude Code · Work" }).click();

@@ -1,22 +1,8 @@
-/**
- * Stdio-to-HTTP proxy script for the Synara agent gateway.
- *
- * Some MCP clients (ACP agents without `mcpCapabilities.http`) can only spawn
- * stdio MCP servers. This module materializes a small self-contained script
- * (runnable by both Node and Bun via `process.execPath`) that forwards each
- * newline-delimited JSON-RPC message from stdin to the gateway's streamable
- * HTTP endpoint and writes responses back to stdout. The endpoint URL and the
- * per-thread bearer token arrive via environment variables so the script file
- * itself is identical for every session.
- *
- * @module agentGateway/stdioProxyScript
- */
 import { Effect, FileSystem, Path } from "effect";
 
 export const AGENT_GATEWAY_STDIO_PROXY_FILE_NAME = "agent-gateway-mcp-proxy.mjs";
 
-// Kept dependency-free and ES2022-compatible: it must run on whichever
-// node/bun binary happens to back `process.execPath`.
+// Kept dependency-free and ES2022-compatible: it must run on whichever node/bun binary backs process.execPath.
 const STDIO_PROXY_SCRIPT = `// Synara agent gateway stdio<->HTTP MCP proxy (generated file, do not edit).
 const url = process.env.SYNARA_AGENT_GATEWAY_URL;
 let token = process.env.SYNARA_AGENT_GATEWAY_TOKEN;
@@ -112,7 +98,7 @@ async function resolveToken() {
     bootstrapController = controller;
     bootstrapTimeout = setTimeout(() => controller.abort(), BOOTSTRAP_TIMEOUT_MS);
     bootstrapTimeout.unref?.();
-    tokenResolution = (async () => {
+    const resolution = (async () => {
       const bootstrapUrl = new URL(url);
       bootstrapUrl.pathname = bootstrapUrl.pathname.replace(/\\/$/, "") + "/bootstrap";
       bootstrapUrl.search = "";
@@ -123,7 +109,9 @@ async function resolveToken() {
         signal: controller.signal,
       });
       if (!response.ok) {
-        throw new Error("Synara gateway bootstrap failed with HTTP " + response.status);
+        const error = new Error("Synara gateway bootstrap failed with HTTP " + response.status);
+        error.status = response.status;
+        throw error;
       }
       const payload = await response.json();
       if (!isRecord(payload) || typeof payload.bearerToken !== "string") {
@@ -138,10 +126,12 @@ async function resolveToken() {
       if (bootstrapTimeout) clearTimeout(bootstrapTimeout);
       bootstrapTimeout = undefined;
     });
-    // Begin the exchange before the provider can process a prompt or launch
-    // command descendants. Keep the rejection observed even if no JSON-RPC
-    // request has arrived yet; the first request receives the same failure.
-    tokenResolution.catch(() => undefined);
+    tokenResolution = resolution;
+    // A one-use credential refused by the gateway stays invalid. Share that
+    // rejection with later requests; allow a fresh attempt after transient failures.
+    resolution.catch((error) => {
+      if (error?.status !== 401 && tokenResolution === resolution) tokenResolution = undefined;
+    });
   }
   return tokenResolution;
 }
@@ -298,10 +288,6 @@ process.stdin.on("end", async () => {
 });
 `;
 
-/**
- * Write (or refresh) the proxy script under the server state dir and return
- * its absolute path. Idempotent; called once at credentials-layer build.
- */
 export const ensureAgentGatewayStdioProxyScript = Effect.fn(function* (stateDir: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

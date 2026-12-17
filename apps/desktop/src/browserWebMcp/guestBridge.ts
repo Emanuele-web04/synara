@@ -2,11 +2,6 @@ import { contextBridge, ipcRenderer } from "electron";
 
 import { BROWSER_IPC_CHANNELS } from "../ipcChannels";
 
-/**
- * Install the page-facing WebMCP compatibility API and Synara's private bridge
- * in the main world before application scripts run. This function is
- * serialized by Electron, so every helper intentionally lives inside it.
- */
 export function installWebMcpBridgeInMainWorld(hostAllowsCompatibility = false): void {
   type JsonObject = Record<string, unknown>;
   type PageTool = {
@@ -51,10 +46,7 @@ export function installWebMcpBridgeInMainWorld(hostAllowsCompatibility = false):
   const supportsToolsPolicy = permissionsPolicy?.features?.().includes("tools") === true;
   const toolsPolicyAllowed =
     supportsToolsPolicy && permissionsPolicy?.allowsFeature?.("tools") === true;
-  // Native WebMCP owns its own Permissions-Policy enforcement. The compatibility
-  // API must fail closed unless Chromium can positively identify and allow the
-  // draft's `tools` feature; treating an unknown feature as allowed would ignore
-  // a page's policy on Electron versions that predate WebMCP.
+  // Fail closed unless Chromium positively allows the `tools` feature; unknown must not count as allowed on Electron versions predating WebMCP.
   if (!nativeModelContext && !toolsPolicyAllowed && !hostAllowsCompatibility) return;
   if (supportsToolsPolicy && !toolsPolicyAllowed) return;
 
@@ -465,8 +457,7 @@ export function installWebMcpBridgeInMainWorld(hostAllowsCompatibility = false):
   }
 
   let modelContext = nativeModelContext;
-  // The current draft moved ModelContext to Document and accepts an object.
-  // Chromium's earlier navigator API accepted stringified JSON instead.
+  // The current draft puts ModelContext on Document and accepts an object; Chromium's earlier navigator API took stringified JSON.
   const nativeInputFormat = documentModelContext ? "object" : "json-string";
   let implementation: "native" | "compatibility" = "native";
   if (!modelContext) {
@@ -520,8 +511,6 @@ export function installWebMcpBridgeInMainWorld(hostAllowsCompatibility = false):
       origin,
       annotations: {
         readOnlyHint: tool.annotations?.readOnlyHint === true,
-        // All page-provided metadata and results are untrusted to Synara even
-        // when the page author omits the WebMCP hint.
         untrustedContentHint: true,
       },
     };
@@ -589,8 +578,7 @@ export function installWebMcpBridgeInMainWorld(hostAllowsCompatibility = false):
         const rawResult = await context.executeTool(tool, executionInput, {
           signal: controller.signal,
         });
-        // The current draft returns stringified JSON. Accept an object as well
-        // so Synara remains compatible with early-preview Chromium builds.
+        // The current draft returns stringified JSON; also accept an object for early-preview Chromium builds.
         const serializedResult =
           typeof rawResult === "string" ? rawResult : JSON.stringify(rawResult);
         if (
@@ -712,7 +700,4 @@ try {
     func: installWebMcpBridgeInMainWorld,
     args: [hostAllowsCompatibility],
   });
-} catch {
-  // The browser remains usable through DOM automation if the host Chromium
-  // cannot install the compatibility bridge.
-}
+} catch {}

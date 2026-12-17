@@ -1,0 +1,62 @@
+import type {
+  RemoteAccessResult,
+  RemotePairingDevice,
+  RemotePairingStatus,
+} from "@synara/contracts";
+
+type RemoteHostState = Extract<RemoteAccessResult, { kind: "host-state" }>;
+
+export function remotePairingLink(
+  authority: string | undefined,
+  invitation: { code: string; rootFingerprint: string; expiresAt: string },
+): string | null {
+  if (!authority) return null;
+  try {
+    const account = new URL(authority);
+    if (
+      account.protocol !== "https:" ||
+      account.username ||
+      account.password ||
+      account.search ||
+      account.hash ||
+      !["", "/", "/api/v1"].includes(account.pathname)
+    )
+      return null;
+    const payload = new URLSearchParams({
+      v: "1",
+      account: account.origin,
+      code: invitation.code,
+      fingerprint: invitation.rootFingerprint,
+      expires: invitation.expiresAt,
+    });
+    return `synara://connect#${payload}`;
+  } catch {
+    return null;
+  }
+}
+
+export function fingerprintGroups(
+  value: string,
+): readonly { readonly offset: number; readonly text: string }[] {
+  const groups: { offset: number; text: string }[] = [];
+  for (let offset = 0; offset < value.length; offset += 8)
+    groups.push({ offset, text: value.slice(offset, offset + 8) });
+  return groups;
+}
+
+export type PendingApproval = RemotePairingStatus & { readonly pendingDevice: RemotePairingDevice };
+
+export function pendingApprovals(
+  state: RemoteHostState | null,
+  now: number,
+): readonly PendingApproval[] {
+  return (
+    state?.invitations.filter(
+      (entry): entry is PendingApproval =>
+        !entry.revoked &&
+        !entry.approved &&
+        entry.pendingDevice !== null &&
+        Date.parse(entry.expiresAt) > now,
+    ) ?? []
+  );
+}

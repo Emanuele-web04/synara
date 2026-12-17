@@ -1,8 +1,3 @@
-// FILE: usagePricing.test.ts
-// Purpose: LiteLLM rate parsing, model lookup, token pricing, and the daily
-// file-cached price list loader.
-// Layer: Server usage pricing tests
-
 import fs from "node:fs/promises";
 import os from "node:os";
 import nodePath from "node:path";
@@ -45,9 +40,10 @@ const DOCUMENT = {
   "a/conflict": { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 },
   "b/conflict": { input_cost_per_token: 3e-6, output_cost_per_token: 4e-6 },
   "no-output": { input_cost_per_token: 1e-6 },
+  "gemini/gemini-4-argon": { input_cost_per_token: 4e-6, output_cost_per_token: 2e-5 },
+  "reseller/gemini-4-argon": { input_cost_per_token: 5e-6, output_cost_per_token: 2.5e-5 },
 };
 
-/** A document big enough to pass the loader's sanity check. */
 function largeDocument(inputCost: number) {
   return {
     ...DOCUMENT,
@@ -94,6 +90,11 @@ describe("lookupRate", () => {
     expect(lookupRate(table, "Claude-Opus-5-5")).not.toBeNull();
     expect(lookupRate(table, "claude-opus-5-5[1m]")).not.toBeNull();
     expect(lookupRate(table, "claude-opus-5-5-20260301")).not.toBeNull();
+  });
+
+  it("prices a Gemini model without one agreed price at Google's own API price", () => {
+    expect(table.has("gemini-4-argon")).toBe(false);
+    expect(lookupRate(table, "gemini-4-argon")).toMatchObject({ input: 4e-6, output: 2e-5 });
   });
 
   it("never prices synthetic messages or bare family names", () => {
@@ -207,7 +208,6 @@ describe("makeUsagePricingSource", () => {
     await source.load();
     expect(downloads).toBe(1);
 
-    // A new server reads the saved prices instead of downloading again.
     const restarted = makeUsagePricingSource({ stateDir: dir, fetchDocument, now: () => now });
     expect((await restarted.load()).status).toBe("cached");
     expect(downloads).toBe(1);
@@ -228,7 +228,6 @@ describe("makeUsagePricingSource", () => {
     await source.load();
     online = false;
     now += 25 * 60 * 60 * 1000;
-    // Old prices come back at once; the failed refresh then marks them cached.
     expect((await source.load()).table.size).toBeGreaterThan(100);
     await vi.waitFor(async () => expect((await source.load()).status).toBe("cached"));
 

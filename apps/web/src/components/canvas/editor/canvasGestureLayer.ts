@@ -1,28 +1,17 @@
-// FILE: canvasGestureLayer.ts
-// Purpose: What a gesture draws while the pointer moves (the marquee and what it would select,
-//          a layout drop bar, a shape being drawn), written straight to the DOM so a gesture
-//          never re-renders the canvas. Screen pixels, relative to the viewport.
-// Layer: Canvas editor UI (imperative)
-// Exports: createCanvasGestureLayer, CanvasGestureLayer, FlowDrop
-
 import { fillMeasureChip, type MeasureChipContent } from "./CanvasMeasureChip";
 import type { Point, ScreenRect } from "./canvasMeasure";
 
-/** Where a dragged flow layer would land, and how its drag chip reads. */
 export type FlowDrop = {
   frameId: string;
   parentId: string | null;
   beforeId: string | undefined;
   line: ScreenRect;
   container: ScreenRect;
-  /** The pointer, where the drag chip follows it. */
   pointer: Point;
-  /** The dragged layer's name and where it would go: a step in its layout or a new parent. */
   label: string;
   move: string | null;
 };
 
-// The marquee and the layers it would select draw in the selection blue.
 const MARQUEE_CLASS_NAME = "absolute border border-(--canvas-accent) bg-(--canvas-accent)/8";
 const PREVIEW_BOX_CLASS_NAME = "absolute border border-(--canvas-accent)/70";
 const DRAW_CLASS_NAME = "absolute border border-(--canvas-accent) bg-white/40";
@@ -68,7 +57,6 @@ export function createCanvasGestureLayer(container: HTMLElement) {
     show(chip);
   };
   return {
-    /** The marquee, the boxes it would select and, when it selects any, their count. */
     marquee(
       rect: ScreenRect | null,
       picked: readonly ScreenRect[] = [],
@@ -85,7 +73,6 @@ export function createCanvasGestureLayer(container: HTMLElement) {
         showChip(count, { x: pointer.x + 15, y: pointer.y + 11 });
       else hide(chip);
     },
-    /** A layout move's drop bar, its end dots and the drag chip. */
     drop(drop: FlowDrop | null) {
       if (!drop) return hide(dropLine, ...dropEnds, chip);
       const { line } = drop;
@@ -101,19 +88,16 @@ export function createCanvasGestureLayer(container: HTMLElement) {
         { x: drop.pointer.x + 12, y: drop.pointer.y + 18 },
       );
     },
-    /** The container a dragged absolute layer would move into, and its "↳ Card" chip. */
     container(rect: ScreenRect | null, label?: string, pointer?: Point) {
       if (!rect) return hide(target, chip);
       place(target, rect);
       show(target);
       if (label && pointer) showChip({ label }, { x: pointer.x + 12, y: pointer.y + 18 });
     },
-    /** A value beside the pointer (a spacing handle's padding or gap). */
     value(content: MeasureChipContent | null, pointer?: Point) {
       if (!content || !pointer) return hide(chip);
       showChip(content, { x: pointer.x + 12, y: pointer.y + 18 });
     },
-    /** The frame or shape being drawn. */
     draw(rect: ScreenRect | null) {
       if (!rect) return hide(draw);
       place(draw, rect);

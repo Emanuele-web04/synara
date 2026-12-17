@@ -1,6 +1,3 @@
-// FILE: openUsageReactQuery.test.ts
-// Purpose: Locks down OpenUsage polling query gates for privacy-safe usage surfaces.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeFakeWindow } from "../storeTestFixtures";

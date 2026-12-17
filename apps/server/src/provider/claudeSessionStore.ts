@@ -1,9 +1,3 @@
-// FILE: claudeSessionStore.ts
-// Purpose: Reads and copies Claude sessions inside one account's session store.
-// Layer: Provider runtime utility
-// Exports: account environments, store paths, and SDK store queries that never
-//          touch the server's own process.env.
-
 import { promises as fsPromises } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -18,11 +12,7 @@ import { loadClaudeAgentSdk } from "./claudeAgentSdk.ts";
 import { buildClaudeInstanceProcessEnv } from "./claudeEnvironment.ts";
 import { selectClaudeHistoryPage, type ClaudeHistoryPage } from "./claudeHistoryPage.ts";
 
-// The Claude agent SDK resolves its config dir from the process environment
-// (HOME/CLAUDE_CONFIG_DIR). Another account's store must not be reached by
-// mutating the server's process.env — concurrent health checks, text generation,
-// or session startups would observe the wrong Claude account — so store queries
-// run in a short-lived child process that gets the account's environment.
+// The SDK reads its config dir from process env; mutating the server's env would leak accounts, so queries run in a child process.
 const CLAUDE_SESSION_QUERY_SCRIPT = `const [moduleUrl, method, sessionId, optionsJson] = process.argv.slice(2);
 const sdk = await import(moduleUrl);
 const options = JSON.parse(optionsJson);
@@ -50,7 +40,6 @@ interface ClaudeSessionQueryOptions {
   readonly limit?: number;
 }
 
-/** Claude's config dir for an account environment, as the SDK and CLI resolve it. */
 export function claudeConfigDirForEnvironment(environment: NodeJS.ProcessEnv): string {
   return nodePath.resolve(
     environment.CLAUDE_CONFIG_DIR?.trim() ||
@@ -58,9 +47,32 @@ export function claudeConfigDirForEnvironment(environment: NodeJS.ProcessEnv): s
   );
 }
 
-/** The config dir the server process's own SDK calls read. */
 export function ambientClaudeConfigDir(): string {
   return claudeConfigDirForEnvironment(process.env);
+}
+
+/** Check filenames only: a transcript can exist before the SDK can read its metadata. */
+export async function hasClaudeResumeTranscript(
+  sessionId: string,
+  configDir: string,
+): Promise<boolean> {
+  const projects = nodePath.join(configDir, "projects");
+  try {
+    for (const entry of await fsPromises.readdir(projects, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      try {
+        await fsPromises.access(nodePath.join(projects, entry.name, sessionId + ".jsonl"));
+        return true;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      }
+    }
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 export function claudeHistoricalSessionChildEnvironment(
@@ -167,7 +179,6 @@ export function readClaudeSessionMessagePageInEnvironment(input: {
   });
 }
 
-/** Lists one Claude account's sessions, newest first, without touching process.env. */
 export function listClaudeSessionsInEnvironment(
   environment: NodeJS.ProcessEnv,
   options: { readonly limit?: number } = {},
@@ -180,7 +191,6 @@ export function listClaudeSessionsInEnvironment(
   });
 }
 
-/** One session's SDK metadata from an account's store, in a child process when needed. */
 export function readClaudeSessionInfoInEnvironment(input: {
   readonly sessionId: string;
   readonly environment: NodeJS.ProcessEnv | undefined;
@@ -193,7 +203,6 @@ export function readClaudeSessionInfoInEnvironment(input: {
   });
 }
 
-/** Reads one Claude account's session messages, in a child process when needed. */
 export function readClaudeSessionMessagesInEnvironment(input: {
   readonly sessionId: string;
   readonly dir: string | undefined;
@@ -207,10 +216,6 @@ export function readClaudeSessionMessagesInEnvironment(input: {
   });
 }
 
-/**
- * Copies a stopped session into a new session of the same account's store. The
- * SDK fork only reads the source transcript; the original is never resumed.
- */
 export function forkClaudeSessionInEnvironment(input: {
   readonly sessionId: string;
   readonly dir: string | undefined;
@@ -247,11 +252,6 @@ export function claudeHistoricalSessionEnvironment(
   });
 }
 
-/**
- * The store an account environment reads. `environment` is set only when it
- * differs from the server process's own store and must be reached through a
- * child process.
- */
 export function claudeAccountSessionStore(environment: NodeJS.ProcessEnv): {
   readonly configDir: string;
   readonly environment: NodeJS.ProcessEnv | undefined;

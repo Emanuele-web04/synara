@@ -1,19 +1,14 @@
-// FILE: AdvancedSettingsPanel.tsx
-// Purpose: Own advanced settings state and workflows for auth and recovery, plus the
-//          keybindings-file, app-tour, and About rows that other settings pages show.
-// Layer: Settings UI components
-// Exports: AdvancedSettingsPanel, KeybindingsFileSettingsSection, AppTourSettingsRow,
-//          AboutSettingsSection
-
 import { FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useState } from "react";
 
+import { useAppSettings } from "~/appSettings";
 import { logoutCurrentBrowserSession } from "~/authLogout";
 import { useFeatureTourStore } from "~/featureTour/store";
 import { APP_VERSION } from "~/branding";
 import { resolveAndPersistPreferredEditor } from "~/editorPreferences";
+import { BooleanSettingRow } from "~/components/settings/BooleanSettingRow";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { Button } from "~/components/ui/button";
@@ -28,7 +23,6 @@ import { useSettingsRestoreSignal } from "./SettingControls";
 import { SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
 
-/** The persisted `keybindings.json`, opened in the preferred editor. Shown on Keyboard shortcuts. */
 export function KeybindingsFileSettingsSection(props: { resetEpoch: number }) {
   const { t } = useTranslation();
   const configQuery = useQuery(serverConfigQueryOptions());
@@ -99,7 +93,6 @@ export function KeybindingsFileSettingsSection(props: { resetEpoch: number }) {
   );
 }
 
-/** Replays the feature tour. Shown under General › Getting started. */
 export function AppTourSettingsRow() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -113,8 +106,6 @@ export function AppTourSettingsRow() {
           size="sm"
           variant="outline"
           onClick={() => {
-            // The tour points at the workspace's sidebar and rail, so leave Settings
-            // first; the chat sidebar is not mounted here.
             void navigate({ to: "/" }).then(() => useFeatureTourStore.getState().open());
           }}
         >
@@ -125,7 +116,6 @@ export function AppTourSettingsRow() {
   );
 }
 
-/** Version and release history. Shown on the About page. */
 export function AboutSettingsSection(props: { onOpenReleaseHistory: () => void }) {
   const { t } = useTranslation();
   return (
@@ -154,12 +144,31 @@ export function AboutSettingsSection(props: { onOpenReleaseHistory: () => void }
   );
 }
 
+function DesktopQuitSettingsSection() {
+  const binding = useAppSettings();
+
+  if (!window.desktopBridge) return null;
+
+  return (
+    <SettingsSection title="settings:advanced_preferences">
+      <BooleanSettingRow
+        {...binding}
+        id="setting-ask-before-quitting"
+        settingKey="askBeforeQuitting"
+        title="settings:quit_askBeforeQuitting"
+        description="settings:quit_askBeforeQuittingDescription"
+        resetLabel="settings:quit_askBeforeQuittingReset"
+        ariaLabel="settings:quit_askBeforeQuitting"
+      />
+    </SettingsSection>
+  );
+}
+
 export function AdvancedSettingsPanel(props: { active: boolean; resetEpoch: number }) {
   const { t } = useTranslation();
 
   const authSessionQuery = useQuery(serverAuthSessionQueryOptions());
   const syncServerReadModel = useStore((store) => store.syncServerReadModel);
-  // Keep these subscriptions inside the only panel that uses recovery eligibility.
   const threadShells = useStore(useMemo(() => createThreadShellsSelector(), []));
   const allThreadsMessageless = useStore(useMemo(() => createAllThreadsMessagelessSelector(), []));
   const projectCount = useStore((store) => store.projects.length);
@@ -237,6 +246,7 @@ export function AdvancedSettingsPanel(props: { active: boolean; resetEpoch: numb
 
   return (
     <div className="space-y-6">
+      <DesktopQuitSettingsSection />
       {authSessionQuery.data?.authenticated ? (
         <SettingsSection title="settings:session">
           <SettingsRow

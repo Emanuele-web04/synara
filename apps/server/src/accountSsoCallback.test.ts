@@ -28,7 +28,6 @@ describe("createPkcePair", () => {
     expect(pair.codeChallenge).toBe(
       createHash("sha256").update(pair.codeVerifier).digest("base64url"),
     );
-    // RFC 7636 bounds the verifier at 43–128 characters.
     expect(pair.codeVerifier.length).toBeGreaterThanOrEqual(43);
     expect(pair.codeVerifier.length).toBeLessThanOrEqual(128);
   });
@@ -56,10 +55,8 @@ describe("startSsoCallbackListener", () => {
     const listener = await startListener();
     const response = await callback(listener, { code: "authz_123", state: STATE });
     expect(response.status).toBe(200);
-    // The page never echoes the code.
     expect(await response.text()).not.toContain("authz_123");
     await expect(listener.waitForCode()).resolves.toBe("authz_123");
-    // Single-use: the listener is down after the outcome.
     await expect(callback(listener, { code: "again", state: STATE })).rejects.toThrow();
   });
 

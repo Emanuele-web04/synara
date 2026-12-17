@@ -41,11 +41,6 @@ const RUNTIME_MODE_PRESENTATION_KEYS = {
   },
 } as const;
 
-/**
- * Where a mode maps onto a provider's own mechanism, say what that provider does. Claude and
- * Codex implement the three modes differently (Claude Code's permission modes vs Codex's
- * sandbox + approval policy); every other provider keeps the generic wording.
- */
 const PROVIDER_RUNTIME_MODE_DESCRIPTION_KEYS: Partial<
   Record<ProviderKind, Record<RuntimeMode, string>>
 > = {

@@ -1,9 +1,3 @@
-// FILE: AccountFooterControl.tsx
-// Purpose: The rail's account entry point — a signed-in avatar opening the
-// account menu, or a signed-out user icon opening the local-mode menu. Settings
-// lives inside both menus.
-// Layer: Web account feature (sidebar footer).
-
 import { useNavigate } from "@tanstack/react-router";
 import {
   Menu,
@@ -48,7 +42,64 @@ function settingsShortcutLabel(): string {
 
 export function AccountFooterControl() {
   const account = useAccount();
-  return account.me ? <SignedInFooter /> : <SignedOutFooter />;
+  if (account.me) return <SignedInFooter />;
+  // A read that has not answered is not a sign-out; the local sign-in menu made a slow launch network look like a lost session.
+  if (!account.signedOut)
+    return (
+      <AccountStatusUnknownFooter
+        unavailable={account.statusUnavailable === true}
+        retry={() => void account.refetchStatus?.()}
+      />
+    );
+  return <SignedOutFooter />;
+}
+
+function AccountStatusUnknownFooter({
+  unavailable,
+  retry,
+}: {
+  readonly unavailable: boolean;
+  readonly retry: () => void;
+}) {
+  const label = unavailable ? "Account unavailable" : "Checking your account";
+
+  return (
+    <Menu>
+      <SidebarIconButton
+        render={<MenuTrigger />}
+        icon={UserIcon}
+        iconClassName="size-5"
+        label={label}
+        className={appRailButtonClassName(false)}
+      />
+      <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
+        <MenuGroup>
+          <div className="flex flex-col gap-0.5 px-2 py-1.5">
+            <span className="text-ui font-medium text-foreground">{label}</span>
+            <span className="text-ui-sm leading-snug text-muted-foreground">
+              {unavailable
+                ? "Synara could not check your sign-in status."
+                : "Reaching your account…"}
+            </span>
+          </div>
+          {unavailable ? (
+            <div className="px-2 pt-1 pb-1.5">
+              <MenuItem
+                className="w-full justify-center rounded-lg border border-transparent bg-primary text-primary-foreground data-highlighted:bg-primary/90 data-highlighted:text-primary-foreground"
+                onClick={retry}
+              >
+                Retry now
+              </MenuItem>
+            </div>
+          ) : null}
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
+          <AccountSettingsMenuItem />
+        </MenuGroup>
+      </ComposerPickerMenuPopup>
+    </Menu>
+  );
 }
 
 function SignedInFooter() {
@@ -60,19 +111,14 @@ function SignedInFooter() {
   const me = account.me;
   if (!me) return null;
 
-  // Only a known non-Alto plan swaps Usage for the upgrade; an unknown plan (loading,
-  // failed, no billing in this build) keeps Usage so nothing flickers. Settings shows
-  // the plan only outside workspace frames, so the row matches that.
+  // Only a known non-Alto plan swaps Usage for the upgrade; an unknown plan keeps Usage so nothing flickers.
   const offerAlto = plan !== null && !plan.granted && readWorkspaceFrame() === undefined;
 
   const profile = me.profile ?? null;
   const publicUrl = profileShareUrl(profile, me.publicProfileAvailable);
   const displayName = profile?.displayName ?? me.name;
   const avatarColor = profile?.avatarColor ?? DEFAULT_MENU_AVATAR_COLOR;
-  // With a profile, its resolved avatarUrl is the one source of truth (it
-  // already reflects the chosen source: uploaded object, provider picture,
-  // or null for the initials placeholder). Pre-onboarding there is no
-  // profile yet, so the provider picture is the best available image.
+  // With a profile its avatarUrl is the single source of truth; pre-onboarding the provider picture is the best available image.
   const avatarImage = profile ? (profile.avatarUrl ?? null) : (me.image ?? null);
 
   return (
@@ -101,16 +147,11 @@ function SignedInFooter() {
               {profile ? `@${profile.handle} · ${me.email}` : me.email}
             </span>
           </div>
-          {/* The workspace row is deliberately absent: host ownership is
-              org-keyed server-side, but workspace switching is not a shipped
-              surface yet — a single always-checked row reads as a selector
-              that goes nowhere. Reintroduce it when multi-workspace ships. */}
+          {/* The workspace row is absent: switching is not shipped and one always-checked row reads as a selector that goes nowhere. */}
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
           {offerAlto ? (
-            // Opens the Alto plans in Settings › Usage & limits; Usage itself stays
-            // one tab away there and in the Settings sidebar.
             <MenuItem className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME} onClick={plan.open}>
               <SidebarContextMenuIcon icon={ArrowUpCircleIcon} />
               <span>{t("common:account_upgradeToAlto")}</span>
@@ -124,8 +165,6 @@ function SignedInFooter() {
               <span>Usage</span>
             </MenuItem>
           )}
-          {/* Saved publication can outlive Alto access. Only offer the online
-              link when the account service confirms the page is available. */}
           {profile ? (
             publicUrl ? (
               <MenuItem
@@ -150,9 +189,6 @@ function SignedInFooter() {
               <span>Finish setting up</span>
             </MenuItem>
           )}
-          {/* Hosts are an account concept (ADR 0002 — they follow the owner),
-              so the account menu is where they belong; the signed-out menu
-              deliberately has no equivalent. */}
           <MenuItem
             className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
             onClick={() => void navigate({ to: "/settings", search: { section: "connections" } })}
@@ -160,19 +196,11 @@ function SignedInFooter() {
             <SidebarContextMenuIcon icon={GlobeIcon} />
             <span>Connections</span>
           </MenuItem>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings" })}
-          >
-            <SidebarContextMenuIcon icon={SettingsIcon} />
-            <span>Settings</span>
-            <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
-          </MenuItem>
+          <AccountSettingsMenuItem />
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          {/* Sign-out also unlinks this machine's host (ADR 0015): its key
-              leaves the directory and other devices' sessions to it end. */}
+          {/* Sign-out also unlinks this machine's host (ADR 0015): its key leaves the directory and other devices' sessions to it end. */}
           <MenuItem variant="destructive" onClick={() => void signOutWithToast(account)}>
             <span>Sign out</span>
           </MenuItem>
@@ -183,7 +211,6 @@ function SignedInFooter() {
 }
 
 function SignedOutFooter() {
-  const navigate = useNavigate();
   const openSignIn = useAccountDialogStore((state) => state.openSignIn);
 
   return (
@@ -216,16 +243,23 @@ function SignedOutFooter() {
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings" })}
-          >
-            <SidebarContextMenuIcon icon={SettingsIcon} />
-            <span>Settings</span>
-            <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
-          </MenuItem>
+          <AccountSettingsMenuItem />
         </MenuGroup>
       </ComposerPickerMenuPopup>
     </Menu>
+  );
+}
+
+function AccountSettingsMenuItem() {
+  const navigate = useNavigate();
+  return (
+    <MenuItem
+      className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+      onClick={() => void navigate({ to: "/settings" })}
+    >
+      <SidebarContextMenuIcon icon={SettingsIcon} />
+      <span>Settings</span>
+      <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
+    </MenuItem>
   );
 }

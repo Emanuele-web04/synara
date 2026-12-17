@@ -1,12 +1,3 @@
-/* FILE: mateInfo.css
-   Purpose: A mate's info panel (MateInfoPanel.tsx), docked on the right of its chat: round grey
-            icon buttons at its top corners, the mate's face and name centered over the app's
-            SegmentedPicker (Activity | Library); the Library's SearchInput and FilterPillGroup
-            bring their own styles. Then rounded grey cards of one-line rows. Beside the chat it
-            pushes it; on a narrow window it lies over the chat's right edge. Its width slides
-            with the disclosure width motion (disclosureMotion.ts); the content keeps its own
-            width so nothing reflows while it slides. Kit tokens only (kit/holobot.css). */
-
 .hb .mate-info {
   --mate-info-width: 340px;
   position: relative;
@@ -22,14 +13,11 @@
   width: var(--mate-info-width);
   max-width: 100vw;
   height: 100%;
-  /* Starts under the window's top strip, as the chat's rows do, so the buttons and the face
-     never sit on the title bar. */
   padding-top: var(--app-top-strip-height, 0px);
   border-left: var(--hb-hairline) solid var(--hb-border);
   color: var(--foreground);
   font-family: var(--font-ui-family);
 }
-/* Too narrow to share the window with the chat: over its right edge, on the page's surface. */
 @media (max-width: 960px) {
   .hb .mate-info {
     position: absolute;
@@ -73,7 +61,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Library: the kinds and the sort button, under the search. */
 .hb .mate-info__filters {
   display: flex;
   align-items: center;
@@ -84,7 +71,6 @@
   margin-left: auto;
 }
 
-/* Cards of rows. */
 .hb .mate-info__group {
   margin-top: var(--hb-gutter);
 }

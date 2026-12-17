@@ -1,8 +1,3 @@
-// FILE: markdownPlainText.test.ts
-// Purpose: Verifies the Markdown-to-one-line reduction and grapheme-safe cap shared by
-//          notification bodies and thread reply previews.
-// Layer: Shared runtime utility tests
-
 import { describe, expect, it } from "vitest";
 import {
   markdownFirstLine,
@@ -80,6 +75,25 @@ describe("markdownFirstLine", () => {
         "\n```ts\nconst a = 1;\n```\n---\n| a | b |\n|---|---|\n\nAll green now.\nNext line",
       ),
     ).toBe("All green now.");
+  });
+
+  it("resolves reference links and images against the whole message's definitions", () => {
+    expect(
+      markdownFirstLine(
+        "See [the release][release] and [notes].\n\n[release]: https://x.dev/r\n[notes]: https://x.dev/n",
+      ),
+    ).toBe("See the release and notes.");
+    expect(
+      markdownFirstLine(
+        "![build result][img]\n\nThe build is green.\n\n[img]: https://x.dev/b.png",
+      ),
+    ).toBe("The build is green.");
+  });
+
+  it("leaves a bracket that no definition names, or that only code defines, as written", () => {
+    expect(markdownFirstLine("Use [x] here.\n\n```\n[x]: https://x.dev\n```")).toBe(
+      "Use [x] here.",
+    );
   });
 
   it("is empty when there is no prose line", () => {

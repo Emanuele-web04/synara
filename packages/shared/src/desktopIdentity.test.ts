@@ -1,4 +1,3 @@
-// Protects packaged app identity, immutable flavor routing and separate storage contracts.
 import { describe, expect, it } from "vitest";
 
 import {

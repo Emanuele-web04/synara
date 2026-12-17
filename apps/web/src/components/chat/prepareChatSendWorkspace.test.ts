@@ -5,9 +5,10 @@ import {
   type GitListBranchesResult,
 } from "@synara/contracts";
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { gitQueryKeys } from "~/lib/gitReactQuery";
+import { useProjectEnvironmentStore } from "../../projectEnvironmentStore";
 import type { Project, Thread } from "../../types";
 import { prepareChatSendWorkspace } from "./prepareChatSendWorkspace";
 
@@ -27,7 +28,6 @@ const project: Project = {
   scripts: [],
 };
 
-/** A checkout without a listed current branch is detached or unborn. */
 function branchList(current: string | null): GitListBranchesResult {
   return {
     isRepo: true,
@@ -92,7 +92,22 @@ function prepare(
   });
 }
 
+beforeEach(() => {
+  useProjectEnvironmentStore.setState(useProjectEnvironmentStore.getInitialState(), true);
+});
+
 describe("preparing a new worktree chat", () => {
+  it("starts an unselected base from the project's last pick without checkout changes", async () => {
+    const queryClient = new QueryClient();
+    vi.spyOn(queryClient, "fetchQuery").mockResolvedValue(branchList("topic"));
+    useProjectEnvironmentStore.getState().setProjectWorktreeBaseBranch(projectId, "main");
+
+    await expect(prepare(null, "topic", queryClient)).resolves.toMatchObject({
+      baseBranchForWorktree: "main",
+      worktreeCopiesLocalChanges: false,
+    });
+  });
+
   it("copies checkout changes when Git supplies the base before the branch list loads", async () => {
     const queryClient = new QueryClient();
     const branchRead = vi.spyOn(queryClient, "fetchQuery").mockResolvedValue(branchList("main"));

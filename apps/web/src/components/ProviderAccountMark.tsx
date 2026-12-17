@@ -1,10 +1,3 @@
-// FILE: ProviderAccountMark.tsx
-// Purpose: How one provider account is drawn where accounts sit side by side. Accounts
-//   are told apart by their name; an optional accent color adds a dot on the provider
-//   icon (model pickers and their triggers) and a wash on the avatar tile (settings).
-// Layer: Shared presentation
-// Depends on: account presentation helpers, provider icons.
-
 import type { ProviderKind } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
@@ -13,14 +6,9 @@ import { cn } from "~/lib/utils";
 
 import { ProviderIcon } from "./ProviderIcon";
 
-/**
- * Dot in the account's accent color. Without an accent it renders nothing, unless
- * `always` asks for a neutral dot (a second account, which must differ from the default).
- */
 export function ProviderAccountDot(props: {
   accentColor?: string | undefined;
   always?: boolean;
-  /** Position, plus a `ring-*` color matching the surface the dot is cut out of. */
   className?: string;
 }) {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
@@ -30,7 +18,6 @@ export function ProviderAccountDot(props: {
       aria-hidden="true"
       data-accent={accentColor}
       style={accentColor ? { backgroundColor: accentColor } : undefined}
-      // The ring takes the surface color, so the dot reads as cut out of the icon.
       className={cn(
         "size-2 rounded-full ring-2 ring-popover",
         !accentColor && "bg-muted-foreground",
@@ -40,8 +27,6 @@ export function ProviderAccountDot(props: {
   );
 }
 
-// Tile that stands for one account in a list: the provider icon on a surface washed
-// with the account's accent when it has one.
 export function ProviderAccountAvatar(props: {
   provider: ProviderKind;
   accentColor?: string | undefined;

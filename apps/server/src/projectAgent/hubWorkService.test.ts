@@ -241,7 +241,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       assert.equal(first.items[0]!.creationSpec.taskKey, "alpha");
       const ids = first.items.map((item) => item.id);
 
-      // A retry in a later wake, under a different request id, must not fork work.
       const wake = yield* h.service.submit({
         ...keyed,
         callerTurnId: TurnId.makeUnsafe(`${h.projectId}:turn:2`),
@@ -253,7 +252,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         ids,
       );
 
-      // A restart reads the same frozen decisions from persistence.
       const restarted = yield* h.restart().submit({
         ...keyed,
         callerTurnId: TurnId.makeUnsafe(`${h.projectId}:turn:3`),
@@ -265,8 +263,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         ids,
       );
 
-      // The key is the server's: the same key with a different plan is refused
-      // instead of creating a second worker.
       assert.equal(
         Exit.isFailure(
           yield* Effect.exit(
@@ -283,7 +279,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         ),
         true,
       );
-      // A refined reason is not a different decision.
       assert.equal(
         (yield* h.service.submit({
           ...keyed,
@@ -296,7 +291,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         })).replayed,
         true,
       );
-      // A key the server cannot freeze is refused, never silently replaced.
       assert.equal(
         Exit.isFailure(
           yield* Effect.exit(
@@ -350,7 +344,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         extended.items.map((item) => item.id),
         [first.items[0]!.id, extended.items[1]!.id],
       );
-      // The frozen task keeps its worker and its position; only the new task is added.
       const frozen = (yield* h.repository.get(first.items[0]!.id))!;
       assert.equal(frozen.workerThreadId, h.workerId);
       assert.equal(frozen.taskIndex, 0);
@@ -376,7 +369,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         },
         64,
       );
-      // Model the pre-upgrade durable record and request receipt together.
       for (const item of initial.items) {
         const { taskKey: _key, taskFingerprint: _fingerprint, ...record } = item;
         yield* h.repository.save({
@@ -415,16 +407,12 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       const first = yield* h.service.submit(plan);
       assert.equal(first.items.length, 2);
       yield* h.setLimits(1);
-      // The frozen plan replays even though the cap no longer admits that many
-      // workers: a replay starts nothing.
       const replayed = yield* h.service.submit({ ...plan, requestId: "cap-replay" });
       assert.equal(replayed.replayed, true);
       assert.deepEqual(
         replayed.items.map((item) => item.id),
         first.items.map((item) => item.id),
       );
-      // Genuinely new work beyond the cap is still refused, even when the same
-      // request also replays frozen tasks.
       assert.equal(
         Exit.isFailure(
           yield* Effect.exit(
@@ -441,7 +429,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         ),
         true,
       );
-      // One new task alongside replays stays within the cap.
       const extended = yield* h.service.submit({
         ...plan,
         requestId: "cap-extended",
@@ -469,13 +456,10 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         const replay = yield* h.service.admitFollowup(command);
         assert.equal(replay?.revision, admission?.revision);
         assert.equal(replay?.admittedAt, admission?.admittedAt);
-        assert.equal(
-          Exit.isFailure(
-            yield* Effect.exit(h.service.admitFollowup({ ...command, commandId: "another" })),
-          ),
-          true,
-        );
-        yield* h.service.recoverFollowupAdmissions(h.projectId);
+        yield* h.service.admitFollowup({ ...command, commandId: "another" });
+        const pending = yield* h.repository.get(claimed!.id);
+        assert.equal(pending?.admissionCommandId, "followup-command");
+        yield* h.restart().recoverFollowupAdmissions(h.projectId);
         const restored = yield* h.repository.get(claimed!.id);
         assert.equal(restored?.state, "working");
         assert.equal(restored?.slotHeld, true);
@@ -484,6 +468,12 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
           ...command,
           commandId: "idle-command",
         });
+        assert.equal(
+          Exit.isFailure(
+            yield* Effect.exit(h.service.admitFollowup({ ...command, commandId: "idle-another" })),
+          ),
+          true,
+        );
         yield* h.service.updateProgress({
           callerThreadId: h.workerId,
           workItemId: claimed!.id,
@@ -624,6 +614,75 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       const settled = yield* h.repository.get(claimed!.id);
       assert.equal(settled?.slotHeld, false);
       assert.equal(settled?.state, "idle");
+      assert.isNotNull(yield* h.service.claimNext(h.projectId));
+    }),
+  );
+
+  it.effect("holds the worker slot while a second follow-up is still dispatching", () =>
+    Effect.gen(function* () {
+      const h = yield* harness("overlapping-steers");
+      yield* h.service.submit(h.input);
+      const claimed = yield* h.service.claimNext(h.projectId);
+      yield* h.service.attachWorker({ workItemId: claimed!.id, workerThreadId: h.workerId });
+      const commandId = CommandId.makeUnsafe("first-steer:send");
+      const messageId = MessageId.makeUnsafe("first-steer:message");
+      const first = yield* h.service.admitFollowup({ threadId: h.workerId, commandId, messageId });
+      const next = {
+        threadId: h.workerId,
+        commandId: CommandId.makeUnsafe("second-steer:send"),
+        messageId: MessageId.makeUnsafe("second-steer:message"),
+      };
+      const second = yield* h.service.admitFollowup(next);
+      yield* h.commandReceipts.insert({
+        commandId,
+        aggregateKind: "thread",
+        aggregateId: h.workerId,
+        acceptedAt: first!.admittedAt!,
+        resultSequence: 1,
+        status: "accepted",
+        error: null,
+        fingerprintVersion: 1,
+        commandFingerprint: "a".repeat(64),
+      });
+      yield* h.messages.upsert({
+        threadId: h.workerId,
+        messageId,
+        turnId: null,
+        role: "user",
+        text: "First steer",
+        startsNewTurn: false,
+        isStreaming: false,
+        source: "native",
+        createdAt: first!.admittedAt!,
+        updatedAt: first!.admittedAt!,
+      });
+      h.setShells([
+        {
+          id: h.workerId,
+          archivedAt: null,
+          session: null,
+          latestTurn: {
+            turnId: TurnId.makeUnsafe("original-provider-turn"),
+            state: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: new Date(Date.parse(first!.admittedAt!) + 1_000).toISOString(),
+            assistantMessageId: null,
+          },
+        } as unknown as OrchestrationThreadShell,
+      ]);
+      yield* h.service.reconcile(h.projectId);
+      assert.isNull(yield* h.service.claimNext(h.projectId));
+      assert.isNotNull(second);
+      assert.equal((yield* h.service.admitFollowup(next))?.admittedAt, second?.admittedAt);
+
+      yield* h.service.releaseFailedFollowup({
+        workItemId: claimed!.id,
+        commandId: next.commandId,
+        admittedAt: second!.admittedAt,
+        expectedRevision: second!.revision,
+      });
+      yield* h.service.reconcile(h.projectId);
       assert.isNotNull(yield* h.service.claimNext(h.projectId));
     }),
   );

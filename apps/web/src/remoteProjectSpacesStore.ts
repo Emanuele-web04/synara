@@ -1,6 +1,3 @@
-// FILE: remoteProjectSpacesStore.ts
-// Purpose: Persists the controlling computer's Space assignments for Remote projects.
-
 import type { SpaceId } from "@synara/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";

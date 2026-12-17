@@ -1,9 +1,3 @@
-// FILE: useRemoteHostState.ts
-// Purpose: This computer's remote-access state (trusted devices, invitations, the
-//          owner's allow switch), polled while the Connections pane shows it.
-// Layer: Web remote-access feature hook
-// Depends on: the owner `remoteAccess` RPC `list` operation.
-
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -42,11 +36,28 @@ export function useRemoteHostState(): {
 
   useEffect(() => {
     mounted.current = true;
-    void refresh();
-    const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
+    const pollIfVisible = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      void refresh();
+    };
+    const handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void refresh();
+      }
+    };
+    pollIfVisible();
+    const timer = setInterval(pollIfVisible, POLL_INTERVAL_MS);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
     return () => {
       mounted.current = false;
       clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
     };
   }, [refresh]);
 

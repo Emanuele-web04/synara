@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// Tables for longchat.mjs results: median (min–max) [raw samples] per build, and the
-// change of the last build's median against the first. A change marked "≈ spread" puts
-// the last median inside the first build's min–max range: no difference shown. Several files are merged, so builds measured in separate
-// sessions can be compared (prefer one session with two --build flags: it alternates).
-//   node benchmarks/desktop-perf/longchat-report.mjs <results.json> [...]
 import { readFileSync } from "node:fs";
 
 import { median } from "./lib/stats.mjs";
@@ -15,7 +10,6 @@ if (files.length === 0) {
 }
 const samples = files.flatMap((file) => {
   const data = JSON.parse(readFileSync(file, "utf8"));
-  // Also reads the pre-suite scratch format ({ runs: [...] }, one build per file).
   return data.samples ?? data.runs.map((run) => ({ ...run, build: data.label }));
 });
 const valid = samples.filter((sample) => !sample.failed);

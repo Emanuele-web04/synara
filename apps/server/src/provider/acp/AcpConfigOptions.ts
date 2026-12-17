@@ -1,9 +1,3 @@
-/**
- * Provider-neutral ACP session-config interpretation, shared by the Droid and
- * OMP ACP support modules.
- *
- * @module AcpConfigOptions
- */
 import { type ProviderModelDescriptor } from "@synara/contracts";
 import type * as Acp from "@agentclientprotocol/sdk";
 

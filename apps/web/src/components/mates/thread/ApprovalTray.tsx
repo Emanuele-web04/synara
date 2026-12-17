@@ -1,13 +1,3 @@
-// FILE: ApprovalTray.tsx
-// Purpose: Over a mate chat's composer, the mate's task threads that wait on an approval (in
-//          place of Synara's list of their approval panels): one opaque surface as wide as the
-//          chat's column, "2 threads need you", then a row per thread with the mate's face, the
-//          task's name and the step it waits on in plain words ("Checking git status · needs
-//          your OK"), and Review, which opens the thread in the task pane, where SynMate's
-//          approval card answers it. The thread open in the task pane is left out.
-// Layer: SynMate thread UI
-// Exports: ApprovalTray
-
 import type { Mate, ThreadId } from "@synara/contracts";
 
 import { useTranslation } from "~/i18n";
@@ -30,7 +20,7 @@ export function ApprovalTray({ mate, ...hub }: HubPendingApprovalsProps & { read
   if (threadIds.length === 0) return null;
   return (
     <section
-      className="approval-tray"
+      className="approval-tray squircle"
       aria-label={t("mates:trayTitle", { count: threadIds.length })}
     >
       <p className="approval-tray__title">{t("mates:trayTitle", { count: threadIds.length })}</p>
@@ -47,7 +37,6 @@ export function ApprovalTray({ mate, ...hub }: HubPendingApprovalsProps & { read
   );
 }
 
-/** A waiting thread: who, which task, which step, and Review (the first one in ink). */
 function TrayRow({
   mate,
   threadId,

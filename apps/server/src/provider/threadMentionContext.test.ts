@@ -74,6 +74,18 @@ describe("thread mention prompt context", () => {
     );
   });
 
+  it("keeps Mate references navigational without loading or forwarding their contents", async () => {
+    const lookup = vi.fn(() => Effect.succeed(Option.none()));
+    const projection = await Effect.runPromise(
+      resolveThreadMentionPromptProjection({
+        mentions: [{ name: "Design Engineer", path: "mate://project-unused" }],
+        snapshotQuery: { getThreadMentionContextById: lookup },
+      }),
+    );
+    expect(lookup).not.toHaveBeenCalled();
+    expect(projection).toEqual({ contextBlocks: [], providerMentions: undefined });
+  });
+
   it("formats a missing thread as a non-fatal context note", async () => {
     const result = await Effect.runPromise(
       resolveThreadMentionPromptProjection({

@@ -2,17 +2,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// Tailwind compiles these variants to `:is(<anchor>:has(…) *)`, `:is(<anchor>:has(…) > *)`
-// or `:is(:where(.group):has(…) *)`. Any one such rule in the stylesheet makes Chrome
-// restyle the whole document on DOM insertions, so every transcript row that mounts
-// while scrolling or opening a chat recalculated ~2,000 elements. Use a descendant
-// subject instead (`[&:has(x)_input]:…`), a CSS variable read by `*:` children, or a
-// named variant from index.css (`project-header-focus:`, `menu-item-has-action:`).
+// Tailwind compiles these variants to rules that make Chrome restyle the whole document on DOM insertions.
 const COSTLY_HAS_VARIANT =
   /(?<![\w[-])(?:(?:group|peer)-has-[^\s"'`]*|(?:not-)?has-[^\s"'`:]*(?:\[[^\s"'`]*?\])?[^\s"'`:]*:\*{1,2}:[^\s"'`]*)/g;
 
-// Samples use "~" for "-": Tailwind scans this file too, and a literal sample would be
-// compiled into a real stylesheet rule and bring the cost back.
+// Samples use ~ for -: Tailwind scans this file, and a literal sample would compile into a real stylesheet rule.
 function unscanned(classes: string[]): string[] {
   return classes.map((name) => name.replaceAll("~", "-"));
 }

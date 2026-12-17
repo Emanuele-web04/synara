@@ -4,6 +4,7 @@ import {
   type RefreshProviderStatusesOptions,
   useRefreshProviderStatusesNow,
 } from "~/hooks/useProviderStatusRefresh";
+import { settleAfter } from "~/lib/settle";
 
 export interface ProviderDetection {
   readonly detecting: boolean;
@@ -20,18 +21,20 @@ export function useProviderDetection(): ProviderDetection {
   const detect = useCallback(
     async (options?: RefreshProviderStatusesOptions) => {
       setPendingProbes((count) => count + 1);
-      // `.finally` instead of try/finally: React Compiler skips components that use it.
-      await (async () => {
-        const statuses = await refreshProviderStatuses(options);
-        if (statuses !== null) {
-          hasSuccessfulResultRef.current = true;
-          setFailed(false);
-        } else if (!hasSuccessfulResultRef.current) {
-          setFailed(true);
-        }
-      })().finally(() => {
-        setPendingProbes((count) => count - 1);
-      });
+      await settleAfter(
+        async () => {
+          const statuses = await refreshProviderStatuses(options);
+          if (statuses !== null) {
+            hasSuccessfulResultRef.current = true;
+            setFailed(false);
+          } else if (!hasSuccessfulResultRef.current) {
+            setFailed(true);
+          }
+        },
+        () => {
+          setPendingProbes((count) => count - 1);
+        },
+      );
     },
     [refreshProviderStatuses],
   );

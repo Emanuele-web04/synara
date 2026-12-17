@@ -1,8 +1,3 @@
-// FILE: KanbanColumn.tsx
-// Purpose: One kanban column — droppable body, sortable draft cards.
-// Layer: UI component (project-board building block)
-// Exports: KanbanColumn, kanbanColumnDropId, parseKanbanColumnDropId
-
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -20,8 +15,6 @@ import { useTranslation } from "~/i18n";
 
 const COLUMN_DROP_ID_PREFIX = "kanban-column";
 const DONE_RENDER_CAP = 30;
-// Done columns grow unbounded; cap the initial render so opening the board
-// stays cheap for long-lived projects.
 
 export function kanbanColumnDropId(projectId: ProjectId, column: KanbanColumnKey): string {
   return `${COLUMN_DROP_ID_PREFIX}|${column}|${projectId}`;
@@ -104,22 +97,14 @@ function KanbanColumnComponent({
   columnKey: KanbanColumnKey;
   cards: readonly KanbanCard[];
   onOpenCard: (card: KanbanCard) => void;
-  /** Right-click handler forwarded to each card's context menu. */
   onCardContextMenu?: ((card: KanbanCard, event: React.MouseEvent) => void) | undefined;
-  /** Keyboard handler forwarded to each card (board: Alt+Arrow draft reorder). */
   onCardKeyDown?: ((card: KanbanCard, event: React.KeyboardEvent) => void) | undefined;
-  /** Draft column in the project board: cards reorder via dnd-kit sortable. */
   sortable?: boolean;
-  /** Project board only — the column body registers as a drop target. */
   droppable?: boolean;
-  /** Card currently being dragged, for drop-target affordances. */
   activeCard?: KanbanCard | null;
-  /** Renders a + button in the column header (Draft column's new-task entry point). */
   onNewCard?: (() => void) | undefined;
   prByThreadId: KanbanCardPrLookup;
-  /** Shared board clock for live elapsed labels. */
   nowMs?: number;
-  /** The review board owns its fold; other boards keep the local Done cap. */
   capDone?: boolean;
 }) {
   const { t } = useTranslation();

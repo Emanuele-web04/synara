@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { describeBackgroundTaskStatus } from "./backgroundTaskRow.logic";
+import { backgroundTaskSubject, describeBackgroundTaskStatus } from "./backgroundTaskRow.logic";
 
 const task = (
   status: "running" | "finished" | "failed" | "stopped",
@@ -15,6 +15,16 @@ const task = (
         ? null
         : "2026-10-10T00:10:17.000Z",
   exitCode: overrides.exitCode ?? null,
+});
+
+describe("backgroundTaskSubject", () => {
+  it("names the command, then the description, then the kind of work", () => {
+    expect(
+      backgroundTaskSubject({ command: "/bin/zsh -lc 'bun run dev'", description: "Server" }),
+    ).toBe("bun run dev");
+    expect(backgroundTaskSubject({ command: null, description: "Server" })).toBe("Server");
+    expect(backgroundTaskSubject({ command: null, description: null })).toBe("Background task");
+  });
 });
 
 describe("describeBackgroundTaskStatus", () => {

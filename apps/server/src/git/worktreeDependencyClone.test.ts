@@ -55,7 +55,6 @@ async function makeGitCheckouts(ignoreDependencies = true) {
   return roots;
 }
 
-// Stands in for clonefile: a recursive copy has the same observable result.
 const copyDirectories: CloneDirectories = async (pairs) => {
   await Promise.all(pairs.map((pair) => fs.cp(pair.source, pair.target, { recursive: true })));
   return pairs.map(() => true);
@@ -183,7 +182,6 @@ describe.runIf(process.platform === "darwin")("cloneWorktreeDependencies", () =>
       ...roots,
       trackedPaths: ["package.json", "bun.lock", "apps/web/package.json"],
       onCloneStart,
-      // The first pair clones; the second leaves a partial tree and reports failure.
       cloneDirectories: async (pairs) => {
         await copyDirectories(pairs);
         return [true, false];
@@ -242,7 +240,6 @@ describe.runIf(process.platform === "darwin")("cloneWorktreeDependencies", () =>
       cloneDirectories: async (pairs) => {
         const result = await cloneDirectoriesWithClonefile(pairs);
         expect(result).toEqual([true]);
-        // A plain rename could replace an empty directory.
         await fs.mkdir(target);
         return result;
       },
@@ -256,9 +253,6 @@ describe.runIf(process.platform === "darwin")("cloneWorktreeDependencies", () =>
     ).toEqual([]);
   });
 
-  // The link scan splits each tree into subtrees for parallel walks; a link must
-  // be found at the top level, inside an expanded store, and deep below it.
-  // These use the real clonefile: fs.cp rewrites relative links as absolute.
   it.each([
     ["at the top level", "absolute-entry.js"],
     ["inside an expanded store directory", ".bun/absolute-entry.js"],

@@ -1,20 +1,15 @@
-// FILE: stepWords.ts
-// Purpose: What a mate is doing, in a few plain words, from one tool step of its running turn
-//          ("Reading README.md", "Checking the changes", "Searching for “login”", "Running the
-//          tests", "Asking Docs QA: “Check the README”"): the typing row shows it under the dots
-//          in place of the tool's command, path or JSON. Ported from HoloBot's step wording
-//          (engine/core/src/agents/step.rs and step/shell.rs). Steps are English, like the app's
-//          tool rows; what the model or the user wrote (a brief, a pattern) is quoted as written.
-//          A failed call reads as what it tried, never as an error.
-// Layer: Web domain logic (pure)
-// Exports: STEP_MAX, StepSource, StepNames, stepWords, commandStep
+// What a mate is doing, in a few plain words, from one tool step of its running turn
+// ("Reading README.md", "Checking the changes", "Searching for “login”", "Running the
+// tests", "Asking Docs QA: “Check the README”"): the typing row shows it under the dots
+// in place of the tool's command, path or JSON. Ported from HoloBot's step wording
+// (engine/core/src/agents/step.rs and step/shell.rs). Steps are English, like the app's
+// tool rows; what the model or the user wrote (a brief, a pattern) is quoted as written.
+// A failed call reads as what it tried, never as an error.
 
 import type { WorkLogEntry } from "../workLog";
 
-/** Longest step, in characters. */
 export const STEP_MAX = 60;
 
-/** What a step is read from: a tool row of the work log. */
 export type StepSource = Pick<
   WorkLogEntry,
   | "toolName"
@@ -27,15 +22,13 @@ export type StepSource = Pick<
   | "detail"
   | "changedFiles"
   | "toolDetails"
+  | "liveActivity"
 >;
 
-/** Names a step uses for the ids a tool takes. */
 export interface StepNames {
-  /** A mate's name by its id (null: not known). */
   readonly mate?: (mateId: string) => string | null;
 }
 
-/** Tools that are bookkeeping, not a step. */
 const SILENT = new Set([
   "TodoWrite",
   "TaskCreate",
@@ -53,7 +46,6 @@ const SILENT = new Set([
 
 const FILES = "Looking through the files";
 
-/** `text` cut to `max` characters; an ellipsis marks the cut. */
 function cut(text: string, max: number): string {
   const chars = [...text];
   return chars.length <= max
@@ -64,7 +56,6 @@ function cut(text: string, max: number): string {
         .trimEnd()}…`;
 }
 
-/** `text` cut to `max` characters, at a word when one ends in its last third. */
 function cutAtWord(text: string, max: number): string {
   const chars = [...text];
   if (chars.length <= max) return text;
@@ -85,7 +76,6 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** `{prefix}“{text}”`, the text's first line cut at a word so the whole fits STEP_MAX. */
 function quoted(prefix: string, text: string): string {
   const room = Math.max(STEP_MAX - [...prefix].length - 2, 8);
   return `${prefix}“${cutAtWord(firstLine(text), room)}”`;
@@ -104,10 +94,10 @@ const GENERIC_FILES = new Set([
   "utils",
 ]);
 
-/** A file's name, with its folder when the name alone says little (`auth/index.ts`). */
 function fileName(path: string): string {
   const parts = path
     .trim()
+    .replaceAll("\\", "/")
     .replace(/\/+$/u, "")
     .split("/")
     .filter((part) => part.length > 0);
@@ -117,7 +107,6 @@ function fileName(path: string): string {
   return cut(folder && GENERIC_FILES.has(stem) ? `${folder}/${last}` : last, 40);
 }
 
-/** A folder as a few words: its last part, `~` for the home folder. */
 function place(path: string): string {
   const trimmed = path.trim().replace(/\/+$/u, "");
   if (trimmed === "~" || /^\/(?:Users|home)\/[^/]+$/u.test(trimmed)) return "~";
@@ -127,7 +116,6 @@ function place(path: string): string {
 
 const isHere = (path: string) => ["", ".", "./"].includes(path.trim());
 
-/** A search pattern as words: `(?i)streak|login` is `streak or login`. */
 function readable(pattern: string): string {
   let text = firstLine(pattern);
   for (const flag of ["(?i)", "(?m)", "(?s)", "(?x)", "\\b", "^", "$"]) {
@@ -138,13 +126,11 @@ function readable(pattern: string): string {
   return words.length > 0 ? words.join(" ") : firstLine(pattern);
 }
 
-/** A glob's alternatives as a list: `{README*,docs/**}` is `README*, docs/**`. */
 function alternatives(pattern: string): string {
   const inner = /^\{([^{}]*)\}$/u.exec(pattern)?.[1];
   return inner === undefined ? pattern : inner.split(",").join(", ");
 }
 
-/** Verbs agents start a description with, in the base form. */
 const VERBS = new Set(
   (
     "add analyze answer apply ask build calculate capture check clean clone commit compare " +
@@ -172,15 +158,12 @@ const DOUBLED = new Set([
   "stop",
 ]);
 
-/** `run` is `running`, `make` `making`, `list` `listing`. */
 function gerund(verb: string): string {
   if (DOUBLED.has(verb)) return `${verb}${verb.at(-1)}ing`;
   if (verb.endsWith("e") && !/(?:ee|ye|oe)$/u.test(verb)) return `${verb.slice(0, -1)}ing`;
   return `${verb}ing`;
 }
 
-/** A description in the imperative (`List files in src`) as what is being done (`Listing
- * files in src`); one that does not start with a common verb is kept, capitalized. */
 function progressive(text: string): string {
   const line = firstLine(text).replace(/\.+$/u, "");
   const space = line.indexOf(" ");
@@ -190,7 +173,6 @@ function progressive(text: string): string {
   return capitalized(`${VERBS.has(lower) ? gerund(lower) : first}${rest}`);
 }
 
-/** Codex's file change: "Editing a.rs", "Editing a.rs and 1 other file". */
 function editing(paths: readonly string[]): string {
   const names = [...new Set(paths.map(fileName).filter(Boolean))];
   const [first, ...rest] = names;
@@ -199,7 +181,6 @@ function editing(paths: readonly string[]): string {
   return `Editing ${first} and ${rest.length} other ${rest.length === 1 ? "file" : "files"}`;
 }
 
-/** `Searching the web for “habit tracker apps”`. */
 function searching(query: string): string {
   const words = query.trim().replace(/^"+|"+$/gu, "");
   if (!words) return "Searching the web";
@@ -215,18 +196,13 @@ function host(url: string): string | null {
   }
 }
 
-/** `Reading apple.com`: the page's site. */
 function fetching(url: string): string {
   const site = host(url);
   return site ? `Reading ${site}` : "Reading a web page";
 }
 
-// ── Shell commands ───────────────────────────────────────────────────
-
-/** What separates commands; a pipe too (the first command is the step). */
 const SEPARATORS = new Set(["&&", "||", ";", "|", "\n"]);
 
-/** Shell words, quotes removed; separators are words of their own; redirections are dropped. */
 function split(command: string): string[] {
   const words: string[] = [];
   let word = "";
@@ -264,7 +240,6 @@ function split(command: string): string[] {
       }
       if (op !== "&") words.push(op);
     } else if (char === ">" || char === "<") {
-      // A redirection and its target are not arguments (`2>&1`, `> out.txt`).
       if (/^\d*$/u.test(word)) {
         word = "";
         started = false;
@@ -284,12 +259,10 @@ function split(command: string): string[] {
   return words;
 }
 
-/** A program by its name, without its folder (`/usr/bin/git` is `git`). */
 function programName(word: string): string {
   return word.split("/").at(-1) ?? word;
 }
 
-/** `zsh -lc '<inner>'`: the inner command's words. */
 function unwrapShell(words: readonly string[]): string[] {
   const program = words[0] ? programName(words[0]) : null;
   if (program === "sh" || program === "bash" || program === "zsh") {
@@ -305,13 +278,13 @@ const isAssignment = (word: string) => /^[A-Za-z0-9_]+=/u.test(word);
 const SETUP = new Set(["cd", "pushd", "export", "source", ".", "set", "true", ":", "echo"]);
 const PREFIXES = new Set(["sudo", "env", "time", "command", "npx", "exec"]);
 
-/** The first command of `words` that does something, without `sudo`, `env`, `npx` in front. */
-function mainSegment(words: readonly string[]): string[] | null {
+function commandSegments(words: readonly string[]): string[][] {
   const segments: string[][] = [[]];
   for (const word of words) {
     if (SEPARATORS.has(word)) segments.push([]);
     else segments.at(-1)!.push(word);
   }
+  const commands: string[][] = [];
   for (const segment of segments) {
     let start = 0;
     while (
@@ -321,12 +294,11 @@ function mainSegment(words: readonly string[]): string[] | null {
       start += 1;
     }
     const rest = segment.slice(start);
-    if (rest[0] !== undefined && !SETUP.has(rest[0])) return rest;
+    if (rest[0] !== undefined && !SETUP.has(rest[0])) commands.push(rest);
   }
-  return null;
+  return commands;
 }
 
-/** Grep and ripgrep options followed by a value. */
 const TAKES_VALUE = new Set([
   "-g",
   "--glob",
@@ -347,7 +319,6 @@ const TAKES_VALUE = new Set([
   "-d",
 ]);
 
-/** `Searching for “login” in src` from grep-like arguments (flags, the pattern, then paths). */
 function searchingIn(args: readonly string[]): string {
   let pattern: string | null = null;
   const rest: string[] = [];
@@ -376,11 +347,9 @@ const after = (args: readonly string[], word: string) => {
   return at < 0 ? [] : args.slice(at + 1);
 };
 
-/** A file or folder, not a line range (`1,80p`) or a number. */
 const looksLikePath = (arg: string) => arg.length > 0 && !/^[\d,.;p$]+$/u.test(arg);
 
 function git(args: readonly string[]): string {
-  // The subcommand: not `-C <dir>` or `-c <key=value>` in front of it.
   const sub =
     args.find(
       (arg, at) => !arg.startsWith("-") && (at === 0 || !["-C", "-c"].includes(args[at - 1]!)),
@@ -444,7 +413,6 @@ const TARGET_FLAGS: Readonly<Record<string, readonly string[]>> = {
   pnpm: ["--filter", "-F"],
 };
 
-/** What a test or build run is for, when it names it (a package, a scheme, a filter). */
 function target(program: string, args: readonly string[]): string | null {
   const flags = TARGET_FLAGS[program];
   if (!flags) return null;
@@ -464,10 +432,12 @@ function target(program: string, args: readonly string[]): string | null {
   return null;
 }
 
-/** The step for a shell `command` ("Reading README.md", "Running the tests"). */
 export function commandStep(command: string): string {
-  const words = unwrapShell(split(command));
-  const main = mainSegment(words);
+  // Claude announces Bash with an empty input before streaming the command.
+  const text = command.replace(/^Bash:\s*/u, "").trim();
+  if (text.startsWith("{")) return "Preparing a command";
+  const words = unwrapShell(split(text));
+  const [main, ...rest] = commandSegments(words);
   if (!main) {
     const first = words.find((word) => !SEPARATORS.has(word));
     return first ? `Running ${cut(programName(first), 30)}` : "Running a command";
@@ -476,6 +446,24 @@ export function commandStep(command: string): string {
   const args = main.slice(1);
   const ops = operands(args);
   const has = (word: string) => args.includes(word);
+  if (program === "cat" || program === "bat") {
+    if (
+      rest.some(([cmd, ...params]) => {
+        if (!cmd) return false;
+        const runner = programName(cmd);
+        return (
+          TEST_RUNNERS.has(runner) ||
+          (["npm", "pnpm", "bun", "yarn"].includes(runner) && isTest(runner, params))
+        );
+      })
+    ) {
+      return "Checking files and tests";
+    }
+    const files = ops.filter(looksLikePath);
+    if (files.length === 2)
+      return cut(`Reading ${fileName(files[0]!)} and ${fileName(files[1]!)}`, STEP_MAX);
+    if (files.length > 2) return `Reading ${files.length} files`;
+  }
   switch (program) {
     case "cat":
     case "bat":
@@ -494,7 +482,6 @@ export function commandStep(command: string): string {
         const file = ops.at(-1);
         return file ? `Editing ${fileName(file)}` : "Editing a file";
       }
-      // The script comes first, the files after it.
       const file = ops.slice(1).at(-1);
       return file ? `Reading ${fileName(file)}` : "Reading a file";
     }
@@ -574,16 +561,12 @@ export function commandStep(command: string): string {
     : `Running ${cut(program, 30)}`;
 }
 
-// ── Tool calls ───────────────────────────────────────────────────────
-
 type Fields = Readonly<Record<string, unknown>>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** The call's input: the JSON the provider summarized it as (`Read: {"file_path":…}`), or the
- * string fields of one that was cut. */
 function inputFields(detail: string | undefined, toolName: string): Fields {
   const text = detail?.trim();
   if (!text) return {};
@@ -608,7 +591,6 @@ function inputFields(detail: string | undefined, toolName: string): Fields {
   }
 }
 
-/** A non-blank string field. */
 function field(fields: Fields, ...keys: string[]): string | null {
   for (const key of keys) {
     const value = fields[key];
@@ -617,20 +599,14 @@ function field(fields: Fields, ...keys: string[]): string | null {
   return null;
 }
 
-/** A tool's own identifier (`synara_list_projects`, `mcp__synara__read`), not a sentence. */
 const TOOL_IDENTIFIER = /^[A-Za-z][\w-]*$/u;
 
-/** `text` when it is a tool identifier with a word break (`synara_list_projects`). */
 function identifier(text: string | undefined): string {
   const trimmed = text?.trim() ?? "";
   return TOOL_IDENTIFIER.test(trimmed) && /[_]/u.test(trimmed) ? trimmed : "";
 }
 
-/**
- * The tool and the MCP server it came from (`mcp__synara__synara_read_thread`). An ACP agent
- * (Grok) may send no tool name, only a title that is the tool's identifier: the row keeps it as
- * its detail (its title is reworded, "Synara listed projects"), so either names the tool.
- */
+/** An ACP agent (Grok) may send no tool name, only a title that is the tool's identifier; the row keeps it as detail. */
 function toolParts(source: StepSource): { readonly server: string | null; readonly tool: string } {
   const name = source.toolName?.trim() || identifier(source.toolTitle) || identifier(source.detail);
   const parts = name.split("__");
@@ -640,9 +616,10 @@ function toolParts(source: StepSource): { readonly server: string | null; readon
   return { server: source.mcpServer ?? null, tool: name };
 }
 
-/** One of Synara's own tools, in the words of what it does for the user. */
 function synaraStep(tool: string, input: Fields, names: StepNames): string {
   const name = tool.replace(/^synara_/u, "");
+  if (name === "mate_workspace") return "Checking the workspace";
+  if (name === "mate_request_pr") return "Checking the pull request";
   if (name === "mate_delegate") {
     const mateId = field(input, "mateId", "mate_id");
     const mate = mateId ? (names.mate?.(mateId) ?? null) : null;
@@ -688,22 +665,16 @@ function synaraStep(tool: string, input: Fields, names: StepNames): string {
   return nameStep(name) ?? `Checking the ${nameWords(name.split("_"))}`;
 }
 
-/** Words of a tool name as they read in a sentence: `mcp` is `MCP`, `pr` is `PR`. */
 const NAME_WORDS: Readonly<Record<string, string>> = { mcp: "MCP", pr: "PR", ui: "UI", url: "URL" };
 
 function nameWords(words: readonly string[]): string {
   return words.map((word) => (Object.hasOwn(NAME_WORDS, word) ? NAME_WORDS[word] : word)).join(" ");
 }
 
-/** Verbs tool names start with besides the ones descriptions do (VERBS). */
 const NAME_VERBS = new Set(
   "call cancel duplicate forget link post put remember report request unlink wait".split(" "),
 );
 
-/**
- * A tool named verb first, in plain words: `read_kanban_board` is "Reading the kanban board",
- * `set_thread_title` "Setting the thread title". Null when the name does not start with a verb.
- */
 function nameStep(tool: string): string | null {
   const [verb, ...rest] = tool.toLowerCase().match(/[a-z0-9]+/gu) ?? [];
   if (!verb || !(VERBS.has(verb) || NAME_VERBS.has(verb))) return null;
@@ -719,12 +690,14 @@ function toolStep(source: StepSource, names: StepNames): string | null {
   const { server, tool } = toolParts(source);
   if (SILENT.has(tool)) return null;
   const input = inputFields(source.detail, source.toolName?.trim() ?? "");
-  if (READ_TOOLS.has(tool)) {
-    const path = field(input, "file_path", "notebook_path", "path");
+  const inspection = source.liveActivity?.inspection;
+  if (READ_TOOLS.has(tool) || inspection?.kind === "read" || source.requestKind === "file-read") {
+    const path = field(input, "file_path", "notebook_path", "path") ?? source.changedFiles?.[0];
     return path ? `Reading ${fileName(path)}` : "Reading a file";
   }
-  if (tool === "Grep" || tool === "grep") {
-    const pattern = field(input, "pattern");
+  if (tool === "Grep" || tool === "grep" || inspection?.kind === "search") {
+    const pattern =
+      field(input, "pattern") ?? (inspection?.kind === "search" ? inspection.pattern : null);
     if (!pattern) return FILES;
     const found = `Searching for “${cut(readable(pattern), 32)}”`;
     const path = field(input, "path");
@@ -788,10 +761,6 @@ function toolStep(source: StepSource, names: StepNames): string | null {
   return (TOOL_IDENTIFIER.test(tool) ? nameStep(tool) : null) ?? "Working on it";
 }
 
-/**
- * What a tool step is doing, in plain words cut at STEP_MAX characters, or null when it is
- * bookkeeping (a checklist update, a tool search) and says nothing new.
- */
 export function stepWords(source: StepSource, names: StepNames = {}): string | null {
   const step = toolStep(source, names);
   return step ? cut(step, STEP_MAX) : null;

@@ -1,7 +1,4 @@
 import { MODEL_SCREEN_IMAGE_MAX_DIMENSION } from "@synara/shared/modelImageBudget";
-// FILE: composerImagePreparation.ts
-// Purpose: Normalize oversized composer images without decoding unbounded pixels on the UI thread.
-// Layer: Web composer utility
 
 import {
   ATTACHMENT_THUMBNAIL_MAX_BYTES,
@@ -22,12 +19,10 @@ const COMPOSER_IMAGE_MAX_RENDER_PIXELS = 24_000_000;
 const COMPOSER_IMAGE_MAX_RENDER_EDGE = 8_192;
 const COMPOSER_IMAGE_QUALITY = 0.92;
 const COMPOSER_IMAGE_MAX_RESIZE_ATTEMPTS = 3;
-// Transcript thumbnails render at 60 CSS px with object-cover, so the short edge
-// covers a 3x display with headroom; the long-edge cap bounds very tall captures.
+// Thumbnails render at 60 CSS px with object-cover, so the short edge covers a 3x display; the long-edge cap bounds very tall captures.
 const THUMBNAIL_SHORT_EDGE = 256;
 const THUMBNAIL_LONG_EDGE = 1024;
 const THUMBNAIL_QUALITY = 0.8;
-// The original is already about thumbnail-sized: the host serves it instead.
 const THUMBNAIL_MIN_SOURCE_BYTES = 160 * 1024;
 const AUTOMATICALLY_OPTIMIZABLE_IMAGE_TYPES = new Set([
   "image/bmp",
@@ -426,7 +421,6 @@ async function optimizeOversizedComposerImage(file: File, maxDimension?: number)
   });
 }
 
-/** Leaves provider-safe images untouched; oversized raster images are bounded and normalized. */
 export async function prepareComposerImageFile(file: File): Promise<File> {
   if (!file.type.startsWith("image/")) {
     throw new ComposerImagePreparationError(`'${imageName(file)}' is not an image file.`);
@@ -452,7 +446,6 @@ export async function prepareComposerImageFile(file: File): Promise<File> {
   }
 }
 
-/** Model-facing copy only; the draft keeps its original capture. */
 export async function prepareModelScreenImage(file: File): Promise<File> {
   const dimensions = await readImageDimensions(file);
   if (Math.max(dimensions.width, dimensions.height) <= MODEL_SCREEN_IMAGE_MAX_DIMENSION)
@@ -460,12 +453,6 @@ export async function prepareModelScreenImage(file: File): Promise<File> {
   return optimizeOversizedComposerImage(file, MODEL_SCREEN_IMAGE_MAX_DIMENSION);
 }
 
-/**
- * A small copy of a sent image for transcript thumbnails, so other devices do
- * not download the original to draw a 60px tile. Returns null when the image
- * is small already, its format cannot be resized, or this browser cannot resize
- * it off the UI thread; the host then serves the original.
- */
 export async function createComposerImageThumbnail(file: File): Promise<Blob | null> {
   if (
     file.size <= THUMBNAIL_MIN_SOURCE_BYTES ||

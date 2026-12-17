@@ -58,7 +58,6 @@ const frames = [
   frameOf("desktop", [], [], { width: 1440, height: 1024 }),
   frameOf("mobile", [], [], { x: 1600, width: 390, height: 844 }),
 ];
-// A page this client has not placed yet (the page's untouched default camera).
 const work = workOf(frames, { viewport: CANVAS_DEFAULT_VIEWPORT });
 
 function Pane({ width }: { width: number }) {
@@ -108,7 +107,6 @@ const dockTab = (label: string) =>
   [...document.querySelectorAll<HTMLElement>("[data-surface-tab]")].find((item) =>
     item.textContent?.includes(label),
   )!;
-/** What CanvasEventBridge records for an agent's write (or the end of its turn). */
 const agentWrites = (pageId: string, ended = false) =>
   useCanvasActivityStore.getState().record({
     type: "activity",
@@ -155,7 +153,6 @@ describe("canvas side pane", () => {
     }
     const second = await mountPane(760);
     try {
-      // Open again for this viewer, from the first frame.
       await vi.waitFor(() => expect(inspector()).toBeTruthy());
       toggle()!.click();
       await vi.waitFor(() => expect(inspector()).toBeNull());
@@ -170,7 +167,6 @@ describe("canvas side pane", () => {
     try {
       await vi.waitFor(() => expect(toggle()).toBeTruthy());
       await vi.waitFor(() => expect(camera().zoom).toBeCloseTo(fitNow().zoom, 5));
-      // The world point at the canvas's centre.
       const centre = () => (viewport().clientWidth / 2 - camera().x) / camera().zoom;
       const before = centre();
       const zoom = camera().zoom;
@@ -195,18 +191,15 @@ describe("canvas side pane", () => {
     const marker = otherPageMarker;
     try {
       await vi.waitFor(() => expect(viewport()).toBeTruthy());
-      // On the open page, the canvas shows it (the outline); the header stays as it is.
       agentWrites("page1");
       await vi.waitFor(() =>
         expect(document.querySelector('[data-canvas-agent-outline="mobile"]')).toBeTruthy(),
       );
       expect(marker()).toBeNull();
-      // On another page, the page name in the header gets the indicator, with its label.
       agentWrites("page2");
       await vi.waitFor(() => expect(marker()).toBeTruthy());
       expect(marker()!.closest("button")?.textContent).toContain("Page 1");
       expect(marker()!.getAttribute("aria-label")).toBe("An agent is working on another page");
-      // The turn's end takes it away after its fade.
       agentWrites("page2", true);
       await vi.waitFor(() => expect(marker()).toBeNull());
     } finally {
@@ -223,7 +216,6 @@ describe("canvas side pane", () => {
     } finally {
       await first.screen.unmount();
     }
-    // Archived, and the connection down: both, after the page name, as the full layout says.
     shown.work = { ...work, archivedAt: "2026-11-20T00:00:00.000Z" };
     shown.disconnected = true;
     const second = await mountPane(760);
@@ -252,7 +244,6 @@ describe("canvas side pane", () => {
       expect(paneHeader().textContent).toContain("Synara Design");
       expect(paneHeader().querySelector('button[aria-label="Close panel"]')).toBeTruthy();
       expect(document.querySelector('[role="status"]')!.textContent).toBe("Loading canvas…");
-      // Open full size works before the work has loaded.
       paneHeader().querySelector<HTMLButtonElement>('button[aria-label="Open full size"]')!.click();
       expect(navigate).toHaveBeenCalledWith({
         to: "/canvas/$workId",
@@ -287,7 +278,6 @@ describe("canvas side pane", () => {
     try {
       await vi.waitFor(() => expect(restoreButton()).toBeTruthy());
       expect(restoreButton()!.textContent).toBe("Restore");
-      // Right after the Archived status.
       expect(headerStatus("archived")!.nextElementSibling).toBe(restoreButton());
       restoreButton()!.click();
       await vi.waitFor(() =>
@@ -297,7 +287,6 @@ describe("canvas side pane", () => {
     } finally {
       await archived.screen.unmount();
     }
-    // Read only because its folder is archived: the folder is restored first, not the work.
     shown.work = { ...work, readOnly: true };
     const inFolder = await mountPane(760);
     try {
@@ -337,7 +326,6 @@ describe("canvas side pane", () => {
     } finally {
       await first.screen.unmount();
     }
-    // A read-only work keeps its name.
     shown.work = { ...work, archivedAt: "2026-11-20T00:00:00.000Z" };
     const archived = await mountPane(760);
     try {
@@ -354,11 +342,9 @@ describe("canvas side pane", () => {
     const first = await mountPane(760);
     try {
       await vi.waitFor(() => expect(viewport()).toBeTruthy());
-      // A quick write never shows.
       await runCanvasWrite(first.client, "work1", async () => work);
       await sleep(CANVAS_SAVING_DELAY_MS + 200);
       expect(headerStatus("saving")).toBeNull();
-      // A slow one does, after a moment, and goes once it is saved.
       let finish!: () => void;
       const slow = runCanvasWrite(
         first.client,
@@ -374,7 +360,6 @@ describe("canvas side pane", () => {
     } finally {
       await first.screen.unmount();
     }
-    // Offline, a write waits for the connection: the header says so at once.
     shown.disconnected = true;
     const second = await mountPane(760);
     try {
@@ -409,7 +394,6 @@ describe("canvas side pane", () => {
   });
 
   it("fits the canvas at the size the pane opens to, not the size it starts at", async () => {
-    // The dock opens narrow and grows to its width.
     const { screen, resize } = await mountPane(240);
     try {
       await vi.waitFor(() => expect(viewport()).toBeTruthy());
@@ -434,7 +418,6 @@ describe("canvas dock tab", () => {
     useCanvasActivityStore.setState({ frames: {}, layers: {} });
   });
 
-  // The canvas pane behind the browser, which is the tab in front.
   const state = {
     ...openPaneInState(
       openPaneInState(createDefaultRightDockState(), {
@@ -472,11 +455,9 @@ describe("canvas dock tab", () => {
       </QueryClientProvider>,
     );
   const tab = dockTab;
-  // The chip's 16px glyph slot, as drawn.
   const glyph = (label: string) => tab(label).querySelector("span.relative.size-4")!.innerHTML;
 
   it("shows the agent indicator on the canvas tab from behind another tab, its glyph otherwise", async () => {
-    // The dock as every other host draws it, without the canvas icon.
     const plain = await mountDock(false);
     const plainGlyphs = { canvas: glyph("Synara Design"), browser: glyph("Browser") };
     await plain.unmount();
@@ -485,25 +466,21 @@ describe("canvas dock tab", () => {
     const indicator = () =>
       tab("Synara Design").querySelector('[data-canvas-page-activity="work"]');
     try {
-      // Idle, both tabs draw exactly what they always do.
       expect(glyph("Synara Design")).toBe(plainGlyphs.canvas);
       expect(glyph("Browser")).toBe(plainGlyphs.browser);
       expect(indicator()).toBeNull();
 
-      // An agent writes on any page of the work: the canvas tab shows it; the browser tab does not.
       agentWrites("page2");
       await vi.waitFor(() => expect(indicator()).toBeTruthy());
       expect(indicator()!.getAttribute("aria-label")).toBe("An agent is working on this canvas");
       expect(tab("Browser").querySelector("[data-canvas-page-activity]")).toBeNull();
       expect(glyph("Browser")).toBe(plainGlyphs.browser);
-      // It fades in, over the glyph fading out.
       await vi.waitFor(() =>
         expect(
           getComputedStyle(indicator()!.querySelector("[data-canvas-agent-rain]")!).opacity,
         ).toBe("1"),
       );
 
-      // The turn ends: after the fade the tab has its glyph back, unchanged.
       agentWrites("page2", true);
       await vi.waitFor(() => expect(indicator()).toBeNull());
       expect(glyph("Synara Design")).toBe(plainGlyphs.canvas);

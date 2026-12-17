@@ -1,8 +1,3 @@
-// FILE: ProviderUpdateAction.tsx
-// Purpose: The Update button for one agent CLI, with its in-progress spinner.
-// Layer: Settings UI
-// Exports: ProviderUpdateAction
-
 import type { ProviderInstanceId, ProviderKind, ServerProviderStatus } from "@synara/contracts";
 import type { MouseEvent } from "react";
 

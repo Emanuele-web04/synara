@@ -1,63 +1,38 @@
-// FILE: mateThread.logic.ts
-// Purpose: The rows of a mate's thread on the Mates page (HoloBot's thread row model,
-//          engine/view/thread.ts + thread/fold.ts), built from Synara's timeline entries: a date
-//          separator at the start, after an hour's gap and on a new day; messages grouped by side
-//          within five minutes; SynMate cards, hand-offs received and task cards among them; worker
-//          status rows; failed turns; answered approvals (their card settled on the answer,
-//          where it waited). Each Hub task of the mate shows once, as a card at the place of
-//          its latest activity. It is a chat of messages: tool, reasoning and rule rows stay out
-//          (the typing row says what the mate is doing, in plain words: stepWords.ts, never a step
-//          it was refused); SILENT replies and automation check-ins never show, and neither does a
-//          delegation's internal prompt (its brief stands in). A reply written in parts (text
-//          between tool calls) is a bubble per part; once its turn is over, all but the last fold
-//          into one "earlier messages" row (HoloBot's message logic). Also where a hand-off stands
-//          once its delegation left the client's snapshot, the brief inside a Hub delegation's
-//          prompt (a mate's task thread), whether the running turn is a check-in, and which
-//          replies a stop cut off.
-// Layer: Web domain logic (pure)
-// Exports: MateThreadRow, MateMessageRow, buildMateThreadRows, answeredApprovalsOf, latestStep,
-//          replyStreaming, delegationBriefFromPrompt, hubWorkBriefFromPrompt, checkinTurnRunning,
-//          handoffState, HandoffState, withinHandoffGrace, workingAfterReply, foldEarlierReplies,
-//          stoppedReplyKeys
-
 import {
   MATE_DELEGATION_MESSAGE_PREFIX,
   MATE_RULE_ALLOWED_ACTIVITY_KIND,
   type MateDelegationState,
   type HubWorkItem,
+  type InlineVisualActivityPayload,
   type OrchestrationThreadActivity,
   type TurnId,
 } from "@synara/contracts";
 import {
   isCoordinatorCheckinUserMessage,
+  isPendingSilentCoordinatorCheckinReply,
   isSilentCoordinatorCheckinReply,
 } from "@synara/shared/coordinatorCheckin";
 
+import { collectInlineVisualEmbedOwners } from "../components/chat/MessagesTimeline.logic";
 import { textSegmentsCoverText } from "../messageTextSegments";
 import { deriveAnsweredApprovals, type AnsweredApproval } from "../pendingInteractionDerivation";
 import type { ChatMessage } from "../types";
 import type { TimelineEntry, WorkLogEntry, WorkLogMatesNotice } from "../workLog";
 import { stepWords, type StepNames } from "./stepWords";
 
-/** A separator follows an hour's silence and opens each new day. */
 const SEPARATOR_GAP_MS = 60 * 60 * 1000;
-/** Messages from one side within five minutes sit close together. */
 const GROUP_MS = 5 * 60 * 1000;
 
 export type MateThreadRow =
-  /** A centered date over what follows (`at`: when it is labeled from). */
   | { readonly kind: "separator"; readonly key: string; readonly at: string }
-  /** A bubble; `groupStart`: the first of a run from one side (more space above);
-   * `joinedBelow`: the next bubble continues its run (their facing corners join). */
   | {
       readonly kind: "message";
       readonly key: string;
       readonly message: ChatMessage;
+      readonly artifacts?: readonly InlineVisualActivityPayload[];
       readonly groupStart: boolean;
       readonly joinedBelow?: boolean;
     }
-  /** Work another mate handed to this one: its "Message from" line, with the brief (null when no
-   * brief is known: never the internal prompt). `at`: when it arrived. */
   | {
       readonly kind: "from";
       readonly key: string;
@@ -65,27 +40,27 @@ export type MateThreadRow =
       readonly brief: string | null;
       readonly at: string;
     }
-  /** A SynMate card (`mates.*` activity): delegation, choice, report or control line. */
   | {
       readonly kind: "card";
       readonly key: string;
       readonly entryId: string;
       readonly notice: WorkLogMatesNotice;
     }
-  /** A worker status row (a worker notice no task card stands for). */
+  | {
+      readonly kind: "artifact";
+      readonly key: string;
+      readonly visual: InlineVisualActivityPayload;
+      readonly at: string;
+    }
   | { readonly kind: "system"; readonly key: string; readonly entry: WorkLogEntry }
-  /** The replies a settled turn said before its last one, folded (foldEarlierReplies). */
   | {
       readonly kind: "earlier";
       readonly key: string;
       readonly turnId: TurnId;
       readonly rows: readonly MateMessageRow[];
     }
-  /** An approval the user answered: its card, settled on the answer, where it waited. */
   | { readonly kind: "approval"; readonly key: string; readonly answered: AnsweredApproval }
-  /** A turn that failed (or paused at a usage limit), with its recovery. */
   | { readonly kind: "failure"; readonly key: string; readonly entry: WorkLogEntry }
-  /** One Hub task of this mate, as a card. */
   | { readonly kind: "task"; readonly key: string; readonly task: HubWorkItem };
 
 export type MateMessageRow = Extract<MateThreadRow, { kind: "message" }>;
@@ -105,8 +80,6 @@ const localDay = (ms: number) => {
 
 const isUserSide = (row: Content) => row.kind === "message" && row.message.role === "user";
 
-/** `rows` in their order with `joining` (oldest first) each before the first row after it;
- * a tie goes after what is already there, or before it with `tiesFirst`. */
 function joinByTime(
   rows: readonly Placed[],
   joining: readonly Placed[],
@@ -129,15 +102,12 @@ function joinByTime(
   return joined;
 }
 
-/** An assistant message with nothing to show: empty and settled, or the SILENT sentinel. */
 export function isQuietReply(message: ChatMessage): boolean {
   if (message.role !== "assistant") return false;
-  if (message.streaming) return false;
+  if (message.streaming) return isPendingSilentCoordinatorCheckinReply(message.text);
   return isSilentCoordinatorCheckinReply(message.text);
 }
 
-/** One bubble of a reply: a run of its text between tool calls (`index`: its segment), or the
- * whole text (`index` null). Only the last part of a streaming reply is still streaming. */
 interface MessagePart {
   readonly index: number | null;
   readonly at: string;
@@ -166,7 +136,6 @@ function messageParts(message: ChatMessage): MessagePart[] {
   return parts;
 }
 
-/** The worker threads a worker notice is about. */
 function noticeThreadIds(entry: WorkLogEntry): readonly string[] {
   return entry.synaraWorkerNotice?.threads.map((thread) => thread.threadId) ?? [];
 }
@@ -174,10 +143,6 @@ function noticeThreadIds(entry: WorkLogEntry): readonly string[] {
 const BRIEF_OPEN = "\n\nBrief:\n\n";
 const BRIEF_CLOSE = "\n\nOriginal human messages";
 
-/**
- * The brief inside a delegation's internal prompt (the server's renderDelegationMessage: "Brief:"
- * then the brief, then the source messages as one-line JSON), or null when it has another shape.
- */
 export function delegationBriefFromPrompt(text: string): string | null {
   const open = text.indexOf(BRIEF_OPEN);
   if (open < 0) return null;
@@ -192,11 +157,6 @@ const HUB_PROMPT_HEAD = "Synara Hub delegation.";
 const HUB_BRIEF_OPEN = "\n\nCoordinator brief:\n\n";
 const HUB_BRIEF_CLOSE = "\n\nOriginal human messages";
 
-/**
- * The coordinator's brief inside a Hub delegation's prompt (the server's renderHubWorkPrompt: the
- * protocol lines, "Coordinator brief:" then the brief, then the source messages as one-line
- * JSON), or null when the text is not such a prompt. A worker thread shows this, never the rest.
- */
 export function hubWorkBriefFromPrompt(text: string): string | null {
   if (!text.startsWith(HUB_PROMPT_HEAD)) return null;
   const open = text.indexOf(HUB_BRIEF_OPEN);
@@ -208,7 +168,6 @@ export function hubWorkBriefFromPrompt(text: string): string | null {
   return brief.length > 0 ? brief : null;
 }
 
-/** Each delegation's brief from its `mates.delegation` notices (either thread's copy). */
 function noticeBriefs(entries: readonly TimelineEntry[]): ReadonlyMap<string, string> {
   const briefs = new Map<string, string>();
   for (const entry of entries) {
@@ -222,16 +181,11 @@ function noticeBriefs(entries: readonly TimelineEntry[]): ReadonlyMap<string, st
   return briefs;
 }
 
-/**
- * The rows for a mate thread's timeline `entries` (oldest first) and the mate's Hub `tasks`
- * (those this thread started). Delegation briefs come from `briefOf` (the live delegation),
- * then the delegation's notice, then the brief inside its prompt; never the prompt itself.
- */
 export function buildMateThreadRows(input: {
   readonly entries: readonly TimelineEntry[];
+  readonly activeTurnId?: TurnId | null;
   readonly tasks: readonly HubWorkItem[];
   readonly briefOf?: (delegationId: string) => string | null;
-  /** The approvals the user answered in this thread (answeredApprovalsOf). */
   readonly answered?: readonly AnsweredApproval[];
 }): MateThreadRow[] {
   const tasksByWorker = new Map<string, HubWorkItem>();
@@ -239,7 +193,8 @@ export function buildMateThreadRows(input: {
     if (task.workerThreadId) tasksByWorker.set(task.workerThreadId, task);
   }
   const briefs = noticeBriefs(input.entries);
-  // Where each task's card goes: its latest folded notice, else when it was created.
+  const owners = collectInlineVisualEmbedOwners(input.entries);
+  const artifacts = new Map<string, InlineVisualActivityPayload[]>();
   const taskAt = new Map<string, { at: number; iso: string }>(
     input.tasks.map((task) => [task.id, { at: parse(task.createdAt, 0), iso: task.createdAt }]),
   );
@@ -280,8 +235,6 @@ export function buildMateThreadRows(input: {
         continue;
       }
       if (isQuietReply(message)) continue;
-      // A reply written in parts (text between tool calls) is a bubble per part: a settled one
-      // comes as its segments, each at its place; a streaming one as one entry with them all.
       const parts =
         entry.kind === "message-segment" && split
           ? whole.filter((part) => part.index === entry.segmentIndex)
@@ -302,9 +255,24 @@ export function buildMateThreadRows(input: {
       continue;
     }
     const work = entry.entry;
+    const visual = work.inlineVisual;
+    if (visual?.artifactId && (visual.format === "artifact" || visual.format === "website")) {
+      const owner = owners.get(visual.visualId);
+      if (owner) {
+        const group = artifacts.get(owner) ?? [];
+        group.push(visual);
+        artifacts.set(owner, group);
+      } else if (!work.turnId || work.turnId !== input.activeTurnId) {
+        placed.push({
+          row: { kind: "artifact", key: `artifact:${work.id}`, visual, at: entry.createdAt },
+          at,
+          iso: entry.createdAt,
+        });
+      }
+      continue;
+    }
     if (work.matesNotice) {
       const notice = work.matesNotice;
-      // The target chat shows a delegation as its "Message from" line instead.
       if (notice.kind === "mates.delegation" && work.id.endsWith(":to")) continue;
       if (notice.kind === "mates.card.resolved") continue;
       placed.push({
@@ -339,13 +307,8 @@ export function buildMateThreadRows(input: {
         iso: entry.createdAt,
       });
     }
-    // Tool, reasoning and rule rows (a command a rule allowed) stay out of a mate's thread.
   }
-  // Each answered approval settles where it stood while it waited (the end of the thread, as
-  // the turn could not go on): after everything before its answer, before what followed it. Its
-  // request's own time is no guide: an ACP agent's text before the call can be stamped a few
-  // milliseconds after the request it led to, and the card would jump above it (and the fold
-  // of the turn's earlier replies below it) once answered.
+  // An ACP agent's text before a call can be stamped milliseconds after its request, so place the card by answer time.
   const approvals: Placed[] = (input.answered ?? [])
     .map((answered) => {
       const iso = Number.isFinite(Date.parse(answered.answeredAt))
@@ -364,7 +327,6 @@ export function buildMateThreadRows(input: {
     .toSorted((left, right) => left.at - right.at);
   const timeline = joinByTime(placed, approvals, true);
 
-  // Task cards join at their place; ties go after what is already there.
   const tasks = input.tasks
     .map((task) => ({
       row: { kind: "task", key: `task:${task.id}`, task } as const,
@@ -389,13 +351,13 @@ export function buildMateThreadRows(input: {
         before.kind !== "message" ||
         isUserSide(before) !== isUserSide(item.row) ||
         item.at - (previous?.at ?? 0) >= GROUP_MS;
-      rows.push({ ...item.row, groupStart });
+      const embedded = artifacts.get(item.row.message.id);
+      rows.push({ ...item.row, groupStart, ...(embedded ? { artifacts: embedded } : {}) });
     } else {
       rows.push(item.row);
     }
     previous = { row: item.row, at: item.at };
   }
-  // A bubble whose next row continues its run joins it.
   return rows.map((row, index) => {
     const next = rows[index + 1];
     return row.kind === "message" && next?.kind === "message" && !next.groupStart
@@ -404,10 +366,6 @@ export function buildMateThreadRows(input: {
   });
 }
 
-/**
- * The approvals the user answered in a mate's thread, from its activities: the ones its mate's
- * rule answered without asking stay out (their "Allowed by a rule" line stands for them).
- */
 export function answeredApprovalsOf(
   activities: readonly OrchestrationThreadActivity[],
 ): AnsweredApproval[] {
@@ -422,35 +380,49 @@ export function answeredApprovalsOf(
   );
 }
 
-/** What the mate is doing now, for the typing row: its newest tool step of the running turn in
- * plain words (stepWords.ts), or null before its first step ("Thinking"). A bookkeeping step
- * says nothing, so the step before it stays. */
-export function latestStep(
+function latestToolStep(
   entries: readonly TimelineEntry[],
   activeTurnId: TurnId | null | undefined,
   names?: StepNames,
-): string | null {
+  afterReplyId?: ChatMessage["id"],
+) {
   if (!activeTurnId) return null;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
+    if (
+      afterReplyId &&
+      (entry.kind === "message" || entry.kind === "message-segment") &&
+      entry.message.id === afterReplyId
+    )
+      break;
     if (entry.kind !== "work") continue;
     const work = entry.entry;
     if (work.turnId !== activeTurnId) continue;
     if (work.matesNotice || work.synaraWorkerNotice) continue;
     if (work.tone !== "tool") continue;
-    // A declined (or otherwise cancelled) step never ran: the mate is past it, thinking.
-    if (work.toolStatus === "cancelled") return null;
+    if (work.toolStatus === "cancelled" || work.toolStatus === "failed") {
+      return { work, words: null };
+    }
     const words = stepWords(work, names);
-    if (words) return words;
+    if (words) return { work, words };
   }
   return null;
 }
 
-/**
- * The running turn is at work after its newest words: its latest entry is a step (thinking or
- * a tool), not text. A reply that said something and then went on working still shows the
- * typing row under it.
- */
+export function latestStep(
+  entries: readonly TimelineEntry[],
+  activeTurnId: TurnId | null | undefined,
+  names?: StepNames,
+): string | null {
+  return latestToolStep(entries, activeTurnId, names)?.words ?? null;
+}
+
+export interface MateStepActivity {
+  readonly id: string;
+  readonly status: NonNullable<WorkLogEntry["toolStatus"]>;
+  readonly progress?: number | undefined;
+}
+
 export function workingAfterReply(
   entries: readonly TimelineEntry[],
   activeTurnId: TurnId | null | undefined,
@@ -467,7 +439,6 @@ export function workingAfterReply(
   return false;
 }
 
-/** The reply of the latest turn is streaming in: the typing row gives way to it. */
 export function replyStreaming(rows: readonly MateThreadRow[]): boolean {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
@@ -478,13 +449,10 @@ export function replyStreaming(rows: readonly MateThreadRow[]): boolean {
   return false;
 }
 
-/**
- * The running turn is an automation check-in (its SILENT reply never shows, so no typing row
- * either): the newest user message is a check-in's and belongs to that turn (or is not bound
- * to one yet).
- */
+type CheckinProbe = Pick<ChatMessage, "id" | "role" | "text" | "dispatchOrigin" | "turnId">;
+
 export function checkinTurnRunning(
-  messages: readonly Pick<ChatMessage, "role" | "dispatchOrigin" | "turnId">[],
+  messages: readonly CheckinProbe[],
   activeTurnId: TurnId | null | undefined,
 ): boolean {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -496,24 +464,89 @@ export function checkinTurnRunning(
   return false;
 }
 
-/** Where a hand-off stands: a delegation state, or "settled" once it is over but unknown. */
+function withTurnWork(
+  entries: readonly TimelineEntry[],
+  work: readonly WorkLogEntry[],
+  turnId: TurnId,
+): readonly TimelineEntry[] {
+  const present = new Set<string>();
+  for (const entry of entries) if (entry.kind === "work") present.add(entry.entry.id);
+  const joining = work.filter((entry) => entry.turnId === turnId && !present.has(entry.id));
+  if (joining.length === 0) return entries;
+  const merged: TimelineEntry[] = [];
+  let next = 0;
+  let last = 0;
+  for (const entry of entries) {
+    last = parse(entry.createdAt, last);
+    while (next < joining.length && parse(joining[next]!.createdAt, last) < last) {
+      const item = joining[next]!;
+      merged.push({ id: item.id, kind: "work", createdAt: item.createdAt, entry: item });
+      next += 1;
+    }
+    merged.push(entry);
+  }
+  for (const item of joining.slice(next)) {
+    merged.push({ id: item.id, kind: "work", createdAt: item.createdAt, entry: item });
+  }
+  return merged;
+}
+
+export function mateTyping(input: {
+  readonly running: boolean;
+  readonly activeTurnId: TurnId | null | undefined;
+  readonly messages: readonly CheckinProbe[];
+  readonly entries: readonly TimelineEntry[];
+  readonly work: readonly WorkLogEntry[];
+  readonly rows: readonly MateThreadRow[];
+  readonly names?: StepNames;
+}): {
+  readonly answering: boolean;
+  readonly step: string | null;
+  readonly activity?: MateStepActivity;
+  readonly continuing?: boolean;
+} {
+  if (!input.running) return { answering: false, step: null };
+  const { activeTurnId } = input;
+  const streaming = replyStreaming(input.rows);
+  let entries = input.entries;
+  if (checkinTurnRunning(input.messages, activeTurnId)) {
+    const toolCall =
+      activeTurnId != null &&
+      input.work.some((entry) => entry.turnId === activeTurnId && entry.tone === "tool");
+    if (!toolCall && !streaming) return { answering: false, step: null };
+    if (activeTurnId != null) entries = withTurnWork(entries, input.work, activeTurnId);
+  }
+  // A short update can finish streaming before the turn ends; never replay a tool or restart the reading sequence under it.
+  const last = input.rows.findLast((row) => row.kind === "message");
+  const replyId =
+    activeTurnId && last?.message.role === "assistant" && last.message.turnId === activeTurnId
+      ? last.message.id
+      : undefined;
+  const tool = latestToolStep(entries, activeTurnId, input.names, replyId);
+  const work = tool?.work;
+  const answering = !streaming || workingAfterReply(entries, activeTurnId);
+  return {
+    answering,
+    ...(answering && replyId && !work ? { continuing: true } : {}),
+    step: tool?.words ?? null,
+    ...(work?.toolStatus
+      ? {
+          activity: { id: work.id, status: work.toolStatus, progress: work.liveActivity?.progress },
+        }
+      : {}),
+  };
+}
+
 export type HandoffState = MateDelegationState | "settled";
 
 /** A notice younger than this can arrive before its delegation reaches the snapshot. */
 const HANDOFF_GRACE_MS = 60_000;
 
-/** The hand-off was sent so recently that its delegation may not have reached the client. */
 export function withinHandoffGrace(createdAt: string | null, nowMs: number): boolean {
   const created = createdAt ? Date.parse(createdAt) : Number.NaN;
   return Number.isFinite(created) && nowMs - created < HANDOFF_GRACE_MS;
 }
 
-/**
- * Where a hand-off stands. The live delegation's state when the client has it. Without it:
- * waiting while its Start card is open; settled once that card was answered, and settled when
- * the snapshot (the server keeps the latest delegations only) no longer has it, unless the
- * snapshot is still loading or the hand-off is seconds old (then it was just sent).
- */
 export function handoffState(input: {
   readonly live: MateDelegationState | null;
   readonly startOpen: boolean;
@@ -533,13 +566,6 @@ export function handoffState(input: {
 const isMateReply = (row: MateThreadRow): row is MateMessageRow =>
   row.kind === "message" && row.message.role === "assistant";
 
-/**
- * HoloBot's message logic: while a turn runs, each of its replies shows as it comes; once it is
- * over, all but its last fold into one "earlier messages" row where the first of them was, and
- * only the last stands. `runningTurnId`: the turn still at work (its replies stay open).
- * `skip`: replies drawn otherwise (an emoji drawn as a reaction), which neither fold nor count.
- * Bubbles next to a fold start a new run; those in a fold run among themselves.
- */
 export function foldEarlierReplies(
   rows: readonly MateThreadRow[],
   input: {
@@ -568,7 +594,6 @@ export function foldEarlierReplies(
   rows.forEach((row, index) => {
     const turnId = folded.get(row.key);
     if (turnId === undefined) {
-      // A separator before a reply that folds into an earlier row goes with it.
       const nextTurn =
         row.kind === "separator" ? folded.get(rows[index + 1]?.key ?? "") : undefined;
       if (nextTurn !== undefined && opened.has(nextTurn)) return;
@@ -593,7 +618,6 @@ export function foldEarlierReplies(
       }),
     });
   });
-  // Runs restart around a fold: a bubble whose neighbour folded away no longer joins it.
   return out.map((row, index) => {
     if (row.kind !== "message") return row;
     const previous = out[index - 1];
@@ -606,7 +630,6 @@ export function foldEarlierReplies(
   });
 }
 
-/** The keys of the replies a stop cut off: the last reply of each turn in `stoppedTurnIds`. */
 export function stoppedReplyKeys(
   rows: readonly MateThreadRow[],
   stoppedTurnIds: ReadonlySet<TurnId>,

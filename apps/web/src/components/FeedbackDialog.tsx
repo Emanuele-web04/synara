@@ -1,15 +1,11 @@
-// FILE: FeedbackDialog.tsx
-// Purpose: Collects categorized Synara feedback with privacy-safe diagnostics.
-// Layer: Shared UI component
-// Depends on: Feedback delivery logic and the shared dialog primitives.
-
+import { FEEDBACK_DETAILS_MAX_LENGTH } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 import {
-  buildFeedbackSubmission,
   FEEDBACK_CATEGORIES,
+  prepareFeedback,
   submitFeedback,
   type FeedbackCategory,
-  type FeedbackThreadContext,
+  type FeedbackSubmission,
 } from "../feedback";
 import { Button } from "./ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
@@ -20,20 +16,34 @@ import { useTranslation } from "~/i18n";
 
 export interface FeedbackDialogProps {
   open: boolean;
-  context: FeedbackThreadContext;
+  initialCategory?: FeedbackCategory | null;
   onOpenChange: (open: boolean) => void;
 }
 
-export function FeedbackDialog({ open, context, onOpenChange }: FeedbackDialogProps) {
+export function FeedbackDialog({
+  open,
+  initialCategory = null,
+  onOpenChange,
+}: FeedbackDialogProps) {
   const { t } = useTranslation();
 
   const [isSending, setIsSending] = useState(false);
+  const sending = useRef(false);
+  const pending = useRef<FeedbackSubmission | null>(null);
+  useEffect(() => {
+    if (!open) pending.current = null;
+  }, [open]);
 
   const handleSubmit = async (category: FeedbackCategory | null, details: string) => {
+    if (sending.current) return;
+    sending.current = true;
     setIsSending(true);
     try {
-      await submitFeedback(buildFeedbackSubmission({ category, details, context }));
-      setIsSending(false);
+      if (pending.current?.category !== category || pending.current.details !== details) {
+        pending.current = prepareFeedback(category, details);
+      }
+      await submitFeedback(pending.current);
+      pending.current = null;
       onOpenChange(false);
       toastManager.add({
         type: "success",
@@ -41,13 +51,15 @@ export function FeedbackDialog({ open, context, onOpenChange }: FeedbackDialogPr
         description: t("common:thanksForHelpingMakeSynaraBetter"),
       });
     } catch (error) {
-      setIsSending(false);
       toastManager.add({
         type: "error",
         title: t("common:couldNotSendFeedback"),
         description:
           error instanceof Error ? error.message : t("common:anUnexpectedDeliveryErrorOccurred"),
       });
+    } finally {
+      sending.current = false;
+      setIsSending(false);
     }
   };
 
@@ -55,58 +67,62 @@ export function FeedbackDialog({ open, context, onOpenChange }: FeedbackDialogPr
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!isSending) onOpenChange(nextOpen);
+        if (!sending.current) onOpenChange(nextOpen);
       }}
     >
       <DialogPopup className="max-w-xl" showCloseButton={!isSending}>
-        <DialogHeader className="gap-0 px-5 pt-5 pb-3">
-          <DialogTitle className="text-xl tracking-[-0.01em]">
-            {t("common:shareFeedback")}
-          </DialogTitle>
-        </DialogHeader>
-        {/* The form state lives below DialogPopup, which unmounts its children
-            once the close transition ends — every open starts from a blank
-            form without a reset effect, and closing never flashes empty. */}
-        <FeedbackDialogForm isSending={isSending} onSubmit={handleSubmit} />
+        <FeedbackDialogForm
+          key={initialCategory ?? "general"}
+          initialCategory={initialCategory}
+          isSending={isSending}
+          onSubmit={handleSubmit}
+        />
       </DialogPopup>
     </Dialog>
   );
 }
 
 function FeedbackDialogForm({
+  initialCategory,
   isSending,
   onSubmit,
 }: {
+  initialCategory: FeedbackCategory | null;
   isSending: boolean;
   onSubmit: (category: FeedbackCategory | null, details: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
 
-  const [category, setCategory] = useState<FeedbackCategory | null>(null);
+  const [category, setCategory] = useState(initialCategory);
   const [details, setDetails] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    if (isSending) return;
     const frame = window.requestAnimationFrame(() => textareaRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
-  }, []);
+  }, [isSending]);
 
   const canSubmit = details.trim().length > 0 && !isSending;
 
-  const handleSubmit = async () => {
-    if (!canSubmit) return;
-    await onSubmit(category, details);
-  };
-
   return (
     <form
-      className="flex min-h-0 flex-col gap-3 px-5 pb-5"
+      className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-3 overflow-y-auto px-5 pb-5 [&>*]:shrink-0"
       onSubmit={(event) => {
         event.preventDefault();
-        void handleSubmit();
+        if (canSubmit) void onSubmit(category, details);
       }}
     >
-      <div className="flex flex-wrap gap-1.5" aria-label={t("common:feedbackCategory")}>
+      <DialogHeader className="gap-0 px-0 pt-5 pb-0">
+        <DialogTitle>
+          {category === "bug" ? t("workspace:reportABug") : t("common:shareFeedback")}
+        </DialogTitle>
+      </DialogHeader>
+      <div
+        role="group"
+        className="flex flex-wrap gap-1.5"
+        aria-label={t("common:feedbackCategory")}
+      >
         {FEEDBACK_CATEGORIES.map((option) => {
           const selected = category === option.value;
           return (
@@ -116,16 +132,11 @@ function FeedbackDialogForm({
               variant={selected ? "secondary" : "outline"}
               size="sm"
               aria-pressed={selected}
-              // Reference pills breathe at ~14px per side; the default `sm`
-              // padding (10px) crams the label against the pill wall.
               className="rounded-full px-3.5 font-normal"
               disabled={isSending}
-              // Keeps the caret (and the field's focus ring) in the details
-              // textarea, so picking a category never interrupts typing.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => setCategory(selected ? null : option.value)}
             >
-              <span aria-hidden="true">{selected ? "−" : "+"}</span>
               {option.label}
             </Button>
           );
@@ -135,16 +146,20 @@ function FeedbackDialogForm({
       <Textarea
         ref={textareaRef}
         value={details}
-        maxLength={5_000}
-        placeholder={t("common:shareDetailsRequired")}
+        maxLength={FEEDBACK_DETAILS_MAX_LENGTH}
+        placeholder={
+          category === "bug" ? t("common:bugReportPrompt") : t("common:shareDetailsRequired")
+        }
         aria-label={t("common:feedbackDetails")}
         disabled={isSending}
-        className="[&_[data-slot=textarea]]:min-h-32 [&_[data-slot=textarea]]:resize-y"
+        className="[&_[data-slot=textarea]]:max-h-[40dvh] [&_[data-slot=textarea]]:min-h-32 [&_[data-slot=textarea]]:resize-y"
         onChange={(event) => setDetails(event.target.value)}
       />
 
       <p className="text-ui leading-relaxed text-muted-foreground">
-        {t("common:diagnosticsIncludeAppVersionOSProviderModelModesAnd")}
+        {category === "bug"
+          ? t("common:bugReportDisclosure")
+          : t("common:feedbackSendsCategoryAndDetails")}
       </p>
 
       <Button type="submit" className="w-full" disabled={!canSubmit}>
@@ -153,6 +168,8 @@ function FeedbackDialogForm({
             <Spinner />
             {t("common:sending")}
           </>
+        ) : category === "bug" ? (
+          t("common:sendBugReport")
         ) : (
           t("common:submit")
         )}

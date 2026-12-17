@@ -1,12 +1,3 @@
-// FILE: providerCommandReactorHarness.ts
-// Purpose: Shared harness for the ProviderCommandReactor test files: the in-memory
-//          reactor runtime (`createHarness`), its per-test cleanup, and the helpers
-//          more than one of those files uses.
-// Layer: Server test utility (imported by ProviderCommandReactor*.test.ts only; never by production code)
-// Note: moved verbatim from ProviderCommandReactor.test.ts when that file was split
-//       for parallel CI; call `useProviderCommandReactorHarness()` at the top of each
-//       file's `describe("ProviderCommandReactor")` so cleanup is registered per file.
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -107,6 +98,7 @@ import { TextGeneration, type TextGenerationShape } from "../../git/Services/Tex
 import { OrchestrationEngineLive } from "../Layers/OrchestrationEngine.ts";
 import { TurnCheckpointCoordinatorLive } from "../Layers/TurnCheckpointCoordinator.ts";
 import { TurnCheckpointCoordinator } from "../Services/TurnCheckpointCoordinator.ts";
+import type { TurnCheckpointCoordinatorShape } from "../Services/TurnCheckpointCoordinator.ts";
 import { OrchestrationProjectionPipelineLive } from "../Layers/ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive } from "../Layers/ProjectionSnapshotQuery.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
@@ -174,10 +166,6 @@ export async function waitFor(
   return poll();
 }
 
-// The real ProviderService over the real adapter registry, each driver a small
-// fake. Like PiAdapter and AntigravityAdapter, a restart or a stop marks the
-// context stopped before its teardown. The first teardown fails and keeps the
-// context with the mode it was started in, a later one completes.
 export function createRetainingRestartProviderServiceLayer(options?: {
   readonly failFirstTeardown?: boolean;
   readonly keepLiveOnFailedTeardown?: boolean;
@@ -359,11 +347,6 @@ export function createRetainingRestartProviderServiceLayer(options?: {
   );
 }
 
-/**
- * Registers the per-file cleanup that used to sit at the top of
- * `describe("ProviderCommandReactor")` and returns the shared harness.
- * `setScope` mirrors the reactor scope that tests read and reset directly.
- */
 export function useProviderCommandReactorHarness(options?: {
   readonly setScope?: (scope: Scope.Closeable | null) => void;
 }) {
@@ -406,6 +389,8 @@ export function useProviderCommandReactorHarness(options?: {
     readonly startReactor?: boolean;
     readonly interruptTurn?: ProviderServiceShape["interruptTurn"];
     readonly commandEventTimeout?: Duration.Duration;
+    readonly commandLeaseAcquireTimeout?: Duration.Duration;
+    readonly threadLease?: TurnCheckpointCoordinatorShape["withThreadLease"];
     readonly preTurnBaselineTimeout?: Duration.Duration;
     readonly cacheResponseTimeout?: Duration.Duration;
     readonly usageLimitBindingReadTimeout?: Duration.Duration;
@@ -451,9 +436,6 @@ export function useProviderCommandReactorHarness(options?: {
     let nextSessionIndex = 1;
     const runtimeSessions: Array<ProviderSession> = [];
     const persistedResumeCursors = new Map<ThreadId, unknown>();
-    // The provider that minted each persisted cursor: a cursor can only
-    // natively resume a session on its own provider, so a cross-provider
-    // restart that drops the input cursor must not pick it back up here.
     const persistedResumeCursorProviders = new Map<ThreadId, ProviderSession["provider"]>();
     const pendingPriorTranscriptBootstraps = new Set<ThreadId>();
     const runtimeLifecycleGenerations = new Map<ThreadId, string>();
@@ -570,8 +552,6 @@ export function useProviderCommandReactorHarness(options?: {
         turnId: asTurnId("turn-1"),
       }),
     );
-    // Mirrors adapter behavior: the reactor consults live provider sessions
-    // (status + activeTurnId) to decide whether a turn is genuinely running.
     const setRuntimeSessionTurnState = (input: {
       readonly threadId: string;
       readonly status: ProviderSession["status"];
@@ -850,9 +830,6 @@ export function useProviderCommandReactorHarness(options?: {
       Layer.provide(OrchestrationProjectionSnapshotQueryLive),
       Layer.provide(OrchestrationEventStoreLive),
       Layer.provide(OrchestrationCommandReceiptRepositoryLive),
-      // Turn dispatch runs on the engine's fibers: the packet lookup reads
-      // this environment, mirroring projectAgentServiceLayer provideMerge'd
-      // into the reactor in serverLayers.ts.
       Layer.provideMerge(projectAgentLayer),
     );
     const projectAgentRepositoryLayer = Layer.succeed(ProjectAgentRepository, {
@@ -887,7 +864,17 @@ export function useProviderCommandReactorHarness(options?: {
       Layer.provideMerge(projectAgentRepositoryLayer),
       Layer.provideMerge(orchestrationLayer),
       Layer.provideMerge(OrchestrationProjectionSnapshotQueryLive),
-      Layer.provideMerge(TurnCheckpointCoordinatorLive),
+      Layer.provideMerge(
+        input?.threadLease
+          ? Layer.effect(
+              TurnCheckpointCoordinator,
+              Effect.gen(function* () {
+                const coordinator = yield* TurnCheckpointCoordinator;
+                return { ...coordinator, withThreadLease: input.threadLease! };
+              }),
+            ).pipe(Layer.provide(TurnCheckpointCoordinatorLive))
+          : TurnCheckpointCoordinatorLive,
+      ),
       Layer.provideMerge(input?.providerServiceLayer ?? Layer.succeed(ProviderService, service)),
       Layer.provideMerge(
         input?.computerService
@@ -949,8 +936,6 @@ export function useProviderCommandReactorHarness(options?: {
       Effect.runPromise(
         PubSub.publish(
           runtimeEventPubSub,
-          // Adapters retain the lifecycle generation supplied at their start
-          // and attach it to terminal events; the service publishes it intact.
           (event.type === "turn.completed" || event.type === "turn.aborted") &&
             event.lifecycleGeneration === undefined
             ? { ...event, lifecycleGeneration: runtimeLifecycleGenerations.get(event.threadId) }
@@ -959,9 +944,6 @@ export function useProviderCommandReactorHarness(options?: {
       );
 
     const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
-    // Fault injection for command admission. The reactor resolves
-    // `dispatch` off the shared engine service on every call, so swapping the
-    // property here is observed by the reactor without rebuilding the layer.
     const engineDispatchTarget = engine as {
       dispatch: OrchestrationEngineShape["dispatch"];
     };
@@ -1479,9 +1461,6 @@ export function useProviderCommandReactorHarness(options?: {
     );
   }
 
-  // Sets up a thread with one live turn and one durably queued follow-up, then
-  // returns the sequence of its `thread.turn-queued` event so the promotion row
-  // can be inspected directly.
   async function seedQueuedTurnBehindLiveTurn(
     harness: Awaited<ReturnType<typeof createHarness>>,
     input: {

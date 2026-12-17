@@ -75,7 +75,6 @@ describe("computerPreviewStore agent-activity edges", () => {
     store.hidePreviewForTask(THREAD_A);
     expect(session()?.phase).toBe("hidden-for-task");
 
-    // Same turn still active: no edge, so the dismissal stands.
     store.noteThreadComputerState(threadState({ version: 2, agentActive: true }));
     expect(session()?.phase).toBe("hidden-for-task");
   });
@@ -120,7 +119,6 @@ describe("computerPreviewStore session details", () => {
     store.markPreviewLive(THREAD_A);
     expect(session()?.phase).toBe("live");
 
-    // A second mark or a mark on a dismissed session changes nothing.
     store.hidePreviewForTask(THREAD_A);
     store.markPreviewLive(THREAD_A);
     expect(session()?.phase).toBe("hidden-for-task");

@@ -1,13 +1,9 @@
-// FILE: check-windows-runtime-boundary.ts
-// Purpose: Prevents application/provider code from reintroducing Windows process workarounds.
-
 import fs from "node:fs";
 import path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 
-/** Application process code that must reach the window decision through processRuntime. */
 const scopedRoots = [
   "apps/server/src/provider",
   "apps/server/src/git",
@@ -16,32 +12,15 @@ const scopedRoots = [
 ] as const;
 const scopedFiles = ["apps/server/src/open.ts", "apps/server/src/processRunner.ts"] as const;
 
-/**
- * Boundary code runs the inverse rule: it may decide window visibility itself,
- * but every raw `node:child_process` launch has to declare that decision.
- */
 const windowPolicyRoots = ["packages/shared/src"] as const;
 
-/**
- * A Windows process decision that a single file owns, keyed by rule name.
- * There is no blanket immunity — a file is listed only for the decision it
- * implements, and only that rule is skipped for it.
- */
 const ownedWindowsDecisions = new Map<string, readonly string[]>([
-  // Forwards the launch plan's window policy to the patched Effect spawner.
   ["apps/server/src/platform/effectProcessRuntime.ts", ["windowsHide", "windowsVerbatimArguments"]],
 ]);
 
-/**
- * Direct workspace dependencies that run Windows process commands outside the
- * boundary. `tree-kill@1.2.2` called `exec('taskkill /pid … /T /F')` with no
- * options, so nothing hid the window; tree signalling goes through
- * `processRuntime` instead. Transitive copies (e.g. via build tooling) are
- * invisible to `package.json` and therefore out of scope here.
- */
+/** `tree-kill@1.2.2` runs `taskkill` through exec with no options, so nothing hides the window; use `processRuntime` instead. */
 const unsafeDirectDependencies = new Set(["tree-kill"]);
 
-/** A raw child_process call, as opposed to the `spawnProcess`/`execProcessFile` wrappers. */
 const RAW_PROCESS_LAUNCH =
   /(?<![\w.$])(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\(/;
 
@@ -62,10 +41,6 @@ function isTestOrFixture(file: string): boolean {
   );
 }
 
-/**
- * Comment-only lines never count as a hit: a banned token written in prose is
- * not a code path, and platform comments legitimately name `taskkill`.
- */
 function withoutCommentLines(source: string): string {
   return source
     .split("\n")
@@ -91,17 +66,11 @@ function ownsNodeSpawnPolicy(file: string): boolean {
   );
 }
 
-/**
- * `taskkill` is legal only as an argument to `execProcessFile`, which hides the
- * window. Everything else — a bare `exec`, a `spawn`, a shell string — puts a
- * visible `cmd.exe` under the GUI app, so the sanctioned call is stripped first
- * and the remainder is what gets judged.
- */
+/** `taskkill` is legal only as an argument to `execProcessFile`, which hides the window; anything else shows a visible cmd.exe. */
 function hasUnsafeWindowsCommand(source: string): boolean {
   return /\b(?:where\.exe|taskkill)\b/i.test(source.replace(/execProcessFile\(\s*"taskkill"/g, ""));
 }
 
-/** Parenthesis balance of one line, used to read a multi-line launch statement. */
 function parenDelta(line: string): number {
   let delta = 0;
   for (const char of line) {
@@ -111,11 +80,6 @@ function parenDelta(line: string): number {
   return delta;
 }
 
-/**
- * The launch statement starting at `start`, extended until its parentheses
- * balance. The options object — where `windowsHide` lives — usually spans
- * several lines, so a single-line test would never see it.
- */
 function launchStatement(lines: readonly string[], start: number): string {
   let depth = 0;
   const statement: string[] = [];
@@ -130,7 +94,6 @@ function launchStatement(lines: readonly string[], start: number): string {
   return statement.join("\n");
 }
 
-/** Workspace `package.json` files, excluding anything below `node_modules`. */
 function workspaceManifests(dir: string, depth: number): string[] {
   if (depth > 3) return [];
   let entries: fs.Dirent[];
@@ -226,8 +189,6 @@ for (const file of windowPolicyFiles) {
   });
 }
 
-// Patched dependencies are how third-party process code reaches the runtime.
-// Only lines that survive into the installed package count; `-` lines are gone.
 const patchDir = path.join(repoRoot, "patches");
 const patchNames = fs.existsSync(patchDir)
   ? fs

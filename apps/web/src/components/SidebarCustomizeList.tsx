@@ -1,9 +1,3 @@
-// FILE: SidebarCustomizeList.tsx
-// Purpose: The "Customize" editor for sidebar navigation: a header with Done, and sortable
-//          rows with a visibility checkbox, label, and drag handle.
-// Layer: Sidebar UI primitive (the rail's customize popover)
-// Exports: SidebarCustomizeHeader, SidebarCustomizeList, SidebarCustomizeItem
-
 import {
   closestCenter,
   DndContext,
@@ -36,7 +30,6 @@ export type SidebarCustomizeItem = {
   readonly iconClassName?: string | undefined;
   readonly label: string;
   readonly visible: boolean;
-  /** Always shown: the checkbox stays checked and disabled (the item can still move). */
   readonly locked?: boolean | undefined;
 };
 
@@ -58,7 +51,6 @@ export function SidebarCustomizeHeader({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** One row: visibility checkbox + label + drag handle. */
 function SidebarCustomizeRow({
   item,
   onVisibleChange,
@@ -126,7 +118,6 @@ function SidebarCustomizeRow({
   );
 }
 
-/** Sortable rows; `onReorder` receives the dragged id and the id it was dropped on. */
 export function SidebarCustomizeList({
   items,
   onReorder,

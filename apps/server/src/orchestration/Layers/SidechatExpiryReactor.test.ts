@@ -264,7 +264,6 @@ describe("SidechatExpiryReactor", () => {
       false,
     );
 
-    // A setting published once immediately after start must not be lost.
     await harness.setSidechatExpiry("24h");
     await waitFor(() => harness.clock.pendingCount() > 0);
     harness.clock.advanceTo(harness.clock.now());

@@ -9,9 +9,14 @@ import { Effect, Layer } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { runSqliteRollbackProbe } from "./sqliteRollbackProbe.ts";
 import { makeSqlitePersistenceLive } from "./Sqlite.ts";
 import { resolveSqliteMemoryBudget } from "../sqliteMemoryBudget.ts";
-import { reclaimFreedSqlitePages, reclaimLegacySqliteDatabase } from "../SqliteReclamation.ts";
+import {
+  reclaimFreedSqlitePages,
+  reclaimLegacySqliteDatabase,
+  shrinkSqliteMemory,
+} from "../SqliteReclamation.ts";
 import { runProcess } from "../../processRunner.ts";
 
 const tempDirectories: Array<string> = [];
@@ -51,6 +56,32 @@ afterEach(async () => {
 });
 
 describe("SQLite persistence", () => {
+  it.each(["node", "bun"])(
+    "keeps writes inside their transaction after SQLite errors on %s",
+    async (runtime) => {
+      const dbPath = await makeDbPath();
+      if (runtime === "node") {
+        await runSqliteRollbackProbe(dbPath);
+      } else {
+        const probe = new URL("./sqliteRollbackProbe.ts", import.meta.url);
+        const source = `import { runSqliteRollbackProbe } from ${JSON.stringify(probe.href)};
+        await runSqliteRollbackProbe(process.argv[1]);`;
+        await runProcess("bun", ["--eval", source, dbPath], { timeoutMs: 10_000 });
+      }
+      const reopened = new DatabaseSync(dbPath);
+      try {
+        expect(reopened.prepare("SELECT id FROM probe ORDER BY id").all()).toEqual([
+          { id: 1 },
+          { id: 5 },
+          { id: 7 },
+        ]);
+        expect(reopened.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+      } finally {
+        reopened.close();
+      }
+    },
+  );
+
   it("reclaims a bounded batch of deleted pages without removing retained rows", async () => {
     const dbPath = await makeDbPath();
     await Effect.runPromise(
@@ -243,10 +274,6 @@ describe("SQLite persistence", () => {
         expect(lockingMode?.locking_mode).toBe("exclusive");
         expect(journalMode?.journal_mode).toBe("wal");
 
-        // Large-database tuning must actually take effect, not silently
-        // no-op: a reverted or ignored cache_size reintroduces multi-minute
-        // startups on multi-GB event logs. mmap_size may be capped by the
-        // runtime build, so only require that mapping is enabled at all.
         const [cacheSize] = yield* sql<{ readonly cache_size: number }>`
           PRAGMA cache_size;
         `;
@@ -309,5 +336,24 @@ describe("SQLite persistence", () => {
     );
 
     expect(await fs.readFile(`${dbPath}-shm`)).toEqual(staleShm);
+  });
+
+  it("shrinks SQLite page-cache memory cleanly even when no freelist pages exist", async () => {
+    const dbPath = await makeDbPath();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE shrink_probe(id INTEGER PRIMARY KEY, payload TEXT)`;
+        yield* sql`INSERT INTO shrink_probe(id, payload) VALUES (1, 'retained')`;
+        yield* shrinkSqliteMemory(sql);
+        yield* reclaimFreedSqlitePages(sql);
+        const rows = yield* sql<{ readonly payload: string }>`
+          SELECT payload FROM shrink_probe WHERE id = 1
+        `;
+        expect(rows).toEqual([{ payload: "retained" }]);
+      }).pipe(
+        Effect.provide(makeSqlitePersistenceLive(dbPath).pipe(Layer.provide(NodeServices.layer))),
+      ),
+    );
   });
 });

@@ -17,10 +17,6 @@ export function getRouter(history: RouterHistory) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { queryKeyHashFn: (key) => hashKey(windowQueryNamespace(key)) } },
   });
-  // Evicts account-scoped caches whenever the signed-in identity changes —
-  // including switches this client only observes through a status refetch
-  // (an account switch performed by another renderer against the shared
-  // server). Lives as long as the QueryClient, so never unsubscribed.
   watchAccountIdentityChanges(queryClient);
   registerExecutionSwitchGuard({
     recover: () => {
@@ -39,9 +35,6 @@ export function getRouter(history: RouterHistory) {
   const router = createRouter({
     routeTree,
     history,
-    // Routes are auto-code-split and have no loaders, so intent preloading only
-    // fetches the route chunk on link hover/touch — first navigation skips the
-    // chunk download/parse wait.
     defaultPreload: "intent",
     context: {
       queryClient,

@@ -1,7 +1,3 @@
-// FILE: httpRoute.test.ts
-// Purpose: Verifies remote negotiation admission and live bridge session ownership.
-// Layer: Host connection route integration tests
-
 import http from "node:http";
 import { once } from "node:events";
 import WebSocket, { WebSocketServer } from "ws";
@@ -48,7 +44,6 @@ import {
 
 const desktopOrigin = "synara://app";
 
-/** Only synthetic owner/client credentials are exposed to this isolated loopback fixture. */
 async function withRemoteNegotiation(
   failure: Error,
   run: (fixture: {
@@ -216,8 +211,6 @@ describe("remote negotiation failures", () => {
   });
 
   it("pauses the real renderer transport at this HTTP route and resumes through a fresh authenticated stream", async () => {
-    // Load the browser runtime without pulling its DOM project into server's
-    // composite TypeScript program. The integration still uses its real public API.
     const { WsTransport } = await vi.importActual<{
       WsTransport: new (url: string) => {
         getState(): string;
@@ -326,7 +319,6 @@ describe("remote negotiation failures", () => {
   });
 });
 
-/** Uses real durable sessions and two loopback WS peers; no account or native backend is used. */
 async function withLiveRemoteBridge(
   run: (fixture: {
     readonly sessions: SessionCredentialServiceShape;
@@ -384,8 +376,6 @@ async function withLiveRemoteBridge(
     }),
   ).pipe(Layer.provide(sessionsLayer));
   try {
-    // Keep the durable session database alive for the complete callback, not
-    // merely while creating the HTTP server that will consult it later.
     const context = await Effect.runPromise(
       Layer.buildWithScope(
         Layer.mergeAll(

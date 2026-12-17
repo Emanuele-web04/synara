@@ -1,12 +1,4 @@
-// FILE: GroupOverview.tsx
-// Purpose: Section bodies for the Group panel — Threads grouped by live state,
-//          Pull requests opened by group threads, and group-scoped Automations.
-//          The panel hoists the derivation (thread rows, PR rows, automation
-//          scoping) so each row's count and its expanded body read the same data.
-// Layer: Group panel UI
-// Why: Claude Code's Projects Overview lists every thread by live state; this is
-//      Synara's version, derived from the same helpers the sidebar uses.
-
+import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ThreadId } from "@synara/contracts";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
@@ -44,8 +36,6 @@ import { useTranslation } from "~/i18n";
 type ProjectAgent = ReturnType<typeof useProjectAgent>;
 type Automations = ReturnType<typeof useAutomations>;
 
-// The native context menu renders icons from SVG markup; serialize lazily on
-// first menu open so module evaluation stays free during startup.
 let cachedResolveMenuIcon: string | undefined;
 let cachedSplitViewMenuIcon: string | undefined;
 let cachedReopenMenuIcon: string | undefined;
@@ -54,14 +44,9 @@ const getSplitViewMenuIcon = () =>
   (cachedSplitViewMenuIcon ??= renderStaticMarkup(<Columns2Icon />));
 const getReopenMenuIcon = () => (cachedReopenMenuIcon ??= renderStaticMarkup(<RotateCcwIcon />));
 
-// Row titles use the same size and weight as Environment panel rows, never the
-// panel's ambient font size.
 const GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME = "min-w-0 truncate text-ui font-normal text-foreground";
 
-// Empty states line up with the panel's rows instead of centring in a narrow column.
 const GROUP_PANEL_EMPTY_STATE_CLASS_NAME = "justify-start px-2 py-1 text-left";
-
-// — Threads —
 
 export function GroupThreadsSection({
   sections,
@@ -69,14 +54,15 @@ export function GroupThreadsSection({
   emptyMessage,
   agent,
   onOpenThread,
+  onOpenFullThread,
   onOpenThreadSplit,
 }: {
   readonly sections: ReadonlyMap<GroupThreadSectionId, readonly GroupThreadRowData[]>;
-  /** Limit the rendered state buckets; defaults to all five. */
   readonly sectionIds?: readonly GroupThreadSectionId[] | undefined;
   readonly emptyMessage?: string | undefined;
   readonly agent: ProjectAgent;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
 }) {
   const { t } = useTranslation();
@@ -114,13 +100,12 @@ export function GroupThreadsSection({
                 row={row}
                 agent={agent}
                 onOpenThread={onOpenThread}
+                onOpenFullThread={onOpenFullThread}
                 onOpenThreadSplit={onOpenThreadSplit}
               />
             ))}
           </div>
         );
-        // Live states are plain labels; only the collapsed-by-default Resolved
-        // bucket needs a disclosure, so no chevron sits on every heading.
         return section.defaultOpen ? (
           <section key={section.id} className="flex flex-col">
             <EnvironmentSectionLabel>{label}</EnvironmentSectionLabel>
@@ -140,11 +125,13 @@ export function GroupThreadRow({
   row,
   agent,
   onOpenThread,
+  onOpenFullThread,
   onOpenThreadSplit,
 }: {
   readonly row: GroupThreadRowData;
   readonly agent: ProjectAgent;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
 }) {
   const { t, formatLocale } = useTranslation();
@@ -190,7 +177,7 @@ export function GroupThreadRow({
     });
   };
 
-  const showRowMenu = async (position: { x: number; y: number }) => {
+  const showRowMenu = async (source: HTMLElement, position: { x: number; y: number }) => {
     const api = readNativeApi();
     if (!api) return;
     const clicked = await api.contextMenu.show(
@@ -199,26 +186,32 @@ export function GroupThreadRow({
           ? { id: "reopen" as const, label: t("git:reopen"), icon: getReopenMenuIcon() }
           : {
               id: "resolve" as const,
-              label: t("workspace:markResolved"),
+              label: row.task ? t("workspace:completeHubTask") : t("workspace:archiveHubChat"),
               icon: getResolveMenuIcon(),
             },
+        {
+          id: "full" as const,
+          label: t("workspace:hubOpenFull"),
+          separatorBefore: true,
+        },
         {
           id: "split" as const,
           label: t("workspace:openInSplitView"),
           icon: getSplitViewMenuIcon(),
-          separatorBefore: true,
         },
       ],
       position,
     );
+    if (!source.isConnected || api !== readNativeApi()) return;
     if (clicked === "resolve") markResolved();
     if (clicked === "reopen") reopen();
+    if (clicked === "full") (onOpenFullThread ?? onOpenThread)(row.thread.id);
     if (clicked === "split") onOpenThreadSplit(row.thread.id);
   };
 
   const onContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
-    void showRowMenu({ x: event.clientX, y: event.clientY });
+    void showRowMenu(event.currentTarget, { x: event.clientX, y: event.clientY });
   };
 
   const threadTitle = row.thread.title.trim() || t("workspace:searchPalette_untitledThread");
@@ -227,12 +220,19 @@ export function GroupThreadRow({
     undefined,
     formatLocale,
   );
-  // One line per thread: state dot, title, and a quiet trailing meta that gives
-  // way to the actions button on hover. The task line rides in the tooltip.
-  const meta = row.projectName ? `${row.projectName} · ${updatedLabel}` : updatedLabel;
+  const answerable = canSessionAnswerPendingRequests(row.thread.session);
+  const action =
+    row.state !== "waiting"
+      ? null
+      : answerable && row.thread.hasPendingApprovals
+        ? t("workspace:hubReviewPermission")
+        : answerable && row.thread.hasPendingUserInput
+          ? t("workspace:hubAnswerQuestion")
+          : t("workspace:hubReviewThread");
+  const meta = row.projectName ?? (action ? null : updatedLabel);
   return (
     <div
-      className="group/grouprow flex h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]"
+      className="group/grouprow flex min-h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]"
       onContextMenu={onContextMenu}
     >
       <button
@@ -253,7 +253,12 @@ export function GroupThreadRow({
           )}
           aria-hidden
         />
-        <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>{threadTitle}</span>
+        <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>
+          {threadTitle}
+          {action ? (
+            <span className="block truncate text-ui-xs text-muted-foreground">{action}</span>
+          ) : null}
+        </span>
         {row.pullRequest ? <PrStateChip pr={row.pullRequest} /> : null}
       </button>
       <span className="max-w-24 shrink-0 truncate text-ui-xs text-muted-foreground group-focus-within/grouprow:hidden group-hover/grouprow:hidden">
@@ -266,7 +271,7 @@ export function GroupThreadRow({
         className="hidden group-focus-within/grouprow:inline-flex group-hover/grouprow:inline-flex"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
-          void showRowMenu({ x: rect.right, y: rect.bottom });
+          void showRowMenu(event.currentTarget, { x: rect.right, y: rect.bottom });
         }}
       >
         <EllipsisIcon className="size-3.5" />
@@ -274,8 +279,6 @@ export function GroupThreadRow({
     </div>
   );
 }
-
-// — Pull requests —
 
 export function GroupPullRequestsSection({
   rows,
@@ -335,8 +338,6 @@ export function GroupPullRequestsSection({
     </div>
   );
 }
-
-// — Automations —
 
 export function GroupAutomationsSection({
   definitions,

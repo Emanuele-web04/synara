@@ -7,12 +7,7 @@ export const MAX_WHEN_EXPRESSION_DEPTH = 64;
 export const MAX_SCRIPT_ID_LENGTH = 24;
 export const MAX_KEYBINDINGS_COUNT = 256;
 
-/**
- * Key value marking a command as intentionally left without a shortcut. A rule carrying
- * it keeps the command "configured", so neither the server's default backfill nor the
- * web fallback table re-adds a binding the user removed, and it can never match a key
- * event because no key reports this name.
- */
+/** A rule carrying it keeps the command configured, so default backfill and the web fallback never re-add a binding the user removed. */
 export const UNASSIGNED_KEYBINDING_KEY = "unassigned";
 
 export const STATIC_KEYBINDING_COMMANDS = [
@@ -67,6 +62,9 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "chat.newCursor",
   "chat.split",
   "sidechat.toggle",
+  "rightDock.toggle",
+  "rightDock.terminal",
+  "quickChat.toggle",
   "view.recent.next",
   "view.recent.previous",
   "thread.jump.1",
@@ -119,7 +117,6 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "search.content",
 ] as const;
 
-// Shared list of numbered thread-jump commands used by the web shortcut UI.
 export const THREAD_JUMP_KEYBINDING_COMMANDS = [
   "thread.jump.1",
   "thread.jump.2",
@@ -133,8 +130,6 @@ export const THREAD_JUMP_KEYBINDING_COMMANDS = [
 ] as const;
 export type ThreadJumpKeybindingCommand = (typeof THREAD_JUMP_KEYBINDING_COMMANDS)[number];
 
-// Shared list of numbered space-jump commands used by the web shortcut UI. Index 0 is
-// the first tab in the space strip (Void), matching the visual order of the switcher.
 export const SPACE_JUMP_KEYBINDING_COMMANDS = [
   "space.jump.1",
   "space.jump.2",
@@ -148,8 +143,6 @@ export const SPACE_JUMP_KEYBINDING_COMMANDS = [
 ] as const;
 export type SpaceJumpKeybindingCommand = (typeof SPACE_JUMP_KEYBINDING_COMMANDS)[number];
 
-// Shared list of numbered open-thread-tab jumps used by the web shortcut UI. Index 0 is
-// the leftmost tab in the chat header's tab strip. They ship without default bindings.
 export const THREAD_TAB_JUMP_KEYBINDING_COMMANDS = [
   "threadTab.jump.1",
   "threadTab.jump.2",
@@ -199,8 +192,11 @@ export const KeybindingsConfig = Schema.Array(KeybindingRule).check(
 );
 export type KeybindingsConfig = typeof KeybindingsConfig.Type;
 
+// A parsed key keeps `KeyboardEvent.key`'s form, so Space is " " and cannot be trimmed.
+const KeybindingShortcutKey = Schema.Union([Schema.Literal(" "), KeybindingValue]);
+
 export const KeybindingShortcut = Schema.Struct({
-  key: KeybindingValue,
+  key: KeybindingShortcutKey,
   metaKey: Schema.Boolean,
   ctrlKey: Schema.Boolean,
   shiftKey: Schema.Boolean,
@@ -242,9 +238,7 @@ export const ResolvedKeybindingRule = Schema.Struct({
 }).annotate({ parseOptions: { onExcessProperty: "ignore" } });
 export type ResolvedKeybindingRule = typeof ResolvedKeybindingRule.Type;
 
-// Runtime snapshots include missing shipped defaults alongside the persisted rules.
-// Reserve the built-in inventory's space without lowering the 256-rule user budget; a
-// command may ship one rule per platform (macOS and the rest), so allow two each.
+// A command may ship one rule per platform, so allow two per built-in command on top of the 256-rule user budget.
 export const MAX_RESOLVED_KEYBINDINGS_COUNT =
   MAX_KEYBINDINGS_COUNT + 2 * STATIC_KEYBINDING_COMMANDS.length;
 

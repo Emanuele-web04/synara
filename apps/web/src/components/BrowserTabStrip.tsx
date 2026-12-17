@@ -1,15 +1,9 @@
-// FILE: BrowserTabStrip.tsx
-// Purpose: Horizontal tab strip for the in-app browser panel (tab pills, new-tab button,
-// chrome status chip). Owns only presentation + keeping the active tab scrolled into view.
-// Layer: Web UI component
-// Depends on: BrowserPanel.logic chrome styles/status, contracts BrowserTabState
-
 import { useLayoutEffect, useRef } from "react";
 import type { BrowserTabState } from "@synara/contracts";
 import { isBlankBrowserTabUrl } from "@synara/shared/browserSession";
 
 import { GlobeIcon, PlusIcon, XIcon } from "~/lib/icons";
-import { scrollTabIntoView } from "~/lib/tabStrip";
+import { middleClickCloseHandlers, scrollTabIntoView } from "~/lib/tabStrip";
 import { cn } from "~/lib/utils";
 
 import {
@@ -26,8 +20,6 @@ export interface BrowserTabStripProps {
   tabs: readonly BrowserTabState[];
   activeTabId: string | null;
   status: BrowserChromeStatus | null;
-  // Extend the frameless window drag region across the strip's empty space so the panel
-  // is easy to grab; interactive children stay no-drag via global CSS (`.drag-region button`).
   dragRegion: boolean;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
@@ -41,8 +33,6 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
   const stripRef = useRef<HTMLDivElement>(null);
   useHorizontalWheelScroll(stripRef);
 
-  // A tab created/selected past the visible edge ("New tab" appends at the end) must come
-  // into view or the action looks like it did nothing.
   useLayoutEffect(() => {
     const strip = stripRef.current;
     if (!strip || activeTabId === null) {
@@ -70,21 +60,11 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
           const isActive = tab.id === activeTabId;
           const tabIsBlank = isBlankBrowserTabUrl(tab);
           return (
-            // Pointer-only middle-click close; the tab's buttons carry the keyboard path.
             <div
               key={tab.id}
               role="presentation"
               data-browser-tab-active={isActive ? "true" : undefined}
-              onMouseDown={(event) => {
-                // Suppress middle-button autoscroll/paste before auxclick closes the tab.
-                if (event.button === 1) event.preventDefault();
-              }}
-              onAuxClick={(event) => {
-                if (event.button !== 1) return;
-                event.preventDefault();
-                event.stopPropagation();
-                onCloseTab(tab.id);
-              }}
+              {...middleClickCloseHandlers(() => onCloseTab(tab.id))}
               className={cn(
                 BROWSER_CHROME_CONTROL_CLASS_NAME,
                 "group flex h-7 min-w-0 max-w-[12rem] shrink-0 items-center pr-0.5 text-left text-ui transition-colors [-webkit-app-region:no-drag]",

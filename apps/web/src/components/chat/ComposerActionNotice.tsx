@@ -1,8 +1,3 @@
-// FILE: ComposerActionNotice.tsx
-// Purpose: Detached notice above the composer: one short message plus inline action pills.
-// Layer: Chat composer UI
-// Exports: ComposerActionNotice
-
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";

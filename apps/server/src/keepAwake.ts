@@ -1,13 +1,3 @@
-/**
- * KeepAwake - Drives macOS `caffeinate -dims` from the persisted
- * `keepAwakeMode` setting and live agent-turn activity.
- *
- * `always` keeps one caffeinate child alive for the server lifetime, `agent`
- * only while at least one thread session is running a turn, `off` never spawns.
- * The native assertion also watches the server PID, releasing it after a crash.
- * Process control (spawn, SIGTERM, bounded restart backoff) is isolated behind
- * an injectable runtime so the fold is unit-testable without a real child.
- */
 import { resolveExecutable } from "@synara/shared/executable";
 import { spawnProcess } from "@synara/shared/processRuntime";
 import {
@@ -47,10 +37,8 @@ export interface KeepAwakeChild {
 
 export interface KeepAwakeRuntime {
   readonly platform: NodeJS.Platform;
-  /** Resolves true when `caffeinate` is on PATH. */
   readonly isBinaryAvailable: Effect.Effect<boolean>;
   readonly spawnCaffeinate: () => KeepAwakeChild;
-  /** Delay before restart attempt `attempt` (1-based) after an unexpected exit. */
   readonly restartDelay: (attempt: number) => Duration.Duration;
 }
 
@@ -123,7 +111,6 @@ export const defaultKeepAwakeRuntime: KeepAwakeRuntime = {
 
 interface ProcessState {
   readonly child: KeepAwakeChild | null;
-  /** Set while we are tearing the child down on purpose. */
   readonly stopping: Deferred.Deferred<void> | null;
   readonly restarts: number;
 }
@@ -170,16 +157,39 @@ export const makeKeepAwake = Effect.fn(function* (runtime: KeepAwakeRuntime) {
 
   const onChildExit = (child: KeepAwakeChild, code: number | null, signal: NodeJS.Signals | null) =>
     Effect.gen(function* () {
-      const current = yield* Ref.get(processRef);
-      if (current.child !== child) return;
-      if (current.stopping) {
-        yield* Ref.set(processRef, { child: null, stopping: null, restarts: 0 });
-        yield* Deferred.succeed(current.stopping, undefined);
+      // One atomic transition: this listener runs outside reconcileLock, so stopChild must see either the live child or cleared state.
+      const transition = yield* Ref.modify(
+        processRef,
+        (
+          current,
+        ): readonly [
+          (
+            | { readonly kind: "stale" }
+            | { readonly kind: "stopped"; readonly stopping: Deferred.Deferred<void> }
+            | { readonly kind: "unexpected"; readonly restarts: number }
+          ),
+          ProcessState,
+        ] => {
+          if (current.child !== child) return [{ kind: "stale" }, current];
+          if (current.stopping) {
+            return [
+              { kind: "stopped", stopping: current.stopping },
+              { child: null, stopping: null, restarts: 0 },
+            ];
+          }
+          const restarts = current.restarts + 1;
+          return [
+            { kind: "unexpected", restarts },
+            { child: null, stopping: null, restarts },
+          ];
+        },
+      );
+      if (transition.kind === "stale") return;
+      if (transition.kind === "stopped") {
+        yield* Deferred.succeed(transition.stopping, undefined);
         return;
       }
-      // Unexpected exit while we still want the child alive.
-      const restarts = current.restarts + 1;
-      yield* Ref.set(processRef, { child: null, stopping: null, restarts });
+      const restarts = transition.restarts;
       yield* publish({ active: false });
       const desired = yield* desiredNow;
       if (!desired) return;
@@ -203,8 +213,7 @@ export const makeKeepAwake = Effect.fn(function* (runtime: KeepAwakeRuntime) {
     child.once("exit", (code, signal) => {
       Effect.runFork(onChildExit(child, code, signal));
     });
-    // A failed Node spawn emits error without exit; handle it through the same
-    // bounded retry path so it cannot crash the server or leave stale active state.
+    // A failed Node spawn emits error without exit; route it through the bounded retry path so it cannot crash the server.
     child.once("error", () => {
       Effect.runFork(onChildExit(child, null, null));
     });
@@ -213,11 +222,17 @@ export const makeKeepAwake = Effect.fn(function* (runtime: KeepAwakeRuntime) {
   });
 
   const stopChild = Effect.gen(function* () {
-    const current = yield* Ref.get(processRef);
-    if (!current.child || current.stopping) return;
     const stopping = yield* Deferred.make<void>();
-    yield* Ref.set(processRef, { ...current, stopping });
-    current.child.kill("SIGTERM");
+    // Claim the stop atomically, so stopping is only awaited when installed on the still-current child, whose exit listener resolves it.
+    const child = yield* Ref.modify(
+      processRef,
+      (current): readonly [KeepAwakeChild | null, ProcessState] =>
+        !current.child || current.stopping
+          ? [null, current]
+          : [current.child, { ...current, stopping }],
+    );
+    if (!child) return;
+    child.kill("SIGTERM");
     yield* Deferred.await(stopping);
     yield* publish({ active: false });
   });
@@ -229,7 +244,6 @@ export const makeKeepAwake = Effect.fn(function* (runtime: KeepAwakeRuntime) {
       const lastDesired = yield* Ref.get(lastDesiredRef);
       yield* Ref.set(lastDesiredRef, desired);
       if (desired && !lastDesired) {
-        // A fresh false→true toggle clears any give-up error and the retry budget.
         yield* Ref.update(processRef, (current) => ({ ...current, restarts: 0 }));
         yield* publish({ error: null });
       }
@@ -262,11 +276,7 @@ export const makeKeepAwake = Effect.fn(function* (runtime: KeepAwakeRuntime) {
     const available = runtime.platform === "darwin" && (yield* runtime.isBinaryAvailable);
     yield* publish({ available, mode: initialMode });
 
-    // Register the domain-event subscriber before seeding so no session
-    // transition can slip between the seed and the live stream. The engine's
-    // in-memory command model carries the same thread rows and projected
-    // sessions as a full projection snapshot, without reading every thread's
-    // messages and activities from SQLite at startup.
+    // Subscribe before seeding so no session transition slips between; the in-memory model avoids reading all messages from SQLite.
     const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
     const seeded = seedActiveThreads(yield* orchestrationEngine.getReadModel());
     yield* Ref.set(activeThreadsRef, seeded);

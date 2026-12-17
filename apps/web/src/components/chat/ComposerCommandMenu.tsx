@@ -116,8 +116,6 @@ function commandMenuTrailingMeta(item: ComposerCommandItem): string | null {
     return `/${item.command}`;
   }
 
-  // Right-align the parent path so many same-named entries (e.g. worktrees) stay
-  // distinguishable without crowding the name column.
   if (item.type === "path") {
     return item.description.length > 0 ? item.description : null;
   }
@@ -126,8 +124,6 @@ function commandMenuTrailingMeta(item: ComposerCommandItem): string | null {
 }
 
 function commandMenuSecondaryText(item: ComposerCommandItem): string | null {
-  // The menu is driven from the composer, so focus never reaches the warning icon:
-  // the row itself has to say why the command will not work.
   if (item.type === "provider-native-command" && item.notice) {
     return item.notice.summary;
   }
@@ -145,7 +141,8 @@ function commandMenuSecondaryText(item: ComposerCommandItem): string | null {
     item.type === "connector" ||
     item.type === "skill" ||
     item.type === "local-root" ||
-    item.type === "thread"
+    item.type === "thread" ||
+    item.type === "mate"
   ) {
     return item.description;
   }
@@ -183,7 +180,6 @@ export type ComposerCommandItem =
       command: ProviderNativeCommandDescriptor["name"];
       label: string;
       description: string;
-      /** Why the command cannot fully work right now: row text plus a warning tooltip. */
       notice?: ProviderCommandNotice | null;
     }
   | {
@@ -228,8 +224,14 @@ export type ComposerCommandItem =
     }
   | {
       id: string;
+      type: "mate";
+      mention: ProviderMentionReference;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "connector";
-      /** Display name, also what picks the brand mark or favicon. */
       connectorName: string;
       mention: ProviderMentionReference;
       label: string;
@@ -267,6 +269,7 @@ export function groupCommandItems(
     const connectorItems = items.filter((item) => item.type === "connector");
     const pluginItems = items.filter((item) => item.type === "plugin");
     const threadItems = items.filter((item) => item.type === "thread");
+    const mateItems = items.filter((item) => item.type === "mate");
     const localItems = items.filter((item) => item.type === "local-root" || item.type === "path");
     const agentItems = items.filter((item) => item.type === "agent");
     const otherItems = items.filter(
@@ -274,6 +277,7 @@ export function groupCommandItems(
         item.type !== "connector" &&
         item.type !== "plugin" &&
         item.type !== "thread" &&
+        item.type !== "mate" &&
         item.type !== "local-root" &&
         item.type !== "path" &&
         item.type !== "agent",
@@ -288,6 +292,9 @@ export function groupCommandItems(
     }
     if (threadItems.length > 0) {
       groups.push({ id: "chats", label: t("workspace:general_chats"), items: threadItems });
+    }
+    if (mateItems.length > 0) {
+      groups.push({ id: "mates", label: "Mates", items: mateItems });
     }
     if (localItems.length > 0) {
       groups.push({ id: "local", label: t("computer:worktreeMode_local"), items: localItems });
@@ -407,7 +414,6 @@ export function ComposerCommandMenu(props: {
       }}
       footer={
         props.triggerKind === "mention" ? (
-          /* This footer is informational copy, not a selectable result group. */
           <div className="pt-0.5 pb-2">
             <p
               className={cn(
@@ -452,9 +458,6 @@ export function ComposerCommandMenu(props: {
   );
 }
 
-// Files mirror the recap / diff changed-files treatment (FileEntryIcon at
-// size-3.5 with the same dimmed foreground) so a file reads identically whether
-// it appears in a turn summary or in the composer.
 const COMPOSER_COMMAND_ITEM_FILE_ICON_CLASSNAME =
   "size-3.5 text-[var(--color-text-foreground)] opacity-70 dark:opacity-80";
 
@@ -496,12 +499,10 @@ function commandMenuItemGlyph(item: ComposerCommandItem, theme: "light" | "dark"
     case "slash-command":
       return commandMenuSlashGlyph(item.command, TerminalIcon);
     case "provider-native-command":
-      // Provider native commands surface skills (e.g. Claude exposes skills as
-      // slash commands), so default to the skill block glyph used for skill
-      // tokens in the composer/timeline — named commands still keep their icon.
       return commandMenuSlashGlyph(item.command, SkillCubeIcon);
     case "model":
       return <BrainIcon className={cls} />;
+    case "mate":
     case "agent":
       return <BotIcon className={cls} />;
     case "plugin":

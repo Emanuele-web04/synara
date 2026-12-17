@@ -1,7 +1,3 @@
-// FILE: DiffPanel.tsx
-// Purpose: Coordinates diff-panel data sources, toolbar state, and patch body rendering.
-// Layer: Diff panel container
-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ThreadId, type ResolvedKeybindingsConfig, type TurnId } from "@synara/contracts";
@@ -137,7 +133,6 @@ import { useTranslation } from "~/i18n";
 
 const EDITOR_DIFF_OPTIONS_MENU_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground";
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
-// Stable fallback so memos keyed on the summaries survive renders without a thread.
 const EMPTY_TURN_DIFF_SUMMARIES: TurnDiffSummary[] = [];
 
 function EditorDiffOptionsMenu(props: {
@@ -436,7 +431,6 @@ interface DiffPanelProps {
   ) => void;
   onClosePanel?: () => void;
   liveRefreshEnabled?: boolean;
-  /** When false, skip git/diff fetches (e.g. right dock collapsed or pane hidden). */
   queriesEnabled?: boolean;
   hideHeader?: boolean;
   onRenderableFilesChange?: (files: ReadonlyArray<FileDiffMetadata>, isLoading: boolean) => void;
@@ -488,10 +482,6 @@ export default function DiffPanel({
   const setRepoDiffCompareRef = useRepoDiffScopeStore((store) => store.setCompareRef);
   const [collapsedFiles, setCollapsedFiles] = useState<Set<string>>(() => new Set());
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
-  // Lazy-mount the review file tree on first open so a closed diff panel never
-  // pays to filter/build/render the side tree (the common case). Keep it mounted
-  // afterward so the open/close animation plays and the filter + expand state
-  // persist across toggles.
   const [fileTreeMounted, setFileTreeMounted] = useState(false);
   const toggleFileTree = useCallback(() => {
     setFileTreeOpen((previous) => !previous);
@@ -502,9 +492,7 @@ export default function DiffPanel({
   }, []);
   const patchViewportRef = useRef<HTMLDivElement>(null);
   const diffSelectAllArmedRef = useRef(false);
-  // Cmd/Ctrl+A keydown targets document.activeElement; clicks on non-focusable diff
-  // chrome leave focus outside the viewport. Remember the last pointer hit so a
-  // subsequent select-all still counts as "inside the diff".
+  // Cmd/Ctrl+A targets document.activeElement and clicks on non-focusable chrome leave focus outside, so remember the last pointer hit.
   const lastPointerInDiffViewportRef = useRef(false);
   const previousDiffOpenRef = useRef(false);
   const routeThreadId = useParams({
@@ -554,7 +542,6 @@ export default function DiffPanel({
   const fallbackDraftProject = useStore(
     useMemo(() => createProjectSelector(fallbackDraftProjectId), [fallbackDraftProjectId]),
   );
-  // Keep draft-backed thread context available before the first server turn exists.
   const activeThreadContext = useMemo((): DiffPanelThreadCatalog | undefined => {
     if (serverThreadCatalog) {
       return serverThreadCatalog;
@@ -748,9 +735,7 @@ export default function DiffPanel({
   const selectedPatch = selectedTurn ? selectedTurnCheckpointDiff : conversationCheckpointDiff;
   const hasResolvedPatch = typeof selectedPatch === "string";
   const hasNoNetChanges = hasResolvedPatch && selectedPatch.trim().length === 0;
-  // The scope picker shows a file count per scope. Counts come from the stats endpoint rather
-  // than four full patches: only the selected scope's patch is ever rendered, so fetching the
-  // other three in full moved megabytes per refresh on a large working tree for four integers.
+  // Counts come from the stats endpoint: fetching three unused full patches moved megabytes per refresh on a large tree.
   const unstagedDiffStatsQuery = useQuery(
     gitWorkingTreeDiffStatsQueryOptions({
       cwd: activeCwd ?? null,
@@ -842,10 +827,7 @@ export default function DiffPanel({
   }, [activeCheckpointDiffQuery, diffViewKind, repoDiffQuery]);
   const activeReviewHasNoChanges = diffViewKind === "repo" ? hasNoRepoChanges : hasNoNetChanges;
   const { copyToClipboard: copyDiffToClipboard, isCopied: isDiffCopied } = useCopyToClipboard();
-  // The parsed patch is structural and theme-agnostic — theming is applied
-  // separately via the themed row key and buildDiffPanelUnsafeCSS (cached per
-  // theme). Keeping `resolvedTheme` out of the parse cache scope and these deps
-  // avoids re-parsing the whole patch on every light/dark toggle.
+  // Keep resolvedTheme out of the parse cache scope and deps to avoid re-parsing the patch on every light/dark toggle.
   const renderablePatch = useMemo(() => getRenderablePatch(activeReviewPatch), [activeReviewPatch]);
   const diffCopyText = useMemo(
     () => resolveDiffCopyText(activeReviewPatch, activeReviewTruncated),
@@ -882,8 +864,7 @@ export default function DiffPanel({
     onRenderableFilesChange?.(renderableFiles, activeReviewIsLoading);
   }, [activeReviewIsLoading, onRenderableFilesChange, renderableFiles]);
 
-  // Virtualized shadow-DOM diffs only mount ~150 rows. Arm on Cmd/Ctrl+A inside
-  // the viewport, then hijack the document `copy` event to write the full raw patch.
+  // Virtualized shadow-DOM diffs mount only ~150 rows; arm on Cmd/Ctrl+A in the viewport and hijack copy to write the full patch.
   useEffect(() => {
     const isEventWithinDiffViewport = (event: Event) => {
       const viewport = patchViewportRef.current;
@@ -991,9 +972,7 @@ export default function DiffPanel({
     () => areAllRenderableFilesCollapsed(renderableFiles, collapsedFiles),
     [collapsedFiles, renderableFiles],
   );
-  // Timeout-0 keeps these two sync writes asynchronous (no wasted pre-paint
-  // render), which also keeps this component eligible for React Compiler; the
-  // panel opens behind a 300ms slide, so one tick is invisible.
+  // Timeout-0 keeps these sync writes asynchronous and the component React Compiler eligible; the panel opens behind a 300ms slide.
   useEffect(() => {
     const wasOpen = previousDiffOpenRef.current;
     previousDiffOpenRef.current = diffOpen;
@@ -1097,7 +1076,6 @@ export default function DiffPanel({
     [diffViewKind, onEditFile, repoDiffCompareRef, repoDiffScope],
   );
 
-  // Per-file header actions that talk to the active thread's composer draft.
   const diffFileChatActions = useMemo(
     () =>
       activeThreadId
@@ -1121,12 +1099,9 @@ export default function DiffPanel({
   const closeLineBlame = useCallback(() => {
     setBlameTarget(null);
   }, []);
-  // Blame reads the working tree (or HEAD for deletions), so it is only offered
-  // where the diff's line numbers describe those trees: turn diffs are
-  // checkpoint snapshots, and index-backed scopes number lines by the index.
+  // Blame reads the working tree or HEAD, so offer it only where line numbers describe those trees (not turn checkpoints or index scopes).
   const blameEnabled =
     diffViewKind === "repo" && repoDiffScope !== "staged" && repoDiffScope !== "unstaged";
-  // Adjusted during render: leaving a blame-capable view drops the open blame target.
   if (!blameEnabled && blameTarget !== null) {
     setBlameTarget(null);
   }
@@ -1143,9 +1118,7 @@ export default function DiffPanel({
     [activeThreadId],
   );
 
-  // Highlight diff code -> floating "Add to chat" -> mention + quoted snippet.
-  // The diff body renders inside the @pierre/diffs shadow root, so selection
-  // ancestors are resolved through shadow boundaries.
+  // The diff renders inside the @pierre/diffs shadow root, so selection ancestors are resolved through shadow boundaries.
   const readDiffSelection = useCallback((container: HTMLElement) => {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
@@ -1157,8 +1130,7 @@ export default function DiffPanel({
       return null;
     }
     const filePath = anchorRow.getAttribute("data-diff-file-path") ?? "";
-    // Read the text from the selection rather than its range: ranges are
-    // retargeted at the shadow host, so `range.toString()` would be empty.
+    // Read text from the selection, not its range: ranges are retargeted at the shadow host, so range.toString() is empty.
     const text = normalizeSelectionSnippet(selection.toString());
     if (filePath.length === 0 || text === null) {
       return null;
@@ -1384,8 +1356,6 @@ export default function DiffPanel({
     () =>
       hideHeader ? null : showDiffToolbar ? (
         <DiffPanelToolbar
-          // Remount per thread so per-thread view state (e.g. the expanded
-          // turn-list page size) does not leak across thread navigations.
           key={activeThreadId ?? "no-thread"}
           activeCwd={activeCwd}
           activeThreadId={activeThreadId}
@@ -1509,7 +1479,6 @@ export default function DiffPanel({
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             ref={patchViewportRef}
-            // Not a control: mouseup only detects the end of a text selection in the diff.
             role="presentation"
             className="diff-panel-viewport relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             onMouseUp={diffSelectionAction.onContainerMouseUp}
@@ -1583,9 +1552,6 @@ export default function DiffPanel({
               aria-hidden={!fileTreeOpen}
               inert={!fileTreeOpen}
             >
-              {/* Empty until first open: the wrapper stays mounted (free) so the
-                  width reveal animates, but the tree only filters/builds once the
-                  user actually opens it. */}
               {fileTreeMounted ? (
                 <ReviewFileTreePanel
                   files={renderableFiles}

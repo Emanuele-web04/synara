@@ -14,7 +14,6 @@ function stopActivation(event: MouseEvent) {
   event.stopPropagation();
 }
 
-/** The same pin, archive and completion controls serve local and remote thread rows. */
 export function ThreadRowQuickActions({
   threadId,
   isPinned,

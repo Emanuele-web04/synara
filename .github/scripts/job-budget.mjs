@@ -1,16 +1,5 @@
-// FILE: job-budget.mjs
-// Purpose: Fails a CI job that finished its work but took longer than its budget,
-//          so a slow lane is a red lane instead of a habit.
-// Layer: Last step of every ci.yml job; the first step records CI_JOB_STARTED.
-// Usage: CI_JOB_STARTED=<epoch s> CI_JOB_BUDGET_SECONDS=<n> node .github/scripts/job-budget.mjs
-
 import { pathToFileURL } from "node:url";
 
-/**
- * A run that had to rebuild its dependency archive measures the install, not
- * the lane, so it is reported without failing. Anything unreadable fails: a
- * budget that cannot be evaluated must not pass silently.
- */
 export function checkBudget({ started, budget, now, coldCache }) {
   if (!Number.isFinite(started) || started <= 0)
     return { ok: false, message: "CI_JOB_STARTED is missing: the job clock step did not run." };

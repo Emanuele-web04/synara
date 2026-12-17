@@ -14,8 +14,7 @@ const elapseOutageDelay = async () => {
 };
 
 describe("composer transport notice", () => {
-  // The notice waits 1.5s before showing an outage. Fake only that timer, then
-  // poll with real timers; the delay itself is pinned in composerTransportStatus.test.ts.
+  // The notice waits 1.5s before showing an outage; fake only that timer, then poll with real timers.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   });

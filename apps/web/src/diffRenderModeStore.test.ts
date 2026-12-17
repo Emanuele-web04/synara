@@ -1,6 +1,3 @@
-// FILE: diffRenderModeStore.test.ts
-// Purpose: Pins per-thread diff layout persistence separate from the Settings default.
-
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {

@@ -63,12 +63,10 @@ function makePins(
   };
 }
 
-/** A scripted `gh` whose inbox answers and call counts are per repository and state. */
 function makeGitHub(input: {
   inbox?: (repository: string, state: "open" | "closed", sort?: GitHubInboxSort) => string;
   failInbox?: (repository: string) => GitHubCliError | null;
   failInvolvement?: (repository: string) => GitHubCliError | null;
-  /** Wraps every inbox GraphQL call, for timing and concurrency checks. */
   around?: <A, E>(call: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   probe?: () => { changed: false } | { changed: true; etag: string | null };
   items?: (numbers: ReadonlyArray<number>) => ReadonlyMap<number, GitHubRepositoryInboxLookup>;
@@ -94,7 +92,6 @@ function makeGitHub(input: {
           );
         }),
       ),
-    // The same fixture answers the involvement document; its decoder reads only `mine`.
     listRepositoryInboxInvolvement: ({ repository, state, sort }) =>
       around(
         Effect.suspend(() => {
@@ -238,7 +235,6 @@ describe("GitHubInboxService.list", () => {
     expect(inboxCalls.toSorted()).toEqual(["acme/app:open", "acme/docs:open"]);
     const pullRequest = result.items.find((item) => item.kind === "pullRequest");
     expect(pullRequest?.number).toBe(1);
-    // The worktree project named after the head branch is the natural place to open the PR.
     expect(pullRequest?.projectId).toBe(projectB.id);
     expect(pullRequest?.projectContexts?.map((context) => context.projectId).toSorted()).toEqual(
       [projectA.id, projectB.id].toSorted(),
@@ -319,7 +315,6 @@ describe("GitHubInboxService.list", () => {
               assignees: { nodes: [{ login: "VIEWER", avatarUrl: null, url: null, name: null }] },
             }),
           ],
-          // #5 is older than the list page but involves the viewer; #2 matched the search too.
           mine:
             state === "open"
               ? [fakeInboxIssueNode(5, { author: teammate }), fakeInboxPullRequestNode(2)]
@@ -390,8 +385,6 @@ describe("GitHubInboxService.list", () => {
         }),
     );
 
-    // Initial read: an ETag probe, then GraphQL. Within the TTL: nothing. After the TTL: one
-    // conditional probe answered 304. Past the probe-extension limit: a full read again.
     expect(probeCalls).toEqual([null, '"etag-1"', null]);
     expect(inboxCalls).toEqual(["acme/app:open", "acme/app:open"]);
     expect(results.probed.items.map((item) => item.number)).toEqual([1]);
@@ -563,7 +556,6 @@ describe("GitHubInboxService.list", () => {
         showingCachedData: true,
       }),
     ]);
-    // Paused reads cost nothing, a manual refresh included; after the reset reading resumes.
     expect(inboxCalls).toHaveLength(2);
     expect(probeCalls).toHaveLength(2);
   });
@@ -624,7 +616,6 @@ describe("GitHubInboxService.list", () => {
           clock.value += 2_000;
           yield* service.list({ state: "open" });
           const callsAfterBackoff = brokenCalls();
-          // The second failure doubles the wait; a manual refresh skips it.
           clock.value += GITHUB_INBOX_FAILURE_BACKOFF_BASE_MS + 1_000;
           yield* service.list({ state: "open" });
           const callsDuringDoubledBackoff = brokenCalls();
@@ -669,7 +660,6 @@ describe("GitHubInboxService.list", () => {
           yield* refresh;
           const duringCooldown = inboxCalls.length;
           const probesDuringCooldown = probeCalls.length;
-          // An action in between still makes the next refresh read GitHub.
           yield* service.invalidateRepository("acme/app");
           yield* refresh;
           const afterMutation = inboxCalls.length;
@@ -766,7 +756,6 @@ describe("GitHubInboxService lists and involvement documents", () => {
           pullRequests: [fakeInboxPullRequestNode(1, { title: "From the list" })],
           pullRequestTotalCount: 80,
           issues: [fakeInboxIssueNode(2)],
-          // #1 overlaps the list; #7 and #8 are older than the lists.
           mine: [
             fakeInboxPullRequestNode(1, { title: "From the search" }),
             fakeInboxPullRequestNode(7),
@@ -897,7 +886,6 @@ describe("GitHubInboxService lists and involvement documents", () => {
     }
     expect(results.recovered.errors).toEqual([]);
     expect(results.recovered.items.map((item) => item.number).toSorted()).toEqual([1, 8]);
-    // No ETag is kept for a partial snapshot, so the retry probes without one and reads both.
     expect(probeCalls).toEqual([null, null]);
     expect(inboxCalls).toEqual(["acme/app:open", "acme/app:open"]);
     expect(involvementCalls).toEqual(["acme/app:open", "acme/app:open"]);
@@ -951,7 +939,6 @@ describe("GitHubInboxService lists and involvement documents", () => {
     expect(result.repositoryBatches).toHaveLength(9);
     expect(inboxCalls).toHaveLength(9);
     expect(involvementCalls).toHaveLength(9);
-    // Both documents share the six read slots with every other GitHub read.
     expect(maxInFlight).toBeLessThanOrEqual(6);
     expect(maxInFlight).toBeGreaterThan(1);
   });

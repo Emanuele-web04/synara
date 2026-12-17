@@ -1,9 +1,3 @@
-// FILE: ConnectionsSettingsPanel.tsx
-// Purpose: The Connections pane — three tabs: devices that control this computer,
-//          computers this one controls, and SSH.
-// Layer: Settings UI components
-// Exports: ConnectionsSettingsPanel
-
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -65,8 +59,7 @@ export function ConnectionsSettingsPanel({
       </SettingsSection>
     );
 
-  const signedIn = account.me !== null;
-  if (!signedIn)
+  if (account.signedOut === true)
     return (
       <SettingsSection title="Connections">
         <SettingsListRow
@@ -76,6 +69,28 @@ export function ConnectionsSettingsPanel({
             <Button size="xs" shape="capsule" onClick={openSignIn}>
               Sign in
             </Button>
+          }
+        />
+      </SettingsSection>
+    );
+  if (account.me === null)
+    return (
+      <SettingsSection title="Connections">
+        <SettingsListRow
+          title={
+            account.statusUnavailable ? "Your account is unavailable" : "Checking your account…"
+          }
+          description={
+            account.statusUnavailable
+              ? "Synara could not check your sign-in status."
+              : "Reaching your account…"
+          }
+          actions={
+            account.statusUnavailable ? (
+              <Button size="xs" shape="capsule" onClick={() => void account.refetchStatus?.()}>
+                Retry
+              </Button>
+            ) : undefined
           }
         />
       </SettingsSection>
@@ -129,7 +144,6 @@ export function ConnectionsSettingsPanel({
 function ConnectionsSsh() {
   const navigate = useNavigate();
   const flavor = desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV);
-  // Remote releases publish no SSH runtime; the server refuses SSH setup there too.
   const showSshSetup =
     !!window.desktopBridge &&
     flavor !== "remote" &&

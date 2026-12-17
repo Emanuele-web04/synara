@@ -1,27 +1,11 @@
-// FILE: GitHubItemInfo.tsx
-// Purpose: The status facts of a GitHub item's detail page, in two shapes of the same data: a
-//          right-hand column of titled sections (wide panes) and compact label/value rows under
-//          the header (narrow panes, or whenever the side chat dock takes the room). Pull
-//          requests show Merge status, Comments, Reviews, Checks; issues show Assignees, Labels,
-//          Comments. Either can lead with Threads, the item's side chats.
-// Layer: Pull request presentation
-// Exports: PullRequestInfo, IssueInfo, GitHubItemInfoThread, GitHubItemInfoVariant
-
 import type { GitHubIssueDetail, PullRequestDetail, ThreadId } from "@synara/contracts";
 import { useState, type ReactNode } from "react";
 
-import { Button } from "~/components/ui/button";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
+import { IconButton } from "~/components/ui/icon-button";
 import { CentralIcon } from "~/lib/central-icons";
-import {
-  BotIcon,
-  ChatBubbleIcon,
-  ChevronRightIcon,
-  CircleCheckIcon,
-  TagIcon,
-  UsersIcon,
-} from "~/lib/icons";
+import { BotIcon, PlusIcon, TagIcon, UsersIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { withStableCheckKeys } from "~/components/chat/environment/environmentPullRequest.logic";
@@ -33,10 +17,12 @@ import {
   describePullRequestChecksBrief,
   describePullRequestMergeStatus,
 } from "./pullRequestDetail.logic";
-import { PullRequestStateGlyph } from "./PullRequestStateGlyph";
-import { PullRequestMetaRow } from "./PullRequestMetaRow";
 import { PullRequestConflictIcon } from "./pullRequestStatePresentation";
-import { PR_META_TEXT_CLASS_NAME, PR_FINE_TEXT_CLASS_NAME } from "./pullRequestText";
+import {
+  PR_BODY_TEXT_CLASS_NAME,
+  PR_META_TEXT_CLASS_NAME,
+  PR_FINE_TEXT_CLASS_NAME,
+} from "./pullRequestText";
 import { useTranslation } from "~/i18n";
 
 export interface GitHubItemInfoThread {
@@ -44,68 +30,64 @@ export interface GitHubItemInfoThread {
   title: string;
 }
 
-/** Checks listed before "View more". */
 const CHECKS_VISIBLE_LIMIT = 6;
 
-export type GitHubItemInfoVariant = "column" | "rows";
-type InfoVariant = GitHubItemInfoVariant;
+const INFO_CARD_CLASS_NAME =
+  "flex flex-col divide-y divide-[color:var(--color-border)] rounded-2xl border border-[color:var(--color-border)] bg-foreground/4";
+
+const INFO_ROW_BUTTON_CLASS_NAME =
+  "flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+function InfoRowAddButton({ label, url }: { label: string; url: string }) {
+  return (
+    <IconButton
+      variant="circle"
+      size="icon-sm"
+      label={label}
+      tooltip={label}
+      tooltipSide="bottom"
+      className="size-7 shrink-0 bg-foreground/8 sm:size-7 [:hover,[data-pressed]]:bg-foreground/12"
+      onClick={() => void ensureNativeApi().shell.openExternal(url)}
+    >
+      <PlusIcon className="size-4" />
+    </IconButton>
+  );
+}
 
 function InfoSection({
-  variant,
   label,
   icon,
   action,
+  details,
   children,
 }: {
-  variant: InfoVariant;
   label: string;
   icon?: ReactNode;
-  /** Sits at the label's end in the column (the "Request" chip). */
   action?: ReactNode;
+  details?: ReactNode;
   children: ReactNode;
 }) {
-  if (variant === "rows") {
-    return (
-      <PullRequestMetaRow icon={icon} label={label}>
-        {children}
-      </PullRequestMetaRow>
-    );
-  }
   return (
-    <section className="flex flex-col gap-2" aria-label={label}>
-      <div className="flex h-6 items-center justify-between gap-2">
-        <h2 className={cn(PR_META_TEXT_CLASS_NAME, "m-0 font-normal text-muted-foreground")}>
-          {label}
-        </h2>
+    <section aria-label={label} className={cn(PR_BODY_TEXT_CLASS_NAME, "mx-4 py-1.5")}>
+      <div className="flex min-h-7 items-center gap-2.5">
+        <span
+          aria-hidden
+          className="flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4"
+        >
+          {icon}
+        </span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">{children}</div>
         {action}
       </div>
-      <div className={cn(PR_META_TEXT_CLASS_NAME, "flex min-w-0 flex-col gap-2")}>{children}</div>
+      {details}
     </section>
   );
 }
 
-function RequestChip({ url }: { url: string }) {
-  const { t } = useTranslation();
-
-  return (
-    <Button
-      variant="secondary"
-      size="xs"
-      className="h-6 gap-0.5 rounded-full pr-1.5 pl-2.5 font-normal"
-      onClick={() => void ensureNativeApi().shell.openExternal(url)}
-    >
-      {t("git:request")}
-      <ChevronRightIcon aria-hidden />
-    </Button>
-  );
-}
-
 function ThreadsSection({
-  variant,
   threads,
   onOpenThread,
 }: {
-  variant: InfoVariant;
   threads: ReadonlyArray<GitHubItemInfoThread>;
   onOpenThread: ((id: ThreadId) => void) | undefined;
 }) {
@@ -113,11 +95,7 @@ function ThreadsSection({
 
   if (threads.length === 0) return null;
   return (
-    <InfoSection
-      variant={variant}
-      label={t("chat:views_threads")}
-      icon={<BotIcon className="size-4" />}
-    >
+    <InfoSection label={t("chat:views_threads")} icon={<BotIcon className="size-4" />}>
       {threads.map((thread) => (
         <button
           key={thread.id}
@@ -132,48 +110,19 @@ function ThreadsSection({
   );
 }
 
-function CommentsSection({ variant, count }: { variant: InfoVariant; count: number }) {
-  const { t } = useTranslation();
-
-  return (
-    <InfoSection
-      variant={variant}
-      label={t("git:comments")}
-      icon={<ChatBubbleIcon className="size-4" />}
-    >
-      <span className={count === 0 ? "text-muted-foreground" : undefined}>
-        {count === 0
-          ? t("git:noComments")
-          : t("chat:symbol7", {
-              value0: count,
-              value1: count === 1 ? t("chat:comment") : t("git:comments2"),
-            })}
-      </span>
-    </InfoSection>
-  );
-}
-
-function MergeStatusSection({ detail }: { detail: PullRequestDetail }) {
+function ConflictSection({ detail }: { detail: PullRequestDetail }) {
   const { t } = useTranslation();
 
   const status = describePullRequestMergeStatus(detail);
+  if (status.tone !== "conflict") return null;
   return (
-    <InfoSection variant="column" label={t("git:mergeStatus")}>
-      <span className="flex items-center gap-2">
-        {status.tone === "success" ? (
-          <CentralIcon name="circle-check" variant="fill" className="size-4 text-status-success" />
-        ) : status.tone === "conflict" ? (
-          <PullRequestConflictIcon className="size-4" />
-        ) : (
-          <PullRequestStateGlyph state={detail.state} isDraft={detail.isDraft} />
-        )}
-        {status.label}
-      </span>
+    <InfoSection label={t("git:mergeStatus")} icon={<PullRequestConflictIcon />}>
+      <span>{status.label}</span>
     </InfoSection>
   );
 }
 
-function ReviewsSection({ variant, detail }: { variant: InfoVariant; detail: PullRequestDetail }) {
+function ReviewsSection({ detail }: { detail: PullRequestDetail }) {
   const { t } = useTranslation();
 
   const requestable = detail.state === "open";
@@ -185,14 +134,26 @@ function ReviewsSection({ variant, detail }: { variant: InfoVariant; detail: Pul
       : detail.reviewDecision === "CHANGES_REQUESTED"
         ? "Changes requested"
         : null;
-  // GitHub has no request-review action here; its pull request page is where reviewers are picked.
-  const request = requestable ? <RequestChip url={detail.url} /> : null;
+  if (!hasReviews && requestable) {
+    return (
+      <InfoSection label={t("git:reviews")} icon={<PlusIcon className="text-foreground" />}>
+        <button
+          type="button"
+          onClick={() => void ensureNativeApi().shell.openExternal(detail.url)}
+          className={INFO_ROW_BUTTON_CLASS_NAME}
+        >
+          {t("git:requestReview")}
+        </button>
+      </InfoSection>
+    );
+  }
   return (
     <InfoSection
-      variant={variant}
       label={t("git:reviews")}
-      icon={<UsersIcon className="size-4" />}
-      action={variant === "column" ? request : undefined}
+      icon={<UsersIcon />}
+      action={
+        requestable ? <InfoRowAddButton label={t("git:requestReview")} url={detail.url} /> : null
+      }
     >
       {hasReviews ? (
         <>
@@ -204,7 +165,6 @@ function ReviewsSection({ variant, detail }: { variant: InfoVariant; detail: Pul
       ) : (
         <span className="text-muted-foreground">{t("git:noReviews")}</span>
       )}
-      {variant === "rows" ? request : null}
     </InfoSection>
   );
 }
@@ -245,104 +205,130 @@ function CheckRows({ checks }: { checks: PullRequestDetail["checks"] }) {
   );
 }
 
-function ChecksSection({ variant, detail }: { variant: InfoVariant; detail: PullRequestDetail }) {
+function ChecksSection({ detail }: { detail: PullRequestDetail }) {
   const { t } = useTranslation();
 
   const [open, setOpen] = useState(false);
   const brief = describePullRequestChecksBrief(detail.checks);
-  if (variant === "column") {
-    return (
-      <InfoSection variant="column" label={t("git:checks")}>
-        {detail.checks.length === 0 ? (
-          <span className="text-muted-foreground">{t("git:noChecks")}</span>
-        ) : (
-          <CheckRows checks={detail.checks} />
-        )}
-      </InfoSection>
-    );
-  }
+  const passing = detail.checks.filter((check) => check.status === "success").length;
   return (
     <InfoSection
-      variant="rows"
       label={t("git:checks")}
-      icon={<PullRequestChecksRing checks={detail.checks} />}
+      icon={
+        brief.tone === "success" ? (
+          <CentralIcon name="circle-check" variant="fill" className="text-status-success" />
+        ) : (
+          <PullRequestChecksRing checks={detail.checks} />
+        )
+      }
+      details={
+        detail.checks.length === 0 ? null : (
+          <DisclosureRegion open={open}>
+            <div className={cn(PR_META_TEXT_CLASS_NAME, "pt-1 pb-1 pl-7.5")}>
+              <CheckRows checks={detail.checks} />
+            </div>
+          </DisclosureRegion>
+        )
+      }
     >
       {detail.checks.length === 0 ? (
         <span className="text-muted-foreground">{t("git:noChecks")}</span>
       ) : (
-        <div className="flex w-full min-w-0 flex-col">
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((current) => !current)}
-            className="flex w-fit items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            {brief.tone === "success" ? (
-              <CircleCheckIcon className="size-4 text-status-success" aria-hidden />
-            ) : null}
-            {brief.label}
-            <DisclosureChevron open={open} />
-          </button>
-          <DisclosureRegion open={open}>
-            <div className="pt-1.5">
-              <CheckRows checks={detail.checks} />
-            </div>
-          </DisclosureRegion>
-        </div>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((current) => !current)}
+          className={cn(INFO_ROW_BUTTON_CLASS_NAME, "w-fit gap-1.5")}
+        >
+          <span className="min-w-0 truncate">
+            {brief.tone === "success" ? t("git:passingChecks", { count: passing }) : brief.label}
+          </span>
+          <DisclosureChevron open={open} className="shrink-0 text-muted-foreground" />
+        </button>
       )}
     </InfoSection>
   );
 }
 
+function LabelsSection({ labels, url }: { labels: PullRequestDetail["labels"]; url: string }) {
+  const { t } = useTranslation();
+
+  const [open, setOpen] = useState(false);
+  return (
+    <InfoSection
+      label={t("git:labels")}
+      icon={<TagIcon />}
+      action={<InfoRowAddButton label={t("git:addLabelsOnGitHub")} url={url} />}
+      details={
+        labels.length === 0 ? null : (
+          <DisclosureRegion open={open}>
+            <div className="pt-1 pb-1.5 pl-7.5">
+              <GitHubLabelChips labels={labels} className="flex-wrap" />
+            </div>
+          </DisclosureRegion>
+        )
+      }
+    >
+      {labels.length === 0 ? (
+        <span className="text-muted-foreground">{t("git:noLabels")}</span>
+      ) : (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((current) => !current)}
+          className={cn(INFO_ROW_BUTTON_CLASS_NAME, "w-fit gap-1.5")}
+        >
+          {t("git:labelCount", { count: labels.length })}
+          <DisclosureChevron open={open} className="shrink-0 text-muted-foreground" />
+        </button>
+      )}
+    </InfoSection>
+  );
+}
+
+function InfoCard({ children }: { children: ReactNode }) {
+  return (
+    <div className={INFO_CARD_CLASS_NAME} data-github-item-info="">
+      {children}
+    </div>
+  );
+}
+
 export function PullRequestInfo({
   detail,
-  variant,
   threads,
   onOpenThread,
 }: {
   detail: PullRequestDetail;
-  variant: InfoVariant;
   threads: ReadonlyArray<GitHubItemInfoThread>;
   onOpenThread?: ((id: ThreadId) => void) | undefined;
 }) {
   return (
-    <div
-      className={cn(variant === "column" ? "flex flex-col gap-7" : "flex flex-col")}
-      data-info-variant={variant}
-    >
-      {variant === "column" ? <MergeStatusSection detail={detail} /> : null}
-      <ThreadsSection variant={variant} threads={threads} onOpenThread={onOpenThread} />
-      <CommentsSection variant={variant} count={detail.comments.length} />
-      <ReviewsSection variant={variant} detail={detail} />
-      <ChecksSection variant={variant} detail={detail} />
-    </div>
+    <InfoCard>
+      <ThreadsSection threads={threads} onOpenThread={onOpenThread} />
+      <ConflictSection detail={detail} />
+      <ReviewsSection detail={detail} />
+      <ChecksSection detail={detail} />
+      <LabelsSection labels={detail.labels} url={detail.url} />
+    </InfoCard>
   );
 }
 
 export function IssueInfo({
   detail,
-  variant,
   threads,
   onOpenThread,
 }: {
   detail: GitHubIssueDetail;
-  variant: InfoVariant;
   threads: ReadonlyArray<GitHubItemInfoThread>;
   onOpenThread?: ((id: ThreadId) => void) | undefined;
 }) {
   const { t } = useTranslation();
 
   return (
-    <div
-      className={cn(variant === "column" ? "flex flex-col gap-7" : "flex flex-col")}
-      data-info-variant={variant}
-    >
-      <ThreadsSection variant={variant} threads={threads} onOpenThread={onOpenThread} />
-      <InfoSection
-        variant={variant}
-        label={t("git:assignees")}
-        icon={<UsersIcon className="size-4" />}
-      >
+    <InfoCard>
+      <ThreadsSection threads={threads} onOpenThread={onOpenThread} />
+      <InfoSection label={t("git:assignees")} icon={<UsersIcon />}>
         {detail.assignees.length === 0 ? (
           <span className="text-muted-foreground">{t("git:unassigned")}</span>
         ) : (
@@ -351,14 +337,7 @@ export function IssueInfo({
           ))
         )}
       </InfoSection>
-      <InfoSection variant={variant} label={t("git:labels")} icon={<TagIcon className="size-4" />}>
-        {detail.labels.length === 0 ? (
-          <span className="text-muted-foreground">{t("chat:none")}</span>
-        ) : (
-          <GitHubLabelChips labels={detail.labels} className="flex-wrap" />
-        )}
-      </InfoSection>
-      <CommentsSection variant={variant} count={detail.commentCount} />
-    </div>
+      <LabelsSection labels={detail.labels} url={detail.url} />
+    </InfoCard>
   );
 }

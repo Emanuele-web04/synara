@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { SynaraCreateThreadSpec } from "./agentGateway";
 import {
   IsoDateTime,
+  CommandId,
   MessageId,
   NonNegativeInt,
   ProjectId,
@@ -14,7 +15,6 @@ import { ChatAttachment, RuntimeMode } from "./orchestration";
 
 export const NEW_HUB_MAX_CONCURRENT_WORKERS = 3;
 
-/** Server-fixed logical task key: normalized once and frozen at first persist. */
 export const HUB_TASK_KEY_MAX_LENGTH = 128;
 export const HUB_TASK_KEY_PATTERN = /^[a-z0-9][a-z0-9._:-]*$/;
 const HubWorkTaskKey = TrimmedNonEmptyString.check(Schema.isMaxLength(HUB_TASK_KEY_MAX_LENGTH));
@@ -58,11 +58,9 @@ export const HubWorkItem = Schema.Struct({
   revision: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
-  /** Server-fixed logical key of this task inside its Hub request. Absent only on
-   * records persisted before keyed routing. */
   taskKey: Schema.optional(HubWorkTaskKey),
-  /** Short routing reason recorded when the task was decided. */
   routingReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  delegationTurnId: Schema.optional(TurnId),
 });
 export type HubWorkItem = typeof HubWorkItem.Type;
 
@@ -80,25 +78,16 @@ export type HubWorkSourceMessage = typeof HubWorkSourceMessage.Type;
 export const HubWorkRecord = Schema.Struct({
   ...HubWorkItem.fields,
   projectId: ProjectId,
-  delegationTurnId: Schema.optional(TurnId),
   targetProjectId: ProjectId,
   requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   scopeKey: TrimmedNonEmptyString,
   fingerprint: TrimmedNonEmptyString,
   taskIndex: NonNegativeInt,
-  /** Server-fixed logical key inside this scope. Absent only on records persisted
-   * before keyed routing, where {@link hubWorkLogicalTaskKey} falls back to the
-   * task's frozen position. */
   taskKey: Schema.optional(HubWorkTaskKey),
-  /** Digest of the frozen per-task decision (its original messages and plan).
-   * Absent only on records persisted before keyed routing. */
   taskFingerprint: Schema.optional(TrimmedNonEmptyString),
-  /** Short reason the coordinator recorded when routing this task. */
   routingReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
   creationSpec: Schema.Struct({
     ...SynaraCreateThreadSpec.fields,
-    // Snapshot the coordinator mode at submission, including Auto, without
-    // exposing additional explicit modes on the MCP creation input.
     inheritedRuntimeMode: Schema.optional(RuntimeMode),
   }),
   sourceMessages: Schema.Array(HubWorkSourceMessage),
@@ -108,6 +97,12 @@ export const HubWorkRecord = Schema.Struct({
   admissionMessageId: Schema.NullOr(MessageId),
   admissionPreviousState: Schema.NullOr(HubWorkState),
   admissionPreviousSlotHeld: Schema.Boolean,
+  overlappingFollowups: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ commandId: CommandId, messageId: MessageId, admittedAt: IsoDateTime }),
+    ),
+  ),
+  recapSettledAt: Schema.optional(IsoDateTime),
   revision: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -130,10 +125,10 @@ export function hubWorkItem(record: HubWorkRecord): HubWorkItem {
     updatedAt: record.updatedAt,
     ...(record.taskKey !== undefined ? { taskKey: record.taskKey } : {}),
     ...(record.routingReason !== undefined ? { routingReason: record.routingReason } : {}),
+    ...(record.delegationTurnId !== undefined ? { delegationTurnId: record.delegationTurnId } : {}),
   };
 }
 
-/** Logical key of a persisted task inside its Hub request scope. */
 export function hubWorkLogicalTaskKey(record: {
   readonly taskKey?: string | undefined;
   readonly taskIndex: number;
@@ -141,7 +136,6 @@ export function hubWorkLogicalTaskKey(record: {
   return record.taskKey ?? hubWorkPositionalTaskKey(record.taskIndex);
 }
 
-/** Positional key for tasks the coordinator left unkeyed; frozen like any key. */
 export function hubWorkPositionalTaskKey(position: number): string {
   return `task:${position}`;
 }

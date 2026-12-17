@@ -26,7 +26,6 @@ const pairingFailureByState = {
   pending: "remote.pairing_approval_failed",
 } as const;
 
-/** Spends the owner's account grant for this device key, or reports a generic refusal. */
 async function acceptOwnerGrant(
   grants: HostGrantVerifier,
   grant: string,
@@ -37,7 +36,6 @@ async function acceptOwnerGrant(
     grants.consume(await grants.verify(grant, { deviceJkt, subject: scope.userId }));
     return true;
   } catch (cause) {
-    // The device falls back to owner approval; never reveal why to it or log grant details.
     const reason = cause instanceof HostMintError ? cause.code : "invalid_grant";
     console.warn(
       `[synara] Remote pairing grant not accepted (${reason}); owner approval required.`,
@@ -46,11 +44,6 @@ async function acceptOwnerGrant(
   }
 }
 
-/**
- * This gateway is only reachable inside authenticated host TLS; it exposes no coding RPC.
- * A `pairing_proof` may carry `grant`, the owner's account grant for the pairing key:
- * when it verifies and connections are allowed, the device is approved without a second step.
- */
 export function acceptRemotePairing(
   socket: WebSocket,
   scope: RemoteTrustScope,

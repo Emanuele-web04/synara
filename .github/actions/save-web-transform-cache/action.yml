@@ -1,0 +1,54 @@
+name: Save web transform cache
+description: >-
+  End-of-lane save for the React Compiler transform cache restored by
+  setup-workspace. Saves only when the lane compiled an entry it did not
+  restore: a push to main saves the whole cache under main's key, a pull
+  request saves only the entries main's archive lacked.
+
+runs:
+  using: composite
+  steps:
+    # Main's archive is everything the lane used. A pull request keeps what it
+    # restored from its previous delta plus what it compiled, so its next run
+    # restores main's newest archive and this small delta on top.
+    - name: Stage web transform cache
+      id: stage
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+      run: |
+        cache="$RUNNER_TEMP/web-transform-cache"
+        delta="$RUNNER_TEMP/web-transform-delta"
+        find "$cache" -type d -name '*.lock' -prune -exec rm -rf {} +
+        find "$cache" -type f -name '*.tmp' -delete
+        (cd "$cache" && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/web-transform-final.list"
+        new="$(LC_ALL=C comm -13 "$RUNNER_TEMP/web-transform-restored.list" "$RUNNER_TEMP/web-transform-final.list" | wc -l | tr -d ' ')"
+        echo "Compiler cache entries compiled by this lane: $new"
+        if [ "$new" -eq 0 ]; then
+          exit 0
+        fi
+        if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
+          echo "save=main" >> "$GITHUB_OUTPUT"
+        elif [ "$EVENT_NAME" = "pull_request" ]; then
+          rm -rf "$delta"
+          mkdir -p "$delta"
+          LC_ALL=C comm -13 "$RUNNER_TEMP/web-transform-base.list" "$RUNNER_TEMP/web-transform-final.list" > "$RUNNER_TEMP/web-transform-delta.list"
+          tar -C "$cache" -cf - -T "$RUNNER_TEMP/web-transform-delta.list" | tar -C "$delta" -xf -
+          echo "Pull request delta: $(wc -l < "$RUNNER_TEMP/web-transform-delta.list") entries, $(du -sk "$delta" | cut -f1) KB"
+          echo "save=delta" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Save web transform cache (main)
+      if: ${{ steps.stage.outputs.save == 'main' }}
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}/web-transform-cache
+        key: ${{ env.SYNARA_WEB_TRANSFORM_ARCHIVE }}-${{ env.SYNARA_WEB_TRANSFORM_FINGERPRINT }}-${{ github.sha }}
+
+    - name: Save web transform delta (pull request)
+      if: ${{ steps.stage.outputs.save == 'delta' }}
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}/web-transform-delta
+        key: ${{ env.SYNARA_WEB_TRANSFORM_ARCHIVE }}-pr-${{ env.SYNARA_WEB_TRANSFORM_FINGERPRINT }}-${{ github.run_id }}-${{ github.run_attempt }}

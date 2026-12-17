@@ -1,6 +1,3 @@
-// FILE: menuShortcuts.test.ts
-// Purpose: Verifies desktop menu accelerator choices that affect native keyboard behavior.
-
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -114,7 +111,6 @@ describe("resolveDesktopZoomShortcutAction", () => {
     expect(
       resolveDesktopZoomShortcutAction("linux", { ...linuxCtrlInput, key: "=", code: "Equal" }),
     ).toBe("zoomIn");
-    // Italian and other layouts type "+" with Shift held.
     expect(
       resolveDesktopZoomShortcutAction("linux", {
         ...linuxCtrlInput,
@@ -380,6 +376,22 @@ describe("resolveReportedMenuAccelerators", () => {
         "darwin",
       ),
     ).toBeNull();
+  });
+
+  it("gives the Toggle Sidebar item no native accelerator for the save chord", () => {
+    const reported = resolveReportedMenuAccelerators(
+      { "terminal.new": null, "sidebar.toggle": null, "browser.toggle": null },
+      "darwin",
+    );
+    expect(reported).toEqual({
+      "terminal.new": null,
+      "sidebar.toggle": null,
+      "browser.toggle": null,
+    });
+    expect(keybindingShortcutToAccelerator(shortcut("s", { modKey: true }), "darwin")).toBe(
+      "CmdOrCtrl+S",
+    );
+    expect(DEFAULT_DESKTOP_MENU_ACCELERATORS["sidebar.toggle"]).toBe("CmdOrCtrl+B");
   });
 
   it("detects an unchanged report so the menu is not rebuilt", () => {

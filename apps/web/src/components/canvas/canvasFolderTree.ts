@@ -1,17 +1,6 @@
-// FILE: canvasFolderTree.ts
-// Purpose: The library's folders as a tree in reading order (each folder followed by its
-//          subfolders, by title) with each one's depth, and the indent of a folder's row, for
-//          the folder pickers (the library's Move to menu, the folder field of the canvas dialog).
-// Layer: Canvas UI logic
-// Exports: canvasFolderTree, canvasFolderRowIndent
-
 import type { CanvasFolder } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
-/**
- * A folder row's start padding: `base`, the row's own (a menu row's picker padding by default),
- * plus 16 px a level.
- */
 export const canvasFolderRowIndent = (
   depth: number,
   base = "var(--picker-option-px, 8px)",
@@ -19,11 +8,6 @@ export const canvasFolderRowIndent = (
   paddingInlineStart: `calc(${base} + ${depth * 16}px)`,
 });
 
-/**
- * `folders` depth first: roots (and folders whose parent is not listed) at depth 0, each
- * followed by its subfolders one level deeper, siblings by title. A parent loop cannot
- * repeat a folder, nor hide one.
- */
 export function canvasFolderTree<F extends Pick<CanvasFolder, "id" | "title" | "folderId">>(
   folders: readonly F[],
 ): { folder: F; depth: number }[] {
@@ -46,7 +30,6 @@ export function canvasFolderTree<F extends Pick<CanvasFolder, "id" | "title" | "
     }
   };
   visit(null, 0);
-  // Folders only reachable through a loop of parents still get a row each.
   for (const folder of folders)
     if (!seen.has(folder.id)) {
       seen.add(folder.id);

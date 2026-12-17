@@ -26,7 +26,6 @@ export interface ProviderRuntimeEventRepositoryShape {
     readonly sequenceExclusive: number;
     readonly throughSequenceInclusive: number;
     readonly limit: number;
-    /** Filter checkpoint inputs in SQL before limiting and decoding; raw reads are unchanged. */
     readonly checkpointRelevantOnly?: boolean;
   }) => Effect.Effect<
     ReadonlyArray<PersistedProviderRuntimeEvent>,
@@ -44,12 +43,10 @@ export interface ProviderRuntimeEventRepositoryShape {
     readonly threadId: string;
     readonly throughSequenceInclusive: number;
     readonly beforeSequenceExclusive?: number;
-    /** Incremental readers check only the journal tail after their last successful bound. */
     readonly afterSequenceExclusive?: number;
     readonly limit: number;
     readonly turnId?: string;
     readonly eventTypes?: ReadonlyArray<string>;
-    /** Exact immutable revision lookup, using the journal's unique event identity. */
     readonly eventId?: string;
   }) => Effect.Effect<
     ReadonlyArray<PersistedProviderRuntimeEvent>,
@@ -76,17 +73,6 @@ export interface ProviderRuntimeEventRepositoryShape {
     readonly eventSequence: number;
     readonly updatedAt: string;
   }) => Effect.Effect<boolean, PersistenceSqlError>;
-  /**
-   * Acknowledge every stored row in (cursor, throughSequence] in one
-   * transaction. Equivalent to calling advanceConsumerCursor for each of those
-   * rows in order, including ingestion-owned open-turn bookkeeping and retention only for the
-   * ingestion consumer. Checkpoint acknowledgement validates only its stored
-   * target and releases at most 1024 accepted rows under the ingestion cursor,
-   * preserving pending checkpoints, open-turn replay and the accepted tail.
-   * Existing open-turn maintenance continues bounded retention passes.
-   * Pays one commit per settled range instead of one per event. Returns false when
-   * the cursor is not positioned exactly below those rows.
-   */
   readonly advanceConsumerCursorThrough: (input: {
     readonly consumerName: string;
     readonly throughSequence: number;

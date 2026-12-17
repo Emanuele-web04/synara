@@ -1,9 +1,3 @@
-// FILE: McpConnectorsSettingsPanel.tsx
-// Purpose: Settings → Connectors: a searchable catalog laid out in shelves, the
-//   connected services with their actions, and a dialog to add a custom MCP server URL.
-// Layer: Settings UI components
-// Exports: McpConnectorsSettingsPanel
-
 import type { McpConnector } from "@synara/contracts";
 import {
   defaultMcpConnectorName,
@@ -118,8 +112,6 @@ function connectorPreset(connector: McpConnector): McpConnectorPreset | undefine
   return MCP_CONNECTOR_PRESETS.find((entry) => entry.id === connector.presetId);
 }
 
-// Reuse saved credentials, but keep the current redirect visible: the desktop
-// callback port may have changed since the user's OAuth app was registered.
 function connectorTarget(
   connector: Exclude<McpConnector, { transport: "stdio" }>,
 ): McpConnectorTarget {
@@ -140,7 +132,6 @@ function connectorTarget(
       };
 }
 
-// Host only: some servers put an API key in the URL path.
 function connectorHost(connector: McpConnector): string {
   if (connector.transport === "stdio") return connector.command;
   return new URL(connector.url).host;
@@ -299,7 +290,6 @@ function AddCustomConnectorDialog(props: {
     event.preventDefault();
     const normalized = normalizeMcpConnectorUrl(url);
     if (!normalized.ok) {
-      // The shared validator permits loopback HTTP; the main HTTPS-only message does not.
       setError(
         normalized.reasonCode && normalized.reasonCode !== "https-required"
           ? t(URL_REASON_KEYS[normalized.reasonCode])

@@ -1,37 +1,3 @@
-// display-ctl: display enumeration and focus sampling for multi-display
-// computer-use certification on macOS. Read-only: it never posts an event,
-// moves a window, or touches another process's state.
-//
-// Usage:
-//   display-ctl list                      one line per display plus its Spaces
-//   display-ctl json                      one JSON document on stdout (same data)
-//   display-ctl count                     active display count only
-//   display-ctl front                     frontmost pid + app name (no grant)
-//   display-ctl window-display <wid>...   owning display UUID per CGWindowID
-//
-// Exit codes: 0 ok, 1 usage/arg error, 2 a required API failed.
-//
-// Display identity: the stable per-hardware UUID that SLSCopyManagedDisplay-
-// Spaces keys its "Display Identifier" on, resolved through SkyLight's
-// CGSCopyBestManagedDisplayForRect — the same call yabai uses — which survives
-// disconnect/reconnect where the CGDirectDisplayID does not. Older builds
-// answer through the public CGDisplayCreateUUID first when it is still
-// exported; when neither resolves a synthetic "display-<id>" is emitted and
-// `stable` reads false, so a report never confuses a session id with hardware
-// identity.
-//
-// Geometry: CGDisplayBounds is the global point space CGWindowList's
-// kCGWindowBounds reports — a window's display is decided by bounds
-// intersection — and `window-display` gives the WindowServer's own
-// authoritative answer (CGSCopyManagedDisplayForWindow) so the two can be
-// cross-checked in a cert report.
-//
-// Scale: two independent readings — the current display mode's pixel/point
-// ratio (pure CoreGraphics) and NSScreen.backingScaleFactor. Per-display
-// Spaces come from SLSCopyManagedDisplaySpaces plus
-// CGSManagedDisplayGetCurrentSpace as a second current-Space source; when
-// SkyLight is absent the space fields degrade to null rather than failing the
-// enumeration.
 #import <AppKit/AppKit.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -57,7 +23,6 @@ static int g_cid = -1;
 static int g_sky_tried = 0;
 static int g_sky_ok = 0;
 
-// Resolve the SkyLight bridge once; failure is sticky for the process.
 static int sky(void) {
   if (g_sky_tried) return g_sky_ok;
   g_sky_tried = 1;
@@ -104,9 +69,6 @@ static void json_string(const char *value) {
   putchar('"');
 }
 
-// The stable hardware UUID for a rect, or NULL. CGSCopyBestManagedDisplayForRect
-// answers the UUID string SLSCopyManagedDisplaySpaces reports; a CFUUIDRef return
-// on an older build is handled the same way.
 static void display_uuid(CGRect rect, CGDirectDisplayID fallbackId, char *out, size_t size,
                          int *stable) {
   out[0] = 0;
@@ -149,18 +111,14 @@ typedef struct {
   char uuid[64];
   int uuidStable;
   CGRect bounds;
-  double modeScale;   // CGDisplayMode pixel/point ratio; 0 when unreadable
-  double screenScale; // NSScreen backingScaleFactor; 0 when AppKit had no match
+  double modeScale;
+  double screenScale;
   int main;
   int builtin;
   int online;
   int active;
 } DisplayInfo;
 
-// NSScreen.screens keyed by the NSScreenNumber device-description entry,
-// which is the CGDirectDisplayID. Absent entries (headless, AppKit without a
-// window-server connection) leave screenScale at 0 — the CoreGraphics mode
-// ratio still answers.
 static void fill_screen_scales(DisplayInfo *displays, uint32_t count) {
   @autoreleasepool {
     for (NSScreen *screen in NSScreen.screens) {
@@ -208,8 +166,8 @@ static int enumerate_displays(DisplayInfo *out, uint32_t capacity) {
 
 typedef struct {
   char uuid[64];
-  long long currentSpace;    // the dict's "Current Space".ManagedSpaceID
-  long long currentSpaceAlt; // CGSManagedDisplayGetCurrentSpace cross-check
+  long long currentSpace;
+  long long currentSpaceAlt;
   long long spaceIds[64];
   int spaceTypes[64];
   int spaceCount;
@@ -235,10 +193,6 @@ static long long dict_int(CFDictionaryRef dict, CFStringRef key, long long fallb
   return out;
 }
 
-// SLSCopyManagedDisplaySpaces -> [{Display Identifier, Spaces:[{ManagedSpaceID,
-// type,...}], Current Space:{ManagedSpaceID,...}}], matched to CG displays by
-// UUID. Returns the number of display entries parsed; -1 when SkyLight or the
-// call is unavailable so callers can print spaces:null rather than a lie.
 static int read_display_spaces(DisplaySpaces *out, int capacity) {
   if (!sky() || !g_copy_managed) return -1;
   CFArrayRef displays = (CFArrayRef)g_copy_managed(g_cid);

@@ -1,8 +1,3 @@
-// FILE: menuShortcuts.ts
-// Purpose: Keeps native desktop menu accelerators consistent across operating systems.
-// Layer: Desktop main-process helper
-// Exports: menu accelerator resolvers
-
 import {
   DESKTOP_MENU_SHORTCUT_COMMANDS,
   DesktopMenuShortcuts,
@@ -55,8 +50,7 @@ export function applyDesktopPhysicalZoomAction(
   action: Exclude<DesktopPhysicalZoomAction, null>,
 ): void {
   if (action === "zoomOut") {
-    // Electron's native zoomOut role subtracts half a zoom level. Reuse that
-    // exact step so alternating native zoom-in and fallback zoom-out cannot drift.
+    // Electron's native zoomOut role subtracts half a zoom level; reuse that step so native and fallback zoom cannot drift.
     target.setZoomLevel(target.getZoomLevel() - 0.5);
   }
 }
@@ -65,10 +59,7 @@ export function resolveDesktopZoomShortcutAction(
   platform: NodeJS.Platform,
   input: DesktopKeyboardInput,
 ): DesktopZoomShortcutAction | null {
-  // Linux registers no native zoom accelerators (several desktops surface them
-  // as noisy native keybinding notifications), so the main process applies
-  // these chords itself via before-input-event. macOS/Windows keep their
-  // native zoom roles and must not double-handle here.
+  // Linux registers no native zoom accelerators (noisy desktop notifications), so main applies the chords; macOS/Windows keep native roles.
   if (
     platform !== "linux" ||
     input.type !== "keyDown" ||
@@ -79,15 +70,12 @@ export function resolveDesktopZoomShortcutAction(
     return null;
   }
 
-  // Numpad keys report dedicated codes; the key guard keeps NumLock-off
-  // presses (which surface as navigation keys like Insert) from zooming.
+  // Numpad keys report dedicated codes; the key guard stops NumLock-off presses (Insert etc.) from zooming.
   if (input.code === "NumpadAdd" && input.key === "Add") return "zoomIn";
   if (input.code === "NumpadSubtract" && input.key === "Subtract") {
     return input.shift ? null : "zoomOut";
   }
-  // "+" needs Shift on most layouts (including Italian), so Shift stays
-  // allowed for zoom-in; "-" and "0" have unshifted keys, so Shift chords
-  // are left alone there.
+  // "+" needs Shift on most layouts (including Italian), so Shift stays allowed for zoom-in; "-" and "0" are left alone with Shift.
   if (input.key === "+" || input.key === "=") return "zoomIn";
   if ((input.key === "-" || input.key === "_") && !input.shift) return "zoomOut";
   if (input.key === "0" && !input.shift) return "resetZoom";
@@ -98,15 +86,11 @@ export function resolveDesktopMenuAccelerator(
   platform: NodeJS.Platform,
   accelerator: MenuItemConstructorOptions["accelerator"],
 ): MenuItemConstructorOptions["accelerator"] | undefined {
-  // Several Linux desktops surface Electron menu accelerators as noisy native
-  // keybinding notifications; the web app handles these shortcuts itself.
   return platform === "linux" ? undefined : accelerator;
 }
 
-/** Accelerator per menu command; null leaves the menu item without one. */
 export type DesktopMenuAccelerators = Readonly<Record<DesktopMenuShortcutCommand, string | null>>;
 
-/** The menu's accelerators until a renderer reports the user's keybindings. */
 export const DEFAULT_DESKTOP_MENU_ACCELERATORS: DesktopMenuAccelerators = {
   "terminal.new": "CmdOrCtrl+T",
   "sidebar.toggle": "CmdOrCtrl+B",
@@ -132,7 +116,6 @@ const NAMED_ACCELERATOR_KEYS = new Map<string, string>([
   ["arrowright", "Right"],
 ]);
 const FUNCTION_KEY_PATTERN = /^f([1-9]|1\d|2[0-4])$/;
-// Digits and the ASCII punctuation Electron's accelerator parser accepts as written.
 const LITERAL_ACCELERATOR_KEY_PATTERN = /^[0-9`~!@#$%^&*()\-_=[\]{}\\|;:'",.<>/?]$/;
 
 function acceleratorKey(key: string): string | null {
@@ -142,13 +125,7 @@ function acceleratorKey(key: string): string | null {
   return LITERAL_ACCELERATOR_KEY_PATTERN.test(key) ? key : null;
 }
 
-/**
- * The Electron accelerator for a keybinding shortcut, or null when Electron cannot
- * express its key. Chords without Cmd/Ctrl/Alt (other than F-keys) also map to null:
- * as a menu accelerator they would swallow plain typing in the in-app browser. A
- * `displayOnly` accelerator (a context menu row naming its key, never registered) may
- * be a plain key such as Backspace or `]`.
- */
+/** Chords without Cmd/Ctrl/Alt (except F-keys) map to null: as menu accelerators they would swallow plain typing in the in-app browser. */
 export function keybindingShortcutToAccelerator(
   shortcut: KeybindingShortcut,
   platform: NodeJS.Platform,
@@ -163,7 +140,6 @@ export function keybindingShortcutToAccelerator(
   const isMac = platform === "darwin";
   const parts: string[] = [];
   if (shortcut.modKey) parts.push("CmdOrCtrl");
-  // `mod` already is Ctrl off macOS and Cmd on macOS; naming it twice is redundant.
   if (shortcut.ctrlKey && (isMac || !shortcut.modKey)) parts.push("Ctrl");
   if (shortcut.altKey) parts.push("Alt");
   if (shortcut.shiftKey) parts.push("Shift");
@@ -174,7 +150,6 @@ export function keybindingShortcutToAccelerator(
 
 const isDesktopMenuShortcuts = Schema.is(DesktopMenuShortcuts);
 
-/** Validates a renderer report and converts it to accelerators; null when the payload is invalid. */
 export function resolveReportedMenuAccelerators(
   payload: unknown,
   platform: NodeJS.Platform,
@@ -198,17 +173,10 @@ export function sameDesktopMenuAccelerators(
 }
 
 export function shouldUseNativeZoomMenuRoles(platform: NodeJS.Platform): boolean {
-  // Zoom roles provide their own accelerators when Electron builds the menu.
-  // Linux uses custom click handlers so no hidden native keybindings are
-  // registered; keyboard zoom is applied by the main process instead (see
-  // resolveDesktopZoomShortcutAction).
   return platform !== "linux";
 }
 
-/**
- * Open Mates's accelerator (Beta). macOS only: on Windows Ctrl+Alt is AltGr on many layouts
- * (Hungarian AltGr+B types "{"), and Linux registers no native accelerators.
- */
+/** macOS only: on Windows Ctrl+Alt is AltGr on many layouts (Hungarian AltGr+B types "{"); Linux has no native accelerators. */
 export function resolveMatesMenuAccelerator(
   platform: NodeJS.Platform,
 ): MenuItemConstructorOptions["accelerator"] | undefined {
@@ -218,7 +186,6 @@ export function resolveMatesMenuAccelerator(
 export function resolveKeyboardShortcutsMenuAccelerator(
   platform: NodeJS.Platform,
 ): MenuItemConstructorOptions["accelerator"] | undefined {
-  // Windows Electron can treat Ctrl+- as Ctrl+/ on some keyboard layouts,
-  // which steals the native zoom-out accelerator before the page receives it.
+  // Windows Electron can treat Ctrl+- as Ctrl+/ on some layouts, stealing the native zoom-out accelerator before the page sees it.
   return platform === "darwin" ? "Cmd+/" : undefined;
 }

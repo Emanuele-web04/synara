@@ -25,6 +25,8 @@ export function resourceRequestHeaders(
     if (maxBodyBytes || !/^bytes=(?:\d+-\d*|-\d+)$/.test(range))
       throw new Error("Only one valid byte range is supported");
     result.range = range;
+    const ifRange = headers["if-range"];
+    if (typeof ifRange === "string") result["if-range"] = ifRange;
   }
   if (headers["content-length"] !== undefined) {
     const value = headers["content-length"];
@@ -45,7 +47,6 @@ export function resourceRequestHeaders(
   return result;
 }
 
-/** Streaming in both directions, bounded memory, cancellation, and no retries. */
 export function proxyResourceRequest(input: {
   request: http.IncomingMessage;
   response: http.ServerResponse;
@@ -80,7 +81,6 @@ export function proxyResourceRequest(input: {
     const headers: http.OutgoingHttpHeaders = { "Cache-Control": "no-store" };
     for (const [name, value] of Object.entries(remote.headers))
       if (RESPONSE_HEADERS.has(name) && value !== undefined) headers[name] = value;
-    // Redirects are never followed and never expose an upstream Location.
     const status = remote.statusCode ?? 502;
     if (status >= 300 && status < 400 && status !== 304) {
       remote.destroy();
@@ -89,9 +89,7 @@ export function proxyResourceRequest(input: {
       return;
     }
     input.response.writeHead(status, headers);
-    // The Effect HTTP adapter already observes the response lifecycle. Keep one
-    // owned listener per terminal event instead of pipeline's extra response
-    // listener set; pipe still propagates writable backpressure.
+    // The Effect HTTP adapter already observes the response lifecycle; keep one listener per terminal event; pipe gives backpressure.
     remote.once("error", fail);
     remote.once("aborted", () => fail(new Error("Remote response truncated")));
     input.response.once("error", fail);

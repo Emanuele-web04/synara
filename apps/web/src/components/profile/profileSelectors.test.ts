@@ -1,8 +1,3 @@
-// FILE: profileSelectors.test.ts
-// Purpose: Covers profile selectors that bridge fast core stats with slower
-// token telemetry.
-// Layer: web profile feature tests.
-
 import { describe, expect, it } from "vitest";
 
 import {

@@ -134,8 +134,6 @@ describe("boot-time pending interaction reconciliation", () => {
         createdAt,
       }),
     );
-    // The previous process died hard: no runtime, no in-flight turn, and a
-    // session projection that already looks perfectly idle.
     await Effect.runPromise(
       engine.dispatch({
         type: "thread.session.set",
@@ -187,8 +185,6 @@ describe("boot-time pending interaction reconciliation", () => {
     const readPendingCounts = () =>
       managed.runPromise(pendingInteractions.getPendingCountsByThreadId({ threadId: THREAD_ID }));
 
-    // Thread detail hides `confirmed` rows, so answered interactions are read
-    // straight from the settlement authority.
     const readRowStatus = async (
       requestId: string,
       interactionKind: "approval" | "userInput" = "userInput",
@@ -203,7 +199,6 @@ describe("boot-time pending interaction reconciliation", () => {
         ),
       )?.status;
 
-    /** Drives the row to the status a failed answer against a dead runtime leaves behind. */
     const markRetryable = async (
       requestId: string,
       interactionKind: "approval" | "userInput" = "userInput",
@@ -239,10 +234,6 @@ describe("boot-time pending interaction reconciliation", () => {
   it("settles interactions left unresolved by a previous process and clears their projections", async () => {
     const harness = await createHarness();
 
-    // Two rows a hard-killed process leaves behind. Neither is visible to the
-    // timeline-derived pending-request scan: the user-input request carries no
-    // structured questions, and the approval already recorded a (non-stale)
-    // failure from an answer attempt that hit the dead runtime.
     await harness.appendActivity({
       id: "user-input-requested-orphaned",
       kind: "user-input.requested",
@@ -417,7 +408,6 @@ describe("boot-time pending interaction reconciliation", () => {
           detail: `Stale pending ${requestKind} request: ${requestId}. Restart the turn to continue.`,
         },
       });
-      // Simulate a persisted row from the old projection, whose callback is gone.
       const row = Option.getOrThrow(
         await harness.managed.runPromise(
           harness.pendingInteractions.getByIdentity({
@@ -494,7 +484,6 @@ describe("boot-time pending interaction reconciliation", () => {
     });
     await harness.runBootReconciliation();
 
-    // A session started in this process asks its own question afterwards.
     await harness.appendActivity({
       id: "user-input-requested-post-boot",
       kind: "user-input.requested",
@@ -514,7 +503,6 @@ describe("boot-time pending interaction reconciliation", () => {
       pendingUserInputCount: 1,
     });
 
-    // Still answerable: the settlement pass did not claim or fence the new row.
     const claimed = await harness.managed.runPromise(
       harness.pendingInteractions.claimResponse({
         threadId: THREAD_ID,
@@ -568,7 +556,6 @@ describe("boot-time pending interaction reconciliation", () => {
     expect(before).toMatchObject({ streaming: true, text: "Partial answer" });
 
     await harness.runBootReconciliation();
-    // A second boot pass has nothing left to do.
     await harness.runBootReconciliation();
 
     const thread = await harness.readThread();
@@ -634,7 +621,6 @@ describe("boot-time pending interaction reconciliation", () => {
         createdAt: beforeBoot,
       });
     }
-    // Exercise the real bounded projector, while thread detail retains durable task state.
     const model = await Effect.runPromise(harness.engine.getReadModel());
     expect(
       model.threads
@@ -668,7 +654,6 @@ describe("boot-time pending interaction reconciliation", () => {
       sequence: 7,
       createdAt: beforeBoot,
     });
-    // Returning to the foreground does not finish the agent.
     await harness.appendActivity({
       id: "orphan-foreground",
       kind: "task.updated",
@@ -690,7 +675,6 @@ describe("boot-time pending interaction reconciliation", () => {
       sequence: 10,
       createdAt: beforeBoot,
     });
-    // Started by this process: its runtime is live.
     await harness.appendActivity({
       id: "live-start",
       kind: "task.started",
@@ -710,8 +694,6 @@ describe("boot-time pending interaction reconciliation", () => {
       summary: "Task stopped",
       payload: { taskId: "task-orphan", status: "stopped", toolUseId: "toolu_orphan" },
     });
-    // Ordering is by sequence alone: the end continues the provider sequence its
-    // start belongs to, rather than taking the unrelated orchestration counter.
     expect(retired[0]!.sequenceSource).toBeUndefined();
     expect(retired[0]!.sequence).toBe(12);
   });
@@ -729,8 +711,6 @@ describe("boot-time pending interaction reconciliation", () => {
       sequence: 1,
       createdAt: beforeBoot,
     });
-    // Push the older notice past the detail window and supersede its singleton
-    // slot with a newer background_tasks_changed notice whose own task completed.
     for (let i = 0; i < 501; i++) {
       await harness.appendActivity({
         id: `filler-${i}`,

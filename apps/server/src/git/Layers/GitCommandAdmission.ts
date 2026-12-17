@@ -20,8 +20,6 @@ type Ticket = {
   state: "queued" | "running" | "released";
 };
 
-// Three module-global FIFO classes reserve checkpoint capacity independently of
-// reads and network/hooks. All live GitCore instances in this module share them.
 const readCommands: AdmissionClass = { permits: GIT_READ_COMMAND_PERMITS, queue: [], running: 0 };
 const checkpointCommands: AdmissionClass = {
   permits: GIT_CHECKPOINT_COMMAND_PERMITS,
@@ -33,7 +31,6 @@ const longCommands: AdmissionClass = { permits: GIT_LONG_COMMAND_PERMITS, queue:
 export function gitSubcommand(args: ReadonlyArray<string>): string | undefined {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
-    // Git global options with a separate value precede the actual subcommand.
     if (
       arg === "-c" ||
       arg === "-C" ||
@@ -60,8 +57,7 @@ const releaseTicket = (ticket: Ticket): void => {
     group.running--;
     const next = group.queue.shift();
     if (next) {
-      // Transfer ownership before waking the waiter: a new caller cannot barge
-      // into the released slot while the FIFO head is resuming.
+      // Transfer ownership before waking the waiter so a new caller cannot barge into the released slot.
       next.state = "running";
       group.running++;
       Deferred.doneUnsafe(next.ready, Effect.void);
@@ -89,8 +85,6 @@ const admit = <A, E, R>(
           : input.operation.startsWith("CheckpointStore.")
             ? checkpointCommands
             : readCommands;
-      // Opportunistic refreshes never enqueue or bypass a waiting user command.
-      // Background network work leaves one long slot available for user actions.
       const immediateLimit = group === longCommands ? group.permits - 1 : group.permits;
       if (onBusy && (group.running >= immediateLimit || group.queue.length > 0))
         return yield* onBusy;
@@ -110,8 +104,6 @@ const admit = <A, E, R>(
       if (ticket.state === "running") group.running++;
       else group.queue.push(ticket);
 
-      // Registration and the finalizer are indivisible. Cancellation can remove a
-      // queued ticket or release a just-transferred slot, but can never leak it.
       return yield* restore(
         Effect.gen(function* () {
           if (ticket.state === "queued") {

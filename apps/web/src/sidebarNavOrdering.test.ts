@@ -1,7 +1,3 @@
-// FILE: sidebarNavOrdering.test.ts
-// Purpose: Covers the shared Kanban/Tasks slot resolution.
-// Layer: Web settings tests
-
 import { describe, expect, it } from "vitest";
 
 import { resolveTasksSurfaceSlot } from "./sidebarNavOrdering";

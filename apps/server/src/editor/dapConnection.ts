@@ -10,7 +10,6 @@ export const dapArray = (value: unknown): DapObject[] =>
   Array.isArray(value) ? value.slice(0, 2_000).map(dapObject) : [];
 const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
-/** Bounded DAP framing. Adapter replies cannot hang a client or grow an unbounded receive buffer. */
 export class DapConnection {
   private socket: net.Socket;
   private buffer = Buffer.alloc(0);

@@ -23,7 +23,7 @@ import {
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as acpSupport from "../acp/AcpAdapterSessionSupport";
 
@@ -46,6 +46,7 @@ import {
   parseAntigravityModelLines,
   resolveAntigravityCliModelLabel,
 } from "../antigravityCli";
+import { providerIsolatedHomePath } from "../providerProcessEnv";
 import { AntigravityAdapter } from "../Services/AntigravityAdapter";
 import { PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY } from "../Services/ProviderAdapter";
 import {
@@ -67,7 +68,6 @@ const MODELS = {
   ],
 };
 
-/** A fake `agy acp` session whose updates and prompt results the test drives. */
 function makeControllableRuntime(
   options: {
     readonly sessionSetupMethod?: "new" | "load" | "resume";
@@ -270,7 +270,7 @@ const runWithAdapter = <A>(
   dependencies: AntigravityAdapterDependencies,
   body: (
     adapter: AntigravityAdapter["Service"],
-  ) => Effect.Effect<A, unknown, FileSystem.FileSystem | Scope.Scope>,
+  ) => Effect.Effect<A, unknown, FileSystem.FileSystem | Scope.Scope | ServerConfig>,
   credentials?: AgentGatewayCredentialsShape,
 ) => {
   const adapterLayer = makeAntigravityAdapterLive({ backgroundQuietMs: 50, ...dependencies });
@@ -541,6 +541,138 @@ describe("Antigravity ACP adapter", () => {
     );
   });
 
+  it("syncs an advertised Plan, prompts once for reads, and restores Default when leaving it", async () => {
+    const fake = makeControllableRuntime({ configOptions: [modeConfig("default")] });
+    await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-plan-read");
+        yield* adapter.startSession(startInput(threadId));
+        const requests =
+          yield* Queue.unbounded<Extract<ProviderRuntimeEvent, { type: "request.opened" }>>();
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) =>
+            event.type === "request.opened" ? Queue.offer(requests, event) : Effect.void,
+          ),
+          Effect.forkChild,
+        );
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "Inspect",
+          attachments: [],
+          interactionMode: "plan",
+        });
+        expect(fake.requests).toContainEqual({
+          method: "session/set_config_option",
+          payload: { id: "execution_mode", value: "plan" },
+        });
+        const options = [
+          { optionId: "always", kind: "allow_always", name: "Always" },
+          { optionId: "once", kind: "allow_once", name: "Once" },
+          { optionId: "no", kind: "reject_once", name: "No" },
+        ] satisfies Acp.RequestPermissionRequest["options"];
+        for (const toolCall of [
+          { toolCallId: "r", kind: "read", title: "File README" },
+          {
+            toolCallId: "c",
+            kind: "execute",
+            title: "List files",
+            rawInput: { CommandLine: "ls -la" },
+          },
+        ] as const) {
+          const pending = yield* fake
+            .requestPermission({ sessionId: SESSION_ID, toolCall, options })
+            .pipe(Effect.forkChild);
+          const opened = yield* Queue.take(requests);
+          yield* adapter.respondToRequest(
+            threadId,
+            ApprovalRequestId.makeUnsafe(opened.requestId!),
+            "acceptForSession",
+          );
+          expect(yield* Fiber.join(pending)).toEqual({
+            outcome: { outcome: "selected", optionId: "once" },
+          });
+        }
+        expect(
+          yield* fake.requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId: "e", kind: "edit", title: "exit_plan_mode" },
+            options,
+          }),
+        ).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+        yield* adapter.interruptTurn(threadId, turn.turnId);
+        const next = yield* adapter.sendTurn({
+          threadId,
+          input: "Proceed",
+          attachments: [],
+          interactionMode: "default",
+        });
+        expect(fake.requests).toContainEqual({
+          method: "session/set_config_option",
+          payload: { id: "execution_mode", value: "default" },
+        });
+        yield* adapter.interruptTurn(threadId, next.turnId);
+      }),
+    );
+  });
+
+  it("marks the active plan approved only for an explicit once-only exit", async () => {
+    const fake = makeControllableRuntime();
+    await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-agy-exit");
+        yield* adapter.startSession(startInput(threadId));
+        const events =
+          yield* Queue.unbounded<
+            Extract<ProviderRuntimeEvent, { type: "user-input.requested" | "user-input.resolved" }>
+          >();
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) =>
+            event.type === "user-input.requested" || event.type === "user-input.resolved"
+              ? Queue.offer(events, event)
+              : Effect.void,
+          ),
+          Effect.forkChild,
+        );
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "Plan",
+          attachments: [],
+          interactionMode: "plan",
+        });
+        for (const answer of ["no", "yes"]) {
+          const pending = yield* fake
+            .requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: {
+                toolCallId: "exit",
+                rawInput: { _toolName: "exit_plan_mode" },
+                title: "Execute plan?",
+              },
+              options: [
+                { optionId: "yes", kind: "allow_once", name: "Execute" },
+                { optionId: "no", kind: "reject_once", name: "Refine" },
+              ],
+            })
+            .pipe(Effect.forkChild);
+          const event = yield* Queue.take(events);
+          yield* adapter.respondToUserInput(
+            threadId,
+            ApprovalRequestId.makeUnsafe(event.requestId!),
+            { exit: answer },
+          );
+          expect(yield* Fiber.join(pending)).toEqual({
+            outcome: { outcome: "selected", optionId: answer },
+          });
+          const resolved = yield* Queue.take(events);
+          expect(
+            resolved.type === "user-input.resolved" && resolved.payload.planApproved === true,
+          ).toBe(answer === "yes");
+        }
+        yield* adapter.interruptTurn(threadId, turn.turnId);
+      }),
+    );
+  });
+
   it("routes native permission requests to the active supervised turn and cancels them on Stop", async () => {
     const fake = makeControllableRuntime({ nativeMode: "auto" });
     await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
@@ -661,7 +793,6 @@ describe("Antigravity ACP adapter", () => {
             })
             .pipe(Effect.forkChild);
           const request = yield* Deferred.await(opened);
-          // Keep the event subscriber paused so request.resolved cannot publish until Stop starts.
           filling = true;
           for (let index = 0; index <= PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY; index++) {
             fake.emit(assistantText("pending output"));
@@ -807,7 +938,6 @@ describe("Antigravity ACP adapter", () => {
             yield* Effect.promise(() => waitFor(() => fake.prompts.length === 2));
             fake.rejectPrompt(1);
           }
-          // Finish the original turn even if the steering input could not be sent.
           if (reason === "rejected") fake.finishPrompt("end_turn", 0);
           yield* Effect.promise(() =>
             waitFor(
@@ -1112,7 +1242,6 @@ describe("Antigravity ACP adapter", () => {
     const commands: unknown[] = [];
     const spawner = ChildProcessSpawner.make((command) => {
       commands.push(command);
-      // Stop at the real spawn boundary: this test verifies argv without launching agy.
       return Effect.fail(
         PlatformError.badArgument({
           module: "ChildProcess",
@@ -1145,6 +1274,74 @@ describe("Antigravity ACP adapter", () => {
         options: expect.objectContaining({ cwd: "/repos/primary folder", shell: false }),
       }),
     ]);
+  });
+
+  it.each(["derived", "configured"])("rejects a bad %s replacement home", async (homeKind) => {
+    const fake = makeControllableRuntime();
+    let helperCalls = 0;
+    const runHelper = async () => {
+      helperCalls += 1;
+      return { stdout: "", stderr: "", code: 0 };
+    };
+
+    await runWithAdapter({ makeRuntime: fake.makeRuntime, runHelper }, (adapter) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig;
+        const threadId = ThreadId.makeUnsafe("thread-agy-obstructed-home");
+        const instanceId = "agy_work";
+        const activeHome = join(config.stateDir, "active-account");
+        const home = providerIsolatedHomePath({
+          driver: "antigravity",
+          instanceId,
+          isolationRootDir: config.stateDir,
+        });
+        const environment = homeKind === "configured" ? { HOME: home } : undefined;
+        const replacement = {
+          providerInstanceId: instanceId,
+          ...(environment ? { providerOptions: { antigravity: { environment } } } : {}),
+        };
+        yield* fs.makeDirectory(activeHome, { recursive: true });
+        yield* fs.makeDirectory(dirname(home), { recursive: true });
+        yield* fs.writeFileString(home, "This file prevents creation of the account directory.");
+
+        yield* adapter.startSession(
+          startInput(threadId, {
+            providerOptions: { antigravity: { environment: { HOME: activeHome } } },
+          }),
+        );
+        const failure = yield* adapter
+          .startSession(startInput(threadId, replacement))
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ProviderAdapterRequestError",
+          method: "session/start",
+          detail: expect.stringContaining("Failed to prepare the private provider account home."),
+        });
+        expect(yield* adapter.hasSession(threadId)).toBe(true);
+        expect(fake.runtimeInputs).toHaveLength(1);
+
+        const discoveryFailure = yield* adapter.listModels!({
+          provider: "antigravity",
+          instanceId,
+          ...(environment ? { environment } : {}),
+        }).pipe(Effect.flip);
+        expect(discoveryFailure).toMatchObject({
+          _tag: "ProviderAdapterRequestError",
+          method: "model/list",
+        });
+        expect(fake.runtimeInputs).toHaveLength(1);
+        expect(helperCalls).toBe(0);
+
+        yield* fs.remove(home);
+        yield* adapter.startSession(startInput(threadId, replacement));
+        expect(fake.runtimeInputs).toHaveLength(2);
+        expect(fake.runtimeInputs[1]?.antigravitySettings?.baseEnvironment).toMatchObject({
+          HOME: home,
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true",
+        });
+      }),
+    );
   });
 
   it("attaches the Synara gateway and every granted connector as session MCP servers", async () => {
@@ -1277,7 +1474,6 @@ describe("Antigravity ACP adapter", () => {
             fake.emit(assistantText("started"));
             yield* Effect.sleep("30 millis");
             fake.finishPrompt("end_turn", 0);
-            // The prompt returned, but the background command is still running.
             yield* Effect.sleep("200 millis");
             if (steer) {
               yield* adapter.steerTurn!(
@@ -1327,7 +1523,6 @@ describe("Antigravity ACP adapter", () => {
         const collector = yield* collectTurn(adapter);
         yield* adapter.sendTurn({ threadId, input: "build it", attachments: [] });
         fake.emit(toolCall("call-steps", "inProgress", updateStepsInput("in_progress"), "other"));
-        // Later updates of the same call name it by id only.
         fake.emit(toolCall("call-steps", "completed", {}, "other"));
         fake.emit(toolCall("call-steps-2", "completed", updateStepsInput("done"), "other"));
         const failing = { CommandLine: "bun run build", _toolName: "run_command" };
@@ -1380,7 +1575,6 @@ describe("Antigravity ACP adapter", () => {
     const pollRow = rowOf("manage_task");
     expect(pollRow).toMatchObject({ title: "Checked background task" });
     expect(pollRow).not.toHaveProperty("detail");
-    // The command failed in the transcript only: agy finished the turn normally.
     expect(events.at(-1)).toMatchObject({
       type: "turn.completed",
       payload: { state: "completed" },
@@ -1487,8 +1681,6 @@ describe("Antigravity ACP adapter", () => {
     const completion = events.at(-1) as Extract<ProviderRuntimeEvent, { type: "turn.completed" }>;
     expect(completion.type).toBe("turn.completed");
     expect(completion.payload.state).toBe("cancelled");
-    // The prompt had returned, so closing the session (not session/cancel)
-    // stops the background command.
     expect(fake.cancels()).toBe(0);
   });
 
@@ -1557,7 +1749,6 @@ describe("Antigravity ACP adapter", () => {
       );
       expect(JSON.stringify(data).length).toBeLessThan(4_000);
     } finally {
-      // Only the directory mkdtemp created above, never a fallback path.
       if (dir.startsWith(join(tmpdir(), "synara-agy-edit-"))) {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -1831,8 +2022,6 @@ const noLegacyDiscovery = async (): Promise<never> => {
 };
 
 describe("Antigravity model discovery", () => {
-  // Like agy answering requests side by side: the model changes at once, and the reply, sent a
-  // moment later, describes whichever model the session has by then.
   const makeDiscoveryRuntime = () => {
     let current = "neon";
     let inFlight = 0;

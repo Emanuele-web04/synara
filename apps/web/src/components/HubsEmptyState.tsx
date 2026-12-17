@@ -1,11 +1,3 @@
-// FILE: HubsEmptyState.tsx
-// Purpose: The Hubs landing when no hub exists yet. Renders on the shared route card, like
-//          the Automations landing, so the panel seam, surface fill, and route header match
-//          every other view instead of floating on the bare shell.
-// Layer: Route UI component
-// Exports: HubsEmptyState
-// Depends on: RouteInsetSurface, RouteSurface.
-
 import { RouteInsetSurface } from "./RouteInsetSurface";
 import { RouteSurface, RouteSurfaceHeader } from "./RouteSurface";
 import { useTranslation } from "~/i18n";

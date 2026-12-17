@@ -1,14 +1,9 @@
-// Checks the code-splitting group semantics RESULTS.md (R1) relies on, against the
-// rolldown that Vite uses here, on a nine-module fixture written to a temporary directory.
-//
-//   node benchmarks/web-boot/rolldown-semantics.mjs
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { HARNESS_REPO } from "./lib.mjs";
 
-// Vite's own rolldown, next to Vite in bun's isolated store.
 const viteDir = realpathSync(path.join(HARNESS_REPO, "apps/web/node_modules/vite"));
 const rolldownDir = path.join(viteDir, "../rolldown");
 const { rolldown, VERSION } = await import(

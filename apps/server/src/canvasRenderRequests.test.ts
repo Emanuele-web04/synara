@@ -21,7 +21,6 @@ const connect = () => {
   return release;
 };
 
-/** Only the header matters: dimensions come from IHDR, not from what the client claims. */
 function pngBase64(width: number, height: number) {
   const bytes = Buffer.alloc(33);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
@@ -61,7 +60,6 @@ it("publishes a render request and resolves with the first valid answer", async 
       result: { png: pngBase64(2, 2), width: 2, height: 2 },
     }),
   ).toBe(false);
-  // A settled request no longer listens to its signal.
   controller.abort();
   expect(submitCanvasRender({ requestId: "render_unknown", result: { error: "late" } })).toBe(
     false,
@@ -195,7 +193,6 @@ it("measures layers through the window and keeps only the boxes it asked for", a
   });
   expect([...(await promise).entries()]).toEqual([["a", { id: "a", ...box }]]);
 
-  // An older window answers with an image; a measure request treats that as unmeasured.
   const old = vi.fn<(event: RenderEvent) => void>();
   const unmeasured = requestCanvasMeasure(old, { ...target, frameId: "home", layerIds: ["a"] });
   submitCanvasRender({

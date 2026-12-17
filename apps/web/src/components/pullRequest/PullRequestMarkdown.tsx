@@ -1,12 +1,3 @@
-// FILE: PullRequestMarkdown.tsx
-// Purpose: Shared renderer for PR descriptions and comment bodies — GitHub-flavored bodies
-//          pass through the pure preprocessing (template comments stripped, `<br>` tags
-//          resolved) and `<details>` blocks render as native closed disclosures instead of
-//          leaking literal tags and boilerplate walls into the view. Images open in the
-//          shared fullscreen preview, navigable across the whole body.
-// Layer: Pull request presentation
-// Exports: PullRequestMarkdown
-
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -30,13 +21,14 @@ function DetailsSection({
   body,
   cwd,
   onImageExpand,
+  className,
 }: {
   summary: string;
   body: string;
   cwd: string;
   onImageExpand: ImageExpandHandler;
+  className: string;
 }) {
-  // Closed by default, matching GitHub: these blocks are boilerplate by convention.
   const [open, setOpen] = useState(false);
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="my-2">
@@ -57,7 +49,7 @@ function DetailsSection({
               cwd={cwd}
               isStreaming={false}
               onImageExpand={onImageExpand}
-              className={cn("pull-request-prose", PR_BODY_TEXT_CLASS_NAME)}
+              className={className}
             />
           ) : null}
         </div>
@@ -70,17 +62,21 @@ export function PullRequestMarkdown({
   text,
   fallback,
   cwd,
+  appearance: appearanceProp,
 }: {
   text: string;
-  /** Rendered (as markdown) when the prepared body is empty. */
   fallback: string;
   cwd: string;
+  appearance?: "default" | "page";
 }) {
+  const proseClassName = cn(
+    "pull-request-prose",
+    (appearanceProp ?? "default") === "page" && "pull-request-prose--page",
+    PR_BODY_TEXT_CLASS_NAME,
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const { expandedImage, setExpandedImage, closeExpandedImage, navigateExpandedImage } =
     useExpandedImagePreview();
-  // Widen the clicked image to every image currently rendered in this body, so the
-  // preview can step through a PR's before/after screenshots.
   const expandImage: ImageExpandHandler = (preview, sourceImage) => {
     const elements = Array.from(
       containerRef.current?.querySelectorAll<HTMLImageElement>("img[data-expandable-image]") ?? [],
@@ -95,12 +91,7 @@ export function PullRequestMarkdown({
   const sections = splitPullRequestMarkdownSections(preparePullRequestMarkdown(text));
   if (sections.length === 0) {
     return (
-      <ChatMarkdown
-        text={fallback}
-        cwd={cwd}
-        isStreaming={false}
-        className={cn("pull-request-prose", PR_BODY_TEXT_CLASS_NAME)}
-      />
+      <ChatMarkdown text={fallback} cwd={cwd} isStreaming={false} className={proseClassName} />
     );
   }
   return (
@@ -108,14 +99,13 @@ export function PullRequestMarkdown({
       {sections.map((section, index) =>
         section.kind === "markdown" ? (
           <ChatMarkdown
-            // Section order is stable for a given body; the body itself is the real key.
             // oxlint-disable-next-line no-array-index-key
             key={index}
             text={section.text}
             cwd={cwd}
             isStreaming={false}
             onImageExpand={expandImage}
-            className={cn("pull-request-prose", PR_BODY_TEXT_CLASS_NAME)}
+            className={proseClassName}
           />
         ) : (
           <DetailsSection
@@ -125,10 +115,10 @@ export function PullRequestMarkdown({
             body={section.body}
             cwd={cwd}
             onImageExpand={expandImage}
+            className={proseClassName}
           />
         ),
       )}
-      {/* Portaled so the dock pane's clipping and transforms cannot trap the fixed overlay. */}
       {expandedImage
         ? createPortal(
             <ExpandedImageOverlay

@@ -1,10 +1,3 @@
-// FILE: inboxStories.ts
-// Purpose: Words for the Inbox recap: a short digest paragraph that tells the day, and
-//          compact tiles (a lead, one value, a short detail) for a glance at each part of it.
-//          A sentence or tile exists only when its data does.
-// Layer: Web inbox logic
-// Exports: buildInboxDigest, buildTaskDigest, buildInboxTiles, digest and tile types
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderKind,
@@ -30,7 +23,6 @@ export type InboxIcon =
 
 export type InboxTone = "good" | "bad";
 
-/** A run of digest text; `strong` runs carry the facts and may lead with an icon. */
 export type DigestPart =
   | { readonly kind: "text"; readonly text: string }
   | {
@@ -54,7 +46,6 @@ export interface InboxTile {
   readonly detail: string;
   readonly detailTone?: InboxTone;
   readonly icon?: InboxIcon;
-  /** Quota left, drawn with the shared usage track. */
   readonly track?: ProviderUsageProgressTrackProps;
 }
 
@@ -63,7 +54,6 @@ export interface InboxQuotaSummary {
   readonly name: string;
   readonly window: string;
   readonly remainingPercent: number;
-  /** "Resets in 3d" style countdown, when the provider reports one. */
   readonly resetText?: string | null;
   readonly track: ProviderUsageProgressTrackProps;
 }
@@ -71,10 +61,8 @@ export interface InboxQuotaSummary {
 export interface InboxRecapInput {
   readonly recap: StatsGetRecapResult;
   readonly previousRecap: StatsGetRecapResult | undefined;
-  /** Yesterday's totals up to this same time of day. */
   readonly yesterdaySoFar: RecapTotals | null;
   readonly slots: readonly InboxSlotSummary[];
-  /** Today's to-dos (see selectInboxTasks); left out where Tasks is not offered. */
   readonly tasks?: InboxTaskCounts | undefined;
 }
 
@@ -116,7 +104,6 @@ function strong(
   };
 }
 
-/** "17% more" / "20% fewer" against yesterday; null when there is nothing to compare. */
 function changeAmount(
   today: number,
   yesterday: number | null | undefined,
@@ -130,7 +117,6 @@ function changeAmount(
     : { words: `${amount} ${fewer}`, tone: "bad" };
 }
 
-/** A model's share of every token in the window; null when there are no tokens to share. */
 function tokenShare(
   recap: StatsGetRecapResult,
   model: StatsGetRecapResult["models"][number],
@@ -139,7 +125,6 @@ function tokenShare(
   return model.tokens > 0 && tokens > 0 ? Math.round((model.tokens / tokens) * 100) : null;
 }
 
-/** What the user did on a day: prompts when they sent any, otherwise their agents' turns. */
 function activityWords(totals: StatsGetRecapResult["totals"]): string | null {
   if (totals.prompts > 0) return plural(totals.prompts, "prompt", "prompts");
   return totals.turns > 0 ? plural(totals.turns, "turn", "turns") : null;
@@ -150,13 +135,11 @@ function busiestSlot(slots: readonly InboxSlotSummary[]): InboxSlotSummary | nul
   return slots.reduce((best, slot) => (slot.agentWorkMs > best.agentWorkMs ? slot : best));
 }
 
-/** Today's to-dos as a digest sentence of their own, for when there is no recap to tell. */
 export function buildTaskDigest(tasks: InboxTaskCounts | undefined): DigestSentence | null {
   const parts = tasks ? taskParts(tasks) : null;
   return parts ? { id: "tasks", parts } : null;
 }
 
-/** Today's to-dos in one sentence; nothing when there are none to tell about. */
 function taskParts(tasks: InboxTaskCounts): DigestPart[] | null {
   const { open, done, overdue } = tasks;
   if (open === 0 && done === 0) return null;
@@ -183,11 +166,6 @@ function taskParts(tasks: InboxTaskCounts): DigestPart[] | null {
   ];
 }
 
-/**
- * The day in two or three sentences: what the user sent, where the work went and which
- * model carried it, how long the agents ran. On a day with nothing yet, yesterday instead.
- * Today's to-dos close it. Empty when there is nothing to tell.
- */
 export function buildInboxDigest(input: InboxRecapInput): DigestSentence[] {
   const { recap, previousRecap, yesterdaySoFar, slots, tasks } = input;
   const totals = recap.totals;
@@ -240,7 +218,6 @@ export function buildInboxDigest(input: InboxRecapInput): DigestSentence[] {
       if (share !== null && share < 100) {
         parts.push(text(" carrying "), strong(`${share}%`), text(" of the tokens"));
         if (nextModel) {
-          // "The rest" is only true when a second model is all that is left.
           const onlyTwo = recap.models.length === 2;
           parts.push(
             text(onlyTwo ? " and " : ", ahead of "),
@@ -305,7 +282,6 @@ export function buildInboxDigest(input: InboxRecapInput): DigestSentence[] {
   return sentences;
 }
 
-/** The compact tiles under the digest, in reading order. Details stay one short line. */
 export function buildInboxTiles(
   input: InboxRecapInput & { readonly quota: readonly InboxQuotaSummary[] },
 ): InboxTile[] {
@@ -348,7 +324,6 @@ export function buildInboxTiles(
   }
 
   if (tokens > 0) {
-    // Cache reads re-read context the agent already had, so they get their own count.
     const cacheReadTokens = Math.min(tokens, totals.cacheReadTokens ?? 0);
     const change = changeAmount(tokens, yesterdaySoFar?.tokens, "less");
     tiles.push({

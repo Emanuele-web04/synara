@@ -9,7 +9,6 @@ import type {
 import type { GitHubInboxPullRequest } from "./git/Services/GitHubCli.ts";
 export { isValidGitHubRepositoryNameWithOwner } from "@synara/shared/githubRepository";
 
-/** Repository-wide PR identity used to coalesce the same remote lookup across local projects. */
 export function repositoryPullRequestIdentityKey(input: {
   repository: string;
   number: number;
@@ -17,9 +16,6 @@ export function repositoryPullRequestIdentityKey(input: {
   return `${input.repository.trim().toLowerCase()}\u0000${input.number}`;
 }
 
-/** Stable project-local identity for a pull request. Repository casing is not significant on
- * GitHub, while the project id deliberately remains part of the key so two projects pointing at
- * the same repository can prioritize the same PR independently. */
 export function projectPullRequestIdentityKey(input: {
   projectId: string;
   repository: string;
@@ -28,9 +24,6 @@ export function projectPullRequestIdentityKey(input: {
   return `${input.projectId}\u0000${input.repository.trim().toLowerCase()}\u0000${input.number}`;
 }
 
-/** Select only pins whose own project/repository batch was cut off by the list cap. This keeps
- * recovery from probing complete lists, and prevents a stale project pin from borrowing a matching
- * repository that happens to be configured by a different project in the same aggregate request. */
 export function selectRecoverablePullRequestPins<
   P extends string,
   T extends { projectId: P; repositoryKey: string; number: number },
@@ -65,8 +58,6 @@ export function selectRecoverablePullRequestPins<
   });
 }
 
-/** One mapping from an inbox pull request to the wire entry, shared by the snapshot path and the
- * individual pinned-item recovery path so the two can never drift. */
 export function buildPullRequestListEntry(input: {
   project: { id: PullRequestListEntry["projectId"]; title: string };
   repository: string;
@@ -111,8 +102,6 @@ export function buildPullRequestListEntry(input: {
   };
 }
 
-/** Pinned work is the first thing the user sees; each section otherwise retains the existing
- * newest-updated-first ordering. */
 export function orderPullRequestListEntries<
   T extends { readonly isPinned?: boolean | undefined; readonly updatedAt: string },
 >(entries: readonly T[]): T[] {

@@ -1,6 +1,3 @@
-// FILE: designCanvasAccess.test.ts
-// Purpose: The canvas gate: Synara Pro or the development opt-in, the stable refusal, access
-//          change notifications, and the library store refusing writes without either.
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -43,7 +40,6 @@ afterEach(async () => {
   );
 });
 
-/** A Pro source whose answer the test flips. */
 function proSource(initial: boolean) {
   const state = { pro: initial };
   const source: ProEntitlementSource = {

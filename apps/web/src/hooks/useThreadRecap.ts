@@ -1,8 +1,3 @@
-// FILE: useThreadRecap.ts
-// Purpose: Idle-generate compact per-thread recaps without wiring into transcript rendering.
-// Layer: React hook
-// Exports: useThreadRecap for the Environment panel.
-
 import type { ModelSelection, ProviderStartOptions, ThreadId } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 
@@ -10,6 +5,7 @@ import {
   deriveThreadRecapSource,
   persistThreadRecapCache,
   readPersistedThreadRecapCache,
+  releaseSupersededThreadRecapStatus,
   resolveThreadRecapIdleMs,
   shouldScheduleThreadRecapGeneration,
   upsertPersistedThreadRecap,
@@ -54,7 +50,6 @@ function hydrateThreadRecapCache(): Partial<Record<ThreadId, ThreadRecapCacheEnt
   ) as Partial<Record<ThreadId, ThreadRecapCacheEntry>>;
 }
 
-// Debounces recap generation until a thread is quiet and the latest assistant output settled.
 export function useThreadRecap(input: UseThreadRecapInput): UseThreadRecapResult {
   const [cacheByThreadId, setCacheByThreadId] =
     useState<Partial<Record<ThreadId, ThreadRecapCacheEntry>>>(hydrateThreadRecapCache);
@@ -63,7 +58,6 @@ export function useThreadRecap(input: UseThreadRecapInput): UseThreadRecapResult
   const latestSourceSignatureByThreadIdRef = useRef<Partial<Record<ThreadId, string>>>({});
   const thread = input.thread ?? null;
   const cacheEntry = thread ? cacheByThreadId[thread.id] : undefined;
-  // Keep recap input derivation off the render hot path unless a visible panel can generate.
   const shouldPrepareRecapSource = input.enabled && input.latestTurnSettled && thread !== null;
   const idleMs = resolveThreadRecapIdleMs({
     hasExistingRecap: Boolean(cacheEntry?.text),
@@ -147,6 +141,16 @@ export function useThreadRecap(input: UseThreadRecapInput): UseThreadRecapResult
         return;
       }
 
+      const releaseSupersededRequest = () => {
+        const newerRequestInFlight =
+          inFlightSignatureByThreadIdRef.current[scheduledThreadId] !== undefined;
+        setCacheByThreadId((current) => {
+          const entry = current[scheduledThreadId];
+          const next = releaseSupersededThreadRecapStatus(entry, newerRequestInFlight);
+          return next === entry || !next ? current : { ...current, [scheduledThreadId]: next };
+        });
+      };
+
       inFlightSignatureByThreadIdRef.current[scheduledThreadId] = scheduledSourceSignature;
       setCacheByThreadId((current) => ({
         ...current,
@@ -186,6 +190,7 @@ export function useThreadRecap(input: UseThreadRecapInput): UseThreadRecapResult
             delete failedSignatureByThreadIdRef.current[scheduledThreadId];
           }
           if (!isCurrentSource) {
+            releaseSupersededRequest();
             return;
           }
           const persistedEntry = {
@@ -216,6 +221,7 @@ export function useThreadRecap(input: UseThreadRecapInput): UseThreadRecapResult
             delete inFlightSignatureByThreadIdRef.current[scheduledThreadId];
           }
           if (!isCurrentSource) {
+            releaseSupersededRequest();
             return;
           }
           failedSignatureByThreadIdRef.current[scheduledThreadId] = scheduledSourceSignature;

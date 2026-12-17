@@ -1,9 +1,3 @@
-// FILE: accountReactQuery.test.ts
-// Purpose: Verifies the identity fences around account-scoped query caching —
-// the per-user usage-summary key, and the status watcher that evicts
-// account-scoped data when a status refetch reveals a different identity
-// (an account switch performed by another client against the shared server).
-
 import type { AccountStatus } from "@synara/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,8 +5,10 @@ import { remoteHostQueryKeys } from "./hosts/queries";
 import { readWorkspaceSessions } from "./hosts/workspaceSessions";
 
 import {
+  ACCOUNT_STATUS_RETRY_LIMIT,
   accountQueryKeys,
   accountStatusQueryOptions,
+  accountStatusRetryDelayMs,
   accountUsageSummaryQueryOptions,
   watchAccountIdentityChanges,
 } from "./accountReactQuery";
@@ -55,12 +51,52 @@ describe("accountStatusQueryOptions polling", () => {
     expect(refetchIntervalMs()).toBe(10 * 60_000);
   });
 
-  // An account change elsewhere must still close remote workspace frames promptly.
   it("keeps the 1-minute read while a remote workspace is open", () => {
     vi.mocked(readWorkspaceSessions).mockReturnValue([
       {} as ReturnType<typeof readWorkspaceSessions>[number],
     ]);
     expect(refetchIntervalMs()).toBe(60_000);
+  });
+});
+
+describe("accountStatusQueryOptions resilience", () => {
+  // The query must reach an answer on its own after a launch, wake or blip outlasts one retry, or the app sits on unknown until the next read.
+  it("retries a read that failed during a boot-time blip until it answers", async () => {
+    const status = vi
+      .fn<() => Promise<AccountStatus>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(signedIn("user_1"));
+    const client = new QueryClient();
+    const resolved = await client.fetchQuery({
+      ...accountStatusQueryOptions(),
+      queryFn: () => status(),
+      retryDelay: 0,
+    });
+
+    expect(resolved).toEqual(signedIn("user_1"));
+    expect(status).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up after a bounded budget instead of polling an unreachable account forever", async () => {
+    const status = vi.fn<() => Promise<AccountStatus>>().mockRejectedValue(new Error("offline"));
+    const client = new QueryClient();
+    await expect(
+      client.fetchQuery({
+        ...accountStatusQueryOptions(),
+        queryFn: () => status(),
+        retryDelay: 0,
+      }),
+    ).rejects.toThrow("offline");
+
+    expect(ACCOUNT_STATUS_RETRY_LIMIT).toBeGreaterThan(1);
+    expect(status).toHaveBeenCalledTimes(ACCOUNT_STATUS_RETRY_LIMIT + 1);
+  });
+
+  it("backs off exponentially and caps the wait", () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 20].map(accountStatusRetryDelayMs)).toEqual([
+      1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 32_000, 32_000,
+    ]);
   });
 });
 
@@ -126,8 +162,6 @@ describe("watchAccountIdentityChanges", () => {
       lifetimeTokens: 42,
     });
 
-    // Another client signed out A and signed in B; this client only sees the
-    // result of its own status refetch landing in the cache.
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_b"));
 
     expect(
@@ -160,7 +194,6 @@ describe("watchAccountIdentityChanges", () => {
       lifetimeTokens: 42,
     });
 
-    // Routine refetches (token refresh, window focus) answer the same user.
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_a"));
 
     expect(

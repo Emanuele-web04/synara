@@ -1,9 +1,3 @@
-// FILE: ComposerModelMenuTrigger.tsx
-// Purpose: The composer footer's "provider icon · model · effort" menu trigger, shared by
-//   every picker that opens from it so label degradation and the shortcut tooltip stay identical.
-// Layer: Chat composer presentation
-// Depends on: menu/tooltip primitives, provider icons, and composer picker text tokens.
-
 import type { ProviderKind } from "@synara/contracts";
 import { useState } from "react";
 
@@ -25,17 +19,11 @@ import {
 import { getProviderIconClassName } from "./ProviderModelPicker";
 import { useTranslation } from "~/i18n";
 
-// Effort and context window ("High", "1M") share one muted tone after the model name.
 const TRIGGER_TRAIT_LABEL_CLASS_NAME = cn("shrink-0", COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME);
 
-// Must render inside a `Menu`. `collapseAccountName` / `hideContextWindowLabel` are the
-// narrow-composer degradation steps: the text moves to title/sr-only so assistive tech keeps
-// it. The model and effort names always stay visible; the model name ellipsizes instead.
 export function ComposerModelMenuTrigger(props: {
   provider: ProviderKind;
-  /** Set while the provider has several accounts, to tell which one the composer runs in. */
   accountLabel?: string | null | undefined;
-  /** The account's own name, written before the model while the provider has several. */
   accountName?: string | null | undefined;
   accountAccentColor?: string | undefined;
   modelLabel: string;
@@ -43,28 +31,19 @@ export function ComposerModelMenuTrigger(props: {
   hasTrailingEffortBars?: boolean | undefined;
   contextWindowLabel?: string | null | undefined;
   showsFastBadge: boolean;
-  /** Codex Ultrafast is on; its stacked bolt replaces the Fast badge. */
   showsUltrafastBadge?: boolean | undefined;
-  /** Fast mode was requested but is not serving; the badge turns into a muted outline. */
   fastModeNotice?: FastModeNotice | null | undefined;
-  /** Narrow footer: the account name collapses to its colored dot. */
   collapseAccountName?: boolean | undefined;
-  /** Narrow footer: the context-window label ("1M") hides. */
   hideContextWindowLabel?: boolean | undefined;
   disabled?: boolean | undefined;
   isMenuOpen: boolean;
-  /** Laid over the model/effort text while the menu is open. The text underneath stays in
-   *  place, invisible and frozen at its open-time value, so it keeps sizing the pill:
-   *  tuning effort in the open panel cannot resize the trigger and drag the popup sideways. */
   openPlaceholderLabel?: string | null | undefined;
   shortcutLabel?: string | null | undefined;
 }) {
   const { t } = useTranslation();
 
   const freezesLabel = props.isMenuOpen && Boolean(props.openPlaceholderLabel);
-  // Opening must not move the trigger at all: Base UI opens on mousedown and cancels the
-  // open when the matching mouseup lands outside the trigger, so a resize under the cursor
-  // eats the first click.
+  // Opening must not move the trigger: Base UI cancels the open when mouseup lands outside it, so a resize eats the first click.
   const liveLabel = {
     modelLabel: props.modelLabel,
     statusLabel: props.statusLabel,
@@ -76,10 +55,8 @@ export function ComposerModelMenuTrigger(props: {
   if (freezesLabel && frozenLabel === null) setFrozenLabel(liveLabel);
   if (!freezesLabel && frozenLabel !== null) setFrozenLabel(null);
   const label = freezesLabel && frozenLabel !== null ? frozenLabel : liveLabel;
-  // The label only plays its entry once it has actually been covered, never on mount.
   const [hasShownPlaceholder, setHasShownPlaceholder] = useState(false);
   if (freezesLabel && !hasShownPlaceholder) setHasShownPlaceholder(true);
-  // The effort name replays the label entry each time it changes, never on mount.
   const [initialStatusLabel] = useState(label.statusLabel);
   const [hasStatusLabelChanged, setHasStatusLabelChanged] = useState(false);
   if (!hasStatusLabelChanged && label.statusLabel !== initialStatusLabel) {
@@ -121,7 +98,6 @@ export function ComposerModelMenuTrigger(props: {
           <ProviderIcon
             aria-hidden="true"
             className={cn(
-              // opacity-100 opts out of the Button base's [&_svg]:opacity-80 dimming.
               "size-3.5 shrink-0 opacity-100",
               getProviderIconClassName(props.provider, "text-[var(--color-text-foreground)]"),
             )}
@@ -159,8 +135,6 @@ export function ComposerModelMenuTrigger(props: {
             />
           ) : null}
           {label.statusLabel ? (
-            // The trigger's group is right-anchored, so a wider effort grows it leftward
-            // and the bars stay under a stationary wheel pointer without reserved width.
             <span
               key={label.statusLabel}
               className={cn(

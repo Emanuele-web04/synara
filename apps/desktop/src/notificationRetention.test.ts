@@ -1,7 +1,3 @@
-// FILE: notificationRetention.test.ts
-// Purpose: Guards the notification retainer: toasts stay referenced until an
-//          event proves they can no longer be clicked, and the set stays bounded.
-
 import { EventEmitter } from "node:events";
 
 import { describe, expect, it } from "vitest";
@@ -56,7 +52,6 @@ describe("createDesktopNotificationRetainer", () => {
     retainer.retain(new FakeNotification());
     expect(retainer.size).toBe(2);
 
-    // The evicted notification is no longer tracked, so its late click is a no-op.
     first.emit("click");
     expect(retainer.size).toBe(2);
   });

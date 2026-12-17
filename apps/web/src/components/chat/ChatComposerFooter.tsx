@@ -24,8 +24,6 @@ import {
   COMPOSER_FOOTER_ROW_CLASS_NAME,
 } from "./composerPickerStyles";
 interface ChatComposerFooterProps {
-  /** `row`: the single-row composer. The footer box becomes `display: contents` so its
-   *  leading and trailing clusters sit beside the editor in the surface's grid. */
   layout?: "row" | "block";
   isComposerFooterCompact: boolean;
   leadingControls: ReactNode;
@@ -53,10 +51,9 @@ interface ChatComposerFooterProps {
   } | null;
   submission: {
     phase: SessionPhase;
-    /** An idle quarantined runtime can still need an explicit Stop before recovery. */
     recoveryStopAvailable?: boolean;
-    /** An armed host-owned wait can be cancelled without a running provider turn. */
     usageLimitStopAvailable?: boolean;
+    steerInFlight?: boolean;
     busy: boolean;
     connecting: boolean;
     expired: boolean;
@@ -69,20 +66,14 @@ interface ChatComposerFooterProps {
     hasPrompt: boolean;
     onInterrupt: () => void;
     onImplementInNewThread: () => void;
-    /** Set while the latest turn was interrupted: an empty composer's send button
-     *  becomes Resume (filled play) and continues that task. */
     onResume?: (() => void) | undefined;
-    /** A mate's chat: while a turn runs, words in the composer turn Stop back into Send (they
-     *  steer the turn), so one round button sends or stops. */
     sendsWhileRunning?: boolean | undefined;
   };
 }
 
-// Resume takes Stop's place, so it ignores clicks this long after Stop leaves:
-// a repeated Stop click must not resume the task it just stopped.
+// Resume takes Stop's place; ignore clicks this long after Stop leaves so a repeated Stop click cannot resume.
 const STOP_LANDED_RESUME_GUARD_MS = 500;
 
-/** Busy glyph inside the round send button. */
 function SendButtonSpinner() {
   return (
     <svg
@@ -125,6 +116,7 @@ export function ChatComposerFooter({
   const voiceActive = voice.recording || voice.transcribing;
   const showStop =
     (submission.phase === "running" ||
+      submission.steerInFlight === true ||
       submission.connecting ||
       submission.recoveryStopAvailable === true ||
       submission.usageLimitStopAvailable === true) &&
@@ -250,8 +242,6 @@ export function ChatComposerFooter({
         ) : null}
         {pendingInput?.progress ? (
           row ? (
-            // The single-row composer keeps its round send button; the question card above
-            // spells out what Enter does.
             <Button
               type="submit"
               variant="prominent"
@@ -303,8 +293,6 @@ export function ChatComposerFooter({
           )
         ) : showStop ? (
           <>
-            {/* Dictating a follow-up is allowed mid-turn: the transcript lands in the
-                composer and sending it follows the queue/steer behavior. */}
             {voice.enabled &&
             !submission.connecting &&
             !voice.recording &&
@@ -320,9 +308,6 @@ export function ChatComposerFooter({
                 onClick={voice.onToggle}
               />
             ) : null}
-            {/* While dictating, the recorder bar owns this slot (as it does for the
-                send button); two identical stop squares side by side would be
-                ambiguous. Stop generation returns once the voice note is done. */}
             {!voice.recording && !voice.transcribing ? (
               <ComposerStopButton
                 onClick={submission.onInterrupt}

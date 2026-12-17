@@ -1,8 +1,3 @@
-// FILE: conversationEdit.ts
-// Purpose: Shared policy for deciding whether a user message can be edited and replayed.
-// Layer: Shared orchestration utility
-// Exports: collectTailTurnIds, resolveTailUserMessageEditTarget, resolveLatestTailUserMessageEditTarget
-
 type TurnMessageLike<TTurnId extends string = string> = {
   readonly id: string;
   readonly turnId?: TTurnId | null | undefined;
@@ -37,6 +32,38 @@ export type TailUserMessageEditTarget =
         | "spans-multiple-turns";
     };
 
+export type FailedTailTurnHint = {
+  readonly turnId: string;
+  readonly pendingMessageId: string;
+};
+
+// A turn failing before any assistant message leaves the user message's turnId null; derive the link from the settled turn.
+export function failedTailTurnHintFor(
+  turn:
+    | {
+        readonly turnId: string;
+        readonly state: string;
+        readonly assistantMessageId: string | null | undefined;
+        readonly pendingMessageId?: string | null | undefined;
+      }
+    | null
+    | undefined,
+): FailedTailTurnHint | null {
+  if (!turn) {
+    return null;
+  }
+  if (turn.state !== "error" && turn.state !== "interrupted") {
+    return null;
+  }
+  if (turn.assistantMessageId != null) {
+    return null;
+  }
+  if (turn.pendingMessageId == null) {
+    return null;
+  }
+  return { turnId: turn.turnId, pendingMessageId: turn.pendingMessageId };
+}
+
 function isNativeEditableSource(source: string | undefined): boolean {
   return source === undefined || source === "native";
 }
@@ -63,7 +90,6 @@ function findLatestConversationUserMessageIndex(
 ): number {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    // Structured replies are not editable, but still close the preceding prompt tail.
     if (
       message?.role === "user" &&
       (isNativeEditableSource(message.source) || message.source === "async-user-input")
@@ -74,11 +100,11 @@ function findLatestConversationUserMessageIndex(
   return -1;
 }
 
-// Edits are only safe at the tail: either replay the last concrete turn, or replace the active prompt.
 export function resolveTailUserMessageEditTarget(input: {
   readonly messages: ReadonlyArray<EditableMessageLike>;
   readonly messageId: string;
   readonly activeTurnId?: string | null | undefined;
+  readonly failedTailTurn?: FailedTailTurnHint | null | undefined;
 }): TailUserMessageEditTarget {
   const messageIndex = input.messages.findIndex((message) => message.id === input.messageId);
   if (messageIndex < 0) {
@@ -131,12 +157,24 @@ export function resolveTailUserMessageEditTarget(input: {
     };
   }
 
+  if (input.failedTailTurn?.pendingMessageId === message.id) {
+    return {
+      editable: true,
+      messageId: message.id,
+      messageIndex,
+      mode: "rollback",
+      rollbackTurnCount: 1,
+      removedTurnIds: [input.failedTailTurn.turnId],
+    };
+  }
+
   return { editable: false, reason: "missing-turn-metadata" };
 }
 
 export function resolveLatestTailUserMessageEditTarget(input: {
   readonly messages: ReadonlyArray<EditableMessageLike>;
   readonly activeTurnId?: string | null | undefined;
+  readonly failedTailTurn?: FailedTailTurnHint | null | undefined;
 }): TailUserMessageEditTarget {
   const latestNativeUserIndex = findLatestConversationUserMessageIndex(input.messages);
   const latestNativeUserMessage = input.messages[latestNativeUserIndex];
@@ -147,5 +185,6 @@ export function resolveLatestTailUserMessageEditTarget(input: {
     messages: input.messages,
     messageId: latestNativeUserMessage.id,
     activeTurnId: input.activeTurnId,
+    failedTailTurn: input.failedTailTurn,
   });
 }

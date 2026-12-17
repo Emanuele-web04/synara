@@ -1,10 +1,3 @@
-// FILE: ComposerEffortSliderCard.tsx
-// Purpose: Slider-style effort control for the composer model picker's footer (fast toggle,
-//   effort label, reset, and a stepped slider).
-// Layer: Chat composer presentation
-// Depends on: shared trait resolution + effort-change planning, the trait commit hook,
-//   the shared effort wheel hook, and the shared Slider primitive.
-
 import type {
   ProviderInstanceId,
   ProviderKind,
@@ -47,10 +40,6 @@ type ComposerEffortSliderCardProps = {
 const CARD_ICON_BUTTON_CLASS_NAME =
   "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60 disabled:pointer-events-none disabled:opacity-35";
 
-// Effort ladder as a stepped slider. Every level the model exposes is one stop
-// (including prompt-injected ones such as Ultrathink), so the ladder matches the
-// radio menu exactly; changes commit immediately and keep the menu open so the label
-// and thumb update in place. The wheel over the slider steps one level per notch.
 export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
   const { t } = useTranslation();
 
@@ -99,7 +88,6 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
     commitTrait(plan.patch);
   };
 
-  // Same commit path as dragging, so prompt-injected levels (Ultrathink) behave alike.
   const sliderWheelRef = useEffortWheelStep<HTMLDivElement>({
     disabled: ultrathinkPromptControlled,
     onStep: (direction) => {

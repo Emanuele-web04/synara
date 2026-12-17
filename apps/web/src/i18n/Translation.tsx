@@ -3,7 +3,6 @@ import { Trans } from "react-i18next";
 
 import { i18n, useTranslation } from "./index";
 
-/** Localized sentences with named React slots; interpolated data remains plain text. */
 export function Translation({
   message,
   values,
@@ -14,8 +13,7 @@ export function Translation({
   components?: Record<string, ReactElement>;
 }) {
   const { locale } = useTranslation();
-  // Trans parses slot markup after translation. Escape data before that parse,
-  // then decode only text nodes so user values cannot become component slots.
+  // Trans parses slot markup after translation: escape data first, then decode text nodes so user values cannot become slots.
   return (
     <Trans
       i18n={i18n}

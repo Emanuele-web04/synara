@@ -5,7 +5,11 @@ import {
 } from "@synara/contracts";
 import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pendingComposerAttachmentSyncGenerationCount } from "./composerDraftAttachments";
+import {
+  DRAFT_ATTACHMENT_SLOT,
+  pendingComposerAttachmentSyncGenerationCount,
+  syncPersistedAttachmentsForSlot,
+} from "./composerDraftAttachments";
 import {
   captureComposerPromptHistorySavedDraft,
   COMPOSER_DRAFT_STORAGE_KEY,
@@ -25,7 +29,6 @@ import {
 } from "./composerDraftStoreTestFixtures";
 import { executionStorage } from "./lib/hosts/executionStorage";
 
-// Exercise the same scoped persistence boundary the attachment verifier reads.
 const physicalItems = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (key: string) => physicalItems.get(key) ?? null,
@@ -37,7 +40,6 @@ vi.stubGlobal("localStorage", {
   },
   clear: () => physicalItems.clear(),
 });
-// Each test starts from empty storage; persisted drafts must not leak between tests.
 beforeEach(() => physicalItems.clear());
 const setLocalStorageItem = <T, E>(key: string, value: T, schema: Schema.Codec<T, E>) =>
   executionStorage.setItem(key, Schema.encodeSync(Schema.fromJsonString(schema))(value));
@@ -681,7 +683,6 @@ describe("composerDraftStore pull request context cards", () => {
 
     store.removePullRequestContext(threadId, "pr-card-2");
     store.removePullRequestContext(threadId, "pr-card-3");
-    // Removing the last card leaves no empty draft behind.
     expect(useComposerDraftStore.getState().draftsByThreadId[threadId]).toBeUndefined();
   });
 
@@ -934,6 +935,24 @@ describe("composerDraftStore syncPersistedAttachments", () => {
     removeLocalStorageItem(COMPOSER_DRAFT_STORAGE_KEY);
   });
 
+  it("releases the sync generation when staging throws before verification", async () => {
+    const before = pendingComposerAttachmentSyncGenerationCount();
+    const failure = new Error("storage unavailable");
+    await expect(
+      syncPersistedAttachmentsForSlot(
+        threadId,
+        [],
+        useComposerDraftStore.getState,
+        () => {
+          throw failure;
+        },
+        DRAFT_ATTACHMENT_SLOT,
+        vi.fn(),
+      ),
+    ).rejects.toBe(failure);
+    expect(pendingComposerAttachmentSyncGenerationCount()).toBe(before);
+  });
+
   it("stages overlapping attachment syncs immediately and serializes verification", async () => {
     const firstImage = makeImage({
       id: "appsnap-sync-first",
@@ -956,8 +975,6 @@ describe("composerDraftStore syncPersistedAttachments", () => {
       persistedAttachmentFor(secondImage),
     ]);
 
-    // Staging is synchronous even while an earlier sync is still verifying, so
-    // a reload in that window cannot lose the newer attachment metadata.
     expect(
       useComposerDraftStore
         .getState()
@@ -994,12 +1011,10 @@ describe("composerDraftStore syncPersistedAttachments", () => {
     const firstSync = store.syncPersistedAttachments(threadId, [attachment]);
     const secondSync = store.syncPersistedAttachments(threadId, [attachment]);
 
-    // Overlapping syncs share one (slot, thread) key, so only one entry is tracked at a time.
     expect(pendingComposerAttachmentSyncGenerationCount()).toBe(before + 1);
 
     await Promise.all([firstSync, secondSync]);
 
-    // Nothing is left to invalidate once the newest sync settled, so the key must be released.
     expect(pendingComposerAttachmentSyncGenerationCount()).toBe(before);
     expect(
       useComposerDraftStore

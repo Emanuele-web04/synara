@@ -1,8 +1,3 @@
-// Static-import closure of index.html's entry (script + modulepreloads) and of the route
-// chunks, raw and brotli, plus static chunk-import cycles (a cycle between chunks can
-// evaluate a module before its dependency and fail at runtime while the build succeeds).
-//
-//   node benchmarks/web-boot/closure.mjs <dist>
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { brotliCompressSync } from "node:zlib";
 import { join } from "node:path";
@@ -49,7 +44,6 @@ const preloads = [
   ...html.matchAll(/<link[^>]+rel="modulepreload"[^>]+href="\/?assets\/([^"]+\.js)"/g),
 ].map((m) => m[1]);
 const find = (re) => files.filter((f) => re.test(f));
-// Tarjan's strongly connected components over static chunk imports.
 function importCycles() {
   let index = 0;
   const stack = [];

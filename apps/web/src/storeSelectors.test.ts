@@ -631,7 +631,6 @@ describe("createLastActivityTimestampSelector", () => {
     const state = makeState({
       threadIds: [threadIdA, threadIdB],
       threadShellById: {
-        // Shell A has a durable stamp; shell B is present but stale/pruned.
         [threadIdA]: { ...shellA, updatedAt: stamped },
         [threadIdB]: { ...shellB },
       },
@@ -639,7 +638,6 @@ describe("createLastActivityTimestampSelector", () => {
     const result = selectTimestamps(state);
     expect(Object.keys(result)).toEqual([threadIdA]);
     expect(result[threadIdA]).toBe(Date.parse(stamped));
-    // Absent shells must not be conflated with an explicit null.
     expect(threadIdB in result).toBe(false);
     expect(
       selectTimestamps(

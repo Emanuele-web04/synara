@@ -91,7 +91,6 @@ describe("inline declarations", () => {
     expect(
       ["padding-inline", "border-top-left-radius", "background", "gap"].every(isHandledProperty),
     ).toBe(true);
-    // The inspector's other sections own these.
     expect(
       [
         "rotate",
@@ -143,7 +142,6 @@ describe("number input", () => {
     expect(parseCssInput("16px+4px", "px")).toEqual({ kind: "length", value: 20, unit: "px" });
     expect(parseCssInput("50%/2", "px")).toEqual({ kind: "length", value: 25, unit: "%" });
     expect(parseCssInput("-2*-3", "")).toEqual({ kind: "length", value: 6, unit: "" });
-    // Two units, a dangling operator, names or a division by zero are not values.
     expect(parseCssInput("10px+2em", "px")).toBeNull();
     expect(parseCssInput("2*", "px")).toBeNull();
     expect(parseCssInput("alert(1)", "px")).toBeNull();
@@ -460,7 +458,6 @@ describe("rotation", () => {
     expect(rotationPatch(30, undefined, 0)).toEqual({ rotate: "30deg" });
     expect(rotationPatch(0, undefined, 0)).toEqual({ rotate: null });
     expect(rotationPatch(30, "rotate(10deg)", 10)).toEqual({ transform: null, rotate: "30deg" });
-    // Another transform keeps its share of the angle.
     expect(rotationPatch(30, "translateX(4px) rotate(10deg)", 10)).toEqual({ rotate: "20deg" });
     expect(normalizeDegrees(270)).toBe(-90);
     expect(normalizeDegrees(-180)).toBe(180);
@@ -494,7 +491,6 @@ describe("constraints", () => {
       right: "50px",
       width: null,
     });
-    // Leaving a stretch fixes the width it had.
     expect(pinPatch({ ...at, axis: "y", pin: "start", current: "stretch" })).toEqual({
       top: "30px",
       bottom: null,
@@ -539,7 +535,6 @@ describe("align and distribute", () => {
   });
 
   it("spaces boxes evenly between the first and the last", () => {
-    // Span 0..110, sizes 40: gaps of 35.
     expect(distributeBoxes(boxes, "x").map((shift) => shift.dx)).toEqual([0, 15, 0]);
     expect(distributeBoxes(boxes.slice(0, 2), "x")).toEqual([
       { dx: 0, dy: 0 },
@@ -561,7 +556,6 @@ describe("fills", () => {
         { color: "rgb(0, 0, 255)", position: 100 },
       ],
     });
-    // Missing positions are filled in as CSS does; a double position becomes two stops.
     expect(parseGradient("linear-gradient(to right, red, white, blue)")).toMatchObject({
       angle: 90,
       direction: "to right",
@@ -585,11 +579,9 @@ describe("fills", () => {
       angle: 45,
       interpolation: "oklch",
     });
-    // Chrome serializes the interpolation after the angle.
     expect(
       parseGradient("linear-gradient(90deg in oklab, rgb(255, 0, 0) 0%, rgba(0, 0, 255, 0) 100%)"),
     ).toMatchObject({ angle: 90, interpolation: "oklab", direction: null });
-    // Repeating gradients, colour hints, px stops and other spaces stay read-only.
     expect(parseGradient("repeating-linear-gradient(red, blue 10%)")).toBeNull();
     expect(parseGradient("linear-gradient(red, 30%, blue)")).toBeNull();
     expect(parseGradient("linear-gradient(red 10px, blue)")).toBeNull();
@@ -617,7 +609,6 @@ describe("fills", () => {
     });
     expect(fills.map((fill) => fill.kind)).toEqual(["solid", "gradient", "image", "solid"]);
     expect(fills[0]).toMatchObject({ color: "rgb(255, 0, 0)", blend: "multiply" });
-    // A list shorter than the layers repeats, as CSS repeats it.
     expect(fills[2]).toMatchObject({ url: "synara-asset:a1", blend: "multiply" });
     expect(imageFitOf(fills[2]!.layout)).toBe("cover");
     expect(fills[3]).toMatchObject({ kind: "solid", color: "#FFFFFF" });
@@ -646,9 +637,7 @@ describe("fills", () => {
       "background-repeat": "repeat, no-repeat",
     });
     expect(formatFills([])).toMatchObject({ "background-image": null, "background-color": null });
-    // A frame's root is white by default: without a fill it is made transparent.
     expect(formatFills([], { frame: true })["background-color"]).toBe("transparent");
-    // The written stack parses back to the same fills.
     const patch = formatFills(stack);
     expect(
       parseFills({

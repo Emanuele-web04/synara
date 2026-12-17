@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Prepares what the measurements need, outside the repository:
-//   node benchmarks/desktop-perf/prepare.mjs --ref origin/main [--name main] [--templates] [--template-set default]
-// --ref        git ref to check out and build under ~/synara-perf-bench/builds/<name>
-// --templates     (re)create the empty and seeded data-home templates with that build
-// --template-set  name of the template set to create (default "default"); builds with an
-//                 older database schema need a set created by a build of that schema
-// --realistic     also seed the long threads of seed-realistic-threads.ts (use a separate
-//                 template set, e.g. "longchat", so the default set stays comparable)
 import { buildName, createTemplates, prepareBuild, useTemplateSet } from "./lib/builds.mjs";
 
 const args = process.argv.slice(2);

@@ -1,6 +1,3 @@
-// FILE: src/views/Login.tsx
-// Purpose: Password gate for the diagnostics dashboard.
-
 import { useState } from "react";
 
 import { api, loginErrorMessage } from "../api";

@@ -127,7 +127,6 @@ it("admits a delegated continuation only from the original completed turn and mo
     },
   });
   expect(await decideWake(idle)).toMatchObject({ _tag: "Success" });
-  // Releasing an idle provider runtime stops the session without any Stop request.
   const released = makeReadModel({
     latestTurn,
     session: { ...idle.threads[0]!.session!, status: "stopped" },
@@ -207,7 +206,6 @@ describe("decider thread.turn.start resumePrecondition", () => {
       },
       threads: readModel.threads,
       projects: [{ id: readModel.threads[0]!.projectId, deletedAt: null }],
-      now: NOW,
     });
     expect(plan.commands).toHaveLength(1);
     const decided = await Effect.runPromise(
@@ -266,7 +264,6 @@ describe("decider thread.turn.start resumePrecondition", () => {
         },
         threads: plannedReadModel.threads,
         projects: [{ id: plannedReadModel.threads[0]!.projectId, deletedAt: null }],
-        now: NOW,
       });
       expect(plan.commands).toHaveLength(1);
       const readModel = makeReadModel({

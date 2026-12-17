@@ -10,10 +10,6 @@ import type { RemoteResourceReference } from "@synara/contracts";
 import { openRemoteTlsChannel, type DialIdentity, type RemoteChannelInput } from "./dialer";
 import { proxyResourceRequest, resourceRequestHeaders } from "../remoteTransport/resourceProxy";
 
-/**
- * How a pool reaches one host and authorizes a request on it. Remote v2 uses a pinned TLS
- * channel and DPoP; a desktop-managed SSH host uses `ssh -W` and its SSH capability (ADR 0017).
- */
 export interface ResourceChannel {
   readonly environmentId: string;
   readonly expiresAtSeconds: number;
@@ -51,7 +47,6 @@ function remoteV2ResourceChannel(input: RemoteV2PoolInput): ResourceChannel {
   };
 }
 
-/** One small keepalive pool per authorized host credential, never per renderer. */
 export class RemoteResourcePool {
   readonly #channel: ResourceChannel;
   readonly #agent = new http.Agent({
@@ -160,8 +155,7 @@ export class RemoteResourcePool {
     };
     response.once("close", release);
     try {
-      // Node Agent does not count asynchronous createConnection attempts until
-      // their callbacks return. Bound admission before dialing as well as sockets.
+      // Node Agent does not count async createConnection attempts until callbacks return, so bound admission before dialing too.
       permit = await this.acquire(response);
       if (released) {
         permit();

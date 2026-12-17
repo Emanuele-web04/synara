@@ -1,14 +1,3 @@
-// FILE: libraryStore.ts
-// Purpose: Filesystem surface of the per-group Library — a plain directory under
-//          the state dir (or `config.libraryPath`) versioned as a git repo. This
-//          module owns path resolution/containment and entry listing; git history
-//          operations live in libraryGit.ts.
-// Layer: Server domain helper
-// Exports: resolveLibraryRoot, normalizeLibraryRelativePath, resolveLibraryDir,
-//          resolveLibraryTarget, resolveLibraryCreateTarget, resolveLibraryWriteTarget,
-//          createLibraryDirectory, deleteLibraryEntry, renameLibraryEntry,
-//          listLibraryEntries, ensureLibraryRepo, moveLibraryRoot, assertLibraryRootLocation
-
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
@@ -31,13 +20,8 @@ import { projectContextRoot } from "./materializer.ts";
 const fail = (message: string, code: "not-found" | "forbidden" | "invalid" | "conflict") =>
   new LibraryError({ message, code });
 
-// The repo metadata is never addressable through library paths; a stray ".git"
-// segment would hand callers raw control over history plumbing.
+// A stray ".git" segment would hand callers raw control over history plumbing.
 const GIT_DIR_SEGMENT = ".git";
-// Written by ensureLibraryRepo on init and carried over by moveLibraryRoot. The
-// first line identifies a Synara library; the optional second line pins the
-// owning project id so a custom libraryPath can never be pointed at another
-// group's library. Pre-upgrade markers carry no owner line.
 const LIBRARY_MARKER_NAME = ".synara-library";
 const LIBRARY_MARKER_HEADING = "synara-library";
 
@@ -67,10 +51,7 @@ const writeLibraryMarker = (root: string, projectId: ProjectId) =>
       ),
     catch: toPathError("Could not write the library marker."),
   });
-// Mirrored in the seeded .gitignore (plus the keep file that lands Artifacts/
-// in the initial commit); they are noise rather than artifacts. `.git` itself
-// is skipped case-insensitively so case-insensitive filesystems cannot surface
-// a differently-cased repo dir.
+// .git is skipped case-insensitively so case-insensitive filesystems cannot surface a differently-cased repo dir.
 const IGNORED_ENTRY_NAMES = new Set([
   ".DS_Store",
   "Thumbs.db",
@@ -82,18 +63,14 @@ const IGNORED_ENTRY_NAMES = new Set([
 
 export const isGitDirName = (name: string) => name.toLowerCase() === GIT_DIR_SEGMENT;
 
-// Repo plumbing and marker/keep files are reserved everywhere, not just hidden
-// in listings: an upload or rename onto `.gitignore` would rewrite repo policy,
-// and on case-insensitive filesystems `.GITIGNORE` resolves onto the same file.
+// Reserved everywhere: an upload or rename onto .gitignore would rewrite repo policy, and .GITIGNORE hits it on case-insensitive filesystems.
 const isReservedEntryName = (name: string) =>
   [...IGNORED_ENTRY_NAMES].some((reserved) => reserved.toLowerCase() === name.toLowerCase());
 
 const hasGitMetadataSegment = (target: string) =>
   target.split(/[\\/]/).some((segment) => isGitDirName(segment));
 
-// After containment resolution, the resolved path must not pass through the
-// repo dir: on case-insensitive filesystems `.GIT/config` resolves inside the
-// root while still addressing `.git`.
+// On case-insensitive filesystems `.GIT/config` resolves inside the root while addressing .git, so check the resolved path.
 const rejectGitMetadata = (root: string, resolved: string, displayPath: string) =>
   Effect.gen(function* () {
     const realRoot = yield* Effect.tryPromise({
@@ -130,8 +107,6 @@ export function resolveLibraryRoot(input: {
   });
 }
 
-// Caller-supplied relative path -> normalized forward-slash form, or a typed
-// failure for empty/absolute/traversal/NUL inputs.
 export function normalizeLibraryRelativePath(rawPath: string) {
   return Effect.try({
     try: () => normalizeProjectDocumentPath(rawPath),
@@ -150,8 +125,6 @@ export function normalizeLibraryRelativePath(rawPath: string) {
 const toPathError = (message: string) => (cause: unknown) =>
   new LibraryError({ message, code: "invalid", cause });
 
-// Existing directory inside the root (or the root itself when relativePath is
-// omitted). Symlink escapes resolve to null -> forbidden.
 export function resolveLibraryDir(
   root: string,
   relativePath?: string | undefined,
@@ -184,7 +157,6 @@ export function resolveLibraryDir(
   });
 }
 
-// Existing entry (file or directory) inside the root.
 export function resolveLibraryTarget(
   root: string,
   relativePath: string,
@@ -203,9 +175,6 @@ export function resolveLibraryTarget(
   });
 }
 
-// Destination for creates/writes: parents are canonicalized and created as
-// needed, existing leaf components must stay inside the root, and dangling
-// symlinks are rejected.
 export function resolveLibraryCreateTarget(
   root: string,
   relativePath: string,
@@ -224,7 +193,6 @@ export function resolveLibraryCreateTarget(
   });
 }
 
-// Write target variant that materializes missing parent directories.
 export function resolveLibraryWriteTarget(
   root: string,
   relativePath: string,
@@ -243,9 +211,7 @@ export function resolveLibraryWriteTarget(
   });
 }
 
-// Creates a directory (and missing parents) inside the root. Git tracks no
-// empty directories, so a fresh folder gets a `.gitkeep` — it persists in the
-// commit and stays hidden from listings.
+// Git tracks no empty directories, so a fresh folder gets a .gitkeep that persists in the commit and stays hidden.
 export function createLibraryDirectory(
   root: string,
   relativePath: string,
@@ -265,9 +231,7 @@ export function createLibraryDirectory(
   });
 }
 
-// Deletes the entry itself, never its target: the parent dir is resolved inside
-// the root, then the leaf is inspected with lstat so a symlink is unlinked
-// rather than followed into whatever it points at.
+// Inspect the leaf with lstat so a symlink is unlinked rather than followed into its target.
 export function deleteLibraryEntry(
   root: string,
   relativePath: string,
@@ -295,8 +259,7 @@ export function deleteLibraryEntry(
   });
 }
 
-// Rename with an explicit destination-exists check: POSIX rename would
-// silently clobber an existing file, losing an uncommitted entry.
+// POSIX rename would silently clobber an existing file, losing an uncommitted entry.
 export function renameLibraryEntry(
   root: string,
   from: string,
@@ -322,6 +285,7 @@ export function renameLibraryEntry(
 export function listLibraryEntries(
   root: string,
   relativePath?: string | undefined,
+  budget?: { remaining: number; truncated: boolean },
 ): Effect.Effect<LibraryEntry[], LibraryError> {
   return Effect.gen(function* () {
     const normalizedParent =
@@ -330,29 +294,43 @@ export function listLibraryEntries(
         : yield* normalizeLibraryRelativePath(relativePath);
     const dir = yield* resolveLibraryDir(root, normalizedParent);
     const dirents = yield* Effect.tryPromise({
-      try: () => fs.readdir(dir, { withFileTypes: true }),
+      try: async () => {
+        if (!budget) return fs.readdir(dir, { withFileTypes: true });
+        const entries = [];
+        for await (const entry of await fs.opendir(dir)) {
+          if (budget.remaining === 0) {
+            budget.truncated = true;
+            break;
+          }
+          budget.remaining--;
+          entries.push(entry);
+        }
+        return entries;
+      },
       catch: toPathError("Failed to list the library directory."),
     });
     const entries: LibraryEntry[] = [];
     for (const dirent of dirents) {
-      if (IGNORED_ENTRY_NAMES.has(dirent.name) || isGitDirName(dirent.name)) continue;
+      if (
+        IGNORED_ENTRY_NAMES.has(dirent.name) ||
+        isGitDirName(dirent.name) ||
+        isReservedEntryName(dirent.name)
+      )
+        continue;
       const absolutePath = path.join(dir, dirent.name);
       const stat = yield* Effect.tryPromise({
         try: () => fs.lstat(absolutePath),
         catch: toPathError(`Failed to inspect library entry "${dirent.name}".`),
       });
       if (stat.isSymbolicLink()) {
-        // Links are never followed into the listing; surfacing them as files
-        // would let a later preview read escape the root.
+        // Never follow links into the listing; surfacing them as files would let a later preview read escape the root.
         continue;
       }
       const kind = stat.isDirectory() ? "directory" : stat.isFile() ? "file" : null;
       if (kind === null) continue;
       entries.push({
         name: dirent.name,
-        // Reported against the caller-supplied (normalized) parent path — the
-        // resolved dir may differ from `root` when the state dir is itself a
-        // symlink (/var vs /private/var), and entries must stay stable there.
+        // Report against the caller's parent path: the resolved dir may differ when the state dir is a symlink (/var vs /private/var).
         relativePath: normalizedParent ? `${normalizedParent}/${dirent.name}` : dirent.name,
         kind,
         sizeBytes: kind === "file" ? stat.size : 0,
@@ -363,6 +341,54 @@ export function listLibraryEntries(
       a.kind !== b.kind ? (a.kind === "directory" ? -1 : 1) : a.name.localeCompare(b.name),
     );
     return entries;
+  });
+}
+
+export function searchLibraryEntries(
+  root: string,
+  input: { query: string; cursor?: number | undefined; relativePath?: string | undefined },
+  limit = 50,
+  maxEntries = 5000,
+) {
+  return Effect.gen(function* () {
+    const matches: LibraryEntry[] = [];
+    const needle = input.query.trim().toLowerCase();
+    const budget = { remaining: maxEntries, truncated: false };
+    const pending = [{ dir: input.relativePath ?? "", depth: 0 }];
+    const offset = input.cursor ?? 0;
+    let skipped = 0;
+    while (pending.length) {
+      const current = pending.pop()!;
+      const listing = listLibraryEntries(root, current.dir, budget);
+      const entries = yield* current.depth === 0
+        ? listing
+        : listing.pipe(
+            Effect.catch(() => {
+              budget.truncated = true;
+              return Effect.succeed([] as LibraryEntry[]);
+            }),
+          );
+      for (const entry of entries) {
+        if (entry.kind === "directory") {
+          if (current.depth < 24)
+            pending.push({ dir: entry.relativePath, depth: current.depth + 1 });
+          else budget.truncated = true;
+        }
+        if (!entry.relativePath.toLowerCase().includes(needle)) continue;
+        if (skipped < offset) {
+          skipped++;
+          continue;
+        }
+        if (matches.length === limit)
+          return { entries: matches, nextCursor: offset + limit, truncated: budget.truncated };
+        matches.push(entry);
+      }
+      if (budget.remaining === 0 && pending.length) {
+        budget.truncated = true;
+        break;
+      }
+    }
+    return { entries: matches, nextCursor: null, truncated: budget.truncated };
   });
 }
 
@@ -395,9 +421,6 @@ const pathExists = (target: string) =>
     catch: () => fail("access failed", "invalid"),
   }).pipe(Effect.catch(() => Effect.succeed(false)));
 
-// Creates the root and, on first use, seeds and initializes the repo:
-// `git init`, .gitignore/.gitattributes, an Artifacts/ folder, and the initial
-// commit authored as the Synara Library identity.
 export function ensureLibraryRepo(
   git: GitCoreShape,
   root: string,
@@ -412,10 +435,6 @@ export function ensureLibraryRepo(
     if (yield* pathExists(path.join(root, GIT_DIR_SEGMENT))) {
       const marker = yield* readLibraryMarker(root);
       if (marker === null) {
-        // A pre-marker library at the Synara-owned default root is adopted
-        // once by writing the marker with this project's ownership. Custom
-        // paths still refuse foreign repos — assertLibraryRootLocation also
-        // blocks them before requests ever reach this point.
         if (options?.isManaged !== true) {
           return yield* fail(
             `Library root "${root}" is a git repository that was not created by Synara.`,
@@ -428,7 +447,6 @@ export function ensureLibraryRepo(
       if (marker.owner !== null && marker.owner !== projectId) {
         return yield* fail(`Library root "${root}" already belongs to another hub.`, "forbidden");
       }
-      // Backfill ownership on pre-upgrade markers lazily.
       if (marker.owner === null) yield* writeLibraryMarker(root, projectId);
       return;
     }
@@ -438,8 +456,7 @@ export function ensureLibraryRepo(
         await fs.writeFile(path.join(root, ".gitignore"), LIBRARY_GITIGNORE, "utf8");
         await fs.writeFile(path.join(root, ".gitattributes"), LIBRARY_GITATTRIBUTES, "utf8");
         await fs.mkdir(path.join(root, "Artifacts"), { recursive: true });
-        // git tracks no empty directories; a keep file makes Artifacts visible
-        // in the initial commit and in fresh clones.
+        // Git tracks no empty directories; a keep file makes Artifacts appear in the initial commit and in fresh clones.
         await fs.writeFile(path.join(root, "Artifacts", ".gitkeep"), "", "utf8");
       },
       catch: (cause) =>
@@ -450,9 +467,7 @@ export function ensureLibraryRepo(
   });
 }
 
-// Copies a library tree (including .git) to a new root. Used by configure when
-// libraryPath changes: the old location is never deleted, so a failed or partial
-// move leaves a usable copy behind.
+// The old location is never deleted, so a failed or partial move leaves a usable copy behind.
 export function moveLibraryRoot(input: {
   readonly fromRoot: string;
   readonly toRoot: string;
@@ -462,9 +477,6 @@ export function moveLibraryRoot(input: {
     const fromRoot = path.resolve(input.fromRoot);
     const toRoot = path.resolve(input.toRoot);
     if (fromRoot === toRoot) return { moved: false };
-    // Roots resolving to the same physical folder (a trailing slash, the
-    // default path typed explicitly, a symlink to the current root) are the
-    // same library — nothing to copy and no second queue to take.
     const [fromReal, toReal] = yield* Effect.all([canonicalize(fromRoot), canonicalize(toRoot)]);
     if (fromReal === toReal) return { moved: false };
     if (isContainedPath(fromRoot, toRoot)) {
@@ -473,13 +485,9 @@ export function moveLibraryRoot(input: {
         "invalid",
       );
     }
-    // The destination is validated even when the source root was never
-    // created: an early return must not let configure point the library at an
-    // occupied or foreign directory.
+    // Validate the destination even when the source was never created, so configure cannot point at an occupied or foreign directory.
     const destinationExists = yield* pathExists(toRoot);
     if (destinationExists) {
-      // Re-running a completed move is safe: a marker-bearing repo means the
-      // copy already landed; anything else is user content we must not touch.
       const destinationHasRepo = yield* pathExists(path.join(toRoot, GIT_DIR_SEGMENT));
       if (destinationHasRepo) {
         const marker = yield* readLibraryMarker(toRoot);
@@ -519,8 +527,6 @@ export function moveLibraryRoot(input: {
           cause,
         }),
     });
-    // Verify the move: the copy must carry the repo marker when the source had
-    // one so history survives the re-point.
     const sourceHadRepo = yield* pathExists(path.join(fromRoot, GIT_DIR_SEGMENT));
     const destinationHasRepo = yield* pathExists(path.join(toRoot, GIT_DIR_SEGMENT));
     if (sourceHadRepo && !destinationHasRepo) {
@@ -539,14 +545,6 @@ const canonicalize = (target: string) =>
     catch: () => fail("unresolvable", "invalid"),
   }).pipe(Effect.catch(() => Effect.succeed(path.resolve(target))));
 
-// Confinement for a `libraryPath` root. Allowed: a not-yet-created or empty
-// directory, or an existing library we seeded (marker file present). Refused:
-// the state dir itself or any ancestor of it, the groups/studio workspace
-// roots, any group/studio workspace folder (a direct child of those roots), a
-// foreign git repo, and any other occupied directory — uploads and the
-// add-all commit can never write into arbitrary directories. The checks run
-// for every root, managed locations included, so a foreign repo squatting
-// under the state dir is refused too.
 export function assertLibraryRootLocation(input: {
   readonly root: string;
   readonly stateDir: string;
@@ -567,9 +565,6 @@ export function assertLibraryRootLocation(input: {
     if (input.isCustomPath) {
       for (const allowed of [input.groupsWorkspaceRoot, input.studioWorkspaceRoot]) {
         const realAllowed = yield* canonicalize(allowed);
-        // The workspace root itself, or a direct child — those are the
-        // group/studio workspace folders and must stay workspaces, not
-        // libraries.
         if (realRoot === realAllowed || path.dirname(realRoot) === realAllowed) {
           return yield* fail(
             `Library path "${input.root}" cannot be a workspace folder.`,
@@ -577,8 +572,6 @@ export function assertLibraryRootLocation(input: {
           );
         }
       }
-      // Another group's managed area (<stateDir>/project-context/<other>) is
-      // foreign regardless of what marker it carries.
       const realContextHome = yield* canonicalize(path.join(input.stateDir, "project-context"));
       const relative = path.relative(realContextHome, realRoot);
       const firstSegment = relative.split(path.sep).find((segment) => segment.length > 0);
@@ -613,8 +606,6 @@ export function assertLibraryRootLocation(input: {
       return;
     }
     if (yield* pathExists(path.join(realRoot, GIT_DIR_SEGMENT))) {
-      // At the Synara-owned default root a markerless repo is a pre-marker
-      // library; ensureLibraryRepo adopts it once by writing the marker.
       if (!input.isCustomPath) return;
       return yield* fail(
         `Library path "${input.root}" is a git repository that was not created by Synara.`,

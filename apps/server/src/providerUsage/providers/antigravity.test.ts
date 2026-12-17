@@ -1,6 +1,3 @@
-// FILE: providerUsage/providers/antigravity.test.ts
-// Purpose: Protect the official `/usage` response boundary and honest signed-out/error states.
-
 import { defaultInstanceIdForProvider } from "@synara/shared/providerInstances";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +16,17 @@ function nativeOutput(groups: unknown[], numTurns = 0) {
   return JSON.stringify({
     status: "SUCCESS",
     num_turns: numTurns,
+    command: { name: "usage", data: { groups } },
+  });
+}
+
+const usageCommandVersion = { code: 0, stderr: "", stdout: "1.5.24" };
+
+function usageCommandOutput(groups: unknown[]) {
+  return JSON.stringify({
+    conversation_id: "",
+    status: "SUCCESS",
+    response: "",
     command: { name: "usage", data: { groups } },
   });
 }
@@ -161,5 +169,53 @@ describe("Antigravity live limits", () => {
     expect(snapshot.detail ?? "").not.toMatch(
       /https:\/\/accounts\.google\.com|raw provider diagnostic/u,
     );
+  });
+});
+
+describe("Antigravity live limits from `agy usage`", () => {
+  it("reads the quota with `agy usage --json` from 1.5.22 on", async () => {
+    run.mockResolvedValueOnce(usageCommandVersion).mockResolvedValueOnce({
+      code: 0,
+      stderr: "",
+      stdout: usageCommandOutput([
+        {
+          name: "Gemini Models",
+          buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.25 }],
+        },
+      ]),
+    });
+
+    const snapshot = await antigravityUsageFetcher.fetch(ctx);
+
+    expect(run.mock.calls[1]?.[1]).toEqual(["usage", "--json"]);
+    expect(snapshot).toMatchObject({
+      status: "ok",
+      limits: [{ window: "Weekly", usedPercent: 75, windowDurationMins: 10_080 }],
+    });
+  });
+
+  it("reports a signed-out account as needing sign-in", async () => {
+    run.mockResolvedValueOnce(usageCommandVersion).mockResolvedValueOnce({
+      code: 1,
+      stdout: "",
+      stderr:
+        "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n",
+    });
+
+    expect(await antigravityUsageFetcher.fetch(ctx)).toMatchObject({
+      status: "needs-auth",
+      limits: [],
+    });
+  });
+
+  it("keeps `/usage` in print mode before 1.5.22", async () => {
+    run
+      .mockResolvedValueOnce({ code: 0, stderr: "", stdout: "1.5.21" })
+      .mockResolvedValueOnce({ code: 0, stderr: "", stdout: nativeOutput([]) });
+
+    const snapshot = await antigravityUsageFetcher.fetch(ctx);
+
+    expect(run.mock.calls[1]?.[1]?.slice(0, 2)).toEqual(["--print", "/usage"]);
+    expect(snapshot.status).toBe("ok");
   });
 });

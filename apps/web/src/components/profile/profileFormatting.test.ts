@@ -1,7 +1,3 @@
-// FILE: profileFormatting.test.ts
-// Purpose: Verify profile labels follow the system or an explicit regional number format.
-// Layer: web profile feature tests.
-
 import { describe, expect, it } from "vitest";
 import { getFormatLocale } from "~/i18n";
 import { formatCompact, formatNumber, formatShortDate } from "./profileFormatting";

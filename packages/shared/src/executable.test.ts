@@ -93,7 +93,6 @@ describe("createBatchExecutableResolver", () => {
     for (const command of ["tool", "other", "bare", "folder", "absent", "tool.exe"]) {
       expect(resolve(command), command).toBe(resolveExecutable(command, options));
     }
-    // Exact casing of the hit depends on the host filesystem's case sensitivity.
     expect(resolve("tool")?.toLowerCase()).toBe(join(first, "tool.cmd").toLowerCase());
     expect(resolve("other")?.toLowerCase()).toBe(join(second, "other.cmd").toLowerCase());
     expect(resolve("bare")).toBeNull();

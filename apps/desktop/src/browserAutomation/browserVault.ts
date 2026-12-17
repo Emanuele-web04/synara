@@ -9,7 +9,6 @@ import {
   type BrowserVaultSnapshot,
 } from "@synara/contracts";
 import type { CredentialVault } from "betterwright";
-// Narrow vault subpath avoids evaluating the full betterwright runtime during desktop startup.
 import { createLocalCredentialVault, type LocalCredentialVault } from "betterwright/vault";
 import { Schema } from "effect";
 import { VaultKeyProtection, type VaultKeyStore } from "./vaultKeyProtection";
@@ -29,7 +28,6 @@ interface PageOrigin {
   isDestroyed(): boolean;
 }
 
-/** Owner metadata stays in desktop IPC; only the scoped adapter reaches a worker. */
 export class BrowserVault {
   private readonly vault: LocalCredentialVault;
   private readonly ready: Promise<void>;
@@ -104,9 +102,7 @@ export class BrowserVault {
     for (const listener of this.listeners) {
       try {
         listener();
-      } catch {
-        /* A closed renderer cannot block vault writes. */
-      }
+      } catch {}
     }
   }
 
@@ -223,9 +219,6 @@ export class BrowserVault {
       try {
         await this.persist();
       } catch (error) {
-        // The password is already durably saved. Removing it is not rollback:
-        // an upsert may have replaced an existing login. Retain the password
-        // and in-memory provenance so a later successful write can persist it.
         this.changed();
         throw error;
       }
@@ -267,7 +260,6 @@ export class BrowserVault {
         return result;
       },
       redact: (value) => this.vault.redact(value),
-      // Deliberately no resetRedactionSecrets: the user-owned page outlives workers.
     };
   }
 

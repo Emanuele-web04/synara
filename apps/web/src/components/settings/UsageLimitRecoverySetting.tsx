@@ -1,6 +1,3 @@
-// FILE: UsageLimitRecoverySetting.tsx
-// Purpose: Opt into host-owned usage-limit recovery without changing another computer's policy.
-
 import { useUsageLimitRecoverySetting } from "~/hooks/useUsageLimitRecoverySetting";
 import { useTranslation } from "~/i18n";
 import { Switch } from "../ui/switch";

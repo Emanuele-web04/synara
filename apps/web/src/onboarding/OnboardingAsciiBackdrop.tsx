@@ -1,9 +1,3 @@
-// FILE: OnboardingAsciiBackdrop.tsx
-// Purpose: The character-built landscape behind the first-run onboarding, shared with the
-//          trysynara.com hero. Four layered SVGs per theme are decoded off-thread and
-//          revealed together, so the artwork never paints layer by layer.
-// Layer: Web UI decoration (aria-hidden, pointer-events none)
-
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -25,7 +19,6 @@ export function OnboardingAsciiBackdrop(props: { className?: string }) {
         try {
           await image.decode();
         } catch {
-          // Keep incomplete artwork hidden if a layer fails to load.
           return;
         }
         if (disposed) return;
@@ -66,7 +59,6 @@ export function OnboardingAsciiBackdrop(props: { className?: string }) {
             )}
           >
             {LAYERS.map((layer) => (
-              // Lazy images load only the visible theme (the other one is display: none).
               <img
                 key={layer}
                 data-theme={theme}

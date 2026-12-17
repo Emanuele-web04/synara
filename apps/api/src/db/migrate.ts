@@ -13,10 +13,7 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
   }
 }
 
-// `db:migrate` runs this file directly. Without the entrypoint below it
-// imported cleanly and exited 0 having done nothing, which is worse than
-// failing: the documented "apply without booting the server" path silently
-// left the schema behind.
+// db:migrate runs this file directly; without the entrypoint it exited 0 having applied nothing.
 if (argv[1] && import.meta.url === new URL(`file://${argv[1]}`).href) {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {

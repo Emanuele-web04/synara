@@ -1,7 +1,3 @@
-// FILE: projectAgent.ts
-// Purpose: Path, graph, and context-budget helpers for the Project Coordinator domain.
-// Layer: Shared domain helper (schema-only contracts live in @synara/contracts)
-
 import type { ProjectTaskId } from "@synara/contracts";
 import {
   PROJECT_AGENT_CONTEXT_BUDGET_CHARS,
@@ -81,7 +77,6 @@ export function memoryThreadIdFromDocumentPath(logicalPath: string): string | nu
   return logicalPath.slice(MEMORY_THREAD_DOCUMENT_PREFIX.length, -3);
 }
 
-// User-owned quick notes live under memory/notes/ and are not thread-scoped.
 export function isMemoryNoteDocumentPath(logicalPath: string): boolean {
   return (
     logicalPath.startsWith(MEMORY_NOTES_DOCUMENT_PREFIX) &&

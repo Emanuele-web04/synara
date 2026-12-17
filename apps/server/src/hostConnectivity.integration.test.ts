@@ -35,9 +35,6 @@ afterAll(() => {
     fs.rmSync(directory, { recursive: true, force: true });
 });
 
-// Real TLS/relay traffic and revocation live in remoteSessions/httpRoute.test.ts
-// and hostConnections/resourcePool.test.ts. The removed fake-v1 splice did not
-// exercise that boundary and incorrectly admitted an organization member.
 it("persists host linking without creating remote device trust or a TLS root", async () => {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-connectivity-integration-"));
   temporaryDirectories.push(baseDir);
@@ -201,7 +198,6 @@ it.each([
       config,
       listeningPort: 0,
       remoteSessions: registry,
-      // Missing TLS stops startup before these downstream services can be used.
       localSessions: {} as HostConnectivityOptions["localSessions"],
       remoteTrust: {} as HostConnectivityOptions["remoteTrust"],
       authControlPlane: {} as HostConnectivityOptions["authControlPlane"],
@@ -222,7 +218,6 @@ it.each([
       await expect(startup).rejects.toMatchObject({ status: scenario.status, code: scenario.code });
 
     expect(authenticatedRequests).toEqual([`/api/v1/hosts/${hostId}/authorization`]);
-    // Only a failed authorization read is counted, with its fixed category.
     if ("reliability" in scenario)
       expect(reportReliabilityIssue).toHaveBeenCalledExactlyOnceWith(scenario.reliability);
     else expect(reportReliabilityIssue).not.toHaveBeenCalled();

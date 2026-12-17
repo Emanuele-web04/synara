@@ -26,7 +26,6 @@ export function AsyncUserInputCard({
 }) {
   const { t } = useTranslation();
 
-  // Native questions have no IDs. Their positions are stable within this message.
   const questions = useMemo<ReadonlyArray<UserInputQuestion>>(
     () =>
       input.questions.map((question, index) => ({
@@ -173,7 +172,6 @@ export function AsyncUserInputCard({
                       setAnswers((current) => ({ ...current, [activeQuestion.id]: draft }));
                     }}
                     onKeyDown={(event) => {
-                      // Match the chat composer: Enter (or Cmd/Ctrl+Enter) sends, Shift+Enter breaks the line.
                       if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
                         return;
                       event.preventDefault();

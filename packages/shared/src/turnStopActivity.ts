@@ -1,7 +1,6 @@
 import type { OrchestrationEvent, OrchestrationThreadActivity, TurnId } from "@synara/contracts";
 
-// Only explicit manual intent certifies the user Stop control. Automatic,
-// agent, steering and historical requests remain neutral without that actor.
+// Only explicit manual intent certifies the user Stop control; automatic, agent, steering and historical requests stay neutral.
 export function deriveTurnStopActivity(
   event: Extract<OrchestrationEvent, { type: "thread.turn-interrupt-requested" }>,
   activeTurnId: TurnId | null,
@@ -20,4 +19,14 @@ export function deriveTurnStopActivity(
     sequence: event.sequence,
     sequenceSource: "orchestration",
   };
+}
+
+export function userStoppedTurnId(activity: {
+  readonly kind: string;
+  readonly turnId: TurnId | null;
+  readonly payload: unknown;
+}): TurnId | null {
+  if (activity.kind !== "turn.stop-requested" || activity.turnId === null) return null;
+  const payload = activity.payload as { readonly requestedBy?: unknown } | null;
+  return payload?.requestedBy === "user" ? activity.turnId : null;
 }

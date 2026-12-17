@@ -1,4 +1,3 @@
-// Purpose: Shared Local/Worktree chip and menu for the full and floating composers.
 import type { ThreadEnvironmentMode } from "@synara/contracts";
 import type { ReactNode } from "react";
 import { CheckIcon, ChevronDownIcon, HandoffIcon, WorktreeIcon } from "~/lib/icons";
@@ -15,14 +14,8 @@ import {
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from "../ui/menu";
 import { useTranslation } from "~/i18n";
 
-/** Leading glyph treatment shared by every "Work in" menu row (16px, muted). */
 const ENV_MENU_ICON_CLASS_NAME = "size-3.5 text-muted-foreground";
 
-/**
- * One row of the "Work in" menu: `[glyph] [label …grows] [✓ when selected]`.
- * Centralizes the icon/label/check treatment so the local, worktree, and handoff
- * entries stay on one grid instead of repeating the same class strings per row.
- */
 function WorkInMenuItem({
   icon,
   label,

@@ -1,5 +1,3 @@
-// Opt-in CPU probe; no provider, database, network, or browser is needed.
-// SYNARA_PERF=1 SYNARA_PERF_OUT=/tmp/tool-output.json bun run --cwd apps/web test perf/toolOutput.perf.test.ts
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import os from "node:os";
@@ -59,7 +57,6 @@ it.skipIf(process.env.SYNARA_PERF !== "1")(
         run: () => summarizeToolRawOutput(rawOutput),
       });
     }
-    // Control: a normal retained transcript with tool narration, unrelated to output parsing.
     const messages: ChatMessage[] = Array.from({ length: 2_000 }, (_, index) => ({
       id: MessageId.makeUnsafe(`message-${index}`),
       role: index % 4 === 0 ? "user" : "assistant",

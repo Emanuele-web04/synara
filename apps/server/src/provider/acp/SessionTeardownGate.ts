@@ -1,7 +1,3 @@
-// FILE: SessionTeardownGate.ts
-// Purpose: Prevents a replacement ACP runtime from starting before its predecessor exits.
-// Layer: Provider ACP lifecycle coordination
-
 import type { ThreadId } from "@synara/contracts";
 import { Deferred, Effect } from "effect";
 
@@ -15,25 +11,34 @@ export interface SessionTeardownGate {
   ) => Effect.Effect<void>;
 }
 
+/** Detached so a fiber interrupted by scope closure can start teardown without waiting on its own termination. */
+export const forkDetachedTeardown = <E, R>(
+  teardown: Effect.Effect<void, E, R>,
+): Effect.Effect<void, never, R> => teardown.pipe(Effect.forkDetach, Effect.asVoid);
+
 export function makeSessionTeardownGate(): SessionTeardownGate {
-  const pendingByThreadId = new Map<ThreadId, Deferred.Deferred<void>>();
+  const pendingByThreadId = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
 
   return {
     track: (threadId, completion) => {
-      pendingByThreadId.set(threadId, completion);
+      const pending = pendingByThreadId.get(threadId);
+      if (pending) pending.add(completion);
+      else pendingByThreadId.set(threadId, new Set([completion]));
     },
     isPending: (threadId) => pendingByThreadId.has(threadId),
     awaitPending: (threadId) =>
-      Effect.suspend(() => {
-        const pending = pendingByThreadId.get(threadId);
-        return pending === undefined ? Effect.void : Deferred.await(pending);
+      Effect.gen(function* () {
+        while (true) {
+          const next = pendingByThreadId.get(threadId)?.values().next().value;
+          if (!next) return;
+          yield* Deferred.await(next);
+        }
       }),
     complete: (threadId, completion) =>
-      Effect.gen(function* () {
-        yield* Deferred.succeed(completion, undefined);
-        if (pendingByThreadId.get(threadId) === completion) {
-          pendingByThreadId.delete(threadId);
-        }
+      Effect.sync(() => {
+        const pending = pendingByThreadId.get(threadId);
+        if (pending?.delete(completion) && pending.size === 0) pendingByThreadId.delete(threadId);
+        Deferred.doneUnsafe(completion, Effect.void);
       }),
   };
 }

@@ -1,8 +1,3 @@
-// Perf probe: per-stage cost of delivering one thread-detail snapshot (SQL read + decode,
-// RPC stream-item encode, JSON serialization, client parse + decode) against a copy of a
-// real Synara database. Run with:
-//   SYNARA_PERF_DB=/path/to/state.copy.sqlite SYNARA_PERF_THREADS=id1,id2 \
-//     bunx vitest run perf/threadDetailStages.perf.test.ts
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { Effect, Layer, Option, Schema } from "effect";

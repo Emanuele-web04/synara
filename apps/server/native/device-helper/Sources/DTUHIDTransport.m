@@ -4,20 +4,15 @@
 #import <objc/message.h>
 #import <xpc/xpc.h>
 
-// The feature service `dtuhidd` vends for touches, keys and hardware buttons.
 static const char *const kDigitizerService = "com.apple.coredevice.feature.remote.hid.digitizer";
 
-// The first CoreSimulator that injects `dtuhidd` and stops honouring Indigo.
 static NSString *const kFirstDTUHIDCoreSimulatorVersion = @"1155.4";
 
-// Liveness: the probe is the send that demand-launches the daemon, so its
-// deadline pays for a cold start. A daemon that aborted during a slow boot is
-// respawned by launchd on a throttle, which is what the retries wait out.
+// The probe is the send that demand-launches the daemon, so its deadline pays a cold start; launchd throttles respawns after an aborted boot.
 static const NSTimeInterval kLivenessTimeout = 4.0;
 static const NSTimeInterval kLivenessBackoff = 3.0;
 static const NSInteger kLivenessAttempts = 5;
-// After the first reply the daemon still opens its device; events sent inside
-// this window can be dropped.
+// After the first reply the daemon still opens its device; events sent inside this window can be dropped.
 static const useconds_t kDeviceOpenTailMicros = 200000;
 
 // `dtuhidd` decodes these as UInt64-backed enums; strings are rejected.
@@ -89,9 +84,7 @@ static xpc_object_t SynaraKeyboardPayload(uint64_t usage, uint64_t state) {
   BOOL _attempting;
   NSError *_lastError;
   BOOL _contactActive;
-  /// Set by `invalidate`: a replaced transport stops warming up at once.
   BOOL _invalidated;
-  /// Signalled by `invalidate` to cut a retry backoff short.
   dispatch_semaphore_t _cancelled;
 }
 
@@ -104,8 +97,6 @@ static xpc_object_t SynaraKeyboardPayload(uint64_t usage, uint64_t state) {
         dispatch_queue_create("dev.synara.device-helper.dtuhid.connect", DISPATCH_QUEUE_SERIAL);
     _attemptGroup = dispatch_group_create();
     _cancelled = dispatch_semaphore_create(0);
-    // Warm up now: the first gesture would otherwise pay the daemon's cold
-    // start, which can outlast an RPC deadline right after a boot.
     [self startAttemptIfNeeded];
   }
   return self;
@@ -127,13 +118,11 @@ static xpc_object_t SynaraKeyboardPayload(uint64_t usage, uint64_t state) {
     for (NSInteger attempt = 1; attempt <= kLivenessAttempts && !self.isInvalidated; attempt++) {
       connection = [self connectOnceWithError:&error];
       if (connection != nil || error.code == 1) {
-        break;  // Connected, or the toolchain lacks the symbols: retrying cannot help.
+        break;
       }
       fprintf(stderr, "[device-helper] dtuhidd did not answer (attempt %ld of %ld): %s\n",
               (long)attempt, (long)kLivenessAttempts, error.localizedDescription.UTF8String);
       if (attempt < kLivenessAttempts) {
-        // Waits out the backoff unless the transport is replaced meanwhile:
-        // a re-attach during a cold boot must not leave old warm-ups running.
         dispatch_semaphore_wait(
             self->_cancelled,
             dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLivenessBackoff * NSEC_PER_SEC)));
@@ -155,11 +144,7 @@ static xpc_object_t SynaraKeyboardPayload(uint64_t usage, uint64_t state) {
   });
 }
 
-/// Looks the service up in the simulator's bootstrap namespace, builds a
-/// sim-to-host XPC connection from the port, and proves a daemon answers.
-/// Every step before the probe succeeds against a daemon that cannot run, and
-/// sends to it report no error, so an unanswered probe is the only signal that
-/// separates a working transport from a black hole.
+/// Every step before the probe succeeds against a daemon that cannot run and sends report no error; an unanswered probe is the only signal.
 - (nullable xpc_connection_t)connectOnceWithError:(NSError **)error {
   SynaraEndpointFromPortFn endpointFromPort =
       (SynaraEndpointFromPortFn)dlsym(RTLD_DEFAULT, "xpc_endpoint_create_mach_port_4sim");
@@ -205,7 +190,6 @@ static xpc_object_t SynaraKeyboardPayload(uint64_t usage, uint64_t state) {
     if (event == XPC_ERROR_CONNECTION_INVALID) {
       [weakSelf connectionInvalidated:connection];
     } else if (event == XPC_ERROR_CONNECTION_INTERRUPTED) {
-      // The daemon lost contact state. Re-probe before sending a fresh gesture.
       [weakSelf connectionInvalidated:connection];
       xpc_connection_cancel(connection);
       fprintf(stderr, "[device-helper] dtuhidd connection was interrupted\n");
@@ -221,8 +205,6 @@ static xpc_object_t SynaraKeyboardPayload(uint64_t usage, uint64_t state) {
   return connection;
 }
 
-/// A barrier carrying keyboard usage 0 ("no event"), which the daemon answers
-/// without the guest seeing a keypress.
 - (BOOL)probeConnection:(xpc_connection_t)connection error:(NSError **)error {
   xpc_object_t probe = SynaraEnvelope("IndigoKeyboardButtonEvent",
                                       SynaraKeyboardPayload(0, kButtonUp), YES);
@@ -338,8 +320,7 @@ static xpc_object_t SynaraKeyboardPayload(uint64_t usage, uint64_t state) {
   xpc_object_t payload = xpc_dictionary_create(NULL, NULL, 0);
   xpc_dictionary_set_value(payload, "pointOne", point);
   xpc_dictionary_set_uint64(payload, "eventType", phase);
-  // Every contact of an edge gesture carries the edge: the guest reads it off
-  // whichever contact it inspects.
+  // Every contact of an edge gesture carries the edge: the guest reads it off whichever contact it inspects.
   xpc_dictionary_set_uint64(payload, "edge", (uint64_t)edge);
   xpc_dictionary_set_uint64(payload, "target", 0);
   return [self send:SynaraEnvelope("IndigoDigitizerEvent", payload, NO)];

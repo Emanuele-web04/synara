@@ -104,7 +104,6 @@ it("keeps serving after a peer resets during a paused lease upgrade", async () =
   const accept = vi.fn();
   const ingress = await startCloudflareIngress({ accept } as unknown as RemoteTlsServer, () => {
     if (ready) return true;
-    // Hold the admission check until the peer has closed its TCP handle.
     Atomics.store(state, 0, 1);
     Atomics.notify(state, 0);
     peerReset = Atomics.wait(state, 0, 1, 5_000) !== "timed-out";
@@ -123,7 +122,6 @@ it("keeps serving after a peer resets during a paused lease upgrade", async () =
     "",
   ].join("\r\n");
 
-  // The peer needs its own event loop so it can reset while admission is held.
   const peer = new Worker(
     `
       const { createConnection } = require("node:net");

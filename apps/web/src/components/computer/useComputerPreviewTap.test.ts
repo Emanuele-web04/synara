@@ -1,15 +1,3 @@
-// FILE: useComputerPreviewTap.test.ts
-// Purpose: Characterize the native preview tap hook: bridge subscription,
-//          seq gating, single in-flight decode, the ~1s activity window, and
-//          cleanup so the stills stream can share the same canvas.
-// Layer: Web hook test
-//
-// Uses the same minimal React harness as useBrowserPanelDesktopBridge.test.ts:
-// effects run through slot-tracked useEffect/useState/useRef doubles, so the
-// hook can be driven and inspected without a DOM. The desktop bridge is a
-// plain mocked object under a stubbed `window`, matching real Electron
-// delivery where frames arrive as {windowId, seq, jpeg} payloads.
-
 import type { DesktopComputerPreviewFrame, ThreadComputerState, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,9 +64,6 @@ vi.mock("react", () => ({
   useState: reactHarness.useState,
 }));
 
-// Ownership the tap hook reads from the shared computer state store. Empty by
-// default, which the hook treats as a single surface that keeps drawing, so
-// the pre-existing tests below exercise the un-gated path unchanged.
 const tapOwnership = vi.hoisted(() => ({ state: undefined as ThreadComputerState | undefined }));
 
 vi.mock("../../computerStateStore", async (importOriginal) => {
@@ -151,7 +136,6 @@ function feed(bridge: BridgeHarness, seq: number): void {
   bridge.listener?.({ windowId: 7, seq, jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) });
 }
 
-/** The JPEG decode awaits a mocked createImageBitmap; a few microtask turns settle it. */
 async function flushDecode(): Promise<void> {
   for (let index = 0; index < 10; index += 1) await Promise.resolve();
 }
@@ -243,8 +227,8 @@ describe("useComputerPreviewTap", () => {
     await flushDecode();
     feed(bridge, 3);
     await flushDecode();
-    feed(bridge, 2); // stale: behind the last decoded seq
-    feed(bridge, 3); // repeat: never decode the same frame twice
+    feed(bridge, 2);
+    feed(bridge, 3);
     feed(bridge, 4);
     await flushDecode();
 
@@ -267,7 +251,6 @@ describe("useComputerPreviewTap", () => {
 
     render({ enabled: true, canvasRef, threadId: THREAD_ID });
     feed(bridge, 1);
-    // Frames arriving mid-decode must be dropped, never queued for later.
     feed(bridge, 2);
     feed(bridge, 3);
     deferred.resolve({ width: 320, height: 200, close: vi.fn() });
@@ -275,7 +258,6 @@ describe("useComputerPreviewTap", () => {
     feed(bridge, 4);
     await flushDecode();
 
-    // Only seq 1 and seq 4 ever decoded; 2 and 3 were dropped while busy.
     expect(createImageBitmapMock).toHaveBeenCalledTimes(2);
     expect(context.drawImage).toHaveBeenCalledTimes(2);
   });
@@ -366,8 +348,6 @@ describe("useComputerPreviewTap", () => {
       height: 200,
     });
 
-    // Quiet only ends tap activity: the canvas still shows the stale frame,
-    // so its dimensions must stay put instead of snapping the aspect.
     vi.advanceTimersByTime(COMPUTER_PREVIEW_TAP_QUIET_MS + 1);
     const quiet = render({ enabled: true, canvasRef, threadId: THREAD_ID });
     expect(quiet.active).toBe(false);
@@ -390,11 +370,7 @@ describe("useComputerPreviewTap", () => {
 
     const disabled = render({ enabled: false, canvasRef, threadId: THREAD_ID });
     expect(bridge.unsubscribe).toHaveBeenCalledOnce();
-    // The pixels stay — a teardown never blanks the canvas — but the tap no
-    // longer claims a frame worth holding, so the stills fallback may resume.
     expect(context.clearRect).not.toHaveBeenCalled();
-    // Effects run after the render that triggered them, so read the settled
-    // state one render later, like the disable test above.
     const settled = render({ enabled: false, canvasRef, threadId: THREAD_ID });
     expect(settled.active).toBe(false);
     expect(settled.frameSize).toBeNull();
@@ -402,7 +378,6 @@ describe("useComputerPreviewTap", () => {
   });
 
   it("stays inactive and draws nothing when another thread drives the desktop", async () => {
-    // A refused call: agent mid-turn, but another thread owns the lease.
     tapOwnership.state = ownedThreadState({
       controlOwnerThreadId: "other-thread" as ThreadId,
       agentActive: true,
@@ -415,8 +390,6 @@ describe("useComputerPreviewTap", () => {
     const output = render({ enabled: true, canvasRef, threadId: THREAD_ID });
     expect(output.active).toBe(false);
     expect(output.frameSize).toBeNull();
-    // Not the driving thread, so the host-wide tap is never even subscribed:
-    // a split leaf must not draw its sibling's frames.
     expect(bridge.onFrame).not.toHaveBeenCalled();
 
     feed(bridge, 1);

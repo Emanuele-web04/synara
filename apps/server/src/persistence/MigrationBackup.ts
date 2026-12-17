@@ -8,12 +8,14 @@ import { createGunzip, createGzip } from "node:zlib";
 
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { shellQuote } from "@synara/shared/shell";
 import {
   MIGRATION_RECOVERY_MAX_RESUME_ATTEMPTS,
   migrationBackupDirectory,
   migrationBackupProvenancePath,
   migrationRecoveryMarkerPath,
   parseMigrationRecoveryResumeState,
+  serializeMigrationBackupSpaceStartupBlock,
   type MigrationSchemaTooNewRecovery,
 } from "@synara/shared/migrationRecovery";
 export {
@@ -46,15 +48,10 @@ import {
   planMigrationLineageAliasRepairs,
 } from "./Migrations.ts";
 
-/** Keep at most this many finished pre-migration SQLite backups (issue #618). */
 export const MIGRATION_BACKUP_RETENTION = 5;
 export const FAILED_MIGRATION_BUNDLE_RETENTION = 3;
 
 const STALE_RECOVERY_ARTIFACT_AGE_MS = 24 * 60 * 60 * 1_000;
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`;
-}
 
 export class MigrationRecoveryRequiredError extends Error {
   readonly _tag = "MigrationRecoveryRequiredError";
@@ -84,11 +81,6 @@ function formatBytes(bytes: number): string {
   return `${value < 10 && unit > 0 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
 
-/**
- * Raised instead of starting a backup that cannot possibly fit. Failing here is
- * deliberate: migrating without a restorable snapshot risks the user's data,
- * and half-writing one risks their disk.
- */
 export class InsufficientMigrationBackupSpaceError extends Error {
   readonly _tag = "InsufficientMigrationBackupSpaceError";
 
@@ -100,7 +92,13 @@ export class InsufficientMigrationBackupSpaceError extends Error {
     super(
       `Not enough free disk space to back up the database before upgrading it. ` +
         `About ${formatBytes(requiredBytes)} is needed in ${directory}, but only ` +
-        `${formatBytes(availableBytes)} is free. Free up disk space and start Synara again.`,
+        `${formatBytes(availableBytes)} is free. Free up disk space and start Synara again.\n` +
+        serializeMigrationBackupSpaceStartupBlock({
+          version: 1,
+          requiredBytes,
+          availableBytes,
+          backupDirectory: directory,
+        }),
     );
     this.name = "InsufficientMigrationBackupSpaceError";
   }
@@ -125,16 +123,7 @@ const logicalDatabaseSizeBytes = Effect.gen(function* () {
   return Number.isFinite(logicalBytes) && logicalBytes >= 0 ? logicalBytes : null;
 });
 
-/**
- * Estimates the largest useful SQLite snapshot before applying a safety
- * factor. `page_count * page_size` describes the connection's logical database
- * and therefore includes committed pages that are still only in the WAL.
- *
- * If the PRAGMAs are unavailable, the main file plus the physical WAL is a
- * conservative fallback. Failure to inspect either source is deliberately
- * represented as `null`; an indeterminate estimate must not block a legitimate
- * upgrade.
- */
+/** `page_count * page_size` includes committed pages that are still only in the WAL. */
 export const estimateMigrationBackupRequiredBytes = (dbPath: string) =>
   Effect.gen(function* () {
     const logicalBytes = yield* logicalDatabaseSizeBytes.pipe(
@@ -158,16 +147,11 @@ export const estimateMigrationBackupRequiredBytes = (dbPath: string) =>
         let walBytes = 0;
         try {
           walBytes = (await fs.stat(`${dbPath}-wal`)).size;
-        } catch {
-          // The WAL is optional, and an unreadable fallback must not make
-          // startup less reliable than it was before the space guard existed.
-        }
+        } catch {}
         snapshotBytes = mainFileBytes + walBytes;
       }
 
-      // The VACUUM snapshot and compressed output coexist. Bun's deflater can
-      // expand incompressible input beyond zlib's usual bound; reserve 25%
-      // overhead plus fixed metadata instead of assuming compression savings.
+      // Bun's deflater can expand incompressible input past zlib's bound, so reserve 25% plus fixed metadata.
       const requiredBytes =
         snapshotBytes * MIGRATION_BACKUP_FREE_SPACE_FACTOR +
         Math.ceil(snapshotBytes / 4) +
@@ -176,11 +160,6 @@ export const estimateMigrationBackupRequiredBytes = (dbPath: string) =>
     });
   });
 
-/**
- * Refuses to begin a snapshot the filesystem cannot hold. A `statfs` that is
- * unavailable or racing must never block a legitimate upgrade, so an
- * indeterminate answer is treated as "proceed".
- */
 async function assertBackupSpaceAvailable(
   requiredBytes: number | null,
   backupDirectory: string,
@@ -272,16 +251,11 @@ export const inspectMigrationBackupPlan = Effect.gen(function* () {
   }
   const inspectedHighWaterMark = Math.max(...inspectedNames.keys(), 0);
   if (isReleasedMainMigrationGap(recordedNames)) {
-    // This exact released history is a normal upgrade. Keep its backup and
-    // recovery marker while allowing the replay to run without import consent.
     return { sourceVersion: "v141-released-main", targetVersion: latestMigrationId };
   }
-  // This is the same post-alias predicate the reconciler uses. Sharing it keeps
-  // "this database needs consent" and "this database will be replayed" aligned.
   const firstDiverged = findFirstMigrationLineageDivergence(inspectedNames, inspectedHighWaterMark);
   if (firstDiverged !== undefined) {
     const [firstDivergedId, expectedName] = firstDiverged;
-    // Shared-lineage divergence is rejected before the migrator mutates data.
     if (firstDivergedId <= LAST_SHARED_LINEAGE_MIGRATION_ID) {
       return null;
     }
@@ -354,19 +328,7 @@ function nullOnMissing(cause: unknown): null {
   throw cause;
 }
 
-/**
- * The only guarded way this module is allowed to delete files.
- *
- * `names` lists the directory's regular files (readdir's `isFile()` is already
- * false for symlinks), `lstat` reads one of them, and `unlink` removes one only
- * after re-checking that it is still a regular, non-symlinked file.
- *
- * The directory itself is opened with no-follow semantics and kept open for the
- * whole sweep. This prevents a symlinked backup root from redirecting cleanup
- * into another database's directory; identity checks before every unlink also
- * reject replacement of the root while cleanup is running. A missing directory
- * is not an error — nothing to reclaim is the expected steady state.
- */
+/** Only guarded delete path: dir opened no-follow and held open, identity rechecked per unlink, so a symlinked root cannot redirect cleanup. */
 type DirectorySweep = {
   readonly names: ReadonlyArray<string>;
   readonly directories: ReadonlyArray<string>;
@@ -402,9 +364,7 @@ async function withCleanupDirectory(
     });
   };
 
-  // Windows cannot portably open and fsync directory handles. The lstat checks
-  // still reject symlink roots there; on Unix, keep an O_NOFOLLOW descriptor
-  // open for the entire destructive sweep.
+  // Windows cannot portably open or fsync directory handles; on Unix hold an O_NOFOLLOW descriptor for the whole sweep.
   if (process.platform === "win32") {
     await run(pathStat);
     return;
@@ -433,11 +393,11 @@ async function removeOwnedMigrationFile(filePath: string, ownedStat: Stats): Pro
   });
 }
 
-/** Streams an immutable snapshot to an exclusively owned private file. */
 async function transformMigrationBackup(
   sourcePath: string,
   destinationPath: string,
   direction: "compress" | "decompress",
+  signal?: AbortSignal,
 ): Promise<Stats> {
   const pathStat = await fs.lstat(sourcePath);
   if (!pathStat.isFile() || pathStat.isSymbolicLink()) {
@@ -458,12 +418,12 @@ async function transformMigrationBackup(
       destination = await fs.open(destinationPath, "wx", 0o600);
       ownedStat = await destination.stat();
       if (process.platform !== "win32") await destination.chmod(0o600);
-      // pipeline applies backpressure and waits for stream closure on failure.
       // Let the streams close their handles; autoClose:false can strand writes.
       await pipeline(
         source.createReadStream(),
         direction === "compress" ? createGzip({ level: 1 }) : createGunzip(),
         destination.createWriteStream(),
+        signal ? { signal } : {},
       );
       return ownedStat;
     } finally {
@@ -484,13 +444,6 @@ async function transformMigrationBackup(
 const isCompressedMigrationBackup = (backupPath: string) =>
   backupPath.toLowerCase().endsWith(".sqlite.gz");
 
-/**
- * Removes matching regular files from a directory.
- *
- * `olderThanMs` restricts removal to artifacts that have aged past a cutoff.
- * Omitting it removes every match regardless of age, which is only correct for
- * artifacts whose exclusive owner is the caller holding the lifecycle lock.
- */
 async function removeRegularFiles(
   directory: string,
   matches: (name: string) => boolean,
@@ -516,29 +469,28 @@ async function removeRegularFiles(
 const removeStaleRegularFiles = (directory: string, matches: (name: string) => boolean) =>
   removeRegularFiles(directory, matches, { olderThanMs: STALE_RECOVERY_ARTIFACT_AGE_MS });
 
-/**
- * Matches the temporary snapshot `createMigrationBackup` writes before renaming
- * a finished backup into place.
- *
- * The leading dot is load-bearing: it is precisely why these orphans never
- * matched the finished-backup prefix that retention pruning filters on, so a
- * stranded partial could never be reclaimed by any existing cleanup path.
- */
+/** The leading dot is why these partials never matched the finished-backup prefix that retention filters on. */
 function isMigrationBackupPartial(dbBasename: string): (name: string) => boolean {
   const partialPrefix = `.${dbBasename}.pre-migration-`;
   return (name) => name.startsWith(partialPrefix) && name.endsWith(".partial");
 }
 
-/** Removes only the known snapshot file from an unchanged, real scratch directory. */
+const SNAPSHOT_FILE_NAME = "snapshot.sqlite";
+const SNAPSHOT_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
+const SNAPSHOT_DIRECTORY_FILES: ReadonlySet<string> = new Set([
+  SNAPSHOT_FILE_NAME,
+  ...SNAPSHOT_SIDECAR_SUFFIXES.map((suffix) => `${SNAPSHOT_FILE_NAME}${suffix}`),
+]);
+
 async function removeOwnedSnapshotDirectory(directory: string, ownedStat: Stats): Promise<void> {
   await assertDirectoryIdentity(directory, ownedStat);
   let empty = false;
   await withCleanupDirectory(directory, async ({ names, directories, unlink }) => {
-    if (directories.length > 0 || names.some((name) => name !== "snapshot.sqlite")) return;
-    // A symlink or any unknown entry must preserve the entire directory.
+    if (directories.length > 0 || names.some((name) => !SNAPSHOT_DIRECTORY_FILES.has(name))) return;
     const entries = await fs.readdir(directory, { withFileTypes: true });
-    if (entries.some((entry) => !entry.isFile() || entry.name !== "snapshot.sqlite")) return;
-    await unlink("snapshot.sqlite");
+    if (entries.some((entry) => !entry.isFile() || !SNAPSHOT_DIRECTORY_FILES.has(entry.name)))
+      return;
+    await Promise.all([...SNAPSHOT_DIRECTORY_FILES].map(unlink));
     empty = true;
   });
   if (!empty) return;
@@ -546,7 +498,6 @@ async function removeOwnedSnapshotDirectory(directory: string, ownedStat: Stats)
   await fs.rmdir(directory);
 }
 
-/** Reclaims legacy file partials and the private snapshot directory used by VACUUM. */
 async function removeMigrationBackupPartials(dbPath: string): Promise<void> {
   const directory = migrationBackupDirectory(dbPath);
   const matches = isMigrationBackupPartial(path.basename(dbPath));
@@ -565,14 +516,6 @@ async function removeMigrationBackupPartials(dbPath: string): Promise<void> {
   });
 }
 
-/**
- * Matches a temporary migration-state JSON file before its atomic rename.
- *
- * These land next to the database rather than in the backup directory, so the
- * backup-partial sweep never sees them. The write window is tiny, but a crash
- * inside it strands the file permanently — in the very directory whose file churn
- * is what users notice.
- */
 function isAtomicMigrationJsonPartial(basename: string): (name: string) => boolean {
   const partialPrefix = `${basename}.`;
   return (name) => name !== basename && name.startsWith(partialPrefix) && name.endsWith(".partial");
@@ -584,30 +527,11 @@ const FAILED_BUNDLE_SUFFIX_PATTERN =
   /^\.failed-migration-\d{8}T\d{9}Z-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const BUNDLE_SIDECAR_PATTERN = /-(?:wal|shm)$/u;
 
-/**
- * Matches the compact UTC timestamp every generated artifact carries.
- *
- * `compactTimestamp` has emitted `YYYYMMDDThhmmssmmmZ` for as long as this
- * module has existed, but artifacts written by older releases (the
- * `pre-tracker-repair` snapshots) use the shorter `YYYYMMDDThhmm` form, so both
- * the seconds and the milliseconds are optional and the `Z` is not required.
- * The digit lookarounds stop a longer run of digits from being read as a
- * timestamp that happens to start inside it.
- */
+/** Older releases wrote the shorter YYYYMMDDThhmm form, so seconds, ms and Z are optional; digit lookarounds reject longer digit runs. */
 const ARTIFACT_TIMESTAMP_PATTERN =
   /(?<!\d)(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(\d{3})?Z?(?!\d)/gu;
 
-/**
- * Orders retention on the timestamp the writer encoded into the filename.
- *
- * The name is the only ordering key that survives a restore, a copy, or a
- * backup tool, all of which rewrite `mtime` freely — and reordering a family by
- * mtime is how the *newest* snapshot could be the one that gets pruned.
- *
- * Returns `null` for a name whose timestamp cannot be read. Callers must treat
- * that as "retain, never delete": an artifact whose age is unknown cannot be
- * proven older than the ones being kept.
- */
+/** Order by the filename timestamp because mtime is rewritten by restore or copy; an unreadable timestamp means retain, never delete. */
 function artifactTimestampMs(name: string): number | null {
   let parsed: number | null = null;
   for (const match of name.matchAll(ARTIFACT_TIMESTAMP_PATTERN)) {
@@ -625,39 +549,16 @@ function artifactTimestampMs(name: string): number | null {
   return parsed;
 }
 
-/**
- * One prefix-delimited family of migration artifacts, and how much of it to keep.
- *
- * `directory` is part of the descriptor on purpose: the snapshot families live
- * in `migrationBackupDirectory(dbPath)` while the failed-migration bundles live
- * beside the database in `path.dirname(dbPath)`, and a family pointed at the
- * wrong tree would either reclaim nothing or reclaim something it does not own.
- */
 type MigrationArtifactFamily = {
   readonly directory: string;
-  /** Full filename prefix, database basename included. Never matches the live database. */
   readonly prefix: string;
-  /** Accepted encodings share one retention cap. */
   readonly suffixes?: ReadonlyArray<string>;
-  /** How many of the newest members survive. */
   readonly retention: number;
-  /** Members own their SQLite `-wal`/`-shm` sidecars and are reclaimed together. */
   readonly bundled?: boolean;
   readonly protectedMember?: string | undefined;
-  /** Repair 0600/regular-file expectations while walking the family. */
   readonly ensurePrivate?: boolean;
 };
 
-/**
- * Keeps the newest `retention` members of one family and reclaims the rest.
- *
- * This is the single implementation of retention for every artifact family. The
- * families differ only in where they live, what they are named, how many to
- * keep, and whether they carry sidecars — never in their safety rules, which is
- * why those rules live here once: regular files only, no symlink following, no
- * deletion of a name the prefix does not claim, no deletion of a name whose age
- * cannot be established, and ENOENT tolerated throughout.
- */
 async function pruneMigrationArtifactFamily(family: MigrationArtifactFamily): Promise<void> {
   await withCleanupDirectory(family.directory, async ({ names, unlink }) => {
     const present = new Set(names);
@@ -676,14 +577,14 @@ async function pruneMigrationArtifactFamily(family: MigrationArtifactFamily): Pr
         [...members].map(async (name) => {
           if (name === family.protectedMember) return null;
           if (family.bundled && !present.has(name)) {
-            // A crash can leave only WAL/SHM sidecars. They are not a restorable
-            // bundle, so they never occupy a retention slot and are reclaimed
-            // outright instead of being ranked against real artifacts.
+            // WAL/SHM-only leftovers are not a restorable bundle, so reclaim them instead of ranking them for retention.
             await Promise.all(
               BUNDLE_SIDECAR_SUFFIXES.map((sidecar) => unlink(`${name}${sidecar}`)),
             );
             return null;
           }
+          // A snapshot caught between compression and removal is one restore point; the .gz takes the slot, the original is left to compression.
+          if (name.endsWith(".sqlite") && present.has(`${name}.gz`)) return null;
           const timestampMs = artifactTimestampMs(name);
           if (timestampMs === null) return null;
           if (
@@ -711,13 +612,16 @@ async function pruneMigrationArtifactFamily(family: MigrationArtifactFamily): Pr
         .flatMap(({ name }) =>
           family.bundled
             ? ["", ...BUNDLE_SIDECAR_SUFFIXES].map((sidecar) => unlink(`${name}${sidecar}`))
-            : [unlink(name)],
+            : // The uncompressed original of an evicted backup goes with it, or the
+              // next compression pass would bring the evicted backup back.
+              name.endsWith(".sqlite.gz") && present.has(name.slice(0, -".gz".length))
+              ? [unlink(name), unlink(name.slice(0, -".gz".length))]
+              : [unlink(name)],
         ),
     );
   });
 }
 
-/** Restorable snapshots this codebase writes before it migrates a database. */
 const preMigrationBackupFamily = (dbPath: string, retention: number): MigrationArtifactFamily => ({
   directory: migrationBackupDirectory(dbPath),
   prefix: `${path.basename(dbPath)}.pre-migration-`,
@@ -726,18 +630,7 @@ const preMigrationBackupFamily = (dbPath: string, retention: number): MigrationA
   ensurePrivate: true,
 });
 
-/**
- * Full-size snapshots an older release wrote beside real backups before it
- * repaired a malformed migration tracker.
- *
- * Nothing in this codebase writes them any more and no recovery path can
- * restore from one, so they are pure one-shot diagnostics — which is exactly
- * why no prune ever matched them and why a stranded copy sat unreclaimed for
- * the lifetime of the install. They are the same size as the database itself,
- * and the snapshot taken minutes either side of one is already retained by the
- * `pre-migration` family, so a single newest copy is kept purely as a forensic
- * last resort.
- */
+/** Legacy snapshots that nothing writes or restores from; keep one newest purely as a forensic last resort. */
 export const TRACKER_REPAIR_SNAPSHOT_RETENTION = 1;
 
 const trackerRepairSnapshotFamily = (dbPath: string): MigrationArtifactFamily => ({
@@ -748,13 +641,6 @@ const trackerRepairSnapshotFamily = (dbPath: string): MigrationArtifactFamily =>
   ensurePrivate: true,
 });
 
-/**
- * The live database an explicit restore moved aside, with its WAL and SHM.
- *
- * These land next to the database rather than in the backup directory. They can
- * hold writes made after the last snapshot, so more than one is kept — but they
- * are also full-size copies, which is why the bound matters.
- */
 const failedMigrationBundleFamily = (dbPath: string): MigrationArtifactFamily => ({
   directory: path.dirname(dbPath),
   prefix: `${path.basename(dbPath)}.failed-migration-`,
@@ -768,17 +654,7 @@ const pruneFailedMigrationBundles = (dbPath: string, protectedSuffix?: string): 
     protectedMember: protectedSuffix ? `${path.basename(dbPath)}${protectedSuffix}` : undefined,
   });
 
-/**
- * Reclaims every artifact family a migration can strand, except the restorable
- * `pre-migration` snapshots.
- *
- * Those are deliberately excluded: this runs on the normal startup path, ahead
- * of the guard that validates the recovery marker, so it must not be able to
- * remove the snapshot the marker points at. The families it does prune are the
- * ones no code path ever restores from, and therefore the ones that could grow
- * without bound — a failed-migration bundle was only ever pruned by the
- * explicit restore command, which most installs never run.
- */
+/** Excludes pre-migration snapshots: this runs before the marker guard and must not remove the snapshot the marker points at. */
 async function pruneUnreferencedMigrationArtifacts(dbPath: string): Promise<void> {
   const protectedSuffix = await readMigrationRecoveryMarker(dbPath)
     .then((marker) =>
@@ -796,19 +672,9 @@ async function pruneUnreferencedMigrationArtifacts(dbPath: string): Promise<void
   ]);
 }
 
-/**
- * Applies retention to every migration artifact family, each independently.
- *
- * Per-family retention is the point: a shared bound would let one family's churn
- * evict another's, and a single prefix match is what left the `failed-migration`
- * and `pre-tracker-repair` families unreclaimable for their entire existence.
- */
 export const pruneMigrationBackups = (dbPath: string, retention = MIGRATION_BACKUP_RETENTION) =>
   attemptPromise(async () => {
-    // Orphaned partials are unreferenced by construction: the only writer holds
-    // the database lifecycle lock, and a partial that outlived its writer can
-    // never be promoted to a backup. Reclaim them unconditionally — an age
-    // cutoff here is what allowed them to accumulate without bound.
+    // A partial that outlived its only writer (the lifecycle lock holder) can never become a backup; an age cutoff let them pile up.
     await removeMigrationBackupPartials(dbPath);
     await Promise.all([
       pruneMigrationArtifactFamily(preMigrationBackupFamily(dbPath, retention)),
@@ -816,32 +682,232 @@ export const pruneMigrationBackups = (dbPath: string, retention = MIGRATION_BACK
     ]);
   });
 
-export const createMigrationBackup = (dbPath: string, plan: MigrationBackupPlan) =>
+export type MigrationSnapshotCopier = (
+  sourcePath: string,
+  destinationPath: string,
+) => Promise<void>;
+
+export interface CreateMigrationBackupOptions {
+  readonly snapshotCopier?: MigrationSnapshotCopier | undefined;
+}
+
+function planMigrationSnapshotArtifacts(
+  dbPath: string,
+  plan: MigrationBackupPlan,
+  createdAt: string,
+) {
+  const backupDirectory = migrationBackupDirectory(dbPath);
+  const uniqueSuffix = `${compactTimestamp(new Date(createdAt))}-${randomUUID()}`;
+  const finalName = `${path.basename(dbPath)}.pre-migration-${safeVersionLabel(plan.sourceVersion)}-to-v${plan.targetVersion}-${uniqueSuffix}.sqlite`;
+  const snapshotDirectory = path.join(backupDirectory, `.${finalName}.partial`);
+  return {
+    backupDirectory,
+    snapshotDirectory,
+    temporaryPath: path.join(snapshotDirectory, SNAPSHOT_FILE_NAME),
+    uncompressedBackupPath: path.join(backupDirectory, finalName),
+    compressedBackupPath: path.join(backupDirectory, `${finalName}.gz`),
+    compressedTemporaryPath: path.join(backupDirectory, `.${finalName}.gz.partial`),
+  };
+}
+
+/** Every write reaches the WAL before the main file, so an empty WAL and unchanged main file around the copy prove it was consistent. */
+async function quiescentDatabaseFingerprint(dbPath: string): Promise<string> {
+  const wal = await fs.lstat(`${dbPath}-wal`).catch(nullOnMissing);
+  if (wal && wal.size !== 0) throw new Error("The database WAL is not empty.");
+  const fingerprint = await restoreFileFingerprint(dbPath);
+  if (!fingerprint) throw new Error("The database file is missing.");
+  return fingerprint;
+}
+
+const pragmaRowReports = (row: unknown, expected: string) =>
+  !!row && typeof row === "object" && Object.values(row).includes(expected);
+
+/**
+ * A raw WAL copy becomes a standalone file like VACUUM INTO, and quick_check refuses damaged b-trees.
+ * Reuse one buffer: per-read allocation costs seconds of startup in Electron's Node.
+ */
+async function convertCopiedSnapshotToStandalone(
+  snapshotPath: string,
+  expectedBytes: number,
+): Promise<void> {
+  const warm = await fs.open(
+    snapshotPath,
+    fsConstants.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW),
+  );
+  try {
+    const buffer = Buffer.allocUnsafe(Math.min(expectedBytes, 4 * 1024 * 1024));
+    let offset = 0;
+    while (offset < expectedBytes) {
+      const length = Math.min(buffer.length, expectedBytes - offset);
+      const { bytesRead } = await warm.read(buffer, 0, length, offset);
+      if (bytesRead === 0) throw new Error("The copied snapshot is truncated.");
+      offset += bytesRead;
+    }
+  } finally {
+    await warm.close();
+  }
+
+  let journalMode: unknown;
+  let check: unknown;
+  if (process.versions.bun !== undefined) {
+    const { Database } = await import("bun:sqlite");
+    const database = new Database(snapshotPath);
+    try {
+      journalMode = database.query("PRAGMA journal_mode = DELETE").get();
+      check = database.query("PRAGMA quick_check").get();
+    } finally {
+      database.close();
+    }
+  } else {
+    const { DatabaseSync } = await import("node:sqlite");
+    const database = new DatabaseSync(snapshotPath);
+    try {
+      journalMode = database.prepare("PRAGMA journal_mode = DELETE").get();
+      check = database.prepare("PRAGMA quick_check").get();
+    } finally {
+      database.close();
+    }
+  }
+  if (!pragmaRowReports(journalMode, "delete")) {
+    throw new Error("The copied snapshot could not leave WAL mode.");
+  }
+  if (!pragmaRowReports(check, "ok")) {
+    throw new Error("The copied snapshot failed SQLite quick_check.");
+  }
+
+  if (await fs.lstat(`${snapshotPath}-journal`).catch(nullOnMissing)) {
+    throw new Error("The copied snapshot kept a rollback journal.");
+  }
+  const wal = await fs.lstat(`${snapshotPath}-wal`).catch(nullOnMissing);
+  if (wal && wal.size !== 0) throw new Error("The copied snapshot kept WAL content.");
+  // Some SQLite builds keep empty WAL files after the last connection closes.
+  for (const suffix of ["-wal", "-shm"]) {
+    await fs.unlink(`${snapshotPath}${suffix}`).catch(nullOnMissing);
+  }
+
+  const handle = await fs.open(
+    snapshotPath,
+    fsConstants.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW),
+  );
+  try {
+    const stat = await handle.stat();
+    const header = Buffer.alloc(100);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    const pageSize = header.readUInt16BE(16) === 1 ? 65_536 : header.readUInt16BE(16);
+    if (
+      bytesRead !== header.length ||
+      !stat.isFile() ||
+      stat.size !== expectedBytes ||
+      header.toString("latin1", 0, 16) !== "SQLite format 3\u0000" ||
+      // Write and read format 1 is rollback-journal mode; 2 would still be WAL.
+      header[18] !== 1 ||
+      header[19] !== 1 ||
+      header.readUInt32BE(28) * pageSize !== stat.size
+    ) {
+      throw new Error("The copied snapshot is not the expected standalone database.");
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+const createCopiedMigrationSnapshot = (
+  dbPath: string,
+  copier: MigrationSnapshotCopier,
+  artifacts: ReturnType<typeof planMigrationSnapshotArtifacts>,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const journal = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
+    if (journal[0]?.journal_mode?.toLowerCase() !== "wal") {
+      return yield* Effect.fail(new Error("The database is not in WAL mode."));
+    }
+    const checkpoint = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+    if (checkpoint[0]?.busy !== 0) {
+      return yield* Effect.fail(new Error("The WAL could not be fully checkpointed."));
+    }
+    const expectedBytes = yield* logicalDatabaseSizeBytes;
+    if (expectedBytes === null) {
+      return yield* Effect.fail(new Error("The database size could not be read."));
+    }
+
+    let snapshotDirectoryStat: Stats | undefined;
+    yield* attemptPromise(async () => {
+      // A non-cloning volume does a real copy and migration rewrites blocks the snapshot holds; refusing lets the larger VACUUM guard fail closed.
+      await assertBackupSpaceAvailable(expectedBytes + 64 * 1024, artifacts.backupDirectory);
+      const before = await quiescentDatabaseFingerprint(dbPath);
+      await fs.mkdir(artifacts.snapshotDirectory, { mode: 0o700 });
+      snapshotDirectoryStat = await fs.lstat(artifacts.snapshotDirectory);
+      await copier(dbPath, artifacts.temporaryPath);
+      await ensurePrivateRegularFile(artifacts.temporaryPath);
+      if ((await quiescentDatabaseFingerprint(dbPath)) !== before) {
+        throw new Error("The database changed while it was copied.");
+      }
+      await convertCopiedSnapshotToStandalone(artifacts.temporaryPath, expectedBytes);
+      await syncRegularFile(artifacts.temporaryPath);
+      await fs.rename(artifacts.temporaryPath, artifacts.uncompressedBackupPath);
+      await syncDirectoryEntry(artifacts.backupDirectory);
+    }).pipe(
+      Effect.ensuring(
+        attemptPromise(async () => {
+          if (snapshotDirectoryStat) {
+            await removeOwnedSnapshotDirectory(
+              artifacts.snapshotDirectory,
+              snapshotDirectoryStat,
+            ).catch(() => undefined);
+          }
+        }).pipe(Effect.ignore),
+      ),
+    );
+    return artifacts.uncompressedBackupPath;
+  }).pipe(Effect.uninterruptible);
+
+export const createMigrationBackup = (
+  dbPath: string,
+  plan: MigrationBackupPlan,
+  options: CreateMigrationBackupOptions = {},
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const backupDirectory = migrationBackupDirectory(dbPath);
     yield* attemptPromise(() => ensurePrivateBackupDirectory(backupDirectory));
-    const basename = path.basename(dbPath);
-    // Unconditional, not age-gated. Every partial found here outlived the
-    // process that wrote it, and the 24h staleness cutoff that used to guard
-    // this sweep is what let a restart loop accumulate them without bound.
+    // Every partial here outlived its writer; the old 24h age cutoff let restart loops accumulate them.
     yield* attemptPromise(() => removeMigrationBackupPartials(dbPath));
+    const createdAt = new Date().toISOString();
+
+    if (options.snapshotCopier) {
+      const copiedBackupPath = yield* createCopiedMigrationSnapshot(
+        dbPath,
+        options.snapshotCopier,
+        planMigrationSnapshotArtifacts(dbPath, plan, createdAt),
+      ).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Copied database snapshot abandoned; taking a VACUUM snapshot", {
+            databasePath: dbPath,
+            cause,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+      if (copiedBackupPath !== null) {
+        yield* pruneMigrationBackups(dbPath);
+        return { ...plan, backupPath: copiedBackupPath, createdAt } satisfies MigrationBackupResult;
+      }
+    }
+
     const requiredBytes = yield* estimateMigrationBackupRequiredBytes(dbPath);
     yield* attemptPromise(() => assertBackupSpaceAvailable(requiredBytes, backupDirectory));
-    const createdAt = new Date().toISOString();
-    const uniqueSuffix = `${compactTimestamp(new Date(createdAt))}-${randomUUID()}`;
-    const finalName = `${basename}.pre-migration-${safeVersionLabel(plan.sourceVersion)}-to-v${plan.targetVersion}-${uniqueSuffix}.sqlite`;
-    const backupPath = path.join(backupDirectory, `${finalName}.gz`);
-    const snapshotDirectory = path.join(backupDirectory, `.${finalName}.partial`);
-    const temporaryPath = path.join(snapshotDirectory, "snapshot.sqlite");
-    const compressedTemporaryPath = path.join(backupDirectory, `.${finalName}.gz.partial`);
+    const {
+      snapshotDirectory,
+      temporaryPath,
+      compressedBackupPath: backupPath,
+      compressedTemporaryPath,
+    } = planMigrationSnapshotArtifacts(dbPath, plan, createdAt);
     let snapshotDirectoryStat: Stats | undefined;
     let compressedStat: Stats | undefined;
 
     yield* Effect.gen(function* () {
       yield* attemptPromise(async () => {
-        // Bun SQLite requires a nonexistent VACUUM target. An exclusive private
-        // directory protects its bytes without pre-creating that target file.
+        // Bun SQLite requires a nonexistent VACUUM target; a private exclusive directory protects the bytes without pre-creating it.
         await fs.mkdir(snapshotDirectory, { mode: 0o700 });
         snapshotDirectoryStat = await fs.lstat(snapshotDirectory);
       });
@@ -880,7 +946,6 @@ export const createMigrationBackup = (dbPath: string, plan: MigrationBackupPlan)
     return { ...plan, backupPath, createdAt } satisfies MigrationBackupResult;
   });
 
-/** Durably replaces private JSON in one atomic rename; never leaves a partial behind. */
 async function writePrivateJsonFile(filePath: string, payload: unknown): Promise<void> {
   const temporaryPath = `${filePath}.${randomUUID()}.partial`;
   try {
@@ -949,7 +1014,7 @@ const removeRecoveryMarkerIfPresent = async (dbPath: string): Promise<void> => {
   await syncDirectoryEntry(path.dirname(dbPath));
 };
 
-export interface RunWithPreMigrationBackupOptions {
+export interface RunWithPreMigrationBackupOptions extends CreateMigrationBackupOptions {
   readonly divergenceConsent?: string | undefined;
 }
 
@@ -966,12 +1031,11 @@ export const runWithPreMigrationBackup = <A, E, R>(
         return yield* Effect.fail(new MigrationDivergenceConsentRequiredError(challenge));
       }
     }
-    const backup = plan ? yield* createMigrationBackup(dbPath, plan) : null;
+    const backup = plan
+      ? yield* createMigrationBackup(dbPath, plan, { snapshotCopier: options.snapshotCopier })
+      : null;
     const recoveryPayload = backup ? migrationRecoveryPayload(dbPath, backup) : null;
     if (recoveryPayload) {
-      // This write-ahead marker must be durable before migrations can mutate
-      // the live database. A later startup will fail closed until an operator
-      // explicitly restores the known-good snapshot.
       yield* writeRecoveryMarker(dbPath, recoveryPayload);
     }
     const result = yield* migration;
@@ -982,11 +1046,6 @@ export const runWithPreMigrationBackup = <A, E, R>(
     return result;
   });
 
-/**
- * Restores a standalone SQLite migration snapshot. The caller must stop every
- * process using the database first; stale WAL/SHM files are moved aside with
- * the failed main database so they cannot replay into the restored snapshot.
- */
 const restoreSqliteMigrationBackup = (input: {
   readonly dbPath: string;
   readonly backupPath: string;
@@ -1047,9 +1106,7 @@ const restoreSqliteMigrationBackup = (input: {
         const expected = failedBundle.files[index];
         const sourceFingerprint = await restoreFileFingerprint(source);
         const destinationFingerprint = await restoreFileFingerprint(destination);
-        // The lifecycle lock excludes other Synara writers. Only continue an
-        // earlier move when the destination is the exact file recorded before
-        // the swap, and never rename over an existing destination.
+        // Only continue a move when the destination is the exact file recorded before the swap, and never rename over an existing destination.
         if (
           sourceFingerprint === null &&
           expected !== null &&
@@ -1067,7 +1124,6 @@ const restoreSqliteMigrationBackup = (input: {
       }
       await fs.rename(restoredTemporaryPath, input.dbPath);
     } catch (cause) {
-      // Rollback is valid only before the restored main database is installed.
       await removeOwnedMigrationFile(restoredTemporaryPath, restoredTemporaryStat).catch(
         () => undefined,
       );
@@ -1083,9 +1139,6 @@ const restoreSqliteMigrationBackup = (input: {
       throw cause;
     }
 
-    // Make the database/WAL/SHM swap durable before the caller records the
-    // completed restore and clears the marker. Until both happen, a crash or
-    // cleanup failure remains an explicit, retryable recovery state.
     await syncDirectoryEntry(path.dirname(input.dbPath));
     await pruneFailedMigrationBundles(input.dbPath, failedBundle.suffix);
     await syncDirectoryEntry(path.dirname(input.dbPath));
@@ -1139,7 +1192,6 @@ async function inspectMigrationBackupFile(
   backupPath: string,
 ): Promise<SqliteMigrationBackupInspection> {
   if (!isCompressedMigrationBackup(backupPath)) return inspectSqliteMigrationBackup(backupPath);
-  // Match the existing startup partial sweep if inspection is killed mid-stream.
   const temporaryPath = path.join(
     path.dirname(backupPath),
     `.${path.basename(backupPath)}.${randomUUID()}.partial`,
@@ -1262,9 +1314,7 @@ function assertMigrationBackupCompatible(
 export type MigrationRecoveryMarker = {
   readonly markerPath: string;
   readonly backupPath: string;
-  /** How many times startup has already re-run the interrupted migration. */
   readonly resumeAttempts: number;
-  /** The marker verbatim, so a resume can bump one field without losing the rest. */
   readonly payload: Record<string, unknown>;
 };
 
@@ -1411,22 +1461,133 @@ export async function inspectCompletedMigrationBackupForSchemaTooNew(
   };
 }
 
-/**
- * Reclaims stranded migration artifacts before startup can fail closed.
- *
- * A database that already needs recovery never reaches the backup path, so this
- * must run ahead of {@link requireNoPendingMigrationRecovery}. Without it a
- * wedged install keeps every partial its restart loop produced — the failure
- * mode that filled hundreds of gigabytes in minutes.
- *
- * Four things are swept: snapshot partials, marker partials, provenance
- * partials, and artifact families that no recovery path can restore from.
- * Removing partials unconditionally is safe only
- * because every caller holds the database lifecycle lock, which makes this
- * process their sole owner; the retained families are bounded rather than
- * emptied. It never removes a finished `pre-migration` backup, never a live
- * marker, never the database or its WAL/SHM.
- */
+async function sha256OfFile(
+  filePath: string,
+  decompress: boolean,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  const handle = await fs.open(
+    filePath,
+    fsConstants.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW),
+  );
+  const hash = createHash("sha256");
+  const consume = async (source: AsyncIterable<Buffer>) => {
+    for await (const chunk of source) hash.update(chunk);
+  };
+  const options = signal ? { signal } : {};
+  try {
+    if (decompress) {
+      await pipeline(handle.createReadStream(), createGunzip(), consume, options);
+    } else {
+      await pipeline(handle.createReadStream(), consume, options);
+    }
+  } finally {
+    await handle.close();
+  }
+  return hash.digest("hex");
+}
+
+/** `unknown` means the record is unreadable, so nothing it might name may be removed. */
+async function provenanceBackupReference(dbPath: string): Promise<string | null | "unknown"> {
+  try {
+    const record = JSON.parse(
+      await readRegularFileNoFollow(migrationBackupProvenancePath(dbPath)),
+    ) as { readonly backupPath?: unknown } | null;
+    return typeof record?.backupPath === "string" ? record.backupPath : "unknown";
+  } catch (cause) {
+    return (cause as NodeJS.ErrnoException).code === "ENOENT" ? null : "unknown";
+  }
+}
+
+export async function compressSettledMigrationBackups(
+  dbPath: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  if ((await readMigrationRecoveryMarker(dbPath)) !== null) return;
+  const directory = migrationBackupDirectory(dbPath);
+  const isSnapshot = generatedBackupNamePattern(dbPath);
+  await withCleanupDirectory(directory, async ({ names, lstat, unlink }) => {
+    for (const name of names
+      .filter((candidate) => isSnapshot.test(candidate) && !isCompressedMigrationBackup(candidate))
+      .toSorted()) {
+      signal?.throwIfAborted();
+      const sourcePath = path.join(directory, name);
+      const compressedPath = `${sourcePath}.gz`;
+      const sourceStat = await ensurePrivateRegularFile(sourcePath);
+
+      if (!(await lstat(`${name}.gz`))) {
+        const filesystem = await fs.statfs(directory).catch(() => null);
+        if (filesystem && Number(filesystem.bavail) * Number(filesystem.bsize) < sourceStat.size) {
+          throw new Error(`Not enough free disk space to compress ${sourcePath}.`);
+        }
+        const partialPath = path.join(directory, `.${name}.gz.partial`);
+        const partialStat = await transformMigrationBackup(
+          sourcePath,
+          partialPath,
+          "compress",
+          signal,
+        );
+        try {
+          const [original, roundTrip] = [
+            await sha256OfFile(sourcePath, false, signal),
+            await sha256OfFile(partialPath, true, signal),
+          ];
+          const current = await fs.lstat(sourcePath);
+          if (
+            original !== roundTrip ||
+            !sameFileIdentity(sourceStat, current) ||
+            current.size !== sourceStat.size ||
+            current.mtimeMs !== sourceStat.mtimeMs
+          ) {
+            throw new Error(`Compressed migration backup does not match ${sourcePath}.`);
+          }
+          await syncRegularFile(partialPath);
+          await fs.rename(partialPath, compressedPath);
+          await syncDirectoryEntry(directory);
+        } catch (cause) {
+          await removeOwnedMigrationFile(partialPath, partialStat).catch(() => undefined);
+          throw cause;
+        }
+      }
+      await ensurePrivateRegularFile(compressedPath);
+
+      const referenced = await provenanceBackupReference(dbPath);
+      if (referenced === "unknown") continue;
+      if (referenced === sourcePath) {
+        const provenance = await readCompletedMigrationProvenance(dbPath);
+        if (provenance?.backupPath !== sourcePath) continue;
+        await writePrivateJsonFile(provenance.markerPath, {
+          ...provenance.payload,
+          backupPath: compressedPath,
+        });
+      }
+      await unlink(name);
+      await syncDirectoryEntry(directory);
+    }
+  });
+}
+
+/** Interruption aborts the pass and waits for file handles to close, so the lifecycle lock is never released over a write in flight. */
+export const compressSettledMigrationBackupsEffect = (dbPath: string) =>
+  Effect.suspend(() => {
+    const controller = new AbortController();
+    let pass: Promise<void> = Promise.resolve();
+    return Effect.tryPromise({
+      try: () => (pass = compressSettledMigrationBackups(dbPath, controller.signal)),
+      catch: (cause) => cause,
+    }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.promise(() => {
+          controller.abort();
+          return pass.then(
+            () => undefined,
+            () => undefined,
+          );
+        }),
+      ),
+    );
+  });
+
 export const reclaimOrphanedMigrationArtifacts = (dbPath: string) =>
   attemptPromise(async () => {
     const markerPath = migrationRecoveryMarkerPath(dbPath);
@@ -1445,7 +1606,6 @@ export const reclaimOrphanedMigrationArtifacts = (dbPath: string) =>
     ]);
   }).pipe(Effect.ignore);
 
-/** Read-only startup guard. It never restores, renames, or removes recovery files. */
 export const requireNoPendingMigrationRecovery = (dbPath: string) =>
   attemptPromise(async () => {
     const marker = await readValidatedRecoveryMarker(dbPath);
@@ -1470,15 +1630,6 @@ async function readValidatedRecoveryMarker(
   }
 }
 
-/**
- * Read-only startup gate that permits a bounded self-heal.
- *
- * Returns the pending marker when startup is still allowed to re-run the
- * interrupted migration, `null` when nothing is pending, and fails closed with
- * {@link MigrationRecoveryRequiredError} once the resume budget is spent or the
- * marker cannot be validated. Like the strict guard, it never restores,
- * renames, or removes anything.
- */
 export const inspectPendingMigrationRecovery = (dbPath: string) =>
   attemptPromise(async () => {
     const marker = await readValidatedRecoveryMarker(dbPath);
@@ -1512,20 +1663,8 @@ export const inspectPendingMigrationRecovery = (dbPath: string) =>
   });
 
 /**
- * Re-runs the migration an earlier startup was interrupted during.
- *
- * Deliberately does *not* take a fresh backup and does *not* rewrite the
- * marker's backup pointer: the snapshot this database must fall back to is the
- * one captured before the first attempt. Re-snapshotting here would both point
- * recovery at an already-broken database and copy the full file on every
- * restart — the exact behaviour that filled disks in the field.
- *
- * The attempt is charged to the durable budget *before* the migration runs, so
- * a process that dies mid-migration still consumes one attempt and the loop
- * terminates. Only success clears the marker. Effect's SQL migrator rolls its
- * transaction back when a migration statement fails, so treating a
- * duplicate-looking error as success would merely hide the restore point while
- * leaving the same migration ready to fail again on the next startup.
+ * No fresh backup or marker rewrite on resume: re-snapshotting copied the full file every restart.
+ * The attempt is charged before the migration runs so a crash mid-migration still consumes budget.
  */
 export const resumeMarkedMigration = <A, E, R>(
   dbPath: string,
@@ -1621,11 +1760,6 @@ async function recordCompletedRestore(dbPath: string, marker: Record<string, unk
   });
 }
 
-/**
- * Explicit one-shot restore path for the active recovery marker or the latest
- * completed migration provenance. The operator must stop every Synara process
- * before invoking it; startup itself deliberately never calls this function.
- */
 export interface RestoreMarkedMigrationBackupOptions {
   readonly expectedBackupPath?: string | undefined;
   readonly expectedProvenancePath?: string | undefined;
@@ -1736,15 +1870,9 @@ export const restoreMarkedMigrationBackup = (
           dbPath,
           backupPath: record.backupPath,
           latestSupportedMigrationId: latestMigrationId,
-          // Defer the fail-closed marker until the backup has been copied and
-          // verified. If the live swap then rolls back completely, restore the
-          // marker state that existed before this explicit attempt.
           beforeLiveDatabaseSwap: async (stagedPath) => {
             const fingerprint = await restoreFileFingerprint(stagedPath);
             if (!fingerprint) throw new Error(`Staged database is missing: ${stagedPath}`);
-            // A rename within this directory keeps the staged file's identity.
-            // Record it before swapping so a retry can finish an installed
-            // restore even when writing its completed provenance failed.
             const failedBundle = previousFailedBundle ?? {
               suffix: `.failed-migration-${compactTimestamp(new Date())}-${randomUUID()}`,
               files: await Promise.all(

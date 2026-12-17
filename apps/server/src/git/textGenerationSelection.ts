@@ -4,7 +4,15 @@ import {
   type ModelSelection,
   type ProviderKind,
   type ProviderStartOptions,
+  type ServerSettings,
 } from "@synara/contracts";
+import {
+  mergeProviderStartOptions,
+  providerStartOptionsFromInstance,
+  resolveModelSelectionInstanceId,
+  resolveProviderInstance,
+} from "@synara/shared/providerInstances";
+import { providerStartOptionsFromServerSettings } from "@synara/shared/serverSettings";
 
 export const GIT_TEXT_GENERATION_PROVIDER_ORDER = GIT_TEXT_GENERATION_PROVIDERS;
 export type { GitTextGenerationProvider };
@@ -79,4 +87,23 @@ export function buildGitTextGenerationCallInput(input: {
     ...(input.codexHomePath ? { codexHomePath: input.codexHomePath } : {}),
     ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
   };
+}
+
+export function resolveSettingsTextGenerationInput(
+  settings: ServerSettings,
+): TextGenerationProviderInput | null {
+  const selection = settings.textGenerationModelSelection;
+  const instance = resolveProviderInstance(settings, {
+    provider: selection.provider,
+    instanceId: resolveModelSelectionInstanceId(selection),
+  });
+  if (!instance?.enabled) return null;
+  return resolveTextGenerationInputForSelection(
+    selection,
+    mergeProviderStartOptions(
+      providerStartOptionsFromServerSettings(settings),
+      providerStartOptionsFromInstance(instance),
+    ),
+    instance.driver,
+  );
 }

@@ -10,11 +10,6 @@ export interface KeyedLock<Key> {
   readonly activeKeyCount: () => number;
 }
 
-/**
- * Serialize work per key without retaining one semaphore for every key ever seen.
- * The user count includes queued callers, so cleanup waits for the final holder
- * or waiter to leave the critical section.
- */
 export function makeKeyedLock<Key>(): KeyedLock<Key> {
   const entries = new Map<Key, { tail: Deferred.Deferred<void>; users: number }>();
 

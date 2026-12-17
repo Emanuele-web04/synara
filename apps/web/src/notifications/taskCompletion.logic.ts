@@ -1,8 +1,3 @@
-// FILE: taskCompletion.logic.ts
-// Purpose: Detects new thread lifecycle notifications and builds alert copy.
-// Layer: Notification logic
-// Exports: lifecycle detection helpers, notification copy helpers, summarizeAssistantText
-
 import { isSilentCoordinatorCheckinReply } from "@synara/shared/coordinatorCheckin";
 import {
   defaultTerminalTitleForCliKind,
@@ -33,7 +28,6 @@ export interface CompletedThreadCandidate {
   turnId: NonNullable<Thread["latestTurn"]>["turnId"];
   completedAt: string;
   assistantSummary: string | null;
-  /** The reply's first prose line, without Markdown (a mate's done notification shows it). */
   assistantFirstLine: string | null;
 }
 
@@ -54,9 +48,7 @@ export interface SnoozeReminderCandidate {
   reminderAt: string;
 }
 
-/** Reminders deliberately include the initial snapshot so an overdue wakeup
- * survives a closed app. Persisted receipts, rather than a lifecycle transition,
- * determine whether the notification has already been shown. */
+/** Reminders include the initial snapshot so an overdue wakeup survives a closed app; receipts decide if it was shown. */
 export function collectSnoozeReminderCandidates(
   threads: readonly Pick<
     Thread,
@@ -98,7 +90,6 @@ export interface TerminalAttentionCandidate {
 
 type ThreadSessionStatus = ThreadSession["status"];
 
-// Thread completion toasts are for off-screen work; visible threads already show the result inline.
 export function shouldShowThreadNotificationToast(input: {
   threadId: Thread["id"];
   visibleThreadIds: ReadonlySet<Thread["id"]>;
@@ -113,16 +104,12 @@ export function shouldAttemptSystemTaskNotification(input: {
   return input.enabled && !input.isWindowForeground;
 }
 
-// Treat sidebar "working" states as the only notification-worthy starting point.
 function isRunningStatus(status: ThreadSessionStatus | null | undefined): boolean {
   return status === "running" || status === "connecting";
 }
 
 const NOTIFICATION_SUMMARY_MAX_LENGTH = 120;
 
-// Reduce rich assistant output to readable notification context. Toasts and OS
-// notifications (and SynMate's sidebar rows) should never expose Markdown syntax or turn into
-// mini transcripts.
 export function summarizeAssistantText(text: string): string | null {
   const plainText = markdownToPlainText(text);
   return plainText.length === 0
@@ -130,10 +117,6 @@ export function summarizeAssistantText(text: string): string | null {
     : truncatePlainText(plainText, NOTIFICATION_SUMMARY_MAX_LENGTH);
 }
 
-// The turn's *final* assistant message — the end-of-turn reply that lands after the
-// work/compaction, not the opening preamble. Prefer the canonical
-// `latestTurn.assistantMessageId`; if it's missing/empty, fall back to the last non-empty
-// assistant message of that turn so we still surface the latest reply.
 function latestAssistantMessageText(thread: Thread): string | null {
   const latestTurnId = thread.latestTurn?.turnId ?? null;
   const finalAssistantMessageId = thread.latestTurn?.assistantMessageId ?? null;
@@ -150,7 +133,6 @@ function latestAssistantMessageText(thread: Thread): string | null {
     if (!message || message.role !== "assistant") {
       continue;
     }
-    // Stay within the just-completed turn so an earlier/other-turn preamble can't win.
     if (latestTurnId && message.turnId !== latestTurnId) {
       continue;
     }
@@ -161,24 +143,32 @@ function latestAssistantMessageText(thread: Thread): string | null {
   return null;
 }
 
-/** A finished reply's opening line, as a notification shows it (a mate's done notification). */
 export function summarizeAssistantFirstLine(text: string): string | null {
   const line = markdownFirstLine(text);
   return line.length === 0 ? null : truncatePlainTextAtWord(line, NOTIFICATION_SUMMARY_MAX_LENGTH);
 }
 
-/**
- * The opening line of `thread`'s reply in turn `turnId`, or null while that reply has no text
- * here yet (or a later turn has started). A turn can settle a moment before its reply's text
- * reaches the store; a mate's done notification reads it again once it lands.
- */
-export function latestReplyFirstLine(
-  thread: Thread,
+export type TurnReply =
+  | {
+      readonly kind: "arrived";
+      readonly assistantFirstLine: string | null;
+      readonly assistantSummary: string | null;
+    }
+  | { readonly kind: "pending" }
+  | { readonly kind: "superseded" };
+
+export function readTurnReply(
+  thread: Thread | undefined,
   turnId: CompletedThreadCandidate["turnId"],
-): string | null {
-  if (thread.latestTurn?.turnId !== turnId) return null;
+): TurnReply {
+  if (thread?.latestTurn?.turnId !== turnId) return { kind: "superseded" };
   const text = latestAssistantMessageText(thread);
-  return text === null ? null : summarizeAssistantFirstLine(text);
+  if (text === null) return { kind: "pending" };
+  return {
+    kind: "arrived",
+    assistantFirstLine: summarizeAssistantFirstLine(text),
+    assistantSummary: summarizeAssistantText(text),
+  };
 }
 
 function hadUnsettledTurn(thread: Thread | undefined): boolean {
@@ -191,8 +181,7 @@ function hadUnsettledTurn(thread: Thread | undefined): boolean {
   return !thread.latestTurn?.completedAt && isRunningStatus(thread.session?.status);
 }
 
-// Thread-wide background tasks still running: the server's count when it sends
-// one (local activity can be frozen for a thread whose detail is not live here).
+// The server's count wins: local activity can be frozen for a thread whose detail is not live here.
 function outstandingBackgroundWork(thread: Thread): number {
   return (
     thread.pendingBackgroundTaskCount ??
@@ -210,16 +199,10 @@ function isCompletionNotificationSettled(thread: Thread | undefined): boolean {
   return thread.session.orchestrationStatus !== "running";
 }
 
-// Compare consecutive snapshots and emit fresh settled completions, even if the
-// session snapshot skips directly to ready before the toast logic observes it.
 export function collectCompletedThreadCandidates(
   previousThreads: readonly Thread[],
   nextThreads: readonly Thread[],
   options: {
-    /**
-     * Notify once the agent and every background subagent it launched have
-     * finished, instead of each time the agent or one of its subagents stops.
-     */
     readonly waitForSubagents?: boolean;
   } = {},
 ): CompletedThreadCandidate[] {
@@ -228,8 +211,6 @@ export function collectCompletedThreadCandidates(
 
   for (const thread of nextThreads) {
     if (thread.snoozedUntil != null) continue;
-    // A subagent's own thread finishing is a step of its parent's work, and
-    // its result reaches the parent thread anyway.
     if (options.waitForSubagents && thread.parentThreadId) {
       continue;
     }
@@ -237,8 +218,7 @@ export function collectCompletedThreadCandidates(
     if (!previousThread) {
       continue;
     }
-    // Skip activity folds for unchanged threads on every store flush. A shell
-    // count update can settle background work while the detail stays frozen.
+    // A shell count update can settle background work while the thread detail stays frozen.
     if (
       previousThread.latestTurn === thread.latestTurn &&
       previousThread.session === thread.session &&
@@ -253,20 +233,13 @@ export function collectCompletedThreadCandidates(
     if (!latestTurn || !completedAt) {
       continue;
     }
-    // Interrupted/error settlements are not completions: the stop was either
-    // user-initiated or already surfaced through the error state, and "Finished
-    // working." copy would be wrong for both.
     if (latestTurn.state !== "completed") {
       continue;
     }
     if (!isCompletionNotificationSettled(thread)) {
       continue;
     }
-    // Background subagents can keep running after the turn settles; "Finished
-    // working." would be premature while tracked background tasks are live.
-    // The server's thread-wide count wins when sent: local activity can be
-    // frozen for a thread whose detail is not live here, and a server 0 means
-    // nothing is outstanding in any turn.
+    // The server's thread-wide count wins: local activity can be frozen, and a server 0 means nothing is outstanding.
     if (
       thread.pendingBackgroundTaskCount !== 0 &&
       (derivePendingBackgroundWork({
@@ -289,9 +262,7 @@ export function collectCompletedThreadCandidates(
     if (
       previousThread.latestTurn?.turnId === thread.latestTurn?.turnId &&
       isCompletionNotificationSettled(previousThread) &&
-      // A held completion can be released by the final task or session settling
-      // without the parent entering another turn. Only dedupe a previously
-      // settled snapshot if it was already eligible for the alert.
+      // A held completion can be released by the final task or session settling without another parent turn.
       !(options.waitForSubagents && outstandingBackgroundWork(previousThread) > 0)
     ) {
       continue;
@@ -299,8 +270,7 @@ export function collectCompletedThreadCandidates(
 
     const assistantText = latestAssistantMessageText(thread);
     const assistantSummary = assistantText === null ? null : summarizeAssistantText(assistantText);
-    // A coordinator's background check-in that found nothing to report ("SILENT")
-    // never renders in its chat, so it must not notify either.
+    // A coordinator's SILENT background check-in never renders in its chat, so it must not notify.
     if (assistantSummary !== null && isSilentCoordinatorCheckinReply(assistantSummary)) {
       continue;
     }
@@ -319,13 +289,7 @@ export function collectCompletedThreadCandidates(
   return candidates;
 }
 
-// Identity of one settled completion. The snapshot diff above can re-emit the
-// same completion when the session status wobbles out of and back into a settled
-// state (e.g. a follow-up turn spinning up while latestTurn still points at the
-// finished one); callers dedupe on this key so each completion notifies once.
-// completedAt is deliberately excluded: the same turn's completedAt is rewritten
-// by later events (assistant message, session settle, checkpoint diff) with
-// slightly different timestamps, and a turn only ever completes once.
+// completedAt is excluded: later events rewrite it with slightly different timestamps, and a turn completes once.
 export function completedThreadNotificationKey(candidate: CompletedThreadCandidate): string {
   return `${candidate.threadId}:${candidate.turnId}`;
 }
@@ -433,7 +397,6 @@ function requestedActivityInstanceKeys(
   );
 }
 
-// Compare consecutive activity snapshots and emit only fresh input-needed transitions.
 export function collectThreadAttentionCandidates(
   previousThreads: readonly Thread[],
   nextThreads: readonly Thread[],
@@ -447,11 +410,7 @@ export function collectThreadAttentionCandidates(
     if (!previousThread) {
       continue;
     }
-    // Both derivations below are pure functions of these inputs. When none of
-    // them changed (the whole workspace during ordinary text streaming, where
-    // only message text moves), every next request id already sits in the
-    // previous id set and nothing can be emitted, so replaying every thread's
-    // activities per streamed token is skipped outright.
+    // When these inputs are unchanged (ordinary text streaming) nothing can be emitted, so skip replaying activities per token.
     if (
       previousThread.activities === thread.activities &&
       previousThread.pendingInteractions === thread.pendingInteractions &&
@@ -568,7 +527,6 @@ export function collectTerminalAttentionCandidates(
   return candidates;
 }
 
-// Keep toast and OS notification copy aligned across browser and desktop surfaces.
 export function buildTaskCompletionCopy(candidate: CompletedThreadCandidate): {
   title: string;
   body: string;
@@ -583,17 +541,12 @@ export function buildTaskCompletionCopy(candidate: CompletedThreadCandidate): {
   };
 }
 
-/**
- * A mate's finished turn (Mates, Beta): from the mate, reading as the start of its reply. Only
- * the turn that closes its work notifies, so this is what the mate has to say at the end.
- */
 export function buildMateCompletionCopy(
   mate: { readonly name: string },
   candidate: Pick<CompletedThreadCandidate, "assistantFirstLine" | "assistantSummary">,
 ): { title: string; body: string } {
   return {
     title: mate.name,
-    // A reply with no prose line (only code, say) reads as the whole reply flattened.
     body: candidate.assistantFirstLine ?? candidate.assistantSummary ?? t("common:finishedWorking"),
   };
 }
@@ -643,8 +596,7 @@ export const collectInputNeededThreadCandidates = collectThreadAttentionCandidat
 
 export const buildInputNeededCopy = buildThreadAttentionCopy;
 
-// Hydration can replay old thread details after refresh; only timestamps after
-// this notification runtime mounted should be treated as live events.
+// Hydration can replay old thread details after refresh; only timestamps after the runtime mounted are live events.
 export function isNotificationRuntimeFreshTimestamp(
   candidateTimestamp: string,
   runtimeStartedAtMs: number,

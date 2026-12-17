@@ -114,7 +114,6 @@ function makeHarness(settings: { readonly inboxChatRecapsEnabled?: boolean } = {
   return { threads, generateThreadRecap, run, layer };
 }
 
-/** The stream's events after its snapshot, `count` of them. */
 const nextEvents = (
   queue: Queue.Dequeue<ChatRecapStreamEvent, unknown>,
   count: number,
@@ -165,7 +164,6 @@ describe("ChatRecapService", () => {
           }),
         );
 
-        // The same turn again writes nothing; the next turn sends another message.
         yield* service.noteTurnEnded({ threadId: THREAD });
         harness.threads.set(THREAD, makeThread(THREAD, "turn-2"));
         yield* service.noteTurnEnded({ threadId: THREAD });
@@ -176,7 +174,6 @@ describe("ChatRecapService", () => {
           unreadCount: 2,
         });
         expect(harness.generateThreadRecap).toHaveBeenCalledTimes(2);
-        // Each message covers its own turn: no earlier recap to keep.
         expect(harness.generateThreadRecap.mock.calls[1]?.[0].previousRecap).toBeUndefined();
 
         yield* service.noteTurnEnded({ threadId: OTHER });
@@ -190,7 +187,6 @@ describe("ChatRecapService", () => {
         expect(rest.nextCursor).toBeNull();
         const all = [...page.recaps, ...rest.recaps];
         expect(new Set(all.map((recap) => recap.id)).size).toBe(3);
-        // Newest first.
         expect(all.map((recap) => recap.createdAt)).toEqual(
           all
             .map((recap) => recap.createdAt)
@@ -198,13 +194,11 @@ describe("ChatRecapService", () => {
             .toReversed(),
         );
 
-        // Reading a chat reads all its messages.
         const read = yield* service.markRead({ threadIds: [THREAD] });
         expect(read).toMatchObject({ threadIds: [THREAD], unreadCount: 1 });
         expect(yield* nextEvents(queue, 1)).toMatchObject([
           { type: "recaps-read", threadIds: [THREAD], unreadCount: 1 },
         ]);
-        // Marking a read recap again changes nothing and publishes nothing.
         expect(yield* service.markRead({ threadIds: [THREAD] })).toMatchObject({
           threadIds: [],
           unreadCount: 1,
@@ -260,7 +254,7 @@ describe("ChatRecapService", () => {
 
   it("without Alto writes nothing and refuses every read", async () => {
     const harness = makeHarness();
-    const noAlto = { hasAccess: Effect.succeed(false) };
+    const noAlto = { access: Effect.succeed("not-subscribed" as const) };
     const error = await harness
       .run((service) => service.list({}), noAlto)
       .catch((cause: unknown) => cause);
@@ -296,7 +290,7 @@ describe("ChatRecapService", () => {
         },
       },
     );
-    expect(error).toMatchObject({ code: "subscription-required" });
+    expect(error).toMatchObject({ code: "billing-unavailable" });
   });
 });
 
@@ -345,7 +339,6 @@ describe("ChatRecapService startup cleanup", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const at = "2026-12-07T09:00:00.000Z";
-        // Four messages written in the same millisecond.
         for (const threadId of ["live", "deleted", "archived", "missing"]) {
           yield* sql`
             INSERT INTO inbox_chat_recaps (
@@ -357,7 +350,6 @@ describe("ChatRecapService startup cleanup", () => {
             )
           `;
         }
-        // No chats at all (a projection being rebuilt): nothing is dropped.
         const before = yield* makeChatRecapService({ enabled: true, debounceMs: 0 });
         const pages: string[][] = [];
         let cursor: Parameters<typeof before.list>[0]["before"];
@@ -387,7 +379,6 @@ describe("ChatRecapService startup cleanup", () => {
         return { pages, listed: yield* after.list({}) };
       }).pipe(Effect.provide(harness.layer), Effect.scoped),
     );
-    // Paged one by one through the tie, each message exactly once.
     expect(result.pages).toEqual([
       ["recap-missing"],
       ["recap-live"],

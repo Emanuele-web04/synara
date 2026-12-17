@@ -1,8 +1,7 @@
-// FILE: runEnvelope.ts
-// Purpose: Builds the single canonical synthetic message sent to automation runs.
-
 import type { AutomationDefinition, AutomationRun } from "@synara/contracts";
 import { automationContinuesThread, automationOwnsItsThread } from "@synara/shared/automationMode";
+
+import { watchGateWakeNote } from "./watchGate.ts";
 
 export const AUTOMATION_MEMORY_INJECTION_MAX_BYTES = 8 * 1_024;
 export const AUTOMATION_MEMORY_TRUNCATION_MARKER = "[... older automation memory truncated ...]\n";
@@ -27,14 +26,10 @@ function iterationLabel(definition: AutomationDefinition, run: AutomationRun): s
   return `${iteration}/${definition.maxIterations ?? "∞"}`;
 }
 
-// Every mode may retire its own automation: the run-scoped authorization in
-// synara_cancel_automation covers standalone runs, whose per-run thread owns nothing else.
 const SELF_CANCEL_INSTRUCTION =
   "You may call synara_cancel_automation on this automation when it is no longer needed.";
 
 function reportingInstructions(mode: AutomationDefinition["mode"]): string {
-  // A run that continues a thread leaves its work visible in that thread, so it reports
-  // only what the user still needs to see. A run with a thread to itself reports fully.
   if (automationContinuesThread(mode)) {
     return [
       "Before finishing, call synara_report_automation_result.",
@@ -67,6 +62,7 @@ export function buildAutomationRunEnvelope(input: {
 }): string {
   const { definition, run } = input;
   const threadScope = threadScopeLine(definition);
+  const gateNote = watchGateWakeNote(definition, run);
   return [
     `Automation: ${definition.name}`,
     `Automation ID: ${definition.id}`,
@@ -75,6 +71,7 @@ export function buildAutomationRunEnvelope(input: {
     }, iteration ${iterationLabel(definition, run)})`,
     "Turn scope: this user message is the automation-dispatched turn. These automation-only completion duties do not carry into later manual follow-up turns.",
     ...(threadScope ? [threadScope] : []),
+    ...(gateNote ? [gateNote] : []),
     ...(definition.managedByProject && definition.schedule.type === "project-event"
       ? [
           "A worker can file a Library handback after an earlier turn settled. Check the latest deliverables against your last recorded handbacks before reporting no new findings.",

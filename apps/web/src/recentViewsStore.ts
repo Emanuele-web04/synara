@@ -1,8 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: recentViewsStore.ts
-// Purpose: Persist the Ctrl+Tab recent primary views MRU used by the chat shell.
-// Layer: UI state store
-// Exports: useRecentViewsStore
 
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";

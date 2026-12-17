@@ -1,8 +1,3 @@
-// FILE: queries.test.ts
-// Purpose: The remote-host queries fail with a nameable error on an old
-//          server, stay disabled while signed out, and do not poll.
-// Layer: Web remote-access feature tests.
-
 import { describe, expect, it, vi } from "vitest";
 
 const nativeApiMock: { current: unknown } = { current: null };
@@ -57,8 +52,6 @@ describe("query options", () => {
     expect(remoteHostEnrollmentQueryOptions({ enabled: false }).enabled).toBe(false);
   });
 
-  // ADR 0010: there is no live state to poll for. A refetch interval here
-  // would be a presence system built by accident.
   it("does not poll", () => {
     for (const options of [
       hostsQueryOptions(),
@@ -69,7 +62,6 @@ describe("query options", () => {
     }
   });
 
-  // "Your server is too old" is actionable; a generic failure is not.
   it("fails with a nameable error when the shell has no hosts namespace", async () => {
     nativeApiMock.current = { account: {} };
 
@@ -124,8 +116,6 @@ describe("query options", () => {
     ).resolves.toEqual(enrollment);
   });
 
-  // A namespace missing even one method is a partial implementation, and
-  // calling into it fails deep inside a query instead of at the boundary.
   it("treats an incomplete hosts namespace as unsupported", async () => {
     nativeApiMock.current = { hosts: { listHosts: vi.fn() } };
 

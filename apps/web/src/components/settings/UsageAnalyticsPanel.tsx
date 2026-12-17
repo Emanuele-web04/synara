@@ -1,12 +1,3 @@
-// FILE: UsageAnalyticsPanel.tsx
-// Purpose: The Usage Analytics tab: cost and tokens by day, provider, model, and
-//          project, plus cache use, turn origin, and weekly rhythm. "In Synara" uses
-//          Synara's own records; "This Mac" / "This Device" also reads Claude Code and
-//          Codex session files. Cost is at API rates: the provider's own figure when it
-//          reports one, else the tokens at API list prices.
-// Layer: Web settings feature
-// Exports: UsageAnalyticsPanel
-
 import type { StatsUsageAnalyticsScope } from "@synara/contracts";
 import { formatCompact, formatNumber } from "@synara/profile-ui/formatting";
 import { InsightRow, ModelUsageRow, StatTileGrid } from "@synara/profile-ui/sections";
@@ -44,7 +35,6 @@ const USD = new Intl.NumberFormat(undefined, {
 
 const RANGES: ReadonlyArray<UsageAnalyticsRange> = ["7d", "30d", "90d", "1y"];
 
-/** The server request for a window: it includes the period before, when fetched. */
 function analyticsRequest(window: UsageAnalyticsWindow, scope: StatsUsageAnalyticsScope) {
   return {
     from: (window.previousFrom ?? window.from).toISOString(),
@@ -57,7 +47,6 @@ function formatUsd(value: number): string {
   return USD.format(value);
 }
 
-/** Axis and tooltip money: whole dollars once amounts are large. */
 function formatUsdShort(value: number): string {
   if (value >= 1000) return `$${formatCompact(value)}`;
   if (value >= 10) return `$${Math.round(value)}`;
@@ -68,7 +57,6 @@ function formatTokens(value: number): string {
   return formatCompact(value);
 }
 
-/** A section heading with a one-line explanation and an optional control on the right. */
 function SectionTitle(props: { title: string; detail?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
@@ -102,7 +90,6 @@ function ShareBar(props: { share: number; color: string }) {
   );
 }
 
-/** The provider's icon; a neutral dot when the provider is unknown. */
 function ProviderMark(props: { provider: UsageAnalyticsProvider }) {
   return props.provider === "unknown" ? (
     <span
@@ -128,15 +115,12 @@ export function UsageAnalyticsPanel({
   const [scope, setScope] = useState<StatsUsageAnalyticsScope>(initialScope);
   const deviceScope = usageAnalyticsDeviceScopeLabels();
   const todayKey = localDayKey(new Date());
-  // Recomputed once a day so the query keys stay stable within a day.
   const windows = useMemo(() => {
     const noon = new Date(`${todayKey}T12:00:00`);
     return new Map(RANGES.map((option) => [option, usageAnalyticsWindow(option, noon)]));
   }, [todayKey]);
   const window = windows.get(range) ?? usageAnalyticsWindow(range, new Date());
   const query = useQuery(serverUsageAnalyticsQueryOptions(analyticsRequest(window, scope)));
-  // While a new period loads, the previous result stays on screen with its own
-  // window, so its numbers are never laid over the new period's days.
   const data = query.data;
   const dataWindow = useMemo(() => {
     if (!data) return window;
@@ -214,7 +198,7 @@ export function UsageAnalyticsPanel({
             title="No usage in this period"
             description={
               scope === "mac"
-                ? `Chats in Synara and Claude Code or Codex sessions on ${deviceScope.inlineLabel} show up here.`
+                ? `Chats in Synara and Claude Code, Codex or Antigravity sessions on ${deviceScope.inlineLabel} show up here.`
                 : "Chats you run in Synara show up here as they use tokens."
             }
           />
@@ -249,6 +233,13 @@ function UsageAnalyticsBody(props: {
     metric === "cost" ? amount.costUsd : amount.tokens;
   const total = valueOf(view.totals);
   const providers = view.providers.filter((provider) => valueOf(provider) > 0);
+  const unpricedProviders =
+    metric === "cost"
+      ? view.providers.filter(
+          (provider) =>
+            provider.costUsd <= 0 && provider.tokens > 0 && provider.provider !== "unknown",
+        )
+      : [];
   const legendProviders = providers.map((provider) => provider.provider);
   const seriesProviders = legendProviders.filter((provider) => !hidden.has(provider));
   const toggleProvider = (provider: UsageAnalyticsProvider) =>
@@ -259,7 +250,12 @@ function UsageAnalyticsBody(props: {
       return next;
     });
   const legend = (
-    <ChartLegend providers={legendProviders} hidden={hidden} onToggle={toggleProvider} />
+    <ChartLegend
+      providers={legendProviders}
+      unpriced={unpricedProviders.map((provider) => provider.provider)}
+      hidden={hidden}
+      onToggle={toggleProvider}
+    />
   );
   const peakDay = view.days.reduce<(typeof view.days)[number] | null>(
     (best, day) => (!best || valueOf(day) > valueOf(best) ? day : best),
@@ -281,7 +277,6 @@ function UsageAnalyticsBody(props: {
       .join(", ");
   const reportedNames = providerNames("reported");
   const estimatedNames = providerNames("estimated");
-  // Providers with unpriced tokens are explained by the notes about those tokens.
   const tokenOnlyNames = view.providers
     .filter(
       (provider) =>
@@ -299,7 +294,6 @@ function UsageAnalyticsBody(props: {
       })
     : null;
   const originTotal = view.origins.user + view.origins.automation + view.origins.agent;
-  // Ranked by the metric on screen, so "Cost" shows the most expensive first.
   const byMetric = <T extends { tokens: number; costUsd: number }>(left: T, right: T) =>
     valueOf(right) - valueOf(left) || right.tokens - left.tokens;
   const models = view.models.toSorted(byMetric);
@@ -308,8 +302,6 @@ function UsageAnalyticsBody(props: {
   const projectTotal = projects.reduce((sum, project) => sum + valueOf(project), 0);
 
   return (
-    // Layout follows the settings column, not the window: the sidebar takes a
-    // varying share of the window.
     <div className="@container flex flex-col gap-12">
       <section className="flex flex-col gap-6">
         <div className="flex flex-col gap-8 @3xl:flex-row @3xl:gap-10">
@@ -322,8 +314,7 @@ function UsageAnalyticsBody(props: {
             </span>
             <ChangeLabel
               change={
-                // Claude Code deletes old session files, so an earlier period on
-                // this Mac can look emptier than it was.
+                // Claude Code deletes old session files, so an earlier period on this Mac can look emptier than it was.
                 view.scope === "mac"
                   ? null
                   : percentChange(total, view.previous ? valueOf(view.previous) : null)
@@ -344,6 +335,17 @@ function UsageAnalyticsBody(props: {
                   percent={percentOf(valueOf(provider), total)}
                   stat={`${format(valueOf(provider))} · ${percentOf(valueOf(provider), total)}%`}
                   barColor={PROVIDER_SERIES_COLOR[provider.provider]}
+                />
+              ))}
+              {unpricedProviders.map((provider) => (
+                <ModelUsageRow
+                  key={provider.provider}
+                  icon={<ProviderMark provider={provider.provider} />}
+                  model={providerLabel(provider.provider)}
+                  detail={`${formatNumber(provider.turns)} turns`}
+                  percent={0}
+                  stat="No price"
+                  barColor="transparent"
                 />
               ))}
             </ul>

@@ -52,7 +52,6 @@ const work = (id: string, updatedAt: string, frames = [frame("a"), frame("b")]):
   chats: [],
 });
 
-/** Agent restyles frame `a`'s box: revision 1 → 2, committed at `updatedAt`. */
 const restyle = (
   workId: string,
   previousUpdatedAt: string,
@@ -78,7 +77,6 @@ const restyle = (
 
 let client: QueryClient;
 const observers: (() => void)[] = [];
-/** A mounted work, as an open canvas holds it: its query is active, so invalidation refetches. */
 function mount(id: string, cached: CanvasWork) {
   client.setQueryData(canvasWorkQueryKey(id), cached);
   const observer = new QueryObserver(client, {
@@ -120,8 +118,6 @@ describe("canvas work cache", () => {
   it("patches agent duplicate and replace_html deltas in place, without parsing HTML", () => {
     mount("w", work("w", at(1)));
     const box = frameOf(cachedWork("w"), "a").layers.nodes[0]!;
-    // What the server sends for `duplicate a-box` then `replace_html a-text`: inserted layers
-    // with their new IDs, then the delete of the replaced one.
     handleCanvasChanged(client, {
       type: "changed",
       scope: "work",
@@ -200,7 +196,6 @@ describe("canvas work cache", () => {
     mount("other", work("other", at(1)));
     const current = work("w", at(3), [frame("a", 3), frame("b")]);
     native.canvas.get.mockResolvedValue(current);
-    // The event for revision 2 was lost: revision 3 does not follow the cached revision 1.
     handleCanvasChanged(client, restyle("w", at(2), at(3), 3));
     await vi.waitFor(() => expect(cachedWork("w").updatedAt).toBe(at(3)));
     expect(native.canvas.get.mock.calls).toEqual([[{ workId: "w" }]]);
@@ -224,7 +219,6 @@ describe("canvas work cache", () => {
       "w",
       () => new Promise<CanvasWork>((done) => (resolve = done)),
     );
-    // The echo arrives before the response, then an agent edit on top of it.
     handleCanvasChanged(client, { type: "changed", scope: "work", workId: "w", updatedAt: at(2) });
     handleCanvasChanged(client, restyle("w", at(2), at(3), 3));
     expect(cachedWork("w").updatedAt).toBe(at(1));

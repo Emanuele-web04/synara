@@ -7,10 +7,7 @@ import type {
 
 import { t } from "~/i18n";
 
-// `synara` is reserved by the Codex provider for Synara's managed, in-process
-// HTTP gateway. External clients run a separate stdio server, so they must use
-// a different entry name or Codex merges the two transports when it layers the
-// user's config over Synara's provider overlay.
+// `synara` is reserved by Codex for its managed gateway; a different name stops Codex merging the two transports.
 export const EXTERNAL_MCP_SERVER_NAME = "synara-external" as const;
 
 export interface ExternalMcpClientConfiguration {
@@ -145,10 +142,6 @@ export function buildExternalMcpExamplePrompt(projectTitle: string | null): stri
   ].join(" ");
 }
 
-// The one block a user pastes into any coding agent (Codex, Claude Code, or
-// another MCP-capable app). The agent pairs the machine, registers Synara in
-// its own MCP configuration, and verifies the connection — no per-client
-// artifacts to juggle. `setupCommand` is null once pairing already happened.
 export function buildExternalMcpSetupPrompt(input: {
   readonly setupCommand: string | null;
   readonly stdio: ExternalMcpStdioConfiguration;
@@ -204,6 +197,9 @@ export function describeExternalMcpPermissions(
   const descriptions = [translate("settings:externalPermission_ownTasks")];
   if (capabilities.includes("tasks:read-project")) {
     descriptions.push(translate("settings:externalPermission_readProject"));
+  }
+  if (capabilities.includes("tasks:message")) {
+    descriptions.push(translate("settings:externalPermission_sendMessages"));
   }
   if (capabilities.includes("runtime:local")) {
     descriptions.push(translate("settings:externalPermission_local"));

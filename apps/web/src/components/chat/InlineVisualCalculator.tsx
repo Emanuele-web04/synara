@@ -1,9 +1,3 @@
-// FILE: InlineVisualCalculator.tsx
-// Purpose: The calculator block of a native inline visual: labeled inputs (sliders when
-//          bounded) and outputs recomputed from the agent's formulas as the reader edits.
-// Layer: Chat transcript row content
-// Exports: InlineVisualCalculator
-
 import type { InlineVisualBlock } from "@synara/contracts";
 import { compileInlineVisualFormula } from "@synara/shared/inlineVisualFormula";
 import { useMemo } from "react";
@@ -30,8 +24,6 @@ export function InlineVisualCalculator({
   const [values, setValues] = useInlineVisualState<Record<string, number>>(stateKey, () =>
     Object.fromEntries(block.inputs.map((input) => [input.id, input.value])),
   );
-  // The gateway refused specs whose formulas do not compile; an output that
-  // still fails (an older spec) shows a dash rather than breaking the block.
   const formulas = useMemo(() => {
     const ids = new Set(block.inputs.map((input) => input.id));
     return block.outputs.map((output) => {
@@ -40,7 +32,6 @@ export function InlineVisualCalculator({
       return compiled.ok ? compiled.formula : null;
     });
   }, [block]);
-  // In order: an output with an id is visible to the formulas below it.
   const results: number[] = [];
   const scope: Record<string, number> = { ...values };
   block.outputs.forEach((output, index) => {
@@ -53,7 +44,7 @@ export function InlineVisualCalculator({
 
   return (
     <InlineVisualSurface title={block.title}>
-      <div className="grid gap-x-6 gap-y-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
+      <div className="grid gap-x-6 gap-y-4 @lg/visual:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
         <div className="flex min-w-0 flex-col gap-3.5">
           {block.inputs.map((input) => {
             const value = values[input.id] ?? input.value;
@@ -65,9 +56,11 @@ export function InlineVisualCalculator({
             return (
               <label key={input.id} className="flex min-w-0 flex-col gap-1.5">
                 <span className="flex items-baseline justify-between gap-3 text-chat-sm">
-                  <span className="truncate text-muted-foreground">{input.label}</span>
+                  <span className="min-w-0 text-pretty text-muted-foreground">
+                    {bounded || !input.unit ? input.label : label}
+                  </span>
                   {bounded ? (
-                    <span className="font-medium tabular-nums">
+                    <span className="shrink-0 font-medium whitespace-nowrap tabular-nums">
                       {formatVisualNumber(value, { unit: input.unit }, formatLocale)}
                     </span>
                   ) : null}
@@ -109,10 +102,12 @@ export function InlineVisualCalculator({
                   output.emphasis && "flex-col items-start gap-0.5",
                 )}
               >
-                <dt className="truncate text-chat-sm text-muted-foreground">{output.label}</dt>
+                <dt className="min-w-0 text-chat-sm text-pretty text-muted-foreground">
+                  {output.label}
+                </dt>
                 <dd
                   className={cn(
-                    "m-0 tabular-nums",
+                    "m-0 shrink-0 tabular-nums [overflow-wrap:anywhere]",
                     output.emphasis
                       ? "text-chat-display font-semibold tracking-tight"
                       : "text-chat font-medium",
@@ -138,7 +133,6 @@ export function InlineVisualCalculator({
   );
 }
 
-/** About a hundred stops across the range, on a round number. */
 function defaultStep(min: number, max: number): number {
   const rough = (max - min) / 100;
   if (!(rough > 0)) return 1;

@@ -1,8 +1,3 @@
-// FILE: decider.goalTiming.test.ts
-// Purpose: Covers goal pursuit timing: the decider stamps goalStartedAt when a
-//          goal first becomes active, freezes/rebases it across pause/resume,
-//          and clears both timestamps when the goal is cleared.
-
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -188,6 +183,85 @@ describe("decider thread goal timing", () => {
     });
   });
 
+  it("preserves a manual Stop fence across quit and rejects automatic resume under the fence", async () => {
+    const createdAt = new Date().toISOString();
+    const initial = await createThreadReadModel(createdAt);
+    const activeTurnId = TurnId.makeUnsafe("quit-turn");
+    const withTurn: OrchestrationReadModel = {
+      ...initial,
+      threads: initial.threads.map((thread) => ({
+        ...thread,
+        latestTurn: {
+          turnId: activeTurnId,
+          state: "running",
+          requestedAt: createdAt,
+          startedAt: createdAt,
+          completedAt: null,
+          assistantMessageId: null,
+        },
+      })),
+    };
+    const quitInterrupt = {
+      type: "thread.turn.interrupt",
+      commandId: CommandId.makeUnsafe("quit-resume-interrupt:record:thread-1"),
+      threadId: THREAD_ID,
+      turnId: activeTurnId,
+      createdAt,
+    } as const;
+    const quit = await Effect.runPromise(
+      decideOrchestrationCommand({ command: quitInterrupt, readModel: withTurn }),
+    );
+    expect(quit).toMatchObject({
+      type: "thread.turn-interrupt-requested",
+      payload: { usageLimitRecoveryCancelledTurnId: null },
+    });
+
+    const stopped = await Effect.runPromise(
+      decideOrchestrationCommand({
+        command: {
+          ...quitInterrupt,
+          commandId: CommandId.makeUnsafe("manual-stop-before-quit"),
+          requestedBy: "user",
+        },
+        readModel: withTurn,
+      }),
+    );
+    const stoppedEvent = Array.isArray(stopped) ? stopped[0]! : stopped;
+    const afterStop = await Effect.runPromise(
+      projectEvent(withTurn, { ...stoppedEvent, sequence: 3 } as OrchestrationEvent),
+    );
+    const quitAfterStop = await Effect.runPromise(
+      decideOrchestrationCommand({ command: quitInterrupt, readModel: afterStop }),
+    );
+    expect(quitAfterStop).toMatchObject({
+      type: "thread.turn-interrupt-requested",
+      payload: { usageLimitRecoveryCancelledTurnId: activeTurnId },
+    });
+
+    const settled: OrchestrationReadModel = {
+      ...afterStop,
+      threads: afterStop.threads.map((thread) => ({
+        ...thread,
+        latestTurn: { ...thread.latestTurn!, state: "interrupted", completedAt: createdAt },
+      })),
+    };
+    await expect(
+      Effect.runPromise(
+        decideOrchestrationCommand({
+          command: {
+            type: "thread.turn.resume",
+            commandId: CommandId.makeUnsafe("quit-resume:record:thread-1"),
+            threadId: THREAD_ID,
+            continuationPrompt: "Continue where you left off.",
+            resumePrecondition: { recordedTurnId: activeTurnId, recordedAt: createdAt },
+            createdAt,
+          },
+          readModel: settled,
+        }),
+      ),
+    ).rejects.toMatchObject({ detail: `The turn remembered for '${THREAD_ID}' was stopped.` });
+  });
+
   it("stamps goalStartedAt when a goal first becomes active and keeps it on edits", async () => {
     const now = new Date().toISOString();
     let readModel = await createThreadReadModel(now);
@@ -266,8 +340,6 @@ describe("decider thread goal timing", () => {
     const rebasedStartedAt = resumeEvent.payload.goalStartedAt;
     expect(typeof rebasedStartedAt).toBe("string");
     if (typeof rebasedStartedAt !== "string") return;
-    // Elapsed-at-pause must equal elapsed-at-resume: resume shifts the start
-    // forward by exactly the paused span.
     const elapsedAtPause = Date.parse(pauseEvent.occurredAt) - Date.parse(setEvent.occurredAt);
     const elapsedAtResume = Date.parse(resumeEvent.occurredAt) - Date.parse(rebasedStartedAt);
     expect(elapsedAtResume).toBe(elapsedAtPause);
@@ -292,7 +364,6 @@ describe("decider thread goal timing", () => {
   it("resumes with a valid clock even when a legacy goal has no recorded start", async () => {
     const now = new Date().toISOString();
     let readModel = await createThreadReadModel(now);
-    // Legacy shape: goal set before timing existed — paused but with no start stamp.
     readModel = await applyEvent(
       readModel,
       {

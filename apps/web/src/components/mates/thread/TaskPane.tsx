@@ -1,14 +1,3 @@
-// FILE: TaskPane.tsx
-// Purpose: A task's own thread in the right pane (HoloBot's right-pane ThreadPane with
-//          TaskBar): the face of the mate that works on it and its title, Close; under it the
-//          state, when it started and its pull request; the merge proof when that setting is on
-//          and the task has a pull request; then the worker's thread itself in Synara's chat view
-//          (tool work and follow-ups as in any Synara thread; a diff or a browser link opens in
-//          the thread's own view, a thread link in this pane), its pending approval as SynMate's
-//          approval card over the composer.
-// Layer: SynMate thread UI
-// Exports: TaskPane
-
 import type { Mate, HubWorkItem, ThreadId } from "@synara/contracts";
 import { useEffect, useState } from "react";
 
@@ -25,7 +14,7 @@ import {
   noopChatSurfaceAction,
 } from "../../chat/ChatThreadSurfacePrimitives";
 import { MateFace, taskMood } from "../MateFace";
-import { CapsuleButton, Chip, IconButton, Pane, Strip } from "../kit/controls";
+import { CapsuleButton, IconButton, Pane, StatusChip, Strip } from "../kit/controls";
 import { useOpenTask } from "../matesNav";
 import { ApprovalCard } from "./ApprovalCard";
 import { useTimeAgo } from "./CardParts";
@@ -79,7 +68,7 @@ export function TaskPane({
       />
       {task ? (
         <div className="task-bar__info">
-          <Chip tone={taskTone(task.state)}>{t(taskStateKey(task.state))}</Chip>
+          <StatusChip tone={taskTone(task.state)} label={t(taskStateKey(task.state))} />
           <span className="task-bar__meta">{when}</span>
           {pr ? (
             <a className="task-bar__pr" href={pr} target="_blank" rel="noreferrer">
@@ -131,17 +120,12 @@ export function TaskPane({
   );
 }
 
-/**
- * The local counterpart of the merge proof: a finished task whose project has no pull
- * request merges its branch straight into the project checkout. The server refuses a dirty
- * tree, a running turn and conflicts; every outcome surfaces as a toast here.
- */
 function ApplyLocalRow({ threadId }: { readonly threadId: ThreadId }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   if (done) {
-    return <Chip tone="good">{t("mates:apply_localMerged")}</Chip>;
+    return <StatusChip tone="good" label={t("mates:apply_localMerged")} />;
   }
   const apply = () => {
     const api = readNativeApi();
@@ -175,7 +159,7 @@ function ApplyLocalRow({ threadId }: { readonly threadId: ThreadId }) {
       .finally(() => setBusy(false));
   };
   return (
-    <CapsuleButton kind="primary" compact disabled={busy} onClick={apply}>
+    <CapsuleButton kind="primary" compact loading={busy} onClick={apply}>
       {busy ? t("mates:apply_localApplying") : t("mates:apply_local")}
     </CapsuleButton>
   );

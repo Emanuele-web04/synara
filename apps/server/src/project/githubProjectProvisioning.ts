@@ -12,7 +12,12 @@ import {
 import { normalizeProjectDirectoryName } from "@synara/shared/projectDirectoryName";
 import { Effect, FileSystem, Path, PlatformError, Schema, Semaphore } from "effect";
 
-import { GitCommandError, GitHubCliError } from "../git/Errors";
+import {
+  GIT_ENGLISH_MESSAGES_ENV,
+  GitCommandError,
+  GitHubCliError,
+  isNotAGitRepositoryResult,
+} from "../git/Errors";
 import type { GitCoreShape } from "../git/Services/GitCore";
 import type { GitHubCliShape } from "../git/Services/GitHubCli";
 
@@ -307,11 +312,12 @@ export const makeGitHubProjectProvisioner = Effect.fn(function* (
       allowNonZeroExit: true,
       timeoutMs: 15_000,
       maxOutputBytes: 64 * 1_024,
+      env: GIT_ENGLISH_MESSAGES_ENV,
     });
     if (result.code !== 0) {
       const detail = `${result.stdout}\n${result.stderr}`.trim();
       const lower = detail.toLowerCase();
-      if (lower.includes("not a git repository") || lower.includes("no such remote 'origin'")) {
+      if (isNotAGitRepositoryResult(result) || lower.includes("no such remote 'origin'")) {
         return false;
       }
       return yield* new GitCommandError({
@@ -389,9 +395,7 @@ export const makeGitHubProjectProvisioner = Effect.fn(function* (
       return;
     }
 
-    // GitCore.execute owns the spawned process in an Effect Scope. Cancelling the
-    // WebSocket request interrupts this Effect, closes that Scope, and terminates
-    // the fallback `git clone` process just like runProcess does for the gh path.
+    // Cancelling the WebSocket request interrupts this Effect, closing GitCore's Scope and terminating the git clone process.
     yield* git.execute({
       operation: "clone public GitHub project",
       cwd: parent,

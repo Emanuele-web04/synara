@@ -1,9 +1,3 @@
-// FILE: EnvironmentSubagentsSection.tsx
-// Purpose: Compact Environment panel summary of the thread's subagents: a few glyph
-//          avatars, how many are running, and how many are done. Clicking it opens the
-//          full list in the right dock (SubagentsDockPane).
-// Layer: Environment panel UI
-
 import { pluralize } from "~/i18n/pluralize";
 
 import { SubagentAvatarStack } from "../SubagentAvatar";
@@ -29,12 +23,10 @@ export function EnvironmentSubagentsSection({
 
   const { active, previous } = roster;
   const total = active.length + previous.length;
-  // No subagents yet: hide the whole section instead of showing an empty header row.
   if (total === 0) {
     return null;
   }
 
-  // Live agents lead the stack; with none running, the most recent finished ones stand in.
   const avatars = (active.length > 0 ? active : previous).slice(0, SUMMARY_AVATAR_LIMIT);
   const runningCount = active.filter((item) => item.statusKind === "running").length;
   const queuedCount = active.length - runningCount;

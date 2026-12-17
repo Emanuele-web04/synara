@@ -1,11 +1,3 @@
-// FILE: useSpacesController.ts
-// Purpose: All Space selection, editing, deletion, and assignment behavior behind the sidebar.
-// Layer: Sidebar controller hook
-// Why: Sidebar.tsx is the largest component in the app; the Spaces feature is a
-//      self-contained unit of handlers, dialog state, and sync effects. One seam here
-//      (inputs in, handlers out) keeps it reviewable instead of interleaved through an
-//      8k-line component.
-
 import type { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
@@ -36,15 +28,9 @@ import { toastManager } from "./ui/toast";
 type SpaceEditorState =
   | { mode: "create"; projectIdAfterCreate: ProjectId | null }
   | { mode: "edit"; spaceId: SpaceId }
-  // Void has no row to update, so its edit ends in a local preference rather than a command.
   | { mode: "void" };
 
-/**
- * Whether the server's space order already equals the one we applied optimistically.
- *
- * Module scope because the caller checks this inside a `try`, and React Compiler cannot lower a
- * logical expression there — inlining it costs the whole controller its memoization.
- */
+/** Module scope because React Compiler cannot lower a logical expression inside a try, which would cost the controller its memoization. */
 function spaceOrderMatches(
   confirmed: ReadonlyArray<SpaceId>,
   expected: ReadonlyArray<SpaceId>,
@@ -55,7 +41,6 @@ function spaceOrderMatches(
 }
 
 export function useSpacesController(input: {
-  /** Ordinary (space-assignable) projects; computed by Sidebar because its own memos need it too. */
   ordinarySpaceProjects: readonly Project[];
   projectById: ReadonlyMap<ProjectId, Project>;
   sidebarThreads: readonly SidebarThreadSummary[];
@@ -67,7 +52,6 @@ export function useSpacesController(input: {
   activeRouteProject: Project | null;
   activeRouteProjectId: ProjectId | null;
   activateThreadFromSidebarIntent: (threadId: ThreadId) => void;
-  /** Space moves are offered from the project context menu; the menu closes on action. */
   onCloseProjectContextMenu: () => void;
 }) {
   const {
@@ -160,7 +144,6 @@ export function useSpacesController(input: {
     [setActiveSpaceId],
   );
 
-  // Bookmark the context being left so returning to that space restores it.
   const rememberDepartingSpaceContext = useCallback(() => {
     const currentRouteSpaceProject =
       isOnKanban && routeProjectId ? (projectById.get(routeProjectId) ?? null) : activeRouteProject;
@@ -180,15 +163,8 @@ export function useSpacesController(input: {
     workspacePaths,
   ]);
 
-  /**
-   * Switch spaces without restoring the target space's last context. Used when the
-   * caller is about to navigate itself (creating a project files it into the target
-   * space and then opens its first thread) — the restore navigation would race it.
-   */
   const handleSelectSpaceForIncomingProject = useCallback(
     (spaceId: SpaceId | null) => {
-      // Read the live value so an async create flow can roll back a provisional
-      // selection with the same callback instance it used to select it.
       if (spaceId === useSpacesUiStore.getState().activeSpaceId) return;
       rememberDepartingSpaceContext();
       selectSpaceForNavigation(spaceId);
@@ -233,11 +209,7 @@ export function useSpacesController(input: {
         return;
       }
 
-      // An empty Space still has to be entered. The landing has to say *which* Space it is
-      // entering: a bare "/" restores the last remembered thread route, which belongs to the
-      // Space being left, and useRouteSpaceSync would then adopt that thread's Space and undo
-      // the click. On an upgraded install every project keeps `spaceId = null`, so every
-      // user-created Space is empty and this is the only path a Space switch can take.
+      // A bare "/" restores the departing Space's thread and useRouteSpaceSync would adopt it, so land on an explicit space route.
       startTransition(() => {
         void navigate({ to: "/", search: { space: spaceKey(target.spaceId) } });
       });
@@ -262,7 +234,6 @@ export function useSpacesController(input: {
   const handleSpaceEditorSubmit = useCallback(
     async (value: SpaceEditorValue) => {
       if (spaceEditorState?.mode === "void") {
-        // Presentation only: no command, no server round trip, nothing to fail.
         setVoidSpace(value);
         return;
       }
@@ -274,9 +245,7 @@ export function useSpacesController(input: {
       const icon = toSpaceIconName(value.icon);
 
       if (spaceEditorState.mode === "edit") {
-        // Only actual changes are sent, so an icon-only edit cannot collide with a
-        // concurrent rename; saving with nothing changed is a plain close, not a
-        // command — the server rejects no-op metadata updates.
+        // Send only actual changes so an icon-only edit cannot collide with a rename; the server rejects no-op metadata updates.
         const currentSpace = spaces.find((space) => space.id === spaceEditorState.spaceId);
         const nextName = currentSpace?.name === value.name ? undefined : value.name;
         const nextIcon = currentSpace?.icon === icon ? undefined : icon;
@@ -345,7 +314,7 @@ export function useSpacesController(input: {
       );
       if (!confirmed) return;
 
-      // Resolved before the `try`: React Compiler cannot lower a `??` chain inside a try block.
+      // Resolved before the try: React Compiler cannot lower a ?? chain inside a try block.
       const activeContextProject =
         activeRouteProject ??
         (isOnKanban && routeProjectId ? (projectById.get(routeProjectId) ?? null) : null);
@@ -355,8 +324,7 @@ export function useSpacesController(input: {
         if (activeSpaceId === spaceId) {
           selectSpaceForNavigation(null);
           if (!isOrdinarySpaceProject(activeContextProject, workspacePaths)) {
-            // Same explicit landing as an empty-Space switch: we just selected Void, so the
-            // restore must not reopen a thread that files into some other Space.
+            // Explicit landing like the empty-Space switch: the restore must not reopen a thread filed into another Space.
             void navigate({ to: "/", search: { space: spaceKey(null) } });
           }
         }
@@ -410,18 +378,14 @@ export function useSpacesController(input: {
       reorderSpacesLocally(orderedSpaceIds);
       void reorderSpaces({ api, movedSpaceId, orderedSpaceIds }).catch(async (error) => {
         try {
-          // A transport error can arrive after the command committed. Re-read the authoritative
-          // shell instead of blindly rolling back a reorder the server may already have stored.
+          // A transport error can arrive after the command committed; re-read the shell instead of rolling back a stored reorder.
           const snapshot = await api.orchestration.getShellSnapshot();
           useStore.getState().syncServerShellSnapshot(snapshot);
           const confirmedSpaceIds = snapshot.spaces.map((space) => space.id);
           if (spaceOrderMatches(confirmedSpaceIds, orderedSpaceIds)) {
             return;
           }
-        } catch {
-          // Keep the optimistic order when authority cannot be reached; the next shell snapshot
-          // will reconcile it without risking a false rollback after a successful commit.
-        }
+        } catch {}
         toastManager.add({
           type: "error",
           title: "Unable to confirm space order",
@@ -448,8 +412,7 @@ export function useSpacesController(input: {
       const project = projectById.get(projectId);
       if (!api || !project || (project.spaceId ?? null) === spaceId) return;
       onCloseProjectContextMenu();
-      // Evaluated before the `try` (see `spaceOrderMatches`); none of these inputs can change
-      // across the await anyway.
+      // Evaluated before the try because React Compiler cannot lower it there.
       const movesTheRoutedProject =
         activeRouteProjectId === projectId || (isOnKanban && routeProjectId === projectId);
       try {
@@ -500,10 +463,6 @@ export function useSpacesController(input: {
     ? (spaces.find((space) => space.id === spaceProjectPickerTargetId) ?? null)
     : null;
   const editingVoid = spaceEditorState?.mode === "void";
-  /**
-   * Void shares one namespace with the stored spaces: two identically named groups in the
-   * same strip are indistinguishable, so whichever one is not being edited is off limits.
-   */
   const spaceEditorExistingNames = [
     ...spaces.filter((space) => space.id !== editedSpace?.id).map((space) => space.name),
     ...(editingVoid ? [] : [voidSpace.name]),

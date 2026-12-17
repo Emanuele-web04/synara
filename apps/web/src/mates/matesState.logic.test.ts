@@ -15,6 +15,7 @@ import {
   sidebarRowLine,
   sidebarRowMark,
   matesHasStoppableWork,
+  matesPageThreadIds,
   matesNeedsYouCount,
   matesRunningCount,
   taskEntryForThread,
@@ -137,6 +138,34 @@ describe("selectedMate", () => {
   });
 });
 
+describe("matesPageThreadIds", () => {
+  const main = mate({
+    id: ProjectId.makeUnsafe("main"),
+    kind: "main",
+    name: "SynMate",
+    threadId: ThreadId.makeUnsafe("thread-main"),
+  });
+  const frontend = mate({ id: ProjectId.makeUnsafe("front"), name: "Frontend" });
+  const data = { ...EMPTY_MATES_DATA, mates: [frontend, main] };
+
+  it("is the selected mate's chat, SynMate's without `?mate=`", () => {
+    expect(matesPageThreadIds(data, {})).toEqual(["thread-main"]);
+    expect(matesPageThreadIds(data, { mate: "front" })).toEqual(["thread-a"]);
+  });
+
+  it("adds the task open beside the chat", () => {
+    expect(matesPageThreadIds(data, { mate: "front", task: "task-thread" })).toEqual([
+      "thread-a",
+      "task-thread",
+    ]);
+  });
+
+  it("names the task alone before the mates load, and never a thread twice", () => {
+    expect(matesPageThreadIds(EMPTY_MATES_DATA, { task: "task-thread" })).toEqual(["task-thread"]);
+    expect(matesPageThreadIds(data, { task: "thread-main" })).toEqual(["thread-main"]);
+  });
+});
+
 describe("matesHasStoppableWork", () => {
   const idle = { ...EMPTY_MATES_DATA, mates: [mate({})] };
 
@@ -233,7 +262,6 @@ describe("altoGrantRetry", () => {
   it("re-opens SynMate once per grant, however often the server keeps refusing", () => {
     let retried = false;
     let retries = 0;
-    // The page's status cycles refused -> loading -> refused while the plan shows Alto.
     for (const status of ["refused", "loading", "refused", "loading", "refused"]) {
       const next = altoGrantRetry({
         granted: true,
@@ -244,7 +272,6 @@ describe("altoGrantRetry", () => {
       if (next.retry) retries += 1;
     }
     expect(retries).toBe(1);
-    // Losing Alto and getting it back allows one more.
     retried = altoGrantRetry({ granted: false, subscriptionRequired: true, retried }).retried;
     expect(altoGrantRetry({ granted: true, subscriptionRequired: true, retried }).retry).toBe(true);
   });

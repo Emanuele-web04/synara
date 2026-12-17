@@ -1,4 +1,3 @@
-// Same-run release outputs only: no dependencies or native compilation products.
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,8 +56,7 @@ export function portableBuildManifest(
       ) {
         throw new Error(`Portable build contains a native binary: ${relative}`);
       }
-      // GitHub zip artifacts lose modes. Transfer the tree as tar, and assert
-      // executable scripts explicitly on Unix (Windows has no POSIX mode).
+      // GitHub zip artifacts lose file modes, so transfer the tree as tar and assert executable scripts explicitly on Unix.
       files[relative] = { sha256: sha256(bytes), executable: relative.endsWith(".sh") };
       if (process.platform !== "win32" && relative.endsWith(".sh") && !(stat.mode & 0o111))
         throw new Error(`Portable script is not executable: ${relative}`);
@@ -94,8 +92,6 @@ export function verifyPortableBuild(
   env: NodeJS.ProcessEnv = process.env,
   sourceRoot: string = root,
 ) {
-  // Comparing the complete reconstructed inventory also rejects missing/extra
-  // files and metadata. Paths from the downloaded manifest are never followed.
   if (
     JSON.stringify(manifest) !==
     JSON.stringify(portableBuildManifest(root, sourceCommit, env, sourceRoot))

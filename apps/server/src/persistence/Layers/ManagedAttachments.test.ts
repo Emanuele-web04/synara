@@ -801,9 +801,6 @@ layer("ManagedAttachmentRepository", (it) => {
     );
   });
 
-  // The SQL guards are the authoritative enforcement of the attachment state machine.
-  // Drive every state-writing helper from every state so a guard that drifts from the
-  // declared table fails here instead of reviving a deleted blob or deleting a live one.
   it.effect("moves an attachment only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const repository = yield* ManagedAttachmentRepository;
@@ -917,8 +914,6 @@ layer("ManagedAttachmentRepository", (it) => {
           yield* repository.reserve(
             reserveInput({ attachmentId, relativePath: `attachments/${attachmentId}.txt` }),
           );
-          // Walk the row to `from` along legal edges (the state-transition trigger rejects
-          // anything else), filling the columns each state requires.
           if (from !== "uploading") {
             yield* sql`
               UPDATE managed_attachment_blobs
@@ -968,7 +963,6 @@ layer("ManagedAttachmentRepository", (it) => {
         }
       }
 
-      // Every declared edge is realized by a repository helper.
       for (const from of states) {
         for (const to of MANAGED_ATTACHMENT_TRANSITIONS[from]) {
           assert.isTrue(

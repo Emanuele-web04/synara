@@ -10,16 +10,17 @@ import {
   contractsEntries,
   effectEntriesInUse,
   loadsFromSourceBesideBundle,
-} from "./unit-test-deps";
+} from "../../../vitest.unit-deps";
 
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
 const guardActive = process.env[BUNDLED_DEPS_GUARD_ENV] === "1";
 const guardMessage = /beside the pre-bundled Effect and @synara\/contracts/;
 
-describe("Web Unit pre-bundle entries", () => {
+describe("CI unit pre-bundle entries", () => {
   it("bundles every export of @synara/contracts", () => {
     expect(contractsEntries()).toEqual([
       "@synara/contracts",
+      "@synara/contracts/artifactLimits",
       "@synara/contracts/composerSlashCommands",
       "@synara/contracts/hostUsage",
       "@synara/contracts/productAnalytics",
@@ -43,10 +44,23 @@ describe("Web Unit pre-bundle entries", () => {
     ).toBe(true);
   });
 
+  it("includes server platform modules and the renderer used by host integration tests", () => {
+    const server = bundledDepsOptimizer("server");
+    expect(server.force).toBe(true);
+    expect(server.include).toEqual(
+      expect.arrayContaining([
+        "@effect/vitest",
+        "@effect/platform-node/NodeServices",
+        "@effect/sql-sqlite-bun/SqliteClient",
+        "effect/unstable/socket/Socket",
+      ]),
+    );
+    expect(server.exclude).toEqual(["bun:sqlite", "undici"]);
+  });
+
   it("finds static, dynamic and mocked Effect imports", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unit-test-deps-"));
     try {
-      // PKG stands in for the package name so this file's own scan ignores the sample.
       const sample = [
         'import { Effect } from "PKG";',
         'export { Schema } from "PKG/Schema";',
@@ -83,10 +97,8 @@ describe("Web Unit pre-bundle entries", () => {
   });
 });
 
-// Specifiers are passed at runtime so the entry scan does not bundle them.
 const load = (specifier: string) => import(/* @vite-ignore */ specifier);
 
-// Runs only under vitest.unit.ci.config.ts, where the bundle and guard exist.
 describe.runIf(guardActive)("Web Unit pre-bundle guard", () => {
   it("fails an import of contracts source beside the bundle", async () => {
     for (const module of ["uiLocale", "composerSlashCommands"]) {
@@ -97,7 +109,6 @@ describe.runIf(guardActive)("Web Unit pre-bundle guard", () => {
 
   it("fails an Effect path that is not in the bundle", async () => {
     const include = new Set(bundledDepsOptimizer().include);
-    // Effect exports every `dist/<Module>.js` as `effect/<Module>`.
     const missing = fs
       .readdirSync(path.join(repoRoot, "apps/web/node_modules/effect/dist"))
       .filter((file) => /^[A-Z]\w*\.js$/.test(file))
@@ -111,5 +122,7 @@ describe.runIf(guardActive)("Web Unit pre-bundle guard", () => {
     const index = await import("@synara/contracts");
     const uiLocale = await import("@synara/contracts/uiLocale");
     expect(uiLocale.UI_LOCALES).toBe(index.UI_LOCALES);
+    const limits = await import("@synara/contracts/artifactLimits");
+    expect(limits.ARTIFACT_MAX_HTML_BYTES).toBe(index.ARTIFACT_MAX_HTML_BYTES);
   });
 });

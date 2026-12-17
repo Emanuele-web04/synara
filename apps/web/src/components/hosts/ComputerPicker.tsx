@@ -28,11 +28,9 @@ export interface ComputerChoice {
   readonly label: string;
   readonly detail: string;
   readonly available: boolean;
-  /** An unavailable connected computer that the controller can redial on request. */
   readonly reconnectable?: boolean;
 }
 
-/** Frames read the controller's directory, while commands retain their owning runtime. */
 export function useWorkspaceComputers() {
   const frame = readWorkspaceFrame();
   const context = readExecutionContext();
@@ -61,14 +59,11 @@ export function useWorkspaceComputers() {
       };
     }),
   ];
-  // A frame cannot reach the controller's sessions directly, so it asks through its bridge.
   const reconnect = frame ? frame.controller.reconnect : reconnectWorkspaceComputer;
   const navigate = (path: string) => {
     if (frame) frame.controller.navigate(path);
     else appHistory.push(path);
   };
-  /** Opens `path` on that computer: its own page here, a connected one's in its workspace.
-   * False (with a toast) when it is not connected. */
   const openOn = (environmentId: string, path: string): boolean => {
     if (environmentId === localId) {
       navigate(path);
@@ -109,8 +104,6 @@ function ComputerChoiceText({
   reserveHoverActions?: boolean;
 }) {
   const detail = detailOverride === undefined ? computer.detail : detailOverride;
-  // While the row shows its action, the text yields that width and fades under it,
-  // like a sidebar chat title behind its pin and archive actions.
   const lineClassName = reserveHoverActions ? "block min-w-0 truncate-fade" : "block truncate";
   return (
     <span
@@ -125,7 +118,6 @@ function ComputerChoiceText({
   );
 }
 
-/** Picker rows for unavailable computers redial on click and reveal the action on hover. */
 function ReconnectComputerMenuItem({
   computer,
   selected,
@@ -258,7 +250,6 @@ export function ComputerPicker({
   );
 }
 
-/** Open the selected computer's overview without carrying another owner's IDs or filters. */
 export function WorkspaceSurfaceComputerPicker({
   path,
 }: {
@@ -282,7 +273,6 @@ export function WorkspaceSurfaceComputerPicker({
   );
 }
 
-/** The main window's Settings route resolves `computer` and opens host-owned sections on it. */
 export function SettingsComputerPicker({ section }: { section: SettingsSectionId }) {
   const { computers, sessions, localId, currentId, navigate, reconnect } = useWorkspaceComputers();
   const frame = readWorkspaceFrame();
@@ -339,10 +329,6 @@ export function SettingsComputerPicker({ section }: { section: SettingsSectionId
   );
 }
 
-/**
- * Opens a new chat on the chosen computer and returns the route to show, or null when the
- * local new-chat flow already navigated. Throws with a user-facing message on failure.
- */
 async function openComputerNewChat(input: {
   environmentId: string;
   localId: string;
@@ -368,7 +354,6 @@ async function openComputerNewChat(input: {
   return workspaceRoute(environmentId, path);
 }
 
-/** Selecting another computer opens its own draft; it never migrates the current one. */
 export function NewChatComputerPicker() {
   const { computers, sessions, localId, currentId, navigate, reconnect } = useWorkspaceComputers();
   const { handleNewChat } = useHandleNewChat();
@@ -409,7 +394,6 @@ export function NewChatComputerPicker() {
       onChange={(id) => void select(id)}
       onManage={() => navigate("/settings?section=connections")}
       onReconnect={reconnect}
-      // Same icon, primary text, capsule hover and no chevron as the project chip beside it.
       triggerClassName={COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME}
       triggerIcon={<DeviceComputerIcon className="size-3.5" />}
       hideChevron
@@ -417,7 +401,6 @@ export function NewChatComputerPicker() {
   );
 }
 
-/** Task ownership belongs beside its title, independently of the selected sidebar section. */
 export function ChatComputerLabel() {
   const context = readExecutionContext();
   const [state, setState] = useState<WsTransportState>("connecting");

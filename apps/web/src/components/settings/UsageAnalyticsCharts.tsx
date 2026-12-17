@@ -1,10 +1,3 @@
-// FILE: UsageAnalyticsCharts.tsx
-// Purpose: The Analytics tab's charts as hand-drawn SVG and HTML: a daily stacked bar
-//          chart, smooth per-provider lines, and a weekday-by-hour grid. All three
-//          share one hover tooltip and one provider legend, which hides or shows series.
-// Layer: Web settings presentation
-// Exports: ChartLegend, ChartTooltip, DailyBarChart, ProviderLineChart, RhythmChart
-
 import { type ReactNode, useState } from "react";
 
 import { useContainerSize } from "~/hooks/useContainerSize";
@@ -17,8 +10,6 @@ import {
   type UsageAnalyticsProvider,
 } from "./usageAnalytics.logic";
 
-// Charts draw at their measured pixel width so labels keep their real size; this is
-// the width used before the first measurement.
 const DEFAULT_VIEW_WIDTH = 800;
 const MIN_VIEW_WIDTH = 240;
 const PLOT_LEFT = 44;
@@ -27,7 +18,6 @@ const AXIS_GAP = 22;
 
 type Format = (value: number) => string;
 
-/** 1, 2 or 5 times a power of ten, at or above `value`. */
 function niceCeiling(value: number): number {
   if (!(value > 0)) return 1;
   const power = 10 ** Math.floor(Math.log10(value));
@@ -53,7 +43,6 @@ function longDayLabel(date: Date): string {
   return date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
 
-/** Indexes of the days that get an x-axis label: first, last, and a few between. */
 function labelIndexes(count: number): number[] {
   if (count <= 1) return [0];
   const marks = Math.min(5, count);
@@ -64,8 +53,6 @@ function labelIndexes(count: number): number[] {
   ];
 }
 
-// ── Shared pieces ──────────────────────────────────────────────────────
-
 export interface ChartTooltipRow {
   readonly key: string;
   readonly label: string;
@@ -73,10 +60,6 @@ export interface ChartTooltipRow {
   readonly color?: string;
 }
 
-/**
- * The hover card every chart uses. `left` is a CSS length inside the chart's
- * positioned wrapper; past the middle it opens to the left so it never clips.
- */
 export function ChartTooltip(props: {
   left: string;
   top?: number;
@@ -118,9 +101,9 @@ export function ChartTooltip(props: {
   );
 }
 
-/** Provider legend; each entry hides or shows that provider's series in the charts. */
 export function ChartLegend(props: {
   providers: ReadonlyArray<UsageAnalyticsProvider>;
+  unpriced?: ReadonlyArray<UsageAnalyticsProvider>;
   hidden: ReadonlySet<UsageAnalyticsProvider>;
   onToggle: (provider: UsageAnalyticsProvider) => void;
 }) {
@@ -150,6 +133,18 @@ export function ChartLegend(props: {
           </button>
         );
       })}
+      {props.unpriced?.map((provider) => (
+        <span
+          key={provider}
+          className="flex h-6 items-center gap-1.5 px-1.5 text-ui-sm text-muted-foreground"
+        >
+          <span
+            className="size-2 rounded-full opacity-40"
+            style={{ background: PROVIDER_SERIES_COLOR[provider] }}
+          />
+          {providerLabel(provider)} · no price
+        </span>
+      ))}
     </div>
   );
 }
@@ -236,7 +231,6 @@ function xAxisLabels(
   }));
 }
 
-/** Invisible full-height columns, one per day, that report which day the pointer is over. */
 function HoverColumns(props: {
   count: number;
   left: (index: number) => number;
@@ -246,7 +240,6 @@ function HoverColumns(props: {
 }) {
   return Array.from({ length: props.count }, (_, index) => (
     <rect
-      // Days are positional: the column index is the day.
       key={index}
       x={props.left(index)}
       y={PLOT_TOP}
@@ -258,7 +251,6 @@ function HoverColumns(props: {
   ));
 }
 
-/** The chart wrapper's element and the width to draw at, in pixels. */
 function useChartWidth(fallback: number | undefined) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const size = useContainerSize(element);
@@ -266,16 +258,12 @@ function useChartWidth(fallback: number | undefined) {
   return { ref: setElement, width };
 }
 
-// ── Charts ─────────────────────────────────────────────────────────────
-
 interface DayChartProps {
   days: ReadonlyArray<UsageAnalyticsDay>;
   providers: ReadonlyArray<UsageAnalyticsProvider>;
   metric: UsageAnalyticsMetric;
   format: Format;
-  /** Width before the first measurement, in pixels. */
   width?: number;
-  /** Drawing height in pixels. */
   height?: number;
 }
 
@@ -309,7 +297,6 @@ export function DailyBarChart(props: DayChartProps) {
           let y = bottom;
           return (
             <g key={day.key} opacity={hovered !== null && hovered !== index ? 0.45 : 1}>
-              {/* Largest provider at the bottom of every stack. */}
               {props.providers.map((provider) => {
                 const h = (amountOf(day.byProvider[provider], props.metric) / max) * plotHeight;
                 if (h < 0.5) return null;
@@ -350,7 +337,6 @@ export function DailyBarChart(props: DayChartProps) {
   );
 }
 
-/** Fritsch–Carlson monotone cubic through the points, as an SVG path (no overshoot below 0). */
 function monotonePath(points: ReadonlyArray<{ x: number; y: number }>): string {
   if (points.length === 0) return "";
   const first = points[0]!;
@@ -422,7 +408,6 @@ export function ProviderLineChart(props: DayChartProps) {
         format={props.format}
         xLabels={xAxisLabels(props.days, xAt)}
       >
-        {/* Largest first, so smaller series are drawn on top of its area. */}
         {props.providers.map((provider) => {
           const line = monotonePath(
             props.days.map((day, index) => ({
@@ -489,7 +474,6 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 const RHYTHM_ROW_PX = 20;
 
-/** Tokens by local weekday and hour; the busiest hour uses the theme accent. */
 export function RhythmChart(props: {
   rhythm: ReadonlyArray<ReadonlyArray<number>>;
   format: Format;
@@ -554,7 +538,6 @@ export function RhythmChart(props: {
       </div>
       {hovered ? (
         <ChartTooltip
-          // The grid starts after the 2rem day label and its 0.5rem gap.
           left={`calc(2.5rem + ${(hovered.hour + 0.5) / 24} * (100% - 2.5rem))`}
           top={(hovered.weekday + 1) * RHYTHM_ROW_PX + 4}
           flip={hovered.hour >= 12}

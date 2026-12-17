@@ -1,11 +1,5 @@
-// FILE: historyIntegration.ts
-// Purpose: Pure helpers that separate a turn's own edits from history it only checked out.
-// Layer: Checkpointing utilities.
-// Exports: checkpoint HEAD trailer helpers and `git diff -z` parsers used by CheckpointStore.
-
 import { createHash } from "node:crypto";
 
-/** Checkpoints record the HEAD and its reflog anchor at capture time. */
 export const CHECKPOINT_HEAD_TRAILER = "Synara-Head";
 const CHECKPOINT_REFLOG_TRAILER = "Synara-Head-Reflog";
 const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -23,12 +17,10 @@ export function checkpointReflogAnchor(entry: string): string {
 }
 
 export interface CheckpointCommitMetadata {
-  /** HEAD at capture time; null for legacy checkpoints and unborn branches. */
   readonly head: string | null;
   readonly reflogAnchor?: string;
 }
 
-/** Reads the HEAD and reflog anchor from the checkpoint commit message. */
 export function parseCheckpointCommit(raw: string): CheckpointCommitMetadata {
   const separator = raw.indexOf("\n\n");
   const message = separator === -1 ? "" : raw.slice(separator + 2);
@@ -48,7 +40,6 @@ export function parseCheckpointCommit(raw: string): CheckpointCommitMetadata {
   return reflogAnchor === undefined ? { head } : { head, reflogAnchor };
 }
 
-/** A reflog operation attesting how existing history entered the working branch. */
 export interface IntegratedHistoryTip {
   readonly commit: string;
   readonly kind: "direct" | "incoming";
@@ -60,7 +51,6 @@ interface HeadReflogEntry {
   readonly anchor: string;
 }
 
-/** Reject incomplete or ambiguous slices instead of treating dates as provenance. */
 export function checkpointHeadTransitions(
   raw: string,
   from: CheckpointCommitMetadata,
@@ -90,11 +80,9 @@ export interface RawDiffEntry {
   readonly path: string;
   readonly sourceMode: string;
   readonly sourceObject: string;
-  /** Git status letter; "A" means the path did not exist in the source tree. */
   readonly status: string;
 }
 
-/** Parses `git diff --raw -z --no-renames --no-abbrev` output. */
 export function parseRawDiff(stdout: string): RawDiffEntry[] {
   const fields = stdout.split("\0");
   const entries: RawDiffEntry[] = [];
@@ -109,15 +97,11 @@ export function parseRawDiff(stdout: string): RawDiffEntry[] {
   return entries;
 }
 
-/** Parses `git diff --name-only -z` output. */
 export function parseNameOnlyPaths(stdout: string): Set<string> {
   return new Set(stdout.split("\0").filter((entry) => entry.length > 0));
 }
 
-/**
- * Splits repeated argument groups into commands that stay well under the
- * Windows command-line limit (32,767 characters) regardless of path count.
- */
+/** Chunk so each command stays well under the Windows command-line limit of 32,767 characters. */
 export function chunkArgumentGroups(
   groups: ReadonlyArray<ReadonlyArray<string>>,
   maxCharacters = 8_000,

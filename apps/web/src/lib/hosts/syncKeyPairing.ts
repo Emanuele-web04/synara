@@ -1,7 +1,3 @@
-// FILE: syncKeyPairing.ts
-// Purpose: Encode the public pairing request for copy/paste and normalize its verification code.
-// Layer: Web remote-access feature logic
-
 import { SyncKeyPairingRequest } from "@synara/contracts";
 import { Schema } from "effect";
 
@@ -192,11 +188,6 @@ function decodeBase64Url(value: string): string {
   return new TextDecoder().decode(Uint8Array.from(binary, (character) => character.charCodeAt(0)));
 }
 
-/**
- * The request contains only the recipient device id and public key. Encoding
- * it as one versioned blob makes it a single copy/paste without inventing a
- * relay, rendezvous service, or a second RPC.
- */
 export function encodeSyncKeyPairingRequest(request: SyncKeyPairingRequest): string {
   return `${PAIRING_REQUEST_PREFIX}${encodeBase64Url(JSON.stringify(request))}`;
 }

@@ -1,23 +1,4 @@
-/**
- * HubOutputReactorLive - Per-turn Hub output capture layer.
- *
- * Git checkpoints attribute produced files precisely, but the Hub root is
- * typically not a Git repository, and file-change tool activities miss files
- * created by shell subprocesses (scripts, converters, downloads). This reactor
- * closes that gap: it snapshots the Hub workspace tree before provider turn
- * execution, rescans when the turn settles, and persists the diff as a thread activity
- * (`studio.outputs.captured`) that the Hub outputs listing reads back.
- * The activity kind retains its legacy name for persisted-history compatibility.
- *
- * Codex-generated images live under the Codex home, outside the Hub root, so
- * this scan never sees them; ProviderRuntimeIngestion owns copying those into
- * the workspace (with their own direct attribution) as image items complete.
- *
- * Concurrent Hub chats share one root, so overlapping turns may both claim
- * a file; attribution is deliberately generous rather than lossy.
- *
- * @module HubOutputReactorLive
- */
+/** Snapshots the Hub workspace before a turn and rescans after: Git checkpoints and tool activities miss shell-created files. */
 import {
   CommandId,
   EventId,
@@ -49,16 +30,12 @@ import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionT
 import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
 import { HubOutputReactor, type HubOutputReactorShape } from "../Services/HubOutputReactor.ts";
 
-// Baselines whose terminal event never arrives must not accumulate forever; one
-// entry per active turn stays far below this.
 const MAX_TRACKED_TURN_BASELINES = 128;
 const HUB_OUTPUT_REACTOR_CAPACITY = 128;
 
 const serverCommandId = (tag: string): CommandId =>
   CommandId.makeUnsafe(`server:${tag}:${crypto.randomUUID()}`);
 
-// Keyed by thread + turn so concurrent turns on one thread (e.g. subagent runs)
-// never clobber each other's baseline.
 const baselineKey = (threadId: ThreadId, turnId: string) => `${threadId}\0${turnId}`;
 
 interface HubTurnBaseline {
@@ -83,16 +60,9 @@ const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-  // ProviderCommandReactor writes this map before invoking sendTurn/startReview.
-  // The subsequent runtime turn.started event promotes the prepared entry into
-  // baselineByTurn without rescanning after provider execution has begun.
   const pendingBaselineByThread = new Map<ThreadId, HubTurnBaseline>();
   const baselineByTurn = new Map<string, ActiveHubTurnBaseline>();
 
-  // Resolves the Hub workspace root to scan for a thread, or null when this
-  // reactor should stay out of the way: non-Hub projects, unresolvable cwds,
-  // and Git roots (checkpoint capture already attributes those precisely).
-  // Shell reads keep this cheap: it runs on every turn boundary of every thread.
   const resolveHubScanRoot = Effect.fnUntraced(function* (threadId: ThreadId) {
     const threadOption = yield* projectionSnapshotQuery
       .getThreadShellById(threadId)
@@ -134,8 +104,6 @@ const make = Effect.gen(function* () {
   };
 
   const captureBaselineBeforeTurnUnsafe = Effect.fnUntraced(function* (threadId: ThreadId) {
-    // A retry replaces an earlier preparation for this thread. Remove it before
-    // scanning so a failed fresh capture cannot leave a stale baseline behind.
     pendingBaselineByThread.delete(threadId);
     const workspaceRoot = yield* resolveHubScanRoot(threadId);
     if (!workspaceRoot) {
@@ -184,10 +152,7 @@ const make = Effect.gen(function* () {
         return;
       }
 
-      // An absent preparation may have timed out or been cancelled. Never scan
-      // at turn.started: provider edits could already be part of that baseline.
-      // Only Hub workspaces need this feedback. Resolve their identity, but
-      // never scan files to reconstruct a provider-native turn's initial state.
+      // Never scan at turn.started: provider edits could already be part of that baseline.
       if (!(yield* resolveHubScanRoot(event.threadId))) return;
       const threadOption = yield* projectionSnapshotQuery
         .getThreadDetailById(event.threadId)
@@ -254,9 +219,7 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    // The payload mirrors the provider file-change activity shape (itemType + data
-    // holding `path` entries) so the Hub outputs listing extracts paths through
-    // the same collector that already handles provider payloads.
+    // Payload mirrors the provider file-change shape so the outputs listing reuses its path collector.
     yield* orchestrationEngine.dispatch({
       type: "thread.activity.append",
       commandId: serverCommandId("studio-outputs-captured"),
@@ -274,9 +237,6 @@ const make = Effect.gen(function* () {
     });
   });
 
-  // Runs on turn.completed AND turn.aborted: files produced before an interruption
-  // are still real outputs the panel should list. A pending entry covers providers
-  // that terminate without first emitting turn.started.
   const captureTurnOutputs = Effect.fnUntraced(function* (
     event: Extract<ProviderRuntimeEvent, { type: "turn.completed" | "turn.aborted" }>,
   ) {
@@ -298,9 +258,6 @@ const make = Effect.gen(function* () {
     });
   });
 
-  // A provider process can exit or error without a matching turn.aborted. Drain
-  // every baseline for that thread so real files produced before the failure are
-  // still attributed and stale in-memory entries do not accumulate.
   const captureTerminatedSessionOutputs = Effect.fnUntraced(function* (
     event: Extract<ProviderRuntimeEvent, { type: "session.exited" | "runtime.error" }>,
   ) {

@@ -1,13 +1,3 @@
-// FILE: toolCallGroup.logic.ts
-// Purpose: Summarizes a settled run of tool-call work entries into one compact
-//          verb label ("Read 2 files, ran 3 commands") plus failed and running
-//          counts for the collapsed tool-group disclosure in the transcript.
-// Layer: Web chat presentation helpers
-// Exports: MIN_COLLAPSIBLE_TOOL_GROUP_SIZE, workEntryRowCount,
-//          multiFileEditLabel, ToolCallSummaryCategory,
-//          ToolCallGroupSummary, isSummarizableToolCallEntry,
-//          classifyToolCallSummaryCategory, summarizeToolCallGroup
-
 import { pluralize } from "~/i18n/pluralize";
 import { t } from "~/i18n";
 import { isFileChangeWorkLogEntry, type WorkLogEntry } from "../../session-logic";
@@ -16,21 +6,18 @@ import {
   deriveCommandReadTargets,
   deriveReadableCommandDisplay,
   extractWebFetchUrl,
+  humanizeMcpToolPair,
+  isCodeModeToolName,
   resolveCommandVisualKind,
 } from "../../lib/toolCallLabel";
 import { isReasoningUpdateWorkEntry } from "./agentActivity.logic";
 
-// A single tool row collapses into nothing useful; only runs of 2+ rows fold.
 export const MIN_COLLAPSIBLE_TOOL_GROUP_SIZE = 2;
 
-// Rows an entry occupies when listed: a file-change call renders one
-// "Edited <file>" row per changed file, so one patch can be a whole column.
-// Fold thresholds count these rows, not calls.
 export function workEntryRowCount(entry: WorkLogEntry): number {
   return isFileChangeWorkLogEntry(entry) ? Math.max(1, entry.changedFiles?.length ?? 0) : 1;
 }
 
-// One-line label for a call that would list several edited-file rows.
 export function multiFileEditLabel(entry: WorkLogEntry, translate: typeof t = t): string | null {
   const rowCount = workEntryRowCount(entry);
   return rowCount > 1
@@ -53,32 +40,21 @@ export type ToolCallSummaryCategory =
 export interface ToolCallGroupSummaryPart {
   category: ToolCallSummaryCategory;
   count: number;
+  name?: string;
 }
 
 export interface ToolCallGroupSummary {
-  // Verb summary in the order the work happened: "Read 2 files, ran 3 commands".
   label: string;
   parts: ReadonlyArray<ToolCallGroupSummaryPart>;
-  // Calls that failed; the row appends `failedLabel` in the error tone.
   failedCount: number;
   failedLabel: string | null;
-  // Calls still in flight; the row appends `runningLabel` so a folded group
-  // with live work never reads as settled.
   runningCount: number;
   runningLabel: string | null;
   entryCount: number;
-  // The one kind every summarized call shares, or "mixed": the collapsed row
-  // wears that kind's glyph instead of borrowing an arbitrary entry's.
   iconCategory: ToolCallSummaryCategory | "mixed";
-  // First summarized entry, for kinds whose glyph is per entry (MCP servers,
-  // fetched sites).
   iconEntry: WorkLogEntry;
 }
 
-// Rich rows (subagent strips, automation cards, thread-creation recaps) and
-// non-tool tones (errors, approvals, info) must stay individually visible, so
-// they never fold into a summary group. Background task launches fold like any
-// command: their live state lives in the Environment panel, not the transcript.
 export function isSummarizableToolCallEntry(entry: WorkLogEntry): boolean {
   return (
     (entry.tone === "tool" ||
@@ -96,10 +72,7 @@ export function isSummarizableToolCallEntry(entry: WorkLogEntry): boolean {
 
 const READ_VERBS = new Set(["Read", "Reading"]);
 const SEARCH_VERBS = new Set(["Searched", "Searching", "Found", "Finding"]);
-// Provider tools that only read or search, named the way Claude and ACP agents
-// report them (`Read`, `read_file`, `view`, `Grep`, `Glob`, `search`, `find`).
-// Keep in sync with the icon matchers in TimelineWorkEntryRow.tsx.
-const READ_TOOL_NAMES = new Set([
+export const READ_TOOL_NAMES = new Set([
   "read",
   "reading",
   "readfile",
@@ -110,7 +83,7 @@ const READ_TOOL_NAMES = new Set([
   "viewtextfile",
   "hashlineread",
 ]);
-const SEARCH_TOOL_NAMES = new Set([
+export const SEARCH_TOOL_NAMES = new Set([
   "grep",
   "glob",
   "search",
@@ -126,8 +99,7 @@ const SEARCH_TOOL_NAMES = new Set([
 ]);
 
 function normalizedToolName(entry: WorkLogEntry): string {
-  // toolName wins; the title's first word is the fallback for ACP calls that
-  // arrive with only a `kind` and no native name ("Read /home/x").
+  // toolName wins; the title's first word is the fallback for ACP calls that arrive with only a `kind` and no native name.
   const title = entry.command || entry.rawCommand ? undefined : entry.toolTitle;
   const name = entry.toolName ?? title?.trim().split(/\s+/, 1)[0] ?? "";
   return name.toLowerCase().replace(/[^a-z]/g, "");
@@ -139,6 +111,43 @@ function classifyCommandVerb(verb: string): ToolCallSummaryCategory {
   return "command";
 }
 
+function isCodeModeToolEntry(entry: WorkLogEntry): boolean {
+  return isCodeModeToolName(normalizedToolName(entry));
+}
+
+function nestedToolToken(tool: string): string {
+  const bare = tool.includes(".")
+    ? tool.slice(tool.lastIndexOf(".") + 1)
+    : tool.includes("__")
+      ? tool.slice(tool.lastIndexOf("__") + 2)
+      : tool;
+  return bare.toLowerCase().replace(/[^a-z]/g, "");
+}
+
+function classifyNestedToolCall(tool: string): ToolCallSummaryCategory {
+  const normalized = tool.toLowerCase().replace(/[^a-z]/g, "");
+  const bare = nestedToolToken(tool);
+  if (normalized.includes("websearch") || bare === "websearch") return "web-search";
+  if (normalized.includes("search") || SEARCH_TOOL_NAMES.has(bare)) return "search";
+  if (READ_TOOL_NAMES.has(bare)) return "read";
+  if (normalized.includes("fetch") || normalized.includes("url")) return "fetch";
+  return "tool";
+}
+
+function nestedToolCallCategory(
+  entry: WorkLogEntry,
+): { category: ToolCallSummaryCategory; name?: string } | null {
+  const call = entry.nestedToolCalls?.[0];
+  if (!call || !isCodeModeToolEntry(entry)) {
+    return null;
+  }
+  const category = classifyNestedToolCall(call.tool);
+  return {
+    category,
+    ...(category === "tool" ? { name: humanizeMcpToolPair(call.tool) ?? call.tool } : {}),
+  };
+}
+
 export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSummaryCategory {
   if (entry.backgroundTask) {
     return "background";
@@ -146,12 +155,17 @@ export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSu
   if (isFileChangeWorkLogEntry(entry)) {
     return "edit";
   }
+  const nested = nestedToolCallCategory(entry);
+  if (nested) {
+    const calls = entry.nestedToolCalls ?? [];
+    const categories = new Set(calls.map((call) => classifyNestedToolCall(call.tool)));
+    return categories.size === 1 ? nested.category : "tool";
+  }
   const toolName = normalizedToolName(entry);
   if (entry.requestKind === "file-read" || READ_TOOL_NAMES.has(toolName)) {
     return "read";
   }
-  // Web searches read differently from code searches. Some agents report their
-  // native grep/find as a web_search item, so a code-search name wins.
+  // Some agents report native grep/find as a web_search item, so a code-search name wins.
   if (
     toolName === "websearch" ||
     (entry.itemType === "web_search" && !SEARCH_TOOL_NAMES.has(toolName))
@@ -173,8 +187,6 @@ export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSu
       const kind = resolveCommandVisualKind(command);
       return kind === "read" ? "read" : kind === "search" ? "search" : "command";
     }
-    // Structured command actions (e.g. Codex read/search) carry the verb as the
-    // derived tool title without any shell command string.
     const titleVerb = entry.toolTitle?.trim().split(/\s+/, 1)[0] ?? "";
     return classifyCommandVerb(titleVerb);
   }
@@ -190,8 +202,6 @@ export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSu
   return "other";
 }
 
-// Distinct-file identity for an edit/read entry. Entries with no file info
-// count as one unit each so the total never under-reports work.
 function entryFileKeys(entry: WorkLogEntry): ReadonlyArray<string> {
   if (entry.changedFiles && entry.changedFiles.length > 0) {
     return entry.changedFiles;
@@ -225,9 +235,6 @@ function entryFileKeys(entry: WorkLogEntry): ReadonlyArray<string> {
   return [];
 }
 
-// Every kind is named so the line says exactly what happened. Only a run of
-// more than five kinds folds its tail into one "N other actions" part, keeping
-// the line to five phrases.
 const MAX_NAMED_SUMMARY_PARTS = 5;
 const NAMED_PARTS_BEFORE_OVERFLOW = 4;
 
@@ -247,12 +254,12 @@ function webSearchPhrase(count: number, translate: typeof t): string {
   return translate("chat:searchedTheWebTimes", { value0: count });
 }
 
-// Lowercase verb phrase; the label capitalizes only its first part.
 function summaryPartPhrase(
   category: ToolCallSummaryCategory,
   count: number,
   isSolePart: boolean,
   translate: typeof t,
+  name?: string,
 ): string {
   switch (category) {
     case "read":
@@ -275,7 +282,11 @@ function summaryPartPhrase(
     case "background":
       return translate("chat:inBackground", { count });
     case "tool":
-      return translate("chat:used", { value0: countPhrase(count, "tool") });
+      return translate("chat:used", {
+        value0: name
+          ? `${name}${count > 1 ? ` (${countPhrase(count, "call")})` : ""}`
+          : countPhrase(count, "tool"),
+      });
     case "other":
       return isSolePart
         ? translate("chat:ranTool", {
@@ -301,7 +312,7 @@ function joinSummaryParts(
     parts.length > MAX_NAMED_SUMMARY_PARTS ? parts.slice(0, NAMED_PARTS_BEFORE_OVERFLOW) : parts;
   const overflowCount = parts.slice(named.length).reduce((total, part) => total + part.count, 0);
   const phrases = named.map((part) =>
-    summaryPartPhrase(part.category, part.count, parts.length === 1, translate),
+    summaryPartPhrase(part.category, part.count, parts.length === 1, translate, part.name),
   );
   if (overflowCount > 0) {
     phrases.push(
@@ -324,12 +335,38 @@ export function summarizeToolCallGroup(
     return null;
   }
 
-  // Map insertion order is first appearance, so parts read in the order the
-  // agent did the work.
-  const countByCategory = new Map<ToolCallSummaryCategory, number>();
-  const distinctFilesByCategory = new Map<ToolCallSummaryCategory, Set<string>>();
+  const buckets = new Map<
+    string,
+    {
+      category: ToolCallSummaryCategory;
+      name?: string;
+      count: number;
+      files?: Set<string>;
+    }
+  >();
   let runningCount = 0;
   let failedCount = 0;
+
+  const addSummaryCall = (
+    category: ToolCallSummaryCategory,
+    name?: string,
+    fileKeys?: ReadonlyArray<string>,
+  ) => {
+    const key = `${category}\u001f${name ?? ""}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { category, ...(name ? { name } : {}), count: 0 };
+      buckets.set(key, bucket);
+    }
+    if ((category === "edit" || category === "read") && fileKeys && fileKeys.length > 0) {
+      bucket.files ??= new Set();
+      for (const fileKey of fileKeys) {
+        bucket.files.add(fileKey);
+      }
+      return;
+    }
+    bucket.count += 1;
+  };
 
   for (const entry of summarizable) {
     if (entry.toolStatus === "running") {
@@ -338,35 +375,35 @@ export function summarizeToolCallGroup(
     if (entry.toolStatus === "failed" || entry.backgroundTask?.status === "failed") {
       failedCount += 1;
     }
-    const category = classifyToolCallSummaryCategory(entry);
-    const count = countByCategory.get(category) ?? 0;
-    if (category === "edit" || category === "read") {
-      const fileKeys = entryFileKeys(entry);
-      if (fileKeys.length === 0) {
-        countByCategory.set(category, count + 1);
-        continue;
-      }
-      countByCategory.set(category, count);
-      const distinctFiles =
-        distinctFilesByCategory.get(category) ??
-        distinctFilesByCategory.set(category, new Set()).get(category)!;
-      for (const fileKey of fileKeys) {
-        distinctFiles.add(fileKey);
+    const nestedCalls = entry.nestedToolCalls ?? [];
+    if (isCodeModeToolEntry(entry) && nestedCalls.length > 0) {
+      for (const call of nestedCalls) {
+        const category = classifyNestedToolCall(call.tool);
+        const name =
+          category === "tool" ? (humanizeMcpToolPair(call.tool) ?? call.tool) : undefined;
+        addSummaryCall(category, name);
       }
       continue;
     }
-    countByCategory.set(category, count + 1);
+    const category = classifyToolCallSummaryCategory(entry);
+    addSummaryCall(
+      category,
+      undefined,
+      category === "edit" || category === "read" ? entryFileKeys(entry) : undefined,
+    );
   }
 
-  for (const [category, distinctFiles] of distinctFilesByCategory) {
-    countByCategory.set(category, (countByCategory.get(category) ?? 0) + distinctFiles.size);
-  }
-
-  // "Other" calls always trail the named kinds.
-  const parts = [...countByCategory.entries()]
-    .filter(([, count]) => count > 0)
-    .toSorted(([left], [right]) => Number(left === "other") - Number(right === "other"))
-    .map(([category, count]) => ({ category, count }));
+  const parts = [...buckets.values()]
+    .map((bucket) => ({
+      category: bucket.category,
+      ...(bucket.name ? { name: bucket.name } : {}),
+      count: bucket.count + (bucket.files?.size ?? 0),
+    }))
+    .filter((part) => part.count > 0)
+    .toSorted(
+      (left, right) => Number(left.category === "other") - Number(right.category === "other"),
+    );
+  const iconCategories = new Set(parts.map((part) => part.category));
 
   return {
     label: joinSummaryParts(parts, translate),
@@ -382,7 +419,7 @@ export function summarizeToolCallGroup(
         ? translate("chat:toolsRunning", { value0: runningCount, count: runningCount })
         : null,
     entryCount: summarizable.length,
-    iconCategory: parts.length === 1 ? parts[0]!.category : "mixed",
+    iconCategory: iconCategories.size === 1 ? parts[0]!.category : "mixed",
     iconEntry: summarizable[0]!,
   };
 }

@@ -1,8 +1,3 @@
-// FILE: GeneralSettingsView.tsx
-// Purpose: Settings › General: defaults for new chats, power, time format, and the tours.
-// Layer: Settings view
-// Exports: GeneralSettingsView
-
 import { type AppSettingsBinding } from "~/appSettings";
 import { KeepAwakeSettingsSection, RemoteAccessKeepAwakeRow } from "~/components/KeepAwakeControls";
 import { AppTourSettingsRow } from "~/components/settings/AdvancedSettingsPanel";

@@ -55,11 +55,6 @@ export function makeThreadDiagnosticTools(input: {
   readonly requireThreadShell: (
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, unknown, never>;
-  /**
-   * Live gateway credentials for a thread whose write authority was retired
-   * by a terminal turn. While one of these sessions still presents its bearer
-   * during a newer running turn, every MCP write fails `caller_turn_inactive`.
-   */
   readonly listRetiredWriteAuthorities?:
     | ((threadId: string) => ReadonlyArray<AgentGatewayRetiredWriteAuthority>)
     | undefined;
@@ -339,8 +334,6 @@ export function makeThreadDiagnosticTools(input: {
   return [readActivity, readEvents, readRuntimeEvents, diagnoseThread];
 }
 
-/** Shared bounded page readers. They need no provider identity; each transport
- * must enforce its own authorization before invoking them. */
 export interface ThreadDiagnosticPageDependencies {
   readonly eventStore: OrchestrationEventStoreShape;
   readonly providerRuntimeEvents: ProviderRuntimeEventRepositoryShape;

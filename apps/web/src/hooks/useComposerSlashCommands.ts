@@ -98,7 +98,6 @@ export function useComposerSlashCommands(input: {
   sidechatTargetProviders: ReadonlyArray<ProviderKind>;
   canOfferExportCommand: boolean;
   canOfferDesignCommand: boolean;
-  /** Without Synara Pro, `/design` opens the locked Design view instead. */
   designCanvasLocked: boolean;
   openDesignLibrary: () => void;
   supportsTextNativeReviewCommand: boolean;
@@ -108,7 +107,6 @@ export function useComposerSlashCommands(input: {
   selectedProvider: ProviderKind;
   currentProviderModelOptions: ProviderModelOptions[ProviderKind] | undefined;
   selectedModelSelection: ModelSelection;
-  environmentMode: string | null;
   runtimeMode: RuntimeMode;
   interactionMode: ProviderInteractionMode;
   threadId: ThreadId;
@@ -144,7 +142,7 @@ export function useComposerSlashCommands(input: {
   const { t, formatLocale } = useTranslation();
 
   const [isSlashStatusDialogOpen, setIsSlashStatusDialogOpen] = useState(false);
-  const openGlobalFeedbackDialog = useFeedbackDialogStore((state) => state.openDialog);
+  const openFeedbackDialog = useFeedbackDialogStore((state) => state.openDialog);
   const {
     activeProject,
     activeThread,
@@ -166,7 +164,6 @@ export function useComposerSlashCommands(input: {
     selectedProvider,
     currentProviderModelOptions,
     selectedModelSelection,
-    environmentMode,
     runtimeMode,
     interactionMode,
     threadId,
@@ -300,9 +297,6 @@ export function useComposerSlashCommands(input: {
       options?: { readonly startBehavior?: ThreadGoalStartBehavior },
     ): Promise<boolean> => {
       if (!isServerThread && activeThread) {
-        // Draft threads have no server row yet: stage the goal locally so the
-        // header shows it immediately, then the first send persists it right
-        // after `thread.create` promotes the draft.
         const draftStore = useComposerDraftStore.getState();
         if (draftStore.getDraftThread(activeThread.id)) {
           draftStore.setDraftThreadContext(activeThread.id, { goal });
@@ -497,7 +491,6 @@ export function useComposerSlashCommands(input: {
   const createForkThreadFromSlashCommand = useCallback(
     async (inputOptions?: {
       target?: ForkSlashCommandTarget;
-      /** Fork from a specific turn: imports the transcript up to (and including) this message. */
       throughMessageId?: MessageId | null;
     }) => {
       const api = readNativeApi();
@@ -548,7 +541,6 @@ export function useComposerSlashCommands(input: {
         !activeProject ||
         !activeThread ||
         !isServerThread ||
-        // No sidechat of a sidechat, forked or standalone.
         isSidechatThread(activeThread)
       ) {
         toastManager.add({
@@ -637,8 +629,7 @@ export function useComposerSlashCommands(input: {
     ],
   );
 
-  // Publish a stable host capability. Composer drafts, attachments, and modes only
-  // affect whether `/side` is offered; they must not make the dock action disappear.
+  // Composer drafts, attachments and modes only affect whether /side is offered; they must not make the dock action disappear.
   useEffect(() => {
     if (!activeProject || !activeThread || !isServerThread || isSidechatThread(activeThread)) {
       return;
@@ -686,8 +677,7 @@ export function useComposerSlashCommands(input: {
         associatedWorktreeRef: activeThread.associatedWorktreeRef ?? null,
       });
 
-      // Hoisted out of the `try` below: React Compiler cannot lower `??`/`?:` inside a try block and
-      // would skip this whole hook, so the composer would lose its memoization on every keystroke.
+      // Hoisted out of the try: React Compiler cannot lower ??/?: inside a try block and would skip this whole hook.
       const nextEnvMode =
         activeThread.envMode ?? (activeThread.worktreePath ? "worktree" : "local");
       const nextWorkingDirectory = activeThread.workingDirectory ?? null;
@@ -799,8 +789,6 @@ export function useComposerSlashCommands(input: {
     [runForkThread],
   );
 
-  // Footer fork action: stays in the current environment (a worktree-backed thread
-  // reuses its worktree) and carries the transcript up to the clicked turn.
   const handleForkFromMessage = useCallback(
     (messageId: MessageId) => {
       void runForkThread({ target: "local", throughMessageId: messageId });
@@ -856,8 +844,6 @@ export function useComposerSlashCommands(input: {
   }, [editorActions, providerCommandDiscoveryCwd, threadId, t]);
 
   const runExportSlashCommand = useCallback(() => {
-    // Re-validate at call time (mirrors /compact): menu selections and stale
-    // highlights can outlive the availability computed at render time.
     if (!canOfferExportCommand) {
       toastManager.add({
         type: "warning",
@@ -881,34 +867,6 @@ export function useComposerSlashCommands(input: {
     });
   }, [canOfferExportCommand, threadId, t]);
 
-  const openFeedbackDialog = useCallback(() => {
-    openGlobalFeedbackDialog({
-      provider: selectedProvider,
-      model: selectedModelSelection.model,
-      projectKind: activeProject?.kind ?? null,
-      environmentMode,
-      runtimeMode,
-      interactionMode,
-      sessionStatus: activeThread?.session?.status ?? null,
-      latestTurnState: activeThread?.latestTurn?.state ?? null,
-      messageCount: activeThread?.messages.length ?? 0,
-      activityCount: activeThread?.activities.length ?? 0,
-      hasPendingApproval: activeThread?.hasPendingApprovals === true,
-      hasPendingUserInput: activeThread?.hasPendingUserInput === true,
-      hasThreadError: Boolean(activeThread?.error),
-    });
-  }, [
-    activeProject?.kind,
-    activeThread,
-    environmentMode,
-    interactionMode,
-    openGlobalFeedbackDialog,
-    runtimeMode,
-    selectedModelSelection.model,
-    selectedProvider,
-  ]);
-
-  // `/design` without a brief: the design this chat last worked on, beside it.
   const openChatDesign = useCallback(() => {
     void openChatCanvasPane(threadId)
       .then((opened) => {
@@ -942,7 +900,6 @@ export function useComposerSlashCommands(input: {
         availableBuiltInSlashCommands,
       );
       if (designInvocation?.command === "design") {
-        // Handled with attachments too: a reference image is part of a design brief.
         trackSlashCommand("design");
         if (designCanvasLocked) {
           openDesignLibrary();
@@ -955,7 +912,6 @@ export function useComposerSlashCommands(input: {
         openChatDesign();
         return true;
       }
-      // Every other command needs a bare prompt; with attachments the text is sent as typed.
       if (!options.promptOnly) {
         return false;
       }
@@ -976,7 +932,7 @@ export function useComposerSlashCommands(input: {
         return false;
       }
       if (slashInvocation.command === "computer-use") {
-        if (slashInvocation.args) return false; // The normal send freezes one-turn activation.
+        if (slashInvocation.args) return false;
         toastManager.add({
           type: "info",
           title: t("common:addATaskAfterComputerUse"),
@@ -1011,8 +967,6 @@ export function useComposerSlashCommands(input: {
       }
       if (slashInvocation.command === "goal") {
         const goalAction = parseGoalSlashCommandArgs(slashInvocation.args);
-        // The server accepts the goal, visible message, and first turn together.
-        // Rejected commands leave the composer intact for retry.
         if (
           goalAction.action === "set" &&
           isServerThread &&
@@ -1129,8 +1083,6 @@ export function useComposerSlashCommands(input: {
         return true;
       }
       if (slashInvocation.command === "side") {
-        // Execute allows `/side <provider> [prompt]` even though the menu offer still
-        // requires an otherwise-empty composer (the args are meaningful prompt text).
         if (!canExecuteSideCommand) {
           toastManager.add({
             type: "warning",
@@ -1156,8 +1108,7 @@ export function useComposerSlashCommands(input: {
           });
           return true;
         }
-        // Hoisted out of the `try` below: React Compiler cannot lower `?:` inside
-        // a try block and would bail out of compiling this whole hook.
+        // Hoisted out of the try: React Compiler cannot lower ?: inside a try block and would bail out of this whole hook.
         const sidechatOptions = targetProvider
           ? { initialPrompt: prompt, targetProvider }
           : { initialPrompt: prompt };
@@ -1215,7 +1166,6 @@ export function useComposerSlashCommands(input: {
       if (!trigger) {
         return;
       }
-      // Commands that insert `/name ` are counted when that text is sent.
       const countedOnSend =
         SLASH_COMMANDS_COUNTED_ON_SEND.has(item.command) ||
         (item.command === "review" &&

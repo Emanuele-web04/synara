@@ -1,54 +1,22 @@
-// FILE: streamingMarkdownBlocks.ts
-// Purpose: Splits streaming assistant markdown into settled top-level blocks
-//          and a growing tail, so only the tail is re-parsed per token.
-// Layer: Web chat presentation logic
-// Exports: splitStreamingMarkdownBlocks, buildStreamingMarkdownChildren,
-//          useStreamingMarkdownChildren, StreamingMarkdownBlock, StreamingMarkdownSplit
-//
-// A boundary is only placed where parsing the two sides separately cannot
-// change CommonMark/GFM output:
-//   1. at a complete line in column 0 that is an ATX heading, a ``` / ~~~ fence
-//      opener, or a thematic break, directly after a blank line, while no
-//      top-level fenced code or `$$` math block is open; such a line closes every
-//      open list item, blockquote, table, indented code and type 6/7 HTML block;
-//   2. at the first non-blank line after a top-level fence (or `$$` block)
-//      closes.
-// Anything the line scanner cannot classify with certainty (lazy continuation
-// lines inside lists, tabs in block structure, HTML blocks that continue past
-// one line, list markers that may or may not interrupt a paragraph, empty list
-// items) stops further splitting: the rest of the text stays in the tail. Text
-// with link reference definitions or footnotes, which resolve across blocks, is
-// never split.
+// Splits only where parsing both sides separately cannot change output; uncertain lines or link definitions stop splitting.
 
 import { cloneElement, isValidElement, useRef, type ReactNode } from "react";
 
 export interface StreamingMarkdownBlock {
-  /** Source of the block, including its trailing blank lines. */
   readonly text: string;
-  /** UTF-16 offset of the block's first character in the full text. */
   readonly offset: number;
-  /** 1-based line number of the block's first line in the full text. */
   readonly line: number;
 }
 
 export interface StreamingMarkdownSplit {
-  /** The text that was split; blocks join back to it byte for byte. */
   readonly text: string;
-  /** Settled blocks followed by the tail block. Never empty. */
   readonly blocks: readonly StreamingMarkdownBlock[];
-  /** Whether a blank line precedes the tail block (scanner resume state). */
   readonly tailFollowsBlankLine: boolean;
 }
 
-// Link reference definitions (`[label]: url`, including footnote definitions
-// `[^1]: note`) resolve references across the whole document. A definition
-// starts a line after optional container prefixes; a label without a closing
-// bracket on its first line may continue on the next one. Over-matching only
-// costs the split. References without a definition render as literal text in
-// both modes, so they need no bail-out.
+// Link reference definitions resolve across the whole document, so text containing one is never split; over-matching only costs the split.
 const DEFINITION_LINE_PATTERN =
   /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+[ \t>]*)*\[(?:[^\n]*\]:|[^\]\n]*$)/m;
-// The still-streaming last line only defines anything once its `]:` arrived.
 const STREAMING_DEFINITION_LINE_PATTERN =
   /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+[ \t>]*)*\[[^\n]*\]:/;
 const THEMATIC_BREAK_PATTERN = /^(?:(?:\*[ ]*){3,}|(?:-[ ]*){3,}|(?:_[ ]*){3,})$/;
@@ -59,7 +27,6 @@ const MATH_FENCE_OPENER_PATTERN = /^(\${2,})[^$]*$/;
 const FENCE_CLOSER_PATTERN = /^ {0,3}(`{3,}|~{3,}|\${2,})[ \t]*$/;
 const BULLET_LIST_MARKER_PATTERN = /^([-*+])(?:( +)(.*))?$/;
 const ORDERED_LIST_MARKER_PATTERN = /^(\d{1,9})([.)])(?:( +)(.*))?$/;
-// HTML block start conditions 1-5 continue past blank lines.
 const MULTILINE_HTML_BLOCK_START_PATTERN =
   /^<(?:(?:script|pre|style|textarea)(?:[\s>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
 
@@ -70,7 +37,6 @@ interface Fence {
 
 interface ListItem {
   readonly contentIndent: number;
-  /** Bullet character or ordered delimiter; equal kinds continue one list. */
   readonly kind: string;
 }
 
@@ -149,8 +115,6 @@ function leadingSpaceCount(line: string): number {
   return count;
 }
 
-// Leading whitespace width in columns (tabs advance to the next multiple of 4)
-// and the index of the first non-whitespace character.
 function leadingColumns(line: string): { readonly columns: number; readonly index: number } {
   let columns = 0;
   let index = 0;
@@ -163,10 +127,6 @@ function leadingColumns(line: string): { readonly columns: number; readonly inde
   return { columns, index };
 }
 
-/**
- * Line scanner over complete lines. `isBoundary` reports whether the line about
- * to be scanned starts a new top-level block and never mutates state.
- */
 class BlockScanner {
   private readonly stack: ListItem[] = [];
   private topFence: Fence | null = null;
@@ -174,9 +134,7 @@ class BlockScanner {
   private previousBlank: boolean;
   private previousHtmlStart = false;
   private boundaryAfterFence = false;
-  /** No further boundary can be placed with certainty. */
   poisoned = false;
-  /** A possible reference definition was seen: the text must not be split. */
   hasDefinition = false;
 
   constructor(previousBlank: boolean) {
@@ -187,7 +145,6 @@ class BlockScanner {
     return this.previousBlank;
   }
 
-  /** Whether `line`, scanned next, would be fenced code content (or its closer). */
   isFencedContent(line: string): boolean {
     if (this.poisoned) return false;
     if (this.topFence) return true;
@@ -224,8 +181,6 @@ class BlockScanner {
       return;
     }
     this.boundaryAfterFence = false;
-    // An HTML-looking line followed by another non-blank line may be a
-    // multi-line HTML block or a paragraph; the two parse differently.
     if (this.previousHtmlStart) {
       this.poisoned = true;
       return;
@@ -243,11 +198,9 @@ class BlockScanner {
         this.previousBlank = false;
         return;
       }
-      // Fenced code is never lazily continued: this line closes the item.
       this.innerFence = null;
       mayContinueLazily = false;
     }
-    // Tabs make list and quote indentation column-dependent.
     if (line.includes("\t")) {
       this.poisoned = true;
       return;
@@ -270,7 +223,6 @@ class BlockScanner {
         lineClass.type === "quote" ||
         lineClass.type === "list";
       if (mayContinueLazily && !interruptsParagraph) {
-        // Possibly a lazy paragraph continuation inside the list item.
         this.poisoned = true;
         return;
       }
@@ -321,8 +273,6 @@ class BlockScanner {
         }
         const contentIndent = absoluteIndent + lineClass.markerWidth + lineClass.spacesAfterMarker;
         this.stack.push({ contentIndent, kind: lineClass.kind });
-        // The item's first line may itself open a nested block; nothing in the
-        // new item precedes it, so it cannot interrupt a paragraph.
         const wasBlank = this.previousBlank;
         this.previousBlank = true;
         this.scanContent(lineClass.content, 0, contentIndent, undefined);
@@ -339,12 +289,6 @@ function singleBlockSplit(text: string): StreamingMarkdownSplit {
   return { text, blocks: [{ text, offset: 0, line: 1 }], tailFollowsBlankLine: false };
 }
 
-/**
- * Splits `text` into settled top-level blocks plus the tail block. Passing the
- * previous split resumes scanning at its tail when the settled prefix is
- * unchanged, reusing those block objects. Returns a single block when the text
- * cannot be split safely.
- */
 export function splitStreamingMarkdownBlocks(
   text: string,
   previous?: StreamingMarkdownSplit | null,
@@ -363,8 +307,6 @@ export function splitStreamingMarkdownBlocks(
     text.length >= previousTail.offset &&
     text.startsWith(previous.text.slice(0, previousTail.offset))
   ) {
-    // Settled blocks end before the tail and never change once text is only
-    // appended; the scanner state at a block start is always the initial one.
     blocks.push(...previous.blocks.slice(0, -1));
     blockStart = previousTail.offset;
     blockLine = previousTail.line;
@@ -376,7 +318,6 @@ export function splitStreamingMarkdownBlocks(
   let lineNumber = blockLine;
   for (;;) {
     const lineEnd = text.indexOf("\n", lineStart);
-    // The last line is still streaming; its meaning can change.
     if (lineEnd < 0) break;
     const line = text.slice(lineStart, lineEnd);
     if (lineStart > blockStart && scanner.isBoundary(line)) {
@@ -394,8 +335,6 @@ export function splitStreamingMarkdownBlocks(
     lineStart = lineEnd + 1;
     lineNumber += 1;
   }
-  // Lines the scanner did not classify (from an uncertain line on, and the
-  // still-streaming last line) can still hold a definition.
   const lastLineStart = text.lastIndexOf("\n") + 1;
   if (
     lineStart < lastLineStart &&
@@ -412,11 +351,9 @@ export function splitStreamingMarkdownBlocks(
   return { text, blocks, tailFollowsBlankLine: blockFollowsBlank };
 }
 
-/** One parsed block: its root children, plus the same children keyed for the whole text. */
 interface ParsedStreamingMarkdownBlock {
   readonly block: StreamingMarkdownBlock;
   readonly children: readonly ReactNode[];
-  /** Per-tag element counts of all earlier blocks, which `keyed` was derived from. */
   readonly keyCountsBefore: string;
   readonly keyed: readonly ReactNode[];
 }
@@ -428,12 +365,10 @@ export interface StreamingMarkdownChildren<Options extends object> {
   readonly parseBlock: (block: StreamingMarkdownBlock, options: Options) => readonly ReactNode[];
   readonly split: StreamingMarkdownSplit | null;
   readonly blocks: readonly ParsedStreamingMarkdownBlock[];
-  /** Root children of a single parse of `text`, keys included. */
   readonly children: readonly ReactNode[];
 }
 
-// hast-util-to-jsx-runtime keys each element `<tagName>-<index among its
-// siblings with that tag name>`; text children carry no key.
+// hast-util-to-jsx-runtime keys each element `<tagName>-<index among siblings with that tag>`; text children carry no key.
 const MARKDOWN_ELEMENT_KEY_PATTERN = /^(.+)-(\d+)$/;
 
 function markdownElementKey(child: ReactNode): RegExpExecArray | null {
@@ -448,8 +383,6 @@ function serializeKeyCounts(counts: ReadonlyMap<string, number>): string {
   return serialized;
 }
 
-// Re-keys a block's top-level elements to the keys a single parse of the whole
-// text gives them: offset by the elements with the same tag in earlier blocks.
 function keyBlockChildren(
   children: readonly ReactNode[],
   countsBefore: ReadonlyMap<string, number>,
@@ -477,15 +410,6 @@ function shallowEqualObjects(previous: object, next: object): boolean {
   return previousEntries.every(([key, value]) => (next as Record<string, unknown>)[key] === value);
 }
 
-/**
- * Builds the root children of a single markdown parse of `text`. With
- * `splitBlocks`, settled blocks are parsed once and reused from `previous`
- * (same element objects, so React skips them too); only changed blocks, in
- * practice the streaming tail, go through `parseBlock`. Each block's children
- * are re-keyed and joined with the newline text nodes mdast-util-to-hast puts
- * between top-level siblings, so the result equals a single parse element for
- * element and switching `splitBlocks` off updates the same DOM in place.
- */
 export function buildStreamingMarkdownChildren<Options extends object>(
   previous: StreamingMarkdownChildren<Options> | null,
   text: string,
@@ -531,16 +455,7 @@ export function buildStreamingMarkdownChildren<Options extends object>(
   return { text, splitBlocks, options, parseBlock, split, blocks: parsedBlocks, children };
 }
 
-/**
- * Hook form of `buildStreamingMarkdownChildren`. `parseBlock` should be a
- * module-level function; `options` is compared field by field.
- *
- * The cache ref is deliberately read and written during render: it is a pure
- * memo cache keyed on the inputs it stores, so a discarded concurrent render at
- * worst stores elements that are still correct for those inputs. React
- * Compiler cannot verify that and skips this hook — keeping the pattern
- * isolated here keeps ChatMarkdown compiler-eligible.
- */
+/** The cache ref is read and written during render on purpose; isolating it here keeps ChatMarkdown React Compiler eligible. */
 export function useStreamingMarkdownChildren<Options extends object>(
   text: string,
   splitBlocks: boolean,

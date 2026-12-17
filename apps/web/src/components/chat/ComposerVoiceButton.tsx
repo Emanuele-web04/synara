@@ -1,8 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: ComposerVoiceButton.tsx
-// Purpose: Renders the composer mic control for recording and transcribing a voice note.
-// Layer: Chat composer presentation
-// Depends on: shared button styling and caller-owned voice recording state callbacks.
 
 import { Loader2Icon, MicIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -10,7 +6,6 @@ import { Button } from "../ui/button";
 import { COMPOSER_ACTION_CIRCLE_CLASS_NAME } from "./composerPickerStyles";
 
 export const ComposerVoiceButton = function ComposerVoiceButton(props: {
-  /** `circle`: filled circle beside a prominent send button (chat composers). */
   appearance?: "circle" | "ghost";
   disabled?: boolean;
   isRecording: boolean;

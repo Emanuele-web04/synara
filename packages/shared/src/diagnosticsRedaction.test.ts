@@ -1,6 +1,3 @@
-// FILE: diagnosticsRedaction.test.ts
-// Purpose: Table-driven coverage of every diagnostics redaction rule.
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -60,7 +57,6 @@ describe("updater failure reasons", () => {
     ["net::ERR_CERT_AUTHORITY_INVALID", "network"],
     ['403 Forbidden\n"private request detail"\nHeaders: {}', "http-client"],
     ["502 Bad Gateway\nHeaders: {}", "http-server"],
-    // Captured from the installed runtime's createHttpError with an object description.
     ['403 Forbidden\n{\n  "message": "synthetic object detail"\n}\nHeaders: {}', "http-client"],
     [
       '503 Service Unavailable\n{\n  "message": "synthetic object detail"\n}\nHeaders: {}',
@@ -340,6 +336,58 @@ describe("redactDiagnosticText", () => {
     expect(redact(redact(input))).toBe(input);
   });
 
+  it("masks new Authorization credentials and preserves text after masked headers", () => {
+    const report = [
+      "Authorization: [redacted] Retry was delayed.",
+      "Authorization: Basic dXNlcjpwYXNz",
+      "Composer lost focus.",
+    ].join("\n");
+    const expected = [
+      "Authorization: [redacted] Retry was delayed.",
+      "Authorization: [redacted]",
+      "Composer lost focus.",
+    ].join("\n");
+
+    expect(redact(report)).toBe(expected);
+    expect(redact(redact(report))).toBe(expected);
+  });
+
+  it.each([
+    "Authorization: [redacted], retry delayed.",
+    "Authorization: [redacted]. Retry delayed.",
+    "Authorization: [redacted]—retry delayed.",
+    "Authorization:\nRetry delayed.",
+  ])("keeps punctuation and report text after an empty or masked header: %s", (report) => {
+    expect(redact(report)).toBe(report);
+  });
+
+  it.each([
+    "synthetic-test",
+    "Basic synthetic-test",
+    "Basic\r\n synthetic-test",
+    'Bearer\n\t"synthetic token"',
+    "Negotiate \r\n\tsynthetic-test",
+    'Digest username="user",\r\n response="synthetic-test"',
+    "Bearer synthetic-test",
+    "Bearer\u00a0synthetic-test",
+    "Bearer",
+  ])("masks Authorization credentials without reading the next line: %s", (value) => {
+    const report = `Authorization: ${value}\nRetry delayed.`;
+    const expected = "Authorization: [redacted]\nRetry delayed.";
+    expect(redact(report)).toBe(expected);
+    expect(redact(redact(report))).toBe(expected);
+  });
+
+  it("masks an Authorization value folded immediately after the colon", () => {
+    const report = "Authorization:\r\n Basic synthetic-test\nRetry delayed.";
+    expect(redact(redact(report))).toBe("Authorization: [redacted]\nRetry delayed.");
+  });
+
+  it("masks a folded Bearer credential outside the Authorization header", () => {
+    const report = "Bearer\r\n synthetic-test\nRetry delayed.";
+    expect(redact(redact(report))).toBe("Bearer [redacted]\nRetry delayed.");
+  });
+
   it("truncates to maxLength", () => {
     const out = redactDiagnosticText("log line ".repeat(500), { maxLength: 100 });
     expect(out.length).toBeLessThanOrEqual(100);
@@ -347,8 +395,6 @@ describe("redactDiagnosticText", () => {
   });
 
   it("redacts a 64 KiB adversarial string in bounded time", () => {
-    // Long alphanumeric runs used to drive the sensitive-key pattern into
-    // quadratic backtracking.
     const input = `password: hunter2 ${"a".repeat(64 * 1024)}`;
     // Warm the regex JIT first: a cold first call on a slow CI runner measures
     // compilation, not the linear-vs-quadratic behavior this test guards.
@@ -356,8 +402,6 @@ describe("redactDiagnosticText", () => {
     const started = performance.now();
     const out = redact(input);
     const elapsed = performance.now() - started;
-    // Quadratic backtracking on 64 KiB takes seconds; the linear path takes a
-    // few milliseconds. The loose bound keeps shared CI runners from flaking.
     expect(elapsed).toBeLessThan(500);
     expect(out).toContain("password: [redacted]");
     expect(out).not.toContain("hunter2");
@@ -375,4 +419,26 @@ describe("redactDiagnosticText", () => {
     const out = redactDiagnosticText("email me at a@b.co", { maxLength: 1024 });
     expect(out).toContain("<email>");
   });
+});
+
+it.each([
+  'Authorization: Bearer "left private"',
+  "Bearer 'left private'",
+  "auth=Token private",
+  "password=left;private",
+  "password=left&private",
+  'password=left,token="right private"',
+  "keyMaterial=private",
+  "--client-secret private",
+  "--refresh-token private",
+])("masks complete credentials in %s", (input) => {
+  const output = redact(input + "\nRetry failed");
+  expect(output).not.toContain("private");
+  expect(output).toContain("Retry failed");
+  expect(redact(output)).toEqual(output);
+});
+
+it("preserves common UI labels in bug reports", () => {
+  const report = "Keyboard: Enter failed\nSidebar: Missing after restart";
+  expect(redact(report)).toBe(report);
 });

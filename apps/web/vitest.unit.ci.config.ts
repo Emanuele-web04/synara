@@ -4,20 +4,15 @@ import {
   BUNDLED_DEPS_GUARD_ENV,
   bundledDepsGuard,
   bundledDepsOptimizer,
-} from "./scripts/unit-test-deps";
+} from "../../vitest.unit-deps";
 import viteConfig from "./vite.config";
 
-// ChatView.tsx dominates the hot-path compile time, so it is a separate file
-// that runs beside the rest of the list.
 const compilerTests = [
   "src/components/ChatView.compiler.test.ts",
   "src/components/chatHotPath.compiler.test.ts",
 ];
 const localTimeTest = "src/components/inbox/inbox.logic.test.ts";
 
-// Effect and @synara/contracts load once per run from a pre-bundle instead of
-// module by module in every test file. The compiler project runs in the Core
-// lane and keeps its previous loading.
 const bundledDeps = {
   plugins: [bundledDepsGuard()],
   deps: { optimizer: { ssr: bundledDepsOptimizer() } },
@@ -48,7 +43,6 @@ export default mergeConfig(
           test: {
             deps: bundledDeps.deps,
             env: bundledDeps.env,
-            // A fork applies runtime TZ changes to Date for the DST assertions.
             name: "web-local-time",
             include: [localTimeTest],
             pool: "forks",

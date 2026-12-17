@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { ProviderInstanceId, ProviderStartOptions } from "@synara/contracts";
@@ -8,9 +9,30 @@ import { it, vi } from "vitest";
 import { claudeIsolatedHomePath } from "./claudeEnvironment";
 import {
   claudeAccountSessionStore,
+  claudeConfigDirForEnvironment,
+  hasClaudeResumeTranscript,
   claudeHistoricalSessionChildEnvironment,
   claudeHistoricalSessionEnvironment,
 } from "./claudeSessionStore";
+
+it("locates native transcripts across projects only in the selected account store", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "claude-resume-"));
+  const sessionId = "91689a08-020b-47bc-9ebd-d821d7841a99";
+  try {
+    const project = path.join(dir, "projects", "other-worktree");
+    assert.equal(await hasClaudeResumeTranscript(sessionId, dir), false);
+    await mkdir(project, { recursive: true });
+    assert.equal(await hasClaudeResumeTranscript(sessionId, dir), false);
+    await writeFile(path.join(project, sessionId + ".jsonl"), "");
+    assert.equal(await hasClaudeResumeTranscript(sessionId, dir), true);
+    assert.equal(
+      await hasClaudeResumeTranscript(sessionId, path.join(dir, "other-account")),
+      false,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 it("expands instance Claude homes for historical-session imports", () => {
   const environment = claudeHistoricalSessionEnvironment({
@@ -20,7 +42,11 @@ it("expands instance Claude homes for historical-session imports", () => {
     },
   } satisfies ProviderStartOptions);
 
-  assert.equal(environment?.HOME, path.join(homedir(), "claude-work"));
+  assert.ok(environment);
+  assert.equal(
+    claudeConfigDirForEnvironment(environment),
+    path.join(homedir(), "claude-work", ".claude"),
+  );
   assert.equal(environment?.CLAUDE_IMPORT_TEST, "1");
 });
 
@@ -35,7 +61,11 @@ it("expands instance Claude homes against the configured Synara home", () => {
     { homeDir: "/synara/home" },
   );
 
-  assert.equal(environment?.HOME, path.join("/synara/home", "claude-work"));
+  assert.ok(environment);
+  assert.equal(
+    claudeConfigDirForEnvironment(environment),
+    path.resolve("/synara/home", "claude-work", ".claude"),
+  );
   assert.equal(environment?.CLAUDE_IMPORT_TEST, "1");
 });
 

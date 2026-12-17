@@ -2,7 +2,8 @@ import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, type RefObject } from "react";
 
-import { isEditorFileSaveShortcut } from "../keybindings";
+import { CODE_EDITOR_SHORTCUT_CONTEXT, isEditorFileSaveShortcut } from "../keybindings";
+import { CODE_EDITOR_ATTRIBUTE } from "../lib/codeEditorFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -24,11 +25,7 @@ export function useWorkspaceFileEditorSaveShortcut({
   onSave,
 }: {
   enabled: boolean;
-  /**
-   * The editor pane the shortcut belongs to. The browser save chord is
-   * suppressed everywhere while the editor is mounted, but the save command
-   * only fires for keystrokes that originate inside this pane.
-   */
+  /** The browser save chord is suppressed everywhere while the editor is mounted, but save fires only for keystrokes inside this pane. */
   surfaceRef: RefObject<HTMLElement | null>;
   onSave: () => void;
 }): void {
@@ -49,7 +46,7 @@ export function useWorkspaceFileEditorSaveShortcut({
         !surface ||
         !(event.target instanceof Node) ||
         !surface.contains(event.target) ||
-        !isEditorFileSaveShortcut(event, keybindings)
+        !isEditorFileSaveShortcut(event, keybindings, CODE_EDITOR_SHORTCUT_CONTEXT)
       ) {
         return;
       }
@@ -60,4 +57,14 @@ export function useWorkspaceFileEditorSaveShortcut({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [enabled, keybindings, surfaceRef]);
+
+  // The whole pane answers the save chord: with focus on its header buttons the global dispatcher would claim it for the sidebar.
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!enabled || !surface || surface.hasAttribute(CODE_EDITOR_ATTRIBUTE)) {
+      return;
+    }
+    surface.setAttribute(CODE_EDITOR_ATTRIBUTE, "");
+    return () => surface.removeAttribute(CODE_EDITOR_ATTRIBUTE);
+  }, [enabled, surfaceRef]);
 }

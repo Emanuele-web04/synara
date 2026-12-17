@@ -1,8 +1,3 @@
-// FILE: toastRouteVisibility.ts
-// Purpose: Keeps thread-scoped toasts visible for every thread currently rendered in the route.
-// Layer: UI helpers
-// Exports: visible-thread resolver shared by toast containers and split-aware tests
-
 import type { ThreadId } from "@synara/contracts";
 import { resolveSplitViewThreadIds, type SplitView } from "../../splitViewStore";
 import type { RightDockThreadState } from "../../rightDockStore.logic";
@@ -12,6 +7,7 @@ export function resolveVisibleToastThreadIds(input: {
   splitView: SplitView | null;
   rightDockRendered: boolean;
   rightDockState?: RightDockThreadState | null;
+  pageThreadIds?: readonly ThreadId[];
 }): ReadonlySet<ThreadId> {
   const visibleThreadIds = input.splitView
     ? new Set(resolveSplitViewThreadIds(input.splitView))
@@ -27,6 +23,8 @@ export function resolveVisibleToastThreadIds(input: {
       visibleThreadIds.add(activePane.threadId);
     }
   }
+
+  for (const threadId of input.pageThreadIds ?? []) visibleThreadIds.add(threadId);
 
   return visibleThreadIds;
 }

@@ -30,7 +30,6 @@ export type CanvasResourceFields = {
   projectId: ProjectId | null;
 };
 
-/** Creation and organization share the existing dialog and form primitives. */
 export function CanvasResourceDialog({
   title,
   initial,
@@ -103,7 +102,6 @@ export function CanvasResourceDialog({
                 <SelectTrigger aria-label={t("workspace:canvasFolder")}>
                   <SelectValue />
                 </SelectTrigger>
-                {/* Folders as their tree, as the library's Move to menu lists them. */}
                 <SelectPopup surface="composer">
                   <SelectItem value="">
                     <span className="flex items-center gap-2">
@@ -117,7 +115,6 @@ export function CanvasResourceDialog({
                       key={folder.id}
                       value={folder.id}
                       data-folder-depth={depth}
-                      // A select row's own start padding is `px-2.5`.
                       style={canvasFolderRowIndent(depth, "calc(var(--spacing) * 2.5)")}
                     >
                       <span className="flex min-w-0 items-center gap-2">

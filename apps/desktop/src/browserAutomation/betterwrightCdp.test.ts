@@ -126,7 +126,6 @@ describe("Betterwright target boundary", () => {
     expect(drained).toBe(false);
     focused(true);
     await Promise.all([input, disposal]);
-    // Guest routing uses scoped DOM focus; native focus would only raise the window.
     expect(f.contents.focus).not.toHaveBeenCalled();
     expect(host.executeJavaScript).toHaveBeenCalledTimes(2);
     expect(
@@ -206,8 +205,6 @@ describe("Betterwright target boundary", () => {
     },
   );
 
-  // A background agent must not pull keyboard focus (or Synara's window) away
-  // from wherever the user is typing.
   it.each([
     ["Input.insertText", { text: "a" }],
     ["Input.dispatchKeyEvent", { type: "keyDown", key: "a", text: "a" }],
@@ -281,7 +278,6 @@ describe("Betterwright target boundary", () => {
       });
       const sessionId = (f.messages[0]!.result as { sessionId: string }).sessionId;
       f.debuggerApi.sendCommand.mockImplementationOnce(async () => {
-        // A timeout closes the lease first; a later user click cannot replace its abort reason.
         void f.target.dispose(true);
         focusState.current = f.contents as unknown as WebContents;
         return {};

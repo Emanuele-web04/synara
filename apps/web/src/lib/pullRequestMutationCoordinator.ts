@@ -82,8 +82,6 @@ function getPinMutationCoordinator(queryClient: QueryClient): PinMutationCoordin
   return created;
 }
 
-/** Serialize local pin setters only for the same PR identity. Different PRs remain concurrent,
- * while a rapid pin/unpin pair reaches SQLite in the exact order the user produced it. */
 export async function runPinMutationInIdentityOrder<T>(
   queryClient: QueryClient,
   input: PullRequestSetPinnedInput,
@@ -267,8 +265,6 @@ export function finishPullRequestActionProtection(
   }
 }
 
-/** Capture live action records by reference before a Git request. Their eventual outcome lets a
- * late response preserve successful intent but discard an optimistic action that failed. */
 export function capturePullRequestActionReadFence(
   queryClient: QueryClient,
 ): PullRequestActionReadFence {
@@ -293,8 +289,6 @@ export function hasPullRequestActionReadProtection(
   );
 }
 
-/** Latest non-failed user intent for each action-owned field. The optional request-start fence
- * prevents a stale response from winning when it settles just after the mutation itself. */
 export function activePullRequestActionPatch(
   queryClient: QueryClient,
   input: Pick<PullRequestDetailInput, "repository" | "number">,

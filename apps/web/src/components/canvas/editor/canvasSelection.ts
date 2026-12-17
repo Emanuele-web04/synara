@@ -22,18 +22,9 @@ export const isLayerItem = (item: CanvasSelectionItem): item is LayerItem => ite
 export type LayerIndex = {
   parent: ReadonlyMap<string, string | null>;
   nodes: ReadonlyMap<string, DesignLayerTree["nodes"][number]>;
-  /** Rich text blocks: indexed as their text alone, their styled-range spans left out. */
   richText: ReadonlySet<string>;
 };
 
-/**
- * The frame's layers as the editor selects them. An inline SVG is one leaf layer (selected
- * as a unit): it is indexed without children and its inner nodes are left out, so
- * hit tests, the layers panel, marquees, drilling, Enter and Tab never reach them. A rich text
- * block follows the same rule: it is indexed with only its text, the spans' text included, and
- * its styled-range spans are left out, so it is one text layer everywhere. Copies, history,
- * exports and the text editor read the frame's full tree, so the SVG and the spans travel whole.
- */
 export function indexLayers(tree: DesignLayerTree): LayerIndex {
   const all = new Map(tree.nodes.map((node) => [node.id, node]));
   const parent = new Map<string, string | null>();
@@ -65,7 +56,6 @@ export function indexLayers(tree: DesignLayerTree): LayerIndex {
   return { parent, nodes, richText };
 }
 
-/** Element ancestors from the frame's top level down to `id` itself. */
 export function layerChain(index: LayerIndex, id: string): string[] {
   const chain: string[] = [];
   for (let current: string | null = id; current; current = index.parent.get(current) ?? null)
@@ -73,13 +63,11 @@ export function layerChain(index: LayerIndex, id: string): string[] {
   return chain;
 }
 
-/** Whether a layer carries one of the `data-*` flags (hidden, locked) as `"true"`. */
 export function layerFlag(index: LayerIndex | undefined, id: string, name: string): boolean {
   const node = index?.nodes.get(id);
   return node?.type === "element" && node.attributes[name] === "true";
 }
 
-/** A layer's parent and its siblings in paint order (the frame's roots at the top level). */
 export function layerSiblings(
   index: LayerIndex,
   roots: readonly string[],
@@ -90,7 +78,6 @@ export function layerSiblings(
   return { parentId, siblings: parent?.type === "element" ? parent.children : roots };
 }
 
-/** The element children of a selection item, in paint order (a frame's top-level layers). */
 export function elementChildren(
   index: LayerIndex | undefined,
   roots: readonly string[],
@@ -101,7 +88,6 @@ export function elementChildren(
   return children.filter((id) => index?.nodes.get(id)?.type === "element");
 }
 
-/** `ids` without those whose ancestor is also in `ids`: what a move, copy or delete acts on. */
 export function topLayers(index: LayerIndex | undefined, ids: readonly string[]): string[] {
   const set = new Set(ids);
   return ids.filter((id) => {
@@ -111,18 +97,9 @@ export function topLayers(index: LayerIndex | undefined, ids: readonly string[])
   });
 }
 
-/**
- * A text block (`@synara/shared/designCanvasText`) can be edited in place: an element that holds
- * only text, or text with styled ranges (indexed as its text alone). An element with no children
- * at all is text only when its tag holds text.
- */
 export const isTextOnly = (index: LayerIndex, id: string): boolean =>
   designTextBlockKind(index.nodes, id) !== null;
 
-/**
- * Whether new layers can go inside this one (a paste into the selection): not text, not a void
- * element, and not an inline SVG, whose content is its own.
- */
 export function holdsLayers(index: LayerIndex, id: string): boolean {
   const node = index.nodes.get(id);
   return (
@@ -133,10 +110,8 @@ export function holdsLayers(index: LayerIndex, id: string): boolean {
   );
 }
 
-/** Hit tests allow this much slack around a node, in screen pixels. */
 export const HIT_TOLERANCE = 4;
 
-/** Whether a layer or one of its ancestors is locked (locked nodes are not selectable). */
 export function isLayerLocked(index: LayerIndex | undefined, id: string): boolean {
   if (!index) return false;
   for (let current: string | null = id; current; current = index.parent.get(current) ?? null)
@@ -144,11 +119,9 @@ export function isLayerLocked(index: LayerIndex | undefined, id: string): boolea
   return false;
 }
 
-/** Whether a layer sits under a locked ancestor (the layers panel's inherited-lock dot). */
 export const inheritsLock = (index: LayerIndex | undefined, id: string) =>
   index !== undefined && isLayerLocked(index, index.parent.get(id) ?? "");
 
-/** Whether a layer or one of its ancestors is hidden. */
 export function isLayerHidden(index: LayerIndex | undefined, id: string): boolean {
   if (!index) return false;
   for (let current: string | null = id; current; current = index.parent.get(current) ?? null)
@@ -156,7 +129,6 @@ export function isLayerHidden(index: LayerIndex | undefined, id: string): boolea
   return false;
 }
 
-/** Element layers of a frame in tree pre-order: parents before children, back to front. */
 export function preorderLayers(index: LayerIndex, roots: readonly string[]): string[] {
   const order: string[] = [];
   const visit = (id: string) => {
@@ -169,14 +141,6 @@ export function preorderLayers(index: LayerIndex, roots: readonly string[]): str
   return order;
 }
 
-/**
- * The hit stack: every layer at the point, ancestors
- * first and the deepest last. `exact` are the layers under the point itself, topmost painted
- * first; `near` are layers within the tolerance around it. A near layer counts only inside the
- * topmost exact one, so a thin line in a card is one click away while a neighbouring button a
- * few pixels off never wins over the button under the pointer. `target` is what a click acts
- * on: the deepest near layer inside the topmost one, else the topmost one.
- */
 export function orderHitStack(
   index: LayerIndex,
   roots: readonly string[],
@@ -210,7 +174,6 @@ export function orderHitStack(
   return { stack: [...order.filter((id) => id !== target), target], target };
 }
 
-/** The layer and frame under a pointer event, from the event's composed path. */
 export function hitFromPath(path: readonly EventTarget[]): {
   frameId: string;
   layerId: string | null;
@@ -226,11 +189,6 @@ export function hitFromPath(path: readonly EventTarget[]): {
   return null;
 }
 
-/**
- * Full-bleed wrappers (an agent's `<div class="page">`) are treated like the frame itself,
- * so a first click lands on something meaningful instead of a box that covers everything. A
- * wrapper holds other layers; a full-bleed leaf (a background image) is a layer of its own.
- */
 function trimWrappers(
   chain: readonly string[],
   frame: Pick<DesignFrame, "width" | "height">,
@@ -251,15 +209,6 @@ function trimWrappers(
   return chain.slice(start);
 }
 
-/**
- * The click rules. Without a
- * nested selection a click picks the frame's top-level layer under the pointer (full-bleed
- * wrappers skipped). With a nested selection it picks the hit
- * layer at the selection's depth, so siblings and cousins are one click away; a click inside a
- * selected layer keeps it. Cmd/Ctrl picks the deepest layer. A frame that has layers is not
- * selected by a click on its body (null: the click starts a marquee); its label or Cmd selects
- * it, a selected frame stays selected, and an empty frame selects normally.
- */
 export function resolveClickSelection(input: {
   frame: Pick<DesignFrame, "id" | "width" | "height" | "layers">;
   index: LayerIndex;
@@ -267,7 +216,6 @@ export function resolveClickSelection(input: {
   selection: readonly CanvasSelectionItem[];
   deep: boolean;
   measure: (id: string) => { width: number; height: number } | null;
-  /** How deep a selected layer of another frame sits (0 for the top level). */
   depthOf?: (item: LayerItem) => number;
 }): CanvasSelectionItem | null {
   const { frame, index, hitLayerId, selection } = input;
@@ -290,7 +238,6 @@ export function resolveClickSelection(input: {
   const layers = selection.filter(isLayerItem);
   const inside = layers.find((item) => item.frameId === frame.id && inChain.has(item.layerId));
   if (inside) return layer(inside.layerId);
-  // The selection's depth: in this frame first, else in another frame (cousins across frames).
   const reference = layers.find((item) => item.frameId === frame.id) ?? layers[0];
   const depth = !reference
     ? 0
@@ -299,14 +246,9 @@ export function resolveClickSelection(input: {
       : (input.depthOf?.(reference) ?? 0);
   if (depth > 0) return layer(chain[Math.min(depth, chain.length - 1)]!);
   const trimmed = trimWrappers(chain, frame, index, input.measure);
-  // Only wrappers under the pointer: the click is on what is, in effect, the frame's body.
   return trimmed.length ? layer(trimmed[0]!) : body();
 }
 
-/**
- * The double-click drill: one level deeper toward the layer under the
- * pointer, from the selection in that frame.
- */
 export function resolveDrillSelection(input: {
   frameId: string;
   index: LayerIndex;
@@ -323,11 +265,9 @@ export function resolveDrillSelection(input: {
   return next ? { kind: "layer", frameId, layerId: next } : null;
 }
 
-/** A double-click: the second press within this long and this close. */
 export const DOUBLE_CLICK_MS = 500;
 export const DOUBLE_CLICK_DISTANCE = 5;
 
-/** Whether a press counts as the second click of a double-click. */
 export const isDoubleClick = (
   previous: { time: number; x: number; y: number } | null,
   next: { time: number; x: number; y: number },
@@ -347,16 +287,10 @@ export function parentSelection(
     : { kind: "frame", frameId: item.frameId };
 }
 
-/** Text longer than this is cut, with an ellipsis, before it becomes a layer's label. */
 const LABEL_TEXT_LIMIT = 120;
-/** A text cut to the label limit, an ellipsis marking that it was cut. */
 const clipText = (text: string) =>
   text.length > LABEL_TEXT_LIMIT ? `${text.slice(0, LABEL_TEXT_LIMIT - 1).trimEnd()}…` : text;
 
-/**
- * A readable layer name for the layers panel, chips and comments. A text layer is named by its
- * text; a long one is cut with an ellipsis, and the panel's rows truncate it to their width.
- */
 export function layerLabel(index: LayerIndex, id: string): string {
   const node = index.nodes.get(id);
   if (!node) return "Layer";
@@ -367,7 +301,6 @@ export function layerLabel(index: LayerIndex, id: string): string {
     const layer = index.nodes.get(child);
     return layer?.type === "text" ? [layer.text] : [];
   });
-  // A rich block's runs are one text: a range can end inside a word.
   const text = index.richText.has(id)
     ? texts.join("").replace(/\s+/g, " ").trim()
     : texts
@@ -405,10 +338,6 @@ export function layerLabel(index: LayerIndex, id: string): string {
   return hint ? `${base} · ${hint.slice(0, 32)}` : base;
 }
 
-/**
- * Locked layers can't be selected on the canvas: a click lands on the nearest unlocked
- * ancestor above the outermost locked one (or on the frame).
- */
 export function unlockedHitLayer(index: LayerIndex, layerId: string | null): string | null {
   if (!layerId) return null;
   let result: string | null = layerId;
@@ -417,7 +346,6 @@ export function unlockedHitLayer(index: LayerIndex, layerId: string | null): str
   return result;
 }
 
-/** The frame under a world point, front-most first, with the point in that frame's pixels. */
 export function frameAtPoint<F extends Pick<DesignFrame, "x" | "y" | "width" | "height">>(
   frames: readonly F[],
   world: { x: number; y: number },
@@ -435,24 +363,13 @@ export function frameAtPoint<F extends Pick<DesignFrame, "x" | "y" | "width" | "
   return null;
 }
 
-/** Screen pixels a marquee travels before it selects anything. */
 export const MARQUEE_THRESHOLD = 5;
 
-/**
- * What a marquee selects. Without Cmd, a marquee that fully
- * contains a frame selects only the frames it touches. Otherwise fully covered frames are
- * selected, and a partly covered frame contributes the layers the box touches: its top-level
- * layers, or with Cmd the deepest ones, recursing into every container it does not fully
- * contain (a container whose children it misses is picked itself). Touching is enough; boxes
- * are what is visible after clipping (`layerRect`). Hidden and locked layers are skipped with
- * everything inside them.
- */
 export function marqueeSelection(input: {
   frames: readonly Pick<DesignFrame, "id" | "layers">[];
   rect: ScreenRect;
   deep: boolean;
   frameRect: (frameId: string) => ScreenRect | null;
-  /** A layer's visible box (clipped by its clipping ancestors and its frame), or null. */
   layerRect: (frameId: string, layerId: string) => ScreenRect | null;
   index: (frameId: string) => LayerIndex | undefined;
 }): CanvasSelectionItem[] {
@@ -472,7 +389,6 @@ export function marqueeSelection(input: {
     const index = input.index(frame.id);
     if (!index) continue;
     const pick = (layerId: string) => picked.push({ kind: "layer", frameId: frame.id, layerId });
-    /** Whether the layer or something inside it was picked. */
     const visit = (layerId: string): boolean => {
       const node = index.nodes.get(layerId);
       if (node?.type !== "element") return false;
@@ -495,7 +411,6 @@ export function marqueeSelection(input: {
   return picked;
 }
 
-/** Shift-marquee: what it picks toggles against the selection held before it. */
 export function toggleSelection(
   prior: readonly CanvasSelectionItem[],
   picked: readonly CanvasSelectionItem[],

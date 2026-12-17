@@ -96,7 +96,6 @@ function textOf(result: McpToolCallResult): string {
     .join("\n");
 }
 
-/** A driver reply that binds target bt-1 with the given tabs. */
 function bindingResult(tabs: ReadonlyArray<Record<string, unknown>>) {
   return {
     content: [

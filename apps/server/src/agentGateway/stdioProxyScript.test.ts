@@ -188,9 +188,6 @@ describe("agent gateway stdio proxy", () => {
         })}\n`,
       );
       await withTimeout(slowStarted.promise);
-      // A duplicate id must not steal the proxy's cancellation route from the
-      // first call. This test intentionally leaves the duplicate open so
-      // targeting the wrong fetch is visible.
       child.stdin.write(
         `${JSON.stringify({
           jsonrpc: "2.0",
@@ -310,9 +307,6 @@ describe("agent gateway stdio proxy", () => {
         }
       });
 
-      // The exchange is eager: by the time a provider command descendant can
-      // run, it inherits no real bearer and the ambient one-shot credential is
-      // already spent.
       await withTimeout(bootstrapStarted.promise);
       const runProviderDescendant = async (): Promise<unknown> => {
         const descendant = spawn(
@@ -332,8 +326,6 @@ describe("agent gateway stdio proxy", () => {
         await withTimeout(new Promise<void>((resolve) => descendant.once("exit", () => resolve())));
         return JSON.parse(output) as unknown;
       };
-      // Before the first MCP initialize/ping message, the proxy has already
-      // consumed the bootstrap and a peer descendant cannot win the race.
       expect(await runProviderDescendant()).toEqual({ status: 401, bearer: null });
 
       for (const id of ["first", "second"]) {
@@ -347,11 +339,111 @@ describe("agent gateway stdio proxy", () => {
         });
       }
 
-      // Replay remains impossible after normal MCP traffic as well.
       expect(await runProviderDescendant()).toEqual({ status: 401, bearer: null });
 
       expect(bootstrapExchanges).toBe(3);
       expect(forwardedRequests).toBe(2);
+      child.stdin.end();
+      await withTimeout(new Promise<void>((resolve) => child!.once("exit", () => resolve())));
+    } finally {
+      if (child) await stopChild(child);
+      if (server) await closeServer(server);
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([401, 503])("handles bootstrap HTTP %i", async (status) => {
+    const stateDir = mkdtempSync(join(tmpdir(), "synara-stdio-bootstrap-retry-"));
+    const firstBootstrapAnswered = deferred<void>();
+    let bootstrapExchanges = 0;
+    let forwardedRequests = 0;
+    let server: Server | undefined;
+    let child: ChildProcessWithoutNullStreams | undefined;
+
+    try {
+      server = createServer(async (request, response) => {
+        if (request.url === "/mcp/bootstrap") {
+          bootstrapExchanges += 1;
+          expect(request.headers.authorization).toBe("Bearer retry-bootstrap");
+          if (bootstrapExchanges === 1 || status === 401) {
+            response.statusCode = status;
+            response.end();
+            firstBootstrapAnswered.resolve(undefined);
+            return;
+          }
+          response.setHeader("Content-Type", "application/json");
+          response.end(JSON.stringify({ bearerToken: "retried-session-bearer" }));
+          return;
+        }
+        expect(request.headers.authorization).toBe("Bearer retried-session-bearer");
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(Buffer.from(chunk));
+        const message = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id: string };
+        forwardedRequests += 1;
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }));
+      });
+      await new Promise<void>((resolve, reject) => {
+        const onError = (error: Error) => reject(error);
+        server!.once("error", onError);
+        server!.listen(0, "127.0.0.1", () => {
+          server!.off("error", onError);
+          resolve();
+        });
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing test server address");
+
+      const scriptPath = await Effect.runPromise(
+        ensureAgentGatewayStdioProxyScript(stateDir).pipe(Effect.provide(NodeServices.layer)),
+      );
+      child = spawn(process.execPath, [scriptPath], {
+        env: {
+          PATH: process.env.PATH,
+          SYNARA_AGENT_GATEWAY_URL: `http://127.0.0.1:${address.port}/mcp`,
+          SYNARA_AGENT_GATEWAY_BOOTSTRAP_TOKEN: "retry-bootstrap",
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const responses = new Map<string, ReturnType<typeof deferred<Record<string, unknown>>>>();
+      let stdoutBuffer = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdoutBuffer += chunk;
+        let newlineIndex: number;
+        while ((newlineIndex = stdoutBuffer.indexOf("\n")) !== -1) {
+          const line = stdoutBuffer.slice(0, newlineIndex).trim();
+          stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+          if (!line) continue;
+          const message = JSON.parse(line) as Record<string, unknown>;
+          responses.get(String(message.id))?.resolve(message);
+        }
+      });
+      const ping = async (id: string): Promise<Record<string, unknown>> => {
+        const response = deferred<Record<string, unknown>>();
+        responses.set(id, response);
+        child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "ping" })}\n`);
+        return withTimeout(response.promise);
+      };
+
+      await withTimeout(firstBootstrapAnswered.promise);
+      if (status === 401) {
+        for (const id of ["first", "second", "third"]) {
+          expect(await ping(id)).toMatchObject({
+            id,
+            error: { message: expect.stringContaining("HTTP 401") },
+          });
+        }
+        expect(bootstrapExchanges).toBe(1);
+        expect(forwardedRequests).toBe(0);
+      } else {
+        let recovered = await ping("first");
+        if ("error" in recovered) recovered = await ping("second");
+        expect(recovered).toMatchObject({ jsonrpc: "2.0", result: {} });
+        expect(await ping("third")).toEqual({ jsonrpc: "2.0", id: "third", result: {} });
+        expect(bootstrapExchanges).toBe(2);
+        expect(forwardedRequests).toBe(2);
+      }
       child.stdin.end();
       await withTimeout(new Promise<void>((resolve) => child!.once("exit", () => resolve())));
     } finally {
@@ -370,7 +462,6 @@ describe("agent gateway stdio proxy", () => {
     try {
       server = createServer((request) => {
         if (request.url === "/mcp/bootstrap") bootstrapStarted.resolve(undefined);
-        // Intentionally never respond. Closing stdin must still stop the proxy.
       });
       await new Promise<void>((resolve, reject) => {
         const onError = (error: Error) => reject(error);

@@ -5,13 +5,11 @@ import { desktopFlavorFromBundleId } from "@synara/shared/betaFeatures";
 
 export const REMOTE_IMPORT_SUSPENSION_FILE = "remote-suspended-after-import.json";
 
-/** TLS/owner-pairing component and packaged Electron gates passed; release qualification is separate. */
 const REMOTE_V2_QUALIFIED = true;
 
 export function remoteConnectionsUnavailableReason(stateDir?: string): string | undefined {
   const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
   if (flavor === "production") {
-    // Stable needs both an explicit opt-in and a configured HTTPS account origin.
     const configuredAccountUrl = resolveConfiguredAccountUrl({});
     const accountUrl = configuredAccountUrl ? URL.parse(configuredAccountUrl) : null;
     if (
@@ -33,7 +31,6 @@ export function remoteConnectionsUnavailableReason(stateDir?: string): string | 
   return undefined;
 }
 
-// Keep existing non-Stable reporting behavior while applying the Stable rollout policy.
 export function accountLiveActivityEnabled(stateDir?: string): boolean {
   const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
   return flavor !== "production" || remoteConnectionsUnavailableReason(stateDir) === undefined;
@@ -46,8 +43,6 @@ export function requireRemoteConnections(stateDir?: string): void {
 
 export function accountProfileSyncUnavailableReason(): string | undefined {
   const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
-  // Stable and Remote offer account profiles on sign-in. Other hosts retain
-  // operator opt-in, and an explicit opt-out is honored in every flavor.
   const enabled =
     process.env.SYNARA_ACCOUNT_PROFILE_SYNC === "1" ||
     ((flavor === "production" || flavor === "remote") &&

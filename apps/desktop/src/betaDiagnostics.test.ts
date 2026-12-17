@@ -1,6 +1,3 @@
-// FILE: betaDiagnostics.test.ts
-// Purpose: Queue, sanitize, and flush behavior for Remote-only diagnostics.
-
 import { createServer, type Server } from "node:http";
 import {
   mkdtempSync,
@@ -159,7 +156,6 @@ describe("sanitizeBetaDiagnosticsPayload", () => {
         "beta.installed",
       ),
     ).toEqual({ kind: "beta", outcome: "fresh" });
-    // Outcomes of the retired Beta import and leave flows are dropped.
     for (const outcome of ["imported", "import-failed", "trash", "keep"]) {
       expect(
         sanitizeBetaDiagnosticsPayload(
@@ -171,7 +167,6 @@ describe("sanitizeBetaDiagnosticsPayload", () => {
         ),
       ).toEqual({ kind: "beta" });
     }
-    // An install payload under another event drops the outcome entirely.
     expect(
       sanitizeBetaDiagnosticsPayload({ kind: "beta", outcome: "fresh" }, "/tmp/x", "app.start"),
     ).toEqual({ kind: "beta" });
@@ -416,7 +411,6 @@ describe("BetaDiagnostics error tracking", () => {
       env: {},
       now: () => now,
     });
-    // Same message and no stack: identical fingerprint.
     diag.trackError("renderer", "same failure");
     diag.trackError("renderer", "same failure");
     expect(readQueue(root)).toHaveLength(1);
@@ -437,7 +431,6 @@ describe("BetaDiagnostics error tracking", () => {
       now: () => now,
     });
     for (let i = 0; i < 40; i += 1) {
-      // Distinct technical frames exercise the session cap without hashing message text.
       const error = new Error(`failure-${i}`);
       error.stack = `Error: ignored\n    at task (main.js:${i + 1}:1)`;
       diag.trackError("main", error);
@@ -519,7 +512,6 @@ describe("BetaDiagnostics", () => {
       outcome: "ok",
       targetVersion: "9.9.9-remote.2",
     });
-    // Same install id is reused across instances (persisted).
     expect(makeDiagnostics(root).installId).toBe(diag.installId);
   });
 
@@ -572,8 +564,6 @@ describe("BetaDiagnostics", () => {
   });
 
   it("keeps events tracked while a flush request is in flight", async () => {
-    // First request is held open until the test releases it; later requests
-    // answer immediately.
     const received: string[] = [];
     let firstRequest = true;
     let landed: () => void = () => {};
@@ -601,7 +591,6 @@ describe("BetaDiagnostics", () => {
     diag.track("app.start", { kind: "lifecycle" });
     const flushing = diag.flush();
     await requestLanded;
-    // Tracked while the fetch is still waiting for a response.
     diag.track("app.exit", { kind: "lifecycle" });
     release();
     await flushing;
@@ -651,7 +640,6 @@ describe("BetaDiagnostics", () => {
       diagnostics.track("app.exit", { kind: "lifecycle" });
       const current = diagnostics.flush();
       expect(requests).toHaveLength(2);
-      // A transport may settle after abort; it no longer owns this queue.
       requests[0]!.resolve(new Response(null, { status: 200 }));
       await revoked;
       diagnostics.track("app.start", { kind: "lifecycle" });
@@ -782,7 +770,6 @@ describe("BetaDiagnostics", () => {
     const pendingPath = join(root, "diagnostics", "install-pending");
     const first = makeDiagnostics(root);
     expect(first.hasInstallPending()).toBe(true);
-    // Relaunches keep the marker until the event is queued and cleared.
     const second = makeDiagnostics(root);
     expect(second.hasInstallPending()).toBe(true);
     expect(second.installId).toBe(first.installId);
@@ -898,8 +885,6 @@ describe("BetaDiagnostics", () => {
     expect(readFileSync(join(root, "diagnostics", "usage-last-day"), "utf8").trim()).toBe(
       "2026-09-24",
     );
-    // The next UTC day sends again (the server refreshes the snapshot file
-    // every 6h, so write a fresh one).
     const nextNow = new Date("2026-09-25T00:10:00.000Z");
     writeSnapshot(root, new Date(nextNow.getTime() - 60_000).toISOString());
     const diagNext = new BetaDiagnostics({
@@ -925,14 +910,11 @@ describe("BetaDiagnostics", () => {
       env: {},
       now: () => now,
     });
-    // Missing file: nothing queued.
     diag.maybeTrackDailyUsage();
     expect(readQueue(root)).toHaveLength(0);
-    // Corrupt file: nothing queued.
     writeFileSync(join(root, "diagnostics", "usage-snapshot.json"), "{not json");
     diag.maybeTrackDailyUsage();
     expect(readQueue(root)).toHaveLength(0);
-    // Stale (>12h old): nothing queued.
     writeSnapshot(root, new Date(now.getTime() - 13 * 60 * 60 * 1000).toISOString());
     diag.maybeTrackDailyUsage();
     expect(readQueue(root)).toHaveLength(0);
@@ -964,8 +946,6 @@ describe("resolveBetaDiagnosticsEndpoint", () => {
         SYNARA_BETA_DIAGNOSTICS_URL: "https://staging.example.workers.dev",
       }),
     ).toBe("https://staging.example.workers.dev");
-    // Loopback http targets are allowed for local worker development; other
-    // plain-http overrides are ignored.
     expect(
       resolveBetaDiagnosticsEndpoint({ SYNARA_BETA_DIAGNOSTICS_URL: "http://127.0.0.1:8787" }),
     ).toBe("http://127.0.0.1:8787");
@@ -983,7 +963,6 @@ describe("resolveBetaDiagnosticsEndpoint", () => {
   });
 
   it("rejects loopback lookalikes and unparseable overrides", () => {
-    // A prefix match would let these through; the hostname must be exact.
     for (const override of [
       "http://localhost.evil.com",
       "http://localhost@evil.com",
@@ -1153,7 +1132,6 @@ describe("Remote diagnostics", () => {
     diagnostics.track("app.start", { kind: "lifecycle" });
     diagnostics.trackError("main", new Error("boom"));
     expect(existsSync(queuePath)).toBe(false);
-    // A saved off choice must discard a queue left by a previous interrupted process.
     writeFileSync(queuePath, "old queued diagnostics\n");
     const restoredOff = new BetaDiagnostics({
       homeDir: root,

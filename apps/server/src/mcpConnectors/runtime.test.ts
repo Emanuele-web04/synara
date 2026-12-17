@@ -100,7 +100,6 @@ function makeRuntime(
   };
 }
 
-/** Drives the mocked SDK through one sign-in and returns the issued state. */
 function mockSignIn(tokens: Record<string, unknown>, resourceMetadata?: { resource: string }) {
   mocks.auth.mockImplementation(async (provider, options) => {
     if (options.authorizationCode === undefined) {
@@ -109,7 +108,6 @@ function mockSignIn(tokens: Record<string, unknown>, resourceMetadata?: { resour
         resourceMetadata,
         authorizationServerMetadata: { issuer: "https://auth.example.com" },
       });
-      // The SDK registers a client only when none was provided.
       if (!(await provider.clientInformation())) {
         mocks.registered();
         provider.saveClientInformation({ client_id: "client-1" });
@@ -430,7 +428,6 @@ describe("McpConnectorRuntime with the user's own OAuth app", () => {
       userClient: true,
     });
 
-    // Reconnecting needs no credentials: the saved app is reused.
     await expect(harness.runtime.connect({ presetId: "slack" })).resolves.toMatchObject({
       connector: null,
     });
@@ -580,7 +577,6 @@ describe("McpConnectorRuntime.forward", () => {
       refreshToken: "refresh-1",
       resource: "https://mcp.example.com/mcp",
     });
-    // The refresh response omitted the refresh token; the old one is kept.
     expect(JSON.parse(harness.saved()!).connectors[0].oauth.tokens).toMatchObject({
       access_token: "access-2",
       issuer: "https://auth.example.com",
@@ -646,7 +642,6 @@ describe("McpConnectorRuntime.forward", () => {
       const first = harness.runtime.forward(connector.connectorId, { method: "POST", body: call });
       const second = harness.runtime.forward(connector.connectorId, { method: "POST", body: call });
       await vi.waitFor(() => expect(mocks.forward).toHaveBeenCalledTimes(2));
-      // The first call's refresh finishes before the second call sees its 401.
       staleReplies[0]!.resolve(unauthorized);
       await expect(first).resolves.toEqual(ok({ token: "access-2" }));
       if (expired) {
@@ -762,7 +757,6 @@ describe("McpConnectorRuntime.forward", () => {
     });
     expect(harness.runtime.list()[0]?.status).toBe("needs-auth");
     expect(harness.published.at(-1)).toEqual([]);
-    // Later calls fail fast without contacting the vendor.
     mocks.forward.mockClear();
     await harness.runtime.forward(connector.connectorId, { method: "POST", body: call });
     expect(mocks.forward).not.toHaveBeenCalled();
@@ -795,7 +789,6 @@ describe("McpConnectorRuntime.forward", () => {
     });
     await vi.waitFor(() => expect(mocks.refreshAuthorization).toHaveBeenCalled());
 
-    // The user signs in again before the old refresh token is rejected.
     harness.advance(1_000);
     await connectSupabase(harness);
     failRefresh(new InvalidGrant("revoked"));
@@ -1009,7 +1002,6 @@ describe("McpConnectorRuntime persistence", () => {
             status: "connected",
             createdAt: "2026-10-14T10:00:00.000Z",
             updatedAt: "2026-10-14T10:00:00.000Z",
-            // An OAuth connector without tokens cannot be used.
             oauth: null,
           },
           {
@@ -1032,5 +1024,56 @@ describe("McpConnectorRuntime persistence", () => {
     expect(
       (JSON.parse(encodeConnectorsDocument(document)) as { connectors: unknown[] }).connectors,
     ).toHaveLength(3);
+  });
+});
+
+describe("McpConnectorRuntime connects from a paired device", () => {
+  const url = "https://mcp.example.com/fixture?tenant=test";
+  const signInWithResource = (resource?: string) =>
+    mocks.auth.mockImplementation(async (provider) => {
+      const page = new URL("https://auth.example.com/authorize");
+      page.searchParams.set("state", await provider.state());
+      if (resource) page.searchParams.set("resource", resource);
+      provider.redirectToAuthorization(page);
+      return "REDIRECT";
+    });
+
+  it("signs in to a URL the device typed, path and query included", async () => {
+    const { runtime } = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "oauth" });
+    signInWithResource(url);
+    await expect(runtime.connect({ url }, { pairedDevice: true })).rejects.toMatchObject({
+      code: "mcp-connector-owner-approval-required",
+    });
+    const started = await runtime.connect(
+      { url },
+      { pairedDevice: true, urlFromPairedDevice: true },
+    );
+    expect(new URL(started.authorizationUrl!).searchParams.get("resource")).toBe(url);
+  });
+
+  it("reconnects by id on the saved URL, which a paired device never learns", async () => {
+    const { runtime } = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const { connector } = await runtime.connect({ url, name: "Fixture" });
+    mocks.probe.mockResolvedValue({ kind: "oauth" });
+    signInWithResource();
+
+    await expect(
+      runtime.reconnect(connector!.connectorId, {
+        pairedDevice: true,
+        urlFromPairedDevice: true,
+      }),
+    ).rejects.toMatchObject({ code: "mcp-connector-owner-approval-required" });
+    const owner = await runtime.reconnect(connector!.connectorId);
+    expect(owner.authorizationUrl).not.toBeNull();
+    expect(mocks.auth).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ serverUrl: url }),
+    );
+    expect(runtime.list()).toHaveLength(1);
+    await expect(runtime.reconnect("missing")).rejects.toThrow(
+      "This connector is no longer connected.",
+    );
   });
 });

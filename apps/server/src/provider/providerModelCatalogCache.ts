@@ -1,14 +1,3 @@
-/**
- * Durable provider model catalog cache.
- *
- * The in-memory discovery cache (providerModelDiscoveryCache.ts) forgets
- * everything on restart, so the first picker open after boot paid full CLI/ACP
- * discovery again. Persisting catalog snapshots to `stateDir` lets a restart
- * serve last-known models instantly while stale-while-revalidate refreshes
- * them in the background. The file is never authoritative over fresh probes.
- *
- * @module providerModelCatalogCache
- */
 import { ProviderListModelsResult } from "@synara/contracts";
 import { Cause, Effect, FileSystem, Schema } from "effect";
 import * as path from "node:path";
@@ -16,14 +5,13 @@ import * as path from "node:path";
 import { writeFileStringAtomically } from "../atomicWrite";
 
 export interface PersistedModelCatalogEntry {
-  /** Serialized ProviderModelDiscoveryCacheKey, including Claude's runtime version. */
   readonly key: string;
   readonly result: ProviderListModelsResult;
   readonly storedAt: number;
 }
 
 const PersistedModelCatalogs = Schema.Struct({
-  version: Schema.Literals([1, 2]),
+  version: Schema.Literals([1, 2, 3]),
   entries: Schema.Array(
     Schema.Struct({
       key: Schema.String,
@@ -37,12 +25,19 @@ const decodePersistedModelCatalogs = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PersistedModelCatalogs),
 );
 
+function isPiCatalogKey(key: string): boolean {
+  try {
+    const decoded: unknown = JSON.parse(key);
+    return Array.isArray(decoded) && decoded[0] === "pi";
+  } catch {
+    return false;
+  }
+}
+
 export function resolveProviderModelCatalogCachePath(input: { readonly stateDir: string }): string {
   return path.join(input.stateDir, "provider-models", "catalogs.json");
 }
 
-// Ignore unreadable or malformed snapshots so the server still boots and falls
-// back to fresh discovery.
 export const readProviderModelCatalogCache = (filePath: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -58,9 +53,14 @@ export const readProviderModelCatalogCache = (filePath: string) =>
     }
 
     return yield* decodePersistedModelCatalogs(trimmed).pipe(
-      // V1 did not distinguish complete catalogs from fallbacks. Retire that
-      // disposable snapshot once; normal lookups rediscover lazily with backoff.
-      Effect.map((persisted) => (persisted.version === 2 ? persisted.entries : [])),
+      // V1 snapshots did not mark fallbacks and V2 could keep Pi catalogs from before extension auth settled; retire them once.
+      Effect.map((persisted) => {
+        if (persisted.version === 3) return persisted.entries;
+        if (persisted.version === 2) {
+          return persisted.entries.filter((entry) => !isPiCatalogKey(entry.key));
+        }
+        return [];
+      }),
       Effect.matchCauseEffect({
         onFailure: (cause) =>
           Effect.logWarning("failed to parse provider model catalog cache, ignoring", {
@@ -78,5 +78,5 @@ export const writeProviderModelCatalogCache = (input: {
 }) =>
   writeFileStringAtomically({
     filePath: input.filePath,
-    contents: `${JSON.stringify({ version: 2, entries: input.entries }, null, 2)}\n`,
+    contents: `${JSON.stringify({ version: 3, entries: input.entries }, null, 2)}\n`,
   });

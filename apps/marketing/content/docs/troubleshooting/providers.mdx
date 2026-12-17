@@ -140,7 +140,9 @@ Then point Synara at the intended executable or remove the custom path to restor
 
 ## Provider is outdated
 
-Synara recognizes common installation sources and may present an appropriate update action. The update method still belongs to the provider installation.
+In **Settings → Providers → Updates**, enable **Automatic CLI update checks**. When Synara confirms that a newer CLI version is available and can update the detected installation, it shows a notification with **Review updates** and **Update all**. Review updates opens the settings list, where you can update a provider individually.
+
+Some providers manage their own release channel. For example, a native Claude Code installation can follow either the stable or latest channel. Synara leaves the update action on the agent’s settings row when it recognizes the installation but cannot verify the latest version for its channel. See [Claude Code updates](/docs/providers/claude-code#updating).
 
 Use the provider’s documented update path, then:
 

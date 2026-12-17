@@ -1,4 +1,5 @@
 import { importedUserMessageText } from "@synara/shared/threadTranscript";
+import { QUIT_RESUME_INTERRUPT_COMMAND_PREFIX } from "@synara/shared/turnResume";
 import { isDeepStrictEqual } from "node:util";
 import type {
   OrchestrationCommand,
@@ -9,6 +10,7 @@ import type {
   OrchestrationThreadPullRequestLink,
   ProjectKind,
   ThreadGoalAchievement,
+  ThreadId,
 } from "@synara/contracts";
 import {
   ASYNC_USER_INPUT_ALREADY_ANSWERED,
@@ -31,7 +33,10 @@ import {
   deriveAssociatedWorktreeMetadataPatch,
   workspaceRootsEqual,
 } from "@synara/shared/threadWorkspace";
-import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
+import {
+  collectArchivedWithThread,
+  collectRestoredWithThread,
+} from "@synara/shared/threadHierarchy";
 import {
   findPullRequestLink,
   linkPullRequest,
@@ -47,6 +52,7 @@ import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import {
   collectTailTurnIds,
+  failedTailTurnHintFor,
   resolveTailUserMessageEditTarget,
 } from "@synara/shared/conversationEdit";
 import { Effect } from "effect";
@@ -56,6 +62,7 @@ import { computerActivationMetadata } from "../computer/computerActivation.ts";
 import {
   NATIVE_REVIEW_ATTACHMENTS_UNSUPPORTED,
   OrchestrationCommandInvariantError,
+  STEER_TARGET_TURN_NOT_RUNNING,
   threadModelSelectionChangedDetail,
 } from "./Errors.ts";
 import { projectEvent } from "./projector.ts";
@@ -103,7 +110,6 @@ import {
   threadTurnWasStopped,
 } from "./commandInvariants.ts";
 
-/** A targeted Stop must not inherit ownership from a newer admitted send. */
 function isDifferentUsageLimitStopTarget(
   thread: OrchestrationThread,
   turnId: TurnId | undefined,
@@ -120,14 +126,9 @@ function isDifferentUsageLimitStopTarget(
 }
 
 const nowIso = () => new Date().toISOString();
-// Commands from the web client always carry an explicit assistantDeliveryMode;
-// this default only covers legacy/omitted fields. Streaming is the safe fallback:
-// an unrecorded preference should degrade to live output, never to a silent
-// buffer that withholds the whole assistant message until turn completion.
+// The web always sends a mode; the default covers legacy fields and falls back to streaming, never a silent buffer.
 const DEFAULT_ASSISTANT_DELIVERY_MODE = "streaming" as const;
 const GROUP_CONTAINER_PROJECT_KIND_SET = new Set<ProjectKind>(["studio", "group"]);
-// Kinds that claim exclusive ownership of a workspace root. Chat containers are excluded: they
-// use placeholder roots (e.g. the home dir) that legitimately coexist with real projects.
 const WORKSPACE_OWNING_PROJECT_KIND_SET = new Set<ProjectKind>(["project", "studio", "group"]);
 
 function validateSidechatExecutionAvailable(
@@ -144,8 +145,6 @@ function validateSidechatExecutionAvailable(
     : Effect.void;
 }
 
-// A standalone sidechat is a top-level, user-created thread in the project's own checkout:
-// no source thread to fork or return to, no parent, no worktree or branch switch.
 function validateStandaloneSidechatCreate(
   command: Extract<OrchestrationCommand, { type: "thread.create" }>,
 ) {
@@ -184,12 +183,6 @@ function validateAutoRuntimeMode(
       );
 }
 
-/**
- * A same-thread provider handoff restarts the session on another provider or
- * another account of the same one, so it shares Hand off's preconditions: no
- * running turn, pending approval, or pending question the new session could
- * not settle.
- */
 function validateProviderHandoff(
   command: Extract<OrchestrationCommand, { type: "thread.meta.update" }>,
   thread: OrchestrationThread,
@@ -243,10 +236,6 @@ function withEventBase(
   };
 }
 
-/**
- * One `thread.meta-updated` carrying the full PR link list and the current PR derived from it,
- * or no event when nothing changed (background refreshes must not append no-op events).
- */
 function pullRequestLinksEvent(input: {
   readonly command: Pick<OrchestrationCommand, "commandId">;
   readonly thread: OrchestrationThread;
@@ -273,11 +262,7 @@ function pullRequestLinksEvent(input: {
   ];
 }
 
-/**
- * Clients built before PR links still send `thread.meta.update { lastKnownPr }`. A PR is an
- * explicit user link; `null` used to clear the single slot, so it now clears only the
- * branch-managed links and keeps explicit ones.
- */
+/** Old clients still send lastKnownPr; null now clears only branch-managed links and keeps explicit ones. */
 function legacyPullRequestPatch(
   thread: OrchestrationThread,
   lastKnownPr: OrchestrationThreadPullRequest | null | undefined,
@@ -408,9 +393,7 @@ function validateProjectPinLimit(input: {
   readonly wasPinned?: boolean;
   readonly staleProjectIds?: ReadonlySet<string>;
 }): Effect.Effect<void, OrchestrationCommandInvariantError> {
-  // The kind invariant must hold for the EFFECTIVE pin state, not only when the command sets
-  // isPinned: a kind-only update (e.g. project -> studio) would otherwise carry an existing pin
-  // onto a kind that can never be pinned.
+  // Check the kind invariant on the effective pin state; a kind-only update would otherwise carry a pin onto an unpinnable kind.
   const nextIsPinned = input.command.isPinned ?? input.wasPinned ?? false;
   if (nextIsPinned && input.nextKind !== "project") {
     return Effect.fail(
@@ -525,8 +508,6 @@ function resolveCreatedThreadWorkspaceMetadata(
       envMode: "local" as const,
       branch: null,
       worktreePath: null,
-      // Backward compatibility: older Studio clients sent "Use a folder" through
-      // worktreePath. Preserve that folder while stripping its worktree semantics.
       workingDirectory:
         command.workingDirectory !== undefined ? command.workingDirectory : command.worktreePath,
       associatedWorktreePath: null,
@@ -556,16 +537,7 @@ function resolveCreatedThreadWorkspaceMetadata(
   };
 }
 
-/**
- * Stamps authoritative goal timestamps for `thread.meta.update`. `goalAchieved`
- * takes precedence over everything: it records a ThreadGoalAchievement (with
- * pause-adjusted elapsed time, anchored to the thread's latest turn) and clears
- * the goal in the same event. A goal change takes precedence over `goalPaused`
- * in the same command: a newly set goal starts the pursuit clock, an edit of an
- * existing goal keeps the running clock and pause state, and clearing resets
- * everything. Pause freezes the clock at `goalPausedAt`; resume rebases
- * `goalStartedAt` so the paused span is excluded from the elapsed time.
- */
+/** goalAchieved beats a goal change, which beats goalPaused; resume rebases goalStartedAt to exclude the paused span. */
 function resolveThreadGoalPatch(
   command: Extract<OrchestrationCommand, { type: "thread.meta.update" }>,
   currentThread: OrchestrationThread,
@@ -702,10 +674,15 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
   command,
   readModel,
   workspacePaths,
+  backgroundTaskThreadIds,
+  readLiveSteerTurn,
 }: {
   readonly command: OrchestrationCommand;
+  readonly backgroundTaskThreadIds?: ReadonlySet<ThreadId> | undefined;
+  readonly readLiveSteerTurn?:
+    | ((ownerThreadId: ThreadId) => Effect.Effect<TurnId | undefined>)
+    | undefined;
   readonly readModel: OrchestrationReadModel;
-  /** Reserved container roots; when provided, space assignment rejects legacy chat containers. */
   readonly workspacePaths?: SpaceAssignmentWorkspacePaths | undefined;
 }): Effect.fn.Return<
   Omit<OrchestrationEvent, "sequence"> | ReadonlyArray<Omit<OrchestrationEvent, "sequence">>,
@@ -1008,8 +985,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
 
     case "space.meta.update": {
       const existingSpace = yield* requireSpace({ readModel, command, spaceId: command.spaceId });
-      // Fields equal to the current value are not changes: a Save with nothing edited (or a
-      // rename that resends the icon) must not append an event or bump updatedAt.
       const nextName =
         command.name !== undefined && command.name !== existingSpace.name
           ? command.name
@@ -1085,9 +1060,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
     case "space.delete": {
       yield* requireSpace({ readModel, command, spaceId: command.spaceId });
       const occurredAt = nowIso();
-      // The deletion event owns the re-filing invariant. Projectors clear every matching
-      // assignment in one pass, avoiding an unbounded event fanout for large spaces while
-      // still including soft-deleted projects that a recovery flow could resurrect.
+      // Projectors clear every matching assignment in one pass, avoiding event fanout, and include soft-deleted projects a recovery could resurrect.
       return {
         ...withEventBase({
           aggregateKind: "space",
@@ -1109,8 +1082,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         if (seenProjectIds.has(projectId)) continue;
         seenProjectIds.add(projectId);
         const project = yield* requireProject({ readModel, command, projectId });
-        // Already-filed and concurrently-deleted projects are settled, not errors: the
-        // batch stays atomic for real failures without rejecting a raced retry.
         if (project.deletedAt !== null || project.spaceId === command.spaceId) continue;
         if ((project.kind ?? "project") !== "project") {
           return yield* new OrchestrationCommandInvariantError({
@@ -1165,9 +1136,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         additionalFolders,
       });
       if (nextProjectKind === "project") {
-        // The app-managed Studio container owns its root exclusively and is never retired here:
-        // silently deleting it would orphan Studio threads, so adding its folder as a project
-        // is rejected outright.
+        // The Studio container owns its root and is never retired here; deleting it would orphan Studio threads.
         const existingStudioProject = listActiveProjectsByWorkspaceRoot(
           readModel,
           command.workspaceRoot,
@@ -1197,8 +1166,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         }
 
         for (const staleProject of staleProjects) {
-          // A removed folder can leave an active project shell with no live threads.
-          // Retire that stale shell so re-adding the same folder creates a fresh project.
           events.push({
             ...withEventBase({
               aggregateKind: "project",
@@ -1215,9 +1182,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         }
       }
       if (isGroupContainerKind(nextProjectKind)) {
-        // Cross-kind on purpose: a regular project already using this root would otherwise
-        // coexist with the group container, breaking workspace-root-to-project uniqueness
-        // that shell snapshot mapping and duplicate recovery rely on.
+        // Cross-kind on purpose: a regular project on this root would break the root-to-project uniqueness shell mapping and recovery rely on.
         const existingOwningProject = listActiveProjectsByWorkspaceRoot(
           readModel,
           command.workspaceRoot,
@@ -1238,8 +1203,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         staleProjectIds: new Set(staleProjects.map((project) => project.id)),
       });
 
-      // Filing a new project into the requested space is best-effort: creation must never
-      // fail because the space raced a delete, so an unusable target degrades to Void.
       const requestedSpace =
         command.spaceId != null ? findSpaceById(readModel, command.spaceId) : undefined;
       const creationSpaceId =
@@ -1334,8 +1297,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           detail: "The legacy Chats container workspace root cannot be changed.",
         });
       }
-      // Relocating the primary folder, editing the extra ones, or changing the kind must
-      // leave a valid folder set.
       if (
         command.workspaceRoot !== undefined ||
         command.additionalFolders !== undefined ||
@@ -1349,9 +1310,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         });
       }
       if (effectiveSpaceId !== null) {
-        // Assignability is an invariant of the resulting row, not only of commands that
-        // explicitly set spaceId. Metadata-only updates must not turn an already-filed
-        // project into the legacy Home/Chats container while retaining its space.
+        // Assignability is an invariant of the resulting row; metadata-only updates must not turn a filed project into the Home container.
         yield* requireSpaceAssignableProject({
           command,
           projectTitle: command.title ?? existingProject.title,
@@ -1384,10 +1343,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           detail: "Project is already assigned to this space.",
         });
       }
-      // Ownership must hold for the project's *effective* root, not only when the root field is
-      // present on the command: a kind-only update (e.g. chat -> studio) would otherwise slip a
-      // second workspace-owning project onto a root that a project- or studio-kind row already
-      // claims, bypassing the same cross-kind rule project.create enforces.
+      // Check ownership on the effective root; a kind-only update could otherwise put a second owner on an already claimed root.
       const ownershipMayChange =
         command.workspaceRoot !== undefined ||
         (command.kind !== undefined && command.kind !== (existingProject.kind ?? "project"));
@@ -1479,10 +1435,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
-      // Provider-native threads mirror subagents the provider already runs;
-      // Synara never starts a session for them, so the Auto-mode capability
-      // check can only reject the projection (and durably poison the runtime
-      // journal replaying it), never prevent an unverified Auto session.
+      // Provider-native threads mirror subagents the provider runs; the Auto check could only reject the projection and poison the journal replay.
       if (command.creationSource !== "provider_native") {
         yield* validateAutoRuntimeMode(command, command.modelSelection, command.runtimeMode);
       }
@@ -1524,7 +1477,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           subagentNickname: command.subagentNickname,
           subagentRole: command.subagentRole,
           forkSourceThreadId: null,
-          // A standalone sidechat starts its inactivity clock at creation, like a forked one.
           ...(sidechatContext !== null
             ? {
                 sidechatContext,
@@ -1532,8 +1484,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
                 sidechatExpiredAt: null,
               }
             : {}),
-          // A PR carried into a new thread comes from the PR checkout flow (or a draft that
-          // inherited it), so it is an explicit link that branch discovery must not drop.
           lastKnownPr: command.lastKnownPr ?? null,
           pullRequests: command.lastKnownPr
             ? linkPullRequest([], {
@@ -1630,11 +1580,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         },
       };
 
-      // Imported messages keep their source-thread timestamps so the transcript still
-      // reads chronologically. They are not activity in this thread: the retention
-      // clock floors on the new thread's own createdAt/updatedAt (see
-      // `threadRetention.getThreadLastActivityMs`) so a handoff of an old
-      // conversation is never born past the retention cutoff.
+      // Imported messages keep source timestamps; retention floors on the thread's own createdAt so a handoff is never born past the cutoff.
       const importedMessageEvents: ReadonlyArray<Omit<OrchestrationEvent, "sequence">> =
         command.importedMessages.map((message) => ({
           ...withEventBase({
@@ -1724,8 +1670,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           subagentNickname: null,
           subagentRole: null,
           forkSourceThreadId: command.sourceThreadId,
-          // Resolved against the source lazily, at the provider fork: an
-          // unknown or mid-turn point falls back to the imported transcript.
           ...(command.throughMessageId !== undefined
             ? { forkSourceMessageId: command.throughMessageId }
             : {}),
@@ -1738,11 +1682,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         },
       };
 
-      // Imported messages keep their source-thread timestamps so the transcript still
-      // reads chronologically. They are not activity in this thread: the retention
-      // clock floors on the new thread's own createdAt/updatedAt (see
-      // `threadRetention.getThreadLastActivityMs`) so a fork of an old conversation
-      // is never born past the retention cutoff.
+      // Imported messages keep source timestamps; retention floors on the thread's own createdAt so a fork is never born past the cutoff.
       if (
         command.importedMessages === "source-thread" &&
         (command.sidechatSourceThreadId !== sourceThread.id ||
@@ -1883,7 +1823,8 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
     }
 
     case "thread.delete": {
-      const thread = yield* requireThread({
+      const getThreadForDelete = command.requireActive ? requireThreadNotArchived : requireThread;
+      const thread = yield* getThreadForDelete({
         readModel,
         command,
         threadId: command.threadId,
@@ -1932,13 +1873,14 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         threadId: command.threadId,
       });
       const occurredAt = nowIso();
-      // Subagent threads are only reachable through their parent, so archiving a
-      // thread archives its still-active subagent subtree with it. The commanded
-      // thread goes last: the command receipt records the final event's aggregate.
-      const subagentThreadIds = collectSubagentDescendants(readModel.threads, command.threadId)
-        .filter((thread) => thread.deletedAt === null && (thread.archivedAt ?? null) === null)
-        .map((thread) => thread.id);
-      return [...subagentThreadIds, command.threadId].flatMap(
+      // Archiving a parent archives its active subagent subtree; the commanded thread goes last because the receipt records the final aggregate.
+      const familyThreadIds = collectArchivedWithThread(
+        readModel.threads,
+        command.threadId,
+        command.includeAgentCreatedChildren === true,
+        backgroundTaskThreadIds,
+      ).map((thread) => thread.id);
+      return [...familyThreadIds, command.threadId].flatMap(
         (threadId): Array<Omit<OrchestrationEvent, "sequence">> => {
           const review = readModel.threads.find(
             (entry) => entry.id === threadId,
@@ -1982,13 +1924,11 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         threadId: command.threadId,
       });
       const occurredAt = nowIso();
-      // Restoring a parent brings back the subagent subtree that was archived with
-      // it. The commanded thread goes last: the command receipt records the final
-      // event's aggregate.
-      const subagentThreadIds = collectSubagentDescendants(readModel.threads, command.threadId)
-        .filter((thread) => thread.deletedAt === null && (thread.archivedAt ?? null) !== null)
-        .map((thread) => thread.id);
-      return [...subagentThreadIds, command.threadId].map(
+      // Restoring a parent restores its archived subagent subtree; the commanded thread goes last because the receipt records the final aggregate.
+      const familyThreadIds = collectRestoredWithThread(readModel.threads, command.threadId).map(
+        (thread) => thread.id,
+      );
+      return [...familyThreadIds, command.threadId].map(
         (threadId): Omit<OrchestrationEvent, "sequence"> => ({
           ...withEventBase({
             aggregateKind: "thread",
@@ -2045,8 +1985,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         }
       }
       const project = readModel.projects.find((candidate) => candidate.id === thread.projectId);
-      // Provider-native threads: see thread.create — the selection mirrors the
-      // provider's own subagent, so the Auto-mode capability check doesn't apply.
       if (command.modelSelection !== undefined && thread.creationSource !== "provider_native") {
         yield* validateAutoRuntimeMode(command, command.modelSelection, thread.runtimeMode);
       }
@@ -2060,8 +1998,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       }
       const occurredAt = nowIso();
       const goalPatch = resolveThreadGoalPatch(command, thread, occurredAt);
-      // Recheck admission inside the serialized command: stale clients may now
-      // be editing an existing goal or a thread that has already started work.
       const startsWithMessage =
         command.goalStartBehavior === "start-with-message" &&
         command.goal !== undefined &&
@@ -2132,8 +2068,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       };
       if (!startsWithMessage) return metadataEvent;
 
-      // The engine has already materialized large objectives. The same bounded
-      // reference is recorded in the message; no second raw-goal payload is sent.
       const goal = goalPatch.goal!;
       const messageId = MessageId.makeUnsafe(`goal:${command.commandId}`);
       const messageEvent = userMessageUpsertEvent({
@@ -2183,7 +2117,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
 
     case "thread.pull-request.link": {
       const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
-      // Command-created links may arrive after the user has already unlinked the PR.
       if (
         command.source === "created" &&
         findPullRequestLink(thread.pullRequests, command.pullRequest.url)?.dismissedAt != null
@@ -2360,6 +2293,14 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
+      if (
+        command.planApprovalTurnId !== undefined &&
+        (thread.interactionMode !== "plan" ||
+          command.interactionMode !== "default" ||
+          thread.session?.activeTurnId !== command.planApprovalTurnId)
+      ) {
+        return [];
+      }
       const occurredAt = nowIso();
       return {
         ...withEventBase({
@@ -2373,6 +2314,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           threadId: command.threadId,
           previousInteractionMode: thread.interactionMode,
           interactionMode: command.interactionMode,
+          ...(command.planApprovalTurnId !== undefined ? { reason: "plan-approved" } : {}),
           updatedAt: occurredAt,
         },
       };
@@ -2386,8 +2328,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       });
       yield* validateSidechatExecutionAvailable(command, targetThread);
       const gatewayCompletion = command.gatewayCompletionPrecondition;
-      // Stop and session-stop requests record this turn's cancellation. A stopped
-      // session status alone is not one: idle provider runtimes are released routinely.
       if (
         gatewayCompletion !== undefined &&
         (targetThread.archivedAt != null ||
@@ -2409,8 +2349,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           detail: "The delegated wave no longer owns an idle creator thread.",
         });
       }
-      // Native reviews accept only their review target, never prompt attachments.
-      // Reject before message acceptance so callers can preserve and resend the draft.
       if (command.reviewTarget !== undefined && command.message.attachments.length > 0) {
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
@@ -2418,8 +2356,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         });
       }
       if (command.resumePrecondition !== undefined) {
-        // Quit-resume continuations are only valid while the thread is exactly as
-        // it was recorded; checked here so it holds inside the serialized dispatch.
         const violation = threadResumePreconditionViolation(
           targetThread,
           command.resumePrecondition,
@@ -2457,8 +2393,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
             detail: "This asynchronous question is unavailable in this Codex thread.",
           });
         }
-        // Serialized command admission makes concurrent answers from multiple
-        // clients a single durable submission, even with different command ids.
         if (questionMessage.asyncUserInput.response) {
           return yield* new OrchestrationCommandInvariantError({
             commandType: command.type,
@@ -2488,9 +2422,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           detail: "The question response exceeds the maximum message length.",
         });
       }
-      // A quit-resume command is planned just before commands are admitted.
-      // Respect settings changed before its serialized dispatch instead of
-      // replaying the planner's stale permission or interaction mode.
+      // Respect settings changed since the resume was planned instead of replaying the planner's stale permission or interaction mode.
       const runtimeMode =
         command.resumePrecondition === undefined &&
         gatewayCompletion === undefined &&
@@ -2552,6 +2484,29 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
               : `Subagent '${targetThread.id}' is no longer running.`,
         });
       }
+      if (dispatchMode === "steer" && command.expectedActiveTurnId !== undefined) {
+        if (command.reviewTarget !== undefined) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: "A review cannot steer an existing turn.",
+          });
+        }
+        const projectedTurnId = isThreadRunning ? targetThread.session?.activeTurnId : undefined;
+        // The serialized projection can lag the provider's terminal event.
+        const liveTurnId =
+          readLiveSteerTurn && projectedTurnId === command.expectedActiveTurnId
+            ? yield* readLiveSteerTurn(targetThread.parentThreadId ?? targetThread.id)
+            : projectedTurnId;
+        if (
+          projectedTurnId !== command.expectedActiveTurnId ||
+          liveTurnId !== command.expectedActiveTurnId
+        ) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: STEER_TARGET_TURN_NOT_RUNNING,
+          });
+        }
+      }
       // Subagent threads never queue: their messages steer the running child task
       // through the parent session, so deferring until the turn settles would
       // deliver the message only after the subagent already finished.
@@ -2604,11 +2559,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           ...(command.message.skills !== undefined ? { skills: command.message.skills } : {}),
           ...(command.message.mentions !== undefined ? { mentions: command.message.mentions } : {}),
           dispatchMode,
-          // Explicit "user" (not absent): edit-resends replay through a fresh
-          // server-side turn.start without an origin, and the projection
-          // upsert coalesces absent origins — a human resend of a message
-          // originally dispatched by an automation/agent must overwrite the
-          // stale origin instead of inheriting it.
+          // Explicit "user", not absent: the projection coalesces absent origins, so a human resend would inherit a stale automation origin.
           dispatchOrigin: command.dispatchOrigin ?? "user",
           startsNewTurn: dispatchMode !== "steer" || !isThreadRunning || shouldQueue,
           turnId: null,
@@ -2629,6 +2580,9 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         ...computerActivationMetadata({ ...command, userMessageText: command.message.text }),
         assistantDeliveryMode: command.assistantDeliveryMode ?? DEFAULT_ASSISTANT_DELIVERY_MODE,
         dispatchMode,
+        ...(dispatchMode === "steer" && command.expectedActiveTurnId !== undefined
+          ? { expectedActiveTurnId: command.expectedActiveTurnId }
+          : {}),
         dispatchOrigin: command.dispatchOrigin ?? "user",
         runtimeMode,
         interactionMode,
@@ -3175,6 +3129,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         messageId: command.messageId,
         activeTurnId:
           thread.session?.status === "running" ? (thread.session.activeTurnId ?? null) : null,
+        failedTailTurn: failedTailTurnHintFor(thread.latestTurn),
       });
       if (!editTarget.editable) {
         return yield* new OrchestrationCommandInvariantError({
@@ -3336,8 +3291,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           detail: refusal,
         });
       }
-      // The provider reactor reads the linked transcript and picks the target:
-      // resend a request that never started a turn, or continue the latest one.
       return {
         ...withEventBase({
           aggregateKind: "thread",
@@ -3477,9 +3430,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       if (existingMessage?.role !== "assistant" || existingMessage.streaming) {
         return deltaEvent;
       }
-      // A finalized message stays finalized. A late provider delta (after its
-      // item or turn already completed) is appended and settled again in the
-      // same command, because nothing would ever complete a reopened row.
+      // A late provider delta after completion is appended and settled in the same command; nothing would complete a reopened row.
       return [
         deltaEvent,
         {
@@ -3567,9 +3518,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           detail: `User message '${command.messageId}' is already bound to turn '${message.turnId}'.`,
         });
       }
-      // The command engine requires at least one event per accepted command.
-      // Re-emit the canonical upsert when already bound to this exact turn so
-      // recovery retries with a fresh command id remain safely idempotent.
+      // The engine needs one event per command; re-emit the upsert when already bound so retries with fresh command ids stay idempotent.
       return userMessageUpsertEvent({
         commandId: command.commandId,
         threadId: command.threadId,
@@ -3766,7 +3715,6 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
   }
 });
 
-/** Metadata-only accepted no-ops preserve command receipts without touching a replacement run. */
 function usageLimitMetadataEvent(
   command: {
     readonly commandId: CommandId;
@@ -3790,7 +3738,6 @@ function usageLimitMetadataEvent(
 export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandWithRecovery")(
   function* (input: Parameters<typeof decideCommand>[0]) {
     const { command, readModel } = input;
-    // Streaming deltas and ordinary lifecycle updates keep the existing hot path.
     const handlesRecovery =
       command.type === "thread.meta.update" ||
       command.type === "thread.turn.start" ||
@@ -3847,8 +3794,6 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       command.session.status === "error" &&
       command.usageLimitRecovery
     ) {
-      // Failure and its wait commit together: observers cannot mistake an armed
-      // quota recovery for a final task failure between two separate commands.
       const sessionEvents = Array.isArray(events) ? events : [events];
       let settled = readModel;
       for (const event of sessionEvents)
@@ -3910,10 +3855,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       }
     }
     if (!thread || !("threadId" in command)) return events;
-    // Only a real change invalidates a wait or its source. Clients and server
-    // housekeeping resend current values (a worktree branch rename restates its
-    // path; every send restates the model), and treating those echoes as edits
-    // silently disarmed recovery for the running turn.
+    // Only a real change invalidates a wait; clients echo current values, and treating echoes as edits silently disarmed recovery.
     const metadataChange =
       command.type === "thread.meta.update" &&
       ((command.modelSelection !== undefined &&
@@ -3954,6 +3896,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       thread.session?.activeTurnId ??
       thread.latestTurn?.turnId ??
       null;
+    const isQuitResumeInterrupt =
+      command.type === "thread.turn.interrupt" &&
+      command.requestedBy !== "user" &&
+      command.commandId.startsWith(QUIT_RESUME_INTERRUPT_COMMAND_PREFIX);
     if (
       command.type === "thread.turn.start" &&
       sourceTurnId === null &&
@@ -3966,9 +3912,14 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       ...(command.type === "thread.turn.start" || metadataChange
         ? { usageLimitRecoverySource: null }
         : {}),
-      usageLimitRecoveryCancelledTurnId: sourceTurnId,
-      usageLimitRecoveryCancelledAt:
-        sourceTurnId === null && command.type === "thread.turn.start" ? null : nowIso(),
+      usageLimitRecoveryCancelledTurnId: isQuitResumeInterrupt
+        ? (thread.usageLimitRecoveryCancelledTurnId ?? null)
+        : sourceTurnId,
+      usageLimitRecoveryCancelledAt: isQuitResumeInterrupt
+        ? (thread.usageLimitRecoveryCancelledAt ?? null)
+        : sourceTurnId === null && command.type === "thread.turn.start"
+          ? null
+          : nowIso(),
     });
     const original = Array.isArray(events) ? events : [events];
     const metadataIndex = original.findIndex(
@@ -4011,7 +3962,6 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       );
       return Array.isArray(events) ? fenced : fenced[0]!;
     }
-    // Every event is committed before publication, including the cancellation fence.
     return command.type === "thread.turn.interrupt"
       ? [...original, cancelEvent]
       : [cancelEvent, ...original];

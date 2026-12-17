@@ -1,8 +1,3 @@
-// FILE: Diffs.ts
-// Purpose: Parses unified diffs into checkpoint file summaries.
-// Layer: Server checkpointing helper
-// Exports: checkpoint file parser used by capture and provider live-diff ingestion
-
 import { parsePatchFiles } from "@pierre/diffs";
 import type { OrchestrationCheckpointFile } from "@synara/contracts";
 import { Effect } from "effect";
@@ -46,11 +41,7 @@ function summarizeParsedPatches(parsedPatches: ParsedPatches): OrchestrationChec
   );
 }
 
-/**
- * Parses unified diffs into checkpoint file summaries. `parsePatchFiles` is
- * bundled and tree-shaken into the server output so Shiki grammars/themes do
- * not ship in server or desktop runtime dependencies.
- */
+/** parsePatchFiles is bundled and tree-shaken so Shiki grammars and themes do not ship in runtime dependencies. */
 export function parseCheckpointFilesFromUnifiedDiff(
   diff: string,
 ): Effect.Effect<OrchestrationCheckpointFile[]> {

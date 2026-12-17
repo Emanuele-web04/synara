@@ -1,15 +1,3 @@
-// FILE: MatesSettingsPanel.tsx
-// Purpose: Settings → Mates (Beta) on Synara's own settings primitives (SettingsSection,
-//          SettingsRow, SettingsListRow, ui/switch, the settings select and segmented control):
-//          the mates (face, name and role, where each works and its engine; Edit opens its sheet;
-//          New mate…), then how mates work: how they recap, whether they control chats without
-//          asking, the merge proof and how many tasks run at once. Values come from the live
-//          SynMate store; each change is one `mates.updateSettings` call (the server owns the
-//          values), and only the control being saved waits for it. Without Alto it shows the
-//          Mates page's gate.
-// Layer: Settings UI panel
-// Exports: MatesSettingsPanel
-
 import {
   MATE_PARALLEL_TASKS_MAX,
   MATE_PARALLEL_TASKS_MIN,
@@ -120,20 +108,20 @@ export function MatesSettingsPanel() {
   const { t } = useTranslation();
   const status = useMatesStore((store) => store.status);
   const settings = useMatesStore((store) => store.data.settings);
-  // The settings being saved: each control waits for its own answer, the rest stay usable.
   const [pending, setPending] = useState<ReadonlySet<SettingKey>>(() => new Set());
 
   useEffect(() => {
     const current = useMatesStore.getState().status;
-    if (current === "subscription_required") restartMatesLiveSync();
+    if (current === "subscription_required" || current === "sign_in_required")
+      restartMatesLiveSync();
     else if (current === "idle") startMatesLiveSync();
   }, []);
 
-  if (status === "subscription_required") {
+  if (status === "subscription_required" || status === "sign_in_required") {
     return (
       <SettingsCard>
         <div className="px-4 py-8">
-          <MatesAltoGate />
+          <MatesAltoGate needsSignIn={status === "sign_in_required"} />
         </div>
       </SettingsCard>
     );

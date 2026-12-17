@@ -34,7 +34,6 @@ async function highDetailPng(name: string, transparent: boolean): Promise<File> 
   return new File([await canvasBlob(canvas, "image/png")], name, { type: "image/png" });
 }
 
-/** A Retina-sized capture with text, panels and a gradient, like a real screenshot. */
 async function screenshotLikePng(width: number, height: number): Promise<File> {
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -75,7 +74,6 @@ describe("composer image preparation in Chromium", () => {
       const ms = performance.now() - startedAt;
       if (!thumbnail) throw new Error(`No thumbnail for ${label}`);
       const bitmap = await createImageBitmap(thumbnail);
-      // The height follows from the width, so it may round up by one pixel.
       expect(Math.min(bitmap.width, bitmap.height)).toBeLessThanOrEqual(257);
       expect(Math.max(bitmap.width, bitmap.height)).toBeLessThanOrEqual(1_025);
       bitmap.close();
@@ -106,7 +104,6 @@ describe("composer image preparation in Chromium", () => {
       }
       context.putImageData(pixels, 0, 0);
       const jpeg = new Uint8Array(await (await canvasBlob(canvas, "image/jpeg")).arrayBuffer());
-      // APP1 Exif segment with Orientation = 6 (rotate 90° clockwise to display).
       const exif = Uint8Array.from([
         0xff, 0xe1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00,
         0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06,

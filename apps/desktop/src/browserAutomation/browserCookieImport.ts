@@ -6,7 +6,14 @@ import { synaraHostTarget } from "./betterwrightHostTarget";
 
 const SOURCES = new Set(["chrome", "safari", "edge"]);
 
-// Lazily load the full betterwright package only when a user invokes cookie import.
+function cookieImportPlatform() {
+  return process.platform === "darwin"
+    ? "macos"
+    : process.platform === "win32"
+      ? "windows"
+      : "linux";
+}
+
 function loadBetterwright() {
   return import("betterwright");
 }
@@ -67,9 +74,7 @@ export class BrowserCookieImport {
       await assertTarget();
       await this.waitForAgents();
       await assertTarget();
-      // This signal only gates adapter connect(): upstream syncCookies takes
-      // no signal, so mid-sync cancellation works by revoking the transport
-      // (stop() below), not through this controller.
+      // This signal only gates connect(); upstream syncCookies takes no signal, so mid-sync cancel works by revoking the transport.
       const interrupt = new AbortController();
       const hostTarget = synaraHostTarget(runtime.webContents, {
         cookieImport: true,
@@ -98,7 +103,11 @@ export class BrowserCookieImport {
       runtime.webContents.on("did-start-navigation", navigation);
       const destroyed = () => stop(true);
       runtime.webContents.once("destroyed", destroyed);
-      const timeout = setTimeout(() => stop(true), 60_000);
+      let ownerTimedOut = false;
+      const timeout = setTimeout(() => {
+        ownerTimedOut = true;
+        stop(true);
+      }, 60_000);
       try {
         await assertTarget();
         interrupt.signal.throwIfAborted();
@@ -147,12 +156,7 @@ export class BrowserCookieImport {
           return {
             ok: false,
             code,
-            platform:
-              process.platform === "darwin"
-                ? "macos"
-                : process.platform === "win32"
-                  ? "windows"
-                  : "linux",
+            platform: cookieImportPlatform(),
             ...(stage ? { stage } : {}),
           };
         }
@@ -167,12 +171,7 @@ export class BrowserCookieImport {
           return {
             ok: false,
             code: "persistence_failed",
-            platform:
-              process.platform === "darwin"
-                ? "macos"
-                : process.platform === "win32"
-                  ? "windows"
-                  : "linux",
+            platform: cookieImportPlatform(),
           };
         }
         interrupt.signal.throwIfAborted();
@@ -182,6 +181,11 @@ export class BrowserCookieImport {
           skipped: result.skipped,
           warnings: (result.warnings ?? []).map(({ code, count }) => ({ code, count })),
         };
+      } catch (error) {
+        if (ownerTimedOut) {
+          return { ok: false, code: "timed_out", platform: cookieImportPlatform() };
+        }
+        throw error;
       } finally {
         clearTimeout(timeout);
         runtime.webContents.removeListener("did-start-navigation", navigation);
