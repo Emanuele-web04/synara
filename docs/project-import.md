@@ -20,6 +20,10 @@ Claude Code's `CLAUDE_CONFIG_DIR`, are respected. Cloud-only conversations are n
   found in. Another account can be chosen where one is possible (see below).
 - Synara stores new Codex copies in its own server data. Imports and later turns use that copy
   without adding conversations to the source Codex history.
+- A Codex conversation with paginated history (the Codex desktop app's format) continues from the
+  conversation it was forked from instead of copying it. Synara therefore also keeps a private
+  snapshot of the source, and of any conversation that source was forked from, next to the copy.
+  Importing it again after it grew replaces that snapshot with the longer one.
 - Imported copies start in approval-required mode.
 - Imports are idempotent. Importing the same conversation again returns the existing Synara chat.
 

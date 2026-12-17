@@ -107,7 +107,10 @@ import type {
   ProviderCompactionOptions,
   ProviderContinuationLaunchRequirements,
 } from "./provider/Services/ProviderAdapter.ts";
-import { stageCodexImportRollout } from "./provider/codexImportRollout.ts";
+import {
+  publishCodexImportLineage,
+  stageCodexImportRollout,
+} from "./provider/codexImportRollout.ts";
 import { withoutProviderCredentialEnvironment } from "./providerChildEnvironment.ts";
 import { resolveCodexServiceTier } from "./codexServiceTier.ts";
 import { classifyTerminalTurnApplicability } from "./provider/terminalTurnApplicability.ts";
@@ -284,6 +287,7 @@ interface CodexSessionContext {
   authFingerprint?: string;
   discovery?: boolean;
   discoveryKey?: string;
+  ignoresNotifications?: boolean;
 }
 
 function historicalOpenTerminalError(context: CodexSessionContext): Error | undefined {
@@ -2630,14 +2634,30 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       if (serviceTier !== undefined) context.serviceTier = serviceTier;
       signal?.throwIfAborted();
       let lastTurnId: TurnId | undefined;
+      const paginatedImport = snapshot !== undefined && snapshot.lineage.length > 0;
+      const publishedSource =
+        snapshot && paginatedImport
+          ? await this.readPublishedImportTurns(snapshot, input.codexImportHome!, resolvedCwd, {
+              ...normalizedCodexOptions,
+              expectedCodexContinuationGeneration: input.expectedCodexContinuationGeneration,
+            })
+          : undefined;
+      signal?.throwIfAborted();
       if (input.requireCompletedSource) {
-        const source = snapshot
-          ? await this.readStagedImportTurns(
-              snapshot.home,
-              resolveExecutable(codexBinaryPath, { env: processLaunch.env }) ?? codexBinaryPath,
-              sourceProviderThreadId,
-            )
-          : await this.readImportTurnsPage(context, sourceProviderThreadId, undefined, "notLoaded");
+        const source =
+          publishedSource ??
+          (snapshot
+            ? await this.readStagedImportTurns(
+                snapshot.home,
+                resolveExecutable(codexBinaryPath, { env: processLaunch.env }) ?? codexBinaryPath,
+                sourceProviderThreadId,
+              )
+            : await this.readImportTurnsPage(
+                context,
+                sourceProviderThreadId,
+                undefined,
+                "notLoaded",
+              ));
         const lastTurn = source.turns.at(-1);
         const completedAt = lastTurn?.completedAt;
         const hasCompletionDate =
@@ -2660,7 +2680,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
           ? { config: await this.gatewayThreadConfig(context, gatewaySessionLease.connection) }
           : {}),
         threadId: sourceProviderThreadId,
-        ...(snapshot ? { path: snapshot.snapshotPath } : {}),
+        ...(snapshot && !paginatedImport ? { path: snapshot.snapshotPath } : {}),
         excludeTurns: true,
         deferGoalContinuation: true,
         ...(lastTurnId !== undefined ? { lastTurnId } : {}),
@@ -2747,6 +2767,42 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         codexAuthFingerprintForOptions(options),
       );
       return await this.readImportTurnsPage(reader, threadId, undefined, "notLoaded");
+    } finally {
+      await this.stopDiscoverySession(key);
+    }
+  }
+
+  /** Codex resolves a paginated fork inside its own store and lists a copied rollout only after a fork has indexed it, oldest first; these indexing forks are never written. */
+  private async readPublishedImportTurns(
+    snapshot: Awaited<ReturnType<typeof stageCodexImportRollout>>,
+    importHome: string,
+    cwd: string,
+    options: CodexDiscoveryOptions,
+  ) {
+    await publishCodexImportLineage(snapshot, importHome);
+    const key = randomUUID();
+    try {
+      const reader = await this.createDiscoverySession(
+        key,
+        cwd,
+        options,
+        codexAuthFingerprintForOptions(options),
+      );
+      reader.ignoresNotifications = true;
+      for (const { threadId } of snapshot.lineage) {
+        await this.sendRequest(reader, "thread/fork", {
+          threadId,
+          ephemeral: true,
+          excludeTurns: true,
+          cwd,
+        });
+      }
+      return await this.readImportTurnsPage(
+        reader,
+        snapshot.lineage.at(-1)!.threadId,
+        undefined,
+        "notLoaded",
+      );
     } finally {
       await this.stopDiscoverySession(key);
     }
@@ -4424,6 +4480,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     notification: JsonRpcNotification,
     rawLine?: string,
   ): void {
+    if (context.ignoresNotifications) return;
     const configSummary =
       notification.method === "configWarning"
         ? this.readString(notification.params, "summary")
